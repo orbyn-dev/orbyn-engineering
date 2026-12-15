@@ -1,0 +1,283 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use crate::agents::driver::host::acp::{self, HostAcpAgent};
+use crate::agents::driver::host::connection::RequestError;
+use crate::agents::driver::host::frames::ErrorKind;
+use crate::agents::driver::host::pool::{HostStatus, Pool};
+use crate::agents::driver::pipes::resolve_engine;
+use crate::agents::driver::{EngineDriver, EngineProbe, ModelCatalog, ProbeDir, RunKind, RunSpec};
+use crate::error::{CoreError, Result};
+
+mod catalog;
+mod engine_driver;
+use catalog::*;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EnginePath {
+    #[default]
+    Sdk,
+    Cli,
+}
+
+impl EnginePath {
+    /// The `claude_engine_path` setting's value.
+    pub fn from_preference(value: &Value) -> Result<Self> {
+        match value.as_str() {
+            Some("sdk") => Ok(Self::Sdk),
+            Some("cli") => Ok(Self::Cli),
+            _ => Err(CoreError::Invalid(
+                "claude_engine_path is sdk or cli.".into(),
+            )),
+        }
+    }
+}
+
+/// Read at the start of every run, so a change applies to the next run with no restart. An error
+/// fails the run: an unreadable choice never becomes the other path.
+pub type PathSetting = Arc<dyn Fn() -> Result<EnginePath> + Send + Sync>;
+
+/// The SDK path always: families whose person has no choice.
+pub(super) fn always_sdk() -> PathSetting {
+    Arc::new(|| Ok(EnginePath::Sdk))
+}
+
+/// Non-secret check for whether a credential is saved in the OS keychain.
+pub type SavedKeyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
+pub struct HostDriver {
+    pub(super) inner: Arc<dyn EngineDriver>,
+    pub(super) pool: Arc<Pool>,
+    /// The person's own program (`claude`), which the SDK drives.
+    pub(super) program: String,
+    /// The launch arguments the person configured for `program`; only Pi sends them.
+    pub(super) args: Vec<String>,
+    /// The ACP agent this driver starts; `None` for every other family.
+    pub(super) acp: Option<HostAcpAgent>,
+    pub(super) path: PathSetting,
+    pub(super) has_saved_key: Option<SavedKeyCheck>,
+    /// Tests read the Claude history from a fixture root instead of the person's folder.
+    #[cfg(test)]
+    pub(super) history_root: Option<PathBuf>,
+}
+
+impl HostDriver {
+    pub(super) fn has_cursor_key(&self) -> bool {
+        has_cursor_login_env() || self.has_saved_key.as_ref().is_some_and(|check| check())
+    }
+
+    /// Cursor's `models` RPC through the engine host: requires a saved or env API key and
+    /// never falls back to `cursor-agent` or notes a start failure.
+    pub(super) async fn cursor_models(&self) -> Result<Option<ModelCatalog>> {
+        if !self.has_cursor_key() {
+            return Err(CoreError::EngineUnavailable(
+                "API key required. Save a Cursor API key under API key storage to load models."
+                    .to_owned(),
+            ));
+        }
+        let connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+        match connection.request("models", json!({})).await {
+            Ok(reply) => Ok(Some(cursor_catalog(&reply))),
+            Err(RequestError::Unsupported(_)) => Ok(None),
+            Err(error) => {
+                if self.pool.is_sdk_missing() || error.sdk_missing() {
+                    return Err(CoreError::EngineUnavailable(
+                        "This build does not include the Cursor SDK.".to_owned(),
+                    ));
+                }
+                if let RequestError::Failed(host_error) = &error
+                    && host_error.effective_kind() == ErrorKind::Auth
+                {
+                    return Err(CoreError::EngineUnavailable(
+                        "API key required. Check your saved Cursor API key and try again."
+                            .to_owned(),
+                    ));
+                }
+                Err(refused(error))
+            }
+        }
+    }
+
+    /// Pi's host-wide `models`: the host starts a throwaway `pi` in a private folder with the person's program and
+    /// launch arguments and lists what it reports. A failed request is the caller's error; only a host that does
+    /// not offer the request leaves Pi without a catalog.
+    pub(super) async fn pi_models(&self) -> Result<Option<ModelCatalog>> {
+        let connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+        let probe = ProbeDir::new()?;
+        let mut fields = json!({ "cwd": probe.path(), "piPath": self.program });
+        if !self.args.is_empty() {
+            fields["args"] = json!(self.args);
+        }
+        match connection.request("models", fields).await {
+            Ok(reply) => Ok(Some(acp::catalog(&reply))),
+            Err(RequestError::Unsupported(_)) => Ok(None),
+            Err(error) => Err(refused(error)),
+        }
+    }
+
+    /// True for the Claude family while the person's setting is the CLI path: the wrapped Rust driver runs, so it may warm.
+    pub(super) fn warms(&self) -> bool {
+        self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
+    }
+
+    pub fn new(inner: Arc<dyn EngineDriver>, pool: Arc<Pool>, program: String) -> Self {
+        // A caller that builds the ACP pool directly gets the host's default agent entry
+        // from the program it named; the engine manager passes the known engine's shape
+        // through `for_acp` instead.
+        let acp = if pool.family == "acp" {
+            Some(HostAcpAgent::new(
+                "default",
+                program.clone(),
+                Vec::new(),
+                Vec::new(),
+                None,
+            ))
+        } else {
+            None
+        };
+        Self {
+            inner,
+            pool,
+            program,
+            args: Vec::new(),
+            acp,
+            path: always_sdk(),
+            has_saved_key: None,
+            #[cfg(test)]
+            history_root: None,
+        }
+    }
+
+    /// The ACP family, whose agent the core resolved before the host starts it.
+    pub fn for_acp(inner: Arc<dyn EngineDriver>, pool: Arc<Pool>, agent: HostAcpAgent) -> Self {
+        Self {
+            inner,
+            pool,
+            program: String::new(),
+            args: Vec::new(),
+            acp: Some(agent),
+            path: always_sdk(),
+            has_saved_key: None,
+            #[cfg(test)]
+            history_root: None,
+        }
+    }
+
+    /// Checks whether a credential is saved in the OS keychain without reading the secret.
+    #[must_use]
+    pub fn with_saved_key(mut self, has_saved_key: SavedKeyCheck) -> Self {
+        self.has_saved_key = Some(has_saved_key);
+        self
+    }
+
+    /// The launch arguments the person configured for the program.
+    #[must_use]
+    pub fn with_args(mut self, args: Vec<String>) -> Self {
+        self.args = args;
+        self
+    }
+
+    /// Lets the person's setting pick the path for each run.
+    #[must_use]
+    pub fn with_path(mut self, path: PathSetting) -> Self {
+        self.path = path;
+        self
+    }
+
+    /// Reads Claude history from `root` instead of the person's folder, for a test fixture.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_history_root(mut self, root: PathBuf) -> Self {
+        self.history_root = Some(root);
+        self
+    }
+
+    pub fn pool(&self) -> &Arc<Pool> {
+        &self.pool
+    }
+
+    pub async fn host_status(&self) -> HostStatus {
+        self.pool.status().await
+    }
+
+    /// The path of the person's engine, for families that drive one.
+    pub(super) fn engine_path(&self) -> Result<Option<PathBuf>> {
+        if self.pool.family == "claude" {
+            return Ok(Some(resolve_engine(&self.program)?.program));
+        }
+        Ok(None)
+    }
+
+    /// Probes the engine, checking bundled `@cursor/sdk` and passive Cursor login state when `family == "cursor"`.
+    pub(super) async fn probe_with_cursor_key(&self, has_cursor_key: bool) -> EngineProbe {
+        if self.pool.family == "cursor" {
+            let mut probe = EngineProbe::default();
+            let host_status = self.pool.status().await;
+            let host_program = self.pool.program();
+            if !host_status.sdk_missing
+                && host_program.is_file()
+                && has_bundled_cursor_sdk(host_program)
+            {
+                probe.path = Some(host_program.to_path_buf());
+            }
+            probe.problem = self.pool.state().problem();
+            // Hosted Cursor runs @cursor/sdk and API key storage, never `cursor-agent login`.
+            probe.sign_in_command = None;
+            probe.auth = Some(if probe.path.is_some() {
+                if has_cursor_key {
+                    orbyn_contracts::AuthState::LoggedIn
+                } else {
+                    orbyn_contracts::AuthState::LoggedOut
+                }
+            } else {
+                orbyn_contracts::AuthState::Unknown
+            });
+            return probe;
+        }
+
+        let mut probe = self.inner.probe().await;
+        if probe.problem.is_none() {
+            probe.problem = self.pool.state().problem();
+        }
+        probe
+    }
+
+    /// Whether `family` carries `spec.context` in its own `open`/`send` options channel.
+    /// Only Claude does (`options::claude` passes `spec.context` in `sdk.systemPrompt.append`).
+    /// Every other hosted family (`acp`, `cursor`, `muse`, `pi`, `opencode`, and any future
+    /// family without a dedicated context channel) sends `spec.prompt` on non-compact turns so
+    /// workspace context, `<chief_of_staff_coordinator>`, handoffs and held Crew messages are
+    /// never silently dropped.
+    pub(super) fn family_carries_context_in_options(family: &str) -> bool {
+        match family {
+            "claude" => true,
+            "acp" | "cursor" | "muse" | "pi" | "opencode" | "fake" => false,
+            _ => false,
+        }
+    }
+
+    /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
+    /// carry one (`claude`); every other hosted family receives `spec.prompt` (which prepends
+    /// `spec.context`) whenever context is non-empty.
+    /// `/compact` runs a compaction command rather than a prompt, so it goes as the user prompt alone.
+    pub(super) fn message<'a>(family: &str, spec: &'a RunSpec) -> &'a str {
+        if !Self::family_carries_context_in_options(family)
+            && spec.kind != RunKind::Compact
+            && !spec.context.trim().is_empty()
+        {
+            &spec.prompt
+        } else {
+            &spec.user_prompt
+        }
+    }
+}

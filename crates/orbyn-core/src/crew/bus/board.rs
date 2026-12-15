@@ -67,8 +67,8 @@ impl Core {
         };
         let mut draft = fields.clone();
         let named = draft.remove("task");
-        let _bus = self.crew_bus.lock.lock().await;
-        let limits = repo_limits.apply(self.crew_bus.limits());
+        let _bus = self.crew.bus.lock.lock().await;
+        let limits = repo_limits.apply(self.crew.bus.limits());
         let crew = who.crew_id.as_str();
         let members = self.store.crew_tasks_in_crew(crew).map_err(internal)?;
         // H5: a board write is a post, so rewriting a key is no way round the limit.

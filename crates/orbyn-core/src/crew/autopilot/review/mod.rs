@@ -81,11 +81,13 @@ impl Core {
     /// Sets who approves for the lead and who may be a second key. A second key is the first of
     /// `others` on another vendor than the lead.
     pub fn set_crew_approvers(&self, approvers: Approvers) {
-        self.crew_autopilot
+        self.crew
+            .autopilot
             .engine_approvers
             .store(false, Ordering::Release);
         *self
-            .crew_autopilot
+            .crew
+            .autopilot
             .approvers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = approvers;
@@ -94,7 +96,8 @@ impl Core {
     /// Enables request-scoped engine resolution only in Crew Preview. No process
     /// starts here. Unsupported drivers remain unavailable to the chain.
     pub fn set_crew_engine_approvers(&self) {
-        self.crew_autopilot
+        self.crew
+            .autopilot
             .engine_approvers
             .store(self.config.crew_preview, Ordering::Release);
     }

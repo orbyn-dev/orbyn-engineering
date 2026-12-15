@@ -118,6 +118,14 @@ The backend (B) and web (W) tracks can run in parallel.
 
 ### Status
 
+- Backend Modularization (`M0–M4`): done. Broke the 6 upward domain-group edges into
+  `orbyn-util` and `redaction`, locked leaf group direction with `FORBIDDEN_GROUP_IMPORTS`
+  in `scripts/check_rust_arch.py`, split oversized backend files so 0 `.rs` files exceed
+  1,500 lines (`long_files` baseline empty) and 0 backend folders exceed 15 flat files,
+  extracted 5 workspace crates (`orbyn-redaction`, `orbyn-devices`, `orbyn-scm`,
+  `orbyn-issues`, `orbyn-crew`) into the 12-crate workspace while keeping `orbyn-core`
+  module paths intact, and shrunk `Core` from 59 to 44 fields by grouping Crew subsystems
+  under `Core::crew` (`CrewRuntime`).
 - R0, W1: done.
 - W2: done. `styles/thread.css` (4,497 lines) split at rule boundaries, in source order,
   into 11 concern files: `thread.css` 621, `thread-ask.css` 321, `composer.css` 526,
@@ -320,7 +328,7 @@ what a front door may export (that needs a curated list of API names; this table
 
 The folder-architecture refactor is complete. At closeout, both architecture baselines were empty: web
 `direction`, `tier`, TypeScript and CSS lines; Rust `long_files`, `orbynd_git_spawns` and
-`orbynd_store_refs`. (Subsequent feature work added entries to `scripts/rust-arch-baseline.json` — currently 8 `long_files`, 12 `orbynd_store_refs`, 4 `unrouted_spawns`, and 0 `orbynd_git_spawns` — while `web/scripts/arch-baseline.json` remains empty.) The Rust test double is a folder,
+`orbynd_store_refs`. (Subsequent feature work added entries to `scripts/rust-arch-baseline.json` — now `0 long_files`, `0 orbynd_store_refs`, `4 unrouted_spawns`, and `0 orbynd_git_spawns` after `M0–M4` — while `web/scripts/arch-baseline.json` remains empty.) The Rust test double is a folder,
 `crates/orbynd/src/bin/orbyn_fake_engine/`, split by protocol (main, shared, one_shot,
 claude, codex, acp, agui, pty; `codex/` is a folder, largest `codex/turn.rs`, 493 lines). `orbynd` no longer names an
 `orbyn_core::store` type: `Core::record_user_audit` owns the terminal audit row and the stream

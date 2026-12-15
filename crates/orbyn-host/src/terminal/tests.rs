@@ -1,4 +1,10 @@
-use super::*;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::pty::{Scrollback, lock, retire_control};
+use super::spawn::{fish_features, spawn, take_cursor_query};
+use super::{cwd_of, *};
 
 #[test]
 fn a_quoted_program_path_with_plain_arguments_runs_without_a_shell() {
@@ -67,6 +73,9 @@ fn retiring_control_drops_once_without_holding_the_slot_lock() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_terminal_with_run_secrets_keeps_no_command_blocks() {
+    use crate::blocks::TerminalBlocks;
+    use orbyn_util::util::primitives::literal_masker::LiteralMasker;
+
     let dir = orbyn_util::testing::TempDir::new();
     let spec = |engine| PtySpec {
         program: "/bin/sh".into(),

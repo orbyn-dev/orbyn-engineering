@@ -25,7 +25,6 @@ mod classes;
 mod code_mode;
 #[path = "threads/composer.rs"]
 mod composer;
-#[path = "crew/crew.rs"]
 mod crew;
 #[path = "crew_intel/crew_areas.rs"]
 mod crew_areas;

@@ -12,7 +12,7 @@ path = "src/bin/orbyn_confine.rs"
 
 [features]
 # Rows and a repository for the HTTP tests of orbynd.
-test-support = ["orbyn-util/test-support", "orbyn-host/test-support", "orbyn-store/test-support"]
+test-support = ["orbyn-util/test-support", "orbyn-host/test-support", "orbyn-store/test-support", "orbyn-devices/test-support", "orbyn-scm/test-support", "orbyn-issues/test-support", "orbyn-crew/test-support"]
 # The Engine adapter and its dependency. Off in every normal build, release included, because
 # nothing calls it while sign-in is off; the tests switch it on through the dev-dependency below.
 # The macOS keychain behind the engine API-key setting (src/credentials). On in the service's normal
@@ -27,6 +27,11 @@ orbyn-contracts = { path = "../orbyn-contracts" }
 orbyn-util = { path = "../orbyn-util" }
 orbyn-host = { path = "../orbyn-host" }
 orbyn-store = { path = "../orbyn-store" }
+orbyn-redaction = { path = "../orbyn-redaction" }
+orbyn-devices = { path = "../orbyn-devices" }
+orbyn-scm = { path = "../orbyn-scm" }
+orbyn-issues = { path = "../orbyn-issues" }
+orbyn-crew = { path = "../orbyn-crew" }
 orbyn-code-sandbox = { path = "../orbyn-code-sandbox", default-features = false }
 # The Engine's device client, by tag: the one Engine crate the app names (docs/account.md, "Engine pin").
 orbyn-device-client = { git = "https://github.com/orbyn-dev/orbyn-engine", tag = "engine-v0.2.4", optional = true }
@@ -82,7 +87,11 @@ windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32
 
 [dev-dependencies]
 orbyn-core = { path = ".", features = ["engine-client"] }
+orbyn-devices = { path = "../orbyn-devices", features = ["test-support"] }
 orbyn-host = { path = "../orbyn-host", features = ["test-support"] }
+orbyn-issues = { path = "../orbyn-issues", features = ["test-support"] }
+orbyn-scm = { path = "../orbyn-scm", features = ["test-support"] }
+orbyn-crew = { path = "../orbyn-crew", features = ["test-support"] }
 orbyn-store = { path = "../orbyn-store", features = ["test-support"] }
 orbyn-util = { path = "../orbyn-util", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

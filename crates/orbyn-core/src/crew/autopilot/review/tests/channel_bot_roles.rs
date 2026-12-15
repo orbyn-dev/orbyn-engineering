@@ -96,7 +96,8 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
 
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.active_by_child.insert(

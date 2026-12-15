@@ -55,9 +55,9 @@ impl Core {
             self.retire_crew_channel_thread(id, &project_id);
         }
         for deleted in &deleted_ids {
-            self.crew_bot_drain.remove_thread(deleted);
+            self.crew.bot_drain.remove_thread(deleted);
         }
-        self.crew_bot_drain.remove_thread(id);
+        self.crew.bot_drain.remove_thread(id);
         for file in files {
             let _ = std::fs::remove_file(file);
         }
@@ -107,7 +107,7 @@ impl Core {
             self.previews.close_thread(id);
             self.run_hook_scripts(id, |script| script.run_on_settle);
         }
-        let _ = self.crew_bot_drain.prune_retired();
+        let _ = self.crew.bot_drain.prune_retired();
         let _ = self.store.hub().prune_idle();
         Ok(report)
     }

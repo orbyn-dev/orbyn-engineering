@@ -44,7 +44,7 @@ impl Core {
         thread_id: &str,
         attach_if_detached: bool,
     ) {
-        self.crew_channels.notify_goal(thread_id);
+        self.crew.channels.notify_goal(thread_id);
         self.sync_session_plan_from_current_goal(thread_id, attach_if_detached);
     }
 

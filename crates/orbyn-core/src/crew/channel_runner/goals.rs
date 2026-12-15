@@ -228,7 +228,8 @@ impl Core {
             ));
         }
         if self
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .thread_snapshots(thread_id)
             .iter()
             .any(|s| s.active_task_id.is_some() || s.queue_depth > 0)
@@ -677,7 +678,8 @@ impl Core {
         }
         let reason = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let progress = (goal.id.clone(), goal.attempts.len());

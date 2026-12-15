@@ -43,10 +43,12 @@ async fn fail_acquiring_rekicks_and_drains_follow_up_queue_items() {
         .await
         .unwrap();
 
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-1", Vec::new(), 0)
         .unwrap();
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-2", Vec::new(), 0)
         .unwrap();
 
@@ -129,10 +131,12 @@ async fn start_result_error_refuses_unsupported_effort_and_drains_follow_up_queu
         .await
         .unwrap();
 
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-1", Vec::new(), 0)
         .unwrap();
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-2", Vec::new(), 0)
         .unwrap();
 
@@ -199,7 +203,8 @@ async fn drain_project_queues_refuses_stale_profile_without_running_healthy_bot(
         .save_project_crew_profile(&stale_ready, "test")
         .unwrap();
 
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&parent.id, &stale_ready, &builder, "edit", Vec::new(), 0)
         .unwrap();
     core.drain_project_queues(&project.id).await;

@@ -4508,13 +4508,38 @@ tables, migration 29; migration 35 records which account the local record belong
 uploaded, the zone cursor and the conflicts to show. They stay empty while the sign-in gate
 is `Off`. A preference write queues its fields in its own transaction, so a crash loses
 neither; no key, token or password is stored in them ([account design](account.md)).
-The signed-in session, the ten-minute "Confirm it's you" window and the pause stay in
-memory (`account_enabled` remains `Off` in every release build; a restart signs out). Every
-account route is refused to a remote viewer (`local_only`), and each answers
-`account_disabled` under the `Off` gate. In debug builds, `ORBYN_ACCOUNT_DEV=1` selects
-the `LocalOnly` gate with an in-memory stand-in for the Engine and throwaway accounts;
-when built with `--features engine-client`, `ORBYN_ENGINE_URL` (`#3002`, loopback IP literal only) selects `LocalOnly` against a local Engine via `account::engine` and `KeychainKeyStore` (exercised by `web/e2e/real/account-local-engine.spec.ts`).
-No release build enables either local-account switch.
+The release daemon with `engine-client` enables the account gate and connects to
+`ORBYN_ENGINE_URL` (default `https://api.orbyn.dev`). Without that feature the release
+gate stays off. In debug builds, `ORBYN_ACCOUNT_DEV=1` selects a throwaway stand-in,
+or `ORBYN_ENGINE_URL` selects a loopback IP literal with `engine-client`. Both debug
+options use `LocalOnly`. All account routes refuse remote viewers. When the gate is off,
+only the account status read answers.
+
+In **Settings → Account → Compute**, choose **Check status** to request a fresh
+snapshot. The daemon exchanges its session with Engine at
+`POST /v1/oauth/engineering-compute`. Engine requires a trusted device with the
+`engineering` app label signed at enrollment. Older devices missing that label
+must enroll through the current Engineering client and complete device approval.
+Changing the display name cannot establish trust.
+
+Engine must have Compute web registration enabled for the same environment.
+Set `ORBYN_COMPUTE_WEB_REDIRECT_URI` on Engine to the exact value below, including
+the final slash, with the matching Account origin, allowed origins and authenticated
+internal listener. The local pair uses Engine's staging configuration.
+
+| Environment | Engineering's `ORBYN_ENGINE_URL` | Account origin | Compute redirect on Engine |
+| --- | --- | --- | --- |
+| Production | `https://api.orbyn.dev` | `https://account.orbyn.dev` | `https://compute.orbyn.dev/` |
+| Staging | `https://api-staging.orbyn.dev` | `https://account-staging.orbyn.dev` | `https://compute-staging.orbyn.dev/` |
+| Local | `http://127.0.0.1:8080` | `http://127.0.0.1:5174` | `http://127.0.0.1:19090/` |
+
+The daemon accepts only those Engine origins and uses the paired Compute origin.
+Only a `compute:read` grant valid for up to 60 seconds goes to Hub for
+`/v1/queue`, `/v1/nodes` and `/v1/jobs?limit=5`. The daemon discards results on
+account changes. Neither bearer reaches the window. No credentials are copied
+between apps, and this check does not sign a browser into Compute. There is no
+polling, job control or local snapshot cache. If rate limited, wait a minute
+before checking again.
 
 Crew objects (the [Crew Protocol](crew/protocol/SPEC.md), migration 30) are stored as canonical
 JSON keyed by their content address and verified on the way in: valid, hashing to their own
@@ -5105,6 +5130,7 @@ every method, path and which routes need a credential.
 | `POST /api/account/sign-in`, `/sign-in/second-factor` | `AccountSignIn` to `AccountSignInResult`; a code (authenticator or recovery) closes the sign-in with `422 sign_in_closed` after five wrong ones |
 | `POST /api/account/confirm` | "Confirm it's you": the password again, checked with the Engine, for one action (`remove_device` with a `device_id`, `sign_out_everywhere`, `approve_device` with the request's id as `device_id`, or `connect_settings` with a `policy` of `use_device` or `use_account`). The confirmation lasts ten minutes, is for that action and device only, is used up by the first use, is kept in memory only and is cleared by sign-out and a restart. Signing in is not a confirmation. It answers `{ nonce }`; the action must send that nonce back in the `x-orbyn-confirm` header (a missing or wrong one is `403 reauth_required` and does not use the confirmation up), so only the window that typed the password can use it. `POST /api/account/confirm/cancel { nonce }` drops it |
 | `DELETE /api/account/devices/:id`, `POST /api/account/sign-out-everywhere`, `POST /api/account/approvals/:id/approve`, `POST /api/account/connect/use-device`, `POST /api/account/connect/use-account` | Need a confirmation for exactly that action, else `403 reauth_required`; a route layer and the core's `Confirmed` token both enforce it, and `routes/account_tests.rs` walks the whole route table (a GET under `/api/account` must be listed in `READS`, a state-changing route in `OPEN` with a reason, anything else must refuse without the confirmation, and no route outside the prefix may name an account, sign-in, sign-out or device). Sign out everywhere answers `409 deletion_scheduled` while deletion is scheduled |
+| `GET /api/account/compute` | Local signed-in read. `AccountCompute` contains node counts, queue counts and pause status, plus up to five recent job states and kinds. Responses are private and uncached. |
 | `GET /api/account/devices`, `POST /api/account/sign-out`, `/sync/{now,pause,resume}` | `AccountDevice[]`; sign out of this computer (keeps unsynced changes unless `discard_unsynced`); wake, pause or resume the settings worker |
 | `POST /api/account/sign-in/approval`, `POST /api/account/sign-in/digits`, `POST /api/account/sign-in/cancel` | This computer's own request to sign in while a trusted device decides. The first asks how it stands: `AccountApprovalView` (`waiting`, `enter_digits`, `approved`, `denied`, `locked`, `timed_out`, `tries_left` after a wrong entry); it never carries the digits. An allowed request does not sign in by itself. `digits` types the six digits shown on the trusted device (`{ digits }`, never logged or returned): right ones sign in, once; wrong ones answer `200` with `enter_digits` and `tries_left`; the third wrong one closes it (`locked`). Malformed digits are `422 invalid_digits` and cost no try; digits before a trusted device allowed it are `409 request_not_allowed`. Ten minutes, counted on this computer's clock, end it and tell the Engine; cancelling gives it up |
 | `GET /api/account/approvals`, `POST /api/account/approvals/:id/deny` | On a trusted device: the new devices waiting (`AccountApprovalRequest[]`, with `allowed` once a device was allowed and no digits). Refusing, or Cancel on the digits dialog after Allow, closes the request and needs no password (no body); letting one in does (`approve`, above, which answers `{ digits }` once, "418 207") |

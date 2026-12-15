@@ -1,0 +1,345 @@
+use super::super::models::{parse_models, parse_session_options, require_offered};
+use super::super::permissions::classify;
+use super::super::sign_in::{MAX_SIGN_IN_ARGS, SignInSlot, known_sign_in, terminal_sign_in};
+use super::*;
+use orbyn_contracts::ActionKind;
+
+#[test]
+fn modes_and_config_options_are_listed_and_the_current_ones_marked() {
+    let session = json!({
+        "modes": { "currentModeId": "ask", "availableModes": [
+            { "id": "ask", "name": "Ask", "description": "Asks first" },
+            { "id": "code", "name": "Code" },
+        ]},
+        "configOptions": [
+            { "id": "model", "name": "Model", "category": "model", "currentValue": "b",
+              "type": "select", "options": [
+                { "group": "one", "name": "One", "options": [{ "value": "a", "name": "A" }] },
+                { "value": "b", "name": "B", "description": "Big" },
+            ]},
+            { "id": "think", "name": "Thinking", "category": "thought_level",
+              "currentValue": "on", "type": "select",
+              "options": [{ "value": "on", "name": "On" }, { "value": "off", "name": "Off" }] },
+            { "id": "broken", "name": "No choices", "options": [] },
+        ],
+    });
+    let models = parse_models(&session);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].id, "a");
+    assert!(models[1].is_default);
+    assert_eq!(models[1].description.as_deref(), Some("Big"));
+    let options = parse_session_options(&session);
+    assert_eq!(options.len(), 2, "{options:?}");
+    assert_eq!(options[0].id, "mode");
+    assert!(options[0].values[0].default);
+    assert_eq!(options[1].id, "config:think");
+    assert!(options[1].values[0].default);
+}
+
+#[test]
+fn a_mode_the_session_stopped_offering_fails_the_turn() {
+    let session = json!({ "modes": { "availableModes": [{ "id": "code" }] } });
+    require_offered(&session, MODE, "code").unwrap();
+    for (s, m) in [(&session, "plan"), (&json!({}), "code")] {
+        assert!(require_offered(s, MODE, m).unwrap_err().code() == "unsupported_option");
+    }
+}
+
+#[test]
+fn execute_targets_the_command_text() {
+    let params = json!({ "toolCall": { "title": "List", "kind": "execute", "rawInput": { "command": "ls -a" } } });
+    let (kind, target, _) = classify(&params);
+    assert_eq!(kind, ActionKind::Command);
+    assert_eq!(target, "ls -a");
+}
+
+#[test]
+fn a_terminal_method_becomes_the_launch_plus_its_arguments() {
+    let launch = ["opencode".to_owned(), "acp".to_owned()];
+    // OpenCode 2.2.5's reply to a client that can show a terminal sign-in.
+    let init = json!({"authMethods": [{"id": "opencode-login", "name": "Login with opencode",
+        "type": "terminal", "args": ["--login"]}]});
+    assert_eq!(
+        terminal_sign_in(&launch, &init).as_deref(),
+        Some("opencode acp --login")
+    );
+    let spaced = ["C:/Program Files/agent.exe".to_owned()];
+    let bare = json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal"}]});
+    assert_eq!(
+        terminal_sign_in(&spaced, &bare).as_deref(),
+        Some("\"C:/Program Files/agent.exe\"")
+    );
+}
+
+#[test]
+fn only_a_plain_terminal_method_is_offered() {
+    let launch = ["agent".to_owned()];
+    for init in [
+        json!({}),
+        json!({"authMethods": [{"id": "a", "name": "Browser"}]}),
+        json!({"authMethods": [{"id": "a", "name": "Key", "type": "env_var", "vars": [{"name": "KEY"}]}]}),
+        json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal", "env": {"MODE": "1"}}]}),
+        json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal", "args": ["$(id)"]}]}),
+        json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal", "args": ["a;b"]}]}),
+        json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal", "args": [1]}]}),
+        json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal", "args": "--login"}]}),
+        json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal",
+            "args": vec!["x"; MAX_SIGN_IN_ARGS + 1]}]}),
+    ] {
+        assert_eq!(terminal_sign_in(&launch, &init), None, "{init}");
+    }
+}
+
+#[test]
+fn a_handshake_records_and_clears_the_engine_sign_in() {
+    let slot = SignInSlot {
+        id: "sign-in-slot-test".into(),
+        launch: vec!["agent".into()],
+    };
+    slot.record(&json!({"authMethods": [{"id": "a", "name": "a", "type": "terminal"}]}));
+    assert_eq!(known_sign_in("sign-in-slot-test").as_deref(), Some("agent"));
+    slot.record(&json!({"authMethods": []}));
+    assert_eq!(known_sign_in("sign-in-slot-test"), None);
+}
+
+#[test]
+fn a_sign_in_needed_is_the_structured_code_not_the_words() {
+    let failure = |code: Option<i64>, message: &str| {
+        super::super::StartFailure::agent(
+            crate::agents::driver::rpc::RpcCallError {
+                code,
+                error: CoreError::EngineUnavailable(message.into()),
+            },
+            "the agent did not answer its handshake",
+        )
+    };
+    assert!(failure(Some(-32000), "Unknown session").auth_required);
+    assert!(!failure(Some(-32002), "Authentication required").auth_required);
+    assert!(!failure(None, "Authentication required").auth_required);
+}
+
+#[test]
+fn fx_needing_a_sign_in_is_named_narrowly() {
+    let failure = |code: Option<i64>, message: &str| {
+        super::super::StartFailure::agent(
+            crate::agents::driver::rpc::RpcCallError {
+                code,
+                error: CoreError::EngineUnavailable(message.into()),
+            },
+            "the agent did not answer its handshake",
+        )
+    };
+    let fx = "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.";
+    assert!(failure(Some(-32600), fx).auth_required);
+    // Another invalid request, the same words under another code, or none, is not a sign-in.
+    assert!(!failure(Some(-32600), "Invalid request").auth_required);
+    assert!(
+        !failure(
+            Some(-32600),
+            "Invalid request: fx needs access to Vercel AI Gateway"
+        )
+        .auth_required
+    );
+    assert!(!failure(Some(-32602), fx).auth_required);
+    assert!(!failure(None, fx).auth_required);
+}
+
+#[test]
+fn only_this_sessions_updates_reach_the_run() {
+    assert!(about_session(&json!({"sessionId":"s","update":{}}), "s"));
+    assert!(!about_session(
+        &json!({"sessionId":"other","update":{}}),
+        "s"
+    ));
+    assert!(about_session(&json!({"update":{}}), "s"));
+}
+
+#[test]
+fn a_turn_that_stopped_early_or_without_a_reason_is_not_success() {
+    use super::super::permissions::stop_outcome;
+    let stop = |reply: Value| stop_outcome(&reply);
+    assert_eq!(
+        stop(json!({"stopReason":"end_turn"})),
+        EngineOutcome::Completed
+    );
+    assert_eq!(
+        stop(json!({"stopReason":"cancelled"})),
+        EngineOutcome::Cancelled
+    );
+    for reply in [
+        json!({"stopReason":"refusal"}),
+        json!({"stopReason":"max_tokens"}),
+        json!({"stopReason":"max_turn_requests"}),
+        json!({"stopReason":"something_new"}),
+        json!({"stopReason":7}),
+        json!({}),
+        Value::Null,
+    ] {
+        assert!(
+            matches!(stop(reply.clone()), EngineOutcome::Failed(_)),
+            "{reply}"
+        );
+    }
+}
+
+#[test]
+fn refusal_stop_reason_explains_policy_filter_and_preserves_provider_detail() {
+    use super::super::permissions::stop_outcome;
+
+    let EngineOutcome::Failed(bare) = stop_outcome(&json!({ "stopReason": "refusal" })) else {
+        panic!("refusal must fail");
+    };
+    assert!(
+        bare.contains("content-filter") && bare.contains("/compact"),
+        "bare refusal must give actionable guidance: {bare}"
+    );
+
+    let EngineOutcome::Failed(detailed) = stop_outcome(&json!({
+        "stopReason": "refusal",
+        "error": { "message": "Request blocked due to prohibited content guidelines." }
+    })) else {
+        panic!("detailed refusal must fail");
+    };
+    assert!(
+        detailed.contains("Request blocked due to prohibited content guidelines.")
+            && detailed.contains("/compact"),
+        "detailed refusal must keep provider detail and guidance: {detailed}"
+    );
+}
+
+/// OpenCode 1.15.10 against a database a newer OpenCode already migrated fails inside
+/// its own prompt handler and still answers the call: `end_turn`, no updates, no `usage`.
+/// A turn that really ran reports its tokens, so a silent one without them is a failure
+/// to name, not a reply to ask the person to resend.
+#[test]
+fn a_silent_turn_that_reports_no_usage_fails_plainly() {
+    use super::super::permissions::stop_outcome_after;
+    const AGENT: &str = "OpenCode (/opt/homebrew/bin/opencode 1.15.10)";
+    let broken = json!({"stopReason":"end_turn","_meta":{}});
+    let EngineOutcome::Failed(message) = stop_outcome_after(&broken, 0, AGENT) else {
+        panic!("a turn that sent nothing and used nothing must fail");
+    };
+    assert_eq!(
+        message,
+        "OpenCode (/opt/homebrew/bin/opencode 1.15.10) ended the turn without running it. Check its log or update it."
+    );
+    // The same reply after the agent sent something is an ordinary turn.
+    assert_eq!(
+        stop_outcome_after(&broken, 1, AGENT),
+        EngineOutcome::Completed
+    );
+    // A turn that ran reports its tokens even when it said nothing: the run pump's "No reply".
+    let ran = json!({"stopReason":"end_turn","usage":{"inputTokens":124,"outputTokens":0,"totalTokens":8969},"_meta":{}});
+    assert_eq!(stop_outcome_after(&ran, 0, AGENT), EngineOutcome::Completed);
+    // Other endings keep their own words.
+    assert_eq!(
+        stop_outcome_after(&json!({"stopReason":"cancelled"}), 0, AGENT),
+        EngineOutcome::Cancelled
+    );
+}
+
+#[test]
+fn the_agent_is_named_with_its_program_and_version() {
+    let label = |name: &str, version: &str| {
+        super::super::agent_label_for(&(name.into(), version.into()), "/opt/homebrew/bin/opencode")
+    };
+    assert_eq!(
+        label("OpenCode", "1.15.10"),
+        "OpenCode (/opt/homebrew/bin/opencode 1.15.10)"
+    );
+    assert_eq!(label("", ""), "The agent (/opt/homebrew/bin/opencode)");
+}
+
+pub(super) fn grok_driver(target: &str) -> AcpDriver {
+    let known = crate::agents::engines::known::known_engine("grok").unwrap();
+    let mut engine = known.as_custom();
+    engine.target = target.into();
+    AcpDriver::known(engine, known)
+}
+
+#[cfg(unix)]
+fn impostor_grok(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("node_modules/@vibe-kit/grok-cli/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let marker = dir.join("started");
+    let program = bin.join("grok");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\necho started > '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (program, marker)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_that_is_another_cli_is_never_launched() {
+    use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
+    let dir = crate::testing::TempDir::new();
+    let (program, marker) = impostor_grok(dir.path());
+    let driver = grok_driver(&program.to_string_lossy());
+    let refused = |error: CoreError| {
+        let text = error.to_string();
+        assert!(text.contains("another program"), "{text}");
+    };
+    refused(driver.check_launch_available().unwrap_err());
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let spec = RunSpec {
+        run_id: "run".into(),
+        thread_id: "thread".into(),
+        cwd: dir.path().to_path_buf(),
+        checkout: dir.path().to_path_buf(),
+        library: dir.path().to_path_buf(),
+        local_skills: None,
+        prompt: "secret prompt".into(),
+        user_prompt: "secret prompt".into(),
+        context: String::new(),
+        kind: RunKind::Turn,
+        mode: orbyn_contracts::PermissionMode::Supervised,
+        model: None,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
+        resume: None,
+        mcp_url: None,
+        run_dir: dir.path().join("run"),
+        confine: None,
+        crew_task: None,
+        result_schema: None,
+        attachments: Vec::new(),
+    };
+    refused(driver.start_run(spec, tx).await.err().expect("refused"));
+    refused(driver.models().await.unwrap_err());
+    refused(driver.native_session_capabilities().await.unwrap_err());
+    tokio::task::yield_now().await;
+    assert!(!marker.exists(), "the other program was started");
+}
+
+#[tokio::test]
+async fn models_with_missing_cli_does_not_record_start_failed_issue() {
+    use crate::agents::engines::start_issue::{clear_start_issue, start_issue};
+
+    let id = "test-acp-missing-models";
+    clear_start_issue(id);
+    let driver = AcpDriver::new(CustomEngine {
+        id: id.into(),
+        name: "Missing ACP".into(),
+        tier: EngineTier::Acp,
+        target: "orbyn-test-missing-acp-binary".into(),
+        args: Vec::new(),
+    });
+    let error = driver
+        .models()
+        .await
+        .expect_err("missing CLI must fail models");
+    assert!(
+        error.to_string().contains("was not found on this machine"),
+        "{error}"
+    );
+    assert_eq!(
+        start_issue(id),
+        None,
+        "Refresh models must not set a Start failed banner"
+    );
+}

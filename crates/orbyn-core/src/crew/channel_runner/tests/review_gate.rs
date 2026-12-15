@@ -165,7 +165,8 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         .unwrap();
 
     let (b_task, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation(
             &parent.id,
             &profile,
@@ -175,14 +176,16 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
             0,
         )
         .unwrap();
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .try_acquire(&parent.id, "builder", 4)
         .unwrap();
     let b_exec = core
-        .crew_bot_drain
+        .crew
+        .bot_drain
         .grant_execution(&parent.id, "builder")
         .unwrap();
-    core.crew_channels.sync_bot_executing(
+    core.crew.channels.sync_bot_executing(
         &parent.id,
         "builder",
         &b_exec,
@@ -192,7 +195,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         None,
     );
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.active_by_child.insert(
             builder_child.id.clone(),
             ActiveChannelBotRun {
@@ -248,7 +251,8 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
 
     // Empty reviewer reply -> unverified, with a retryable review scope.
     let (r_task, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation(&parent.id, &profile, &reviewer, "review diff", vec![], 0)
         .unwrap();
     assert_eq!(
@@ -256,14 +260,16 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         ThreadChannelState::Reviewing,
         "dispatching Reviewer while Reviewing must preserve Reviewing state"
     );
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .try_acquire(&parent.id, "reviewer", 4)
         .unwrap();
     let r_exec = core
-        .crew_bot_drain
+        .crew
+        .bot_drain
         .grant_execution(&parent.id, "reviewer")
         .unwrap();
-    core.crew_channels.sync_bot_executing(
+    core.crew.channels.sync_bot_executing(
         &parent.id,
         "reviewer",
         &r_exec,
@@ -273,7 +279,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         None,
     );
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.active_by_child.insert(
             reviewer_child.id.clone(),
             ActiveChannelBotRun {
@@ -320,7 +326,8 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
     );
 
     assert!(
-        core.crew_channels
+        core.crew
+            .channels
             .close_substantial_work(&parent.id)
             .is_err()
     );
@@ -341,11 +348,13 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
 
     // 6. TurnBudgetHit pauses task and `"continue"` deterministically re-enqueues it.
     let (tb_task, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation(&parent.id, &profile, &builder, "budget task", vec![], 0)
         .unwrap();
     // Spend the 1-turn budget ahead of drain.
-    core.crew_channels
+    core.crew
+        .channels
         .record_task_turn_started(&parent.id, &tb_task);
     core.drain_project_queues(&project.id).await;
     let paused_bot = core
@@ -370,7 +379,8 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         target_bot_id: None,
     };
     let cont_dec = core
-        .crew_channels
+        .crew
+        .channels
         .post(
             &parent.id,
             &cont_req,
@@ -387,13 +397,14 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         }
     );
     assert_eq!(
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .snapshot(&parent.id, "builder")
             .unwrap()
             .state,
         BotSessionState::Queued
     );
-    assert_eq!(core.crew_channels.task_turns_used(&parent.id, &tb_task), 0);
+    assert_eq!(core.crew.channels.task_turns_used(&parent.id, &tb_task), 0);
 
     core.runs.shutdown().await;
 }

@@ -224,6 +224,47 @@ pub struct AccountSignInResult {
 }
 }
 
+wire_enum! {
+pub enum AccountComputeKind {
+    Single,
+    Fanout,
+    Dag,
+}
+}
+
+wire_enum! {
+pub enum AccountComputeState {
+    WaitingForNode,
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    TimedOut,
+}
+}
+
+wire! {
+/// Only the status and kind cross the local UI boundary, never job or device identifiers.
+pub struct AccountComputeJob {
+    pub state: AccountComputeState,
+    pub kind: AccountComputeKind,
+}
+}
+
+wire! {
+/// A single, uncached snapshot for the signed-in Engineering account.
+pub struct AccountCompute {
+    pub active_nodes: u32,
+    pub total_nodes: u32,
+    pub ready_nodes: u32,
+    pub queued_jobs: u32,
+    pub running_shards: u32,
+    pub paused: bool,
+    pub recent_jobs: Vec<AccountComputeJob>,
+}
+}
+
 wire! {
 pub struct AccountDevice {
     pub id: String,

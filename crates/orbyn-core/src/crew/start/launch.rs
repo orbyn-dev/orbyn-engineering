@@ -175,7 +175,7 @@ impl Core {
         let member = member_of(prefix, &brief)?;
         let run_id = CrewId::new(crate::util::new_id()).map_err(invalid)?;
         // One start at a time, so two briefs cannot both be granted the same paths.
-        let _one_at_a_time = self.crew_starts.lock().await;
+        let _one_at_a_time = self.crew.starts.lock().await;
         // Before anything is stored, routed or started: a crew that spent its turn budget starts
         // no new task, and one whose budget or spend cannot be read starts none either. It never
         // stops a task already running.
@@ -208,7 +208,7 @@ impl Core {
         )?;
         // H10: the live-lease check below and the grants it allows are one step with every other
         // grant, so a member's request cannot slip between them.
-        let _lease_granting = self.crew_lease_grants.lock().await;
+        let _lease_granting = self.crew.lease_grants.lock().await;
         self.refuse_lease_conflict(&brief, &member, now)?;
         // A goal's formal task and its review lanes trust the pre-integration rules,
         // while classification still covers every path in the integrated tree.
