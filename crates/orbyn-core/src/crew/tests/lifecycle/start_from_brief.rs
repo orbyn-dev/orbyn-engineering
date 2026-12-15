@@ -492,7 +492,13 @@ fn a_client_sent_output_is_refused_by_the_wire_type() {
 
 #[test]
 fn a_terminal_block_is_read_whole_and_a_running_one_is_not_found() {
-    let blocks = TerminalBlocks::new(Some(Arc::new(Redactor::default())), "thread", "main");
+    let blocks = TerminalBlocks::new(
+        Some(Arc::new(
+            crate::operations::host_facade::TerminalBlockRedactor(Arc::new(Redactor::default())),
+        )),
+        "thread",
+        "main",
+    );
     let secret = format!("sk-{}", "a1".repeat(12));
     let mut chunk = Vec::new();
     chunk.extend_from_slice(b"\x1b]133;C\x07");

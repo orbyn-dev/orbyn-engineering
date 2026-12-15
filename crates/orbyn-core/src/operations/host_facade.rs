@@ -19,7 +19,7 @@ const LINK_ACTOR: &str = "desktop_link";
 /// How often the shell's picture of running work is brought up to date.
 const ACTIVITY_EVERY: Duration = Duration::from_secs(2);
 
-struct TerminalBlockRedactor(Arc<crate::redaction::Redactor>);
+pub(crate) struct TerminalBlockRedactor(pub(crate) Arc<crate::redaction::Redactor>);
 
 impl BlockRedactor for TerminalBlockRedactor {
     fn dotted(&self, text: &str) -> String {
