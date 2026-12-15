@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, queryPreferences, updatePreferences } from "../api";
 import type { EngineStatus, JsonValue } from "../../../api/types";
-import type { ProviderInstance } from "../../../generated/ProviderInstance";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -17,11 +16,13 @@ import {
   patchInstance,
   readInstance,
   validAuthMethod,
+  validBaseUrl,
   validCompactWindow,
   validGcpLocation,
   validGcpProject,
   validInstanceId,
   validServerUrl,
+  type ProviderInstanceRecord,
 } from "./providerInstanceData";
 import {
   envRowsToRecord,
@@ -37,7 +38,7 @@ import "../ProviderInstances.css";
 
 export interface InstanceStore {
   raw: JsonValue[];
-  instances: ProviderInstance[];
+  instances: ProviderInstanceRecord[];
   /** Writes are blocked while loading, saving, conflicted or when the saved list is ambiguous. */
   disabled: boolean;
   /** A failure from a change with no dialog of its own, such as the In use switch. */
@@ -129,20 +130,23 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   store: InstanceStore;
   /** Provider drivers, to know which settings the instance has. */
   engines: EngineStatus[];
-  instance: ProviderInstance;
+  instance: ProviderInstanceRecord;
   /** Adds a new instance instead of changing a saved one. */
   create?: { program: string; title: string };
   onClose(): void;
-  onSaved?(instance: ProviderInstance): void;
+  onSaved?(instance: ProviderInstanceRecord): void;
 }) {
   const driver = engines.find((engine) => engine.id === instance.driver);
   const local = instance.driver === "_local_acp";
   const isNative = driver?.tier === "native";
+  const claudeDriver = instance.driver === "claude";
   const first = {
     name: instance.name ?? "",
     accent: instance.accent ?? "",
     program: instance.program ?? create?.program ?? "",
     compact: instance.auto_compact_window ?? "",
+    configDir: instance.config_dir ?? "",
+    baseUrl: instance.base_url ?? "",
     args: formatArgs(instance.args ?? []),
     launchArgs: formatArgs(instance.launch_args ?? []),
     serverUrl: instance.server_url ?? "",
@@ -162,6 +166,8 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
       || first.accent !== draft.accent
       || first.program !== draft.program
       || first.compact !== draft.compact
+      || first.configDir !== draft.configDir
+      || first.baseUrl !== draft.baseUrl
       || first.args !== draft.args
       || first.launchArgs !== draft.launchArgs
       || first.serverUrl !== draft.serverUrl
@@ -171,6 +177,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
       || !sameEnvRows(first.envRows, draft.envRows)
       || !sameStringList(first.projects, draft.projects);
   const compactOk = validCompactWindow(draft.compact.trim());
+  const baseUrlOk = !claudeDriver || validBaseUrl(draft.baseUrl.trim());
   const envOk = envRowsValid(draft.envRows);
   const providerFieldsOk = validServerUrl(draft.serverUrl)
     && validAuthMethod(draft.authMethod)
@@ -179,7 +186,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const check = useProgramCheck(draft.program);
   const ids = new Set([...engines.map((engine) => engine.id), ...store.instances.map((entry) => entry.id)]);
   const newId = create ? newInstanceId(local ? "acp" : instance.driver, draft.name, ids) : instance.id;
-  const ready = changed && compactOk && envOk && providerFieldsOk && !check.blocks && !store.disabled && !saving && validInstanceId(newId)
+  const ready = changed && compactOk && baseUrlOk && envOk && providerFieldsOk && !check.blocks && !store.disabled && !saving && validInstanceId(newId)
     && (!requiredProgram(instance.driver) || draft.program.trim() !== "") && (!create || draft.name.trim() !== "");
   const fields = (): Record<string, JsonValue | undefined> => {
     const parsedLaunchArgs = parseArgs(draft.launchArgs);
@@ -188,6 +195,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
       accent: accentColor(draft.accent) ?? undefined,
       program: draft.program.trim() || undefined,
       auto_compact_window: draft.compact.trim() || undefined,
+      ...(claudeDriver ? { config_dir: draft.configDir.trim() || undefined, base_url: draft.baseUrl.trim() || undefined } : {}),
       ...(isNative ? {} : { args: parseArgs(draft.args) }),
       ...(isNative ? {} : { launch_args: parsedLaunchArgs.length > 0 ? parsedLaunchArgs : undefined }),
       environment: envRowsToRecord(draft.envRows),
@@ -200,7 +208,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   };
   const submit = async () => {
     setSaving(true);
-    const next: ProviderInstance = { ...instance, id: newId, enabled: true };
+    const next: ProviderInstanceRecord = { ...instance, id: newId, enabled: true };
     const failure = create
       ? await store.save([...store.raw, { id: newId, driver: instance.driver, enabled: true, ...Object.fromEntries(Object.entries(fields()).filter(([, value]) => value !== undefined)) } as JsonValue])
       : await store.save(patchInstance(store.raw, instance.id, fields()));
@@ -235,12 +243,24 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
         {reason || check.problem ? <small id="instance-program-note" className="err" role="alert">{reason ?? check.problem}</small>
           : check.found ? <small id="instance-program-note" className="hint">{check.found}</small> : null}
       </div>
-      {instance.driver === "claude" ? (
-        <div className={compactOk ? "fld" : "fld error"}>
-          <label htmlFor="instance-compact">Auto-compact window</label>
-          <input id="instance-compact" inputMode="numeric" placeholder="Default" value={draft.compact} spellCheck={false} onChange={(event) => set({ compact: event.target.value })} />
-          {compactOk ? <small className="hint">100,000 to 1,000,000 tokens. Empty uses Claude’s default.</small> : <small className="err">Use 100000 to 1000000.</small>}
-        </div>
+      {claudeDriver ? (
+        <>
+          <div className={compactOk ? "fld" : "fld error"}>
+            <label htmlFor="instance-compact">Auto-compact window</label>
+            <input id="instance-compact" inputMode="numeric" placeholder="Default" value={draft.compact} spellCheck={false} onChange={(event) => set({ compact: event.target.value })} />
+            {compactOk ? <small className="hint">100,000 to 1,000,000 tokens. Empty uses Claude’s default.</small> : <small className="err">Use 100000 to 1000000.</small>}
+          </div>
+          <div className="fld">
+            <label htmlFor="instance-config-dir">Config directory</label>
+            <input id="instance-config-dir" className="mono" placeholder="~/.claude-work" value={draft.configDir} spellCheck={false} onChange={(event) => set({ configDir: event.target.value })} />
+            <small className="hint">Sets CLAUDE_CONFIG_DIR for this account. Empty uses Claude’s default.</small>
+          </div>
+          <div className={baseUrlOk ? "fld" : "fld error"}>
+            <label htmlFor="instance-base-url">Router base URL</label>
+            <input id="instance-base-url" className="mono" placeholder="https://router.example.com" value={draft.baseUrl} spellCheck={false} aria-invalid={baseUrlOk ? undefined : true} onChange={(event) => set({ baseUrl: event.target.value })} />
+            {baseUrlOk ? <small className="hint">Sets ANTHROPIC_BASE_URL for this instance. Empty uses Anthropic directly.</small> : <small className="err">Use an https:// URL or a loopback http:// URL.</small>}
+          </div>
+        </>
       ) : null}
       {isNative ? null : (
         <div className="fld">

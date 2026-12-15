@@ -180,7 +180,7 @@ export function deleteNativeSession(engineId: string, body: { project_id: string
   return request("POST", `/api/engines/${q(engineId)}/native-sessions/delete`, body, signal);
 }
 
-export { ApiFailure, NETWORK_ERROR, api, authHeaders } from "../../api/client";
+export { ApiFailure, NETWORK_ERROR, api, authHeaders, request } from "../../api/client";
 export { serviceUrl } from "../../api/origin";
 export { semStatus } from "../../api/sem";
 export { inDesktopApp, onShellChange } from "../../api/shell";

@@ -275,7 +275,12 @@ pub(super) async fn begin(
         .request("open", open)
         .await
         .map_err(BeginError::Open)?;
-    let text = HostDriver::message(family, spec);
+    let raw_text = HostDriver::message(family, spec);
+    let text = if family == "claude" && spec.kind == RunKind::Turn {
+        crate::agents::driver::claude::args::apply_effort_prompt(raw_text, spec.effort.as_deref())
+    } else {
+        raw_text.to_owned()
+    };
     let message = if matches!(family, "pi" | "cursor") && !spec.attachments.is_empty() {
         let attachments: Vec<String> = spec
             .attachments

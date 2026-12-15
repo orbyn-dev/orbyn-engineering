@@ -8,7 +8,12 @@ const isStringRecord = (value: unknown): value is Record<string, string> =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     && Object.values(value).every((item) => typeof item === "string");
 
-export function readInstance(value: JsonValue): ProviderInstance | null {
+export type ProviderInstanceRecord = ProviderInstance & {
+  config_dir?: string | null;
+  base_url?: string | null;
+};
+
+export function readInstance(value: JsonValue): ProviderInstanceRecord | null {
   if (!value || typeof value !== "object" || Array.isArray(value) || typeof value.id !== "string" || typeof value.driver !== "string") return null;
   return {
     id: value.id,
@@ -18,6 +23,8 @@ export function readInstance(value: JsonValue): ProviderInstance | null {
     ...(typeof value.accent === "string" ? { accent: value.accent } : {}),
     ...(typeof value.program === "string" ? { program: value.program } : {}),
     ...(typeof value.auto_compact_window === "string" ? { auto_compact_window: value.auto_compact_window } : {}),
+    ...(typeof value.config_dir === "string" ? { config_dir: value.config_dir } : {}),
+    ...(typeof value.base_url === "string" ? { base_url: value.base_url } : {}),
     ...(isStringArray(value.args) ? { args: value.args } : {}),
     ...(isStringRecord(value.environment) ? { environment: value.environment } : {}),
     ...(isStringArray(value.projects) ? { projects: value.projects } : {}),
@@ -49,6 +56,24 @@ export const validInstanceId = (id: string) => /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.t
 export const accentColor = (value: string) => /^#[\da-f]{6}$/i.test(value) ? value.toLowerCase() : null;
 /** Six digits from 100000, or exactly 1000000; empty uses Claude's default. */
 export const validCompactWindow = (value: string) => value === "" || value === "1000000" || /^[1-9]\d{5}$/.test(value);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const hasControlOrWhitespace = (value: string) =>
+  /\s/.test(value) || [...value].some((ch) => { const code = ch.charCodeAt(0); return code <= 0x1f || code === 0x7f; });
+/** Empty uses Anthropic directly; otherwise requires https:// or loopback http:// with no userinfo. */
+export function validBaseUrl(value: string): boolean {
+  if (value === "") return true;
+  if (value.length > 2048 || hasControlOrWhitespace(value)) return false;
+  if (!/^https?:\/\//i.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    if (parsed.protocol === "https:") return parsed.hostname.length > 0;
+    if (parsed.protocol === "http:") return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+    return false;
+  } catch {
+    return false;
+  }
+}
 /** The six colours the instance editor offers. */
 export const INSTANCE_COLORS = ["#ef4444", "#f59e0b", "#16a34a", "#3b82f6", "#a855f7", "#64748b"] as const;
 /** Arguments as one line: an argument with spaces or quotes is written in double quotes. */

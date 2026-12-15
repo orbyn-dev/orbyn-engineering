@@ -62,6 +62,29 @@ fn version_options_and_limits_are_checked_before_launch() {
     ));
 }
 
+#[test]
+fn args_normalizes_ultracode_and_omits_ultrathink_effort() {
+    let dir = ProbeDir::new().unwrap();
+    let mut ultracode = spec("summary");
+    ultracode.effort = Some("ultracode".into());
+    let built: Vec<String> = args(&ultracode, dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    let idx = built.iter().position(|a| a == "--effort").unwrap();
+    assert_eq!(built[idx + 1], "xhigh");
+
+    let mut ultrathink = spec("summary");
+    ultrathink.effort = Some("ultrathink".into());
+    let built: Vec<String> = args(&ultrathink, dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert!(!built.iter().any(|a| a == "--effort"));
+}
+
 #[tokio::test]
 async fn synthetic_cli_receives_exact_controls_and_preserves_actual_usage_on_rejection() {
     let dir = crate::testing::TempDir::new();

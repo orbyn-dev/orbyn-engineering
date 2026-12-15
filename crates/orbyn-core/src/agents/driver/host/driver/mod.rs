@@ -12,6 +12,7 @@ use crate::agents::driver::{EngineDriver, EngineProbe, ModelCatalog, ProbeDir, R
 use crate::error::{CoreError, Result};
 
 mod catalog;
+mod claude;
 mod engine_driver;
 use catalog::*;
 
@@ -47,6 +48,10 @@ pub(super) fn always_sdk() -> PathSetting {
 /// Non-secret check for whether a credential is saved in the OS keychain.
 pub type SavedKeyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Lookup for a Claude instance's router auth token (`ANTHROPIC_AUTH_TOKEN`) at spawn time.
+pub type RouterTokenLookup =
+    Arc<dyn Fn(&str) -> Option<crate::credentials::SpawnSecret> + Send + Sync>;
+
 pub struct HostDriver {
     pub(super) inner: Arc<dyn EngineDriver>,
     pub(super) pool: Arc<Pool>,
@@ -59,6 +64,18 @@ pub struct HostDriver {
     pub(super) path: PathSetting,
     pub(super) has_saved_key: Option<SavedKeyCheck>,
     pub(super) cursor_auth_dir: Option<PathBuf>,
+    /// Person's opt-in to Claude's modern task tools (`ORBYN_CLAUDE_TASK_TOOLS=1`).
+    pub(super) claude_task_tools: bool,
+    /// Optional token threshold before Claude auto-compacts.
+    pub(super) auto_compact_window: Option<u32>,
+    /// Named Claude instance id, when this driver serves a `ProviderInstance`.
+    pub(super) instance_id: Option<String>,
+    /// Optional explicit `CLAUDE_CONFIG_DIR` for a Claude instance.
+    pub(super) claude_config_dir: Option<String>,
+    /// Optional explicit `ANTHROPIC_BASE_URL` for a Claude instance.
+    pub(super) claude_base_url: Option<String>,
+    /// Optional keychain lookup for `ANTHROPIC_AUTH_TOKEN` when `claude_base_url` is set.
+    pub(super) claude_router_token: Option<RouterTokenLookup>,
     /// Tests read the Claude history from a fixture root instead of the person's folder.
     #[cfg(test)]
     pub(super) history_root: Option<PathBuf>,
@@ -171,6 +188,12 @@ impl HostDriver {
             path: always_sdk(),
             has_saved_key: None,
             cursor_auth_dir: None,
+            claude_task_tools: false,
+            auto_compact_window: None,
+            instance_id: None,
+            claude_config_dir: None,
+            claude_base_url: None,
+            claude_router_token: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -187,6 +210,12 @@ impl HostDriver {
             path: always_sdk(),
             has_saved_key: None,
             cursor_auth_dir: None,
+            claude_task_tools: false,
+            auto_compact_window: None,
+            instance_id: None,
+            claude_config_dir: None,
+            claude_base_url: None,
+            claude_router_token: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -217,6 +246,41 @@ impl HostDriver {
     #[must_use]
     pub fn with_path(mut self, path: PathSetting) -> Self {
         self.path = path;
+        self
+    }
+
+    /// Sets the person's opt-in to Claude's modern task tools for SDK runs.
+    #[must_use]
+    pub fn with_claude_task_tools(mut self, enabled: bool) -> Self {
+        self.claude_task_tools = enabled;
+        self
+    }
+
+    /// Sets the optional auto-compact token window for Claude SDK runs.
+    #[must_use]
+    pub fn with_auto_compact_window(mut self, window: Option<u32>) -> Self {
+        self.auto_compact_window = window;
+        self
+    }
+
+    /// Sets per-instance Claude account and router configuration for SDK runs.
+    #[must_use]
+    pub fn with_claude_instance(
+        mut self,
+        instance_id: Option<String>,
+        config_dir: Option<String>,
+        base_url: Option<String>,
+    ) -> Self {
+        self.instance_id = instance_id;
+        self.claude_config_dir = config_dir;
+        self.claude_base_url = base_url;
+        self
+    }
+
+    /// Sets the keychain lookup used for `ANTHROPIC_AUTH_TOKEN` on unconfined router runs.
+    #[must_use]
+    pub fn with_claude_router_token(mut self, lookup: RouterTokenLookup) -> Self {
+        self.claude_router_token = Some(lookup);
         self
     }
 

@@ -31,6 +31,11 @@ const GATED: &[&str] = &[
     "auth/status",
     "auth/logout",
     "auth/cancel",
+    "mcpCall",
+    "mcpToolInfo",
+    "mcpAuthenticate",
+    "mcpSubmitOAuthCallback",
+    "mcpReconnect",
 ];
 
 /// Whether `request` needs a capability the host must have announced.

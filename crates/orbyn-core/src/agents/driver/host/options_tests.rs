@@ -3,7 +3,7 @@ use std::path::Path;
 use orbyn_contracts::PermissionMode;
 use serde_json::json;
 
-use super::{claude, muse};
+use super::{ClaudeAccountOptions, claude, claude_with, muse};
 use crate::agents::driver::host::support::run_spec;
 
 #[test]
@@ -27,7 +27,15 @@ fn nothing_ever_skips_asking() {
     let mut spec = run_spec();
     for mode in orbyn_contracts::PermissionMode::ALL.iter().copied() {
         spec.mode = mode;
-        assert_eq!(claude(&spec, None)["sdk"]["permissionMode"], "default");
+        let expected = if mode == PermissionMode::Auto
+            && !crate::agents::driver::claude::parity::auto_mode::is_auto_mode_disabled(
+                &spec.cwd, None,
+            ) {
+            "auto"
+        } else {
+            "default"
+        };
+        assert_eq!(claude(&spec, None)["sdk"]["permissionMode"], expected);
     }
 }
 
@@ -142,4 +150,67 @@ fn deepseek_acp_options_emit_permission_mode_env_model_effort_and_mcp_servers() 
         assert_eq!(mcp.len(), 1);
         assert_eq!(mcp[0]["name"], "orbyn_engineering");
     }
+}
+
+#[test]
+fn claude_with_sets_config_dir_and_router_env_in_sdk_env() {
+    let dir = crate::testing::TempDir::new();
+    let cfg = dir.path().join("claude-work");
+    std::fs::create_dir_all(&cfg).unwrap();
+
+    let spec = run_spec();
+    let options = claude_with(
+        &spec,
+        None,
+        false,
+        None,
+        ClaudeAccountOptions {
+            config_dir: Some(&cfg),
+            base_url: Some("https://openrouter.ai/api"),
+            router_token: Some("sk-router-test"),
+        },
+    );
+    let sdk = &options["sdk"];
+    assert_eq!(
+        sdk["env"]["CLAUDE_CONFIG_DIR"],
+        cfg.to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        sdk["env"]["ANTHROPIC_BASE_URL"],
+        "https://openrouter.ai/api"
+    );
+    assert_eq!(sdk["env"]["ANTHROPIC_API_KEY"], "");
+    assert_eq!(sdk["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-router-test");
+    assert!(
+        !sdk["settings"].to_string().contains("sk-router-test"),
+        "router token must never be serialized into settings"
+    );
+
+    let work = dir.path().join("work");
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let mut confined_spec = run_spec();
+    confined_spec.confine =
+        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
+    let confined = claude_with(
+        &confined_spec,
+        None,
+        false,
+        None,
+        ClaudeAccountOptions {
+            config_dir: Some(&cfg),
+            base_url: Some("https://openrouter.ai/api"),
+            router_token: Some("sk-router-test"),
+        },
+    );
+    assert_eq!(
+        confined["sdk"]["env"]["ANTHROPIC_BASE_URL"],
+        "https://openrouter.ai/api"
+    );
+    assert_eq!(confined["sdk"]["env"]["ANTHROPIC_API_KEY"], "");
+    assert!(
+        confined["sdk"]["env"].get("ANTHROPIC_AUTH_TOKEN").is_none(),
+        "confined runs must never receive ANTHROPIC_AUTH_TOKEN"
+    );
 }

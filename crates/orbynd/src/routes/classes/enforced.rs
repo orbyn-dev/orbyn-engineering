@@ -362,4 +362,18 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "PATCH",
         "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}",
     ),
+    // Claude account sign-in, keychain router tokens, MCP OAuth, and reset credits.
+    ("POST", "/api/engines/{id}/auth/login"),
+    ("POST", "/api/engines/{id}/auth/code"),
+    ("GET", "/api/engines/{id}/auth/status"),
+    ("POST", "/api/engines/{id}/auth/cancel"),
+    ("POST", "/api/engines/{id}/auth/logout"),
+    ("GET", "/api/engines/{id}/router-token"),
+    ("PUT", "/api/engines/{id}/router-token"),
+    ("DELETE", "/api/engines/{id}/router-token"),
+    ("POST", "/api/engines/{id}/mcp/{server}/auth/start"),
+    ("POST", "/api/engines/{id}/mcp/{server}/auth/callback"),
+    ("POST", "/api/engines/{id}/mcp/{server}/reconnect"),
+    ("GET", "/api/engines/{id}/reset-credits"),
+    ("POST", "/api/engines/{id}/reset-credits/redeem"),
 ];

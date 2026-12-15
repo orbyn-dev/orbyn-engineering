@@ -75,6 +75,33 @@ describe("provider instance dialog", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(entries()[0]).toMatchObject({ auto_compact_window: "300000" }));
   });
+  it("saves Claude config directory and router base URL with URL validation", async () => {
+    const user = userEvent.setup(); render(<ProvidersSection />);
+    await settled();
+    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    const dialog = await screen.findByRole("dialog");
+    const configDir = within(dialog).getByRole("textbox", { name: "Config directory" });
+    const baseUrl = within(dialog).getByRole("textbox", { name: "Router base URL" });
+    await user.type(configDir, "~/.claude-work");
+    await user.type(baseUrl, "not-a-url");
+    expect(within(dialog).getByText("Use an https:// URL or a loopback http:// URL.")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    // Non-loopback http:// and URLs with userinfo must be rejected.
+    await user.clear(baseUrl); await user.type(baseUrl, "http://router.example.com");
+    expect(within(dialog).getByText("Use an https:// URL or a loopback http:// URL.")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.clear(baseUrl); await user.type(baseUrl, "https://user:pass@router.example.com");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    // Loopback http:// is accepted.
+    await user.clear(baseUrl); await user.type(baseUrl, "http://localhost:8787");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.clear(baseUrl); await user.type(baseUrl, "https://router.example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(entries()[0]).toMatchObject({
+      config_dir: "~/.claude-work",
+      base_url: "https://router.example.com",
+    }));
+  });
   it("names the reason under the path when the save is refused and leaves the list alone", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);

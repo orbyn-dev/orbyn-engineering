@@ -579,13 +579,12 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
                 })
             }),
     );
-    let app = routes::router(AppState {
-        core: core.clone(),
+    let app = routes::router(AppState::new(
+        core.clone(),
         access,
-        remote: args.remote,
-        ui_dir: args.ui_dir.clone(),
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
+        args.remote,
+        args.ui_dir.clone(),
+    ));
 
     // Attach before readiness so the early parent reader cannot drop a reply
     // sent immediately after the shell receives the ready line. Forward later,
