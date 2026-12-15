@@ -139,7 +139,7 @@ function expectFrameLayout(frames: { body: { left: number; right: number; paddin
   }
 }
 
-/** The three figures share one row, one width and the declared 12px gap. */
+/** The three figures share one row, one width and a divider between adjacent figures. */
 async function expectTiles(page: Page) {
   const tiles = await page.evaluate(() => {
     const grid = document.querySelector(".usage-tiles");
@@ -148,15 +148,16 @@ async function expectTiles(page: Page) {
       gap: parseFloat(getComputedStyle(grid).columnGap),
       boxes: [...grid.children].map((child) => {
         const box = child.getBoundingClientRect();
-        return { top: box.top, left: box.left, right: box.right, width: box.width };
+        return { top: box.top, left: box.left, right: box.right, width: box.width, divider: getComputedStyle(child).borderLeftWidth };
       }),
     };
   });
   expect(tiles.boxes).toHaveLength(3);
-  expect(tiles.gap).toBe(12);
+  expect(tiles.gap).toBe(0);
+  expect(tiles.boxes.map((tile) => tile.divider)).toEqual(["0px", "1px", "1px"]);
   expect(new Set(tiles.boxes.map((box) => Math.round(box.top))).size, "one tile row").toBe(1);
   for (let at = 1; at < tiles.boxes.length; at += 1) {
-    expect(Math.abs(tiles.boxes[at]!.left - tiles.boxes[at - 1]!.right - 12), "tile gap").toBeLessThanOrEqual(1);
+    expect(Math.abs(tiles.boxes[at]!.left - tiles.boxes[at - 1]!.right), "tile gap").toBeLessThanOrEqual(1);
     expect(Math.abs(tiles.boxes[at]!.width - tiles.boxes[0]!.width), "tile widths").toBeLessThanOrEqual(1);
   }
 }

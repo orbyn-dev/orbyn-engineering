@@ -10,6 +10,7 @@ import type { DiffBookmark } from "./diff/diffBookmark";
 import { DiffPanel } from "./diff/DiffPanel";
 import { FileTab } from "./files/FileTab";
 import { ReviewPanel } from "./review/ReviewPanel";
+import { insertIntoTerminal } from "./terminal/terminalControls";
 import { TerminalDrawerBody } from "./terminal/TerminalDrawerBody";
 
 /** What the open tab shows. */
@@ -39,7 +40,7 @@ export const PanelBody = memo(function PanelBody({
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;
   if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded selection={terminal} onClose={() => onCloseTab?.("terminal")} />;
   if (tab === "activity") return <ActivityDestination key={thread.id} threadId={thread.id} sections={activitySections} />;
-  if (tab === "tools") return <ToolsTab key={thread.id} threadId={thread.id} engine={thread.engine} />;
+  if (tab === "tools") return <ToolsTab key={thread.id} threadId={thread.id} engine={thread.engine} typeIntoTerminal={insertIntoTerminal} />;
   if (tab === "devices") return <DevicesPanel key={thread.id} threadId={thread.id} />;
   if (tab === "crew") return <CrewPanelTab key={thread.id} />;
   if (tab === "review") return <ReviewPanel key={thread.id} threadId={thread.id} />;

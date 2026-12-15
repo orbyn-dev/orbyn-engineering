@@ -600,24 +600,24 @@
 .pull-page .pull-stack {
   padding: 4px 28px;
 }
-/* Tabs, columns and hairline cards live in pullsWorkspace.css. */
 @media (max-width: 899px) {
-  .pull-cols {
+  .pull-page .pull-linked-item { margin-inline: 0; }
+  .pull-page .pull-cols {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
-  .pull-main {
+  .pull-page .pull-main {
     padding-right: 0;
   }
-  .pull-side {
+  .pull-page .pull-side {
     padding-left: 0;
     padding-top: 16px;
     border-left: 0;
     border-top: 1px solid var(--color-divider);
   }
   .pull-meta,
-  .pull-page-tabs,
-  .pull-page-body,
+  .pull-page .pull-page-tabs,
+  .pull-page .pull-page-body,
   .pull-page .pull-page-skel,
   .pull-page .pull-stack,
   .pull-page > .loading,

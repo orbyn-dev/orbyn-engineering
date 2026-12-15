@@ -1,4 +1,4 @@
-import { BookOpen, Brain, FileSearch, Plug, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import { ArrowLeft, BookOpen, Brain, FileSearch, Library, Plug, RefreshCw, Settings, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { api } from "./api";
 import { topics } from "../../lib/dataRefresh";
@@ -8,6 +8,7 @@ import { navigate } from "../../product/state/route";
 import { engineById, useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { Empty } from "../../product/ui/states";
+import { LibraryPanel, useLibraryOffered, type TypeIntoTerminal } from "../library";
 import { CodeRunsList } from "../codemode";
 import { ToolsList } from "./ToolsList";
 import { NOT_REPORTED_CODE } from "./notReported";
@@ -102,9 +103,31 @@ function LastRead({ data }: { data: EngineTools }) {
   );
 }
 
-/** The side panel's Tools tab: what the thread's engine has, grouped, read-only. */
-export function ToolsTab({ threadId, engine }: { threadId: string; engine: string }) {
-  return <ThreadTools key={threadId} threadId={threadId} engine={engine} />;
+type ToolsProps = { threadId: string; engine: string };
+
+/** The panel supplies its terminal adapter. Library shares this tab and never replaces its engine report. */
+export function ToolsTab({ threadId, engine, typeIntoTerminal }: ToolsProps & { typeIntoTerminal?: TypeIntoTerminal }) {
+  return typeIntoTerminal
+    ? <ToolsWithLibrary key={threadId} threadId={threadId} engine={engine} typeIntoTerminal={typeIntoTerminal} />
+    : <ThreadTools key={threadId} threadId={threadId} engine={engine} />;
+}
+
+function ToolsWithLibrary({ threadId, engine, typeIntoTerminal }: ToolsProps & { typeIntoTerminal: TypeIntoTerminal }) {
+  const offered = useLibraryOffered();
+  const [open, setOpen] = useState(false);
+  const showing = offered && open;
+  const Icon = showing ? ArrowLeft : Library;
+  return (
+    <>
+      {offered && (
+        <Button small tone="quiet" icon={<Icon size={14} aria-hidden />} onClick={() => setOpen(!showing)}>
+          {showing ? "Back to Tools" : "Library"}
+        </Button>
+      )}
+      <div hidden={showing}><ThreadTools threadId={threadId} engine={engine} /></div>
+      {showing && <LibraryPanel threadId={threadId} typeIntoTerminal={typeIntoTerminal} />}
+    </>
+  );
 }
 
 function ThreadTools({ threadId, engine }: { threadId: string; engine: string }) {
