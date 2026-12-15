@@ -1,7 +1,7 @@
 import type { ModelInfo, PermissionMode, Thread } from "../../../../api/types";
 import type { MenuItem } from "../../../../ui/Menu";
 import { ACCESS, type AccessView, type useTraitsMenu } from "./ComposerTraits";
-import { effortButton } from "../composerConstants";
+import { effortButton, toolbarEffort, toolbarModel } from "../composerConstants";
 
 /** The footer's controls, folded into one menu on a narrow composer. */
 export function controlsMenuItems({
@@ -29,7 +29,7 @@ export function controlsMenuItems({
 }): MenuItem[] {
   return [
     {
-      label: `${model?.label ?? thread.model ?? engineName}${effortShown ? ` · ${effortLevel?.label ?? "Default"}` : ""}`,
+      label: `${toolbarModel(model?.label ?? thread.model ?? engineName)}${effortShown ? ` · ${toolbarEffort(effortLevel?.label ?? "Default")}` : ""}`,
       disabled: busy,
       onSelect: () => document.querySelector<HTMLElement>("form.composer [data-model-trigger]")?.click(),
     },

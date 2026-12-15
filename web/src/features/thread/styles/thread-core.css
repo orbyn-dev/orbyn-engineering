@@ -222,8 +222,12 @@
 .transcript-wrap .jump {
   flex: none;
   align-self: center;
-  margin-block: 4px;
+  margin-block: 6px 10px;
+  height: auto;
   min-height: 32px;
+  max-width: calc(100% - 24px);
+  line-height: 1.35;
+  white-space: normal;
   padding-inline: 12px;
   border-radius: var(--radius-pill);
   background: var(--color-raised);
@@ -492,4 +496,4 @@
 .live-work > summary::-webkit-details-marker { display: none; }
 .live-work > summary:hover { background: var(--color-rowHover); }
 .live-work[open] > summary > svg { transform: rotate(90deg); }
-.live-work > :not(summary) { margin: 4px 0 8px 42px; overflow-wrap: anywhere; }
+.live-work > :not(summary) { margin: 4px 0 8px 0; overflow-wrap: anywhere; }

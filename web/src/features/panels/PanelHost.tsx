@@ -22,7 +22,7 @@ import { PanelEmpty } from "./strip/PanelEmpty";
 import { PanelResizer } from "./strip/PanelResizer";
 import "./strip/panelWorkflow.css";
 import { PanelTabBar } from "./strip/PanelTabBar";
-import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
+import { deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
 import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, fileTabFolders, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
@@ -32,7 +32,7 @@ import { useLayoutWidth } from "../../lib/useLayout";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useAgentWaiting, useDevicesEntry } from "../devices";
-import { useCrewPanelFocus, useCrewPreview } from "../crew";
+import { useCrewPreview } from "../crew";
 
 export { PanelResizer };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
@@ -312,10 +312,7 @@ export function PanelHost({
     const secondaryItems = [
       ...SECONDARY_ORDER.map(launcherItem).filter((item): item is MenuItem => item !== null),
       ...devicesItem,
-      ...(crewPreview ? [crewViewsItem((view) => {
-        useCrewPanelFocus.getState().ask(view);
-        reopenTab("crew");
-      })] : []),
+      ...(crewPreview ? [launcherItem("crew")].filter((item): item is MenuItem => item !== null) : []),
     ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item));
     const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
     return [

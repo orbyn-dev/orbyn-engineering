@@ -348,7 +348,9 @@ export function Composer({
               stop={stop}
               snapshotButton={snapshot.button}
               modeToggle={<>
-                <BotFace role="chief_of_staff" size={28} label="Chief of Staff" state={busy ? "working" : "idle"} />
+                <span title="Chief of Staff" className="composer-chief">
+                  <BotFace role="chief_of_staff" size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
+                </span>
                 {crew.modeToggle}
               </>}
             />

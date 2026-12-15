@@ -1,7 +1,9 @@
 import { PreparationRetryButton, ResendButton } from "../banners/ThreadBanners";
 import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
-import { failureIsRefusal, failureWantsResend } from "../prompts/runFailures";
+import { isHistoricalRecord } from "../crew/AskChief";
+import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
+import { failureWantsResend } from "../prompts/runFailures";
 import {
   Brain,
   Check,
@@ -42,8 +44,6 @@ import { turnOutcomeText, workSegments } from "../tools/toolCalls";
 import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
-import { BotFace } from "../../crew";
-import { useConnectionKind } from "../../../product/state/connection";
 import { BotResultRow } from "../crew/BotResultRow";
 import { ClaudeHostActions, useHostFor } from "../../enginehost";
 import { isClaudeEngine, useClaudeEnginePath } from "../../../product/engines/claudePath";
@@ -230,12 +230,11 @@ function Notice({ item }: { item: NoticeItem }) {
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engine = useWorkspace((state) => (thread ? state.engines.data?.find((entry) => entry.id === thread.engine) : undefined));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
-  // A failed side question says so and offers Retry, which asks it again (x-side-error),
-  // except on policy/content-filter refusals where replaying the same input will fail again.
+  // Preserve the history and provider reason without offering a direct send.
   const sideQuestion = thread?.lifecycle?.relation === "side";
-  const refusal = failureIsRefusal(item.text, item.code);
-  // A failure with nothing to retry sends the message again instead.
-  const resendable = (sideQuestion && !refusal) || failureWantsResend(item.text);
+  const record = isHistoricalRecord(thread);
+  const quota = usageLimitCopy(item.text);
+  const resendable = !record && !quota && failureWantsResend(item.text);
   const hostFailure = !!threadId && CLAUDE_HOST_FAILURES.has(item.code ?? "") && !!thread && isClaudeEngine(thread.engine, engine?.instance_of);
   if (item.code === "run_stopped") {
     return (
@@ -275,15 +274,15 @@ function Notice({ item }: { item: NoticeItem }) {
       <OctagonAlert size={16} aria-hidden />
       <div>
         <strong>{sideQuestion ? "Couldn’t answer" : "Run failed"}</strong>
-        <p>{item.text}</p>
-        {item.code && !preparation && !resendable && !hostFailure ? <Pill>{item.code}</Pill> : null}
+        <p>{quota ?? item.text}</p>
+        {!record && !quota && item.code && !preparation && !resendable && !hostFailure ? <Pill>{item.code}</Pill> : null}
         {resendable && threadId ? (
           <div className="notice-actions">
-            <ResendButton threadId={threadId} seq={item.seq} label={sideQuestion ? "Retry" : "Resend"} />
+            <ResendButton threadId={threadId} seq={item.seq} label="Resend" />
           </div>
         ) : null}
-        {hostFailure && threadId ? <ClaudeHostFailureActions threadId={threadId} code={item.code} /> : null}
-        {threadId && item.runId && item.code === "workspace_preparation_failed"
+        {!record && hostFailure && threadId ? <ClaudeHostFailureActions threadId={threadId} code={item.code} /> : null}
+        {!record && threadId && item.runId && item.code === "workspace_preparation_failed"
           ? <PreparationRetryButton threadId={threadId} runId={item.runId} /> : null}
       </div>
     </div>
@@ -413,7 +412,6 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
 /** The same run summary at the Chat edge and inside side conversations. */
 export function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) {
   const now = useNow(true);
-  const connection = useConnectionKind();
   const tool = tools.length === 1 ? tools[0] : null;
   const activity = tool ? traceTool(tool).action : null;
   const action = activity ? {
@@ -423,9 +421,6 @@ export function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) 
   return (
     <details className="live-work">
       <summary className="run-status-row">
-        <BotFace role="chief_of_staff" size={28} state={tools.length ? "working" : "thinking"}
-          activity={activity === "edit" ? "edit" : activity === "command" ? "run" : activity === "read" ? "read" : undefined}
-          animated={connection ? false : undefined} />
         <span className="run-status" role="status">{action ?? (tools.length ? tools.length + " tools running" : "Thinking")}</span>
         <span className="run-status-detail" aria-live="off">{elapsed(row.since, now)}</span>
         <ChevronRight size={14} aria-hidden />
