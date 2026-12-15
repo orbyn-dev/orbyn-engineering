@@ -7,6 +7,7 @@ mod asks;
 mod background;
 mod control;
 mod cursor;
+mod cursor_parity;
 mod muse;
 mod pi;
 mod pi_attachments;

@@ -240,9 +240,9 @@ impl CursorMapper {
                     self.saw_model_usage = true;
                 }
             }
-            // `step-started`, `user-message-appended` and `tool-requests-listed` say
-            // nothing the timeline shows: the core records steers itself, and a step is
-            // not a message. Anything unknown is ignored for forward compatibility.
+            Some("generated-image") => events.extend(result::generated_image_event(update)),
+            // `step-started`, `user-message-appended` and `tool-requests-listed` say nothing
+            // the timeline shows; anything unknown is ignored for forward compatibility.
             _ => {}
         }
         events

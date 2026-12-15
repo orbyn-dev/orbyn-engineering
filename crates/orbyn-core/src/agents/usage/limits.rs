@@ -65,6 +65,10 @@ impl Core {
                 .get("planType")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            billed_cents: report
+                .get("billed_cents")
+                .or_else(|| report.get("billedCents"))
+                .and_then(Value::as_i64),
             limits: report,
         })
     }

@@ -181,4 +181,125 @@ impl Core {
         self.computer.shutdown().await;
         crate::operations::telemetry_export::finish().await;
     }
+
+    fn cursor_host_pool(&self) -> Result<std::sync::Arc<crate::agents::driver::host::Pool>> {
+        self.engines.cursor_host_pool().ok_or_else(|| {
+            CoreError::EngineUnavailable("The Cursor engine host is not active.".into())
+        })
+    }
+
+    fn stop_cursor_instance_runs(&self, instance_id: Option<&str>) -> usize {
+        let Some(target) = instance_id.filter(|id| !id.is_empty() && *id != "default" && *id != "cursor") else {
+            return self.stop_engine_runs("cursor");
+        };
+        let Ok(runs) = self.store.active_run_engines() else {
+            return 0;
+        };
+        let mut stopped = 0;
+        for (run_id, engine) in runs {
+            if engine == target && self.runs.cancel(&run_id).is_ok() {
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
+    fn normalize_cursor_instance_id(instance_id: Option<&str>) -> Result<Option<String>> {
+        let id = crate::agents::driver::host::cursor::validate_instance_id(instance_id)?;
+        Ok(match id.as_deref() {
+            Some("cursor") | Some("default") => None,
+            _ => id,
+        })
+    }
+
+    /// Option B per-instance Cursor browser sign-in status. Never returns API keys or tokens.
+    pub async fn cursor_auth_status(
+        &self,
+        instance_id: Option<&str>,
+    ) -> Result<orbyn_contracts::CursorAuthStatus> {
+        let id = Self::normalize_cursor_instance_id(instance_id)?;
+        let state_dir = crate::agents::driver::host::cursor::ensure_state_dir(
+            &self.config.data_dir,
+            id.as_deref(),
+        )?;
+        let pool = self.cursor_host_pool()?;
+        crate::agents::driver::host::cursor::auth_status(&pool, id.as_deref(), Some(&state_dir))
+            .await
+    }
+
+    /// Starts Option B per-instance Cursor browser sign-in, returning the browser URL when pending.
+    pub async fn cursor_auth_login(
+        &self,
+        instance_id: Option<&str>,
+        open_browser: bool,
+    ) -> Result<orbyn_contracts::CursorAuthLoginStart> {
+        let id = Self::normalize_cursor_instance_id(instance_id)?;
+        let state_dir = crate::agents::driver::host::cursor::ensure_state_dir(
+            &self.config.data_dir,
+            id.as_deref(),
+        )?;
+        let pool = self.cursor_host_pool()?;
+        crate::agents::driver::host::cursor::auth_login(
+            &pool,
+            id.as_deref(),
+            Some(&state_dir),
+            open_browser,
+        )
+        .await
+    }
+
+    /// Stops running Cursor threads for the instance before clearing its saved browser credentials.
+    pub async fn cursor_auth_logout(
+        &self,
+        instance_id: Option<&str>,
+    ) -> Result<orbyn_contracts::CursorAuthLogoutResponse> {
+        let id = Self::normalize_cursor_instance_id(instance_id)?;
+        let state_dir = crate::agents::driver::host::cursor::ensure_state_dir(
+            &self.config.data_dir,
+            id.as_deref(),
+        )?;
+        let pool = self.cursor_host_pool()?;
+        let stopped = self.stop_cursor_instance_runs(id.as_deref());
+        let (status, cleared) = crate::agents::driver::host::cursor::auth_logout(
+            &pool,
+            id.as_deref(),
+            Some(&state_dir),
+        )
+        .await?;
+        Ok(orbyn_contracts::CursorAuthLogoutResponse {
+            status,
+            cleared,
+            stopped: u32::try_from(stopped).unwrap_or(u32::MAX),
+            instance_id: id,
+        })
+    }
+
+    /// Cancels an in-progress Cursor browser sign-in flow for the instance.
+    pub async fn cursor_auth_cancel(
+        &self,
+        instance_id: Option<&str>,
+    ) -> Result<orbyn_contracts::CursorAuthCancelResponse> {
+        let id = Self::normalize_cursor_instance_id(instance_id)?;
+        let state_dir = crate::agents::driver::host::cursor::ensure_state_dir(
+            &self.config.data_dir,
+            id.as_deref(),
+        )?;
+        let pool = self.cursor_host_pool()?;
+        let cancelled = crate::agents::driver::host::cursor::auth_cancel(
+            &pool,
+            id.as_deref(),
+            Some(&state_dir),
+        )
+        .await?;
+        Ok(orbyn_contracts::CursorAuthCancelResponse {
+            cancelled,
+            instance_id: id,
+        })
+    }
+
+    /// Discovers Cursor skills from the workspace and user directories via the Cursor engine host.
+    pub async fn cursor_skills(&self, cwd: Option<&Path>) -> Result<Vec<serde_json::Value>> {
+        let pool = self.cursor_host_pool()?;
+        crate::agents::driver::host::cursor::skills(&pool, cwd).await
+    }
 }

@@ -70,6 +70,10 @@ pub struct EngineUsage {
     pub history_path: Option<String>,
     pub models: Vec<ModelUsage>,
     pub days: Vec<DailyUsage>,
+    /// Billed amount in cents reported by the engine's account API for this period, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub billed_cents: Option<i64>,
 }
 }
 
@@ -134,6 +138,10 @@ pub struct EngineLimits {
     /// The subscription plan, when the engine names it.
     #[serde(default)]
     pub plan: Option<String>,
+    /// Billed amount in cents reported by the engine for the current billing period, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub billed_cents: Option<i64>,
 }
 }
 

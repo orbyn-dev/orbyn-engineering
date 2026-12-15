@@ -1,0 +1,58 @@
+/* Grok Build (Cursor) Option B per-instance browser sign-in rows. */
+.cursor-auth-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.cursor-auth-select {
+  min-width: 196px;
+}
+
+.cursor-auth-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.cursor-auth-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--color-borderStrong);
+}
+
+.cursor-auth-link:hover {
+  text-decoration-color: var(--color-text);
+}
+
+.cursor-auth-url {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+  word-break: break-all;
+}
+
+.cursor-auth-code {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-text);
+  background: var(--color-sunken);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+}
+
+.cursor-auth-notice {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+  margin: 0;
+}

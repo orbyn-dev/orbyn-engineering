@@ -58,14 +58,31 @@ pub struct HostDriver {
     pub(super) acp: Option<HostAcpAgent>,
     pub(super) path: PathSetting,
     pub(super) has_saved_key: Option<SavedKeyCheck>,
+    pub(super) cursor_auth_dir: Option<PathBuf>,
     /// Tests read the Claude history from a fixture root instead of the person's folder.
     #[cfg(test)]
     pub(super) history_root: Option<PathBuf>,
 }
 
 impl HostDriver {
+    fn has_cursor_browser_auth(&self) -> bool {
+        if let Some(dir) = &self.cursor_auth_dir {
+            return crate::agents::driver::host::cursor::has_saved_browser_auth(dir, None);
+        }
+        std::env::var_os("ORBYN_CURSOR_AUTH_DIR")
+            .filter(|dir| !dir.is_empty())
+            .is_some_and(|dir| {
+                crate::agents::driver::host::cursor::has_saved_browser_auth(
+                    std::path::Path::new(&dir),
+                    None,
+                )
+            })
+    }
+
     pub(super) fn has_cursor_key(&self) -> bool {
-        has_cursor_login_env() || self.has_saved_key.as_ref().is_some_and(|check| check())
+        has_cursor_login_env()
+            || self.has_saved_key.as_ref().is_some_and(|check| check())
+            || self.has_cursor_browser_auth()
     }
 
     /// Cursor's `models` RPC through the engine host: requires a saved or env API key and
@@ -153,6 +170,7 @@ impl HostDriver {
             acp,
             path: always_sdk(),
             has_saved_key: None,
+            cursor_auth_dir: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -168,6 +186,7 @@ impl HostDriver {
             acp: Some(agent),
             path: always_sdk(),
             has_saved_key: None,
+            cursor_auth_dir: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -177,6 +196,13 @@ impl HostDriver {
     #[must_use]
     pub fn with_saved_key(mut self, has_saved_key: SavedKeyCheck) -> Self {
         self.has_saved_key = Some(has_saved_key);
+        self
+    }
+
+    /// Sets the `<data_dir>/cursor-auth` root for checking Option B browser auth presence.
+    #[must_use]
+    pub fn with_cursor_auth_dir(mut self, dir: PathBuf) -> Self {
+        self.cursor_auth_dir = Some(dir);
         self
     }
 

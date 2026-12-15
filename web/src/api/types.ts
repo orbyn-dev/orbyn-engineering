@@ -141,12 +141,55 @@ export type DeviceUsageSummary = {
   engines: string[];
 };
 
-export type UsageReport = Wired<UsageReportWire> & { devices?: DeviceUsageSummary[]; selected_device?: string };
+export type UsageReport = Omit<Wired<UsageReportWire>, "engines"> & {
+  engines: EngineUsage[];
+  devices?: DeviceUsageSummary[];
+  selected_device?: string;
+};
 export type UsageScanProgress = Wired<UsageScanProgressWire>;
-export type EngineUsage = Wired<EngineUsageWire>;
+export type EngineUsage = Wired<EngineUsageWire> & { billed_cents?: number };
 export type ModelUsage = Wired<ModelUsageWire>;
-export type LimitsOverview = Wired<LimitsOverviewWire>;
-export type EngineLimits = Wired<EngineLimitsWire>;
+export type LimitsOverview = Omit<Wired<LimitsOverviewWire>, "engines"> & {
+  engines: EngineLimits[];
+};
+export type EngineLimits = Wired<EngineLimitsWire> & { billed_cents?: number };
+
+export type CursorAuthState = "logged_in" | "logged_out" | "api_key" | "pending";
+export type CursorAuthSource = "browser" | "env" | "none";
+
+export interface CursorAuthStatus {
+  status: CursorAuthState;
+  source: CursorAuthSource;
+  instance_id?: string;
+  email?: string;
+  backend_url?: string;
+  api_key_expires_at_ms?: number;
+  login_url?: string;
+}
+
+export interface CursorAuthLoginRequest {
+  instance_id?: string;
+  open_browser?: boolean;
+}
+
+export interface CursorAuthLoginStart {
+  status: "pending" | "logged_in";
+  instance_id?: string;
+  login_url?: string;
+  email?: string;
+}
+
+export interface CursorAuthLogoutResponse {
+  status: "logged_out";
+  cleared: boolean;
+  stopped: number;
+  instance_id?: string;
+}
+
+export interface CursorAuthCancelResponse {
+  cancelled: boolean;
+  instance_id?: string;
+}
 export type EngineTools = Wired<EngineToolsWire>;
 export type { ToolEntry } from "../generated/ToolEntry";
 export type { ToolGroup } from "../generated/ToolGroup";
