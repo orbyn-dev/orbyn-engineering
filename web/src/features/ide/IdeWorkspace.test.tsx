@@ -16,7 +16,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../../api/vcsBranch", () => ({ followVcsBranch: vi.fn() }));
 vi.mock("./api", () => ({ checkoutApi: () => api, codeRoots: api.codeRoots }));
 vi.mock("../repos", () => ({ useRepos: () => ({ view: null }), canPickFolder: () => false }));
-vi.mock("../../lib/useLayout", () => ({ useLayoutWidth: () => "wide" }));
+vi.mock("../../lib/useLayout", () => ({ useLayoutWidth: () => window.innerWidth < 900 ? "small" : "wide" }));
 vi.mock("./CodeEditor", () => ({
   CodeEditor: ({ session, doc, locked }: { session: CodeSession; doc: { file: FileContent; text: string }; locked: boolean }) =>
     <textarea aria-label={doc.file.path} readOnly={locked} value={doc.text}
@@ -55,6 +55,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   useIdeMode.setState({ location: null, localMode: "ade" });
   useWorkspace.setState({ projects: { data: null, loading: false, error: null } });
 });
@@ -160,8 +161,43 @@ describe("Code", () => {
     await useIdeMode.getState().openInIde(request);
     render(<IdeWorkspace />);
     await screen.findByRole("textbox", { name: "a.ts" });
-    expect(sessionFor({ ...root, worktreeId: linked.id }).find("a.ts")?.jump).toEqual({ line: 7, column: 9, claimFocus: expect.any(Function) });
+    expect(sessionFor({ ...root, worktreeId: linked.id }).find("a.ts")?.jump).toEqual({ line: 7, column: 9, claimFocus: expect.any(Function), revealEditor: expect.any(Function) });
     expect(sessionFor(root).find("a.ts")).toBeUndefined();
+  });
+
+  it.each(["Terminal", "Search"])("keeps %s visible when a delayed Chat link opens on a narrow screen", async pane => {
+    vi.stubGlobal("innerWidth", 760);
+    let finish!: () => void;
+    api.read.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(file("a.ts")); }));
+    await useIdeMode.getState().openInIde({ project_id: project.id, path: "a.ts", line: 1, column: 1, switch_to_ide: true });
+    render(<IdeWorkspace />);
+    await screen.findByText("Opening a.ts…");
+    if (pane === "Terminal") fireEvent.keyDown(document.body, { key: "`", ctrlKey: true });
+    else {
+      const search = screen.getByRole("button", { name: "Search" });
+      fireEvent.pointerDown(search);
+      fireEvent.click(search);
+    }
+    const tool = pane === "Terminal"
+      ? await screen.findByRole("button", { name: "Close shell wt-main" })
+      : await screen.findByRole("complementary", { name: "Search" });
+    await act(async () => finish());
+    expect(sessionFor(root).store.getState().active).toBe("a.ts");
+    expect(tool).toBeVisible();
+  });
+
+  it.each([true, false])("only reveals an uninterrupted link on successful read (success %s)", async success => {
+    vi.stubGlobal("innerWidth", 760);
+    if (!success) api.read.mockRejectedValueOnce(new Error("File unavailable"));
+    await useIdeMode.getState().openInIde({ project_id: project.id, path: "a.ts", line: 1, column: 1, switch_to_ide: true });
+    render(<IdeWorkspace />);
+    if (success) {
+      expect(await screen.findByRole("textbox", { name: "a.ts" })).toBeVisible();
+      expect(screen.queryByRole("complementary", { name: "Explorer" })).toBeNull();
+    } else {
+      expect(await screen.findByText("File unavailable")).toBeVisible();
+      expect(screen.getByRole("complementary", { name: "Explorer" })).toBeVisible();
+    }
   });
 
   it("retains edits made during a save, without changing another checkout", async () => {

@@ -28,6 +28,8 @@ export const nameOf = (path: string) => path.split("/").pop() || path;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : "Could not complete this action.";
 export const rootKey = (root: CodeRoot) => JSON.stringify([root.projectId, root.repoId, root.worktreeId, root.revision]);
 
+type Jump = Point & { revealEditor?(): boolean };
+
 interface Session {
   docs: Document[];
   active: string | null;
@@ -56,20 +58,25 @@ function createSession(root: CodeRoot) {
     set(s => ({ docs: s.docs.map(doc => doc.file.path === path ? { ...doc, ...patch } : doc) }));
   let read: AbortController | undefined;
 
-  function select(path: string) {
+  // Apply a link's pane change with the successful selection, before the editor
+  // can consume its focus request. A failed or superseded read never reveals it.
+  const panes = (jump?: Jump) =>
+    jump?.revealEditor?.() ? { tool: null, terminal: false } : {};
+
+  function select(path: string, jump?: Jump) {
     read?.abort();
     const { second, active } = get();
-    set({ active: path, diff: null, loading: "", error: "", second: second === path ? active : second });
+    set({ ...panes(jump), active: path, diff: null, loading: "", error: "", second: second === path ? active : second });
   }
 
   const canExpand = (doc: Document) => doc.file.truncated && !dirty(doc) && !doc.saving;
-  async function open(path: string, pin = false, jump?: Point, full = false) {
+  async function open(path: string, pin = false, jump?: Jump, full = false) {
     if (restoreTask) await restoreTask;
     const previous = find(path);
     const retry = previous && unavailableDraft(previous);
     if (previous && !retry && !(full && canExpand(previous))) {
       update(path, { pinned: previous.pinned || pin, ...(jump ? { jump } : {}) });
-      select(path);
+      select(path, jump);
       return;
     }
     read?.abort();
@@ -87,7 +94,7 @@ function createSession(root: CodeRoot) {
           ? recover({ path: file.path, text: current.text, base: current.recoveryBase, point: current.jump }, file)
           : null;
         update(file.path, { ...recovered, pinned: current.pinned || pin, ...(jump ? { jump } : {}) });
-        select(file.path);
+        select(file.path, recovered && unavailableDraft(recovered) ? undefined : jump);
         if (recovered && unavailableDraft(recovered)) set({ error: "Still unavailable. Your recovered draft is read-only." });
         return;
       }
@@ -98,7 +105,7 @@ function createSession(root: CodeRoot) {
       const parents = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join("/"));
       set({
         docs: [...kept, { file, pinned: pin || !!current?.pinned, text: file.content, jump: jump ?? current?.jump }],
-        active: file.path, loading: "", expanded: [...new Set([...get().expanded, ...parents])],
+        ...panes(jump), active: file.path, loading: "", expanded: [...new Set([...get().expanded, ...parents])],
       });
     } catch (error) {
       if (!request.signal.aborted) set({ error: errorText(error), loading: "" });

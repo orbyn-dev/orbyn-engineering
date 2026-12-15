@@ -196,7 +196,7 @@ describe("terminal drawer", () => {
   it("x-term-menu: offers Clear, Copy and Watch from a tab's right-click menu, and End process only while it runs, after the split choices", async () => {
     const user = await show([terminal({})]);
     await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: /npm test/ }) });
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Split right", "Split down", "Clear output", "Copy all output", "Clear all blocks…", "Watch only", "End process"]);
+    expect(Array.from(screen.getByRole("menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).map((item) => item.textContent)).toEqual(["Split right", "Split down", "Clear output", "Copy all output", "Clear all blocks…", "Watch only", "End process"]);
   });
 
   it("disables Clear and Copy for a tab that is not showing, and never says Output copied when nothing was copied", async () => {
@@ -815,7 +815,7 @@ describe("terminal split and vertical split", () => {
     await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (4)" }) });
     expect(screen.getByRole("menuitem", { name: "Split right" })).toBeDisabled();
     expect(screen.getByRole("menuitem", { name: "Split down" })).toBeDisabled();
-    expect(screen.getByRole("menuitem", { name: "Watch only" })).toBeEnabled();
+    expect(screen.getByRole("menuitemcheckbox", { name: "Watch only" })).toBeEnabled();
     expect(screen.getByRole("menuitem", { name: "End process" })).toBeEnabled();
   });
 
@@ -850,7 +850,7 @@ describe("terminal split and vertical split", () => {
       await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (2)" }) });
       expect(screen.getByRole("menuitem", { name: "Split right" })).toBeEnabled();
       expect(screen.getByRole("menuitem", { name: "Split down" })).toBeDisabled();
-      expect(screen.getByRole("menuitem", { name: "Watch only" })).toBeEnabled();
+      expect(screen.getByRole("menuitemcheckbox", { name: "Watch only" })).toBeEnabled();
       expect(screen.getByRole("menuitem", { name: "End process" })).toBeEnabled();
 
       const panelTabsCss = readFileSync(join(process.cwd(), "src/styles/panelTabs.css"), "utf8");

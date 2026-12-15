@@ -140,9 +140,7 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
     if (request && located) {
       useIdeMode.setState({ location: null });
       const session = sessionFor(root);
-      void session.open(located.path, true, linkJump(request, linkFocus.current)).then(() => {
-        if (window.innerWidth < 900) session.store.setState({ tool: null, terminal: false });
-      });
+      void session.open(located.path, true, linkJump(request, linkFocus.current));
     }
     if (request || !choice.revision) remember({ project: project.id, repo, worktree: root.worktreeId, revision: root.revision });
   }, [root, request, located, linkFocus, stale, choice.revision, remember, project.id, repo, trusted]);

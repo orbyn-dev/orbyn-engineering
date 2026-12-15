@@ -33,14 +33,7 @@ export async function openSideChat(parent: Thread, question: string | null) {
   }
 }
 
-/** Closes the open chat; the tab stays. One you never used goes with it, since nothing would find it again. */
+/** No run history does not rule out a draft, an upload, or a start in flight. Only confirmed Delete removes a chat. */
 export function closeSideChat() {
-  const { sideChat, setPrefs } = useUi.getState();
-  const { threads, dropThread } = useWorkspace.getState();
-  const side = sideChat ? threads[sideChat] : undefined;
-  setPrefs({ sideChat: null });
-  if (side && side.active_run === null && side.last_run_state === null) {
-    dropThread(side);
-    void api.deleteThread(side.id).catch(() => undefined);
-  }
+  useUi.getState().setPrefs({ sideChat: null });
 }

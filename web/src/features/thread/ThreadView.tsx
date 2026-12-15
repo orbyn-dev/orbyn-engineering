@@ -19,6 +19,7 @@ import { useEscapeClose } from "../../ui/useEscapeClose";
 import { CrewSummaryCard } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
+import { SideThreadActions } from "./view/SideChatPanel";
 import { openSideChat } from "./view/sideChat";
 import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
@@ -235,6 +236,7 @@ export function ThreadView({ id }: { id: string }) {
           onTogglePanel={() => setPanelOpen(!panelOpen)}
           bots={crewChannel.bots}
         />
+        {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
         <div className="thread-stage" data-hero={hero || undefined} data-connection={connection ?? undefined}>
           {project && !project.trusted ? (

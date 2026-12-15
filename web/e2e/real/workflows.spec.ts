@@ -108,8 +108,14 @@ test("a project script runs in its own terminal, and a watch-only terminal sends
     return (await service.api<{ text: string }>("GET", `/api/threads/${made.id}/terminals/${script.id}/scrollback`)).text;
   }).toContain("from-the-script");
 
-  await page.getByRole("button", { name: "Watch only" }).click();
-  await expect(page.getByRole("button", { name: "Watch only" })).toHaveAttribute("aria-pressed", "true");
+  const menu = page.getByRole("button", { name: "Terminal menu" });
+  const watch = page.getByRole("menuitemcheckbox", { name: "Watch only" });
+  await menu.click();
+  await expect(watch).not.toBeChecked();
+  await watch.click();
+  await menu.click();
+  await expect(watch).toBeChecked();
+  await page.keyboard.press("Escape");
   await page.locator(".xterm").first().click();
   await page.keyboard.type("echo not-sent\n");
   await page.waitForTimeout(300);

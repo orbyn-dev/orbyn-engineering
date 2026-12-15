@@ -5,10 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ENGINE, openDetails, openPanelTab, settled, startProject, toggleTerminal, type Service } from "./service";
 
-/**
- * Cross-platform real-service browser layout specs for the 12 narrow and phone frames against real `orbynd`.
- * Covers horizontal overflow, responsive column/grid stacking, ellipsis truncation, and popover/menu/sheet bounds.
- */
+// Real service layout checks cover overflow, wrapping, responsive grids and overlay bounds.
 
 let service: Service;
 let projectId = "";
@@ -336,7 +333,7 @@ test("usage-claude-windows-narrow: Claude non-reported note and Codex quota bars
       await expectWithinBox(win.locator(".limit-pct"), rowBox);
       await expectWithinBox(win.locator(".limit-end"), rowBox);
     } else {
-      await expectWithinBox(win.locator(".limit-status"), rowBox);
+      await expectWithinBox(win.getByText("Not reported", { exact: true }), rowBox);
     }
   }
 });
@@ -372,7 +369,7 @@ test("usage-providers-narrow: provider limits rows fit 640 px without clipping a
   }
 });
 
-test("details-popover-narrow: opens in the overlay Thread context panel with ellipsized values at 640 px and as a full-screen sheet below 600 px", async ({ page }) => {
+test("details-popover-narrow: opens in the overlay Thread context panel with wrapping values at 640 px and as a full-screen sheet below 600 px", async ({ page }) => {
   test.setTimeout(60_000);
   const thread = await createThread("Narrow details", "very-long-worktree-branch-name-for-narrow-details-ellipsis-check");
   await page.setViewportSize({ width: 640, height: 900 });
@@ -382,7 +379,8 @@ test("details-popover-narrow: opens in the overlay Thread context panel with ell
   await expect(card).toBeVisible();
   const panel = page.getByRole("complementary", { name: "Thread context" });
   await expect(panel).toHaveAttribute("data-mode", "overlay");
-  await expect(panel.getByRole("tab", { name: "Details", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(panel.getByRole("tab", { name: "Activity", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(panel.getByRole("group", { name: "Activity section" }).getByRole("button", { name: "Details", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("dialog", { name: "Thread details" })).toHaveCount(0);
   await expect(panel.locator(".details-grab")).toHaveCount(0);
   // At 640 px the overlay panel defaults to 380 px (capped at 60vw = 384 px).
@@ -395,9 +393,9 @@ test("details-popover-narrow: opens in the overlay Thread context panel with ell
   await expect(branchValue).toBeVisible();
   await expect(branchSub).toBeVisible();
   for (const el of [branchValue, branchSub]) {
-    expect(await el.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe("nowrap");
-    expect(await el.evaluate((node) => getComputedStyle(node).textOverflow)).toBe("ellipsis");
-    expect(await el.evaluate((node) => getComputedStyle(node).overflowX)).toBe("hidden");
+    expect(await el.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe("normal");
+    expect(await el.evaluate((node) => getComputedStyle(node).overflowWrap)).toBe("anywhere");
+    expect(await el.evaluate((node) => node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
     await expectWithinBox(el, popBox);
   }
 
@@ -456,6 +454,7 @@ test("input-narrow: terminal input head, editor, hints, and history popup fit 64
   await expect(page.getByRole("heading", { name: "Terminal input narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
   await toggleTerminal(page);
+  await page.getByRole("button", { name: "Toggle command bar", exact: true }).click();
   const field = page.getByPlaceholder("Type a command, or ask a question");
   await expect(field).toBeVisible({ timeout: 30_000 });
   await noPageHorizontalOverflow(page);
@@ -493,6 +492,7 @@ test("english-narrow: plain-English prompt detection, chip, note, and undo bar w
   await expect(page.getByRole("heading", { name: "English narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
   await toggleTerminal(page);
+  await page.getByRole("button", { name: "Toggle command bar", exact: true }).click();
   const field = page.getByPlaceholder("Type a command, or ask a question");
   await expect(field).toBeVisible({ timeout: 30_000 });
 

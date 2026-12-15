@@ -14,7 +14,7 @@ export function useLinkFocus(request: OpenCodeLocation | null) {
     const cancel = () => owner.abort();
     const options = { capture: true, signal: owner.signal };
     for (const type of ["pointerdown", "keydown", "input"]) {
-      document.addEventListener(type, cancel, options);
+      window.addEventListener(type, cancel, options);
     }
     document.addEventListener("focusin", event => {
       if (event.target !== document.getElementById("main")) cancel();
@@ -28,6 +28,7 @@ export function useLinkFocus(request: OpenCodeLocation | null) {
 export function linkJump(request: OpenCodeLocation, owner: AbortController | null) {
   return {
     line: request.line ?? 1, column: request.column ?? 1,
+    revealEditor: () => !!owner && !owner.signal.aborted && window.innerWidth < 900,
     claimFocus() {
       if (!owner || owner.signal.aborted) return false;
       owner.abort();

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
+import { navigate, parseRoute } from "../../../product/state/route";
 import { useThreadStream } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { engineById, useWorkspace } from "../../../product/state/workspace";
@@ -14,9 +15,18 @@ import { ThreadScope } from "../messages/MessageActions";
 import { Transcript } from "../Transcript";
 import { closeSideChat, openSideChat, showSideChat, sideChatsOf } from "./sideChat";
 
-function SideChat({ side, parent }: { side: Thread; parent: Thread }) {
-  useThreadStream(side.id);
-  const engines = useWorkspace((state) => state.engines.data);
+export function SideThreadActions({ side }: { side: Thread }) {
+  const parentId = side.lifecycle?.parent_thread_id;
+  const parent = useWorkspace((state) => parentId ? state.threads[parentId] : undefined);
+  if (!parent) return null;
+  const leave = () => {
+    const route = parseRoute(window.location.hash);
+    if (route.name === "thread" && route.id === side.id) navigate({ name: "thread", id: parent.id });
+  };
+  return <SideChatActions side={side} parent={parent} leave={leave} />;
+}
+
+function SideChatActions({ side, parent, leave }: { side: Thread; parent: Thread; leave?: () => void }) {
   const dropThread = useWorkspace((state) => state.dropThread);
   const pushToast = useUi((state) => state.pushToast);
   const [deleting, setDeleting] = useState(false);
@@ -28,43 +38,60 @@ function SideChat({ side, parent }: { side: Thread; parent: Thread }) {
     );
   };
   return (
+    <>
+      <div className="side-chat-head" role="group" aria-label="Side chat actions">
+        <Button
+          small
+          tone="quiet"
+          icon={<CornerUpLeft size={14} aria-hidden />}
+          disabled={!used || parent.active_run !== null}
+          title={parent.active_run ? "Available when the thread is idle" : undefined}
+          onClick={bringBack}
+        >
+          Bring back
+        </Button>
+        <Button small tone="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={() => setDeleting(true)}>
+          Delete
+        </Button>
+        <IconButton
+          label="Close Side chat"
+          onClick={() => {
+            leave?.();
+            closeSideChat();
+          }}
+        >
+          <X size={14} aria-hidden />
+        </IconButton>
+      </div>
+      {deleting ? (
+        <ConfirmDialog
+          title="Delete this side chat?"
+          confirmLabel="Delete"
+          tone="danger"
+          onClose={() => setDeleting(false)}
+          onConfirm={async () => {
+            await api.deleteThread(side.id);
+            leave?.();
+            dropThread(side);
+            useUi.getState().setPrefs({ sideChat: null });
+          }}
+        >
+          <p>Its messages are removed. The thread is not changed.</p>
+        </ConfirmDialog>
+      ) : null}
+    </>
+  );
+}
+
+function SideChat({ side, parent }: { side: Thread; parent: Thread }) {
+  useThreadStream(side.id);
+  const engines = useWorkspace((state) => state.engines.data);
+  return (
     <ThreadScope.Provider value={side.id}>
       <div className="side-chat" data-side-chat>
-        <header className="side-chat-head">
-          <Button
-            small
-            tone="quiet"
-            icon={<CornerUpLeft size={14} aria-hidden />}
-            disabled={!used || parent.active_run !== null}
-            title={parent.active_run ? "Available when the thread is idle" : undefined}
-            onClick={bringBack}
-          >
-            Bring back
-          </Button>
-          <Button small tone="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={() => setDeleting(true)}>
-            Delete
-          </Button>
-          <IconButton label="Close Side chat" onClick={closeSideChat}>
-            <X size={14} aria-hidden />
-          </IconButton>
-        </header>
+        <SideChatActions side={side} parent={parent} />
         <Transcript threadId={side.id} active={side.active_run !== null} activeRunId={side.active_run?.id ?? null} />
         <Composer thread={side} engine={engineById(engines, side.engine)} showContext={false} side />
-        {deleting ? (
-          <ConfirmDialog
-            title="Delete this side chat?"
-            confirmLabel="Delete"
-            tone="danger"
-            onClose={() => setDeleting(false)}
-            onConfirm={async () => {
-              await api.deleteThread(side.id);
-              dropThread(side);
-              useUi.getState().setPrefs({ sideChat: null });
-            }}
-          >
-            <p>Its messages are removed. The thread is not changed.</p>
-          </ConfirmDialog>
-        ) : null}
       </div>
     </ThreadScope.Provider>
   );
