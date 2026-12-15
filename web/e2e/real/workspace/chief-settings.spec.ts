@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { settled, startProject, type Service } from "./service";
+import { settled, startProject, type Service } from "../service";
 
 const profilePath = (id: string) => `/api/crew/projects/${id}/profile`;
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
