@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ForgeStatus } from "../../../src/generated/ForgeStatus";
+import type { TrackerRow } from "../../../src/generated/TrackerRow";
 import { startProject } from "../service";
 
-// Keep the real local repository, pull list and disconnected issue trackers.
-// Only forge discovery varies with the host's installed or signed-in CLIs.
+// Forge and tracker discovery independently probe the host CLI. Keep the real
+// repository and lists, fixing only the account states used by these layouts.
 async function githubAccount(page: Page, signedIn: boolean) {
   const forge: ForgeStatus = {
     id: "github", name: "GitHub", program: "gh", installed: true, version: null,
@@ -30,6 +31,12 @@ test("Chat, Work, Inbox and preferences fit the active desktop and phone theme",
   page.on("pageerror", error => errors.push(error.message));
   try {
     await githubAccount(page, true);
+    const trackers: TrackerRow[] = [
+      { tracker: "github", connected: false }, { tracker: "gitlab", connected: false },
+      { tracker: "azure_devops", connected: false }, { tracker: "forgejo", connected: false },
+      { tracker: "linear", connected: false },
+    ];
+    await page.route("**/api/issues/trackers", (route) => route.fulfill({ json: trackers }));
     await page.goto(`${service.page}#/new/${projectId}`);
     await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
     // The shell and the loading announcement can be present before the
@@ -57,6 +64,7 @@ test("Chat, Work, Inbox and preferences fit the active desktop and phone theme",
           await expect(content, label).toBeVisible();
           await expect(content, label).toBeInViewport();
           if (label === "preferences") await expect(themes.getByRole("radio", { name: theme, exact: true })).toBeChecked();
+          if (label === "issues") await expect(page.getByRole("button", { name: "Connect", exact: true })).toHaveCount(trackers.length);
           if (label === "chat") await expect(content).toBeEnabled();
           if (label === "crew") await expect(page.getByRole("button", { name: "Set up with Chief of Staff" })).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme === "Light" ? "light" : "dark");
