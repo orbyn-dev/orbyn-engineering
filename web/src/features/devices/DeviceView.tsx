@@ -2,8 +2,9 @@ import { Camera, ChevronLeft, FoldHorizontal, House, Loader2, Power, RotateCw, S
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
-import { Button, IconButton } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { devicesApi, useApiVersion } from "./api";
 import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, type HingePreset } from "./contract";
 import { useDeviceAgent } from "./agent/useDeviceAgent";
@@ -48,6 +49,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const pending = useRef(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [shot, setShot] = useState<{ id: string; src: string } | null>(null);
+  const viewingShot = shot?.id === device.id && device.state === "booted";
   const [hingeOpen, setHingeOpen] = useState(false);
   const [draft, setDraft] = useState(90);
   const [plannedAgent, setAgent] = useState<DeviceAgentState | null>(null);
@@ -74,10 +76,23 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   // The live screen is the shared hook (`useLiveScreen`): a production read when the detail lists `frame`, a Planned
   // note without it, and the stopped note with Try again after a terminal answer or five failures. The agent state and
   // the typing field reset with the device, as before.
-  const { live, streaming, stopped, retry: restartLive } = useLiveScreen(device.id, device.state === "booted", {
+  const { live, streaming, stopped, retry: restartLive } = useLiveScreen(device.id, device.state === "booted" && !viewingShot, {
     paused: () => busyRef.current,
-    restartKey: `${initialTyping}|${initialText}`,
+    restartKey: `${initialTyping}|${initialText}|${viewingShot}`,
   });
+  useEffect(() => {
+    setShot(null);
+    touch.current = null;
+  }, [device.id, device.state]);
+  useEffect(() => {
+    if (stopped || viewingShot) {
+      setTyping(false);
+      setTyped("");
+      setTypingFailure("");
+      setHingeOpen(false);
+      touch.current = null;
+    }
+  }, [stopped, viewingShot]);
   useEffect(() => {
     setAgent(null);
     setTyping(initialTyping);
@@ -175,7 +190,10 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const showRing = (point: DevicePoint) => {
     if (ringTimer.current) clearTimeout(ringTimer.current);
     setRing({ ...point, id: Date.now() });
-    ringTimer.current = setTimeout(() => setRing(null), 450);
+    ringTimer.current = setTimeout(() => {
+      ringTimer.current = null;
+      setRing(null);
+    }, 450);
   };
 
   const pointAt = (target: Element, clientX: number, clientY: number): DevicePoint => {
@@ -227,7 +245,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   };
 
   const sendText = async (enter: boolean) => {
-    if (typingBusy) return;
+    if (typingBusy || stopped || viewingShot || !streaming) return;
     const text = `${typed}${enter ? "\n" : ""}`;
     if (text === "") return;
     setTypingBusy(true);
@@ -267,7 +285,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       <b>{device.state === "frozen" ? "Not responding" : "The device stopped"}</b>
       <p>{device.state === "frozen" ? frozenSentence(device.unresponsive_secs) : "The device process exited."}</p>
       {device.state === "crashed" && crashedNumbers(device) ? <p className="dev-note">{crashedNumbers(device)}</p> : null}
-      <Button small tone={device.state === "crashed" ? "danger" : "secondary"} disabled={busy} onClick={() => (device.state === "crashed" ? void restart() : setConfirming(true))}>{restartLabel(device.state)}</Button>
+      <NativeButton size="sm" variant={device.state === "crashed" ? "danger" : "secondary"} disabled={busy} onClick={() => (device.state === "crashed" ? void restart() : setConfirming(true))}>{restartLabel(device.state)}</NativeButton>
     </div>
   ) : null;
   const agentDriving = agent?.status === "driving";
@@ -279,16 +297,18 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       <div className="dev-bar">
         <b title={plain(device.name, 60)}>{plain(device.name, 60)}</b>
         <span className="dev-meta">{stateLabel(device.state)}</span>
+        {viewingShot ? <span className="dev-scope">Screenshot · View only</span>
+          : live && !stopped ? <span className="dev-scope">{agentDriving ? "Live · Agent control" : "Live screen"}</span> : null}
         {orientation && device.state !== "booting" ? <span className="dev-orientation" aria-label="Orientation">{orientation}</span> : null}
         {fold ? <span className="dev-posture" aria-label="Posture">{readout(device)}</span> : null}
       </div>
       <div className="dev-stage" data-state={device.state}>
-        {shot?.id === device.id ? <img className="dev-shot" src={shot.src} alt={`Screenshot of ${plain(device.name, 40)}`} /> : device.state === "booting" ? (
-          <div className="dev-starting" role="status"><Loader2 size={16} className="spin" aria-hidden /> Starting…</div>
+        {viewingShot ? <img className="dev-shot" src={shot.src} alt={`Screenshot of ${plain(device.name, 40)}`} /> : device.state === "booting" ? (
+          <div className="dev-starting" role="status"><Loader2 size={16} strokeWidth={1.5} className="spin" aria-hidden /> Starting…</div>
         ) : device.state === "frozen" || device.state === "crashed" ? null : stopped ? (
           <div className="dev-fail" role="status">
             <span>The live screen stopped. Try again.</span>
-            <Button small tone="quiet" disabled={busy} onClick={retryLive}>Try again</Button>
+            <NativeButton size="sm" variant="ghost" disabled={busy} onClick={retryLive}>Try again</NativeButton>
           </div>
         ) : live ? (
           <div
@@ -327,22 +347,26 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         ) : (
           <p className="dev-note">{waitingForFrame ? "Starting the live screen…" : device.state === "booted" ? "No screenshot yet. Live screen is unavailable." : "Live screen is unavailable."}</p>
         )}
-        {agentDriving || agentGranted || agentPaused ? (
+        {!viewingShot && !stopped && (agentDriving || agentGranted || agentPaused) ? (
           <div className="dev-agent" data-status={agent?.status} role="status">
             <span>{agentPaused ? "Paused. You are in control." : `${plain(agent?.name ?? "An agent", 40)} ${agentDriving ? "is using" : "can use"} this device`}</span>
-            <Button small tone="quiet" busy={agentWorking} disabled={busy} onClick={() => void setAgentHold(agentPaused ? "hand_back" : "take_over")}>
+            <NativeButton size="sm" variant="ghost" busy={agentWorking} disabled={busy} onClick={() => void setAgentHold(agentPaused ? "hand_back" : "take_over")}>
               {agentPaused ? "Hand back" : "Take over"}
-            </Button>
+            </NativeButton>
           </div>
         ) : null}
         {overlay}
       </div>
-      {streaming ? (
+      {viewingShot ? (
         <div className="dev-live-actions">
-          <Button small tone="quiet" disabled={busy || typingBusy} aria-pressed={typing} onClick={() => setTyping((open) => !open)}>Type text</Button>
+          <NativeButton size="sm" onClick={() => setShot(null)}>Back to device</NativeButton>
+        </div>
+      ) : streaming && !stopped ? (
+        <div className="dev-live-actions">
+          <NativeButton size="sm" variant="ghost" disabled={busy || typingBusy} aria-pressed={typing} onClick={() => setTyping((open) => !open)}>Type text</NativeButton>
         </div>
       ) : null}
-      {streaming && typing ? (
+      {streaming && !viewingShot && !stopped && typing ? (
         <form className="dev-type" onSubmit={(event) => { event.preventDefault(); void sendText(false); }}>
           <input
             aria-label="Text to type"
@@ -352,52 +376,56 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
             disabled={typingBusy}
             onChange={(event) => setTyped(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
+              if (event.nativeEvent.isComposing || event.key !== "Enter") return;
               event.preventDefault();
               void sendText(true);
             }}
           />
-          <Button small type="submit" disabled={typingBusy}>Send</Button>
+          <NativeButton size="sm" type="submit" disabled={typingBusy}>Send</NativeButton>
         </form>
       ) : null}
       {typingFailure ? <p className="field-error" role="alert">{typingFailure}</p> : null}
-      {device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "booting" || device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : <p className="field-error" role="alert">Could not read what this device can do.</p> : controls && offered ? (
+      {!viewingShot && stopped && controls.screenshot && device.state === "booted" ? (
+        <div className="dev-rail" role="toolbar" aria-label="Device controls">
+          {tool("Screenshot", <Camera size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "screenshot" }, "take a screenshot of"))}
+        </div>
+      ) : viewingShot || stopped ? null : device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "booting" || device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : <p className="field-error" role="alert">Could not read what this device can do.</p> : controls && offered ? (
         <div className="dev-rail" data-agent={agentDriving ? "driving" : undefined} role="toolbar" aria-label="Device controls">
-          {controls.buttons ? <>{tool("Back", <ChevronLeft size={16} aria-hidden />, () => press("back"))}{tool("Home", <House size={16} aria-hidden />, () => press("home"))}{tool("Recents", <Square size={16} aria-hidden />, () => press("recents"))}</> : null}
-          {controls.rotate ? tool("Rotate", <RotateCw size={16} aria-hidden />, rotate) : null}
-          {controls.planned.map((name) => <IconButton key={name} label={`${name} (Unavailable)`} disabled>{name === "Rotate" ? <RotateCw size={16} aria-hidden /> : <House size={16} aria-hidden />}</IconButton>)}
-          {controls.screenshot ? tool("Screenshot", <Camera size={16} aria-hidden />, () => void run({ type: "screenshot" }, "take a screenshot of")) : null}
-          {controls.powerOff ? tool("Power off", <Power size={16} aria-hidden />, () => void run({ type: "power_off" }, "power off")) : null}
+          {controls.buttons ? <>{tool("Back", <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />, () => press("back"))}{tool("Home", <House size={16} strokeWidth={1.5} aria-hidden />, () => press("home"))}{tool("Recents", <Square size={16} strokeWidth={1.5} aria-hidden />, () => press("recents"))}</> : null}
+          {controls.rotate ? tool("Rotate", <RotateCw size={16} strokeWidth={1.5} aria-hidden />, rotate) : null}
+          {controls.planned.map((name) => <IconButton key={name} label={`${name} (Unavailable)`} disabled>{name === "Rotate" ? <RotateCw size={16} strokeWidth={1.5} aria-hidden /> : <House size={16} strokeWidth={1.5} aria-hidden />}</IconButton>)}
+          {controls.screenshot ? tool("Screenshot", <Camera size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "screenshot" }, "take a screenshot of")) : null}
+          {controls.powerOff ? tool("Power off", <Power size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "power_off" }, "power off")) : null}
           {controls.fold ? <span className="dev-sep" aria-hidden /> : null}
-          {controls.fold && fold?.posture !== "closed" ? tool("Fold", <FoldHorizontal size={16} aria-hidden />, () => void run({ type: "fold" }, "fold")) : null}
-          {controls.fold && (closed || fold?.posture == null) ? tool("Unfold", <UnfoldHorizontal size={16} aria-hidden />, () => void run({ type: "unfold" }, "unfold")) : null}
-          {controls.hinge ? tool("Hinge angle", <SlidersHorizontal size={16} aria-hidden />, () => setHingeOpen((open) => !open), { pressed: hingeOpen }) : null}
+          {controls.fold && fold?.posture !== "closed" ? tool("Fold", <FoldHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "fold" }, "fold")) : null}
+          {controls.fold && (closed || fold?.posture == null) ? tool("Unfold", <UnfoldHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "unfold" }, "unfold")) : null}
+          {controls.hinge ? tool("Hinge angle", <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => setHingeOpen((open) => !open), { pressed: hingeOpen }) : null}
         </div>
       ) : null}
-      {controls?.hinge && hingeOpen ? (
+      {!viewingShot && !stopped && controls?.hinge && hingeOpen ? (
         <div className="dev-hinge" role="dialog" aria-label="Hinge angle">
           <div className="dev-hinge-head"><b>Hinge angle</b><span>{draft}°</span></div>
           <input type="range" aria-label="Angle in degrees" min={HINGE_MIN} max={HINGE_MAX} step={1} value={draft} disabled={busy} onChange={(event) => setDraft(clampAngle(Number(event.target.value)))} />
           <div className="dev-hinge-ends"><span>{HINGE_MIN}°</span><span>{HINGE_MAX}°</span></div>
           <div className="dev-presets">
-            <Button small disabled={busy} onClick={() => void run({ type: "hinge", angle: draft }, "set the hinge of")}>Set angle</Button>
-            {PRESETS.map(({ preset, label }) => <Button key={preset} small tone="quiet" disabled={busy} onClick={() => void run({ type: "hinge_preset", preset }, "set the hinge of")}>{label}</Button>)}
+            <NativeButton size="sm" disabled={busy} onClick={() => void run({ type: "hinge", angle: draft }, "set the hinge of")}>Set angle</NativeButton>
+            {PRESETS.map(({ preset, label }) => <NativeButton key={preset} size="sm" variant="ghost" disabled={busy} onClick={() => void run({ type: "hinge_preset", preset }, "set the hinge of")}>{label}</NativeButton>)}
           </div>
           <p className="dev-note">Closed and Open are what Fold and Unfold do. The device answers with the posture it ends in.</p>
         </div>
       ) : null}
       {busy ? <p className="dev-note" role="status">Working on {plain(device.name, 40)}…</p> : null}
       {failure ? (
-        <div className="dev-fail" role="alert"><span>{failure.text}</span><Button small tone="quiet" disabled={busy} onClick={failure.again}>Try again</Button></div>
+        <div className="dev-fail" role="alert"><span>{failure.text}</span><NativeButton size="sm" variant="ghost" disabled={busy} onClick={failure.again}>Try again</NativeButton></div>
       ) : null}
-      <p className="dev-planned"><DeviceToolsButton device={device} live={streaming} /></p>
+      {!viewingShot && <p className="dev-planned"><DeviceToolsButton device={device} live={streaming && !stopped} /></p>}
       {confirming ? (
         <Dialog
           title="Restart this device?"
           onClose={() => setConfirming(false)}
           footer={<>
-            <Button onClick={() => setConfirming(false)} data-dialog-focus>Not now</Button>
-            <Button tone="primary" onClick={() => { setConfirming(false); void restart(); }}>Restart device</Button>
+            <NativeButton onClick={() => setConfirming(false)} data-dialog-focus>Not now</NativeButton>
+            <NativeButton variant="primary" onClick={() => { setConfirming(false); void restart(); }}>Restart device</NativeButton>
           </>}
         >
           <p className="tw-name">{plain(device.name, 40)}</p>

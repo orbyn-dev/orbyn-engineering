@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -141,4 +141,20 @@ describe("crew_ask worker question inbox row", () => {
     expect(input).toBeDisabled();
     expect(submit).toBeDisabled();
   });
+});
+
+it("keeps a reply while disconnected and sends nothing until reconnect", async () => {
+  const { user, row } = await openCrewAsk();
+  const input = within(row).getByRole("textbox", { name: /Reply to Builder/i });
+  const submit = within(row).getByRole("button", { name: "Submit" });
+  await user.type(input, "Keep this draft.");
+  try {
+    act(() => useConnection.setState({ offline: true }));
+    expect(submit).toBeDisabled();
+    expect(input).toHaveValue("Keep this draft.");
+    expect(answerPosts()).toHaveLength(0);
+  } finally {
+    act(() => useConnection.setState({ offline: false }));
+  }
+  expect(submit).toBeEnabled();
 });

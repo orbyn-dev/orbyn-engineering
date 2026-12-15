@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../product/state/draftStore";
+import { useWorkspace } from "../../product/state/workspace";
 import { useUi } from "../../product/state/ui";
 import { SkillsPage } from "./SkillsPage";
 import { resetSkillsStore, useSkillsStore } from "./skillsStore";
@@ -69,7 +70,7 @@ it("hides the pills until the skills carry a category", async () => {
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
   expect(screen.queryByRole("button", { name: "All" })).toBeNull();
-  expect(screen.getByRole("textbox", { name: "Search skills" })).toBeVisible();
+  expect(screen.getByRole("searchbox", { name: "Search skills" })).toBeVisible();
 });
 
 it("shows each card's category", async () => {
@@ -82,7 +83,7 @@ it("shows each card's category", async () => {
 it("searches descriptions and names without regard to case", async () => {
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
-  await userEvent.type(screen.getByRole("textbox", { name: "Search skills" }), "INTERFACES");
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search skills" }), "INTERFACES");
   expect(screen.getByRole("button", { name: /design-review/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /architect/ })).toBeNull();
 });
@@ -97,6 +98,7 @@ it("opens a card with Space and shows only available detail fields", async () =>
   view.rerender(<SkillsPage skill="architect" />);
   expect(screen.getByRole("heading", { name: "architect" })).toHaveFocus();
   expect(screen.getByText("Shape contracts")).toBeVisible();
+  expect(screen.getByText("Built-in library · 123")).toBeVisible();
   expect(screen.queryByText("Used in")).toBeNull();
   expect(screen.queryByText("Files")).toBeNull();
   expect(screen.queryByText("Open folder")).toBeNull();
@@ -106,7 +108,7 @@ it("says what was searched, keeps the filters, and Clear search brings the libra
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
   const status = screen.getByRole("status");
-  await userEvent.type(screen.getByRole("textbox", { name: "Search skills" }), "migrations");
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search skills" }), "migrations");
   // The same element announces it: it was mounted before the text arrived.
   expect(screen.getByRole("status")).toBe(status);
   expect(status).toHaveTextContent("No skills match \u201cmigrations\u201d");
@@ -114,19 +116,19 @@ it("says what was searched, keeps the filters, and Clear search brings the libra
   expect(screen.getByText("0 of 3")).toBeVisible();
   expect(screen.getByRole("button", { name: "All" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /architect/ })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  await userEvent.click(within(status).getByRole("button", { name: "Clear search" }));
   expect(screen.getByRole("button", { name: /architect/ })).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "Search skills" })).toHaveValue("");
+  expect(screen.getByRole("searchbox", { name: "Search skills" })).toHaveValue("");
 });
 
 it("names the selected category when a search finds nothing in it, and Clear search keeps the category", async () => {
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
   await userEvent.click(screen.getByRole("button", { name: "Product design" }));
-  await userEvent.type(screen.getByRole("textbox", { name: "Search skills" }), "migrations");
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search skills" }), "migrations");
   expect(screen.getByRole("status")).toHaveTextContent("No skills match \u201cmigrations\u201d in Product design");
-  await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
-  expect(screen.getByRole("textbox", { name: "Search skills" })).toHaveValue("");
+  await userEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Clear search" }));
+  expect(screen.getByRole("searchbox", { name: "Search skills" })).toHaveValue("");
   // The pill stays selected; the person changes it separately.
   expect(screen.getByRole("button", { name: "Product design" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: /design-review/ })).toBeVisible();
@@ -181,7 +183,7 @@ it("shows one quiet line, and no count, filters or grid, when the library has no
   expect(screen.getByText("No skills in this workspace yet.")).toBeVisible();
   expect(screen.queryByText(/built in/)).toBeNull();
   expect(screen.queryByText("No skills match your search.")).toBeNull();
-  expect(screen.queryByRole("textbox", { name: "Search skills" })).toBeNull();
+  expect(screen.queryByRole("searchbox", { name: "Search skills" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Filter skills" })).toBeNull();
   expect(container.querySelector(".skills-grid")).toBeNull();
 });
@@ -208,7 +210,7 @@ it("goes back from a skill to focus the card that was opened", async () => {
 it("preserves the draft when starting a new thread with an enabled skill", async () => {
   useUi.getState().setDraft(DRAFT_KEY, "Existing work");
   render(<SkillsPage skill="architect" />);
-  await userEvent.click(await screen.findByRole("button", { name: "Use in a new thread" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Use in a new chat" }));
   expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Existing work $architect ");
   expect(window.location.hash).toBe("#/new");
 });
@@ -219,7 +221,7 @@ it.each(["project-b", SCRATCH])("keeps the draft's %s destination and attachment
   const files = [new File(["draft context"], "notes.txt", { type: "text/plain" })];
   useDraftStore.getState().setFiles(files);
   render(<SkillsPage skill="architect" />);
-  await userEvent.click(await screen.findByRole("button", { name: "Use in a new thread" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Use in a new chat" }));
   expect(window.location.hash).toBe(`#/new/${projectId}`);
   expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Existing work $architect ");
   expect(useDraftStore.getState().files).toEqual(files);
@@ -229,7 +231,7 @@ it.each(["project-b", SCRATCH])("keeps the draft's %s destination and attachment
 it("does not offer the thread action for a skill outside the default selection", async () => {
   render(<SkillsPage skill="unknown" />);
   await screen.findByRole("heading", { name: "unknown" });
-  expect(screen.queryByRole("button", { name: "Use in a new thread" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Use in a new chat" })).toBeNull();
 });
 
 it("returns an unknown skill address to the library without displaying invented skill data", async () => {
@@ -261,4 +263,33 @@ it("shows the failure and retries the catalog read", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Catalog unavailable.");
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("button", { name: /architect/ })).toBeVisible();
+});
+
+
+it("keeps a linked project's destination through skill selection and protects a different draft", async () => {
+  const previous = useWorkspace.getState().projects;
+  const initialProject = useUi.getState().draftProject;
+  try {
+    useWorkspace.setState({ projects: { data: [{ id: "docs", name: "Docs", path: "/docs", trusted: true, is_git: true,
+      created_at: "", managed: false, scratch: false }], loading: false, error: null } });
+    useUi.setState({ draftProject: "app" });
+    useUi.getState().setDraft(DRAFT_KEY, "Do not move");
+    window.history.replaceState(null, "", "#/skills?project=docs");
+    const list = render(<SkillsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /architect/ }));
+    expect(window.location.hash).toBe("#/skills/architect?project=docs");
+    const detail = visit(<SkillsPage skill="architect" />, list);
+    expect(await screen.findByRole("button", { name: "Return to draft" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Use in a new chat" })).toBeNull();
+    expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Do not move");
+    act(() => useUi.getState().setDraft(DRAFT_KEY, ""));
+    await userEvent.click(await screen.findByRole("button", { name: "Use in a new chat" }));
+    expect(window.location.hash).toBe("#/new/docs");
+    expect(useUi.getState().draftProject).toBe("docs");
+    expect(useUi.getState().drafts[DRAFT_KEY]).toBe("$architect ");
+    detail.unmount();
+  } finally {
+    useWorkspace.setState({ projects: previous });
+    useUi.setState({ draftProject: initialProject });
+  }
 });

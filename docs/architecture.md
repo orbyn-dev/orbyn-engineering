@@ -12,13 +12,18 @@ credentials.
 | Owner | Path | Owns |
 | --- | --- | --- |
 | Wire contract | `crates/orbyn-contracts` | Serialized types shared with the UI; generated TS in `web/src/generated` |
-| Core | `crates/orbyn-core` | Store, run lifecycle, policy, audit, skills, engines, git, terminal, computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists |
+| Shared utilities | `crates/orbyn-util` | `CoreError`, shared helpers, `util::swr` cache and test helpers |
+| Host | `crates/orbyn-host` | Child processes, child-env scrubbing, confinement, blocks store, terminals, shell and IDE bridge |
+| Store | `crates/orbyn-store` | SQLite durable state, migrations, runs, threads, crew, session plans and scoped settings |
+| Code Mode sandbox | `crates/orbyn-code-sandbox` | QuickJS script executor and TypeScript type-stripper for Code Mode |
+| Core | `crates/orbyn-core` | Run lifecycle, policy, audit, skills, engines, git, crew and computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists; re-exports `store`, `host`, `util` |
 | Service | `crates/orbynd` | HTTP/SSE/WebSocket transport, static UI, access control, CLI entry point |
 | Workspace | `crates/orbyn-core` `project::workspace`, `project::projects` | Library checkout, target boundaries, library updates, project intake |
 | UI | `web` | Task flows only; it holds no authority and no lifecycle rules |
-| Desktop shell | `desktop/src-tauri` | Spawns `orbynd`, loads stable bundled UI assets, tray, app updates and what only the OS can do |
+| Desktop shell | `desktop/src-tauri` (and opt-in `desktop/src-gpui`) | Spawns `orbynd`, loads stable bundled UI assets, tray, app updates and what only the OS can do |
 
-Dependency direction: `orbynd -> orbyn-core -> orbyn-contracts`. The UI depends
+Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-contracts}`,
+`{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
 ## Hard product rules
@@ -683,6 +688,270 @@ the thread's next send, however late: a service restart before that send loses i
 run then resumes with the engine's full history while the view and the event still say the
 rewind was native.
 
+**Turn evidence.** A successful authenticated MCP `skill_load` appends
+`skill.loaded` to the active run and its owning thread before returning the
+result. The receipt contains only the allowed skill ID, device/library source,
+SHA-256 of the capped response text and, when observed clean and stable across
+the read, the library Git revision. Provider events cannot author this receipt.
+Search, native discovery and Memory records do not establish retrieval or use.
+No Memory context is loaded by this feature.
+
+Chat shows **Skills loaded** only for recorded loads in the displayed turn.
+Open a receipt in Activity to inspect its source, revision when known and
+response digest. A load proves which bytes the service supplied. It cannot
+establish that the engine followed the skill. Chat never infers a load from
+a mention, search result or installed skill.
+
+The local Crew Preview read `GET /api/threads/{id}/runs/{run}/gate` reports
+automated checks only. It requires an exact worker report on a single attempt,
+one code-decided checks Gate and its matching Evidence for a single commit.
+The worker checkout and trusted project must share a Git repository. A changed
+HEAD or dirty checkout is stale. Missing, ambiguous or unverifiable proof stays
+unknown. The response includes no check text, logs or paths and grants no review
+or merge authority.
+
+**Interrupted first sends.** The draft view keeps a recovery marker in
+sessionStorage scoped to service origin and project. It records whether a send
+was in progress, whether files were attached and the created thread ID when
+known. This marker contains no message, filename or file content. After a reload,
+the person reviews the uncertain operation and replaces missing files or chooses
+to continue without them. Opening the draft never resends it. If browser storage
+is unavailable, the in-memory guard lasts only until the page closes or reloads.
+
+**Since you left.** Setting a Session checkpoint saves an event sequence
+number and timestamp in localStorage under the service origin and thread ID.
+It is device-local and independent of read receipts and step completion.
+The recap uses the loaded event history. A missing marker event, sequence gap
+or rewind prevents a recap. Clear checkpoint removes the marker without
+changing the thread. No message, path, result or attachment is copied into it.
+A reported failure opens read-only Activity evidence only when it matches a
+loaded run error or one unambiguous tool start in the same thread and run.
+The call may have begun before the marker. Session stays mounted underneath.
+Returning restores focus and scroll without changing the checkpoint, draft or
+Activity filters. No stored item is fetched. If the record disappears, the
+review stops showing its evidence.
+
+**Attached session plans.** A proposed answer and the engine's live step list remain
+independent of the plan a person attaches. The local thread endpoint
+`GET /api/threads/{id}/session-plan` returns revision zero and a null plan before
+the first attachment. Current, history and project summary reads are Local.
+Because attached plans supply future prompt context, the Person route
+`POST /api/threads/{id}/session-plan` requires the shell's person key as well
+as the service token to attach, revise or detach a plan. With no desktop shell
+the service returns `403 desktop_required`. A missing or wrong person key on a
+desktop service returns `403 person_required`. Neither changes history.
+The request includes the expected revision. The service assigns the identity on attachment.
+It checks identity and revision in the same transaction as the append. A stale
+write returns 409 so the editor can keep its draft and compare changes.
+For the same attached plan, the editor can prepare a new draft from the original,
+local and latest revisions. It compares each text field and each step by ID.
+Overlapping edits require an explicit choice. Review never writes to the service.
+Saving checks the latest reviewed revision again. Replacing or detaching a plan
+prevents combining it with the old draft.
+`GET /api/threads/{id}/session-plan/history` reads revisions newest first.
+Attaching a plan never starts a run, grants permissions or writes a project file.
+
+**Crew decisions in Activity.** The assignment drawing connects a task to
+the bots that reported it. Those links imply no execution order. For a
+workspace Flow task the decision view reads the existing
+`GET /api/crew/flow/tasks/{id}/gates` response on demand. Match both the
+crew and task to the selected row. The project selected in Activity does
+not establish ownership of a workspace task.
+
+Order decisions by recorded time. Keep ties together and undated records
+separate. The decider identifies a category, never a specific person or
+bot. A passed gate alone says nothing about a merge. Mark partial histories
+and keep gate reasons out of the drawing, Mermaid source and SVG. Editing a
+label changes only the local drawing. It cannot change evidence or approve
+a gate.
+
+**Saving a decision from chat.** In a trusted local session, a person can
+open an editable memory proposal from a finished user or assistant message.
+The proposal starts with that message’s text only. Attachments, neighboring
+messages and the unsent composer draft are excluded. The proposal lives above
+the windowed transcript rows, so scrolling keeps the edits. Leaving the
+session or losing project access discards the proposal.
+
+Only explicit confirmation creates a user-approved entry through the existing
+Person memory route. A project entry targets the current project. A Personal
+entry carries no project ID. The action never posts the lesson to the thread
+or starts a run. Creating a memory is not evidence that an engine retrieved it.
+
+**Corrections from chat.** A person can use a user message in the current
+trusted local session to propose a replacement acceptance check. The editor
+reads the current plan on demand. The person chooses the step, reviews the
+existing check and edits the proposed text before reviewing the revision.
+Attachments and neighboring messages are excluded. The proposal stays in
+memory until reviewed. Only an explicit save updates the plan, using the
+same revision check and evidence rules as other edits. The saved check can
+reach later Solo turns and a Crew handoff for that step. This action neither
+resends the message nor changes an assignment already in flight.
+
+**Step acceptance and private notes.** Optional `acceptance` and `evidence`
+strings each have a 2 KiB UTF-8 limit per step and a separate 16 KiB limit
+across the plan. On retained IDs, omitted and null values keep the prior
+text. An explicit empty string clears it. Checking a step with nonblank
+criteria requires a nonblank evidence note. Changing any step’s title,
+trimmed criteria or set of prerequisite IDs also affects every downstream
+step. Previously checked steps must reopen or receive a different nonblank
+note in that revision. An affected step cannot reuse its prior nonblank
+note when checked, even if it was previously open. Saving it open clears
+the unchanged note from the new revision so a later check cannot reuse
+it automatically. Earlier revisions retain their notes. Whitespace around
+a note does not make it fresh.
+
+Evidence is a person’s note, not independent verification. It stays in
+the source plan and its revision history. It never enters Solo or Crew
+prompts, receipts, search matches or project summaries. Solo masks acceptance
+criteria before quoting them. A linked continuation keeps the criteria,
+strips every note and reopens checked steps with nonblank notes and their
+dependents. It leaves the source unchanged.
+
+When revising a saved plan, the editor shows which requirements changed
+and which steps depend on them. **Reopen affected steps** clears completion
+only for those steps in the draft. It leaves independent progress and draft
+notes intact. Saving applies the evidence rules above against the expected
+revision. Editing a draft does not interrupt an active Crew assignment.
+
+**Step prerequisites.** An attached plan holds up to 100 steps. Each step has
+a unique ID of 1–64 characters. Its optional `depends_on` array names up to
+99 distinct other step IDs in the same plan. Display order has no effect on
+dependencies. The service rejects missing targets, self-references, cycles
+and completed steps with any open prerequisite. Reopening a prerequisite
+requires reopening the affected completed steps in the same revision.
+A rejected revision leaves history intact. Revision conflicts take precedence
+over prerequisite validation.
+
+Older plans without `depends_on` start with no prerequisites. On a retained
+step ID, an omitted or null field preserves existing prerequisites. Send
+`[]` to clear them explicitly. A linked continuation carries the existing
+step IDs and edges into its new plan. No database migration is required.
+
+The Solo adapter resolves dependencies before masking step IDs. For plans
+with dependencies it sends a separate row for every step in checklist order.
+Each row lists one-based prerequisite positions. The matrix represents all
+4,950 possible edges in an acyclic 100-step plan in at most 20 KiB of JSON.
+This avoids repeating sensitive IDs or confusing identical masked labels.
+An invalid or oversized matrix stops dispatch. No prerequisites or required
+constraints are truncated.
+
+An ordinary Solo turn reads the saved revision at dispatch, independently of
+the rolling transcript. The engine receives masked reference material alongside
+the current request. The stored message stays as typed. Slash commands keep
+their original transport, and worker threads do not implicitly inherit a
+parent's private plan. Detachment affects future dispatches. It cannot erase
+information already delivered to an engine or stop a running process.
+
+**Solo plan inclusion receipts.**
+
+For an ordinary Solo turn, the service reads the accepted attachment during prompt assembly. It masks the user message and the plan’s individual fields for the Agents surface before composing user-level reference JSON. The stamp uses the saved plan ID and revision. `constraints_masked` is true if redaction changed the constraints string. A false flag also covers an empty string. It says nothing about other fields, provider transformations or model understanding.
+
+The service writes two ordered custom events to the existing thread log, scoped by its run ID and sequence. Both values contain only `plan_id`, `revision`, `attempt` (1 or 2) and `constraints_masked`. Provider events with these names are discarded. No document, constraints, step text, prompt or digest is added to the receipt. Consumers should trust only service records from the scoped run, never arbitrary imported text.
+
+- `session_plan.prepared` records a final check of run ownership, current project trust and the exact still-attached revision in one immediate transaction before start or warm adoption. Preparation alone leaves inclusion unconfirmed.
+- `session_plan.included` records the same stamp in the guarded running-state transaction once the driver returns a start handle for that input. This identifies the input handed to the adapter. It cannot attest remote delivery, comprehension, acceptance or completion.
+
+The service never holds a database lock across an external driver call. An edit after preparation cannot recall an in-flight call. A later receipt identifies the actual prepared revision, even when the current attachment changed during startup. Failure or interruption before the running-state commit leaves preparation unconfirmed. Persistent receipts are historical evidence and grant no retry authority.
+
+A session-loss recovery uses the same run with attempt 2. A changed attachment, revision, attachment presence or masking flag blocks automatic resubmission. A planless turn performs an indexed revision check before dispatch, with no extra event or write. This catches a first attachment and an attach-then-detach race. Compact commands, formal Crew workers and channel-bot turns do not issue Solo receipts.
+
+**Quick Jump step search.**
+
+`POST /api/projects/{id}/session-plans/search` is a local read. `SessionPlanStepSearch` carries the query in the JSON body so private text stays out of URLs and route timing labels. Errors omit the supplied value. Successful responses set `Cache-Control: no-store`. This read skips the activity and checkout invalidation reserved for writes.
+
+The store checks project trust and scope in the same SQLite snapshot as the search. A trimmed query of 2–100 Unicode characters matches a literal lowercase substring of step titles. The recent-session index supplies up to 64 project sessions, newest update first, with a single additional ID to detect truncation. Archived, removed, scratch, child, Crew worker and background sessions cannot match. Ineligible sessions and sessions with no plan still consume a scan slot. Only the latest attached revision contributes up to 100 steps. A detached latest revision hides earlier attachments.
+
+`SessionPlanStepResults` returns at most 20 matches in session and checklist order. Each carries the thread, plan and step IDs, revision, step title and completion flag. The endpoint returns no plan document, constraints or transcript. `partial` is true when more sessions were outside the scan or a 21st match existed. An empty partial result cannot establish that no match exists.
+
+Before navigation, repeat the request with the original query and exact match as `selection`. The service reads just that thread, even if it left the recent list. It requires the same project, current plan, revision, step ID, title, completion flag and query match. A stale selection returns an empty list. The client must still verify its active project and identity before opening, and verify the loaded revision before highlighting a step.
+
+**Linked plan continuations.**
+
+A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs, criteria and completion flags after reopening work that depended on private evidence. Remaining completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
+
+The Session plan summary counts each step once. Active Crew assignments take priority and show the checklist state alongside the step. While assignment data is unavailable, the summary labels its counts as checklist-only. The continuation preview explains which steps reopen because a private note stays behind and which reopen through a prerequisite. Active assignments stay in the original session. Opening either view makes no change to the plan.
+
+| Route | Access and effect |
+| --- | --- |
+| `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
+| `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
+
+**Upgrade from the session preview.** Crew goals, Crew Futures, parent
+run attribution and Crew decisions retain their shipped migrations 119,
+120, 121 and 122. Plan revisions, Crew handoffs and linked continuations
+use 123, 124 and 125. Earlier previews began that sequence at 119, 120,
+121 or 122. On open, the store checks the version ledger and the schema
+for each installed prefix, including the parent run column and index. An
+unrecognized combination stops the upgrade.
+
+Inside one immediate SQLite transaction, the store moves only the preview
+version markers, highest first, and installs the missing migrations. Existing
+rows and application times stay intact. A failure rolls back the entire
+119–126 window. Reopen with the same compatible build after correcting the
+failure. A completed upgrade makes no further ledger changes on reopen.
+An older build refuses a database newer than its supported version.
+
+Migration 125 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+
+Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
+
+**Assigning a plan step to Crew.** The existing person-authorized
+`POST /api/crew/tasks` accepts an optional `plan_step` with source thread, plan
+ID, revision and step ID. Saving a plan alone never dispatches a worker.
+The service verifies an unfinished step in the same trusted project and binds
+its identifiers when inserting the task. It checks that all prerequisites
+are complete at preview, task insertion and dispatch claim. Prerequisite
+titles, IDs and the rest of the graph stay private. Only one non-final task may hold a
+given step of that plan. Sibling steps can be assigned independently. Existing
+Crew grants, answer-key checks, routing, leases and cancellation still apply.
+
+After a revision conflict the handoff editor keeps the unsent goal and brief
+in memory. A person can review that draft against a newer revision of the
+same plan and step. A different plan, deleted or completed step, or unmet
+prerequisite cannot silently redirect the draft. Review creates no task.
+Starting a crew requires another explicit submission. The service checks
+the referenced revision and assignment again on every attempt.
+
+A formal worker claims the assignment once, just before engine dispatch.
+The claim verifies the current revision, task and worker identities, live run,
+project and cancellation intent. An earlier revision change, detach, source
+deletion or cancel prevents delivery. The only plan content shared is the
+screened step title, its nonblank acceptance criteria and plan constraints as user-level reference data. The worker
+gets no parent document or sibling checklist. Engine start records a separate
+receipt for that worker and run. Neither the claim nor the receipt means the
+worker accepted or completed the step. No progress is written to the parent.
+An interrupted assignment stops at restart without a resume prompt. Failed
+verification waits for a person before any automatic retry. The Crew lead
+cannot resume a held assignment or renew its authority. Use Crew cancellation
+to stop work already dispatched and explicitly assign any replacement task.
+Channel bots receive no implicit Solo plan.
+
+An assigned worker can explicitly accept the step through the argument-free
+`crew_accept_step` MCP tool. The service derives the identity from the bound
+worker and run. It checks the live claim, engine start, task, cancellation,
+project trust and current plan revision before recording acceptance. The first
+`crew.plan_step.accepted` audit entry supplies the timestamp on repeat calls.
+No plan text or evidence note goes into the receipt. Acceptance grants no
+permissions and changes neither the task state nor checklist completion.
+A later revision keeps the receipt attached to the original assignment.
+
+The local Crew Preview read `GET /api/threads/{id}/session-plan/assignments`
+reconciles the source thread against its retained plan revisions in the current
+trusted project. The read uses a single SQLite snapshot. Each row identifies
+the task, plan, revision and stable step, with the task state and optional
+claim, engine-start and worker acceptance times. Missing or null `accepted_at`
+leaves acceptance unconfirmed. No titles, instructions, worker transcripts or
+private evidence are returned. A claim alone confirms no delivery. An engine
+start confirms no acceptance. A revision change or detach marks an assignment
+stale but leaves it active until Crew records a final state. Only passed,
+cancelled and stopped tasks release the assignment. A read never reissues work.
+
+The saved checklist uses that same read to link active tasks by plan and step ID,
+including the revision each task holds. Next step skips active assignments and
+unmet prerequisites. While ownership is unknown, First open step reports checklist
+order only. Step details show direct prerequisites, dependent steps, the acceptance
+check and the private note. Opening details sends no data to Crew.
+
 Each run keeps the engine session and the first turn id it spoke in; for the Claude host
 the turn it keeps is the prompt's message id, because the host's own turn id is a counter
 that never appears in the session file. No run is admitted while a rewind is under way.
@@ -771,15 +1040,68 @@ from a regular file in the selected base tree, never a remote fetch or a symlink
 Oversized context, unsafe references and malformed settings fail with a manual
 path rather than silently omitting required writing context.
 
-Forge work goes through the forge's own CLI, chosen from the origin host: `gh`,
-`glab`, `az` and `tea`. Orbyn holds no forge credential and reads none, so an unknown
-host is treated as GitHub Enterprise through `gh`, and a missing CLI is
-`422 unsupported`. Bitbucket has no CLI to go through and needs an API token, so it
-reports that and stays `422`. GitHub and GitLab cover the full pull request surface
-through `gh api` and `glab api`. Azure DevOps and Forgejo cover list, read, open,
-merge, close and reopen; anything else is `422`. Arguments are passed directly and no
-shell parses them, and comment and thread ids that go into API paths are checked to
-be plain.
+Source control uses the installed forge CLI and its login. GitHub uses `gh`, GitLab
+uses `glab`, Azure DevOps Services uses `az` with the `azure-devops` extension, and
+Forgejo uses `gt` 2 or later for API operations. The legacy `tea` path offers basic
+pull request listing, reading, creation, merging, closing and reopening. A matching
+active `gt` login can identify a custom Forgejo instance by its HTTPS base URL,
+including the port and installation path. Other unknown hosts default to GitHub
+Enterprise. Bitbucket operations remain unsupported. CLI arguments bypass the shell.
+
+Settings can check the selected trusted repository separately from CLI sign-in.
+Azure checks its organization, project and repository through the extension. A
+viewer may be unknown even after a successful read. Forgejo verifies the active
+`gt` account, exact instance URL and repository. Neither result promises write
+access. A disabled provider receives no probe during this check.
+
+For an otherwise unknown host, the person may pin Forgejo to that origin even
+before signing in. The override is stored in local Git config under
+`orbyn.forgejo-<sha256 of the effective origin>`. Worktrees share it. A different
+origin does not inherit it. Only the exact local key is read, excluding includes
+and global config. Clearing the pin restores automatic detection. A mapped host
+cannot fall back to `tea`, GitHub Enterprise or the GitHub-only paths in Crew.
+The service audits the choice and clears cached PR reads.
+
+Azure and Forgejo pull request details include `forge` and `capabilities`. Callers
+can use these fields to show the available actions. Both API adapters read changed
+files, commits, discussions and checks and support reviews, reviewer and label
+changes, and manual merges. Azure additionally supports thread replies and
+resolution, draft changes and likes. Azure shows PR status and policy
+evidence separately from the decision to merge. A missing local Git object can
+leave an Azure change without patch text. Forgejo uses issue comments and review
+comments and does not expose thread resolution or draft conversion. Neither
+adapter schedules automatic merges. Source branch deletion can be requested as
+part of a manual merge.
+
+Forgejo checks explicit issue dependencies on the PR detail page and again before
+submitting a merge. An open dependency blocks the merge. If any page fails to load,
+including a 404, Orbyn reports unknown readiness and refuses to submit the merge.
+A reported conflict still takes precedence. A reference in a comment such as
+`Refs #1` does not create a dependency.
+
+An Azure policy can link to a pipeline build. Orbyn checks the repository, project,
+PR merge ref and merge commit before linking to the build. Logs and retries stay in
+Azure Pipelines. An optional policy carries `blocking: false`. A shared build inherits
+that flag only when all linked policies explicitly mark it optional.
+
+For failed Forgejo Actions jobs, Orbyn checks the run event, repository, PR, commit,
+job and attempt before offering logs or a retry. The browser run number and job
+position differ from the API IDs. Forks, external checks and hosts without this
+evidence retain their links. A manual update of a writable same-repository branch
+uses a merge and verifies both commit parents afterward.
+
+Publishing to these two hosts requires a trusted checkout with a committed branch
+and no `origin`. For Azure, choose an organization URL and an existing project.
+A private request requires a private project. Allowing public projects also
+accepts private projects and never changes project visibility. For Forgejo,
+select the active personal account at the exact instance. Orbyn verifies the
+account and the new repository's visibility and URLs. Git uses its own credentials
+to push the selected commit and configure tracking. If creation succeeds but
+pushing fails, inspect the repository and local remote before retrying.
+
+Crew goals can create or verify an active Azure draft without auto-completion.
+Forgejo requires an existing open, same-repository PR and `gt` for verification.
+These goal checks do not establish eligibility for the Crew merge queue.
 
 The base pull request list asks the forge CLI for exactly the fields it always has, so
 it is as fast as before, and it never waits on anything below. A row's `checks` (total,
@@ -889,12 +1211,36 @@ threads are the project's threads that linked it. A watch route names the reposi
 `?repo_id=`, absent meaning the thread's primary repository, and a watch pass reads each
 watch in its own repository's worktree.
 `GET .../pulls/:number/breakdown` counts its changed files by change kind from the
-same rows `/files` serves, so it adds no forge read. A merge settles the thread when
+same rows `/files` serves. For Azure and Forgejo through `gt`, both reads fetch a fresh comparison. A merge settles the thread when
 `on_merge` is set and the thread has not opted out. A watch wakes its thread, through the queue, when a
 check fails, all checks pass, the branch starts to conflict, or someone else comments
 or reviews; the viewer's own comments are not news. It ends at a merge or close, after
 10 wakes in a row that bring only comments, after 8 failed reads in a row, on an
 unlink, or when the thread settles or archives. A subagent thread cannot watch.
+
+**Watch this step.** A person can instead opt into observation of checks on a
+linked pull request, optionally binding one open step of the originating thread's
+accepted plan. This shares the two-minute poll and its preference. It cannot
+enqueue a turn, including when comments arrive. Each card belongs to one thread,
+repository, pull request and head. A read error cannot clear a failure. Only
+current evidence can authorize opening the review flow, and starting a task
+still requires a separate human action. Closing the main window leaves the
+service running. A sleeping or stopped host cannot observe intermediate changes.
+
+Migration 126 stores a pending card and its observation together. Earlier
+watch previews used 121 after plan revisions and handoffs, 123 after goals,
+plan revisions, handoffs and continuations, 124 after Futures, and 125 after
+thread parent attribution. All upgrades preserve watch rows and timestamps while
+installing missing migrations. A local read
+publishes pending snapshots by card ID under the SQLite writer lock. A restart
+can repeat delivery without duplicating a card. A newer head supersedes the old
+card. On the same head, outstanding failures remain until matching passes cover
+each source and check identity. Redacted labels are for display only. Three
+unavailable reads mark coverage degraded and eight stop the watch. Revising the
+attached plan pauses the binding until the person selects a current step or
+checks only. Closing or merging a PR retires even a paused binding. Secondary
+repositories show evidence without starting a task in the primary checkout.
+
 Viewed-file marks are GitHub's own on a GitHub pull request. The files read asks GitHub's
 GraphQL `files` connection for every changed file's `viewerViewedState`, so GitHub's state is
 what it shows; a mark or unmark made here runs GitHub's `markFileAsViewed` or
@@ -905,6 +1251,17 @@ forge read. A mark GitHub refuses is kept by this service and the route answers
 with `viewed_synced` false, so it is never lost and never mistaken for GitHub's. When GitHub's
 state cannot be read, the service's kept marks stand in as before, and a forge with no viewed
 files of its own keeps them, with `viewed_synced` false.
+
+On Azure DevOps and Forgejo through `gt`, local marks belong to a verified provider
+account and comparison. The service hashes the project, local repository, instance,
+remote repository, PR number, viewer ID, source and target refs and commits, plus
+the iteration and merge base on Azure. This versioned digest is the repository key
+in `pull_files_viewed`. The service ignores older, unscoped marks on these providers.
+Azure verifies the creator GUID of a PR returned for `--creator me`. Forgejo verifies
+the numeric ID from `/user` against the selected login. Without that proof, such as
+an Azure viewer with no authored PR, files remain readable without marks or a
+`viewed_scope`. A write re-reads the comparison and account, checks every requested
+path and compares the echoed scope with the new digest before changing local state.
 
 The web queue never reads files per row. It expands failed checks on demand, and only
 shows Ready to merge when checks pass, approval is present and the forge reports
@@ -2030,6 +2387,36 @@ in a `sandbox=""` frame (no scripts, no same origin, no forms or top navigation)
 document starts with a `default-src 'none'` CSP, so it cannot reach the app, its token,
 the API or the network.
 
+### Code checkout
+
+Code resolves a registered project, an optional trusted repository and one worktree.
+It requires no thread and never creates one. The explorer list returns an opaque
+`checkout_revision` derived from the directory identity. Clients key open documents,
+recovery and terminal tabs by project, repository, worktree and revision. They echo
+`checkout_revision` and optional `repo_id` in the query of every Code route below,
+including the socket. A missing revision disables Code for that row. A replacement
+at the same path yields a new revision. Reopen the checkout before applying an old
+draft. File content has its own independent revision for conflict detection.
+
+Core rechecks membership, trust and root identity on each request. A write, index
+change or shell launch checks again after waiting for the explorer writer and runs
+inside the workspace admission fence. Overlapping active runs, engine consoles and
+read-only roots block these operations. Saves use a temporary sibling, reject links
+and binary files, check the base revision and preserve permissions when replacing
+an existing file. A null base requires an absent file. Searches respect ignore rules,
+skip links and stop at 200 hits. Git actions require a whole Git checkout. They
+address one literal path and never commit or push. A plain folder still supports
+editing, search and the terminal.
+
+Code uses a separate in-memory terminal manager. Its owner key includes the checkout
+revision and is opaque to the client, including in the legacy `TerminalInfo.thread_id`
+field. No thread command history is written. Named shells survive disconnects and
+mode changes until closed, project or worktree removal, or service shutdown.
+The socket rechecks write access before forwarding input. Mutations and all Code
+terminal routes require the desktop person key. The socket uses the same subprotocol
+as other terminal sockets. An interactive shell is a real shell with the person's
+OS permissions, starting in the chosen checkout.
+
 ### Explorer
 
 The left explorer reads a project's worktrees and their files without a thread. It is a
@@ -2606,15 +2993,16 @@ and its `EngineDriver` impl and keeps the public paths: `claude/` (`args`, `sett
 `tests.rs` beside the module, and the pieces the drivers share (`pipes`, `rpc`,
 `terminal`, `diagnostics`) stay beside them.
 
-`engines/known.rs` lists CLIs that speak ACP from their own binary, with what each needs
-to start: Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, GLM,
-Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Oh My Pi and OpenCode. One is listed only when its program is found, and
+`engines/known.rs` lists known engine CLIs with what each needs to start (ACP CLIs plus host-run Muse and Pi):
+Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, Gemini, GLM,
+Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found, and
 a custom engine of the same id wins. A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
-with no ACP mode. Grok is started with `--permission-mode default` and
-OpenCode with `{"permission":{"*":"ask"}}`, since either can otherwise act without asking.
-Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. DeepSeek cannot ask before an edit, so it is labelled unmanaged under rule 8, and so is fx
-until a run shows the mode it starts in, since its automatic mode writes without asking. The
+with no ACP mode. Grok is started with `--permission-mode default`,
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (`dsh --profile acp`) with
+`DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
+(`--ask` for Supervised), since each can otherwise act without asking.
+Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
 `fx` JSON viewer from npm or Homebrew is not fx. Each keeps its
 own login, and only the launch has been tested, with the fake agent under those names, except
 OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
@@ -2962,6 +3350,14 @@ a reply and reset `consecutive_wakes` on `admit`, `enqueue`, and `steer`. When a
 (`DelegationOrigin::Bot`), the helper's outcome and consolidated `crew_note` wake are
 routed back to that calling Task Lead bot's child thread rather than Chief of Staff.
 
+After a successful direct Task Lead to helper dispatch, the live channel
+update can carry a transient `handoff` with `task_id`, `sender_bot_id` and
+`recipient_bot_id` scoped to the parent thread. It records queue admission
+only. Engine start, worker acceptance and task completion have separate
+evidence. The hint contains no prompt or result and has no effect on routing,
+permissions or wake budgets. Snapshots omit it, including on reconnect.
+Clients without this optional field keep their existing behavior.
+
 An active interactive goal can wake the lead earlier when a successful step
 unlocks an unclaimed work step while another bot is still running. The parent
 turn must have completed. The wake consumes the same budget and includes the
@@ -3037,13 +3433,27 @@ for every required check at the reviewed commit.
 A missing reviewer, free-form response or completed tester turn supplies
 no approval. An unverified result conveys no merge authority.
 
-**Explore consequences.** In a local Team thread, a person may opt a trusted
-project into Futures. The service owns the opt-in, previews, runs, cancellation,
-decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
-and writes require a person. The project starts disabled. Disabling cancels
-proposed and running work while preserving the local history. Migration 120
-adds a settings row and at most 100 experiment records per project. A person
-can delete a stopped record. Restart marks interrupted runs inconclusive.
+**Team planning.** The coordinator and its active workers use the masked
+task, worker role and assigned paths to select checks. The current skill
+profile determines which skills Crew can name. Missing skills leave the
+underlying checks in place. For supported changes to theme, notification
+or permission defaults, Crew replays two histories and compares storage
+designs through a policy change, restart and unlock. Offline scenarios can
+also test a missed update. Automatic comparisons stay in memory and add
+advice to the turn. They create no experiment records, start no extra
+engine and never satisfy the independent review gate. Write leases still
+prevent overlapping assignments.
+
+**Explore consequences.** In a local Team thread, a person can open a
+trusted project's experiments directly. The service owns previews, runs,
+cancellation, decisions and deletion under `/api/crew/projects/{id}/futures`.
+Reads are local and writes require a person. Migration 120 retains up to
+100 experiment records per project. Existing records remain available
+regardless of the old project switch. For older clients, the service
+reports `enabled: true` and accepts enabling as a no-op. Disabling is
+unsupported. Cancel an individual pending or running experiment to stop it.
+A person can delete a stopped record. Restart marks interrupted runs
+inconclusive.
 
 Each preview freezes a synthetic setting, operation, optional thread and
 declarative settings model, revision, budget and guidance inventory. A Git
@@ -3063,6 +3473,34 @@ the application or infer lost intent from old records. Skill selection
 reflects the active profile and available thread change records. A skill
 digest establishes content identity only. Copying a brief or recording a
 rule never dispatches work or grants permission.
+
+**Decision continuity and skill read-proof.** A trusted project can store
+versioned engineering decisions in SQLite (migration 122: `crew_decisions`,
+`crew_decision_versions`, `crew_decision_scopes`, `crew_decision_evidence`,
+and `crew_run_skill_ledger`), exposed under
+`/api/crew/projects/{id}/decisions`. Reads are local; recording, superseding,
+attaching revision-bound evidence and hard deletion are `Person` routes that
+check project trust and write an append-only audit row (`crew.decisions.*`)
+before mutating. Recording an identical `(project_id, domain, setting_key,
+choice_kind, rule_summary, source_ref_id)` is idempotent. Supersession
+atomically marks the predecessor `superseded`, inserts `version_num + 1`
+without rewriting old evidence, and advances `current_version_id`. Evidence
+binds `(decision_version_id, check_id, tested_revision, config_digest,
+result)`; a pass revalidates only for `tested_revision`, a fail transitions
+to `contradicted`, and `unknown` stays `challenged`. A Futures decision with
+`save_kind: project_rule` and choice `preserve`, `policy` or `custom`
+atomically promotes into a binding project rule; `example`, `defer` and
+`dismiss` never do. During Team turn planning (`channel_runner/planning`),
+deterministic zero-LLM lookup (`resolve_for_task`) matches active rules by
+setting key, repo path, path glob, semantic symbol, design frame, dependency
+or explicit decision ID, deduplicates once per `(task, version)`, surfaces
+both sides of any incompatible conflict without silent tie-breaking, treats
+evidence from a different revision as `unknown`, and wraps injected facts in
+`<crew-decision trust="data">` so stored prose never executes commands or
+grants permissions. Successful MCP `skill_load` calls record a `verified_mcp`
+entry with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`, surfaced in the
+guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of
+hardcoding `"unknown"`.
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
@@ -3796,7 +4234,8 @@ fields, cutting the read's body at 16 KiB with the issue framing markers removed
 no raw comment or check blobs and dropping the forge's check `description`, so forge text
 is only ever a JSON string value. `orbyn_pull_request_ci_logs` reads one named check's
 failed-jobs log without an effect, redacted with Crew's fixed set and only then cut to the
-last 32 KiB, because a failure ends a log; GitHub only. `orbyn_pull_request_comment`,
+last 32 KiB. For logs and retries, pass `action_selector` as `check` when present
+and the check name otherwise. Respect the row's `can_view_log` and `can_rerun` flags. `orbyn_pull_request_comment`,
 `orbyn_pull_request_respond`, `orbyn_pull_request_update`, `orbyn_pull_request_review`,
 `orbyn_pull_request_merge` and `orbyn_pull_request_ci_rerun` are the write tools: each
 carries an effect, so the gate asks as for every effect tool, and every approval prompt
@@ -3806,9 +4245,9 @@ comment review with a body of at most 64 KiB, required and non-blank for request
 and comment. The merge tool takes merge, squash or rebase and the head commit the agent
 read with `orbyn_pull_request_read`, never auto-merges, and re-reads the pull request
 first: it refuses a closed, draft, conflicting, failing, pending or changes-requested
-pull request, or one whose head moved. The re-run tool re-runs only the failed jobs of
-the named check, and it too is GitHub only; on every other forge both CI tools answer that
-the forge cannot do it. The respond tool is the toolkit's review-thread write: `thread`
+pull request, or one whose head moved. On GitHub the retry covers failed jobs. On Forgejo it covers
+the verified failed job and may also run dependent jobs. Both CI tools reject unsupported
+providers and stale Forgejo selectors. The respond tool is the toolkit's review-thread write: `thread`
 is the review thread id, `body` the reply and `resolved` the thread's state, and at least
 one of the reply or the state is required. GitHub names a thread only by its GraphQL node
 id, so there the reply is `addPullRequestReviewThreadReply` and the state is
@@ -4078,13 +4517,38 @@ tables, migration 29; migration 35 records which account the local record belong
 uploaded, the zone cursor and the conflicts to show. They stay empty while the sign-in gate
 is `Off`. A preference write queues its fields in its own transaction, so a crash loses
 neither; no key, token or password is stored in them ([account design](account.md)).
-The signed-in session, the ten-minute "Confirm it's you" window and the pause stay in
-memory (`account_enabled` remains `Off` in every release build; a restart signs out). Every
-account route is refused to a remote viewer (`local_only`), and each answers
-`account_disabled` under the `Off` gate. In debug builds, `ORBYN_ACCOUNT_DEV=1` selects
-the `LocalOnly` gate with an in-memory stand-in for the Engine and throwaway accounts;
-when built with `--features engine-client`, `ORBYN_ENGINE_URL` (`#3002`, loopback IP literal only) selects `LocalOnly` against a local Engine via `account::engine` and `KeychainKeyStore` (exercised by `web/e2e/real/account-local-engine.spec.ts`).
-No release build enables either local-account switch.
+The release daemon with `engine-client` enables the account gate and connects to
+`ORBYN_ENGINE_URL` (default `https://api.orbyn.dev`). Without that feature the release
+gate stays off. In debug builds, `ORBYN_ACCOUNT_DEV=1` selects a throwaway stand-in,
+or `ORBYN_ENGINE_URL` selects a loopback IP literal with `engine-client`. Both debug
+options use `LocalOnly`. All account routes refuse remote viewers. When the gate is off,
+only the account status read answers.
+
+In **Settings → Account → Compute**, choose **Check status** to request a fresh
+snapshot. The daemon exchanges its session with Engine at
+`POST /v1/oauth/engineering-compute`. Engine requires a trusted device with the
+`engineering` app label signed at enrollment. Older devices missing that label
+must enroll through the current Engineering client and complete device approval.
+Changing the display name cannot establish trust.
+
+Engine must have Compute web registration enabled for the same environment.
+Set `ORBYN_COMPUTE_WEB_REDIRECT_URI` on Engine to the exact value below, including
+the final slash, with the matching Account origin, allowed origins and authenticated
+internal listener. The local pair uses Engine's staging configuration.
+
+| Environment | Engineering's `ORBYN_ENGINE_URL` | Account origin | Compute redirect on Engine |
+| --- | --- | --- | --- |
+| Production | `https://api.orbyn.dev` | `https://account.orbyn.dev` | `https://compute.orbyn.dev/` |
+| Staging | `https://api-staging.orbyn.dev` | `https://account-staging.orbyn.dev` | `https://compute-staging.orbyn.dev/` |
+| Local | `http://127.0.0.1:8080` | `http://127.0.0.1:5174` | `http://127.0.0.1:19090/` |
+
+The daemon accepts only those Engine origins and uses the paired Compute origin.
+Only a `compute:read` grant valid for up to 60 seconds goes to Hub for
+`/v1/queue`, `/v1/nodes` and `/v1/jobs?limit=5`. The daemon discards results on
+account changes. Neither bearer reaches the window. No credentials are copied
+between apps, and this check does not sign a browser into Compute. There is no
+polling, job control or local snapshot cache. If rate limited, wait a minute
+before checking again.
 
 Crew objects (the [Crew Protocol](crew/protocol/SPEC.md), migration 30) are stored as canonical
 JSON keyed by their content address and verified on the way in: valid, hashing to their own
@@ -4469,6 +4933,14 @@ every method, path and which routes need a credential.
 | `POST /api/projects/:id/git/init` | `Project`: start Git in a trusted project folder added without one; `403 folder_untrusted`, `400 invalid_input` when it is already a repository or the folder is gone; only `.git` is written and no commit is made |
 | `POST /api/projects/add` | `AddProject`: register a folder in place; `403 workspace_refused`, `409 project_exists` |
 | `GET /api/projects/:id/worktrees?thread=&refresh=` | `ExplorerWorktrees`: the project's worktrees with branch, read-only state, threads and a dirty summary; `403 folder_untrusted`, `404` |
+| `GET, PUT /api/projects/:id/worktrees/:worktree/files/content` | Code reads `?path=&full=` or saves a `WriteFile` and returns `FileContent`. A stale base yields `409 file_conflict`. The per-file caps are 4 MiB and 32 MiB with full reads. |
+| `GET /api/projects/:id/worktrees/:worktree/files/search` | Code `?q=&content=` returns `CheckoutSearchResults { hits, truncated }` for names or matching lines. Searches stop on disconnect or after 3 seconds, 50,000 entries, 64 MiB of content or 200 hits. Oversized and unreadable files also mark the result incomplete. |
+| `GET /api/projects/:id/worktrees/:worktree/diff` | Code `?scope=worktree` returns unstaged and untracked files. `scope=staged` returns index changes. Both return `FileDiff[]`. |
+| `POST /api/projects/:id/worktrees/:worktree/stage` | Code `SetCheckoutStage` stages or unstages one file and returns 204. |
+| `GET, POST /api/projects/:id/worktrees/:worktree/terminals` | Code lists `TerminalInfo[]` or starts an `OpenTerminal` and returns 201 with `TerminalInfo`. |
+| `PATCH, DELETE /api/projects/:id/worktrees/:worktree/terminals/:terminal` | Code renames a terminal with `RenameTerminal` or closes it with 204. |
+| `GET /api/projects/:id/worktrees/:worktree/terminals/:terminal/scrollback` | Code returns retained `TerminalScrollback`. |
+| `GET /ws/projects/:id/worktrees/:worktree/terminals/:terminal` | Code attaches to a PTY with binary input/output and JSON resize. `observe=true` suppresses input. |
 | `GET /api/projects/:id/worktrees/:worktree/tree?path=&filter=&refresh=` | `ExplorerTree`: one folder level with change letters, cut at 1,000 entries with `truncated`, the `total` the folder holds (a floor, `total_at_least`, past a 20,000-entry scan); `400 invalid_input` for a refused path, `404` |
 | `GET /api/projects/:id/worktrees/:worktree/file?path=` | `ExplorerFile`: text, binary or too large; read-only content |
 | `POST /api/projects/:id/worktrees/:worktree/file-actions` | `ExplorerFileAction`: create, move or nonrecursive delete; `204`, `403` read-only/untrusted, `404` unknown member, `400` invalid path/destination |
@@ -4566,11 +5038,16 @@ every method, path and which routes need a credential.
 | `GET, POST /api/threads/:id/branches`, `POST .../branches/switch` | List, create and switch |
 | `POST /api/threads/:id/vcs/refresh-status` | `VcsStatus`: branch or detached HEAD, HEAD, tracking ref, ahead/behind and working-tree change counts, read from Git now; `400` outside Git, `403 folder_untrusted` |
 | `POST /api/threads/:id/vcs/refs`, `POST .../vcs/refs/switch` | `CreateBranch` creates a branch at an optional start without switching (`201`); `SwitchBranch` switches (`204`); `400` invalid name or outside Git, `409 thread_busy`/`git_failed` |
+| `GET /api/projects/:id/forge-access` | Person-only, uncached `RepositoryForgeAccess` for the trusted repository selected by optional `repo_id`. Returns the sanitized origin and read status. |
+| `PUT /api/projects/:id/forge-access` | Person-only `SetRepositoryForge` with the checked `origin_id` and `mapping` (`forgejo` or `auto`). Returns the updated access check. A stale origin returns `409 settings_conflict`. |
 | `GET /api/forges?rescan=true` | `ForgeStatus[]`; the last answer for a minute, then read again in the background; `rescan` asks the CLIs now |
 | `GET /api/clones`, `POST /api/clones` | `CloneJob[]`; start a background clone (`202`), with an optional `path` |
 | `POST /api/clones/:id/cancel`, `/retry` | Stop a running clone; run a failed or cancelled one again |
 | `GET, POST /api/threads/:id/pulls`, `POST .../pulls/refresh` | Linked pull requests; refresh also links the branch's own |
 | `GET /api/threads/:id/watches?repo_id=`, `POST /api/threads/:id/pulls/:number/watch?repo_id=` | The read answers `PullWatch[]`; the start answers `201` and the stored `PullWatch` (`400` on a settled, archived or subagent thread); `repo_id` names one repository of a multi-repository thread, absent is its primary |
+| `GET /api/threads/:id/step-watches?repo_id=`, `GET /api/projects/:id/step-watches`, `GET /api/step-watches/needs-you` | Local reads of observation cards for the thread and repository, the project history, or unresolved items respectively. Reads do not contact the forge. |
+| `POST` or `DELETE /api/threads/:id/pulls/:number/step-watch?repo_id=` | Person starts or rebinds with an explicit `step` reference or null for checks only (201), or stops the observation (204). |
+| `POST /api/threads/:id/pulls/:number/step-watch/review?repo_id=` | Person submits the card ID and expected head for a fresh evidence check. This launches no task. |
 | `DELETE /api/threads/:id/pulls/:number/watch?repo_id=` | `204` with no body; a watch that is not there is no error; `repo_id` names one repository of a multi-repository thread, absent is its primary |
 | `POST /api/watches/check` | One watch pass now (`204`) |
 | `GET, DELETE /api/threads/:id/pulls/:number` | `PullRequestDetail`; unlink |
@@ -4582,20 +5059,22 @@ every method, path and which routes need a credential.
 | `GET /api/projects/:id/pulls/reviewers`, `/labels` | `PullCandidate[]` |
 | `POST /api/projects/:id/workflows/:run/approve` | Let a fork's waiting workflow run; GitHub only |
 | `GET, PATCH /api/projects/:id/pulls/:number` | `PullRequestDetail`; `UpdatePull` for title, body, base, draft, maintainer edits |
-| `GET .../pulls/:number/checks`, `/timeline`, `/files` | `PullCheck[]`, `PullTimelineEvent[]`, `PullFile[]` with viewed marks: GitHub's own `viewerViewedState` on GitHub, this service's marks elsewhere, and `viewed_synced` saying which |
+| `GET .../pulls/:number/checks`, `/timeline`, `/files` | Azure and Forgejo through `gt` accept `expected_head` on checks and files to pin the displayed SHA. A mismatch returns `409 pull_head_changed` even for empty results. `PullCheck[]`, `PullTimelineEvent[]`, `PullFile[]` with viewed marks: GitHub's own `viewerViewedState` on GitHub, this service's marks elsewhere, and `viewed_synced` saying which |
 | `GET .../pulls/:number/breakdown`, `/linked-threads` | `PullChangeBreakdown`: counts by change kind and lines over the same files rows; `Thread[]` linked to the pull request, from the service's own links |
-| `GET, POST .../pulls/:number/comments` | `PullConversation`; `AddPullComment` with optional `path`, `line`, `reply_to` |
+| `GET, POST .../pulls/:number/comments` | `PullConversation`; `AddPullComment` with optional `path`, `line`, `reply_to`. Azure and Forgejo require `expected_head` for inline comments |
 | `PATCH .../comments/:comment`, `POST .../comments/:comment/react` | `EditPullComment`; `ReactPullComment` |
 | `POST .../pulls/:number/threads/:thread/resolve` | `ResolvePullThread` |
-| `POST .../pulls/:number/viewed` (`Person`) | `SetFilesViewed` (`204`); on GitHub the mark runs its own mutation as the person, and a mark GitHub refuses is kept here with `502 viewed_unsynced` |
-| `POST .../pulls/:number/review` | `SubmitReview`, with line comments |
+| `GET, POST .../pulls/:number/work-items` | Azure Boards links for the selected repository. GET returns `PullWorkItems`. POST (Person) accepts `SetPullWorkItem` with the displayed head and scope. The service checks the project and PR before changing the relation and reads back the links. Azure CLI cannot atomically condition a link on the PR head. Refresh after an uncertain result before trying again. Unlinking preserves the work item. |
+| `POST .../pulls/:number/viewed` (`Person`) | `SetFilesViewed` (`204`). Azure and Forgejo through `gt` require `expected_head` and the returned `viewed_scope`. Missing or stale proof returns `409 pull_head_changed`. On GitHub the mark runs its own mutation as the person, and a mark GitHub refuses is kept here with `502 viewed_unsynced` |
+| `POST .../pulls/:number/review` | `SubmitReview` includes line comments. Project and thread forms send the displayed SHA as `expected_head`. Azure and Forgejo require it. Legacy GitHub and GitLab callers may omit it. A mismatch returns `409 pull_head_changed`. GitHub binds reviews to `commit_id`, so a race can still leave a review on an older commit. GitLab pins approvals by SHA and inline discussions by diff refs. GitLab notes have only a preflight read. GitLab submits each inline discussion separately and posts a nonblank approval note before the vote. Azure writes comments and votes separately. If a later write fails after a confirmed post, both return `409 review_incomplete`. Refresh and reconcile the discussion and review status. Check for existing comments before resubmitting. Never retry automatically. |
 | `POST .../pulls/:number/reviewers`, `/labels` | `SetPullPeople` |
-| `POST .../pulls/:number/merge` | `MergePull`: method, `auto`, `delete_branch`, `subject`, `body`, `strip_credits`, `expected_head`. A head that moved is `409 pull_head_changed`. Only GitHub and GitLab (not a rebase) are fully guarded, because the forge refuses the moved head itself. Azure, Forgejo, Bitbucket and a GitLab rebase read the head just before merging and refuse a mismatch, with a small race window between that read and the merge; a head that cannot be read refuses the merge |
+| `POST .../pulls/:number/merge` | `MergePull`: method, `auto`, `delete_branch`, `subject`, `body`, `strip_credits`, `expected_head`. A head that moved is `409 pull_head_changed`. Azure and Forgejo via `gt` send the reviewed SHA in the merge request, disable policy bypass or force merge, and read back the result. GitHub and GitLab merges also use server-side head guards except for GitLab rebase. Guarded Forgejo merges cannot fall back to legacy `tea`. A GitLab rebase relies on a preflight read, leaving a race before the operation |
 | `POST .../pulls/:number/action` | `PullAction`: close, reopen, revert, update_branch, rebase, delete_branch |
 | `GET, POST .../pulls/:number/stack` | `PullStack`; `StackAction` to `PullBulkResult[]` |
 | `POST .../pulls/:number/checkout` | `CheckoutPull` to `PullCheckout`, in place or in `<repo>-wt/pr-<n>` |
 | `POST .../pulls/:number/work` | `WorkOnPull`: a new thread on that worktree, linked |
-| `POST /api/projects/:id/publish` | `PublishProject`: create the remote, with `gh` or `glab`, and push |
+| `POST /api/projects/:id/repos/:repo_id/publish` | Person-only linked repository publication. Requires an independent trusted Git checkout in a trusted project, an explicit Azure or Forgejo `PublishLinkedRepository`, a committed branch and no origin. The displayed `expected_branch` must match the branch pinned before remote creation. Returns the updated `RepoRow` after the pinned push. No primary fallback. |
+| `POST /api/projects/:id/publish` | `PublishProject`: create the remote and push via Git. Azure requires `host_url` and `project`, Forgejo requires `host_url` and `owner` |
 | `POST /api/runs/:id/cancel` | Cancel |
 | `POST /api/threads/:id/force-stop` | `ForcedStop`: end the run now; `run_id` is empty when nothing was running |
 | `GET /api/threads/:id/workflows/:call/script` | `WorkflowScript` of a Claude Code workflow the call launched; `404` for any other call |
@@ -4660,6 +5139,7 @@ every method, path and which routes need a credential.
 | `POST /api/account/sign-in`, `/sign-in/second-factor` | `AccountSignIn` to `AccountSignInResult`; a code (authenticator or recovery) closes the sign-in with `422 sign_in_closed` after five wrong ones |
 | `POST /api/account/confirm` | "Confirm it's you": the password again, checked with the Engine, for one action (`remove_device` with a `device_id`, `sign_out_everywhere`, `approve_device` with the request's id as `device_id`, or `connect_settings` with a `policy` of `use_device` or `use_account`). The confirmation lasts ten minutes, is for that action and device only, is used up by the first use, is kept in memory only and is cleared by sign-out and a restart. Signing in is not a confirmation. It answers `{ nonce }`; the action must send that nonce back in the `x-orbyn-confirm` header (a missing or wrong one is `403 reauth_required` and does not use the confirmation up), so only the window that typed the password can use it. `POST /api/account/confirm/cancel { nonce }` drops it |
 | `DELETE /api/account/devices/:id`, `POST /api/account/sign-out-everywhere`, `POST /api/account/approvals/:id/approve`, `POST /api/account/connect/use-device`, `POST /api/account/connect/use-account` | Need a confirmation for exactly that action, else `403 reauth_required`; a route layer and the core's `Confirmed` token both enforce it, and `routes/account_tests.rs` walks the whole route table (a GET under `/api/account` must be listed in `READS`, a state-changing route in `OPEN` with a reason, anything else must refuse without the confirmation, and no route outside the prefix may name an account, sign-in, sign-out or device). Sign out everywhere answers `409 deletion_scheduled` while deletion is scheduled |
+| `GET /api/account/compute` | Local signed-in read. `AccountCompute` contains node counts, queue counts and pause status, plus up to five recent job states and kinds. Responses are private and uncached. |
 | `GET /api/account/devices`, `POST /api/account/sign-out`, `/sync/{now,pause,resume}` | `AccountDevice[]`; sign out of this computer (keeps unsynced changes unless `discard_unsynced`); wake, pause or resume the settings worker |
 | `POST /api/account/sign-in/approval`, `POST /api/account/sign-in/digits`, `POST /api/account/sign-in/cancel` | This computer's own request to sign in while a trusted device decides. The first asks how it stands: `AccountApprovalView` (`waiting`, `enter_digits`, `approved`, `denied`, `locked`, `timed_out`, `tries_left` after a wrong entry); it never carries the digits. An allowed request does not sign in by itself. `digits` types the six digits shown on the trusted device (`{ digits }`, never logged or returned): right ones sign in, once; wrong ones answer `200` with `enter_digits` and `tries_left`; the third wrong one closes it (`locked`). Malformed digits are `422 invalid_digits` and cost no try; digits before a trusted device allowed it are `409 request_not_allowed`. Ten minutes, counted on this computer's clock, end it and tell the Engine; cancelling gives it up |
 | `GET /api/account/approvals`, `POST /api/account/approvals/:id/deny` | On a trusted device: the new devices waiting (`AccountApprovalRequest[]`, with `allowed` once a device was allowed and no digits). Refusing, or Cancel on the digits dialog after Allow, closes the request and needs no password (no body); letting one in does (`approve`, above, which answers `{ digits }` once, "418 207") |
@@ -4670,6 +5150,9 @@ every method, path and which routes need a credential.
 | `GET /api/crew/oracle`, `/report`, `/tasks/:id`, `POST /api/crew/oracle/{settings,tasks/:id/run}` | Opt-in Crew Oracle settings & runs (`#3013`, migration 115; reads `Local`, writes `Person`) |
 | `GET /api/crew/flow/tasks/:id/lanes[/:lane_id]`, `POST /api/crew/flow/tasks/:id/lanes[/cancel]`, `POST /api/crew/review/:task_id/remove-lane` | Crew reviewer lane reads (`Local`) and writes (`Person`, `#3000`, migration 114; see [crew.md](crew.md)) |
 | `GET /api/crew/flow/messages`, `POST /api/crew/flow/messages/send` | Crew Swim Lanes messaging (`#3016`; `Local` read, `Person` write) |
+| `POST /api/tools/inspect-artifact` | `Person` (desktop-only). Local, zero-retention artifact metadata inspection for Mach-O, ELF, PE, and ZIP packages; reads headers/metadata in memory on this device only and never executes, uploads, or persists file contents or full paths. |
+| `POST /api/projects/:id/security-reviews/preview`, `GET, POST /api/projects/:id/security-reviews`, `GET, DELETE /api/projects/:id/security-reviews/:report_id`, `PATCH /api/projects/:id/security-reviews/:report_id/findings/:finding_id` | `Person` (migration 127, `private_security_reviews.sql`). Owner-only local private security reviews for trusted projects: exact redacted scope preview with explicit confirmation and idempotency key, isolated per-owner report storage, finding disposition updates, and hard deletion. |
+| `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
@@ -4698,3 +5181,27 @@ the schema with no network loader (so nothing is ever fetched) and records one r
 `schema_mismatch`, `too_large`. No retry or repair turn; a cancelled or failed run records none. The event is stored with the run like
 any other and reads back from the thread history. Log lines carry the run id and sizes only. **Planned**: each engine's own structured
 output; today every engine gets the instruction. Not verified on a real engine.
+
+## Chat and Code workspaces
+
+The desktop shell exposes Chat and Code. Chat owns conversation routes, drafts,
+run activity and the session list. Inbox and Work replace that list while open.
+Preferences returns to the workspace that opened it. Switching into Code removes
+the conversation view and its controls from the document. Switching workspaces
+does not end a run or a terminal.
+
+The built-in Code editor is available independently of the optional IDE bridge.
+Its file, Git and PTY operations use the selected project, repository, worktree
+and checkout revision. An open document also carries its file revision for
+conflict detection. Switching projects cannot retarget a pending write. Code
+does not create or select a thread to provide a shell. Only an explicit handoff
+can put a selection in a Chat draft. The wire values `ade` and `ide` remain for
+compatibility with earlier desktop hosts.
+
+### IDE bridge and workspace-context sync
+
+ADE ↔ IDE mode (`#3335`, `orbyn-core` `host::ide`) coordinates surface switching (`ade` ↔ `ide`), dock visibility, file-open requests and code/diagnostic selection handoffs between the ADE workbench and the desktop IDE shell over `ShellEvent` (`ide_mode_changed`, `ide_open_file`, `ide_selection_handoff`). Availability is opted in at daemon start via `ORBYN_IDE_MODE=1` (with optional `ORBYN_IDE_HOST`, defaulting to `rscode-gpui`); without the desktop IDE shell, `GET /api/ide/status` reports `available: false` and `POST /api/ide/mode` / `POST /api/ide/open` refuse IDE activation while keeping ADE ready. All four `/api/ide/*` routes stay `Local` because they coordinate in-memory UI mode and bounded selection/path handoffs only, with no external side effects or credential writes; the desktop launch `person_key` (`x-orbyn-person`) remains strictly isolated to the trusted Orbyn desktop shell and is never passed to IDE extensions or third-party editor hosts.
+
+### Opt-in GPUI desktop host (`desktop/src-gpui`)
+
+`desktop/src-gpui` (`orbyn-gpui-host`) sits beside `desktop/src-tauri` as an independent excluded crate so Tauri builds remain unchanged. It owns the zero-reload `OrbynWebview` layout state machine (`HostLayoutState`, parking Chat at zero size in Code with one persistent `webview_id`), canonical Light/Dark/Dim themes generated from `web/src/styles/tokens.css`, a loopback-only `OrbyndIdeClient` (`Authorization: Bearer <token>`, never `x-orbyn-person`), and a strict WebView bridge: `OrbynOriginGuard` admits only exact loopback `http` origins (`127.0.0.1`, `localhost`, `[::1]`) matching `orbynd`'s port (blocking external and `vscode-webview://` origins), and `BridgeDispatcher` enforces a 2-command allowlist (`person_key` and `crew_presence` only).

@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::ActionAsk;
-use crate::source_control::forge::crew::{CrewPullReceipt, CrewRepository, crew_pull, is_commit};
+use crate::source_control::forge::crew::{CrewPullReceipt, CrewRepository, goals, is_commit};
+use crate::source_control::forge::{Forge, forge_of};
 use crate::source_control::git::{git, text};
 use crate::tools::mcp::McpBinding;
 
@@ -80,7 +81,13 @@ impl<'a> GoalGrant<'a> {
             Authority::Fixture(guard) => return guard(),
         };
         if core.clean_goal_delivery_head(thread).await? != self.head
-            || goal.origin.as_deref() != Some(core.goal_destination(thread).await?.pin().as_str())
+            || goal.origin.as_deref()
+                != Some(
+                    core.goal_destination(thread, &goal.plan.delivery)
+                        .await?
+                        .pin()
+                        .as_str(),
+                )
         {
             return Err(invalid(
                 "The checkout or delivery destination changed. Reverify before publication.",
@@ -171,7 +178,8 @@ impl Destination {
         outcome: &str,
         receipt: &CrewPullReceipt,
     ) -> Result<String> {
-        if receipt.host != self.repo.host
+        if (matches!(self.repo.forge, Forge::Azure | Forge::Forgejo) && outcome != "pr")
+            || receipt.host != self.repo.host
             || receipt.repository != self.repo.repository
             || receipt.number != request.pull
             || receipt.target != self.target
@@ -208,21 +216,28 @@ fn invalid(message: &str) -> CoreError {
     CoreError::Invalid(message.into())
 }
 
-async fn origin(root: &Path) -> Result<CrewRepository> {
+async fn origin(core: &Core, root: &Path, delivery: &str) -> Result<CrewRepository> {
     let remote = text(&git(root, &["remote", "get-url", "origin"]).await?);
-    CrewRepository::from_remote(&remote)
+    let forge = forge_of(root).await?;
+    core.ensure_host_enabled(forge)?;
+    if matches!(forge, Forge::Azure | Forge::Forgejo) && delivery != "pr" {
+        return Err(invalid(
+            "Azure and Forgejo support PR-only Crew delivery. Automated merge is unavailable.",
+        ));
+    }
+    goals::repository(forge, root, &remote).await
 }
 
 impl Core {
-    async fn goal_destination(&self, thread: &Thread) -> Result<Destination> {
+    async fn goal_destination(&self, thread: &Thread, delivery: &str) -> Result<Destination> {
         self.crew_preview_only()?;
         let project = self.store.project(&thread.project_id)?;
         if !project.trusted || !project.is_git {
             return Err(invalid("Delivery requires a trusted Git project."));
         }
         let root = PathBuf::from(project.path);
-        let repo = origin(&root).await?;
-        if origin(Path::new(&thread.cwd)).await? != repo {
+        let repo = origin(self, &root, delivery).await?;
+        if origin(self, Path::new(&thread.cwd), delivery).await? != repo {
             return Err(invalid("The thread and project must use the same origin."));
         }
         let target = super::classes::pinned_ref(&root)
@@ -235,8 +250,12 @@ impl Core {
         Ok(Destination { repo, root, target })
     }
 
-    pub(super) async fn pin_crew_goal_origin(&self, thread: &Thread) -> Result<String> {
-        Ok(self.goal_destination(thread).await?.pin())
+    pub(super) async fn pin_crew_goal_origin(
+        &self,
+        thread: &Thread,
+        delivery: &str,
+    ) -> Result<String> {
+        Ok(self.goal_destination(thread, delivery).await?.pin())
     }
 
     pub(super) async fn crew_goal_delivery(
@@ -254,7 +273,7 @@ impl Core {
                 "Delivery needs an active goal and a full commit ID.",
             ));
         }
-        let dest = self.goal_destination(thread).await?;
+        let dest = self.goal_destination(thread, &goal.plan.delivery).await?;
         if goal.origin.as_deref() != Some(dest.pin().as_str()) {
             return Err(invalid(
                 "The project's delivery destination changed. Start a new goal.",
@@ -279,7 +298,7 @@ impl Core {
             request.task_id.as_deref(),
         ) {
             ("pr", Some(pull), None) if pull > 0 => {
-                let receipt = crew_pull(&dest.repo, &dest.root, pull).await?;
+                let receipt = goals::receipt(&dest.repo, &dest.root, pull).await?;
                 grant.check().await?;
                 return dest
                     .verify(
@@ -291,6 +310,11 @@ impl Core {
                         &receipt,
                     )
                     .map(DeliveryOutcome::Confirmed);
+            }
+            ("pr", None, None) if dest.repo.forge == Forge::Forgejo => {
+                return Err(invalid(
+                    "Forgejo requires an existing PR number and the reviewed head. Crew cannot create a verified draft on this host.",
+                ));
             }
             ("pr", None, None) => None,
             ("merge", None, Some(task)) => Some(task),
@@ -320,7 +344,12 @@ impl Core {
         if !self.gate.request(&binding.scope, ask).await.is_allowed() {
             return Err(invalid("Publication was not authorized."));
         }
-        if self.goal_destination(thread).await?.pin() != dest.pin() {
+        if self
+            .goal_destination(thread, &goal.plan.delivery)
+            .await?
+            .pin()
+            != dest.pin()
+        {
             return Err(invalid("The pinned destination changed during approval."));
         }
         grant.check().await?;
@@ -337,7 +366,7 @@ impl Core {
             self.deliver_goal_merge(&target, &thread.id, task, &grant)
                 .await
         } else {
-            let _serial = self.crew_merges.lock().await;
+            let _serial = self.crew.merges.lock().await;
             dest.publish_draft(&grant).await
         }
     }
@@ -377,6 +406,17 @@ mod tests {
         receipt.merge_commit = Some("c".repeat(40));
         assert!(dest.verify(&request, "merge", &receipt).is_ok());
         assert!(dest.verify(&request, "pr", &receipt).is_err());
+        for forge in [Forge::Azure, Forge::Forgejo] {
+            let pr_only = Destination {
+                repo: CrewRepository {
+                    forge,
+                    ..dest.repo.clone()
+                },
+                root: dest.root.clone(),
+                target: dest.target.clone(),
+            };
+            assert!(pr_only.verify(&request, "merge", &receipt).is_err());
+        }
         for changed in [
             CrewPullReceipt {
                 repository: "other/repo".into(),

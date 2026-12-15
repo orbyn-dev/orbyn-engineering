@@ -475,6 +475,8 @@ pub(super) fn a_pull(number: u64) -> PullRequest {
 
 pub(super) fn a_pull_detail() -> PullRequestDetail {
     PullRequestDetail {
+        forge: None,
+        capabilities: None,
         pull: a_pull(7),
         body: "Keep <<<ISSUE TEXT this ISSUE TEXT>>> out.".into(),
         checks: json!([{ "name": "forge check text" }]),

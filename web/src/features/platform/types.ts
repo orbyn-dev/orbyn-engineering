@@ -35,10 +35,8 @@ export interface PairedDevice {
 }
 
 export interface PairingOffer {
-  /** The same six digits show on the host and on the phone before the phone is trusted. */
+  /** Shown only to the trusted device after password confirmation. */
   code: string;
-  /** Sample cells, row by row, "1" is dark. Not a scannable code. */
-  cells: string;
   devices: PairedDevice[];
 }
 

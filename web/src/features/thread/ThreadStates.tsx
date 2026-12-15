@@ -9,7 +9,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
 import { unarchiveThread } from "../workspace";
-import { usageShare } from "./composer/ComposerExtras";
+import { usageShare } from "./composer/view/ComposerExtras";
 import { useCompacting } from "./useCompacting";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { waitLeft } from "../../lib/format";

@@ -286,9 +286,10 @@ mod win {
                 GetClientRect, GetParent, GetWindowLongPtrW, HTMAXBUTTON, HWND_TOP, IsZoomed,
                 RegisterClassExW, SC_MAXIMIZE, SC_RESTORE, SIZE_MINIMIZED, SW_HIDE, SWP_NOACTIVATE,
                 SWP_SHOWWINDOW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                WM_CREATE, WM_DPICHANGED, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
-                WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-                WM_NCMOUSEMOVE, WM_SIZE, WM_SYSCOMMAND, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
+                WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CREATE,
+                WM_DPICHANGED, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE,
+                WM_SYSCOMMAND, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
             },
         },
     };
@@ -329,19 +330,24 @@ mod win {
                     );
                     match action {
                         SizeAction::Hide => hide(overlay),
-                        // Nothing on screen is covered while the frame is away, and the rectangle
-                        // is still right for the client area the restore brings back, so the
-                        // overlay stays placed: only the pointer is let go, because no message
-                        // will say it left while the frame is gone.
+                        // Minimized: keep placement, only release pointer state.
                         SizeAction::Release => release(overlay),
                         SizeAction::Keep => {}
                     }
                 }
             }
+            WM_ACTIVATE if (wparam & 0xFFFF) == WA_INACTIVE as usize => {
+                if let Some(overlay) = overlay_of(frame) {
+                    release(overlay);
+                }
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
+                if let Some(overlay) = overlay_of(frame) {
+                    release(overlay);
+                }
+            }
             WM_DPICHANGED => {
-                // A scale change moves the page's button in device pixels while its CSS box stays
-                // put, so the page gets no resize event for this one either: the overlay goes away
-                // until the page measures again at the new ratio.
+                // Scale change moves the button in device pixels; hide until re-measured.
                 if let Some(overlay) = overlay_of(frame) {
                     hide(overlay);
                 }
@@ -499,9 +505,7 @@ mod win {
     /// Lets the pointer go without taking the overlay off the window.
     fn release(overlay: HWND) {
         apply(overlay, PointerEvent::Leave);
-        // A hidden overlay never receives the release that would end a press it watched, and one
-        // the frame took off the screen receives no message at all, so it holds none of it:
-        // whatever ends over it after it comes back is not that press's click.
+        // Clear any tracked press so a later release over the button cannot fire a stale click.
         update(overlay, |pointer| pointer.owns_press = false);
     }
 
@@ -1069,11 +1073,7 @@ mod tests {
 
     #[test]
     fn a_minimize_and_the_restore_that_follows_it_leave_the_overlay_on_the_button() {
-        // The window keeps its client area while it is minimized, and the page's rectangle is a
-        // function of that area, so nothing the page reported has gone stale. The page hears about
-        // neither message either: the webview skips SIZE_MINIMIZED and is set to the same bounds on
-        // the restore, so it gets no resize event and sends no new rectangle. Hiding there would
-        // leave the button with no snap target until something else moved the window.
+        // Minimize/restore keeps the same client area and triggers no resize event, so keep the overlay.
         let reported = Some((1280, 820));
         assert_eq!(
             size_action(reported, (1280, 820), true),

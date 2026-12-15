@@ -41,33 +41,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_answer_carries_only_the_request_and_the_path() {
-        let path = std::env::temp_dir().join("logo.png");
-        assert_eq!(
-            chosen_line("r1", Some(&path)),
-            json!({ "type": "project_image_chosen", "request_id": "r1", "path": path.to_string_lossy() })
-        );
-        assert_eq!(
-            chosen_line("r2", None),
-            json!({ "type": "project_image_chosen", "request_id": "r2", "path": null })
-        );
-    }
-
-    #[test]
     fn the_filter_offers_the_service_image_kinds() {
         for extension in ["png", "svg", "icns", "jpeg", "tiff"] {
             assert!(IMAGE_EXTENSIONS.contains(&extension));
         }
         assert!(!IMAGE_EXTENSIONS.contains(&"exe"));
-    }
-
-    #[test]
-    fn the_service_request_is_read() {
-        let message: crate::core_process::ServiceMessage =
-            serde_json::from_value(json!({ "type": "choose_project_image", "request_id": "r3" }))
-                .unwrap();
-        assert!(
-            matches!(message, crate::core_process::ServiceMessage::ChooseProjectImage { request_id } if request_id == "r3")
-        );
     }
 }

@@ -60,12 +60,17 @@
   .set-hosts .set-host > :nth-child(3) {
     min-width: 0;
   }
-  .set-hosts .set-host .set-pill {
+  .set-hosts .set-host :is(.set-pill, .native-status-pill) {
     max-width: 100%;
     height: auto;
-    min-height: 22px;
+    min-height: 20px;
+    padding-block: 3px;
     overflow-wrap: anywhere;
     white-space: normal;
+  }
+  .set-hosts .set-host .native-status-pill-label {
+    min-width: 0;
+    line-height: 1.2;
   }
 }
 @container (max-width: 419px) {

@@ -1,9 +1,10 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Thread } from "../../api/types";
 import { parsePatch } from "../panels/diff/diffModel";
 import { arrangeThreads } from "../workspace/sidebar/groups";
-import { touchesOf } from "./approvalDetail";
-import { percentLabel } from "./composer/ComposerExtras";
+import { touchesOf } from "./prompts/approvalDetail";
+import { percentLabel } from "./composer/view/ComposerExtras";
 import type { ThreadItem } from "../../product/timeline/types";
 import { insertToken, pullToken, threadToken, triggerAt } from "../../product/composer/skillMention";
 import { outputSpans } from "../../lib/ansi";

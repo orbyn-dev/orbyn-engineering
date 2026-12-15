@@ -43,6 +43,8 @@ interface SnapshotRuntimeState {
   state: SnapShotState | null;
   target: SnapShotTarget | null;
   capture: Capture | null;
+  review: { target: SnapShotTarget; draft: SnapShotDraft } | null;
+  attach(id: string, removeText: boolean): Promise<void>;
   setupOpen: boolean;
   setupFocus: SetupFocus;
   waitingFor: WaitingFor;
@@ -74,8 +76,10 @@ let flashTimer: ReturnType<typeof setTimeout> | null = null;
 /** The settings the runtime last put on the wire, so a re-render or another pref does not resend them. */
 let sent = "";
 let acceptForeignCapture = false;
+let testDestination: SnapShotTarget | null = null;
+let testGeneration = 0;
 let captureInFlight = false;
-let pending: SnapShotDraft[] = [];
+
 let discardedIds = new Set<string>();
 let bufferedEvents = new Map<string, BufferedEvent>();
 let quietPreview = false;
@@ -151,6 +155,7 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   client: null,
   state: null,
   target: null,
+  review: null,
   capture: null,
   setupOpen: false,
   setupFocus: "all",
@@ -207,26 +212,35 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   },
 
   registerTarget(target) {
+    const old = get();
+    if (old.review && old.review.target !== target) void old.discard(old.review.draft.captureId);
+    if (old.capture && old.capture.target !== target) void old.discard(old.capture.id);
     set({ target });
-    const held = pending;
-    pending = [];
-    for (const draft of held) {
-      if (!target) break;
-      void target.receive(draft).catch(() => undefined);
-    }
     return () => {
-      if (get().target === target) set({ target: null });
+      const current = get();
+      if (current.target !== target) return;
+      set({ target: null });
+      if (current.review?.target === target) void get().discard(current.review.draft.captureId);
+      else if (current.capture?.target === target) void get().discard(current.capture.id);
     };
+  },
+
+  async attach(id, removeText) {
+    const { review, target } = get();
+    if (!review || review.draft.captureId !== id || target !== review.target) return;
+    set({ review: null });
+    const { draft } = review;
+    await deliver(removeText ? { ...draft, source: withoutAccessibleText(draft.source) } : draft, target);
   },
 
   async captureFromPerson() {
     const { status, client, state, capture, target } = get();
-    if (status !== "ready" || !client || !state?.enabled || !useUi.getState().snapshotEnabled || capture || captureInFlight || !target) return;
+    if (status !== "ready" || !client || !state?.enabled || !useUi.getState().snapshotEnabled || capture || get().review || acceptForeignCapture || captureInFlight || !target) return;
     captureInFlight = true;
     try {
       pruneBufferedEvents();
       const { id } = await client.capture();
-      if (!target) {
+      if (get().target !== target) {
         settleBufferedEvents(id);
         await client.discard(id).catch(() => undefined);
         return;
@@ -246,9 +260,18 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     discardedIds.add(id);
     settleBufferedEvents(id);
     const { client, capture, target } = get();
+    const review = get().review;
+    if (review?.draft.captureId === id) {
+      URL.revokeObjectURL(review.draft.preview);
+      set({ review: null });
+    }
     if (capture?.id === id) set({ capture: null });
-    if (get().testDraft?.captureId === id) set({ testDraft: null });
-    target?.phase(null);
+    const test = get().testDraft;
+    if (test?.captureId === id) {
+      URL.revokeObjectURL(test.preview);
+      set({ testDraft: null });
+    }
+    if (capture?.id === id) target?.phase(null);
     if (!client) return;
     await client.discard(id).catch(() => undefined);
   },
@@ -306,8 +329,7 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     const wasTest = acceptForeignCapture;
     acceptForeignCapture = false;
     settleBufferedEvents(id);
-    if (wasTest) set({ testCaptureWorked: true });
-    void takeAndDeliver(id, current?.target ?? runtime.target, wasTest);
+    void takeAndDeliver(id, wasTest ? testDestination : current?.target ?? null, wasTest ? testGeneration : null);
   },
 
   openSetup(focus = "all") {
@@ -316,7 +338,12 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   },
 
   closeSetup() {
-    set({ setupOpen: false, waitingFor: null });
+    acceptForeignCapture = false;
+    testDestination = null;
+    testGeneration++;
+    const draft = get().testDraft;
+    if (draft) void get().discard(draft.captureId);
+    set({ setupOpen: false, waitingFor: null, testCaptureWorked: false });
   },
 
   async setupAction(action) {
@@ -345,7 +372,12 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
 
   async testCapture() {
     const { client, state } = get();
-    if (!client || !state?.enabled || !useUi.getState().snapshotEnabled) return;
+    if (!client || get().review || get().capture || !state?.enabled || !useUi.getState().snapshotEnabled) return;
+    if (acceptForeignCapture || captureInFlight) return;
+    const previous = get().testDraft;
+    if (previous) void get().discard(previous.captureId);
+    testDestination = get().target;
+    testGeneration++;
     acceptForeignCapture = true;
     set({ testCaptureWorked: false, testDraft: null });
     try {
@@ -383,16 +415,24 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
 }));
 
 /** Runs one ready capture through take and into the target. */
-async function takeAndDeliver(id: string, target: SnapShotTarget | null, wasTest = false) {
+async function takeAndDeliver(id: string, target: SnapShotTarget | null, generation: number | null) {
+  const wasTest = generation !== null;
+  const superseded = () => discardedIds.has(id) || (wasTest ? generation !== testGeneration : useSnapshot.getState().capture?.id !== id);
   const client = useSnapshot.getState().client;
   if (!client) return;
   let take;
   try {
     take = await client.take(id);
   } catch {
-    useSnapshot.setState({ capture: null });
+    if (superseded()) return;
+    if (!wasTest) useSnapshot.setState({ capture: null });
     target?.phase(null);
     failureToast("capture_error");
+    return;
+  }
+  if (superseded()) return;
+  if (target && useSnapshot.getState().target !== target) {
+    await useSnapshot.getState().discard(id);
     return;
   }
   const file = fileOfTake(take);
@@ -404,30 +444,28 @@ async function takeAndDeliver(id: string, target: SnapShotTarget | null, wasTest
     preview,
     source: take.source,
   };
-  const destination = target ?? useSnapshot.getState().target;
-  if (!destination) {
-    if (wasTest) useSnapshot.setState({ testDraft: draft });
-    else pending.push(draft);
-    useSnapshot.setState({ capture: null });
-    flash();
-    return;
-  }
+  if (wasTest) useSnapshot.setState({ testCaptureWorked: true });
+  else useSnapshot.setState({ capture: null });
+  target?.phase(null);
+  flash();
+  if (target) useSnapshot.setState({ review: { draft, target } });
+  else if (wasTest) useSnapshot.setState({ testDraft: draft });
+  else URL.revokeObjectURL(preview);
+}
+
+async function deliver(draft: SnapShotDraft, destination: SnapShotTarget) {
+  const { captureId: id, preview } = draft;
   try {
     await destination.receive(draft);
-    useSnapshot.setState({ capture: null });
-    destination.phase(null);
-    const app = take.source.app_name;
+    const app = draft.source.app_name;
     toast(
       destination.kind === "draft"
         ? `Captured ${app} · no thread is open, so it is a draft in the new-thread composer. Nothing is sent.`
         : `Captured ${app} · it is a draft in ${destination.label}. Nothing is sent until you send it.`,
     );
-    flash();
   } catch {
     URL.revokeObjectURL(preview);
-    await client.discard(id).catch(() => undefined);
-    useSnapshot.setState({ capture: null });
-    destination.phase(null);
+    await useSnapshot.getState().discard(id);
     failureToast("capture_error");
   }
 }
@@ -445,7 +483,10 @@ export function resetSnapshotRuntimeForTests(): void {
   sent = "";
   acceptForeignCapture = false;
   captureInFlight = false;
-  pending = [];
+  testDestination = null;
+  testGeneration++;
+  const review = useSnapshot.getState().review;
+  if (review) URL.revokeObjectURL(review.draft.preview);
   discardedIds = new Set<string>();
   bufferedEvents = new Map<string, BufferedEvent>();
   quietPreview = false;

@@ -1,0 +1,22 @@
+import { useIdeMode } from "../../../features/ide";
+import type { Route } from "../../../product/state/route";
+
+export function inCode() {
+  const { status, localMode } = useIdeMode.getState();
+  return status?.available ? status.mode === "ide" : localMode === "ide";
+}
+
+// Code owns its own accelerators. The shell may still change the mode, theme
+// or preferences, but a saved Chat binding must never act on the parked route.
+const codeCommands = new Set([
+  "ide.toggleMode", "appearance.cycle", "settings.open", "updates.check", "keybindings.reload",
+]);
+
+export function acceptsCommand(command: string) {
+  if (inCode() && useIdeMode.getState().status?.available) return command === "ide.toggleMode";
+  return !inCode() || codeCommands.has(command);
+}
+
+export function chatAddress(route: Route) {
+  return route.name === "archive" || route.name === "thread" || route.name === "new" || route.name === "home" || route.name === "project";
+}

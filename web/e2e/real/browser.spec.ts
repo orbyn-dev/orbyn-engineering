@@ -124,12 +124,13 @@ test("the device toolbar resizes the page from its edges", async ({ page }) => {
   const tab = async () => (await service.api<{ width: number; height: number }[]>("GET", `/api/threads/${threadId}/previews`))[0];
   await page.getByRole("button", { name: "More page actions" }).click();
   await page.getByRole("menuitem", { name: "Show device toolbar" }).click();
-  await page.getByRole("combobox", { name: "Device" }).selectOption("phone");
+  await page.getByRole("button", { name: "Device" }).click();
+  await page.getByRole("option", { name: "Phone, 393 by 852", exact: true }).click();
   await expect.poll(async () => (await tab())?.width, { timeout: 15_000 }).toBe(393);
 
   // The service can finish the preset before the viewer reloads it. Measuring
   // the old box would aim the press outside the edge once the phone is drawn.
-  await expect(page.getByRole("combobox", { name: "Device" })).toHaveValue("phone");
+  await expect(page.getByRole("button", { name: "Device" })).toHaveText("Phone, 393 by 852");
   // The toolbar shows the page's size as the two fields it is edited through (parity H36), not as one span.
   const toolbar = page.getByRole("toolbar", { name: "Device toolbar" });
   const width = toolbar.getByRole("spinbutton", { name: "Width", exact: true });
@@ -167,5 +168,5 @@ test("the device toolbar resizes the page from its edges", async ({ page }) => {
   // One resize for the whole drag, and the page is no preset any more.
   await expect.poll(async () => (await tab())?.width, { timeout: 15_000 }).toBeGreaterThan(450);
   await expect.poll(async () => (await tab())?.height, { timeout: 15_000 }).toBe(852);
-  await expect(page.getByRole("combobox", { name: "Device" })).toHaveValue("custom");
+  await expect(page.getByRole("button", { name: "Device" })).toHaveText("Custom");
 });

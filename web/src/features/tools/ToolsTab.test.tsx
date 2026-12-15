@@ -160,3 +160,15 @@ it("shows a list that was cut short, marked incomplete, not dimmed", async () =>
   expect(await screen.findByText("The list may be incomplete.")).toBeInTheDocument();
   expect(container.querySelector(".tg-stale")).toBeNull();
 });
+
+it("offers Inspect artifact and Private security review in Project tools and navigates to them", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/threads/t";
+  vi.spyOn(api, "threadTools").mockResolvedValue(engineTools("claude"));
+  render(<ToolsTab threadId="t" engine="claude" />);
+  const section = await screen.findByRole("region", { name: "Project tools" });
+  await user.click(within(section).getByRole("button", { name: "Inspect artifact" }));
+  expect(window.location.hash).toBe("#/inspect");
+  await user.click(within(section).getByRole("button", { name: "Private security review" }));
+  expect(window.location.hash).toBe("#/security-review");
+});

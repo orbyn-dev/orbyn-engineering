@@ -37,15 +37,15 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
     const kept = useEditorSessions.getState().sessions[key];
     const tabs = [...new Set([...(kept?.tabs ?? []), tabId])];
     if (kept && isDirty(kept)) {
-      useEditorSessions.getState().patch(key, { tabs });
+      useEditorSessions.getState().patch(key, { tabs, repoName: repoName ?? kept.repoName });
       return;
     }
     useEditorSessions.getState().put({
-      key, threadId, cwd, path, ...(repoId === undefined ? {} : { repoId }), tabs, line,
+      key, threadId, cwd, path, ...(repoId === undefined ? {} : { repoId }), repoName, tabs, line,
       text: toLF(file.content), saved: toLF(file.content), ...endingsOf(file.content),
       revision: file.revision, saving: false, trouble: null,
     });
-  }, [key, tabId, threadId, cwd, path, repoId, file.content, file.revision, frozen, missing, line]);
+  }, [key, tabId, threadId, cwd, path, repoId, repoName, file.content, file.revision, frozen, missing, line]);
   const { patch } = useEditorSessions.getState();
   const text = session?.text ?? toLF(file.content);
 

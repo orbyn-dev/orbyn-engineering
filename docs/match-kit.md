@@ -5,6 +5,10 @@ dev-only mock data (fake data, no account, no network), never the design frames.
 [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) (and the public product-line docs hub is [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc)), so
 comparing with a design stays a local task against that checkout.
 
+## Engineering workspace · Pass 617
+
+`chat-empty`, `chat-history`, `chat-approval`, `narrow-chat`, `preferences`, `preferences-chat`, `inbox`, `crew-team`, `work-reviews`, `work-issues`, `work-scheduled`, `code-empty`, `account`, `first-run`, `archive`.
+
 ## Name your frames
 
 Put one line in the pull request description (the template has it):
@@ -42,7 +46,24 @@ Images are written to `/tmp/preview/images/<frame>/<theme>.png` and the comment 
 `web/tools/pr-preview/catalog.mjs` is the list: each id says which route to open, which mock scenario to use (`web/mock/api.ts`), what to hold
 or fail on the network, and what to click first. Use the design's frame id for a screen that has one.
 
+**Session and activity.** `eng2-activity`, `eng2-activity-outcome`, `eng2-activity-failure`, `eng2-session`, `eng2-session-narrow`, `eng2-plan-attach`, `eng2-plan-active`, `eng2-plan-draft`, `eng2-plan-dependencies`, `eng2-plan-continue`, `eng2-plan-revise`, `eng2-plan-detach`, `eng2-plan-compare`, `eng2-project-overview`, `eng2-quick-jump`, `eng2-step-search`, `eng2-crew-activity`, `eng2-run-diagram`, `eng2-run-decisions`, `eng2-turn-skills`, `eng2-skill-loaded`, `eng2-save-memory`, `eng2-plan-receipt`, `eng2-run-gate`
+
+The invoice example opens the real Activity tab, Session dialog and folder menu. The session preview starts unattached. The narrow preview shows the saved checklist at 375 px. Both comparison revisions belong to the same thread. The Crew example shows two reports for one assignment and an unavailable channel. These scenarios use the development mock only.
+
+The `eng2-crew-handoff` frame shows how to review an updated step without
+retyping a Crew brief. The browser scenario in `plan-handoff-recovery.spec.ts`
+opens a conflicting revision at compact and desktop widths. Confirm the step,
+acceptance check and constraints before submitting again.
+
+The `eng2-plan-conflict` frame uses two desktop windows in the real-service
+`session-continuity.spec.ts` test. Save competing titles and separate Markdown
+and constraint edits. Open **Review combined draft**, choose a title, resize the
+window and confirm the preview before saving. A second conflict must preserve
+the reviewed draft. This scenario needs two writers and runs outside the mock catalog.
+
 **Resume and triage.** `eng2-pr-list`, `eng2-pr-detail`, `eng2-issues`, `eng2-investigation`, `eng2-settings`, `eng2-settings-search`, `eng2-crew`, `eng2-bot-motion`, `eng2-states` (offline example)
+
+**Watch this step (Engineer designs, Pass 613).** `crew-step-watch-setup`, `crew-step-watch-checks-only`, `crew-step-watch-conflict`, `crew-step-watch-error`, `crew-step-watch-waiting`, `crew-step-watch-pending`, `crew-step-watch-paused`, `crew-step-watch-failed`, `crew-step-watch-blocked`, `crew-step-watch-assigned`, `crew-step-watch-handoff`, `crew-step-watch-recovered`, `crew-step-watch-stale`, `crew-step-watch-limited`, `crew-step-watch-offline`, `crew-step-watch-degraded`, `crew-step-watch-revoked`, `crew-step-watch-superseded`, `crew-step-watch-closed`, `crew-step-watch-stopped`, `crew-step-watch-activity`, `crew-step-watch-narrow`, `crew-step-watch-secondary`
 
 **The shell.** `shell-home`, `shell-new-thread`, `shell-ledger`, `shell-thread-row-actions`, `shell-project-controls`, `update-sources`
 
@@ -122,7 +143,7 @@ The wide Map tree and the swim lanes, built from the map and message reads: `cre
 Approved review controls: `lane-remove-reason`, `settings-acp-tier-editor`. Crew, Settings › Worker provider (Crew Designs v75): `settings-crew-worker-provider`, `settings-crew-worker-provider-any`, `settings-crew-worker-provider-narrow`. Crew, Settings › Crew's Daily digest row (frame `settings-crew`, designs at git:f6c061bb5da71b7616e9cfc1e197b390a4fab448): `settings-crew`.
 These retain the beta stage list; the planned graph and PR cards are not drawn.
 
-Crew, the escape log and its check frames (Crew Designs v79), on the real escape routes: `escape-log`, `escape-empty`, `escape-low-sample`, `escape-error`, `escape-possible`, `escape-detail`, `escape-detail-tooling`, `escape-confirmed`, `escape-dismissed`, `escape-gap`, `escape-check-proposed`, `escape-check-writing`, `escape-check-approve`, `escape-check-proven`, `escape-check-invalid`, `escape-check-retry`, `escape-check-withdraw`, `escape-check-withdrawn`, `escape-limit` (its banner follows retention: old dismissed, then possible, escapes are removed to make room, confirmed escapes and escapes with a check are kept, and a log of only kept escapes refuses; the kept count reads Not measured), `escape-settings` (on the thresholds read) and the log's narrow variants `escape-narrow-window` and `escape-narrow-panel` (a 640 px window and the 320 px side panel; the panel draws on its own at 320 px). Still drawn samples, matched to v79 because no read carries their data: `escape-report` (the mark dialog, which opens from a merge when Crew Review is live, though still rendered with sample data here). `escape-dashboard` and the Route cards `escape-route-counts` and `escape-route-shifted` are live: they read the built `GET /api/crew/escapes/report` and `GET /api/crew/escapes/counts` (`crates/orbynd/src/routes/crew_escapes.rs:26`) through `LiveEscapeDashboard.tsx` and `LiveRouteCounts.tsx`. The create-check proposal form stays the v20 drawn sample.
+Crew, the escape log and its check frames (Crew Designs v79), on the real escape routes: `escape-log`, `escape-empty`, `escape-low-sample`, `escape-error`, `escape-possible`, `escape-detail`, `escape-detail-tooling`, `escape-confirmed`, `escape-dismissed`, `escape-gap`, `escape-check-proposed`, `escape-check-writing`, `escape-check-approve`, `escape-check-proven`, `escape-check-invalid`, `escape-check-retry`, `escape-check-withdraw`, `escape-check-withdrawn`, `escape-limit` (its banner follows retention: old dismissed, then possible, escapes are removed to make room, confirmed escapes and escapes with a check are kept, and a log of only kept escapes refuses; the kept count reads Not measured), `escape-settings` (on the thresholds read) and the log's narrow variants `escape-narrow-window` and `escape-narrow-panel` (a 640 px window and the 320 px side panel; the panel draws on its own at 320 px). Still drawn samples, matched to v79 because no read carries their data: `escape-report` (the mark dialog, which opens from a merge when Crew Review is live, though still rendered with sample data here). `escape-dashboard` and the Route cards `escape-route-counts` and `escape-route-shifted` are live: they read the built `GET /api/crew/escapes/report` and `GET /api/crew/escapes/counts` (`crates/orbynd/src/routes/crew_ops/crew_escapes.rs:26`) through `LiveEscapeDashboard.tsx` and `LiveRouteCounts.tsx`. The create-check proposal form stays the v20 drawn sample.
 
 Crew, the escape detail below its narrow breakpoint (Crew Designs v149, frames `escape-detail-narrow` and `escape-detail-tooling-narrow`), on the real escape routes over the mock's `crew-escapes` scenario, at a 640 px window: below 640 px of the page's own width (the 322 px column Settings gives the page counts) the two columns become one, the boxes come before the Timeline, and each Timeline row keeps its time on a line above the icon and text. `escape-detail-narrow` (the escape `escape-detail` names), `escape-detail-tooling-narrow` (the one `escape-detail-tooling` names).
 

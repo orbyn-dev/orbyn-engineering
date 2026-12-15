@@ -227,6 +227,11 @@ it("shows a screenshot as an image and takes only a PNG", async () => {
   await user.click(await screen.findByRole("button", { name: "Screenshot" }));
   const image = await screen.findByRole("img", { name: "Screenshot of Pixel 8" });
   expect(image.getAttribute("src")).toMatch(/^data:image\/png;base64,iVBOR/);
+  expect(screen.getByText("Screenshot · View only")).toBeVisible();
+  expect(screen.queryByRole("toolbar", { name: "Device controls" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back to device" }));
+  expect(screen.queryByRole("img", { name: "Screenshot of Pixel 8" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "Screenshot" })).toBeEnabled();
 });
 
 it("says so when the screenshot is not a PNG, and shows no image", async () => {

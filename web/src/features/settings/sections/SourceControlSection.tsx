@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { useConnection } from "../../../product/state/connection";
 import { listForges } from "../api";
 import { useAsync } from "../../../lib/useAsync";
-import { Button } from "../../../ui/controls";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { PreferenceGroups } from "../rows/PreferenceRows";
@@ -12,6 +12,7 @@ import { IssueTrackersSettings } from "../../issues";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { SourceControlWriting } from "./SourceControlWriting";
+import { RepositoryAccess } from "./RepositoryAccess";
 import { HostRow } from "./HostRow";
 import { useHostSwitch } from "./useHostSwitch";
 
@@ -26,6 +27,8 @@ function useOpenProjectId(): string | null {
 
 export function SourceControlSection() {
   const projectId = useOpenProjectId();
+  const scope = useSettingsScope();
+  const current = useWorkspace((state) => state.projects.data?.find((project) => project.id === projectId));
   const forges = useAsync("forges", (signal) => listForges(signal));
   const offline = useConnection((state) => state.offline);
   const hosts = useHostSwitch(forges.reload);
@@ -34,6 +37,7 @@ export function SourceControlSection() {
   return (
     <>
       <SourceControlWriting />
+      {/* Older services reject the entire query when attribution is unknown. Keep its read and retry independent. */}
       <PreferenceGroups groups={[{ title: "", rows: [
         {
           key: "orbyn_coauthor_attribution",
@@ -41,15 +45,26 @@ export function SourceControlSection() {
           description: "Include Orbyn Engineering co-author attribution in commits, pull requests, and issues",
           render: (value, _save, control) => {
             if (control.all) {
-              return (
-                <input
-                  type="checkbox"
+              return control.mixed ? (
+                <button
+                  type="button"
                   role="switch"
                   aria-label="Co-authored attribution"
-                  aria-checked={control.mixed ? "mixed" : value === true}
-                  checked={!control.mixed && value === true}
+                  aria-checked="mixed"
                   disabled={control.disabled}
-                  onChange={(event) => void control.commit({ op: "set", value: event.target.checked })}
+                  className="native-toggle-track"
+                  data-checked="mixed"
+                  onClick={() => void control.commit({ op: "set", value: true })}
+                >
+                  <span className="native-toggle-thumb" aria-hidden="true" />
+                </button>
+              ) : (
+                <ToggleSwitch
+                  checked={value === true}
+                  disabled={control.disabled}
+                  onChange={(checked) => void control.commit({ op: "set", value: checked })}
+                  label="Co-authored attribution"
+                  className="setting-toggle-bare"
                 />
               );
             }
@@ -77,6 +92,8 @@ export function SourceControlSection() {
             );
           },
         },
+      ] }]} />
+      <PreferenceGroups groups={[{ title: "", rows: [
         {
           key: "auto_pull", title: settingsLabel("source-control-automatic-pull"),
           description: "Keep tracked branches up to date in the background",
@@ -85,7 +102,7 @@ export function SourceControlSection() {
       <IssueTrackersSettings projectId={projectId} />
       <div className="set-hosts-head">
         <b>Hosts</b>
-        <Button small disabled={offline} icon={<RefreshCw size={13} aria-hidden />} onClick={forges.reload}>Rescan</Button>
+        <NativeButton size="sm" disabled={offline} icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={forges.reload}>Rescan</NativeButton>
       </div>
       {hosts.failed ? <p className="banner" role="alert">Couldn’t change that host. {hosts.failed}</p> : null}
       {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You’re offline. Showing the last scan{scannedAt.current ? ` from ${new Date(scannedAt.current).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}. Rescan and sign-in are unavailable.</p> : null}
@@ -95,7 +112,7 @@ export function SourceControlSection() {
         <ErrorState title="Couldn't check source control" failure={forges.error} onRetry={forges.reload} />
       ) : forges.data.length === 0 ? (
         <Empty title="No Git hosts found"><p>Add a project with a remote and they appear here.</p>
-          <Button small disabled={offline} icon={<RefreshCw size={13} aria-hidden />} onClick={forges.reload}>Rescan</Button></Empty>
+          <NativeButton size="sm" disabled={offline} icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={forges.reload}>Rescan</NativeButton></Empty>
       ) : (
         <div className="set-tbl set-hosts" role="table" aria-label="Hosts">
           {forges.data.map((forge) => (
@@ -111,6 +128,12 @@ export function SourceControlSection() {
           ))}
         </div>
       )}
+      <RepositoryAccess
+        project={scope?.loading || scope?.error || scope?.catalog?.selection.kind === "unavailable" ? undefined : current}
+        offline={offline}
+        forgejoOff={hosts.off.includes("forgejo") || forges.data?.some((host) => host.id === "forgejo" && host.enabled === false)}
+        scanning={forges.refreshing || hosts.busy !== null}
+      />
     </>
   );
 }

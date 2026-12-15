@@ -1,5 +1,5 @@
 import { useMemo, useState, type MouseEvent } from "react";
-import { isCrewTaskId, navigate } from "../../../product/state/route";
+import { isCrewTaskId, navigate, useRoute } from "../../../product/state/route";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useAreaOverride } from "../autopilot/approvals/areaOverride";
@@ -11,7 +11,7 @@ import { UNAVAILABLE_REASON } from "../autopilot/review/Parts";
 import { runWrite, useWrites } from "../writes/store";
 import { ConfirmWrite, WriteStatus, type Ask } from "../writes/TaskWrite";
 import { useTerminalWaits } from "../../../product/state/terminalWaits";
-import { useConnection } from "../../../product/state/connection";
+import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
 import { kindChips, NeedsBar, NeedsEmpty, NeedsList, CHIP_NOTE, useNarrow, type NeedsActions } from "./NeedsYou";
@@ -49,6 +49,10 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   const [asking, setAsking] = useState<{ id: string; name: string; kind: Ask } | null>(null);
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);
+  const disconnected = useConnectionKind() !== null;
+  const route = useRoute();
+  const selected = route.name === "crew" ? route.repo : undefined;
+  const activity = { name: "crew", tab: "activity", ...(selected ? { repo: selected } : {}) } as const;
   const ready = state.status === "ready" ? state : null;
   const items = useMemo(() => ready?.items ?? [], [ready]);
   const view = useMemo(() => viewOf(items), [items]);
@@ -73,16 +77,16 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       else if (item.kind === "could_not_stop") {
         // Stop again is the person's own cancel of the task; Open task goes to Activity.
         if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
-        else navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        else navigate({ ...activity, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "manual_check") {
-        navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        navigate({ ...activity, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "merge" && action.key === "open-review") {
-        navigate({ name: "crew", tab: "activity", filter: "reviewer", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        navigate({ ...activity, filter: "reviewer", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "merge") {
-        navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        navigate({ ...activity, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "autonomy") {
         // The demotion's own actions (needsyou-demoted): the row's Review opens the area, Override… the page's menu, Dismiss is remembered here.
@@ -102,17 +106,18 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       else if (item.kind === "background") {
         if (item.id.startsWith("watch:")) useWatchFocus.getState().ask(item.ref, item.project);
         if (item.thread) navigate({ name: "thread", id: item.thread });
-        else navigate({ name: "crew", tab: "activity" });
+        else navigate(activity);
       }
       else if (item.kind === "stopped") {
         if (item.thread) navigate({ name: "thread", id: item.thread });
-        else navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        else navigate({ ...activity, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (action.key === "open") {
-        navigate({ name: "crew", tab: "activity" });
+        navigate(activity);
       }
     },
     off(item, action) {
+      if (disconnected && ["approve", "deny", "retry", "stop-again", "override", "dismiss"].includes(action.key)) return "Reconnect to continue";
       if (item.kind === "could_not_stop") {
         if (action.key !== "stop-again") return null;
         if (remote) return "Not available from another computer";
@@ -144,7 +149,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       return control.remote ? HELD.remote : null;
     },
     answer(item, reply) {
-      if (!item.questionId) return Promise.resolve(false);
+      if (disconnected || !item.questionId) return Promise.resolve(false);
       return state.answer(item.questionId, reply);
     },
     replyState(item) {
@@ -153,7 +158,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       return {
         busy: current?.busy ?? false,
         error: current?.error ?? null,
-        disabled: remote ? "Not available from another computer" : null,
+        disabled: disconnected ? "Reconnect to reply" : remote ? "Not available from another computer" : null,
       };
     },
   };
@@ -167,7 +172,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   return (
     <section ref={ref} className="ny-root" aria-label="Needs you">
       {items.length === 0 && state.partial.length === 0 ? (
-        <NeedsEmpty title="Nothing needs you" action={<Button small onClick={() => navigate({ name: "crew", tab: "activity" })}>View activity</Button>}>
+        <NeedsEmpty title="Nothing needs you" action={<Button small onClick={() => navigate(activity)}>View activity</Button>}>
           When something needs you, it appears here.
         </NeedsEmpty>
       ) : (
@@ -184,7 +189,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         </>
       )}
       {repo !== "loading" && repo?.several ? <p className="ny-note">Autonomy shows {repo.name} only.</p> : null}
-      {asking ? (
+      {asking && !disconnected && items.some((item) => item.ref === asking.id) ? (
         <ConfirmWrite
           kind={asking.kind}
           name={asking.name}

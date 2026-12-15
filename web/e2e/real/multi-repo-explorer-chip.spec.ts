@@ -1,18 +1,11 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { openExplorer, startProject, type Service } from "./service";
+import { openPanelTab, startProject, type Service } from "./service";
 
-/**
- * F70 / #2776 (frame repo-choice-explorer): the repository chip in the left bar's Files header, through a real `orbynd`
- * with `ORBYN_MULTI_REPO=1` and the real page.
- *
- * A thread in two repositories draws one chip over the explorer's tree, naming the primary repository until another is
- * picked. It is the same choice as the thread header's chip: picking in either changes both, and the tree is read with
- * the picked repository's `repo_id` (none for the primary). A thread in one repository draws no chip and reads no
- * `repo_id`. Each repository holds one file the other lacks, so a tree read for the wrong repository cannot pass.
- */
+/** Changes and the thread header share one repository choice. Open files through Changes
+ * to check that the editor reads the correct checkout after the sidebar explorer was removed. */
 
 test.setTimeout(120_000);
 
@@ -34,6 +27,7 @@ let projectId = "";
 let threadId = "";
 let primaryName = "";
 let secondName = "";
+let secondRepoId = "";
 
 const git = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, stdio: "ignore" });
 
@@ -58,7 +52,7 @@ async function trustRepository(path: string): Promise<RepoRow> {
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
   const secondRepo = makeRepo(dirname(service.dataDir), "second-repo");
-  const secondRepoId = (await trustRepository(secondRepo)).id;
+  secondRepoId = (await trustRepository(secondRepo)).id;
   const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
     repos: [{ repo_id: projectId, base_branch: "main" }, { repo_id: secondRepoId, base_branch: "main" }],
     engine: "codex",
@@ -77,70 +71,63 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => service.stop());
 
-const sidebarChip = (page: Page) => page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: /^Repository:/ });
 const headerChip = (page: Page) => page.locator("header.topbar").getByRole("button", { name: /^Repository:/ });
-const row = (page: Page, file: string) => page.getByRole("tree", { name: "Projects, worktrees and files" }).getByRole("treeitem", { name: new RegExp(`^${file.replace(".", "\\.")}`) });
 
-/** Records each file-tree read of the thread, so what the page sent can be checked. */
-function recordTreeReads(page: Page): URL[] {
-  const reads: URL[] = [];
-  page.on("request", (request: Request) => {
-    const url = new URL(request.url());
-    if (request.method() === "GET" && url.pathname === `/api/threads/${threadId}/files`) reads.push(url);
+async function openChangedFile(page: Page, id: string, file: string, text: string, repoId: string | null) {
+  const panel = await openPanelTab(page, "Changes");
+  await panel.locator(`[data-diff-row="${file}"]`).click();
+  await panel.getByRole("button", { name: `Actions for ${file}`, exact: true }).click();
+  const read = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === "GET" && url.pathname === `/api/threads/${id}/files/content` && url.searchParams.get("path") === file;
   });
-  return reads;
+  await page.getByRole("menuitem", { name: "Open in tab", exact: true }).click();
+  const response = await read;
+  expect(response.status()).toBe(200);
+  expect(new URL(response.url()).searchParams.get("repo_id")).toBe(repoId);
+  await expect(panel.getByRole("textbox", { name: `Edit ${file}` })).toHaveValue(text);
 }
 
-test("a thread in two repositories draws one chip, the primary by default, shared with the header chip", async ({ page }) => {
+test("Changes shares the repository choice with the header and opens files in their own checkout", async ({ page }) => {
   await page.setViewportSize(WINDOW);
-  const reads = recordTreeReads(page);
   await page.goto(`${service.page}#/threads/${threadId}`);
-  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
-  await openExplorer(page);
-
-  // The primary until another is picked, named in both places; its tree is read with no repo_id.
-  await expect(sidebarChip(page)).toHaveAccessibleName(`Repository: ${primaryName}`);
   await expect(headerChip(page)).toHaveAccessibleName(`Repository: ${primaryName}`);
-  await expect(row(page, "primary-only.txt")).toBeVisible();
-  await expect(row(page, "second-only.txt")).toHaveCount(0);
-  expect(reads.length).toBeGreaterThan(0);
-  expect(reads.every((url) => !url.searchParams.has("repo_id"))).toBe(true);
+  const panel = await openPanelTab(page, "Changes");
+  const primary = panel.getByRole("group", { name: `${primaryName} changes`, exact: true });
+  const second = panel.getByRole("group", { name: `${secondName} changes`, exact: true });
+  await expect(primary.getByText("primary-only.txt", { exact: true })).toBeVisible();
+  await expect(primary.getByText("second-only.txt", { exact: true })).toHaveCount(0);
+  await expect(second.getByText("second-only.txt", { exact: true })).toBeVisible();
+  await expect(second.getByText("primary-only.txt", { exact: true })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Scope: Working tree" }).click();
+  await page.getByRole("menu", { name: "Scope" }).getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await expect(page.getByRole("menu", { name: "Commit" })).toBeVisible();
+  await page.keyboard.press("Escape");
 
-  // The menu lists the thread's repositories, the picked one checked.
-  await sidebarChip(page).click();
+  const chip = panel.getByRole("button", { name: /^Repository:/ });
+  await expect(chip).toHaveAccessibleName(`Repository: ${primaryName}`);
+  await chip.click();
   const menu = page.getByRole("menu", { name: "Repository" });
   await expect(menu.getByRole("menuitem")).toHaveCount(2);
   await expect(menu.getByRole("menuitem", { name: primaryName, exact: true })).toBeVisible();
-
-  // Picking the second repository in the explorer changes the header's chip too, and its tree is read with its id.
-  reads.length = 0;
   await menu.getByRole("menuitem", { name: secondName, exact: true }).click();
-  await expect(sidebarChip(page)).toHaveAccessibleName(`Repository: ${secondName}`);
+  await expect(chip).toHaveAccessibleName(`Repository: ${secondName}`);
   await expect(headerChip(page)).toHaveAccessibleName(`Repository: ${secondName}`);
-  await expect(row(page, "second-only.txt")).toBeVisible();
-  await expect(row(page, "primary-only.txt")).toHaveCount(0);
-  expect(reads.some((url) => url.searchParams.get("repo_id") !== null && url.searchParams.get("path") === "")).toBe(true);
-
-  // Picking the primary in the header puts the explorer's chip and tree back, with no repo_id again.
   await headerChip(page).click();
-  await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: primaryName, exact: true }).click();
-  await expect(sidebarChip(page)).toHaveAccessibleName(`Repository: ${primaryName}`);
-  await expect(row(page, "primary-only.txt")).toBeVisible();
-  await expect(row(page, "second-only.txt")).toHaveCount(0);
-  // Reads still in flight for the second repository may land after the switch, so the rows above are what proves the tree.
+  await menu.getByRole("menuitem", { name: primaryName, exact: true }).click();
+  await expect(chip).toHaveAccessibleName(`Repository: ${primaryName}`);
+
+  await panel.getByRole("button", { name: "Scope: Commit" }).click();
+  await page.getByRole("menu", { name: "Scope" }).getByRole("menuitem", { name: "Working tree", exact: true }).click();
+  await openChangedFile(page, threadId, "primary-only.txt", "primary\n", null);
+  await openChangedFile(page, threadId, "second-only.txt", "second\n", secondRepoId);
 });
 
-test("a thread in one repository draws no chip and reads its tree without a repo_id", async ({ page }) => {
+test("a single repository has no chooser and opens files without a repo_id", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   const ordinary = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Ordinary thread" });
-  const reads: URL[] = [];
-  page.on("request", (request: Request) => {
-    const url = new URL(request.url());
-    if (request.method() === "GET" && url.pathname.startsWith(`/api/threads/${ordinary.id}/files`)) reads.push(url);
-  });
+  writeFileSync(join(service.repo, "ordinary.txt"), "ordinary\n");
   await page.goto(`${service.page}#/threads/${ordinary.id}`);
-  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
-  await openExplorer(page);
+  await openChangedFile(page, ordinary.id, "ordinary.txt", "ordinary\n", null);
   await expect(page.getByRole("button", { name: /^Repository:/ })).toHaveCount(0);
-  expect(reads.every((url) => !url.searchParams.has("repo_id"))).toBe(true);
 });

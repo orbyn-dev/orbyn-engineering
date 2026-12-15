@@ -9,9 +9,8 @@ use std::collections::{HashMap, hash_map::Entry};
 use orbyn_contracts::{GateHistoryEntry, GateHistorySummary};
 
 use crate::app::Core;
-use crate::crew::Scrub;
 use crate::error::Result;
-use crate::redaction::Redactor;
+use crate::redaction::{Redactor, Scrub};
 use crate::util::unix_now;
 
 const TITLE_MAX: usize = 300;

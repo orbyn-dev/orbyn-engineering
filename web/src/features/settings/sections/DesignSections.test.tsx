@@ -94,7 +94,7 @@ it("s-about: lists the five About rows the design draws, and the orbyn.dev link,
   render(<AboutSection />);
   expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();
   expect(screen.queryByText(/^Platform /)).toBeNull();
-  expect(screen.getByText("Check for updates automatically")).toBeVisible();
+  expect(screen.getByText("Check for updates automatically", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Agent CLIs")).toBeVisible();
   expect(screen.getByText("Open-source licences")).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();
@@ -149,9 +149,13 @@ it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X",
   expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
 });
 
-it("describes the Ledger layout and the two font fields in the design's words", async () => {
+it("changes sidebar visibility without resetting a migrated width, reading column or ordering", async () => {
+  useUi.setState({ workspaceLayout: "reading", sidebarCollapsed: true, sidebarWidth: 267, sidebarWidthCustom: true,
+    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
   render(<AppearanceSection />);
-  expect(await screen.findByText("What needs you at the top")).toBeVisible();
+  await userEvent.click(screen.getByRole("switch", { name: "Show sidebar" }));
+  expect(useUi.getState()).toMatchObject({ sidebarCollapsed: false, sidebarWidth: 267, sidebarWidthCustom: true,
+    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
   expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
 });
 

@@ -12,6 +12,33 @@ use crate::source_control::git::worktree_records_hardened;
 use crate::store::AuditRecord;
 
 impl Core {
+    /// Never grant mutation authority from a cached worktree list.
+    pub(super) async fn fresh_target(&self, project_id: &str, id: &str) -> Result<Target> {
+        let project = self.explorer_project_for_files(project_id)?;
+        if !super::well_formed(id) {
+            return Err(CoreError::NotFound("worktree".into()));
+        }
+        let entries = if project.is_git {
+            // A SWR answer, even an in-flight refresh, is not write authority.
+            let path = PathBuf::from(&project.path);
+            let records =
+                super::status::bounded(super::status::DEADLINE, worktree_records_hardened(&path))
+                    .await?;
+            if crate::util::canonicalize(&path).is_ok_and(|now| now != path) {
+                return Err(CoreError::NotFound("worktree".into()));
+            }
+            member::resolve(records, &plain(&path))?
+        } else {
+            self.explorer_members(&project, true).await?
+        };
+        let target = entries
+            .into_iter()
+            .map(|entry| Target::new(&project, entry))
+            .find(|target| target.id == id)
+            .ok_or_else(|| CoreError::NotFound("worktree".into()))?;
+        Ok(target)
+    }
+
     /// A person's action, scoped by project and opaque worktree id, never a thread.
     /// All active runs in the target block writes; no caller can claim their identity.
     pub async fn explorer_file_action(
@@ -35,39 +62,14 @@ impl Core {
         // A durable attempt is required before any filesystem effect. No contents or
         // arbitrary client paths are copied to the audit record.
         self.store.append_audit(&audit)?;
-        let prepared = async {
-            let project = self.explorer_project_for_files(project_id)?;
-            if !super::well_formed(id) {
-                return Err(CoreError::NotFound("worktree".into()));
-            }
-            let entries = if project.is_git {
-                // A SWR answer, even an in-flight refresh, is not write authority.
-                let path = PathBuf::from(&project.path);
-                let records = super::status::bounded(
-                    super::status::DEADLINE,
-                    worktree_records_hardened(&path),
-                )
-                .await?;
-                if crate::util::canonicalize(&path).is_ok_and(|now| now != path) {
-                    return Err(CoreError::NotFound("worktree".into()));
-                }
-                member::resolve(records, &plain(&path))?
-            } else {
-                self.explorer_members(&project, true).await?
-            };
-            let target = entries
-                .into_iter()
-                .map(|entry| Target::new(&project, entry))
-                .find(|target| target.id == id)
-                .ok_or_else(|| CoreError::NotFound("worktree".into()))?;
+        let prepared = self.fresh_target(project_id, id).await.and_then(|target| {
             if target.reason().is_some() || !target.member {
                 return Err(CoreError::PolicyDenied(
                     "This worktree is read-only.".into(),
                 ));
             }
             Ok(target)
-        }
-        .await;
+        });
         let target = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return finish(&self.store, audit, Err(error)),
@@ -361,7 +363,7 @@ pub(super) fn inside_ignoring_case(inner: &Path, outer: &Path) -> bool {
     inner.len() > outer.len() && inner[..outer.len()] == outer[..]
 }
 
-fn apply(guard: &Guard, action: &ExplorerFileAction) -> Result<()> {
+pub(super) fn apply(guard: &Guard, action: &ExplorerFileAction) -> Result<()> {
     let raw = match action {
         ExplorerFileAction::CreateFile { path }
         | ExplorerFileAction::CreateDirectory { path }
@@ -422,5 +424,95 @@ fn apply(guard: &Guard, action: &ExplorerFileAction) -> Result<()> {
             invalid("This folder's file system cannot move files safely.")
         }
         _ => error.into(),
+    })
+}
+
+/// A save never follows links or truncates the user's file in place. Create and
+/// replace relative to the same held parent as all other Explorer mutations.
+pub(super) fn save(
+    guard: &Guard,
+    request: orbyn_contracts::WriteFile,
+) -> Result<orbyn_contracts::FileContent> {
+    use crate::project::files::MAX_FULL_READ_BYTES;
+    use crate::util::{new_id, sha256_hex};
+    use std::io::Write;
+    let size = request.content.len() as u64;
+    if size > MAX_FULL_READ_BYTES {
+        return Err(CoreError::FileTooLarge {
+            size,
+            limit: MAX_FULL_READ_BYTES,
+        });
+    }
+    if request.content.contains('\0') {
+        return Err(invalid("Choose a text file to save."));
+    }
+    let dest = Location::new(guard, &request.path)?;
+    let path = guard.mutation_path(&request.path)?.rel;
+    let parent = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let tmp = format!(".orbyn-save-{}", new_id());
+    let temp = Location::new(
+        guard,
+        &if parent.is_empty() {
+            tmp
+        } else {
+            format!("{parent}/{tmp}")
+        },
+    )?;
+    let mut handle = platform::create_handle(&temp)?;
+    let result = (|| -> Result<()> {
+        handle.write_all(request.content.as_bytes())?;
+        handle.sync_all()?;
+        dest.confirm(guard)?;
+        temp.confirm(guard)?;
+        let (current, permissions) = match guard.read(&path, MAX_FULL_READ_BYTES) {
+            Ok((_, _, Some(bytes))) => {
+                let permissions = no_link(&dest.path)?.permissions();
+                if permissions.readonly()
+                    || bytes.contains(&0)
+                    || std::str::from_utf8(&bytes).is_err()
+                {
+                    return Err(CoreError::PolicyDenied("This file is read-only.".into()));
+                }
+                (Some(sha256_hex(&bytes)), Some(permissions))
+            }
+            Ok((_, size, None)) => {
+                return Err(CoreError::FileTooLarge {
+                    size,
+                    limit: MAX_FULL_READ_BYTES,
+                });
+            }
+            Err(CoreError::NotFound(_)) => (None, None),
+            Err(error) => return Err(error),
+        };
+        if current != request.base_revision {
+            return Err(CoreError::FileConflict { revision: current });
+        }
+        if let Some(permissions) = permissions {
+            handle.set_permissions(permissions)?;
+        }
+        drop(handle);
+        if current.is_some() {
+            platform::replace(&temp, &dest)?;
+        } else if let Err(error) = platform::move_entry(&temp, &dest) {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(CoreError::FileConflict { revision: None });
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = platform::delete(&temp, false);
+        return Err(error);
+    }
+    Ok(orbyn_contracts::FileContent {
+        path,
+        revision: sha256_hex(request.content.as_bytes()),
+        content: request.content,
+        size,
+        binary: false,
+        truncated: false,
+        max_bytes: MAX_FULL_READ_BYTES,
+        read_only: false,
     })
 }

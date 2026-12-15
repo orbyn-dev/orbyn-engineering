@@ -148,6 +148,16 @@ describe("the pull request resources", () => {
     ]);
   });
 
+  it("keeps the reviewed head separate from repository scope on both routes", async () => {
+    const seen = stub([]);
+    await pullsIn("r/1").review("p", 4, "approve", "", [], undefined, "abc");
+    await pullsApi.threadReview("t", 4, "approve", "", "r/1", "abc");
+    expect(seen()).toEqual(["projects/p", "threads/t"].map((scope) => ({
+      method: "POST", url: `/api/${scope}/pulls/4/review?repo_id=r%2F1`,
+      body: { event: "approve", body: "", comments: [], expected_head: "abc" },
+    })));
+  });
+
   it("sends the thread pull request calls with and without a repository", async () => {
     const seen = stub([]);
     await pullsApi.linked("t 1");

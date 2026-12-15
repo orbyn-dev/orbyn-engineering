@@ -45,6 +45,7 @@ fn row<'a>(report: &'a Value, name: &str) -> &'a Value {
 #[tokio::test]
 async fn inventory_detects_added_and_edited_skills_without_persisting_prose() {
     let (dir, _store, service) = setup().await;
+    let empty = BTreeMap::new();
     let inspect = || {
         inventory(
             &service,
@@ -52,13 +53,14 @@ async fn inventory_detects_added_and_edited_skills_without_persisting_prose() {
             DEFAULT_PROFILE,
             &[SkillDelivery::McpSkillServer],
             None,
+            &empty,
         )
     };
     let initial = inspect();
     assert_eq!(initial, inspect());
     assert_eq!(initial["catalogCount"], 2);
     assert_eq!(row(&initial, "how")["state"], "selected");
-    assert_eq!(row(&initial, "how")["read"], "unknown");
+    assert_eq!(row(&initial, "how")["read"], "unobserved");
     assert_eq!(row(&initial, "social-content")["state"], "explicitOnly");
     assert_eq!(
         row(&initial, "orbyn-webapp-testing")["state"],
@@ -99,6 +101,7 @@ async fn inventory_detects_added_and_edited_skills_without_persisting_prose() {
 #[tokio::test]
 async fn a_missing_or_restricted_profile_never_falls_back_to_the_default() {
     let (_dir, store, service) = setup().await;
+    let empty = BTreeMap::new();
     let inspect = || {
         inventory(
             &service,
@@ -106,6 +109,7 @@ async fn a_missing_or_restricted_profile_never_falls_back_to_the_default() {
             "limited",
             &[SkillDelivery::McpSkillServer],
             None,
+            &empty,
         )
     };
     let missing = inspect();
@@ -135,7 +139,17 @@ async fn route_follows_host_links_and_falls_back_to_tools() {
         SkillDelivery::NativeSkillRoot,
         SkillDelivery::McpSkillServer,
     ];
-    let inspect = || inventory(&service, &operation(), DEFAULT_PROFILE, &capabilities, None);
+    let empty = BTreeMap::new();
+    let inspect = || {
+        inventory(
+            &service,
+            &operation(),
+            DEFAULT_PROFILE,
+            &capabilities,
+            None,
+            &empty,
+        )
+    };
     #[cfg(unix)]
     assert_eq!(inspect()["delivery"], "native");
     fs::write(

@@ -98,6 +98,10 @@ it("inherits the whole tuple together while Automatic sets every key explicitly"
   seedPreference(mock, "default_model", "old");
   const user = userEvent.setup(); render(<ProjectModelDefaults query={checkout} />);
   await user.click(await screen.findByRole("button", { name: "Inherit" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 checkout");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Model · This device · old");
+  expect(saves()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Reset model defaults" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(every({ op: "inherit" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Automatic" })).toBeEnabled());
@@ -111,6 +115,13 @@ it("does not write on read and resets only captured tuple overrides", async () =
   saveFor("p-site", { default_model: "b-model", default_effort: "high" });
   const user = userEvent.setup(); render(<ProjectModelDefaults query={{}} />);
   await user.click(await screen.findByRole("button", { name: "Reset all" }));
+  const review = screen.getByRole("dialog", { name: "Reset model defaults?" });
+  expect(review).toHaveTextContent("2 checkouts");
+  for (const label of ["Provider", "Model", "Effort", "Model options"]) expect(review).toHaveTextContent(label);
+  await user.click(within(review).getByRole("button", { name: "Cancel" }));
+  expect(saves()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Reset all" }));
+  await user.click(screen.getByRole("button", { name: "Reset model defaults" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(every({ op: "reset_overrides", project_ids: ["p-app", "p-site"] }));
 });
@@ -153,14 +164,16 @@ it("names an unavailable saved provider instead of presenting the representative
 it("saves effort and options with the default model and clears them when the model changes", async () => {
   saveFor("p-app", { default_effort: "low", default_model_options: { service_tier: "fast" } });
   const user = userEvent.setup(); render(<ProjectModelDefaults query={checkout} />);
-  const effort = await screen.findByRole("combobox", { name: "Default Effort" });
-  expect(effort).toHaveValue("low");
-  expect(screen.getByRole("combobox", { name: "Default Speed" })).toHaveValue("fast");
-  await user.selectOptions(effort, "high");
+  const effort = await screen.findByRole("button", { name: "Default Effort" });
+  expect(effort).toHaveTextContent("Effort: Low");
+  expect(screen.getByRole("button", { name: "Default Speed" })).toHaveTextContent("Speed: Fast");
+  await user.click(effort);
+  await user.click(screen.getByRole("option", { name: "Effort: High" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(tuple("codex", "old", "high", { service_tier: "fast" }));
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Default Speed" })).toBeEnabled());
-  await user.selectOptions(screen.getByRole("combobox", { name: "Default Speed" }), "");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Default Speed" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Default Speed" }));
+  await user.click(screen.getByRole("option", { name: "Speed: automatic" }));
   await waitFor(() => expect(saves()).toHaveLength(2));
   expect(saves()[1]?.edits).toEqual(tuple("codex", "old", "high", {}));
   await waitFor(() => expect(screen.getByRole("button", { name: "old" })).toBeEnabled());
@@ -173,13 +186,13 @@ it("offers no effort or options until a model is chosen, and shows Mixed effort 
   saveFor("p-app", { default_model: "" });
   const { unmount } = render(<ProjectModelDefaults query={checkout} />);
   expect(await screen.findByText("Choose a model to set its effort and options.")).toBeVisible();
-  expect(screen.queryByRole("combobox", { name: "Default Effort" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Default Effort" })).not.toBeInTheDocument();
   unmount();
   mock.groupProjects(["p-app", "p-site"]);
   saveFor("p-app", { default_model: "old", default_effort: "low" });
   saveFor("p-site", { default_engine: "codex", default_model: "old", default_effort: "high" });
   render(<ProjectModelDefaults query={together} />);
-  expect(await screen.findByRole("combobox", { name: "Default Effort" })).toHaveValue("__mixed__");
+  expect(await screen.findByRole("button", { name: "Default Effort" })).toHaveTextContent("Mixed");
   expect(saves()).toHaveLength(0);
 });
 
@@ -228,4 +241,20 @@ it("draws no Unmanaged words for Automatic or a provider the service no longer l
   expect(screen.queryByText("Unmanaged")).toBeNull();
   expect(screen.queryByText("Not verified")).toBeNull();
   expect(screen.queryByText(/carry no access control/)).toBeNull();
+});
+
+it("requires a fresh review after an inherited reset conflicts", async () => {
+  const user = userEvent.setup();
+  render(<ProjectModelDefaults query={checkout} />);
+  await user.click(await screen.findByRole("button", { name: "Inherit" }));
+  seedPreference(mock, "default_model", "haiku");
+  await user.click(screen.getByRole("button", { name: "Reset model defaults" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Settings changed");
+  await user.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Model · This device · haiku");
+  expect(saves()).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(saves()).toHaveLength(1);
 });

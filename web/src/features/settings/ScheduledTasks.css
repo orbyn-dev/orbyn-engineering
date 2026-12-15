@@ -214,7 +214,6 @@
 .set-tabs [role="tab"][aria-selected="true"] {
   background: var(--color-surface);
   color: var(--color-text);
-  box-shadow: 0 0 0 1px var(--color-border);
 }
 .set-pill.blue { background: var(--color-blueSoft); color: var(--color-blue); }
 .set-run-reason { font-size: var(--text-meta); }
@@ -222,6 +221,30 @@
 .tasks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 0 8px; }
 .tasks-head .set-grp { flex: 1; margin: 0; padding: 0; }
 
+.task-days label {
+  min-height: var(--hit);
+}
+.task-day-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-borderStrong);
+  background: var(--color-surface);
+  color: var(--color-onAccent);
+  cursor: pointer;
+}
+.task-day-check[aria-checked="true"] {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.task-day-check:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
 .task-runs-tbl,
 .task-deliveries-tbl {
   container-type: inline-size;
@@ -299,3 +322,49 @@
     justify-self: start;
   }
 }
+
+/* A single detail surface on narrow windows, with a sibling list when it fits. */
+.schedule-detail {
+  container: scheduled / inline-size;
+  display: flex;
+  min-height: 100%;
+  align-items: flex-start;
+}
+.schedule-detail > .tasks-page { flex: 1; min-width: 0; }
+.schedule-list { display: none; }
+@container scheduled (min-width: 900px) {
+  .schedule-list {
+    position: sticky;
+    top: 0;
+    display: grid;
+    align-content: start;
+    width: clamp(228px, 26cqi, 300px);
+    max-height: 100dvh;
+    overflow: auto;
+    gap: 2px;
+    padding: calc(var(--titlebar-h) + 12px) 10px 24px;
+  }
+}
+.schedule-list button {
+  display: grid;
+  text-align: start;
+  min-width: 0;
+  padding: 12px;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+}
+.schedule-list button:hover, .schedule-list button[aria-current] { background: var(--color-rowHover); }
+.schedule-list button[aria-current] { box-shadow: inset 2px 0 var(--color-blueSolid); }
+.schedule-list b, .schedule-list span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.schedule-list span, .schedule-scope span { color: var(--color-muted); font-size: var(--text-small); }
+.schedule-scope, .set-facts > .schedule-scope {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 14px;
+  overflow-wrap: anywhere;
+}
+.schedule-scope b { font-weight: 500; }
+.schedule-scope b::first-letter { text-transform: uppercase; }

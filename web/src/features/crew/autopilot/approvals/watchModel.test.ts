@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { BackgroundCrew } from "../../../../generated/BackgroundCrew";
 import { watchBanner, watchChangesView, watchChip, watchFacts, watchLastLine, watchRow, watchStartsWhen, watchTail, watchView, everyHours } from "./watchModel";

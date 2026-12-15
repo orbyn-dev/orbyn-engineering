@@ -117,14 +117,16 @@ it("does not expose a former catalog while a new selection is loading", async ()
 });
 
 it("keeps an unsupported machine unavailable until an explicit local selection", async () => {
-  window.location.hash = "#/settings/worktrees?machine=missing&project=mock:p-app";
+  window.location.hash = "#/settings/worktrees/branch-prefix?machine=missing&project=mock:p-app";
   const user = userEvent.setup(); render(<Harness />);
-  await user.click(await screen.findByRole("button", { name: "Project scope: Unavailable project" }));
+  await user.click(await screen.findByRole("button", { name: "Project scope: Choose a local project" }));
+  expect(screen.getByText(/The linked device is unavailable/)).toBeVisible();
   expect(screen.getByTestId("query")).toHaveTextContent("unavailable:machine:missing");
   expect(window.location.hash).toContain("machine=missing");
   await user.click(screen.getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled());
   expect(window.location.hash).not.toContain("machine=");
+  expect(window.location.hash).toContain("#/settings/worktrees/branch-prefix?project=");
 });
 
 it("names a physical checkout without marking its whole logical group selected", async () => {

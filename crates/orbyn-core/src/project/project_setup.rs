@@ -10,16 +10,7 @@ use crate::error::{CoreError, Result};
 use crate::host::terminal::PtySession;
 use crate::store::{SetupState, Store};
 
-/// Immutable preparation input. Runtime authority and current thread preferences
-/// stay outside this capture.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PreparationCapture {
-    pub script: orbyn_contracts::ProjectScript,
-    pub prompt: String,
-    pub attachments: Vec<String>,
-    pub engine: String,
-    pub selection: orbyn_contracts::ModelSelection,
-}
+pub(crate) use crate::util::primitives::run_types::PreparationCapture;
 
 /// Retry cannot silently substitute a fallback for the saved model. Explicit
 /// custom models retain the existing catalog owner's declaration semantics.

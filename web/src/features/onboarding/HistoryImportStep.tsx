@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { plural } from "../../lib/format";
 import { startHistoryImport, useHistoryImport } from "./historyImport";
 import type { HistorySession } from "../../generated/HistorySession";
 import { historyKey, SessionPickTable } from "../../product/ui/SessionPickTable";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 
 /** How many of the newest sessions start out chosen. */
 const CHOSEN_BY_DEFAULT = 3;
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
  * The ready state's choice: the sessions as a table, newest first, with the three most recent chosen. Import
@@ -39,16 +38,16 @@ function HistoryChoice({ sessions, onBack, onFinish }: { sessions: readonly Hist
         Found {plural(rows.length, "session", "sessions")} in {plural(projects, "project", "projects")}. {chosen.length} chosen. You can import more later in Settings › Providers.
       </p>
       <div className="welcome-wizard-actions">
-        <Button small onClick={onBack}>
+        <NativeButton size="sm" onClick={onBack}>
           Back
-        </Button>
+        </NativeButton>
         <span className="welcome-actions-end">
-          <Button small onClick={onFinish}>
+          <NativeButton size="sm" variant="ghost" onClick={onFinish}>
             Skip
-          </Button>
-          <Button small tone="primary" disabled={chosen.length === 0} onClick={() => startHistoryImport(chosen)}>
+          </NativeButton>
+          <NativeButton size="sm" variant="primary" disabled={chosen.length === 0} onClick={() => startHistoryImport(chosen)}>
             Import {plural(chosen.length, "session", "sessions")}
-          </Button>
+          </NativeButton>
         </span>
       </div>
     </>
@@ -103,12 +102,12 @@ export function HistoryImportStep({
             : "No past agent sessions found. Check later in Settings › Providers."}
         </p>
         <div className="welcome-wizard-actions">
-          <Button small disabled={scanning} onClick={onBack}>
+          <NativeButton size="sm" disabled={scanning} onClick={onBack}>
             Back
-          </Button>
+          </NativeButton>
           <span className="welcome-actions-end">
-            <Button
-              small
+            <NativeButton
+              size="sm"
               busy={scanning}
               onClick={() => {
                 setScanning(true);
@@ -116,10 +115,10 @@ export function HistoryImportStep({
               }}
             >
               Scan again
-            </Button>
-            <Button small tone="primary" onClick={onFinish}>
+            </NativeButton>
+            <NativeButton size="sm" variant="primary" onClick={onFinish}>
               Finish
-            </Button>
+            </NativeButton>
           </span>
         </div>
       </>
@@ -178,16 +177,16 @@ export function HistoryImportStep({
         </p>
       ) : null}
       <div className="welcome-wizard-actions">
-        <Button small onClick={onBack}>
+        <NativeButton size="sm" onClick={onBack}>
           Back
-        </Button>
+        </NativeButton>
         <span className="welcome-actions-end">
-          <Button small onClick={onFinish}>
+          <NativeButton size="sm" variant="ghost" onClick={onFinish}>
             Run in background
-          </Button>
-          <Button small tone="primary" disabled={!complete} onClick={onFinish}>
+          </NativeButton>
+          <NativeButton size="sm" variant="primary" disabled={!complete} onClick={onFinish}>
             Finish
-          </Button>
+          </NativeButton>
         </span>
       </div>
     </>

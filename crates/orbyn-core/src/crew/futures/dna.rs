@@ -1,7 +1,7 @@
 //! Project-local guidance inventory. Mappings are reviewed code. Skill prose is never executed.
 use std::collections::BTreeMap;
 
-use orbyn_contracts::{ChangeStatus, FuturesOperation, SkillDelivery};
+use orbyn_contracts::{ChangeStatus, FuturesOperation, SkillDelivery, SkillReadState};
 use serde_json::{Value, json};
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Each obligation names the check that remains available without the skill.
-fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)> {
+pub(crate) fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)> {
     let mut rows = vec![
         ("orbyn-plan", "Identify the policy decision"),
         ("how", "Trace the saved state through restart"),
@@ -59,7 +59,7 @@ fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)
 
 /// A thread can share its checkout with other work. Only enrich the guidance when
 /// its own recorded edits are known, never from another thread's last commit.
-fn changed_obligations(paths: &[String]) -> BTreeMap<&'static str, &'static str> {
+pub(crate) fn changed_obligations(paths: &[String]) -> BTreeMap<&'static str, &'static str> {
     let mut rows = BTreeMap::new();
     for name in paths {
         let path = name.replace('\\', "/").to_ascii_lowercase();
@@ -116,7 +116,7 @@ fn delivery(native: bool, capabilities: &[SkillDelivery]) -> &'static str {
     }
 }
 
-pub(super) fn resolve(
+pub(crate) fn resolve(
     core: &Core,
     project: &str,
     operation: &FuturesOperation,
@@ -137,9 +137,11 @@ pub(super) fn resolve(
         .and_then(|t| core.engines.driver(&t.engine).ok())
         .map(|driver| driver.descriptor().capabilities.skill_delivery)
         .unwrap_or_default();
-    let paths = thread
+    let latest_run = thread
         .as_ref()
-        .and_then(|t| core.store.latest_run(&t.id).ok().flatten())
+        .and_then(|t| core.store.latest_run(&t.id).ok().flatten());
+    let paths = latest_run
+        .as_ref()
         .and_then(|run| core.store.changed_files(&run.id).ok())
         .map(|files| {
             files
@@ -148,12 +150,24 @@ pub(super) fn resolve(
                 .map(|file| file.path)
                 .collect::<Vec<_>>()
         });
+    let observed = latest_run
+        .as_ref()
+        .and_then(|run| core.run_skill_reads(&run.id).ok())
+        .map(|entries| {
+            let mut map = BTreeMap::new();
+            for entry in entries {
+                map.insert(entry.skill_name, entry.observed_read_state);
+            }
+            map
+        })
+        .unwrap_or_default();
     inventory(
         &core.skills,
         operation,
         profile,
         &capabilities,
         paths.as_deref(),
+        &observed,
     )
 }
 
@@ -163,6 +177,7 @@ fn inventory(
     profile: &str,
     capabilities: &[SkillDelivery],
     paths: Option<&[String]>,
+    observed: &BTreeMap<String, SkillReadState>,
 ) -> Value {
     let route = service.route(capabilities, Some(profile)).ok();
     let catalog = service.catalog();
@@ -212,9 +227,18 @@ fn inventory(
             "unavailable" => "The skill or profile is unavailable",
             _ => reason.copied().unwrap_or("Outside this experiment"),
         };
+        let read_state = if state == "unavailable" {
+            SkillReadState::Unavailable.as_str()
+        } else {
+            observed
+                .get(name.as_str())
+                .copied()
+                .unwrap_or(SkillReadState::Unobserved)
+                .as_str()
+        };
         inventory.insert(name.clone(), json!({
             "name":name, "state":state, "check":reason, "revision":revision,
-            "read":"unknown", "delivery":if eligible && state != "unavailable" {path} else {"unavailable"},
+            "read":read_state, "delivery":if eligible && state != "unavailable" {path} else {"unavailable"},
             "reason":explanation
         }));
     }
@@ -222,7 +246,7 @@ fn inventory(
         inventory.entry(name.to_owned()).or_insert_with(|| {
             json!({
                 "name":name,"state":"unavailable","check":check,"revision":null,
-                "read":"unknown","delivery":"unavailable","reason":"Missing from the active library"
+                "read":SkillReadState::Unavailable.as_str(),"delivery":"unavailable","reason":"Missing from the active library"
             })
         });
     }

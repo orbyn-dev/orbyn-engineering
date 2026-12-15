@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { libraryApi } from "./api";
 import { LIMITS } from "./contract";
 import { plain, scrubValue } from "./model";
@@ -68,7 +68,6 @@ export function ValueForm({ setId, keyName, replacing, onDone, onPlanned, onCanc
         <input
           ref={field}
           type="password"
-          className="input"
           autoComplete="new-password"
           autoCorrect="off"
           autoCapitalize="off"
@@ -87,8 +86,8 @@ export function ValueForm({ setId, keyName, replacing, onDone, onPlanned, onCanc
       <p id="lib-value-hint" className="field-hint">Kept in this computer’s keychain. Orbyn never shows it again, and it is not saved anywhere else.</p>
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       <div className="lib-actions">
-        <Button small tone="quiet" disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button small tone="primary" busy={busy} disabled={!hasText} onClick={() => void submit()}>Save value</Button>
+        <NativeButton size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</NativeButton>
+        <NativeButton size="sm" variant="primary" busy={busy} disabled={!hasText} onClick={() => void submit()}>Save value</NativeButton>
       </div>
     </form>
   );

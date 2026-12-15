@@ -1,6 +1,7 @@
+import { readDraftRecovery, saveDraftRecovery } from "../../product/state/draftRecovery";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import type { EngineStatus, Project } from "../../api/types";
 import { installMockFetch } from "../../test-support";
@@ -8,7 +9,8 @@ import { wireWrites } from "../../wire.test-support";
 import { holdEach } from "../../wire.held.test-support";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { DRAFT_KEY } from "../../product/state/draftStore";
+import { api, ApiFailure } from "../../api/client";
+import { DRAFT_KEY, useDraftStore } from "../../product/state/draftStore";
 import { DraftView } from "./DraftView";
 import { createReposMock } from "../../../mock/repos";
 import { setReposApi } from "../repos";
@@ -102,5 +104,69 @@ it("offers the repository dialog on the new-thread screen only when the service 
     expect(within(dialog).getByText("Permission")).toBeVisible();
   } finally {
     setReposApi(null);
+  }
+});
+
+it("eng2-draft-missing: requires a real selection before sending an occupied draft from a removed project", async () => {
+  useUi.setState({ draftProject: "removed" });
+  const user = userEvent.setup();
+  render(<DraftView projectId="removed" />);
+  expect(screen.getByText("Project unavailable")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(created()).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Choose a project" }));
+  await user.click(screen.getByRole("option", { name: /^Fixture\s*·/ }));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fixture prompt");
+  expect(useUi.getState().draftProject).toBe("p-app");
+  expect(created()).toEqual([]);
+});
+
+it("eng2-draft-recovery: reviews a created thread after an interrupted send instead of creating another on Enter", async () => {
+  const user = userEvent.setup();
+  const start = vi.spyOn(api, "startRun").mockRejectedValueOnce(new ApiFailure("network", "Disconnected", 0));
+  try {
+    saveDefaults("project-model");
+    const view = render(<DraftView projectId="p-app" />);
+    const send = screen.getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send).toBeEnabled());
+    await user.click(send);
+    const review = await screen.findByRole("link", { name: "Review thread" });
+    expect(review).toHaveAttribute("href", `#/threads/${start.mock.calls[0]![0]}`);
+    view.unmount();
+    render(<DraftView projectId={null} />);
+    const field = screen.getByRole("textbox", { name: "Message" });
+    expect(field).toHaveValue("Fixture prompt");
+    await user.type(field, "{Enter}");
+    expect(created()).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Allow a new thread" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(created()).toHaveLength(1);
+  } finally {
+    start.mockRestore();
+    useDraftStore.setState({ launch: null });
+  }
+});
+
+it("recovers a first send after a full reload without replaying or pretending lost attachments are available", async () => {
+  const user = userEvent.setup();
+  saveDefaults("project-model");
+  useUi.setState({ draftProject: "p-app" });
+  saveDraftRecovery("p-app", { phase: "sending", threadId: "t-done" }, true);
+  useDraftStore.setState({ ...readDraftRecovery("p-app"), files: [], snapShots: [] });
+  try {
+    render(<DraftView projectId={null} />);
+    expect(screen.getByRole("link", { name: "Review thread" })).toHaveAttribute("href", "#/threads/t-done");
+    expect(screen.getByText(/Attachments didn’t survive/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Allow a new thread" }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await user.upload(screen.getByLabelText("Attach files", { selector: "input" }), new File(["new"], "chosen.csv"));
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Use current attachments" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(created()).toEqual([]);
+    expect(runs()).toEqual([]);
+  } finally {
+    act(() => useDraftStore.setState(useDraftStore.getInitialState(), true));
   }
 });

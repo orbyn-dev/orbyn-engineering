@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { clampPanelWidth, dragPanelWidth, PANEL_DEFAULT, panelMax, snapPoints } from "./panelWidth";
 

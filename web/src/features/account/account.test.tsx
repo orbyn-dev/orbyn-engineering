@@ -411,11 +411,11 @@ describe("create an account without an invite step", () => {
       await user.click(screen.getByRole("button", { name: "Verify" }));
       expect(await screen.findByText("That code didn’t work. Check it, or ask for a new one.")).toBeVisible();
       expect(screen.queryByText("Codes last 30 minutes. Ask for a new one.")).toBeNull();
-      expect(screen.getByRole("button", { name: /^Verify$/ })).toHaveClass("btn-primary");
+      expect(screen.getByRole("button", { name: /^Verify$/ })).toHaveClass("native-btn-primary");
       act(() => { vi.advanceTimersByTime(30 * 60_000 + 1000); });
       expect(await screen.findByText("Codes last 30 minutes. Ask for a new one.")).toBeVisible();
-      expect(screen.getByRole("button", { name: "Send a new code" })).toHaveClass("btn-primary");
-      expect(screen.getByRole("button", { name: "Verify" })).toHaveClass("btn-secondary");
+      expect(screen.getByRole("button", { name: "Send a new code" })).toHaveClass("native-btn-primary");
+      expect(screen.getByRole("button", { name: "Verify" })).toHaveClass("native-btn-secondary");
     } finally {
       vi.useRealTimers();
     }

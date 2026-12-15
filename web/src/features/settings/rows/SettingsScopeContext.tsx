@@ -46,9 +46,10 @@ export function SettingsScopeProvider({ section, children }: { section: Settings
   }, { keep: true });
   // Never expose the preceding selection while its replacement request starts.
   const current = result.data?.key === key;
+  const row = route.name === "settings" && route.section === section ? route.row : undefined;
   const select = useCallback((next: ProjectSettingsSelection | undefined) => {
-    navigate({ name: "settings", section, selection: next, machine: undefined });
-  }, [section]);
+    navigate({ name: "settings", section, row, selection: next, machine: undefined });
+  }, [section, row]);
   const value: SettingsScopeContextValue = {
     inheritance: INHERITANCE_SECTIONS.has(section),
     query,

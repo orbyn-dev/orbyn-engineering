@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { engineTools } from "../../../mock/fixtures";
 import { notReportedNotes, problemLine, summarize } from "./toolsModel";

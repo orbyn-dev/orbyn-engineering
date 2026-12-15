@@ -6,8 +6,14 @@ describe("routes", () => {
   it.each<Route>([
     { name: "home" },
     { name: "tasks" },
+    { name: "tasks", task: "task/1 x" },
+    { name: "tasks", task: "task/2", edit: true },
     { name: "memory" },
     { name: "gate" },
+    { name: "inspect" },
+    { name: "security-review" },
+    { name: "security-review", reportId: "rep/1" },
+    { name: "security-review", reportId: "rep/1", findingId: "finding/2" },
     { name: "welcome" },
     { name: "crew", tab: "activity", task: `sha256:${"a".repeat(64)}` },
     { name: "crew", tab: "activity", task: "task_1-a.b" },
@@ -34,7 +40,8 @@ describe("routes", () => {
     { name: "settings", section: "threads", machine: "remote/missing" },
     { name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
     { name: "settings", section: "threads", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
-    { name: "settings", section: "tasks", task: "task/1 x" },
+    { name: "archive" },
+    { name: "settings", section: "tasks" },
     { name: "settings", section: "crew", crewPage: "areas" },
     { name: "settings", section: "crew", crewPage: "areas", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "thresholds", repo: "p-app" },
@@ -77,7 +84,7 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "lessons", repo: "p/app" })).toBe("#/settings/crew/lessons?repo=p%2Fapp");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "lesson", repo: "p/app", id: "les/1" })).toBe("#/settings/crew/lessons/lesson?repo=p%2Fapp&id=les%2F1");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "lesson-add", repo: "p/app" })).toBe("#/settings/crew/lessons/add?repo=p%2Fapp");
-    expect(parseRoute("#/settings/crew/lessons/nope")).toEqual({ name: "settings", section: "crew", crewPage: "lessons" });
+    expect(parseRoute("#/settings/crew/lessons/nope")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "lessons" });
     expect(routeHref({ name: "settings", section: "crew", crewPage: "skill-proposal", repo: "p/app", id: "prop/1" })).toBe("#/settings/crew/lessons/proposal?repo=p%2Fapp&id=prop%2F1");
   });
 
@@ -86,9 +93,9 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage" })).toBe("#/settings/crew/capacity/coverage");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape", id: "a b" })).toBe("#/settings/crew/escapes/detail?id=a+b");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "backtest" })).toBe("#/settings/crew/backtest");
-    expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "areas" });
-    expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "capacity" });
-    expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew" });
+    expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "areas" });
+    expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "capacity" });
+    expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     // An id belongs only to the pages that name one.
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
@@ -97,6 +104,11 @@ describe("routes", () => {
     expect(CREW_HOME_TABS).toEqual(["team", "activity", "inbox"]);
     expect(parseRoute("#/crew")).toEqual({ name: "crew", tab: "team" });
     expect(parseRoute("#/crew/unknown")).toEqual({ name: "crew", tab: "team" });
+    for (const tab of ["team", "activity", "inbox"] as const) {
+      const route = { name: "crew", tab, repo: "p/app" } as const;
+      expect(routeHref(route)).toBe(`#/crew/${tab}?project=p%2Fapp`);
+      expect(parseRoute(routeHref(route))).toEqual(route);
+    }
     expect(routeHref({ name: "crew", tab: "team" })).toBe("#/crew/team");
     expect(routeHref({ name: "crew", tab: "inbox" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "activity" })).toBe("#/crew/activity");
@@ -148,7 +160,7 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
     expect(parseRoute("#/settings/crew/dashboard?repo=%20%20")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(parseRoute("#/settings/crew/dashboard")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew" });
+    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
     expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(parseRoute("#/settings/crew/%64ashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
@@ -180,7 +192,7 @@ describe("routes", () => {
     for (const bad of ["__proto__", "Search_Engine", "a%2Fb", "a b", "-a", "a--b", "a".repeat(5) + "-", ""]) {
       expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "chat" });
     }
-    expect(parseRoute("#/settings/crew/search-engine")).toEqual({ name: "settings", section: "crew" });
+    expect(parseRoute("#/settings/crew/search-engine")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     expect(routeHref({ name: "settings", section: "chat", row: "__proto__" })).toBe("#/settings/chat");
   });
 
@@ -245,13 +257,16 @@ describe("routes", () => {
     expect(window.location.hash).toBe("#/settings/threads");
   });
 
-  it("keeps a task link until another settings route replaces it", () => {
-    expect(parseRoute("#/settings/tasks?task=")).toEqual({ name: "settings", section: "tasks", task: "" });
-    window.location.hash = "#/settings/tasks?task=task-1&project=g";
-    navigate({ name: "settings", section: "tasks", task: "task-2" });
-    expect(window.location.hash).toBe("#/settings/tasks?project=g&task=task-2");
-    navigate({ name: "settings", section: "threads" });
-    expect(window.location.hash).toBe("#/settings/threads?project=g");
+  it("moves archived chats and selected schedules out of preferences while retaining defaults", () => {
+    expect(parseRoute("#/settings/tasks?task=")).toEqual({ name: "tasks", task: "" });
+    expect(parseRoute("#/settings/tasks?task=a%2Fb&edit=1")).toEqual({ name: "tasks", task: "a/b", edit: true });
+    expect(routeHref({ name: "settings", section: "tasks", task: "task-2", edit: true })).toBe("#/tasks?task=task-2&edit=1");
+    expect(parseRoute("#/settings/tasks/notify-runs?project=g")).toEqual({
+      name: "settings", section: "tasks", row: "notify-runs", selection: { kind: "project_group", group_key: "g" },
+    });
+    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
+    expect(parseRoute("#/settings/archive")).toEqual({ name: "archive" });
+    expect(routeHref({ name: "settings", section: "archive" })).toBe("#/archive");
   });
 
   it("reads a page inside a page, and keeps an unknown page name as data, never as a lookup key", () => {
@@ -302,8 +317,9 @@ describe("an address that names no screen", () => {
 describe("closing Settings", () => {
   const settle = async () => {
     await act(async () => {
-      // Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      await Promise.resolve();
+      await Promise.resolve();
     });
   };
 

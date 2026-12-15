@@ -5,7 +5,7 @@ import { toFailure } from "../../../lib/useAsync";
 import { routeHref } from "../../../product/state/route";
 import { ProjectIconPicker } from "../../../product/ui/ProjectIconPicker";
 import { ProjectIconVisual } from "../../../product/ui/ProjectIconVisual";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import type { RepoRow } from "../../repos";
 import { api } from "../api";
@@ -138,13 +138,13 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
         busy={busy}
         className="add-project-dialog"
         footer={created !== null ? (
-          <Button tone="primary" data-dialog-focus onClick={done}>Done</Button>
+          <NativeButton variant="primary" data-dialog-focus onClick={done}>Done</NativeButton>
         ) : (
           <>
-            <Button onClick={onCancel} disabled={busy}>Cancel</Button>
-            <Button tone="primary" busy={busy} disabled={!name.trim()} onClick={() => void create()}>
+            <NativeButton onClick={onCancel} disabled={busy}>Cancel</NativeButton>
+            <NativeButton variant="primary" busy={busy} disabled={!name.trim()} onClick={() => void create()}>
               {publish ? "Create and publish…" : "Create project"}
-            </Button>
+            </NativeButton>
           </>
         )}
       >
@@ -207,9 +207,9 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
                 <span className="add-project-row-control">
                   {icon ? <ProjectIconVisual icon={icon} size={16} /> : null}
                   <span className="add-project-icon-name">{icon ? iconLabel(icon) : "Automatic"}</span>
-                  <Button small disabled={busy} aria-label="Choose a project icon" onClick={() => setPicker(true)}>
+                  <NativeButton size="sm" disabled={busy} aria-label="Choose a project icon" onClick={() => setPicker(true)}>
                     {icon ? "Change" : "Choose"}
-                  </Button>
+                  </NativeButton>
                 </span>
               </div>
               {PUBLISH_OFFERED && signedIn ? (

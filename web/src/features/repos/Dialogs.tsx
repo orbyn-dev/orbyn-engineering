@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { canSendPersonKey } from "../../api/personKey";
 import { TRUST_CONFIRM, TRUST_DECLINE, TRUST_DESKTOP_ONLY, TRUST_TITLE, TrustBody } from "../../product/ui/TrustPrompt";
 import { ActionDialog } from "./ActionDialog";
@@ -48,7 +49,7 @@ export function AddFolderDialog({ projectId, onClose, onDone }: { projectId: str
           <span className="repos-folder-field">
             <input {...field} data-dialog-focus className="dialog-field" value={path} placeholder="~/Documents/Github/orbyn-docs" spellCheck={false}
               onChange={(event) => setPath(event.target.value)} />
-            {canPickFolder() ? <Button type="button" busy={picking} onClick={() => void browse()}>Browse…</Button> : null}
+            {canPickFolder() ? <NativeButton type="button" busy={picking} onClick={() => void browse()}>Browse…</NativeButton> : null}
           </span>
         )}
       </Field>

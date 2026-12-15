@@ -1,7 +1,14 @@
 /* Diff options and file views */
 
 .file-modes {
-  margin: 4px 8px;
+  margin: 6px 10px;
+}
+.file-modes button {
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.file-modes button:hover:not([aria-checked="true"]) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
 }
 .file-preview,
 .file-notebook {
@@ -67,6 +74,70 @@
   width: 100%;
   min-height: 320px;
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-small);
+}
+
+/* Calm file header (Diff | Code toggle), soft green/red diff tinting, and rounded-full hairline hunk staging buttons. */
+.x2file .fh2 {
+  background: var(--color-sidebar);
+  border-bottom: 1px solid var(--color-border);
+}
+.x2file .fh2 .segx {
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+}
+.x2file .fh2 .segx button {
+  border-radius: var(--radius-7);
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.x2file .fh2 .segx button:hover:not(.on) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.x2file .fh2 .segx button.on {
+  background: var(--color-background);
+  color: var(--color-text);
+  box-shadow: none;
+}
+.x2file .fh2 .repo-pill {
+  border: none;
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+}
+.x2file .hh2,
+.x2file .d2 .l {
+  font-variant-ligatures: none;
+}
+.x2file .d2 .l.add {
+  background: var(--color-greenSoft);
+  color: var(--color-text);
+}
+.x2file .d2 .l.add b {
+  color: var(--color-green);
+}
+.x2file .d2 .l.del {
+  background: var(--color-dangerSoft);
+  color: var(--color-text);
+}
+.x2file .d2 .l.del b {
+  color: var(--color-danger);
+}
+.x2file .pd-hh .pd-hb,
+.x2file .d2 .pd-hb {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-background);
+  box-shadow: none;
+  color: var(--color-textSoft);
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+.x2file .pd-hh .pd-hb:hover:not(:disabled),
+.x2file .d2 .pd-hb:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  border-color: var(--color-borderHover);
+  color: var(--color-text);
 }
 

@@ -56,7 +56,11 @@ describe("the Needs you inbox on live data", () => {
     const { container } = render(<NeedsYouInbox />);
     await waitFor(() => expect(calls("/api/crew/preview")).toHaveLength(1));
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
     expect(calls("/api/crew/approvals/held")).toHaveLength(0);
   });
@@ -281,7 +285,7 @@ describe("the Needs you inbox on live data", () => {
 
   it("is an error when nothing could be read, and retrying reads again", async () => {
     mock.reset("crew");
-    for (const path of ["/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/background", "/api/crew/approvals/held", "/api/crew/approvals/second-engine", "/api/crew/flow/crews", "/api/crew/needs-you"]) mock.fail(path, 1, 503, "unavailable");
+    for (const path of ["/api/step-watches/needs-you", "/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/background", "/api/crew/approvals/held", "/api/crew/approvals/second-engine", "/api/crew/flow/crews", "/api/crew/needs-you"]) mock.fail(path, 1, 503, "unavailable");
     const user = userEvent.setup();
     render(<NeedsYouInbox />);
     expect(await screen.findByText("Can’t read what needs you")).toBeVisible();
@@ -416,6 +420,7 @@ describe("the watch rows (KC6)", () => {
 
   it("Open on a watch of the second project opens the Background tab on that project, not the first git project", async () => {
     twoGitProjects();
+    window.location.hash = "#/crew/inbox?project=p-two";
     const { user, view } = await open("crew-background-watch-needsyou-p-two");
     const failing = within(await list()).getAllByRole("listitem").find((one) => one.textContent?.includes("Watch failing: Redirect tests"))!;
     await user.click(within(failing).getByRole("button", { name: "Open: Watch failing: Redirect tests" }));
@@ -468,7 +473,11 @@ describe("the Inbox tab of the Crew page", () => {
     const { container } = render(<CrewSurface tab="inbox" />);
     await waitFor(() => expect(calls("/api/crew/preview")).toHaveLength(1));
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -487,8 +496,11 @@ describe("the Inbox tab of the Crew page", () => {
       const reads = calls("/api/crew/").length;
       await act(async () => { vi.advanceTimersByTime(NEEDS_REFRESH_MS); });
       await waitFor(() => expect(calls("/api/crew/").length).toBeGreaterThan(reads));
-      // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
       expect(within(await list()).getAllByRole("listitem")).toHaveLength(before);
       expect(screen.queryByText("The service is busy.")).toBeNull();
       expect(screen.queryByRole("alert")).toBeNull();

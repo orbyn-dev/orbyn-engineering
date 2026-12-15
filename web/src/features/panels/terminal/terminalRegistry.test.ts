@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { onTerminalRegistryChange, openTerminalThreads, registerTerminal, terminalKey, type TerminalControls } from "./terminalControls";
 

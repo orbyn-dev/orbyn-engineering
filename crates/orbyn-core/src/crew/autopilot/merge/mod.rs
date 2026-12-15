@@ -2,25 +2,25 @@
 //! Forge merges use durable intent and commit-bound receipts. Local integration is a separate compatibility path.
 
 mod api;
-mod comment;
 mod correction;
-mod digest;
-mod digest_claim;
-mod evidence;
 mod forge;
-mod forge_resolve;
-mod forge_watch;
 mod gitops;
-mod guard;
-mod holds;
 mod queue;
-mod recover;
-mod revert_scope;
-mod review_queue;
-mod risk;
-mod solo;
+mod review_post;
+mod safety;
 mod tool;
 mod watch;
+
+#[allow(unused_imports)]
+pub(in crate::crew::autopilot::merge) use forge::{resolve as forge_resolve, watch as forge_watch};
+#[allow(unused_imports)]
+pub(in crate::crew::autopilot::merge) use review_post::{
+    comment, digest, digest_claim, evidence, review_queue,
+};
+#[allow(unused_imports)]
+pub(in crate::crew::autopilot::merge) use safety::{
+    guard, holds, recover, revert_scope, risk, solo,
+};
 
 pub use api::{
     Answering, COMMENT_MAX, DIGEST_HOURS_MAX, OFFSET_MAX, PAGE_DEFAULT, PAGE_MAX, Page, valid_id,

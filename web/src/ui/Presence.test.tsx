@@ -57,3 +57,49 @@ it("opens again during the fade into a fresh, interactive menu", () => {
   act(() => void vi.advanceTimersByTime(MOTION.baseOut));
   expect(screen.getByRole("menu", { name: "Actions" })).toBeInTheDocument();
 });
+
+it("does not double-render while open on parent updates and exits cleanly", () => {
+  let childRenders = 0;
+  function Surface({ count, closing }: { count: number; closing?: boolean }) {
+    childRenders += 1;
+    return (
+      <div data-testid="surface" data-closing={closing ? "" : undefined}>
+        {count}
+      </div>
+    );
+  }
+  function UpdatingHost() {
+    const [open, setOpen] = useState(true);
+    const [count, setCount] = useState(0);
+    return (
+      <>
+        <button type="button" onClick={() => setCount((n) => n + 1)}>
+          bump
+        </button>
+        <button type="button" onClick={() => setOpen(false)}>
+          close
+        </button>
+        <Presence>{open ? <Surface count={count} /> : null}</Presence>
+      </>
+    );
+  }
+
+  render(<UpdatingHost />);
+  expect(childRenders).toBe(1);
+  expect(screen.getByTestId("surface")).toHaveTextContent("0");
+
+  fireEvent.click(screen.getByRole("button", { name: "bump" }));
+  expect(childRenders).toBe(2);
+  expect(screen.getByTestId("surface")).toHaveTextContent("1");
+
+  fireEvent.click(screen.getByRole("button", { name: "bump" }));
+  expect(childRenders).toBe(3);
+  expect(screen.getByTestId("surface")).toHaveTextContent("2");
+
+  fireEvent.click(screen.getByRole("button", { name: "close" }));
+  expect(screen.getByTestId("surface")).toHaveAttribute("data-closing");
+  expect(screen.getByTestId("surface")).toHaveTextContent("2");
+
+  act(() => void vi.advanceTimersByTime(MOTION.baseOut));
+  expect(screen.queryByTestId("surface")).toBeNull();
+});

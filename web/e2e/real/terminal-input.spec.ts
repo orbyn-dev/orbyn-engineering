@@ -28,6 +28,11 @@ const STORE = "orbyn.terminal.history.v1";
 const field = (page: Page) => page.getByPlaceholder("Type a command, or ask a question");
 const rows = (page: Page) => page.locator(".terminal-drawer-body .xterm-rows > div");
 
+async function openCommandBar(page: Page) {
+  await page.getByRole("button", { name: "Toggle command bar", exact: true }).click();
+  await expect(field(page)).toBeVisible({ timeout: 30_000 });
+}
+
 async function openTerminal(page: Page) {
   await page.goto(`${service.page}#/new/${projectId}`);
   await page.getByRole("textbox", { name: /^Message/ }).fill("[scene:usage] terminal input");
@@ -37,7 +42,7 @@ async function openTerminal(page: Page) {
   const id = threadIdOf(page);
   await settled(service, id);
   await toggleTerminal(page);
-  await expect(field(page)).toBeVisible({ timeout: 30_000 });
+  await openCommandBar(page);
 }
 
 /** Enters a line until the shell answers, since a shell still starting can lose what is typed. */
@@ -105,7 +110,7 @@ test("the editor runs a line once, remembers it, masks a secret, completes a fil
 
   // The saved line survives a reload.
   await page.reload();
-  await expect(field(page)).toBeVisible({ timeout: 30_000 });
+  await openCommandBar(page);
   expect(await page.evaluate((key) => window.localStorage.getItem(key) ?? "", STORE)).toContain("echo $((40+2))");
 });
 
@@ -137,7 +142,7 @@ test("a multi-line command is kept across a reload, and a secret anywhere in a c
 
   // Service has stop() but no restart, and startService always takes a fresh data dir and Vite port, so a reload is the restart this harness reaches.
   await page.reload();
-  await expect(field(page)).toBeVisible({ timeout: 30_000 });
+  await openCommandBar(page);
   const afterReloadCommands = await storedCommands(page);
   expect(afterReloadCommands).toContain(kept);
   expect(afterReloadCommands).not.toContain(secret);
@@ -218,7 +223,7 @@ test("Plain English Undo within 10 seconds stops a started run and removes a que
     });
     await page.goto(`${hangService.page}#/threads/${thread.id}`);
     await toggleTerminal(page);
-    await expect(field(page)).toBeVisible({ timeout: 30_000 });
+    await openCommandBar(page);
 
     const firstPrompt = "why does the build fail?";
     await field(page).fill(firstPrompt);
@@ -311,7 +316,7 @@ test("an unreachable engine shows Try again and sends only on retry once reachab
     });
     await page.goto(`${edgeService.page}#/threads/${claudeThread.id}`);
     await toggleTerminal(page);
-    await expect(field(page)).toBeVisible({ timeout: 30_000 });
+    await openCommandBar(page);
 
     const offlinePrompt = "why does the login test fail?";
     await field(page).fill(offlinePrompt);
@@ -365,7 +370,7 @@ test("an unreachable engine shows Try again and sends only on retry once reachab
     });
     await page.goto(`${edgeService.page}#/threads/${codexThread.id}`);
     await toggleTerminal(page);
-    await expect(field(page)).toBeVisible({ timeout: 30_000 });
+    await openCommandBar(page);
 
     await page.evaluate(() => navigator.clipboard.writeText("before"));
     await field(page).fill(offlinePrompt);

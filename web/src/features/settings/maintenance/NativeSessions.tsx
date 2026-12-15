@@ -6,7 +6,7 @@ import type { AcpSessionCapabilities } from "../../../generated/AcpSessionCapabi
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { ErrorState } from "../../../product/ui/states";
 import { SettingRow } from "../rows/SettingRow";
@@ -150,13 +150,16 @@ export function NativeSessions({ engine }: { engine: EngineStatus }) {
       <SettingRow title="Native sessions" description={projects.length === 0 ? "Add a project before importing sessions." : "Resume agent-owned conversations as threads."}>
         {projects.length > 0 ? (
           <>
-            <select aria-label="Project for ACP sessions" value={project ?? ""} disabled={busy !== null}
-              onChange={(event) => { epoch.current += 1; setProjectId(event.target.value); setSessions([]); setNext(null); }}>
-              {projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-            </select>
-            <Button small disabled={busy !== null || !project} onClick={() => void load()}>
+            <NativeSelect
+              ariaLabel="Project for ACP sessions"
+              value={project ?? ""}
+              disabled={busy !== null}
+              options={projects.map((entry) => ({ value: entry.id, label: entry.name }))}
+              onChange={(next) => { epoch.current += 1; setProjectId(next); setSessions([]); setNext(null); }}
+            />
+            <NativeButton size="sm" disabled={busy !== null || !project} onClick={() => void load()}>
               {busy === "list" ? "Loading" : sessions.length === 0 ? "List sessions" : "Refresh"}
-            </Button>
+            </NativeButton>
           </>
         ) : null}
       </SettingRow>
@@ -168,19 +171,19 @@ export function NativeSessions({ engine }: { engine: EngineStatus }) {
                 <span>{session.title ?? session.session_id}</span>
                 <code>{session.session_id}</code>
               </div>
-              <Button small disabled={!canImport || session.imported_thread_id !== null || busy !== null} onClick={() => void importSession(session)}>
+              <NativeButton size="sm" disabled={!canImport || session.imported_thread_id !== null || busy !== null} onClick={() => void importSession(session)}>
                 {session.imported_thread_id !== null ? "Imported" : busy === session.session_id ? "Importing" : "Import"}
-              </Button>
+              </NativeButton>
               {caps.can_delete ? (
-                <Button small tone="danger" disabled={session.imported_thread_id !== null || busy !== null} onClick={() => setDeleting(session)}>
+                <NativeButton size="sm" variant="danger" disabled={session.imported_thread_id !== null || busy !== null} onClick={() => setDeleting(session)}>
                   {busy === session.session_id ? "Deleting" : "Delete"}
-                </Button>
+                </NativeButton>
               ) : null}
             </li>
           ))}
         </ul>
       ) : null}
-      {next !== null ? <Button small disabled={busy !== null} onClick={() => void load(next)}>{busy === "list" ? "Loading" : "Load more"}</Button> : null}
+      {next !== null ? <NativeButton size="sm" disabled={busy !== null} onClick={() => void load(next)}>{busy === "list" ? "Loading" : "Load more"}</NativeButton> : null}
       {deleting ? (
         <ConfirmDialog title="Delete native session?" confirmLabel="Delete" tone="danger" onClose={() => setDeleting(null)} onConfirm={() => remove(deleting)}>
           <p>Permanently delete native ACP session “{deleting.title ?? deleting.session_id}”?</p>

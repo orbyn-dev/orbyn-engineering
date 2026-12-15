@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, ChevronRight, Lock, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { semCertify } from "../../api/sem";
+import { isAbortError } from "../../lib/useAsync";
 import type { SemCertifyResponse } from "../../generated/SemCertifyResponse";
 import type { SemEntityRef } from "../../generated/SemEntityRef";
 import { semChangeKindBadge, semLocalDigest, semShortEntityType } from "./semFormat";
@@ -21,10 +22,6 @@ type CertState =
   | { kind: "loading" }
   | { kind: "ready"; cert: SemCertifyResponse }
   | { kind: "unavailable"; reason: string };
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
-}
 
 function formatCallerLocation(caller: SemEntityRef): string {
   return caller.start_line !== null && caller.start_line !== undefined

@@ -1,57 +1,33 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pullsApi } from "../../../api/pulls";
-import { ApiFailure } from "../../../api/client";
-import type { PullCheck, PullRequestDetail } from "../../../api/types";
+import { dataChanged } from "../../../api/shell";
+import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
+import type { PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { resetMergeOptions } from "../model/mergeOptions";
 import { PullDetail } from "./PullDetail";
-
-const pull = (over: Record<string, unknown> = {}): PullRequestDetail["pull"] =>
-  ({
-    number: 142,
-    title: "Return to the page people came from",
-    url: "https://github.com/o/r/pull/142",
-    state: "open",
-    head: "fix/login",
-    base: "main",
-    author: "riley",
-    draft: false,
-    updated_at: null,
-    labels: [],
-    review_state: null,
-    checks_state: "pass",
-    checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
-    ...over,
-  }) as PullRequestDetail["pull"];
-
-const detail = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): PullRequestDetail =>
-  ({
-    pull: pull(over),
-    body: "Login now returns people back.",
-    checks: [],
-    comments: [],
-    mergeable: "mergeable",
-    reviewers: ["sam"],
-    head_sha: "abc",
-    base_sha: "def",
-    additions: 4,
-    deletions: 3,
-    changed_files: 2,
-    maintainer_can_modify: null,
-    auto_merge: false,
-    ...extra,
-  }) as PullRequestDetail;
-
-const checks: PullCheck[] = [{ name: "lint", state: "pass", url: null, workflow: null, description: null }];
+import {
+  createPullsServer,
+  type FakePullsServer,
+  makeCheck,
+  makePullDetail as detail,
+  makeRecorder,
+  signedOutForge,
+} from "./support/fakePullsServer";
 
 const flush = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 const toasts = () => useUi.getState().toasts.map((toast) => toast.text);
 
-const show = async (response: PullRequestDetail, layout: "page" | "panel" = "page", props: { onClose?(): void; onOpen?(number: number): void } = {}) => {
-  vi.mocked(pullsApi.detail).mockImplementation(() => Promise.resolve(response));
+let server: FakePullsServer;
+
+const show = async (
+  response: PullRequestDetail,
+  layout: "page" | "panel" = "page",
+  props: { onClose?(): void; onOpen?(number: number): void } = {},
+) => {
+  server.detail = response;
   render(<PullDetail layout={layout} projectId="p" number={142} {...props} />);
   await flush();
   await flush();
@@ -66,20 +42,8 @@ beforeEach(() => {
   resetMergeOptions();
   useUi.setState({ toasts: [] });
   useConnection.setState({ offline: false, serviceDown: false });
-  vi.spyOn(pullsApi, "detail");
-  vi.spyOn(pullsApi, "checks").mockResolvedValue(checks);
-  vi.spyOn(pullsApi, "breakdown").mockResolvedValue({ files: 1n, added: 1n, modified: 0n, deleted: 0n, renamed: 0n, additions: 3n, deletions: 0n });
-  vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "files").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "details").mockResolvedValue({ details: [], paused: [] });
-  vi.spyOn(pullsApi, "forges").mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, enabled: true, accounts: ["me"], viewer: "me", problem: null }]);
-  vi.spyOn(pullsApi, "stack").mockResolvedValue({ layers: [], position: 0 } as never);
-  vi.spyOn(pullsApi, "reviewerCandidates").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "labelCandidates").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "update").mockResolvedValue(undefined);
-  vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
-  vi.spyOn(pullsApi, "mergeMethodSetting").mockResolvedValue(null);
-  vi.spyOn(pullsApi, "timeline").mockResolvedValue([]);
+  server = createPullsServer();
+  server.checks = [makeCheck()];
   useWorkspace.setState({ engines: { status: "ready", data: [], error: null } } as never);
 });
 
@@ -87,7 +51,6 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   window.location.hash = "";
 });
 
@@ -100,13 +63,13 @@ describe("the page's More actions menu", () => {
     expect(field).toHaveValue("Return to the page people came from");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
-    expect(pullsApi.update).not.toHaveBeenCalled();
+    expect(server.calls("PATCH", "/api/projects/p/pulls/142")).toHaveLength(0);
     openMenu();
     choose("Edit title");
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Go back to the origin" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await flush();
-    expect(pullsApi.update).toHaveBeenCalledWith("p", 142, { title: "Go back to the origin" });
+    expect(server.lastCall("PATCH", "/api/projects/p/pulls/142")?.body).toEqual({ title: "Go back to the origin" });
     expect(toasts()).toContain("Title saved");
   });
 
@@ -115,7 +78,7 @@ describe("the page's More actions menu", () => {
     openMenu();
     choose("Convert to draft");
     await flush();
-    expect(pullsApi.update).toHaveBeenCalledWith("p", 142, { draft: true });
+    expect(server.lastCall("PATCH", "/api/projects/p/pulls/142")?.body).toEqual({ draft: true });
     expect(toasts()).toContain("Converted to draft");
   });
 
@@ -124,12 +87,12 @@ describe("the page's More actions menu", () => {
     openMenu();
     choose("Update branch");
     await flush();
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "update_branch");
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "update_branch" });
     expect(toasts()).toContain("Branch updated");
     openMenu();
     choose("Update with rebase");
     await flush();
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "rebase");
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "rebase" });
     expect(toasts()).toContain("Branch rebased");
   });
 
@@ -138,12 +101,12 @@ describe("the page's More actions menu", () => {
     openMenu();
     choose("Stop maintainer edits");
     await flush();
-    expect(pullsApi.update).toHaveBeenCalledWith("p", 142, { maintainer_can_modify: false });
+    expect(server.lastCall("PATCH", "/api/projects/p/pulls/142")?.body).toEqual({ maintainer_can_modify: false });
     expect(toasts()).toContain("Maintainer edits changed");
   });
 
   it("says why a write failed and keeps the page", async () => {
-    vi.mocked(pullsApi.action).mockRejectedValue(new ApiFailure("conflict", "Branch is protected.", 409));
+    server.fail("POST", "/api/projects/p/pulls/142/action", 409, "conflict", "Branch is protected.");
     await show(detail());
     openMenu();
     choose("Update branch");
@@ -159,10 +122,10 @@ describe("the page's More actions menu", () => {
     const dialog = screen.getByRole("dialog", { hidden: true });
     expect(within(dialog).getByText("Delete the branch?")).toBeInTheDocument();
     expect(within(dialog).getByText("fix/login is deleted from the forge.")).toBeInTheDocument();
-    expect(pullsApi.action).not.toHaveBeenCalled();
+    expect(server.calls("POST", "/api/projects/p/pulls/142/action")).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete branch" }));
     await flush();
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "delete_branch");
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "delete_branch" });
     expect(toasts()).toContain("Branch deleted");
   });
 
@@ -171,7 +134,7 @@ describe("the page's More actions menu", () => {
     openMenu();
     choose("Revert changes");
     await flush();
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "revert");
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "revert" });
     expect(toasts()).toContain("Revert opened");
     expect(screen.queryByRole("menuitem", { name: "Convert to draft" })).toBeNull();
   });
@@ -188,36 +151,36 @@ describe("the page's More actions menu", () => {
     await show(detail({ state: "closed" }));
     fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
     await flush();
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "reopen");
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "reopen" });
     expect(toasts()).toContain("Reopened");
   });
 
   it("starts a thread on this pull request and opens it", async () => {
-    const refreshAll = vi.fn(() => Promise.resolve());
+    const refreshAll = makeRecorder(() => Promise.resolve());
     useWorkspace.setState({ engines: { status: "ready", data: [{ id: "claude", name: "Claude Code", installed: true }], error: null }, refreshAll } as never);
-    vi.spyOn(pullsApi, "work").mockResolvedValue({ id: "t-9" } as never);
+    server.workResult = { id: "t-9" };
     await show(detail());
     openMenu();
     choose("Work on this");
     await flush();
-    expect(pullsApi.work).toHaveBeenCalledWith("p", 142, "claude");
-    expect(refreshAll).toHaveBeenCalled();
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/work")?.body).toEqual({ engine: "claude" });
+    expect(refreshAll.calls.length).toBeGreaterThan(0);
     expect(window.location.hash).toBe("#/threads/t-9");
   });
 
   it("asks for an engine first when none is installed", async () => {
-    vi.spyOn(pullsApi, "work").mockResolvedValue({ id: "t-9" } as never);
+    server.workResult = { id: "t-9" };
     await show(detail());
     openMenu();
     choose("Work on this");
     await flush();
-    expect(pullsApi.work).not.toHaveBeenCalled();
+    expect(server.calls("POST", "/api/projects/p/pulls/142/work")).toHaveLength(0);
     expect(toasts()).toContain("Install an engine first.");
   });
 
   it("says why a thread could not start", async () => {
     useWorkspace.setState({ engines: { status: "ready", data: [{ id: "claude", name: "Claude Code", installed: true }], error: null } } as never);
-    vi.spyOn(pullsApi, "work").mockRejectedValue(new ApiFailure("busy", "Engine is busy.", 409));
+    server.fail("POST", "/api/projects/p/pulls/142/work", 409, "busy", "Engine is busy.");
     await show(detail());
     openMenu();
     choose("Work on this");
@@ -226,20 +189,22 @@ describe("the page's More actions menu", () => {
   });
 
   it("checks the branch out here, in a worktree, and reports a warning or a failure", async () => {
-    const checkout = vi.spyOn(pullsApi, "checkout").mockResolvedValue({ branch: "fix/login", warning: null } as never);
+    server.checkoutResult = { branch: "fix/login", warning: null } as never;
     await show(detail());
     openMenu();
     choose("Check out here");
     await flush();
-    expect(checkout).toHaveBeenLastCalledWith("p", 142, false);
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/checkout")?.body).toEqual({ worktree: false });
     expect(toasts()).toContain("Checked out fix/login");
-    checkout.mockResolvedValue({ branch: "fix/login", warning: "Local changes were kept." } as never);
+
+    server.checkoutResult = { branch: "fix/login", warning: "Local changes were kept." } as never;
     openMenu();
     choose("Check out in a worktree");
     await flush();
-    expect(checkout).toHaveBeenLastCalledWith("p", 142, true);
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/checkout")?.body).toEqual({ worktree: true });
     expect(toasts()).toContain("Local changes were kept.");
-    checkout.mockRejectedValue(new ApiFailure("dirty", "Working tree is dirty.", 409));
+
+    server.fail("POST", "/api/projects/p/pulls/142/checkout", 409, "dirty", "Working tree is dirty.");
     openMenu();
     choose("Check out here");
     await flush();
@@ -250,7 +215,7 @@ describe("the page's More actions menu", () => {
 describe("the base branch field", () => {
   const field = () => screen.getByRole("textbox", { name: "Base branch" });
   const begin = async () => {
-    await show(detail({}, { can_change_base: true }));
+    await show(detail({}, { can_change_base: true } as never));
     openMenu();
     choose("Change base branch");
   };
@@ -261,7 +226,7 @@ describe("the base branch field", () => {
     field().focus();
     fireEvent.keyDown(field(), { key: "Enter" });
     await flush();
-    expect(pullsApi.update).toHaveBeenCalledWith("p", 142, { base: "develop" });
+    expect(server.lastCall("PATCH", "/api/projects/p/pulls/142")?.body).toEqual({ base: "develop" });
     expect(toasts()).toContain("Base branch changed");
   });
 
@@ -269,13 +234,13 @@ describe("the base branch field", () => {
     await begin();
     fireEvent.blur(field());
     await flush();
-    expect(pullsApi.update).not.toHaveBeenCalled();
+    expect(server.calls("PATCH", "/api/projects/p/pulls/142")).toHaveLength(0);
     openMenu();
     choose("Change base branch");
     fireEvent.change(field(), { target: { value: "  " } });
     fireEvent.blur(field());
     await flush();
-    expect(pullsApi.update).not.toHaveBeenCalled();
+    expect(server.calls("PATCH", "/api/projects/p/pulls/142")).toHaveLength(0);
   });
 
   it("drops the field on Escape", async () => {
@@ -287,8 +252,8 @@ describe("the base branch field", () => {
 
 describe("the page's own states", () => {
   it("pr-detail-signedout: offers sign-in when the first read failed and nobody is signed in", async () => {
-    vi.mocked(pullsApi.forges).mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: false, enabled: true, accounts: [], viewer: undefined, problem: null }]);
-    vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("unauthorized", "Not signed in.", 401));
+    server.forges = [signedOutForge()];
+    server.fail("GET", "/api/projects/p/pulls/142", 401, "unauthorized", "Not signed in.");
     render(<PullDetail layout="page" projectId="p" number={142} />);
     await flush();
     await flush();
@@ -301,8 +266,8 @@ describe("the page's own states", () => {
   });
 
   it("goes back to the list on Not now when there is no history", async () => {
-    vi.mocked(pullsApi.forges).mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: false, enabled: true, accounts: [], viewer: undefined, problem: null }]);
-    vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("unauthorized", "Not signed in.", 401));
+    server.forges = [signedOutForge()];
+    server.fail("GET", "/api/projects/p/pulls/142", 401, "unauthorized", "Not signed in.");
     vi.spyOn(window.history, "length", "get").mockReturnValue(1);
     render(<PullDetail layout="page" projectId="p" number={142} />);
     await flush();
@@ -312,8 +277,8 @@ describe("the page's own states", () => {
   });
 
   it("goes back in history on Not now when there is some", async () => {
-    vi.mocked(pullsApi.forges).mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: false, enabled: true, accounts: [], viewer: undefined, problem: null }]);
-    vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("unauthorized", "Not signed in.", 401));
+    server.forges = [signedOutForge()];
+    server.fail("GET", "/api/projects/p/pulls/142", 401, "unauthorized", "Not signed in.");
     vi.spyOn(window.history, "length", "get").mockReturnValue(4);
     const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
     render(<PullDetail layout="page" projectId="p" number={142} />);
@@ -324,15 +289,16 @@ describe("the page's own states", () => {
   });
 
   it("opens the merge dialog from the page, and merging sends the merge and says so", async () => {
-    const merge = vi.spyOn(pullsApi, "merge").mockResolvedValue(undefined);
-    vi.spyOn(pullsApi, "creditsSetting").mockResolvedValue(false as never);
+    server.setPreference("remove_agent_credits_on_merge", false);
     await show(detail({ review_state: "approved" }));
     fireEvent.click(screen.getByRole("button", { name: /^Merge$/ }));
     await flush();
     const dialog = screen.getByRole("dialog", { hidden: true });
     fireEvent.click(within(dialog).getByRole("button", { name: /^Merge|Confirm merge|Squash and merge/ }));
     await flush();
-    expect(merge).toHaveBeenCalledWith("p", 142, expect.objectContaining({ expected_head: "abc" }));
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/merge")?.body).toEqual(
+      expect.objectContaining({ expected_head: "abc" }),
+    );
     expect(toasts()).toContain("Merged");
   });
 
@@ -371,10 +337,10 @@ describe("the compact panel", () => {
   });
 
   it("closes itself with the X, and offers no X without a handler", async () => {
-    const onClose = vi.fn();
+    const onClose = makeRecorder();
     await show(detail(), "panel", { onClose });
     fireEvent.click(screen.getByRole("button", { name: "Close pull request" }));
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose.calls).toHaveLength(1);
     cleanup();
     await show(detail(), "panel");
     expect(screen.queryByRole("button", { name: "Close pull request" })).toBeNull();
@@ -386,7 +352,7 @@ describe("the compact panel", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Shorter" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await flush();
-    expect(pullsApi.update).toHaveBeenCalledWith("p", 142, { title: "Shorter" });
+    expect(server.lastCall("PATCH", "/api/projects/p/pulls/142")?.body).toEqual({ title: "Shorter" });
   });
 
   it("switches tabs by click and with the keyboard", async () => {
@@ -404,13 +370,13 @@ describe("the compact panel", () => {
   });
 
   it("closes the pull request after a confirmation, and merges from the footer", async () => {
-    vi.spyOn(pullsApi, "creditsSetting").mockResolvedValue(false as never);
+    server.setPreference("remove_agent_credits_on_merge", false);
     await show(detail(), "panel");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     const dialog = screen.getByRole("dialog", { hidden: true });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
     await flush();
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "close");
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "close" });
     expect(toasts()).toContain("Closed");
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
     await flush();
@@ -427,7 +393,7 @@ describe("the compact panel", () => {
     expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
     await flush();
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "reopen");
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "reopen" });
     cleanup();
     await show(detail({ state: "merged" }), "panel");
     expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
@@ -450,17 +416,37 @@ describe("the compact panel", () => {
   });
 
   it("shows a plain loading row while the first read runs, and an error row with a retry when it fails", async () => {
-    vi.mocked(pullsApi.detail).mockReturnValue(new Promise(() => {}));
+    server.hang("GET", "/api/projects/p/pulls/142", { once: true });
     render(<PullDetail layout="panel" projectId="p" number={142} />);
     expect(screen.getByRole("status")).toHaveTextContent("Loading pull request");
     cleanup();
-    vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("bad_gateway", "no", 502));
+    server.fail("GET", "/api/projects/p/pulls/142", 502, "bad_gateway", "no");
     render(<PullDetail layout="panel" projectId="p" number={142} />);
     await flush();
     expect(screen.getByText("Couldn't load this pull request")).toBeInTheDocument();
-    const before = vi.mocked(pullsApi.detail).mock.calls.length;
+    const before = server.calls("GET", "/api/projects/p/pulls/142").length;
     fireEvent.click(screen.getByRole("button", { name: /Try again|Retry/ }));
     await flush();
-    expect(vi.mocked(pullsApi.detail).mock.calls.length).toBeGreaterThan(before);
+    expect(server.calls("GET", "/api/projects/p/pulls/142").length).toBeGreaterThan(before);
   });
+});
+
+it("withholds a previous Forgejo merge decision while dependencies refresh", async () => {
+  const stop = startDataRefresh();
+  try {
+    const host = { ...detail({ url: "https://code.example.org/o/r/pulls/142" }), forge: "forgejo", capabilities: ["merge"] };
+    const merge = () => screen.getByRole("button", { name: "Merge" });
+    await show(host);
+    expect(merge()).toBeEnabled();
+    const pending = server.defer("GET", "/api/projects/p/pulls/142", { once: true });
+    act(() => dataChanged("pull:p:142"));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(COALESCE_MS)));
+    expect(merge()).toBeDisabled();
+    expect(screen.getByText("Checking dependencies…")).toBeVisible();
+    await act(async () => pending.fail(503, "unavailable", "Timeout"));
+    expect(merge()).toBeDisabled();
+    expect(screen.getByText(/Couldn’t verify dependencies/)).toBeVisible();
+  } finally {
+    stop();
+  }
 });

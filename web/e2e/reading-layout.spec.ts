@@ -37,7 +37,7 @@ for (const [name, theme] of THEMES) {
 }
 
 for (const [width, route, reading] of [
-  [768, "archive", false],
+  [768, "appearance", false],
   [1024, "general", true],
 ] as const) {
   test(`settings title aligns with content when navigation is hidden at ${width}px`, async ({ page }) => {

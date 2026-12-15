@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { openExplorer, send, settled, startProject, type Service } from "./service";
+import { openPanelTab, send, settled, startProject, type Service } from "./service";
 
 /**
  * F70 / #1060: a multi-repository thread's file tab of ANOTHER repository, through a real `orbynd` and the real page.
@@ -11,8 +11,8 @@ import { openExplorer, send, settled, startProject, type Service } from "./servi
  * of the second repository is drawn from that repository's worktree. A line comment and the file chip name
  * `<repository>/<path>`; Copy path is the file's absolute path, `<thread folder>/<name>/<path>`, since a repository's
  * worktree is a folder of the thread's task folder. This runs a real service with ORBYN_MULTI_REPO=1 and a
- * thread in two repositories whose same-named files differ, opens the second repository's file from the left bar's Files
- * explorer and asserts what the real UI draws and sends. The foreign tab actions are stacked from PR #1695: before it, a
+ * thread in two repositories whose same-named files differ, opens the second repository's file from its group in
+ * Changes and asserts what the real UI draws and sends. The foreign tab actions are stacked from PR #1695: before it, a
  * foreign tab offered no file chip and its Copy path was off. The primary repository's own tab names that repository (PR
  * #1706), while an ordinary single-repository thread's tab is still named by its file alone.
  */
@@ -137,39 +137,44 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => service.stop());
 
-/** A row's accessible name starts with its file name and continues with its state; match only the start. */
-const named = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
-
-const sidebar = (page: Page) => page.getByRole("navigation", { name: "Workspace" });
-const chooser = (page: Page) => sidebar(page).getByRole("button", { name: /^Repository:/ });
+const chooser = (page: Page) => page.locator("header.topbar").getByRole("button", { name: /^Repository:/ });
 const chipShelf = (page: Page) => page.getByRole("list", { name: "Context chips", exact: true });
+const fileRow = (group: Locator, file: string) => group.locator(`[data-diff-row="${file}"]`);
 
-/**
- * Opens Files in the left bar, picks one of the thread's repositories in the explorer's own chip (the header has another
- * chip over the same choice, so the left bar's is scoped) and waits for that repository's tree. A file only the picked
- * repository has proves the tree was read for it and not left over from the other.
- */
+/** The header selects the repository. Changes lists all repositories, including same-named files. */
 async function pickRepository(page: Page, name: string, ownFile: string): Promise<Locator> {
-  const tree = await openExplorer(page);
   await expect(chooser(page)).toBeVisible();
   await chooser(page).click();
-  await page.getByRole("menuitem", { name, exact: true }).click();
+  await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name, exact: true }).click();
   await expect(chooser(page)).toHaveAccessibleName(`Repository: ${name}`);
-  await expect(tree.getByRole("treeitem", { name: named(ownFile) })).toBeVisible();
-  return tree;
+  const panel = await openPanelTab(page, "Changes");
+  const scope = panel.getByRole("button", { name: /^Scope: / });
+  await scope.click();
+  await page.getByRole("menu", { name: "Scope" }).getByRole("menuitem", { name: "Working tree", exact: true }).click();
+  const group = panel.getByRole("group", { name: `${name} changes`, exact: true });
+  await expect(fileRow(group, ownFile)).toBeVisible();
+  return group;
 }
 
-/** Opens one file row of the tree; a file of the repository the explorer shows opens as that repository's tab. */
-const openFile = (tree: Locator, name: string) => tree.getByRole("treeitem", { name: named(name) }).click();
+async function openFile(group: Locator, name: string) {
+  const page = group.page();
+  const panel = await openPanelTab(page, "Changes");
+  await fileRow(group, name).click();
+  const view = panel.locator(`[data-diff-file="${name}"]`);
+  const repository = await chooser(page).getAttribute("aria-label");
+  await expect(view.locator(".repo-pill")).toHaveText(repository!.slice("Repository: ".length));
+  await view.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Open in tab", exact: true }).click();
+}
 
 test("the foreign tab renders that repository's Markdown preview, its source and its plain-text editor", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 
-  // Pick the second repository in the left bar and open its README.md: the tab says which repository it is.
-  let tree = await pickRepository(page, secondName, "second-only.txt");
-  await openFile(tree, "README.md");
+  // Pick the second repository in the header and open its README.md: the tab says which repository it is.
+  let group = await pickRepository(page, secondName, "second-only.txt");
+  await openFile(group, "README.md");
   await expect(page.getByRole("tab", { name: `README.md (${secondName})`, exact: true })).toBeVisible();
   const viewer = page.locator(".files-viewer");
   await expect(viewer.getByRole("heading", { name: "Second checkout" })).toBeVisible();
@@ -182,14 +187,14 @@ test("the foreign tab renders that repository's Markdown preview, its source and
   await expect(viewer.locator(".file-comment-source")).not.toContainText("Only the primary repository says this.");
 
   // A plain text file of that repository is the editor, holding that repository's text, not the primary's.
-  await openFile(tree, "notes.txt");
+  await openFile(group, "notes.txt");
   await expect(page.getByRole("tab", { name: `notes.txt (${secondName})`, exact: true })).toBeVisible();
   await expect(viewer.getByRole("textbox", { name: "Edit notes.txt" })).toHaveValue(SECOND_NOTES);
 
   // The primary repository's file opens as the thread's own tab that names the repository (#1706), while its content stays
   // the primary repository's own.
-  tree = await pickRepository(page, primaryName, "primary-only.txt");
-  await openFile(tree, "README.md");
+  group = await pickRepository(page, primaryName, "primary-only.txt");
+  await openFile(group, "README.md");
   await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
   await expect(page.locator(".ctx-title b")).toHaveText(`README.md (${primaryName})`);
   await expect(viewer.getByRole("heading", { name: "Primary checkout" })).toBeVisible();
@@ -202,8 +207,8 @@ test("a foreign tab's line comment, file chip and Copy path name its repository"
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 
-  const tree = await pickRepository(page, secondName, "second-only.txt");
-  await openFile(tree, "README.md");
+  const group = await pickRepository(page, secondName, "second-only.txt");
+  await openFile(group, "README.md");
   await expect(page.getByRole("tab", { name: `README.md (${secondName})`, exact: true })).toBeVisible();
   const viewer = page.locator(".files-viewer");
   await expect(viewer.getByRole("heading", { name: "Second checkout" })).toBeVisible();
@@ -241,8 +246,8 @@ test("a foreign tab's line comment, file chip and Copy path name its repository"
 
   // The primary repository's tab names it too (#1706), and its chip carries that name: the send above took the foreign
   // chip with it, so the shelf holds this one chip alone.
-  const primaryTree = await pickRepository(page, primaryName, "primary-only.txt");
-  await openFile(primaryTree, "README.md");
+  const primaryGroup = await pickRepository(page, primaryName, "primary-only.txt");
+  await openFile(primaryGroup, "README.md");
   await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
   await page.locator(".files-viewer").getByRole("button", { name: "Add file to message", exact: true }).click();
   const primaryChip = chipShelf(page).locator("li[data-kind=file] span[title]");
@@ -255,14 +260,14 @@ test("a foreign image tab renders the second repository's own PNG, and the prima
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 
-  // The second repository's explorer lists the image only it has, and opening it asks the raw route for that repository.
-  const secondTree = await pickRepository(page, secondName, "second-only.txt");
-  await expect(secondTree.getByRole("treeitem", { name: named(FOREIGN_IMAGE) })).toBeVisible();
+  // The second repository's group lists the image only it has, and opening it asks the raw route for that repository.
+  const secondGroup = await pickRepository(page, secondName, "second-only.txt");
+  await expect(fileRow(secondGroup, FOREIGN_IMAGE)).toBeVisible();
   const raw = page.waitForResponse((answer) => {
     const url = new URL(answer.url());
     return url.pathname === `/api/threads/${threadId}/files/raw` && url.searchParams.get("path") === FOREIGN_IMAGE;
   });
-  await openFile(secondTree, FOREIGN_IMAGE);
+  await openFile(secondGroup, FOREIGN_IMAGE);
   await expect(page.getByRole("tab", { name: `${FOREIGN_IMAGE} (${secondName})`, exact: true })).toBeVisible();
 
   // The tab's image element names the second repository, and the service answers that repository's exact file. The same
@@ -285,11 +290,11 @@ test("a foreign image tab renders the second repository's own PNG, and the prima
   // A broken element reports no pixels; this one decoded the second repository's 2x3 PNG.
   await expect.poll(() => foreignImage.evaluate((element: HTMLImageElement) => ({ complete: element.complete, width: element.naturalWidth, height: element.naturalHeight }))).toEqual({ complete: true, ...FOREIGN_SIZE });
 
-  // The primary repository is unaffected: its tree has no foreign image, and its own PNG opens from the thread's checkout
+  // The primary repository is unaffected: its group has no foreign image, and its own PNG opens from the thread's checkout
   // as the tab that names the primary repository (#1706), with no repository on the raw request.
-  const primaryTree = await pickRepository(page, primaryName, "primary-only.txt");
-  await expect(primaryTree.getByRole("treeitem", { name: named(FOREIGN_IMAGE) })).toHaveCount(0);
-  await openFile(primaryTree, PRIMARY_IMAGE);
+  const primaryGroup = await pickRepository(page, primaryName, "primary-only.txt");
+  await expect(fileRow(primaryGroup, FOREIGN_IMAGE)).toHaveCount(0);
+  await openFile(primaryGroup, PRIMARY_IMAGE);
   await expect(page.getByRole("tab", { name: `${PRIMARY_IMAGE} (${primaryName})`, exact: true })).toBeVisible();
   const ownImage = viewer.getByRole("img", { name: PRIMARY_IMAGE });
   await expect(ownImage).toBeVisible();
@@ -304,20 +309,24 @@ test("the primary repository's file tab names it, while an ordinary thread's tab
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 
-  // #1706: in a multi-repository thread the primary repository's file opens from the explorer as a tab that names the
+  // #1706: in a multi-repository thread the primary repository's file opens from Changes as a tab that names the
   // repository, exactly as the panel's own naming does: "<file> (<repository>)".
-  const tree = await pickRepository(page, primaryName, "primary-only.txt");
-  await openFile(tree, "README.md");
+  const group = await pickRepository(page, primaryName, "primary-only.txt");
+  await openFile(group, "README.md");
   await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
   await expect(page.locator(".ctx-title b")).toHaveText(`README.md (${primaryName})`);
   // The tab still reads as the thread's own: the preview is the primary repository's file, not another repository's.
   await expect(page.locator(".files-viewer").getByRole("heading", { name: "Primary checkout" })).toBeVisible();
 
   // Another repository's tab still names that repository, so the two same-named files are told apart by their tabs.
-  const foreignTree = await pickRepository(page, secondName, "second-only.txt");
-  await openFile(foreignTree, "README.md");
+  const foreignGroup = await pickRepository(page, secondName, "second-only.txt");
+  await openFile(foreignGroup, "README.md");
+  // Give Changes and both same-named file tabs room outside the overflow menu.
+  await page.getByRole("button", { name: "Maximise panel", exact: true }).click();
   await expect(page.getByRole("tab", { name: `README.md (${secondName})`, exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Restore", exact: true }).click();
 
   // An ordinary thread in the same project keeps the file tab it always had: the command palette opens its file as the
   // thread's own tab, named by the file alone, and there is no repository chooser because it works in one repository.

@@ -11,7 +11,7 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setViewportWidth } from "../../../test-support";
 import { Composer } from "./Composer";
-import { MentionMenu } from "./MentionMenu";
+import { MentionMenu } from "./input/MentionMenu";
 
 const thread: Thread = {
   id: "t1",
@@ -178,7 +178,7 @@ describe("x-chat-suggest composer accessibility and states", () => {
       await user.type(screen.getByRole("textbox"), "@comp");
       await waitFor(() => expect(screen.getByRole("listbox", { name: "Suggestions" })).toBeVisible());
 
-      const css = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8");
+      const css = readFileSync(join(process.cwd(), "src/features/thread/composer/input/mentionMenu.css"), "utf8");
       expect(css).toMatch(/\.mention-menu\s*\{[^}]*max-height:\s*240px;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/s);
       expect(css).toMatch(/\.mention-none\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
     } finally {

@@ -104,7 +104,7 @@ describe("Linked chip", () => {
 
   it("routes Crew subagent worker clicks to the parent thread's native bot:<botId> panel tab instead of navigating to a read-only subagent page", async () => {
     useBotSessionFocus.getState().clear();
-    useUi.setState({ panelOpen: false, panelTab: "details" });
+    useUi.setState({ panelOpen: false, panelTab: "activity" });
     const crewWorker = make("w-rev", "a", "subagent", "Crew @review");
     const crewBuildWorker = make("w-build", "a", "subagent", "Worker custom title");
     useWorkspace.setState({
@@ -200,7 +200,9 @@ describe("panel tab", () => {
   it("shows quiet bars while loading", () => {
     vi.spyOn(client, "request").mockReturnValue(new Promise(() => undefined) as never);
     render(<FamilyPanel thread={root} onStart={() => undefined} />);
-    expect(screen.getByLabelText("Loading linked threads")).toHaveAttribute("aria-busy", "true");
+    const loading = screen.getByLabelText("Loading linked threads");
+    expect(loading).toHaveAttribute("aria-busy", "true");
+    expect(loading.querySelectorAll(".fam-skel-row")).toHaveLength(3);
   });
 
   it("says the thread is fine on a failed read and Retry reads again", async () => {
@@ -212,6 +214,27 @@ describe("panel tab", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("link", { name: /Try cookie-based redirect/ })).toBeInTheDocument();
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("exposes a Linked threads region landmark and supports Arrow/Home/End keyboard navigation", async () => {
+    serve([root, fork, side]);
+    const user = userEvent.setup();
+    render(<FamilyPanel thread={root} onStart={() => undefined} />);
+    const region = await screen.findByRole("region", { name: "Linked threads" });
+    const rows = within(region).getAllByRole("link");
+    expect(rows).toHaveLength(3);
+
+    rows[0]!.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(rows[1]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(rows[2]).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(rows[0]).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(rows[2]).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(window.location.hash).toBe("#/threads/b");
   });
 });
 

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-exclude = ["desktop/src-tauri"]
-members = ["crates/orbyn-contracts", "crates/orbyn-core", "crates/orbyn-code-sandbox", "crates/orbynd"]
+exclude = ["desktop/src-tauri", "desktop/src-gpui"]
+members = ["crates/orbyn-contracts", "crates/orbyn-util", "crates/orbyn-host", "crates/orbyn-store", "crates/orbyn-redaction", "crates/orbyn-devices", "crates/orbyn-scm", "crates/orbyn-issues", "crates/orbyn-crew", "crates/orbyn-core", "crates/orbyn-code-sandbox", "crates/orbynd"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,7 +22,7 @@ axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "3.0.0"
 futures-util = "0.3"
-getrandom = "0.3"
+getrandom = "0.4"
 # The JPEG, PNG and WebP codecs photo conversion writes with. WebP is the pure-Rust
 # `image-webp` crate (MIT OR Apache-2.0) behind this feature; HEIC is its own decision
 # (a C decoder, which this build does not carry).
@@ -37,15 +37,43 @@ sha2 = "0.11.1"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
 tokio-util = { version = "0.7", features = ["codec", "io", "rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 ulid = "3"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
 
-# Pack verification hashes every file; keep debug builds and tests quick.
+# Keep exact file:line backtraces in dev/test while cutting DWARF debuginfo and link time.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+# Pack verification, SQLite, crypto, image, regex and JSON run hot in dev builds and tests.
 [profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.rusqlite]
+opt-level = 2
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.ed25519-dalek]
+opt-level = 2
+
+[profile.dev.package.argon2]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.regex]
+opt-level = 2
+
+[profile.dev.package.serde_json]
 opt-level = 2
 
 [profile.release]

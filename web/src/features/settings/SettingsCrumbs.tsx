@@ -1,5 +1,6 @@
 import { ArrowLeft, ChevronRight } from "lucide-react";
-import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
+import { settingsLink } from "./settingsLink";
+import { routeHref, useRoute, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
 import { SUBPAGES } from "./subPage";
 
 /**
@@ -10,7 +11,8 @@ import { SUBPAGES } from "./subPage";
 export function SettingsCrumbs({ section, label, sub, narrow, labelOf }: {
   section: SettingsSection; label: string; sub: SettingsSubPage | null; narrow: boolean; labelOf(section: SettingsSection): string;
 }) {
-  const page = routeHref({ name: "settings", section });
+  const route = useRoute();
+  const page = routeHref(settingsLink(route, section));
   if (sub && narrow) {
     return (
       <div className="settings-crumbs settings-crumbs-back">
@@ -21,7 +23,7 @@ export function SettingsCrumbs({ section, label, sub, narrow, labelOf }: {
   return (
     <nav className="settings-crumbs" aria-label="Breadcrumb">
       <ol>
-        <li><a href={routeHref({ name: "settings", section: "general" })}>Settings</a></li>
+        <li><a href={routeHref(settingsLink(route, "general"))}>Settings</a></li>
         {sub ? <li><ChevronRight size={12} aria-hidden /><a href={page}>{label}</a></li> : null}
         <li><ChevronRight size={12} aria-hidden /><b aria-current="page">{sub ? SUBPAGES[sub].label : label}</b></li>
       </ol>

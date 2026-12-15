@@ -1,4 +1,5 @@
 // The address, zoom, device and recent-page rules of the Browser panel.
+import { recentPages } from "../../../lib/historyUrl";
 import { customSearchUrl } from "./searchAddress";
 
 /** A page on this machine: it loads with no network, and needs nothing from the Orbyn service. */
@@ -59,7 +60,6 @@ export const RESIZE_DELAY_MS = 300;
 export const RESIZE_SLACK = 8;
 export const TAB_POLL_MS = 1000;
 
-const RECENT_LIMIT = 50;
 const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 /** Sizes a page can take. `null` follows the panel. */
@@ -80,5 +80,5 @@ export function stepZoom(zoom: number, up: boolean): number {
 
 /** Newest first, each once. */
 export function addRecent(recent: string[], url: string): string[] {
-  return [url, ...recent.filter((entry) => entry !== url)].slice(0, RECENT_LIMIT);
+  return recentPages([url, ...recent]);
 }

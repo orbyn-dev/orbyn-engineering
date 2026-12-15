@@ -61,7 +61,7 @@ it("calls each write on its route of docs/multi-repo.md, with the person key and
   await api.create("p1", "docs");
   await api.clone("p1", "https://github.com/o/r.git");
   await api.cancelClone("p1", "r1");
-  await api.publish("p1", "r1", { name: "o/r", visibility: "private" });
+  await api.publish("p1", "r1", { forge: "azure", name: "r", private: true, project: "Docs", host_url: "https://dev.azure.com/example", expected_branch: "main" });
   await api.trust("p1", "r1");
   await api.setupGit("p1", "r1");
   await api.addThreadRepo("t1", "r1");
@@ -75,7 +75,7 @@ it("calls each write on its route of docs/multi-repo.md, with the person key and
     ["POST", "/api/projects/p1/repos/create", { name: "docs" }],
     ["POST", "/api/projects/p1/repos/clone", { source: "https://github.com/o/r.git" }],
     ["POST", "/api/projects/p1/repos/r1/clone/cancel", undefined],
-    ["POST", "/api/projects/p1/repos/r1/publish", { name: "o/r", visibility: "private" }],
+    ["POST", "/api/projects/p1/repos/r1/publish", { forge: "azure", name: "r", private: true, project: "Docs", host_url: "https://dev.azure.com/example", expected_branch: "main" }],
     ["POST", "/api/projects/p1/repos/r1/trust", undefined],
     ["POST", "/api/projects/p1/repos/r1/setup-git", undefined],
     ["POST", "/api/threads/t1/repos", { repo_id: "r1" }],
@@ -183,7 +183,7 @@ it("passes the service's repository error codes through with their status", asyn
 
 it("reads publish's 422 unsupported as that failure, not as an answer", async () => {
   stub(json({ code: "unsupported", message: "Publishing a repository arrives in a later update." }, 422));
-  await expect(reposApi().publish("p1", "r1", { name: "o/r", visibility: "private" })).rejects.toMatchObject({ code: "unsupported", status: 422, message: "Publishing a repository arrives in a later update." });
+  await expect(reposApi().publish("p1", "r1", { forge: "azure", name: "r", private: true, project: "Docs", host_url: "https://dev.azure.com/example", expected_branch: "main" })).rejects.toMatchObject({ code: "unsupported", status: 422, message: "Publishing a repository arrives in a later update." });
 });
 
 it("reads the scan's code_workspace source, and drops an entry whose source this page does not know (the old guess, code-workspace)", async () => {
@@ -235,4 +235,12 @@ it("passes the thread start and add refusals through with the service's code, st
     await expect(reposApi().startThread("p1", { repos: [], engine: "claude", model: null, permission_mode: "supervised" })).rejects.toMatchObject({ code, status, message });
   }
   for (const [code, status] of refusals.slice(0, 4)) await expect(reposApi().addThreadRepo("t1", "b")).rejects.toMatchObject({ code, status });
+});
+
+it("posts the explicit Forgejo destination and private flag to the linked checkout only", async () => {
+  const fetching = stub(json({ ...row, has_remote: true }));
+  const input = { forge: "forgejo" as const, expected_branch: "feat/invoice", owner: "ada", host_url: "https://code.example.org", private: true, name: "invoice" };
+  await reposApi().publish("p1", "r1", input);
+  expect(call(fetching)).toMatchObject({ method: "POST", path: "/api/projects/p1/repos/r1/publish", key: expect.any(String), body: input });
+  expect(fetching).toHaveBeenCalledTimes(1);
 });

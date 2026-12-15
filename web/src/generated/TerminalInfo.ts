@@ -16,4 +16,8 @@ clients: number,
 /**
  * The project script this runs, if any.
  */
-script: string | null, created_at: string, };
+script: string | null, created_at: string, 
+/**
+ * Working directory the terminal started in, when known.
+ */
+cwd?: string, };

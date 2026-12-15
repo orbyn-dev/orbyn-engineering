@@ -1,5 +1,5 @@
 import { Info } from "lucide-react";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 
 /** What an account adds, and what it never moves. The page a signed-out person sees first. */
 export function SignedOutHome({ notice, inviteRequired, onSignIn, onCreate }: { notice: string | null; inviteRequired: boolean; onSignIn(): void; onCreate(): void }) {
@@ -7,7 +7,7 @@ export function SignedOutHome({ notice, inviteRequired, onSignIn, onCreate }: { 
     <>
       {notice ? <p className="ac-done" role="status">{notice}</p> : null}
       <div className="ac-note">
-        <Info size={14} aria-hidden />
+        <Info size={14} strokeWidth={1.5} aria-hidden />
         <div>
           <b>Engineering works without an account.</b> Your threads, code and projects stay on this computer, signed in or not.
         </div>
@@ -16,8 +16,8 @@ export function SignedOutHome({ notice, inviteRequired, onSignIn, onCreate }: { 
         <h2>Use an account to sync your settings</h2>
         <p>Sign in to keep your personal settings the same on every computer where you use Orbyn. Everything else stays where it is.</p>
         <div className="ac-acts">
-          <Button tone="primary" onClick={onSignIn}>Sign in</Button>
-          <Button onClick={onCreate}>Create account</Button>
+          <NativeButton variant="primary" onClick={onSignIn}>Sign in</NativeButton>
+          <NativeButton onClick={onCreate}>Create account</NativeButton>
         </div>
         {inviteRequired ? <p className="ac-sub">Creating an account needs an invite code while sign-up is invite-only.</p> : null}
       </section>

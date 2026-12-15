@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import type { FlowTaskRow } from "../../../../generated/FlowTaskRow";
 import { toFailure, useAsync } from "../../../../lib/useAsync";
@@ -61,7 +61,10 @@ export function useFlowTasks(query: Omit<TaskQuery, "offset">) {
   const page = first.data;
   const mine = more && more.key === key && more.of === page ? more : null;
   const next = mine ? mine.next : (page?.next_offset ?? null);
-  const rows = [...(page?.tasks ?? []), ...(mine?.rows ?? [])];
+  const rows = useMemo(
+    () => [...(page?.tasks ?? []), ...(mine?.rows ?? [])],
+    [page?.tasks, mine?.rows],
+  );
 
   const showMore = useCallback(async () => {
     if (!page || next === null || inFlight.current) return;

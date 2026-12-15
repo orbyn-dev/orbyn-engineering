@@ -17,6 +17,11 @@ const SAMPLE_CAPABILITIES: EngineCapabilities = {
   goal_control: false,
   decline_feedback: false,
   permission_modes: ["supervised"],
+  background_tasks: false,
+  stop_task: false,
+  steer: false,
+  fork: false,
+  revert: false,
 };
 
 const SAMPLE_HOSTS: HostRow[] = [

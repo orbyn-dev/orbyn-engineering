@@ -226,8 +226,6 @@
     translate: none;
     opacity: 0;
   }
-}
-@media (prefers-reduced-motion: reduce) {
   @starting-style {
     [data-panel-motion="on"] .drawer[data-moves] {
       translate: none;
@@ -245,32 +243,34 @@
   width: var(--context-w);
   min-height: 0;
   border-left: 1px solid var(--color-border);
-  background: var(--color-background);
+  background: var(--color-surface);
   box-shadow: none;
 }
-/* Slide in from the right over --panel-duration (--m-slow, ease-out) and out over
-   --m-slow-out. Only a panel that opens or closes moves: data-moves is set once the thread
-   has settled, so a panel already open at page load never animates. */
+/* GPU-only spring slide + fade; data-moves is set after initial mount so open-at-load panels stay still. */
 [data-panel-motion="on"] .context[data-moves] {
-  transition: translate var(--panel-duration) var(--ease-drawer);
+  transition: translate var(--panel-duration) var(--spring-drawer), opacity var(--m-base) var(--spring-drawer);
 }
 [data-panel-motion="on"] .context[data-moves][data-closing] {
   translate: 100% 0;
-  transition: translate var(--m-slow-out) var(--m-io);
+  opacity: 0;
+  pointer-events: none;
+  transition: translate var(--m-slow-out) var(--spring-drawer), opacity var(--m-base-out) var(--m-io);
 }
 @starting-style {
   [data-panel-motion="on"] .context[data-moves] {
     translate: 100% 0;
-  }
-}
-/* Reduced motion: no slide, a fade over --m-fast instead (the global block sets the timing). */
-@media (prefers-reduced-motion: reduce) {
-  [data-panel-motion="on"] .context[data-moves][data-closing] {
-    translate: none;
     opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  [data-panel-motion="on"] .context[data-moves],
+  [data-panel-motion="on"] .context[data-moves][data-closing] {
+    transition: opacity var(--m-reduce);
+  }
+  [data-panel-motion="on"] .context[data-moves][data-closing] {
+    translate: none;
+    opacity: 0;
+  }
   @starting-style {
     [data-panel-motion="on"] .context[data-moves] {
       translate: none;
@@ -288,19 +288,20 @@
   border-left: 0;
 }
 .context[data-mode="sheet"] {
-  padding-right: env(safe-area-inset-right, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  padding-left: env(safe-area-inset-left, 0px);
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
-/* Beside the thread or over it, the panel is 320px at the narrowest and 60% of the window at the widest,
-   never squeezing the docked thread below 360px or overflowing an overlay container. */
+/* Docked inspector floats as a calm 14px card (zero dead gap when unmounted); never squeezes thread below 360px. */
 .context[data-mode="docked"]:not([data-maximized]) {
   min-width: min(var(--panel-min-w), 100%);
   max-width: min(60vw, calc(100% - 360px));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-shadow) 32%, transparent);
 }
-.context[data-mode="overlay"]:not([data-maximized]) {
-  min-width: min(var(--panel-min-w), 60vw, 100%);
-  max-width: min(60vw, 100%);
+.context[data-mode="docked"]:not([data-maximized]) > .ctx-strip { border-radius: var(--radius-13) var(--radius-13) 0 0; }
+.context[data-mode="docked"]:not([data-maximized]) > .context-body { overflow: clip; border-radius: 0 0 var(--radius-13) var(--radius-13); }
+:root:not([data-workspace="reading"]) .context[data-mode="docked"]:not([data-maximized]) {
+  margin: 8px 8px 8px 0;
 }
 .context-scrim {
   position: absolute;
@@ -326,21 +327,20 @@
     opacity: 0;
   }
 }
-/* Medium and small windows: it floats over the right of the thread, under the header so the header
-   buttons stay in reach. A scrim dims the thread beneath it and closes the panel on click. */
+/* Medium and small windows: floats over the right of the thread under the header with a dismiss scrim. */
 .context[data-mode="overlay"]:not([data-maximized]) {
   position: absolute;
   z-index: 10;
   top: var(--panel-overlay-top);
   right: 0;
   bottom: 0;
+  min-width: min(var(--panel-min-w), 60vw, 100%);
+  max-width: min(60vw, 100%);
   border-top: 1px solid var(--color-border);
   border-left: 0;
-  border-top-left-radius: var(--radius-lg);
+  border-top-left-radius: var(--radius-14);
   overflow: clip;
-  box-shadow:
-    -14px 0 32px var(--color-panelShadow),
-    -1px 0 0 var(--color-borderStrong);
+  box-shadow: -14px 0 32px var(--color-panelShadow), -1px 0 0 var(--color-borderStrong);
 }
 .context[data-mode="overlay"][data-maximized] {
   border-left: 0;
@@ -543,25 +543,7 @@
   overflow: hidden;
 }
 
-@media (max-width: 640px) {
-  .topbar-branch {
-    max-width: 11ch;
-  }
-}
 @media (max-width: 599px) {
-  .thread-main > .topbar {
-    padding: 0 8px;
-    flex-wrap: nowrap;
-  }
-  .thread-main > .topbar .crumbs {
-    flex-wrap: nowrap;
-  }
-  .thread-main > .topbar .crumbs .page-sub {
-    flex-wrap: nowrap;
-  }
-  .transcript-inner {
-    padding: 12px 16px;
-  }
   .composer {
     padding: 0 8px 4px;
   }
@@ -571,19 +553,9 @@
   .hero-title {
     font-size: var(--text-heading);
   }
-  .text-action {
-    min-height: var(--hit);
-    padding: 0 8px 0 2px;
-  }
   .drawer {
     flex: 1;
     height: auto;
-  }
-  .msg-bubble {
-    max-width: 90%;
-  }
-  .sent-files {
-    max-width: 90%;
   }
 }
 @media (max-width: 420px) {

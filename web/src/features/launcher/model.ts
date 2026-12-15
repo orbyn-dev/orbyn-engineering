@@ -42,7 +42,7 @@ export type QuickLauncherRow =
 export interface QuickLauncherModel {
   groups: {
     id: "threads" | "new" | "running" | "needs";
-    label: "Threads" | "New" | "Running" | "Needs you";
+    label: "Chats" | "New" | "Running" | "Needs you";
     rows: QuickLauncherRow[];
   }[];
   flatRows: QuickLauncherRow[];
@@ -70,9 +70,42 @@ export function isSameLocalDay(iso: string, now = Date.now()): boolean {
   );
 }
 
-/** Formats plan usage for the popover footer (`"<plan> · <pct>% of weekly limit"` or `"Free / local engines"`). */
-export function formatPlanUsage(overview: LimitsOverview | null | undefined): string {
-  if (!overview || overview.engines.length === 0) return "Free / local engines";
+export interface PlanUsageView {
+  text: string;
+  plan: string | null;
+  usedPercent: number | null;
+  resetsLabel: string | null;
+  tone: "normal" | "warn" | "danger";
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const LOCAL_ENGINES_USAGE: PlanUsageView = {
+  text: "Free / local engines",
+  plan: null,
+  usedPercent: null,
+  resetsLabel: null,
+  tone: "normal",
+};
+
+function usageTone(usedPercent: number): PlanUsageView["tone"] {
+  if (usedPercent >= 100) return "danger";
+  if (usedPercent >= 95) return "warn";
+  return "normal";
+}
+
+function formatResetsLabel(resetsAt: string | null | undefined): string | null {
+  if (!resetsAt || !resetsAt.trim()) return null;
+  const date = new Date(resetsAt);
+  if (Number.isNaN(date.getTime())) return null;
+  const weekday = WEEKDAYS[date.getDay()];
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `Resets ${weekday} ${hours}:${minutes}`;
+}
+
+/** Extracts structured plan usage for the popover usage card and progress bar. */
+export function extractPlanUsage(overview: LimitsOverview | null | undefined): PlanUsageView {
+  if (!overview || overview.engines.length === 0) return LOCAL_ENGINES_USAGE;
   for (const engine of overview.engines) {
     if (engine.windows.length === 0) continue;
     const weekly =
@@ -81,10 +114,45 @@ export function formatPlanUsage(overview: LimitsOverview | null | undefined): st
       ?? engine.windows.find((w) => w.id === "secondary")
       ?? engine.windows[0];
     if (!weekly) continue;
-    const pct = Math.min(100, Math.max(0, Math.round(weekly.used_percent)));
-    return engine.plan ? `${engine.plan} · ${pct}% of weekly limit` : `${pct}% of weekly limit`;
+    const usedPercent = Math.min(100, Math.max(0, Math.round(weekly.used_percent)));
+    const plan = engine.plan ? engine.plan : null;
+    return {
+      text: plan ? `${plan} · ${usedPercent}% of weekly limit` : `${usedPercent}% of weekly limit`,
+      plan,
+      usedPercent,
+      resetsLabel: formatResetsLabel(weekly.resets_at),
+      tone: usageTone(usedPercent),
+    };
   }
-  return "Free / local engines";
+  return LOCAL_ENGINES_USAGE;
+}
+
+/** Parses override usage strings (`"<plan> · <pct>% of weekly limit"` or `"<pct>% of weekly limit"`) into a PlanUsageView. */
+export function parsePlanUsageText(text: string): PlanUsageView {
+  const match = /^(?:(.+?)\s+·\s+)?(\d+)%\s+of\s+weekly\s+limit$/.exec(text.trim());
+  if (!match) {
+    return {
+      text,
+      plan: null,
+      usedPercent: null,
+      resetsLabel: null,
+      tone: "normal",
+    };
+  }
+  const usedPercent = Math.min(100, Math.max(0, Number(match[2])));
+  const plan = match[1]?.trim() || null;
+  return {
+    text,
+    plan,
+    usedPercent,
+    resetsLabel: null,
+    tone: usageTone(usedPercent),
+  };
+}
+
+/** Formats plan usage for the popover footer (`"<plan> · <pct>% of weekly limit"` or `"Free / local engines"`). */
+export function formatPlanUsage(overview: LimitsOverview | null | undefined): string {
+  return extractPlanUsage(overview).text;
 }
 
 function resolveProjectName(thread: Thread, projectsById: ReadonlyMap<string, Project>): string {
@@ -215,11 +283,11 @@ export function buildQuickLauncherModel(input: {
       ? orderedProjects.map((project) => ({
           kind: "new",
           key: `new:${project.id}`,
-          label: `New thread in ${project.name}`,
+          label: `New chat in ${project.name}`,
           projectId: project.id,
           draft: null,
         }))
-      : [{ kind: "new", key: "new:none", label: "New thread", projectId: null, draft: null }];
+      : [{ kind: "new", key: "new:none", label: "New chat", projectId: null, draft: null }];
 
     const popover = buildPopoverGroups({
       threads: input.threads,
@@ -291,13 +359,13 @@ export function buildQuickLauncherModel(input: {
   const newRow: QuickLauncherRow = {
     kind: "new",
     key: `new:query:${primaryProject?.id ?? "none"}`,
-    label: primaryProject ? `Start a thread: “${trimmed}” in ${primaryProject.name}` : `Start a thread: “${trimmed}”`,
+    label: primaryProject ? `New chat · “${trimmed}” in ${primaryProject.name}` : `New chat · “${trimmed}”`,
     projectId: primaryProject?.id ?? null,
     draft: trimmed,
   };
 
   const groups: QuickLauncherModel["groups"] = [];
-  if (threadRows.length > 0) groups.push({ id: "threads", label: "Threads", rows: threadRows });
+  if (threadRows.length > 0) groups.push({ id: "threads", label: "Chats", rows: threadRows });
   groups.push({ id: "new", label: "New", rows: [newRow] });
 
   return {

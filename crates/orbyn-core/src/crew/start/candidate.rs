@@ -126,7 +126,7 @@ impl Core {
                 prompt: None,
                 links: Links::default(),
             },
-            Some(candidate),
+            super::TaskBinding::Goal(&candidate),
         )
         .await
     }
@@ -155,7 +155,7 @@ impl Core {
                 .map_err(internal)?
                 != head
             || self
-                .pin_crew_goal_origin(&current)
+                .pin_crew_goal_origin(&current, &goal.plan.delivery)
                 .await
                 .map_err(internal)?
                 .as_str()

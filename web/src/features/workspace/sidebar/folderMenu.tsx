@@ -1,4 +1,5 @@
-import { Copy, FileText, Layers, Settings, SquarePen } from "lucide-react";
+import { openProjectOverview } from "../overview/overviewState";
+import { Copy, FileText, Layers, LayoutDashboard, Settings, SquarePen } from "lucide-react";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { navigate } from "../../../product/state/route";
 import type { MenuItem } from "../../../ui/Menu";
@@ -42,7 +43,7 @@ export function folderMenuItems(
   const overridden = folder.projects.some((member) => projectGroupingOverrides[member.id]);
   return [
     {
-      label: "New thread",
+      label: "New chat",
       icon: <SquarePen size={14} aria-hidden />,
       onSelect: () => navigate({ name: "new", projectId: project.id }),
     },
@@ -60,6 +61,15 @@ export function folderMenuItems(
       label: "Project settings",
       icon: <Settings size={14} aria-hidden />,
       onSelect: () => navigate({ name: "settings", section: "projects" }),
+    },
+    {
+      label: "Project overview",
+      icon: <LayoutDashboard size={14} aria-hidden />,
+      ...(folder.projects.length > 1 ? {
+        children: folder.projects.map((member) => ({
+          label: member.name, title: member.path, onSelect: () => openProjectOverview(member.id),
+        })),
+      } : { onSelect: () => openProjectOverview(project.id) }),
     },
     ...(folder.projects.length > 1 || overridden
       ? [

@@ -165,20 +165,63 @@ export function Report({ record }: { record: FuturesExperiment }) {
   </>;
 }
 
+function skillReadBadge(skill: Data): { label: "Verified read" | "Unobserved" | "Unavailable"; tone: "ink" | "amber" | "muted" } {
+  const read = text(skill.read);
+  const state = text(skill.state);
+  if (read === "verified_mcp" || read === "verified_fs") return { label: "Verified read", tone: "ink" };
+  if (read === "unavailable" || state === "unavailable" || state === "explicitOnly") return { label: "Unavailable", tone: "muted" };
+  return { label: "Unobserved", tone: "amber" };
+}
+
+function skillCheckBadge(skill: Data): { label: string; tone: "ink" | "danger" | "amber" } {
+  const state = text(skill.satisfiedState) || text(skill.checkState);
+  if (state === "verified") return { label: "Check: Verified", tone: "ink" };
+  if (state === "failed") return { label: "Check: Failed", tone: "danger" };
+  return { label: "Check: Unknown", tone: "amber" };
+}
+
 export function Guidance({ record }: {record: FuturesExperiment}) {
   const dna = object(record.dna);
   const skills = rows(dna.skills);
   const relevant = skills.filter((row) => !!row.check);
   const other = skills.filter((row) => !row.check);
+  const selectedCount = relevant.filter((row) => row.state === "selected").length;
+  const verifiedCount = relevant.filter((row) => skillReadBadge(row).label === "Verified read").length;
+  const disclaimer = "Read proof reflects observed tool reads. Unobserved skills were selected without a recorded read.";
   return <details>
-    <summary>Skills · {relevant.filter((row) => row.state === "selected").length} selected</summary>
-    <p>{dna.available === true ? `Profile · ${text(dna.profile)}` : "Skill library unavailable."} Selection doesn’t confirm that a worker read a skill.</p>
-    {relevant.map((skill) => <div className="futures-skill" key={text(skill.name)}>
-      <strong>{text(skill.name)}</strong><span>{friendly(skill.state)} · {friendly(skill.delivery)}</span>
-      <span>{text(skill.check)}</span>
-      {skill.state !== "selected" && <span>{text(skill.reason)}</span>}
-      {text(skill.revision) && <code title={text(skill.revision)}>{text(skill.revision).slice(0, 12)}</code>}
-    </div>)}
+    <summary>
+      Skills · {selectedCount} selected{verifiedCount > 0 ? ` · ${verifiedCount} verified read` : ""}
+    </summary>
+    <p>{dna.available === true ? `Profile · ${text(dna.profile)}.` : "Skill library unavailable."} {disclaimer}</p>
+    {dna.available !== true && !relevant.length && (
+      <div className="futures-tags">
+        <span className="futures-tag futures-tag-muted">Unavailable</span>
+        <span className="futures-tag futures-tag-amber">Check: Unknown</span>
+      </div>
+    )}
+    {relevant.map((skill) => {
+      const read = skillReadBadge(skill);
+      const check = skillCheckBadge(skill);
+      const revision = text(skill.revision);
+      return <div className="futures-skill" key={text(skill.name)}>
+        <div className="futures-line">
+          <strong>{text(skill.name)}</strong>
+          <div className="futures-tags">
+            <span className={`futures-tag futures-tag-${read.tone}`}>{read.label}</span>
+            <span className={`futures-tag futures-tag-${check.tone}`}>{check.label}</span>
+          </div>
+        </div>
+        <div className="futures-skill-meta">
+          <span>{text(skill.check)}</span>
+          {read.label === "Verified read" && revision
+            ? <code title={revision}>{revision.slice(0, 12)}</code>
+            : read.label === "Unobserved"
+              ? <small>No tool read observed</small>
+              : null}
+        </div>
+        {skill.state !== "selected" && text(skill.reason) && <small>{text(skill.reason)}</small>}
+      </div>;
+    })}
     {!!other.length && <details><summary>Other skills · {other.length}</summary>
       {other.map((skill) => <p key={text(skill.name)}>{text(skill.name)} · {text(skill.reason)}</p>)}</details>}
   </details>;

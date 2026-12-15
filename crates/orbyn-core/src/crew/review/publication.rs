@@ -105,7 +105,7 @@ impl Core {
         if text(&git_hardened(&cwd, &["remote", "get-url", "origin"]).await?) != row.origin {
             return Err(unavailable());
         }
-        let repo = CrewRepository::from_remote(&row.origin)?;
+        let repo = CrewRepository::for_checkout(&cwd, &row.origin).await?;
         let (target, author, open) =
             crew_review::receipt_snapshot(&repo, &cwd, row.target.number).await?;
         if target.github != row.target.github
@@ -216,7 +216,7 @@ impl Core {
         }
         let cwd = PathBuf::from(self.store.project(&thread.project_id)?.path);
         let origin = text(&git_hardened(&cwd, &["remote", "get-url", "origin"]).await?);
-        let repo = CrewRepository::from_remote(&origin)?;
+        let repo = CrewRepository::for_checkout(&cwd, &origin).await?;
         let (target, author) = crew_review::snapshot(&repo, &cwd, pull).await?;
         let subject_run = self.store.crew_run(&subject.id)?.ok_or_else(unavailable)?;
         if target.head != relation.commit

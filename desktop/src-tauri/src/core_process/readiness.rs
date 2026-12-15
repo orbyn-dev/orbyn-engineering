@@ -58,11 +58,15 @@ mod tests {
 
     #[test]
     fn cold_start_can_report_ready_after_the_old_twenty_second_deadline() {
+        assert!(START_TIMEOUT > Duration::from_secs(20));
         let (sender, receiver) = mpsc::channel();
+        let ready = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let worker_ready = std::sync::Arc::clone(&ready);
         let child = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(21));
+            worker_ready.wait();
             let _ = sender.send("ready".to_owned());
         });
+        ready.wait();
         let result = wait_for_ready(&receiver);
         child.join().unwrap();
         assert_eq!(result, Ok("ready".to_owned()));

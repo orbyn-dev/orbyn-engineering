@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import type { CleanupPreview } from "../../../api/types";
+import * as panels from "../../panels";
 import { DeleteWorktreesDialog, deleteWorktreesLine } from "./DeleteWorktrees";
 
 const entry = (name: string, reason: string, eligible = true, bytes = 1_000_000) =>
@@ -104,4 +105,31 @@ it("keeps two projects that share a name apart, each with its own worktrees", ()
   };
   expect(names(headings[0]!)).toEqual(["a-one", "a-two"]);
   expect(names(headings[1]!)).toEqual(["b-one"]);
+});
+
+it("distinguishes identical worktree names, blocks hidden edits and checks again at confirmation", async () => {
+  const first = entry("one/fix", "Merged into main");
+  const second = entry("two/fix", "Settled");
+  const data = preview([first, second]);
+  const blockedNow = vi.fn(() => true);
+  const guard = vi.spyOn(panels, "useWorktreeEdits").mockReturnValue({ files: ["/work/one/fix/a.ts"], blockedNow });
+  try {
+    const confirm = vi.fn(async () => undefined);
+    const view = () => <DeleteWorktreesDialog preview={data} onConfirm={confirm} onClose={() => undefined} />;
+    const { rerender } = render(view());
+    expect(guard).toHaveBeenCalledWith([first.path, second.path]);
+    expect(screen.getByText(first.path)).toBeVisible();
+    expect(screen.getByText(second.path)).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("/work/one/fix/a.ts");
+    const remove = screen.getByRole("button", { name: "Delete 2 worktrees" });
+    expect(remove).toBeDisabled();
+    guard.mockReturnValue({ files: [], blockedNow });
+    rerender(view());
+    expect(remove).toBeEnabled();
+    await userEvent.click(remove);
+    expect(blockedNow).toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  } finally {
+    guard.mockRestore();
+  }
 });

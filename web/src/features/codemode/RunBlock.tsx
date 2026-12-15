@@ -7,7 +7,7 @@ import { toFailure } from "../../lib/useAsync";
 import { useNow } from "../../lib/useNow";
 import { parsed } from "../../product/timeline/toolTrace";
 import type { ToolItem } from "../../product/timeline/types";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { cancelCodeRun } from "./api";
 import { CallList } from "./CallList";
 import { boundedLines, callWord, capText, codeToolOf, runAnchorId, MAX_SCRIPT_CHARS, LIMITS, readReply, resumedWords, rowSummary, runMs, runView, type RowTone } from "./model";
@@ -208,9 +208,16 @@ export function CodeRunBlock({ item, live, inspect }: { item: ToolItem; live: bo
             {view.crewWorker ? " · Crew worker" : ""}
           </span>
           {canCancel ? (
-            <Button small className="cm-cancel" busy={cancelling} onClick={() => void cancel()}>
+            <NativeButton
+              size="sm"
+              variant="secondary"
+              className="cm-cancel"
+              busy={cancelling}
+              icon={cancelling ? <Loader2 size={14} className="spin" aria-hidden /> : undefined}
+              onClick={() => void cancel()}
+            >
               {cancelling ? "Cancelling" : "Cancel run"}
-            </Button>
+            </NativeButton>
           ) : null}
         </div>
       ) : null}

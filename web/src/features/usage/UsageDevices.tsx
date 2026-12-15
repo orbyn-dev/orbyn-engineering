@@ -1,6 +1,6 @@
 import type { DeviceUsageSummary } from "../../api/types";
 import { formatTokens } from "../../lib/format";
-import { Button } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { deviceShares, formatOsLabel, formatPercent, formatSyncAge, formatUsd } from "./usageModel";
 
 const STALE_DEVICE_MS = 24 * 60 * 60 * 1000;
@@ -33,7 +33,7 @@ export function UsageDevices({
             : "This computer · Sign in to sync other computers"}
         </span>
         {devices.length > 1 && selectedDevice !== "all" ? (
-          <Button small onClick={() => onSelectDevice("all")}>Show all computers</Button>
+          <NativeButton size="sm" variant="secondary" onClick={() => onSelectDevice("all")}>Show all computers</NativeButton>
         ) : null}
       </div>
       <div className="usage-table">
@@ -65,16 +65,18 @@ export function UsageDevices({
                   data-selected={isSelected ? "" : undefined}
                 >
                   <td>
-                    <button
-                      type="button"
-                      className="usage-device-btn"
-                      aria-pressed={isSelected}
-                      onClick={() => onSelectDevice(isSelected && devices.length > 1 ? "all" : deviceTarget)}
-                    >
-                      {device.device_name}
-                    </button>
-                    {device.is_self ? <span className="usage-device-pill">This computer</span> : null}
-                    {isStale ? <span className="usage-device-pill">Stale</span> : null}
+                    <span className="usage-device-name-wrap">
+                      <button
+                        type="button"
+                        className="usage-device-btn"
+                        aria-pressed={isSelected}
+                        onClick={() => onSelectDevice(isSelected && devices.length > 1 ? "all" : deviceTarget)}
+                      >
+                        {device.device_name}
+                      </button>
+                      {device.is_self ? <StatusPill tone="idle" label="This computer" /> : null}
+                      {isStale ? <StatusPill tone="waiting" label="Stale" /> : null}
+                    </span>
                   </td>
                   <td>{formatOsLabel(device.os)}</td>
                   <td>{formatSyncAge(device.scanned_at, now)}</td>
@@ -82,7 +84,7 @@ export function UsageDevices({
                     <div className="usage-device-engines">
                       {device.engines.length > 0
                         ? device.engines.map((id) => (
-                            <span key={id} className="usage-device-pill">{nameOf(id)}</span>
+                            <StatusPill key={id} tone="idle" label={nameOf(id)} />
                           ))
                         : "—"}
                     </div>

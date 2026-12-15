@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { THEME_TOKENS } from "../../../styles/themes";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { inspectElement, pageEnv, type Inspected } from "./inspectColour";
 
 type Found = Extract<Inspected, { kind: "token" }>;
@@ -67,7 +67,7 @@ export function ThemeInspectorLayer({ onPick, onCancel }: { onPick(found: Found)
       ) : null}
       <section className="inspector-bar" role="region" aria-label="Pick a colour">
         <span>{note ?? "Click a part of the app to find its colour."}</span>
-        <Button small onClick={() => done.current.onCancel()}>Cancel</Button>
+        <NativeButton size="sm" onClick={() => done.current.onCancel()}>Cancel</NativeButton>
         <kbd>Esc</kbd>
       </section>
     </div>,
@@ -84,8 +84,8 @@ export function PickedCard({ found, custom, onAgain, onReset }: { found: Found; 
         <b>{found.label}</b>
         <code>{found.token}</code>
         <span className="set-back-end">
-          <Button small onClick={onAgain}>Pick again</Button>
-          <Button small disabled={!custom} onClick={onReset}>Reset this colour</Button>
+          <NativeButton size="sm" onClick={onAgain}>Pick again</NativeButton>
+          <NativeButton size="sm" disabled={!custom} onClick={onReset}>Reset this colour</NativeButton>
         </span>
       </p>
       <p>

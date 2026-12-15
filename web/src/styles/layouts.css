@@ -1,5 +1,5 @@
 /* Workspace layouts, chosen in Settings › Appearance and set on <html data-workspace>.
-   Console is the base styling in shell.css and thread.css; Ledger and Reading adjust it.
+   Console is the base styling in shell.css and features/thread/styles/thread-core.css; Ledger and Reading adjust it.
    They change arrangement and density only, never colour or behaviour. */
 
 /* Ledger: threads that need you sort first (groups.ts); rows are denser. */
@@ -57,64 +57,6 @@
 }
 :root[data-workspace="reading"] .transcript-inner {
   line-height: 1.7;
-}
-/* The sidebar folds away as a GPU-composited slide-over; the title bar toggle opens it (data-reading-nav). */
-:root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) {
-  grid-template-columns: minmax(0, 1fr);
-}
-:root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar {
-  position: absolute;
-  inset: 0 auto 0 0;
-  z-index: 8;
-  width: var(--sidebar-w);
-  border-right: 1px solid var(--color-border);
-  box-shadow: 12px 0 36px -16px var(--color-shadow);
-  contain: layout style paint;
-  will-change: transform;
-}
-:root[data-workspace="reading"] .shell:not([data-reading-nav="open"]):is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar {
-  transform: translate3d(-100%, 0, 0);
-  visibility: hidden;
-  pointer-events: none;
-  transition: transform var(--panel-duration) var(--ease-drawer), visibility 0s linear var(--panel-duration);
-}
-:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar {
-  transform: translate3d(0, 0, 0);
-  visibility: visible;
-  pointer-events: auto;
-  box-shadow: none;
-  transition: transform var(--panel-duration) var(--ease-drawer), visibility 0s linear 0s;
-}
-:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .titlebar {
-  z-index: auto;
-}
-:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .titlebar > :not(.titlebar-drag) {
-  z-index: 9;
-}
-:root[data-workspace="reading"]:not([data-panel-motion="on"]) .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar {
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  :root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar {
-    transition: none;
-  }
-}
-:root[data-workspace="reading"] .shell:not([data-reading-nav="open"]):is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .main {
-  /* The one row: the title bar floats over the top of the page (see shell.css), so there is no row above it. */
-  grid-area: 1 / 1;
-  border-top: 0;
-  border-left: 0;
-  border-top-left-radius: 0;
-}
-:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .main {
-  grid-area: 1 / 1;
-  margin-left: var(--sidebar-w);
-  border-top: 0;
-  border-left: 0;
-  border-top-left-radius: 0;
-}
-:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.topbar, .skills-heading) {
-  padding-left: 28px;
 }
 /* Views lacking .topbar clear the floating 44px titlebar when the sidebar is hidden (Reading or collapsed mode). */
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.welcome-page, .welcome-wizard:not([data-step="0"]), .page, .draft-pending, .skills-page > .skills-content:first-child) {

@@ -2,171 +2,287 @@
 //! handlers behind it; this one merges them and applies the credential, activity and
 //! origin layers.
 
+#[path = "account/account.rs"]
 pub mod account;
+#[path = "devices/agent_device.rs"]
 mod agent_device;
+#[path = "engines/agent_mcp.rs"]
 mod agent_mcp;
+#[path = "devices/assets.rs"]
 mod assets;
+#[path = "account/auth.rs"]
 mod auth;
+#[path = "engines/automations.rs"]
 mod automations;
+#[path = "threads/blocks.rs"]
 mod blocks;
+#[path = "scm/checkout.rs"]
+mod checkout;
+#[path = "threads/checkpoints.rs"]
 mod checkpoints;
 mod classes;
+#[path = "threads/code_mode.rs"]
 mod code_mode;
+#[path = "threads/composer.rs"]
 mod composer;
 mod crew;
+#[path = "crew_intel/crew_areas.rs"]
 mod crew_areas;
+#[path = "crew_intel/crew_backtest.rs"]
 mod crew_backtest;
+#[path = "crew_tasks/crew_board.rs"]
 mod crew_board;
+#[path = "crew_intel/crew_capacity.rs"]
 mod crew_capacity;
+#[path = "crew_ops/crew_channel.rs"]
 mod crew_channel;
+#[path = "crew_ops/crew_decisions.rs"]
+mod crew_decisions;
 #[cfg(debug_assertions)]
+#[path = "crew/crew_dev.rs"]
 mod crew_dev;
+#[path = "crew_ops/crew_escapes.rs"]
 mod crew_escapes;
+#[path = "crew_ops/crew_futures.rs"]
 mod crew_futures;
+#[path = "crew_intel/crew_lessons.rs"]
 mod crew_lessons;
+#[path = "crew_intel/crew_map.rs"]
 mod crew_map;
+#[path = "crew_intel/crew_oracle.rs"]
 mod crew_oracle;
+#[path = "crew_ops/crew_skill_proposals.rs"]
 mod crew_skill_proposals;
+#[path = "crew_tasks/crew_tasks.rs"]
 mod crew_tasks;
+#[path = "devices/devices.rs"]
 mod devices;
+#[path = "engines/engine_credentials.rs"]
 mod engine_credentials;
+#[path = "engines/engines.rs"]
 mod engines;
+#[path = "scm/explorer.rs"]
 mod explorer;
+#[path = "scm/files.rs"]
 mod files;
+#[path = "account/gate.rs"]
 mod gate;
+#[path = "account/governance.rs"]
 mod governance;
+mod ide;
+#[path = "engines/interactions.rs"]
 mod interactions;
+#[path = "scm/issues.rs"]
 mod issues;
+#[path = "threads/library.rs"]
 mod library;
+#[path = "engines/mcp_apps.rs"]
 mod mcp_apps;
+#[path = "devices/media.rs"]
 mod media;
+#[path = "threads/memory.rs"]
 mod memory;
+#[path = "system/precompressed.rs"]
 mod precompressed;
+#[path = "devices/preview.rs"]
 mod preview;
+#[path = "account/profiles.rs"]
 mod profiles;
+#[path = "scm/projects.rs"]
 mod projects;
+#[path = "scm/pulls.rs"]
 mod pulls;
+#[path = "scm/raw_files.rs"]
 mod raw_files;
+#[path = "devices/renders.rs"]
 mod renders;
+#[path = "scm/repos.rs"]
 mod repos;
+#[path = "engines/runs.rs"]
 mod runs;
+#[path = "account/secrets.rs"]
 mod secrets;
+#[path = "scm/sem.rs"]
 mod sem;
+#[path = "system/settings.rs"]
 mod settings;
+#[path = "system/shell.rs"]
 mod shell;
+#[path = "engines/skills.rs"]
 mod skills;
+#[path = "scm/source_control.rs"]
 mod source_control;
+#[path = "threads/stream.rs"]
 mod stream;
+#[path = "threads/stream_mux.rs"]
 pub mod stream_mux;
+#[path = "system/terminal.rs"]
 mod terminal;
+#[path = "threads/text_generators.rs"]
 mod text_generators;
+#[path = "threads/threads.rs"]
 mod threads;
+mod tools;
+#[path = "system/ui.rs"]
 mod ui;
+#[path = "system/updates.rs"]
 mod updates;
+#[path = "engines/usage.rs"]
 pub mod usage;
+#[path = "scm/workspace.rs"]
 mod workspace;
 
 #[cfg(test)]
+#[path = "account/account_approval_tests.rs"]
 mod account_approval_tests;
 #[cfg(test)]
+#[path = "account/account_canary_tests.rs"]
 mod account_canary_tests;
 #[cfg(test)]
+#[path = "account/account_logging_tests.rs"]
 mod account_logging_tests;
 #[cfg(test)]
+#[path = "account/account_tests.rs"]
 mod account_tests;
 #[cfg(test)]
+#[path = "crew_ops/crew_add_check_tests.rs"]
 mod crew_add_check_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_areas_tests.rs"]
 mod crew_areas_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_background_tests.rs"]
 mod crew_background_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_backtest_tests.rs"]
 mod crew_backtest_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_board_tests.rs"]
 mod crew_board_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_cancel_tests.rs"]
 mod crew_cancel_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_capacity_tests.rs"]
 mod crew_capacity_tests;
 #[cfg(test)]
+#[path = "crew_ops/crew_channel_tests.rs"]
 mod crew_channel_tests;
 #[cfg(test)]
+#[path = "crew/crew_classes_tests.rs"]
 mod crew_classes_tests;
 #[cfg(test)]
+#[path = "crew/crew_dashboard_tests.rs"]
 mod crew_dashboard_tests;
 #[cfg(test)]
+#[path = "crew_ops/crew_decisions_tests.rs"]
+mod crew_decisions_tests;
+#[cfg(test)]
+#[path = "crew_ops/crew_escapes_tests.rs"]
 mod crew_escapes_tests;
 #[cfg(test)]
+#[path = "crew_ops/crew_forge_resolve_tests.rs"]
 mod crew_forge_resolve_tests;
 #[cfg(test)]
+#[path = "crew/crew_guard_tests.rs"]
 mod crew_guard_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_held_tests.rs"]
 mod crew_held_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_lead_tests.rs"]
 mod crew_lead_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_lessons_tests.rs"]
 mod crew_lessons_tests;
 #[cfg(test)]
+#[path = "crew/crew_manual_tests.rs"]
 mod crew_manual_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_map_tests.rs"]
 mod crew_map_tests;
 #[cfg(test)]
+#[path = "crew/crew_needs_you_tests.rs"]
 mod crew_needs_you_tests;
 #[cfg(test)]
+#[path = "crew/crew_notify_tests.rs"]
 mod crew_notify_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_oracle_tests.rs"]
 mod crew_oracle_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_prove_head_tests.rs"]
 mod crew_prove_head_tests;
 #[cfg(all(test, unix))]
+#[path = "crew_tasks/crew_rerun_tests.rs"]
 mod crew_rerun_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_retry_tests.rs"]
 mod crew_retry_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_review_add_lane_tests.rs"]
 mod crew_review_add_lane_tests;
 #[cfg(test)]
+#[path = "crew/crew_self_stop_tests.rs"]
 mod crew_self_stop_tests;
 #[cfg(test)]
+#[path = "crew_ops/crew_skill_proposals_tests.rs"]
 mod crew_skill_proposals_tests;
 #[cfg(test)]
+#[path = "crew/crew_start_from_brief_tests.rs"]
 mod crew_start_from_brief_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_tasks_tests.rs"]
 mod crew_tasks_tests;
 #[cfg(test)]
+#[path = "crew/crew_tests.rs"]
 mod crew_tests;
 #[cfg(test)]
+#[path = "crew/crew_worker_provider_tests.rs"]
 mod crew_worker_provider_tests;
 #[cfg(test)]
+#[path = "engines/engine_credentials_tests.rs"]
 mod engine_credentials_tests;
 #[cfg(test)]
+#[path = "engines/engine_host_tests.rs"]
 mod engine_host_tests;
 #[cfg(test)]
 mod fixture;
 #[cfg(test)]
+#[path = "account/gate_tests.rs"]
 mod gate_tests;
 #[cfg(test)]
+#[path = "account/governance_tests.rs"]
 mod governance_tests;
 #[cfg(test)]
 mod json_refusal_tests;
 #[cfg(test)]
+#[path = "threads/library_tests.rs"]
 mod library_tests;
 #[cfg(test)]
+#[path = "system/never_asks_tests.rs"]
 mod never_asks_tests;
 #[cfg(test)]
+#[path = "devices/photo_conversion_tests.rs"]
 mod photo_conversion_tests;
 #[cfg(test)]
+#[path = "account/profiles_tests.rs"]
 mod profiles_tests;
 #[cfg(test)]
+#[path = "scm/projects_tests.rs"]
 mod projects_tests;
 #[cfg(test)]
+#[path = "account/secrets_tests.rs"]
 mod secrets_tests;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+#[path = "threads/transcripts_tests.rs"]
 mod transcripts_tests;
 #[cfg(test)]
+#[path = "engines/usage_cursor_tests.rs"]
 mod usage_cursor_tests;
 
 use axum::Router;
@@ -193,6 +309,7 @@ pub fn router(state: AppState) -> Router {
         .merge(threads::routes())
         .merge(workspace::routes())
         .merge(shell::routes())
+        .merge(ide::routes())
         .merge(updates::routes())
         .merge(composer::routes())
         .merge(assets::routes())
@@ -203,6 +320,7 @@ pub fn router(state: AppState) -> Router {
         .merge(repos::routes())
         .merge(library::routes())
         .merge(memory::routes())
+        .merge(checkout::routes())
         .merge(explorer::routes())
         .merge(files::routes())
         .merge(raw_files::routes())
@@ -219,6 +337,7 @@ pub fn router(state: AppState) -> Router {
         .merge(runs::routes(state.clone()))
         .merge(interactions::routes())
         .merge(skills::routes())
+        .merge(tools::routes())
         .merge(gate::routes())
         .merge(governance::routes())
         .merge(stream::routes())

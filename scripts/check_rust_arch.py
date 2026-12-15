@@ -5,13 +5,16 @@
     python3 scripts/check_rust_arch.py --update   rewrite scripts/rust-arch-baseline.json
 
 Rules (the baseline may only shrink):
-  * a .rs file over 1500 lines may not appear, and a baselined one may not grow;
-  * crates/orbynd/src may not gain a `Command::new("git")` call, nor more
-    `crate::store` / `orbyn_core::store` references than its baseline, including
-    grouped imports such as `use orbyn_core::{Core, store::Store}` (the service is
-    transport only; git and persistence belong to orbyn-core);
-  * every `Command::new` and `CommandBuilder::new` in non-test code must sit in a function that routes
-    through `host::child_env` (`for_tool`, `for_engine` or `for_terminal`), the one place that scrubs
+  * a .rs file in crates/ or desktop/src-tauri/src/ over 1500 lines may not appear, and a
+    baselined one may not grow;
+  * non-test crates/orbynd/src/ files may not gain a `Command::new("git")` (including aliased
+    `std::process::Command as <Alias>` / `tokio::process::Command as <Alias>`) call, nor more
+    `crate::store` / `orbyn_core::store` / `.store.` references than their baseline, including
+    grouped imports such as `use orbyn_core::{Core, store::Store}`, multiline `.store\\n.`, and
+    `&state.core.store` (the service is transport only; git and persistence belong to orbyn-core);
+  * every `Command::new`, aliased `Command`, and `CommandBuilder::new` in non-test code (across
+    crates/ and desktop/src-tauri/src/) must sit in a function that routes through
+    `host::child_env` (`for_tool`, `for_engine` or `for_terminal`), the one place that scrubs
     what a child inherits (account secrets among it, docs/account-threat-model.md control 2), unless
     it is one of the audited `SPAWN_EXCEPTIONS` below, each with its reason. An exception that no
     longer applies fails, so the list only shrinks;
@@ -22,10 +25,11 @@ Rules (the baseline may only shrink):
 Heuristic gaps: this is text matching, not a parser. It misses a git spawn whose
 program name sits in a const or variable (`Command::new(GIT)`), a spawn through a
 helper, a `use` that renames the module, and `store` reached through a glob import.
-Comments are stripped first, and `#[cfg(test)] mod x { ... }` blocks are dropped (a test fixture
-spawns what it likes). The routing check is per function: it finds the function around a spawn by
-indentation and looks for the routing call in its text, so a spawn that is routed by a helper in
-another function needs an exception or a rewrite. CI runs it on Ubuntu only; it uses only the standard library.
+Comments are stripped first, and `#[cfg(test)] mod x { ... }` blocks and test files are dropped
+(a test fixture spawns and inspects store as it likes). The routing check is per function: it
+finds the function around a spawn by indentation and looks for the routing call in its text, so a
+spawn that is routed by a helper in another function needs an exception or a rewrite. CI runs it on
+Ubuntu only; it uses only the standard library.
 """
 
 import json
@@ -36,11 +40,46 @@ from pathlib import Path
 MAX_LINES = 1500
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).resolve().parent / "rust-arch-baseline.json"
-GIT_SPAWN = re.compile(r'Command::new\(\s*"git"\s*\)')
-STORE_USE = re.compile(r"\b(?:crate|orbyn_core)::store\b|\b(?:crate|orbyn_core)::\{[^;]*?\bstore\b", re.S)
+STORE_USE = re.compile(
+    r"\b(?:crate|orbyn_core)::store\b|\b(?:crate|orbyn_core)::\{[^;]*?\bstore\b|\borbyn_store\b",
+    re.S,
+)
+STORE_ATTR = re.compile(r"\.\s*store\b(?!\s*\()")
 COMMENTS = re.compile(r"/\*.*?\*/|(?<!:)//[^\n]*", re.S)
+ORBYN_CORE = "crates/orbyn-core/src/"
 ORBYND = "crates/orbynd/src/"
-SPAWN = re.compile(r"\b(?:Command|CommandBuilder)::new\(")
+CRATE_GROUP_REF = re.compile(r"\bcrate::([a-z_]+)\b")
+CRATE_BRACE_USE = re.compile(r"\bcrate::\{")
+FORBIDDEN_GROUP_IMPORTS = {
+    "redaction": {
+        "account",
+        "agents",
+        "browser",
+        "conversation",
+        "crew",
+        "devices",
+        "governance",
+        "issues",
+        "library",
+        "memory",
+        "operations",
+        "profiles",
+        "project",
+        "repos",
+        "settings",
+        "source_control",
+        "tools",
+        "vcs",
+    },
+    "source_control": {"crew", "conversation", "agents", "account"},
+    "issues": {"crew", "conversation", "agents", "account"},
+    "devices": {"crew", "conversation", "agents", "account"},
+    "vcs": {"crew", "conversation", "agents", "account"},
+}
+COMMAND_ALIAS = re.compile(
+    r"\buse\s+[^;]*\b(?:std|tokio)::process::(?:\{[^;]*\bCommand\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b[^;]*\}|Command\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b)",
+    re.S,
+)
 ROUTED = re.compile(r"\bfor_(?:tool|engine|terminal)\b")
 FN = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s")
 TEST_MOD = re.compile(r"#\[cfg\([^\]]*\btest\b[^\]]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
@@ -51,7 +90,7 @@ SPAWN_EXCEPTIONS = {
         1,
         "a best-effort `git worktree remove` in Drop; the crew module is owned by the crew work and routes it next",
     ),
-    "crates/orbyn-core/src/host/child_env.rs": (
+    "crates/orbyn-host/src/child_env/mod.rs": (
         1,
         "the login-shell PATH probe starts from a cleared environment so the service's tokens and ORBYN_* settings never reach a person's rc files; every routed helper widens PATH through this same probe, so routing it would recurse",
     ),
@@ -95,14 +134,39 @@ def enclosing_function(lines, at):
     return "\n".join(lines[start : end + 1])
 
 
-def unrouted_spawns(rel, text):
+def is_test_file(rel):
+    return (
+        "/src/" not in rel
+        or any(part in ("tests", "testing") for part in rel.split("/"))
+        or rel.endswith(("/tests.rs", "/testing.rs", "_tests.rs", "/fixtures.rs", "/fixture.rs"))
+    )
+
+
+def command_aliases(text):
+    seen = []
+    for match in COMMAND_ALIAS.finditer(text):
+        alias = match.group(1) or match.group(2)
+        if alias and alias not in seen:
+            seen.append(alias)
+    return seen
+
+
+def command_pattern(names, suffix):
+    escaped = "|".join(re.escape(name) for name in names)
+    return re.compile(rf"\b(?:{escaped})::{suffix}")
+
+
+def unrouted_spawns(rel, text, prod_text=None):
     """The line numbers of spawns in this non-test file whose function never calls `child_env`."""
-    if "/src/" not in rel or any(part in ("tests", "testing") for part in rel.split("/")) or rel.endswith(("/tests.rs", "/testing.rs", "_tests.rs", "/fixtures.rs")):
+    if is_test_file(rel):
         return []
-    lines = strip_test_modules(text).split("\n")
+    if prod_text is None:
+        prod_text = strip_test_modules(text)
+    spawn_re = command_pattern(["Command", "CommandBuilder", *command_aliases(prod_text)], r"new\(")
+    lines = prod_text.split("\n")
     found = []
     for at, line in enumerate(lines):
-        if SPAWN.search(line):
+        if spawn_re.search(line):
             body = enclosing_function(lines, at)
             if body is None or not ROUTED.search(body):
                 found.append(at + 1)
@@ -113,24 +177,78 @@ def exception_for(rel):
     return next((key for key in SPAWN_EXCEPTIONS if rel.startswith(key)), None)
 
 
+def core_group(rel):
+    """Top-level `orbyn-core` module group for `rel`, or None outside `crates/orbyn-core/src/`."""
+    if not rel.startswith(ORBYN_CORE):
+        return None
+    head = rel[len(ORBYN_CORE) :].split("/", 1)[0]
+    return head[:-3] if head.endswith(".rs") else head
+
+
+def forbidden_group_imports(rel, prod_text):
+    """Sorted forbidden target groups referenced by `crate::...` in this non-test `orbyn-core` file."""
+    group = core_group(rel)
+    forbidden = FORBIDDEN_GROUP_IMPORTS.get(group)
+    if not forbidden:
+        return []
+    found = set()
+    for match in CRATE_GROUP_REF.finditer(prod_text):
+        target = match.group(1)
+        if target in forbidden:
+            found.add(target)
+    for match in CRATE_BRACE_USE.finditer(prod_text):
+        i, depth = match.end(), 1
+        item_start = i
+        while i < len(prod_text) and depth:
+            ch = prod_text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    if m := re.match(r"\s*([a-z_]+)\b", prod_text[item_start:i]):
+                        if m.group(1) in forbidden:
+                            found.add(m.group(1))
+                    break
+            elif ch == "," and depth == 1:
+                if m := re.match(r"\s*([a-z_]+)\b", prod_text[item_start:i]):
+                    if m.group(1) in forbidden:
+                        found.add(m.group(1))
+                item_start = i + 1
+            i += 1
+    return sorted(found)
+
+
 def scan(files):
     """files: {relative posix path: text}. Returns the current measurements."""
-    long_files, git, store, spawns = {}, {}, {}, {}
+    long_files, git, store, spawns, group_imports = {}, {}, {}, {}, {}
     for rel, raw in sorted(files.items()):
         if not rel.endswith(".rs"):
             continue
         n = count_lines(raw)
-        text = COMMENTS.sub("", raw)
         if n > MAX_LINES:
             long_files[rel] = n
-        if found := unrouted_spawns(rel, text):
+        if is_test_file(rel):
+            continue
+        text = COMMENTS.sub("", raw)
+        prod_text = strip_test_modules(text)
+        if found := unrouted_spawns(rel, text, prod_text):
             spawns[rel] = len(found)
+        if found := forbidden_group_imports(rel, prod_text):
+            group_imports[rel] = found
         if rel.startswith(ORBYND):
-            if found := len(GIT_SPAWN.findall(text)):
+            git_re = command_pattern(["Command", *command_aliases(prod_text)], r'new\(\s*"git"\s*\)')
+            if found := len(git_re.findall(prod_text)):
                 git[rel] = found
-            if found := len(STORE_USE.findall(text)):
+            if found := len(STORE_USE.findall(prod_text)) + len(STORE_ATTR.findall(prod_text)):
                 store[rel] = found
-    return {"long_files": long_files, "orbynd_git_spawns": git, "orbynd_store_refs": store, "unrouted_spawns": spawns}
+    return {
+        "long_files": long_files,
+        "orbynd_git_spawns": git,
+        "orbynd_store_refs": store,
+        "unrouted_spawns": spawns,
+        "forbidden_group_imports": group_imports,
+    }
 
 
 def compare(current, baseline):
@@ -167,6 +285,11 @@ def compare(current, baseline):
         for rel in known:
             if rel not in current[key]:
                 failures.append(f"{rel} no longer has {what}; run --update so the baseline shrinks")
+    for rel, targets in current.get("forbidden_group_imports", {}).items():
+        group = core_group(rel)
+        failures.append(
+            f"{rel} ({group}) imports forbidden domain group(s): {', '.join(targets)} (FORBIDDEN_GROUP_IMPORTS)"
+        )
     return failures, notices
 
 
@@ -185,17 +308,21 @@ def stale_exceptions(current):
 
 def read_tree(root):
     out = {}
-    for path in (root / "crates").rglob("*.rs"):
-        if "target" in path.relative_to(root).parts:
+    for base in (root / "crates", root / "desktop" / "src-tauri" / "src"):
+        if not base.exists():
             continue
-        out[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
+        for path in base.rglob("*.rs"):
+            if "target" in path.relative_to(root).parts:
+                continue
+            out[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
     return out
 
 
 def main(argv):
     current = scan(read_tree(ROOT))
     if "--update" in argv:
-        body = {"_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.", "max_lines": MAX_LINES, **current}
+        baseline_data = {k: v for k, v in current.items() if k != "forbidden_group_imports"}
+        body = {"_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.", "max_lines": MAX_LINES, **baseline_data}
         BASELINE.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
         print(f"rust arch baseline written: {len(current['long_files'])} long files")
         return 0

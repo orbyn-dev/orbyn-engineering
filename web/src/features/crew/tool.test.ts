@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { diskLowOf, diskSentence, floorText, freeText, NO_WORKER_RAN } from "./tool";
 

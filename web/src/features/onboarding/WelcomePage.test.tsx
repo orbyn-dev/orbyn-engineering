@@ -1,3 +1,4 @@
+import { ApiFailure } from "../../api/client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -276,4 +277,21 @@ describe("Welcome page, the marks of an engine Orbyn cannot ask before (frame en
     expect(within(row).queryByText("Not verified")).toBeNull();
     expect(within(row).getByText("Ready")).toBeVisible();
   });
+});
+
+it("distinguishes failed agent and project reads from a fresh workspace and retries each independently", async () => {
+  const user = userEvent.setup();
+  const failed = { data: null, error: new ApiFailure("network", "Unavailable", 0), loading: false };
+  const refreshEngines = vi.fn(async () => undefined);
+  const refreshProjects = vi.fn(async () => undefined);
+  useWorkspace.setState({ engines: failed, projects: failed, refreshEngines, refreshProjects });
+  render(<WelcomePage />);
+  expect(screen.queryByText("Looking for agents…")).toBeNull();
+  expect(screen.queryByText("Projects you open or clone show up here.")).toBeNull();
+  for (const title of ["Couldn’t check agents", "Couldn’t load recent projects"]) {
+    const alert = screen.getByText(title).closest<HTMLElement>('[role="alert"]')!;
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  }
+  expect(refreshEngines).toHaveBeenCalledTimes(1);
+  expect(refreshProjects).toHaveBeenCalledTimes(1);
 });

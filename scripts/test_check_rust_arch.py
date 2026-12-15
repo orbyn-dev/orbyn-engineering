@@ -35,6 +35,8 @@ class RustArch(unittest.TestCase):
         self.assertEqual(scan(grouped)["orbynd_store_refs"], {"crates/orbynd/src/s.rs": 1})
         multi = {"crates/orbynd/src/s.rs": "use orbyn_core::{\n    Core,\n    store::Store,\n};\n"}
         self.assertEqual(scan(multi)["orbynd_store_refs"], {"crates/orbynd/src/s.rs": 1})
+        direct_store = {"crates/orbynd/src/s.rs": "use orbyn_store::Store;\n"}
+        self.assertEqual(scan(direct_store)["orbynd_store_refs"], {"crates/orbynd/src/s.rs": 1})
         commented = {"crates/orbynd/src/s.rs": '// use orbyn_core::store::Store;\n/* Command::new("git") */\n'}
         self.assertEqual(scan(commented)["orbynd_store_refs"], {})
         self.assertEqual(scan(commented)["orbynd_git_spawns"], {})
@@ -118,6 +120,79 @@ class RustArch(unittest.TestCase):
         for path, (count, why) in SPAWN_EXCEPTIONS.items():
             self.assertGreater(count, 0, path)
             self.assertGreater(len(why), 20, path)
+
+    def test_orbynd_store_attr_and_test_exclusions(self):
+        prod = {
+            "crates/orbynd/src/routes/r.rs": (
+                "fn f(state: &State) {\n"
+                "    state.core.store.list();\n"
+                "    state\n"
+                "        .core\n"
+                "        .store\n"
+                "        .get();\n"
+                "    let _ = helper(&state.core.store);\n"
+                "    flag.store(true, Ordering::SeqCst);\n"
+                "}\n"
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    fn t(state: &State) { state.core.store.list(); }\n"
+                "}\n"
+            ),
+            "crates/orbynd/src/routes/r_tests.rs": "fn t(s: &S) { s.core.store.list(); }\n",
+            "crates/orbynd/src/routes/fixture.rs": "fn t(s: &S) { s.core.store.list(); }\n",
+        }
+        self.assertEqual(scan(prod)["orbynd_store_refs"], {"crates/orbynd/src/routes/r.rs": 3})
+
+    def test_aliased_command_spawns_and_git_spawns(self):
+        std_alias = {
+            "crates/orbynd/src/routes/a.rs": (
+                "use std::process::{Command as Process, Stdio};\n"
+                'fn run() {\n    let _ = Process::new("git");\n}\n'
+            ),
+        }
+        tokio_alias = {
+            "crates/orbynd/src/routes/b.rs": (
+                "use tokio::process::Command as Cmd;\n"
+                'fn run() {\n    let _ = Cmd::new("git");\n}\n'
+            ),
+        }
+        routed_alias = {
+            "crates/orbyn-core/src/a.rs": (
+                "use std::process::{Command as Process, Stdio};\n"
+                'fn run() {\n    let mut c = Process::new("ls");\n    child_env::for_tool(&mut c);\n}\n'
+            ),
+            "crates/orbyn-core/src/b.rs": (
+                "use tokio::process::Command as Cmd;\n"
+                'fn run() {\n    let mut c = Cmd::new("ls");\n    child_env::for_tool(&mut c);\n}\n'
+            ),
+        }
+        for case, path in ((std_alias, "crates/orbynd/src/routes/a.rs"), (tokio_alias, "crates/orbynd/src/routes/b.rs")):
+            res = scan(case)
+            self.assertEqual(res["orbynd_git_spawns"], {path: 1})
+            self.assertEqual(res["unrouted_spawns"], {path: 1})
+        self.assertEqual(self.spawn_failures(routed_alias), [])
+
+    def test_desktop_src_tauri_scanning(self):
+        import tempfile
+        from pathlib import Path
+        from check_rust_arch import read_tree
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "crates" / "orbyn-core" / "src").mkdir(parents=True)
+            desktop_src = root / "desktop" / "src-tauri" / "src"
+            desktop_src.mkdir(parents=True)
+            (desktop_src / "big.rs").write_text(BIG, encoding="utf-8")
+            (desktop_src / "bare.rs").write_text(
+                'fn launch() {\n    let _ = Command::new("helper");\n}\n'
+                '#[cfg(test)]\nmod tests {\n    fn t() { let _ = Command::new("test"); }\n}\n',
+                encoding="utf-8",
+            )
+            (desktop_src / "target").mkdir()
+            (desktop_src / "target" / "ignored.rs").write_text(BIG, encoding="utf-8")
+            res = scan(read_tree(root))
+            self.assertEqual(res["long_files"], {"desktop/src-tauri/src/big.rs": MAX_LINES + 1})
+            self.assertEqual(res["unrouted_spawns"], {"desktop/src-tauri/src/bare.rs": 1})
 
 
 if __name__ == "__main__":

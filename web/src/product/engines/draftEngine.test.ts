@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { EngineStatus } from "../../api/types";
 import { chooseDraftEngine } from "./draftEngine";

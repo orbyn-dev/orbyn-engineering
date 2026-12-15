@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { selectNative } from "../support/nativeSelect";
 import { send, settled, startProject, threadIdOf, type Service } from "./service";
 
 /** The composer's own behaviour against the real service. */
@@ -25,7 +26,7 @@ async function newThread(page: Page, prompt = "[scene:usage] hello") {
 
 test("sent prompts recall with the arrows, and the context meter reads the engine's usage", async ({ page }) => {
   await newThread(page);
-  await expect(page.getByLabel(/^Context 60% used/)).toBeVisible();
+  await expect(page.getByLabel(/^Context 2% used, 20 of 1k tokens/)).toBeVisible();
   await box(page).press("ArrowUp");
   await expect(box(page)).toHaveValue("[scene:usage] hello");
   await box(page).press("ArrowDown");
@@ -75,8 +76,9 @@ test("# finds a pull request and @ finds another thread", async ({ page }) => {
 test("send shortcut modes follow the setting", async ({ page }) => {
   await newThread(page);
   await page.goto(`${service.page}#/settings/chat`);
-  await page.getByRole("combobox", { name: "Send shortcut" }).selectOption("mod-enter");
-  await page.getByRole("combobox", { name: "Send shortcut" }).evaluate((el) => (el as HTMLElement).blur());
+  const shortcut = await page.evaluate(() => /mac/i.test(navigator.platform) ? "⌘ Enter" : "Ctrl Enter");
+  await selectNative(page, "Send shortcut", shortcut);
+  await page.getByRole("button", { name: "Send shortcut" }).evaluate((el) => (el as HTMLElement).blur());
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
   await expect(box(page)).toBeFocused();
@@ -88,7 +90,7 @@ test("send shortcut modes follow the setting", async ({ page }) => {
   await box(page).press("ControlOrMeta+Enter");
   await expect(box(page)).toHaveValue("");
   await page.goto(`${service.page}#/settings/chat`);
-  await page.getByRole("combobox", { name: "Send shortcut" }).selectOption("enter");
+  await selectNative(page, "Send shortcut", "Enter");
 });
 
 test("there is no Plan button or /plan and /default, and /usage-limits answers inline", async ({ page }) => {

@@ -331,8 +331,7 @@ describe("an unchanged poll", () => {
     expect(calls).toEqual([true]);
     forced.resolve({ marker: 1 } as never);
     await running;
-    // Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
     // The person's read landed and stays; the quiet read ran after it and its failure showed nothing.
     expect(calls).toEqual([true, false]);
     expect(useWorkspace.getState().managed).toEqual({ data: { marker: 1 }, error: null, loading: false });
@@ -350,5 +349,45 @@ describe("an unchanged poll", () => {
     await running;
     expect(useWorkspace.getState().managed.error).not.toBeNull();
     spy.mockRestore();
+  });
+
+  it("prevents a stale refreshPolledThreads from reviving active_run cleared by a newer refreshThread", async () => {
+    const runningThread: Thread = {
+      id: "t-race",
+      project_id: "p1",
+      title: "Race thread",
+      engine: "claude",
+      model: null,
+      cwd: "/r",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      active_run: { id: "r1", state: "running" } as Thread["active_run"],
+      last_run_state: null,
+      created_at: "",
+      updated_at: "",
+    };
+    const stoppedThread: Thread = { ...runningThread, active_run: null, last_run_state: "cancelled" };
+    useWorkspace.setState({
+      threads: { "t-race": runningThread },
+      threadIds: { p1: { data: ["t-race"], error: null, loading: false } },
+    });
+
+    const stalePoll = deferred<Thread[]>();
+    const allSpy = vi.spyOn(api, "allThreads").mockReturnValueOnce(stalePoll.promise);
+    const singleSpy = vi.spyOn(api, "thread").mockResolvedValueOnce(stoppedThread);
+    try {
+      const poll = useWorkspace.getState().refreshPolledThreads(["p1"]);
+      await useWorkspace.getState().refreshThread("t-race");
+      expect(useWorkspace.getState().threads["t-race"]?.active_run).toBeNull();
+
+      stalePoll.resolve([runningThread]);
+      await poll;
+      expect(useWorkspace.getState().threads["t-race"]?.active_run).toBeNull();
+      expect(useWorkspace.getState().threads["t-race"]?.last_run_state).toBe("cancelled");
+    } finally {
+      allSpy.mockRestore();
+      singleSpy.mockRestore();
+    }
   });
 });

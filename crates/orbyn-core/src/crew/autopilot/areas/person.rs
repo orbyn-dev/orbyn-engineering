@@ -157,7 +157,7 @@ impl Core {
 
     /// The merge lock, as the breaker's writes hold it. A merge being checked can hold it for a long time, so the wait is bounded.
     async fn merge_lock_for_person(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
-        tokio::time::timeout(LOCK_WAIT, self.crew_merges.lock())
+        tokio::time::timeout(LOCK_WAIT, self.crew.merges.lock())
             .await
             .map_err(|_| {
                 CoreError::Stale("A merge is being checked. Try again when it is done.".into())

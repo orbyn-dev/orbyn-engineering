@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { settingsLabel } from "../settingsSearch";
 
@@ -12,20 +13,48 @@ export function WritingStyleControl({ value, save, mixed = false }: { value: unk
   const stored = (value && typeof value === "object" ? value : {}) as Partial<WritingStyle>;
   const [style, setStyle] = useState<WritingStyle>({ mode: stored.mode ?? "repo_conventions",
     custom_instructions: stored.custom_instructions ?? "", follow_templates: stored.follow_templates ?? true });
+  const mixedLabelId = useId();
   const change = (next: WritingStyle) => { setStyle(next); save(next); };
+  const options = [
+    ...(mixed ? [{ value: "mixed", label: "Mixed", disabled: true }] : []),
+    { value: "repo_conventions", label: "Repository conventions" },
+    { value: "conventional_commits", label: "Conventional Commits" },
+    { value: "custom", label: "Custom instructions" },
+  ];
   return <div className="sc-writing">
-    <select aria-label="Source control writing style" value={mixed ? "mixed" : style.mode} onChange={(event) => change({ ...style, mode: event.target.value as WritingStyle["mode"] })}>
-      {mixed ? <option value="mixed" disabled>Mixed</option> : null}
-      <option value="repo_conventions">Repository conventions</option>
-      <option value="conventional_commits">Conventional Commits</option>
-      <option value="custom">Custom instructions</option>
-    </select>
+    <NativeSelect
+      ariaLabel="Source control writing style"
+      value={mixed ? "mixed" : style.mode}
+      options={options}
+      onChange={(next) => change({ ...style, mode: next as WritingStyle["mode"] })}
+    />
     {style.mode === "custom" && !mixed ? <textarea aria-label="Custom source control writing instructions" rows={3} maxLength={8000}
       value={style.custom_instructions} onChange={(event) => setStyle({ ...style, custom_instructions: event.target.value })}
       onBlur={() => save(style)} /> : null}
-    <label className="check"><input type="checkbox" role="switch" aria-label="Follow change request templates"
-      checked={!mixed && style.follow_templates} aria-checked={mixed ? "mixed" : style.follow_templates}
-      onChange={(event) => change({ ...style, follow_templates: event.target.checked })} />Follow change request templates</label>
+    {mixed ? (
+      <div className="native-toggle-row">
+        <div className="native-toggle-copy">
+          <span id={mixedLabelId} className="native-toggle-label">Follow change request templates</span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-labelledby={mixedLabelId}
+          aria-checked="mixed"
+          className="native-toggle-track"
+          data-checked="mixed"
+          onClick={() => change({ ...style, follow_templates: true })}
+        >
+          <span className="native-toggle-thumb" aria-hidden="true" />
+        </button>
+      </div>
+    ) : (
+      <ToggleSwitch
+        checked={style.follow_templates}
+        onChange={(checked) => change({ ...style, follow_templates: checked })}
+        label="Follow change request templates"
+      />
+    )}
   </div>;
 }
 

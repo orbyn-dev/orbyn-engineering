@@ -3,7 +3,7 @@ import { startProject, type PullFixture, type Service } from "./service";
 
 /**
  * `sidebar-pulls-count` and `sidebar-pulls-count-zero` (issue 2749), in a real browser against a real `orbynd` and a stand-in
- * `gh`. The left bar's Pull requests row ends in a bare number: the open pull requests that wait on the person (a review
+ * `gh`. The left bar's Reviews row ends in a bare number: the open pull requests that wait on the person (a review
  * asked of them, or theirs and ready to merge), and nothing at zero. The stand-in's signed-in person is `me`.
  *
  * Open here: #1 asks `me` for a review, #2 is `me`'s own and approved with passing checks, #3 and #4 wait on someone else,
@@ -22,7 +22,7 @@ const fixtures: PullFixture[] = [
 ];
 
 let service: Service;
-const row = (page: Page) => page.getByRole("link", { name: /^Pull requests/ });
+const row = (page: Page) => page.getByRole("link", { name: /^Reviews/ });
 
 test.beforeAll(async () => {
   ({ service } = await startProject({ fakeEngines: true, forge: fixtures }));
@@ -36,7 +36,7 @@ test("the row shows the number of open pull requests waiting on the person, and 
   const count = row(page).locator(".nav-count");
   // A bare number in the muted ink at the end of the row.
   await expect(count).toHaveText("2", { timeout: 30_000 });
-  await expect(row(page)).toHaveAccessibleName("Pull requests 2 pull requests wait for you");
+  await expect(row(page)).toHaveAccessibleName("Reviews 2 pull requests wait for you");
   expect(await count.evaluate((node) => getComputedStyle(node).color)).toBe(await page.evaluate(() => {
     const probe = document.createElement("span");
     probe.style.color = "var(--color-muted)";
@@ -52,11 +52,11 @@ test("the row shows the number of open pull requests waiting on the person, and 
   service.ghEdit(2, { reviewDecision: "", updatedAt: "2026-10-02T00:00:00Z" });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(count).toHaveCount(0, { timeout: 30_000 });
-  await expect(row(page)).toHaveAccessibleName("Pull requests");
+  await expect(row(page)).toHaveAccessibleName("Reviews");
 
   // One asks again, and the number comes back as 1 (the singular).
   service.ghEdit(3, { reviewers: ["me"], updatedAt: "2026-10-03T00:00:00Z" });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(count).toHaveText("1", { timeout: 30_000 });
-  await expect(row(page)).toHaveAccessibleName("Pull requests 1 pull request waits for you");
+  await expect(row(page)).toHaveAccessibleName("Reviews 1 pull request waits for you");
 });

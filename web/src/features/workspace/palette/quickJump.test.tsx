@@ -1,0 +1,117 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { projects, threads } from "../../../../mock/fixtures";
+import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { CommandPalette } from "./CommandPalette";
+
+const ready = <T,>(data: T) => ({ data, loading: false, error: null });
+const source = threads().find((thread) => thread.id === "t-done")!;
+const invoice = {
+  ...source, title: "Check invoice dates", updated_at: "2026-11-02T10:00:00Z",
+  worktree: { path: "/repo/dates", branch: "fix/dates", base: "main" },
+};
+const site = {
+  ...invoice, id: "site", project_id: "p-site", updated_at: "2026-11-02T09:00:00Z",
+  worktree: { path: "/site/receipts", branch: "fix/receipts", base: "main" },
+};
+const active = { ...source, id: "active", title: "Current session" };
+const summary = {
+  thread_id: invoice.id, title: "Improve invoice exports", plan_id: "plan-a",
+  revision: 2, completed_steps: 1, total_steps: 3, updated_at: invoice.updated_at,
+};
+const planPath = "/api/projects/p-app/session-plans";
+const planReads = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.includes("session-plan"));
+const respond = (rows = [summary]) => new Response(JSON.stringify(rows), { status: 200 });
+let answer: () => Promise<Response>;
+
+beforeEach(() => {
+  installMockFetch();
+  const real = globalThis.fetch;
+  answer = async () => respond();
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith("/session-plans") ? answer() : real(input, init)));
+  window.location.hash = "#/threads/active";
+  window.localStorage.clear();
+  useConnection.setState({ offline: false, serviceDown: false });
+  useWorkspace.setState({
+    projects: ready(projects),
+    threads: { active, [invoice.id]: invoice, site },
+    threadIds: { "p-app": ready([active.id, invoice.id]), "p-site": ready([site.id]) },
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  useConnection.setState({ offline: false });
+});
+
+async function search(value: string) {
+  const user = userEvent.setup();
+  render(<CommandPalette start="root" onClose={() => undefined} />);
+  await user.type(screen.getByRole("combobox"), value);
+  return user;
+}
+
+it("keeps same-title thread context visible and keyboard selectable at 375px", async () => {
+  vi.stubGlobal("innerWidth", 375);
+  const user = await search("invoice dates");
+  const first = screen.getByRole("button", { name: /Check invoice dates orbyn-engineering-app · fix\/dates/ });
+  const second = screen.getByRole("button", { name: /Check invoice dates marketing-site · fix\/receipts/ });
+  expect(first).toHaveAttribute("data-active");
+  expect(second.querySelector("small")).toHaveTextContent("marketing-site · fix/receipts");
+  await user.keyboard("{ArrowDown}");
+  expect(second).toHaveAttribute("data-active");
+  await user.keyboard("{Enter}");
+  expect(window.location.hash).toBe("#/threads/site");
+});
+
+it("reads only active-project summaries after two characters and jumps to the owning thread", async () => {
+  const user = await search("e");
+  expect(planReads()).toEqual([]);
+  await user.type(screen.getByRole("combobox"), "xports");
+  expect(await screen.findByRole("button", { name: /Improve invoice exports Open session · orbyn-engineering-app · Check invoice dates 1\/3/ })).toBeVisible();
+  expect(planReads()).toEqual([planPath]);
+  await user.keyboard("{Enter}");
+  expect(window.location.hash).toBe("#/threads/t-done");
+  expect(window.localStorage.getItem("orbyn.palette.frecency")).toBeNull();
+});
+
+it("keeps thread search usable on failed reads and excludes foreign results on retry", async () => {
+  answer = async () => new Response("{}", { status: 403 });
+  const user = await search("invoice");
+  const retry = await screen.findByRole("button", { name: "Retry plans" });
+  expect(screen.getByText("marketing-site · fix/receipts")).toBeVisible();
+  answer = async () => respond([summary, { ...summary, thread_id: site.id, title: "Foreign invoice" }]);
+  await user.click(retry);
+  expect(await screen.findByText(summary.title)).toBeVisible();
+  expect(screen.queryByText("Foreign invoice")).toBeNull();
+});
+
+it("discards a late plan response after trust is revoked", async () => {
+  let resolve!: (response: Response) => void;
+  answer = () => new Promise((done) => { resolve = done; });
+  await search("exports");
+  await waitFor(() => expect(planReads()).toEqual([planPath]));
+  await act(async () => {
+    useWorkspace.setState({ projects: ready(projects.map((project) => ({ ...project, trusted: false }))) });
+    resolve(respond());
+  });
+  expect(screen.queryByText(summary.title)).toBeNull();
+  expect(screen.queryByText("Attached plans")).toBeNull();
+});
+
+it.each(["removed", "moved", "offline", "untrusted"] as const)("drops visible plans when %s", async (change) => {
+  await search("exports");
+  expect(await screen.findByText(summary.title)).toBeVisible();
+  act(() => {
+    if (change === "offline") useConnection.setState({ offline: true });
+    else if (change === "untrusted") useWorkspace.setState({ projects: ready(projects.map((project) => ({ ...project, trusted: false }))) });
+    else useWorkspace.setState(({ threads }) => ({
+      threads: { ...threads, [invoice.id]: { ...invoice, project_removed: change === "removed", project_id: change === "moved" ? site.project_id : invoice.project_id } },
+    }));
+  });
+  expect(screen.queryByText(summary.title)).toBeNull();
+});

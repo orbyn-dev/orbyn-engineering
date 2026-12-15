@@ -21,7 +21,16 @@ function load(query: string, invoke: Invoke = () => new Promise(() => {})) {
   const el = (id: string) => doc.getElementById(id) as HTMLElement;
   const markShown = () => !el("mark").hasAttribute("hidden");
   const button = (id: string) => doc.getElementById(id) as HTMLButtonElement;
-  return { doc, el, button, markShown, invoke: mock, flush: () => new Promise((r) => setTimeout(r, 0)) };
+  return {
+    doc,
+    el,
+    button,
+    markShown,
+    invoke: mock,
+    flush: async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    },
+  };
 }
 
 describe("loader page states", () => {

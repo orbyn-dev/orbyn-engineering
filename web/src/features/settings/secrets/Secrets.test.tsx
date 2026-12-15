@@ -141,9 +141,11 @@ describe("Settings › Secrets", () => {
   it("shows a refused change in words and keeps the switch where it was", async () => {
     const user = userEvent.setup();
     await open();
-    mock.fail("/api/settings/secrets", 1, 500, "internal", "The change could not be saved.");
+    // The ledger also reads under /secrets and may still be loading when the switch appears.
+    mock.fail("/api/settings/secrets/surfaces", 1, 500, "internal", "The change could not be saved.", "PUT");
     await user.click(row("Terminal blocks"));
     expect(await screen.findByRole("alert")).toHaveTextContent("The change could not be saved.");
+    expect(view().terminal).toBe(true);
     expect(row("Terminal blocks")).toBeChecked();
   });
 });

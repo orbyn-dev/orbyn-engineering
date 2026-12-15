@@ -1,8 +1,6 @@
 import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure } from "../../../api/client";
-import { api } from "../api";
 import { resetStreamHub, withoutSharedStream } from "../../../api/streamHub";
 import type { Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -11,12 +9,12 @@ import { useConnection } from "../../../product/state/connection";
 import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
-import { MentionMenu } from "../composer/MentionMenu";
-import { crewBotSuggestions } from "../composer/suggestions";
-import { TimelineThread } from "../timelineThread";
+import { MentionMenu } from "../composer/input/MentionMenu";
+import { crewBotSuggestions } from "../composer/input/suggestions";
+import { TimelineThread } from "../timeline/timelineThread";
+import { isCrewWakePrompt, withLocalPrompts } from "../Transcript";
 import { BotResultRow } from "./BotResultRow";
 import {
-  botBadgeClassOf,
   botDotClassOf,
   botFaceStateOf,
   botPillToneOf,
@@ -24,10 +22,17 @@ import {
 } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { SetupTeamBanner } from "./SetupTeamBanner";
-import { ThreadBotStrip } from "./ThreadBotStrip";
+import {
+  FakeCrewServer,
+  makeThread,
+  noop,
+  recordAsyncCalls,
+  recordCalls,
+  sseResponse,
+} from "./support/fakeCrewServer";
+import { workerSummary } from "./delegation/workerSummary";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { ThreadModeToggle } from "./ThreadModeToggle";
-import { isCrewWakePrompt, withLocalPrompts } from "../Transcript";
 import {
   clearInitialThreadModes,
   getRememberedThreadMode,
@@ -81,72 +86,69 @@ const SAMPLE_BOTS: DelegatedBotSummary[] = [
 
 describe("Chief-of-Staff thread Crew components", () => {
   afterEach(() => {
+    resetStreamHub();
     crewFeature.useBotSessionFocus.getState().clear();
     useWorkspace.setState({ threads: {} });
     clearInitialThreadModes();
-    vi.restoreAllMocks();
   });
-  it("ThreadBotStrip filters out chief, renders active bots, selected ring, and toggles drawer selection", async () => {
+
+  it("counts only the latest snapshot per worker and never treats a quiet bot as successful", () => {
+    const builder = SAMPLE_BOTS[1]!;
+    const summary = workerSummary([
+      ...SAMPLE_BOTS,
+      { ...builder, state: "queued", status_label: "Queued" },
+      { ...builder, bot_id: "past", state: "dormant", status_label: "" },
+      { ...builder, bot_id: "other", state: "retired", status_label: "Cancelled" },
+    ]);
+    expect(summary.label).toBe("1 needs you · 1 queued · 1 stopped · 1 inactive");
+    expect(summary.live).toBe(2);
+    expect(summary.workers).toHaveLength(4);
+  });
+
+  it("keeps Stop all actionable on failure and opens a waiting bot directly", async () => {
     const user = userEvent.setup();
-    const onSelectBot = vi.fn();
-
-    const { rerender } = render(
-      <ThreadBotStrip
-        bots={SAMPLE_BOTS}
-        selectedBotId="build"
-        onSelectBot={onSelectBot}
-      />,
-    );
-
-    const group = screen.getByRole("group", { name: "Active bots" });
-    expect(within(group).queryByRole("button", { name: /Chief of Staff/ })).toBeNull();
-    const builderBtn = within(group).getByRole("button", { name: /Builder · Building app/ });
-    expect(builderBtn).toHaveAttribute("aria-pressed", "true");
-    expect(builderBtn.className).toContain("is-selected");
-
-    await user.click(builderBtn);
-    expect(onSelectBot).toHaveBeenCalledWith(null);
-
-    const reviewerBtn = within(group).getByRole("button", { name: /Reviewer · Waiting on you/ });
-    await user.click(reviewerBtn);
-    expect(onSelectBot).toHaveBeenCalledWith("review");
-
-    // When only chief is present, ThreadBotStrip renders nothing.
-    rerender(
-      <ThreadBotStrip
-        bots={[SAMPLE_BOTS[0]!]}
-        selectedBotId={null}
-        onSelectBot={onSelectBot}
-      />,
-    );
-    expect(screen.queryByRole("group", { name: "Active bots" })).toBeNull();
+    const select = vi.fn();
+    const stop = vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(undefined);
+    render(<ThreadDelegationCard bots={SAMPLE_BOTS} onSelectBot={select} onStopAll={stop} />);
+    expect(screen.getByRole("status")).toHaveTextContent("1 working · 1 needs you");
+    expect(screen.getByRole("button", { expanded: false })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Review Reviewer" }));
+    expect(select).toHaveBeenCalledWith("review");
+    await user.click(screen.getByRole("button", { name: "Stop all" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t stop all bots");
+    await user.click(screen.getByRole("button", { name: "Stop all" }));
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("ThreadDelegationCard shows delegated rows with worktree pill and opens drawer on click", async () => {
     const user = userEvent.setup();
-    const onSelectBot = vi.fn();
+    const onSelectBot = recordCalls<[string]>();
 
     render(
       <ThreadDelegationCard
         bots={SAMPLE_BOTS}
         worktreeByBotId={{ build: "wt/fix-login" }}
-        onSelectBot={onSelectBot}
+        onSelectBot={onSelectBot.fn}
       />,
     );
 
     const card = screen.getByRole("region", { name: "Delegated bots" });
     expect(within(card).queryByText("Chief of Staff")).toBeNull();
+    expect(within(card).queryByText("wt/fix-login")).toBeNull();
+    await user.click(within(card).getByRole("button", { expanded: false }));
+    expect(within(card).queryByText("task-build-1")).toBeNull();
     expect(within(card).getByText("wt/fix-login")).toBeInTheDocument();
     expect(within(card).getByText("Building app")).toBeInTheDocument();
 
-    await user.click(within(card).getByRole("button", { name: /Builder/ }));
-    expect(onSelectBot).toHaveBeenCalledWith("build");
+    await user.click(within(card).getByRole("button", { name: "Open Builder session · Building app" }));
+    expect(onSelectBot.last()).toEqual(["build"]);
   });
 
-  it("BotSessionPanel renders flush right-panel body with meta, bounded sub-workers, tool calls, and actions", async () => {
+  it("BotSessionPanel renders flush right-panel body with meta, tool calls, and actions", async () => {
     const user = userEvent.setup();
-    const onStop = vi.fn();
-    const onViewDiff = vi.fn();
+    const onStop = recordCalls<[string]>();
+    const onViewDiff = recordCalls<[]>();
 
     const { container } = render(
       <BotSessionPanel
@@ -155,10 +157,9 @@ describe("Chief-of-Staff thread Crew components", () => {
         projectId="proj-1"
         worktree="wt/fix-login"
         contextPercent={42}
-        subWorkers={[{ id: "sub-1", label: "Trace redirect tests", status: "Running", depth: 1 }]}
         toolCalls={[{ id: "tc-1", kind: "edit", label: "Edit auth/redirect.ts (+12 -4)" }]}
-        onStop={onStop}
-        onViewDiff={onViewDiff}
+        onStop={onStop.fn}
+        onViewDiff={onViewDiff.fn}
       />,
     );
 
@@ -169,19 +170,18 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(within(panel).getByText("Context 42%")).toBeInTheDocument();
     expect(within(panel).getByText("Edit auth/redirect.ts (+12 -4)")).toBeInTheDocument();
 
-    // Expand details via Info toggle to inspect full metadata and bounded sub-workers.
+    // Expand details via Info toggle to inspect full metadata.
     const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "true");
     expect(within(panel).getByText("42%")).toBeInTheDocument();
-    expect(within(panel).getByText("Sub-workers (max depth 1)")).toBeInTheDocument();
 
     await user.click(within(panel).getByRole("button", { name: "Stop bot" }));
-    expect(onStop).toHaveBeenCalledWith("build");
+    expect(onStop.last()).toEqual(["build"]);
 
     await user.click(within(panel).getByRole("button", { name: "View diff" }));
-    expect(onViewDiff).toHaveBeenCalledTimes(1);
+    expect(onViewDiff.count()).toBe(1);
   });
 
   it("BotSessionPanel omits fake context percentages when telemetry is absent", async () => {
@@ -197,10 +197,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     };
 
     const { rerender } = render(
-      <BotSessionPanel
-        bot={queuedBot}
-        projectId="proj-1"
-      />,
+      <BotSessionPanel bot={queuedBot} projectId="proj-1" />,
     );
 
     const panel = screen.getByRole("region", { name: "Queued Builder bot session" });
@@ -208,12 +205,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(within(panel).queryByText("12%")).toBeNull();
     expect(within(panel).queryByRole("progressbar")).toBeNull();
 
-    rerender(
-      <BotSessionPanel
-        bot={SAMPLE_BOTS[1]!}
-        projectId="proj-1"
-      />,
-    );
+    rerender(<BotSessionPanel bot={SAMPLE_BOTS[1]!} projectId="proj-1" />);
 
     const activePanel = screen.getByRole("region", { name: "Builder bot session" });
     await user.click(within(activePanel).getByRole("button", { name: "Toggle session details" }));
@@ -225,11 +217,7 @@ describe("Chief-of-Staff thread Crew components", () => {
   it("BotSessionPanel renders progressbar when explicit contextPercent is provided", async () => {
     const user = userEvent.setup();
     render(
-      <BotSessionPanel
-        bot={SAMPLE_BOTS[1]!}
-        projectId="proj-1"
-        contextPercent={68}
-      />,
+      <BotSessionPanel bot={SAMPLE_BOTS[1]!} projectId="proj-1" contextPercent={68} />,
     );
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
@@ -350,22 +338,8 @@ describe("Chief-of-Staff thread Crew components", () => {
       panelTabOrder: [...RIGHT_TAB_IDS, botTabId("build")],
       panelTabsClosed: [...RIGHT_TAB_IDS],
     });
-    const onRefreshBots = vi.fn();
-    const thread: Thread = {
-      id: "t-1",
-      project_id: "proj-1",
-      title: "Fix bug",
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    };
+    const onRefreshBots = recordCalls<[]>();
+    const thread = makeThread();
 
     const { result, unmount } = renderHook(() =>
       useThreadBotPanelTabs({
@@ -373,11 +347,11 @@ describe("Chief-of-Staff thread Crew components", () => {
         thread,
         bots: [],
         onRefreshThread: async () => undefined,
-        onRefreshBots,
+        onRefreshBots: onRefreshBots.fn,
       }),
     );
 
-    expect(onRefreshBots).toHaveBeenCalledTimes(1);
+    expect(onRefreshBots.count()).toBe(1);
     const { container } = render(<>{result.current.renderBotTab("build")}</>);
     expect(screen.getByRole("status", { name: "Loading bot session" })).toBeInTheDocument();
     expect(container.querySelector(".crew-bskel")).not.toBeNull();
@@ -386,18 +360,18 @@ describe("Chief-of-Staff thread Crew components", () => {
 
   it("ThreadModeToggle switches between Team and Solo", async () => {
     const user = userEvent.setup();
-    const onChange = vi.fn();
+    const onChange = recordCalls<["team" | "solo"]>();
 
-    render(<ThreadModeToggle mode="team" onChange={onChange} />);
+    render(<ThreadModeToggle mode="team" onChange={onChange.fn} />);
 
     const tablist = screen.getByRole("tablist", { name: "Reply scope" });
     const teamTab = within(tablist).getByRole("tab", { name: "Team" });
     expect(teamTab).toHaveAttribute("aria-selected", "true");
     teamTab.focus();
     await user.keyboard("{ArrowRight}");
-    expect(onChange).toHaveBeenCalledWith("solo");
+    expect(onChange.last()).toEqual(["solo"]);
     await user.click(within(tablist).getByRole("tab", { name: "Solo" }));
-    expect(onChange).toHaveBeenCalledWith("solo");
+    expect(onChange.last()).toEqual(["solo"]);
   });
 
   it("@Bot mention suggestions prepend matching enabled bots and @everyone in MentionMenu", () => {
@@ -415,12 +389,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(all.map((b) => b.value)).toEqual(["Builder", "Reviewer", "Researcher", "everyone"]);
 
     render(
-      <MentionMenu
-        matches={all}
-        active={0}
-        marker="@"
-        onPick={() => undefined}
-      />,
+      <MentionMenu matches={all} active={0} marker="@" onPick={noop} />,
     );
     expect(screen.getByRole("option", { name: /@Builder/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /@everyone/ })).toBeInTheDocument();
@@ -428,7 +397,7 @@ describe("Chief-of-Staff thread Crew components", () => {
 
   it("SetupTeamBanner links to #/crew/setup and offers Run Solo once", async () => {
     const user = userEvent.setup();
-    const onRunSoloOnce = vi.fn();
+    const onRunSoloOnce = recordCalls<[]>();
     window.location.hash = "#/threads/t-1";
 
     render(
@@ -436,7 +405,7 @@ describe("Chief-of-Staff thread Crew components", () => {
         projectId="proj-abc"
         status="stale"
         staleReasons={["Codex signed out"]}
-        onRunSoloOnce={onRunSoloOnce}
+        onRunSoloOnce={onRunSoloOnce.fn}
       />,
     );
 
@@ -445,53 +414,50 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(window.location.hash).toBe("#/crew/setup?project=proj-abc");
 
     await user.click(screen.getByRole("button", { name: "Run Solo once" }));
-    expect(onRunSoloOnce).toHaveBeenCalledTimes(1);
+    expect(onRunSoloOnce.count()).toBe(1);
   });
 
   it("useThreadCrewChannel refreshes NeedsYou when a bot enters paused state", async () => {
-    const refreshSpy = vi.spyOn(crewFeature, "refreshNeedsYou").mockImplementation(() => undefined);
-    vi.spyOn(crewFeature, "getThreadBots").mockResolvedValue({
+    useConnection.setState({ crewPreview: true });
+    const server = new FakeCrewServer().setThreadBots("t-pause", {
       thread_id: "t-pause",
       state: "dispatched",
       bots: SAMPLE_BOTS,
     });
-    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
+    const shared = render(
+      <crewFeature.NeedsYouShared>
+        <div />
+      </crewFeature.NeedsYouShared>,
+    );
+    await vi.waitFor(() => expect(server.needsYouReads).toBe(1));
 
     const { result } = renderHook(() => useThreadCrewChannel("t-pause", true));
     await vi.waitFor(() => {
       expect(result.current.waitingCount).toBe(1);
     });
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(server.needsYouReads).toBeGreaterThanOrEqual(2);
+    });
+    shared.unmount();
   });
 
   it("useComposerCrew enforces SetupGate and NoSilentModelSwap on channel post errors", async () => {
     useConnection.setState({ crewPreview: true });
-    const thread: Thread = {
-      id: "t-gate-check",
-      project_id: "proj-unconf",
-      title: "Fix bug",
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    };
-    const setError = vi.fn();
-    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
-      thread_id: thread.id,
-      state: "setup_gate",
-      target: { kind: "setup_gate" },
-      llm_routing_calls: 0,
-      stale_reasons: ["Reviewer provider signed out"],
-      delegated_bots: [],
-    });
+    const thread = makeThread({ id: "t-gate-check", project_id: "proj-unconf" });
+    const setError = recordCalls<[string | null]>();
+    new FakeCrewServer().queueChannelPost(
+      {
+        thread_id: thread.id,
+        state: "setup_gate",
+        target: { kind: "setup_gate" },
+        llm_routing_calls: 0,
+        stale_reasons: ["Reviewer provider signed out"],
+        delegated_bots: [],
+      },
+      { status: 409, code: "conflict", message: "Bot session locked" },
+    );
 
-    const { result } = renderHook(() => useComposerCrew(thread, false, false, setError));
+    const { result } = renderHook(() => useComposerCrew(thread, false, false, setError.fn));
     let outcome: ChannelRouteOutcome = "blocked";
     await act(async () => {
       // Plain prompts on unconfigured projects do not deadlock thread creation/runs.
@@ -504,16 +470,13 @@ describe("Chief-of-Staff thread Crew components", () => {
       outcome = await result.current.routeChannelPost("@Builder Fix redirect");
     });
     expect(outcome).toBe("blocked");
-    expect(setError).toHaveBeenCalledWith(expect.stringContaining("Reviewer provider signed out"));
+    expect(setError.last()?.[0]).toContain("Reviewer provider signed out");
 
-    vi.spyOn(crewFeature, "postThreadChannel").mockRejectedValueOnce(
-      new ApiFailure("conflict", "Bot session locked", 409),
-    );
     await act(async () => {
       outcome = await result.current.routeChannelPost("@Builder fix redirect");
     });
     expect(outcome).toBe("blocked");
-    expect(setError).toHaveBeenCalledWith("Bot session locked");
+    expect(setError.last()).toEqual(["Bot session locked"]);
   });
 
   it("useComposerCrew returns dispatched for deterministic channel targets and admit for cos_direct", async () => {
@@ -528,23 +491,14 @@ describe("Chief-of-Staff thread Crew components", () => {
         },
       },
     }));
-    const thread: Thread = {
+    const thread = makeThread({
       id: "t-dispatch-check",
       project_id: "proj-ready",
       title: "Delegate task",
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    };
-    const setError = vi.fn();
-    const { result } = renderHook(() => useComposerCrew(thread, false, false, setError));
+    });
+    const setError = recordCalls<[string | null]>();
+    const server = new FakeCrewServer();
+    const { result } = renderHook(() => useComposerCrew(thread, false, false, setError.fn));
 
     const dispatchedCases: Array<{
       prompt: string;
@@ -558,7 +512,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     ];
 
     for (const testCase of dispatchedCases) {
-      vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+      server.queueChannelPost({
         thread_id: thread.id,
         state: "dispatched",
         target: testCase.target,
@@ -573,7 +527,7 @@ describe("Chief-of-Staff thread Crew components", () => {
       expect(outcome).toBe("dispatched");
     }
 
-    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+    server.queueChannelPost({
       thread_id: thread.id,
       state: "idle",
       target: { kind: "cos_direct" },
@@ -586,7 +540,7 @@ describe("Chief-of-Staff thread Crew components", () => {
       cosOutcome = await result.current.routeChannelPost("Proceed");
     });
     expect(cosOutcome).toBe("admit");
-    expect(setError).not.toHaveBeenCalled();
+    expect(setError.count()).toBe(0);
   });
 
   it("suggestions use @bot.id insert when bot name contains spaces", () => {
@@ -600,31 +554,17 @@ describe("Chief-of-Staff thread Crew components", () => {
     withoutSharedStream();
     vi.useFakeTimers();
     try {
-      const encoder = new TextEncoder();
       let calls = 0;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => {
-          calls += 1;
-          if (calls === 1 || calls === 2) {
-            return new Response(null, { status: 503 });
-          }
-          if (calls === 3) {
-            const stream = new ReadableStream<Uint8Array>({
-              start(controller) {
-                controller.enqueue(
-                  encoder.encode(
-                    'event: snapshot\ndata: {"thread_id":"t-backoff","state":"idle","bots":[],"timestamp":"2026-12-08T00:00:00Z"}\n\n',
-                  ),
-                );
-                controller.close();
-              },
-            });
-            return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-          }
-          return new Response(null, { status: 503 });
-        }),
-      );
+      const server = new FakeCrewServer().setChannelStream(() => {
+        calls += 1;
+        if (calls === 1 || calls === 2) return new Response(null, { status: 503 });
+        if (calls === 3) {
+          return sseResponse([
+            'event: snapshot\ndata: {"thread_id":"t-backoff","state":"idle","bots":[],"timestamp":"2026-12-08T00:00:00Z"}\n\n',
+          ]);
+        }
+        return new Response(null, { status: 503 });
+      });
 
       const snapshots: string[] = [];
       const errors: unknown[] = [];
@@ -662,13 +602,10 @@ describe("Chief-of-Staff thread Crew components", () => {
       for (const status of [401, 403, 404]) {
         let authCalls = 0;
         const authErrors: unknown[] = [];
-        vi.stubGlobal(
-          "fetch",
-          vi.fn(async () => {
-            authCalls += 1;
-            return new Response(null, { status });
-          }),
-        );
+        server.setChannelStream(() => {
+          authCalls += 1;
+          return new Response(null, { status });
+        });
         const stopTerminal = crewFeature.subscribeThreadChannel("t-terminal", {
           onError: (err) => authErrors.push(err),
         });
@@ -679,12 +616,11 @@ describe("Chief-of-Staff thread Crew components", () => {
       }
     } finally {
       resetStreamHub();
-      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });
 
-  it("ThreadDelegationCard falls back to bot.worktree and renders error pill tone on last_error", () => {
+  it("ThreadDelegationCard falls back to bot.worktree and renders error pill tone on last_error", async () => {
     const bots: DelegatedBotSummary[] = [
       {
         thread_id: "t-1",
@@ -701,7 +637,8 @@ describe("Chief-of-Staff thread Crew components", () => {
         last_error: "provider unavailable",
       },
     ];
-    render(<ThreadDelegationCard bots={bots} onSelectBot={vi.fn()} />);
+    render(<ThreadDelegationCard bots={bots} onSelectBot={noop} />);
+    await userEvent.click(screen.getByRole("button", { expanded: false }));
     expect(screen.getByText("crew-bot-build")).toBeVisible();
     const pill = screen.getByText("Failed");
     expect(pill.className).toContain("crew-fpill-err");
@@ -738,7 +675,7 @@ describe("Chief-of-Staff thread Crew components", () => {
 
   it("BotResultRow renders Done (with collapsible long summary), Failed, Stopped, and opens the bot PanelHost tab", async () => {
     const user = userEvent.setup();
-    useUi.setState({ panelOpen: false, panelTab: "details" });
+    useUi.setState({ panelOpen: false, panelTab: "activity" });
 
     const longSummary =
       "First paragraph summary of findings.\n\nSecond paragraph with full details and verification logs across files.";
@@ -834,21 +771,7 @@ describe("Chief-of-Staff thread Crew components", () => {
       panelTabOrder: [...RIGHT_TAB_IDS, botTabId("build")],
       panelTabsClosed: [...RIGHT_TAB_IDS],
     });
-    const parentThread: Thread = {
-      id: "t-1",
-      project_id: "proj-1",
-      title: "Lead thread",
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    };
+    const parentThread = makeThread({ title: "Lead thread" });
     const buildWithWorker: DelegatedBotSummary = {
       ...SAMPLE_BOTS[1]!,
       worker_thread_id: "worker-build-uuid",
@@ -912,7 +835,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     unmount();
   });
 
-  it("surfaces failed and approval-waiting bot states across mappers, ThreadBotStrip, ThreadDelegationCard, BotSessionPanel, and useThreadCrewChannel", async () => {
+  it("surfaces failed and approval-waiting bot states across mappers, ThreadDelegationCard, BotSessionPanel, and useThreadCrewChannel", async () => {
     const failedBot: DelegatedBotSummary = {
       thread_id: "t-states",
       bot_id: "build",
@@ -943,47 +866,48 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(botFaceStateOf(failedBot)).toBe("failed");
     expect(botPillToneOf(failedBot)).toBe("err");
     expect(botDotClassOf("builder", failedBot)).toBe("crew-sdot crew-sdot-err");
-    expect(botBadgeClassOf("builder", failedBot)).toBe("crew-sbadge crew-sbadge-err");
 
     expect(botFaceStateOf(approvalBot)).toBe("waiting");
     expect(botPillToneOf(approvalBot)).toBe("warn");
     expect(botDotClassOf("reviewer", approvalBot)).toBe("crew-sdot crew-sdot-warn");
-    expect(botBadgeClassOf("reviewer", approvalBot)).toBe("crew-sbadge crew-sbadge-waiting");
 
     const { container } = render(
       <div>
-        <ThreadBotStrip bots={[failedBot, approvalBot]} selectedBotId={null} onSelectBot={vi.fn()} />
-        <ThreadDelegationCard bots={[failedBot, approvalBot]} onSelectBot={vi.fn()} />
+        <ThreadDelegationCard bots={[failedBot, approvalBot]} onSelectBot={noop} />
         <BotSessionPanel bot={failedBot} threadId="t-states" projectId="proj-1" />
       </div>,
     );
 
+    await userEvent.click(within(screen.getByRole("region", { name: "Delegated bots" })).getByRole("button", { expanded: false }));
     expect(container.querySelector('.bf-root[data-role="builder"][data-state="failed"]')).not.toBeNull();
     expect(container.querySelector('.bf-root[data-role="reviewer"][data-state="waiting"]')).not.toBeNull();
-    expect(container.querySelector(".crew-sbadge-err")).not.toBeNull();
-    expect(container.querySelector(".crew-sbadge-waiting")).not.toBeNull();
     expect(container.querySelectorAll(".crew-sdot-err").length).toBeGreaterThanOrEqual(2);
     expect(container.querySelectorAll(".crew-sdot-warn").length).toBeGreaterThanOrEqual(1);
     expect(container.querySelectorAll(".crew-fpill-err").length).toBeGreaterThanOrEqual(2);
     expect(container.querySelectorAll(".crew-fpill-warn").length).toBeGreaterThanOrEqual(1);
 
-    const refreshNeedsSpy = vi.spyOn(crewFeature, "refreshNeedsYou").mockImplementation(() => undefined);
-    const refreshApprovalsSpy = vi
-      .spyOn(useWorkspace.getState(), "refreshApprovals")
-      .mockResolvedValue(undefined);
-    vi.spyOn(crewFeature, "getThreadBots").mockResolvedValue({
+    useConnection.setState({ crewPreview: true });
+    const server = new FakeCrewServer().setThreadBots("t-states", {
       thread_id: "t-states",
       state: "dispatched",
       bots: [approvalBot],
     });
-    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
+    const shared = render(
+      <crewFeature.NeedsYouShared>
+        <div />
+      </crewFeature.NeedsYouShared>,
+    );
+    await vi.waitFor(() => expect(server.needsYouReads).toBe(1));
 
     const { result } = renderHook(() => useThreadCrewChannel("t-states", true));
     await vi.waitFor(() => {
       expect(result.current.waitingCount).toBe(1);
     });
-    expect(refreshNeedsSpy).toHaveBeenCalledTimes(1);
-    expect(refreshApprovalsSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(server.needsYouReads).toBeGreaterThanOrEqual(2);
+      expect(server.approvalsReads).toBe(1);
+    });
+    shared.unmount();
   });
 
   it("useComposerCrew syncs explicit Solo mode to backend, persists across thread switches/reloads, gates Proposed/Probing, and warns on non-mention dispatched attachments", async () => {
@@ -1004,24 +928,10 @@ describe("Chief-of-Staff thread Crew components", () => {
       },
     }));
 
-    const threadA: Thread = {
-      id: "t-solo-a",
-      project_id: "proj-ready",
-      title: "Solo thread",
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    };
-    const threadB: Thread = { ...threadA, id: "t-team-b", title: "Team thread" };
+    const threadA = makeThread({ id: "t-solo-a", project_id: "proj-ready", title: "Solo thread" });
+    const threadB = { ...threadA, id: "t-team-b", title: "Team thread" };
 
-    const postSpy = vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValue({
+    const server = new FakeCrewServer().setDefaultChannelPost({
       thread_id: threadA.id,
       state: "cos_direct",
       target: { kind: "cos_direct" },
@@ -1030,10 +940,10 @@ describe("Chief-of-Staff thread Crew components", () => {
       delegated_bots: [],
     });
 
-    const setError = vi.fn();
+    const setError = recordCalls<[string | null]>();
     rememberInitialThreadMode(threadA.id, "solo");
     const { result, rerender, unmount } = renderHook(
-      ({ t }: { t: Thread }) => useComposerCrew(t, false, false, setError),
+      ({ t }: { t: Thread }) => useComposerCrew(t, false, false, setError.fn),
       { initialProps: { t: threadA } },
     );
 
@@ -1043,14 +953,17 @@ describe("Chief-of-Staff thread Crew components", () => {
       outcome = await result.current.routeChannelPost("Just edit this file");
     });
     expect(outcome).toBe("admit");
-    expect(postSpy).toHaveBeenCalledWith(threadA.id, {
-      project_id: threadA.project_id,
-      text: "Just edit this file",
-      mode: "solo",
-      reply_to_task_id: null,
-      run_solo_once: false,
-      estimated_files: null,
-      requires_new_test: false,
+    expect(server.channelPosts[0]).toEqual({
+      threadId: threadA.id,
+      body: {
+        project_id: threadA.project_id,
+        text: "Just edit this file",
+        mode: "solo",
+        reply_to_task_id: null,
+        run_solo_once: false,
+        estimated_files: null,
+        requires_new_test: false,
+      },
     });
 
     // Switching away to threadB and back to threadA preserves Solo mode.
@@ -1062,12 +975,12 @@ describe("Chief-of-Staff thread Crew components", () => {
 
     // Full unmount/remount (reload) still restores Solo mode.
     unmount();
-    const remounted = renderHook(() => useComposerCrew(threadA, false, false, setError));
+    const remounted = renderHook(() => useComposerCrew(threadA, false, false, setError.fn));
     expect(remounted.result.current.mode).toBe("solo");
     remounted.unmount();
 
     // Non-mention dispatched post with attachments warns instead of silently stranding attachments.
-    postSpy.mockResolvedValueOnce({
+    server.queueChannelPost({
       thread_id: threadB.id,
       state: "dispatched",
       target: { kind: "continue", task_id: "task-1", bot_id: "build" },
@@ -1075,17 +988,17 @@ describe("Chief-of-Staff thread Crew components", () => {
       stale_reasons: [],
       delegated_bots: [],
     });
-    const teamHook = renderHook(() => useComposerCrew(threadB, false, false, setError));
+    const teamHook = renderHook(() => useComposerCrew(threadB, false, false, setError.fn));
     await act(async () => {
       outcome = await teamHook.result.current.routeChannelPost("continue", true);
     });
     expect(outcome).toBe("dispatched");
-    expect(setError).toHaveBeenCalledWith(expect.stringContaining("without forwarding attachments"));
+    expect(setError.last()?.[0]).toContain("without forwarding attachments");
     teamHook.unmount();
 
     // Proposed profiles show SetupTeamBanner and block Team posts instead of overwriting to unconfigured.
     const proposedThread: Thread = { ...threadB, id: "t-prop", project_id: "proj-proposed" };
-    postSpy.mockResolvedValueOnce({
+    server.queueChannelPost({
       thread_id: proposedThread.id,
       state: "setup_gate",
       target: { kind: "setup_gate" },
@@ -1093,29 +1006,26 @@ describe("Chief-of-Staff thread Crew components", () => {
       stale_reasons: [],
       delegated_bots: [],
     });
-    const propError = vi.fn();
-    const propHook = renderHook(() => useComposerCrew(proposedThread, false, false, propError));
+    const propError = recordCalls<[string | null]>();
+    const propHook = renderHook(() => useComposerCrew(proposedThread, false, false, propError.fn));
     expect(propHook.result.current.setupBanner).not.toBeNull();
     await act(async () => {
       outcome = await propHook.result.current.routeChannelPost("Review my code");
     });
     expect(outcome).toBe("blocked");
-    expect(propError).toHaveBeenCalledWith(expect.stringContaining("proposed team setup"));
+    expect(propError.last()?.[0]).toContain("proposed team setup");
     expect(crewFeature.useCrewProfiles.getState().projects["proj-proposed"]?.status).toBe("proposed");
     propHook.unmount();
   });
 
   it("useThreadCrewChannel clears bots and channelState immediately on threadId switch while enabled", async () => {
     let resolveSecond: ((value: { thread_id: string; state: "idle"; bots: DelegatedBotSummary[] }) => void) | null = null;
-    vi.spyOn(crewFeature, "getThreadBots").mockImplementation((id) => {
-      if (id === "t-first") {
-        return Promise.resolve({ thread_id: "t-first", state: "dispatched", bots: SAMPLE_BOTS });
-      }
-      return new Promise((resolve) => {
-        resolveSecond = resolve;
-      });
-    });
-    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
+    new FakeCrewServer()
+      .setThreadBots("t-first", { thread_id: "t-first", state: "dispatched", bots: SAMPLE_BOTS })
+      .setThreadBots(
+        "t-second",
+        () => new Promise((resolve) => { resolveSecond = resolve; }),
+      );
 
     const { result, rerender } = renderHook(
       ({ id }: { id: string }) => useThreadCrewChannel(id, true),
@@ -1150,26 +1060,10 @@ describe("Chief-of-Staff thread Crew components", () => {
         },
       },
     }));
-    const makeThread = (id: string): Thread => ({
-      id,
-      project_id: "proj-stale",
-      title: `Thread ${id}`,
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    });
-    const setError = vi.fn();
-    vi.spyOn(crewFeature.useCrewProfiles.getState(), "hydrateProject").mockImplementation(async (projectId) =>
-      crewFeature.useCrewProfiles.getState().getProjectProfile(projectId),
-    );
-    const postSpy = vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValue({
+    const staleThread = (id: string) =>
+      makeThread({ id, project_id: "proj-stale", title: `Thread ${id}` });
+    const setError = recordCalls<[string | null]>();
+    const server = new FakeCrewServer().setDefaultChannelPost({
       thread_id: "t-solo-1",
       state: "idle",
       target: { kind: "cos_direct" },
@@ -1179,8 +1073,8 @@ describe("Chief-of-Staff thread Crew components", () => {
     });
 
     const { result, rerender } = renderHook(
-      ({ thread }: { thread: Thread }) => useComposerCrew(thread, false, false, setError),
-      { initialProps: { thread: makeThread("t-solo-1") } },
+      ({ thread }: { thread: Thread }) => useComposerCrew(thread, false, false, setError.fn),
+      { initialProps: { thread: staleThread("t-solo-1") } },
     );
 
     expect(result.current.mode).toBe("team");
@@ -1196,15 +1090,15 @@ describe("Chief-of-Staff thread Crew components", () => {
       firstOutcome = await result.current.routeChannelPost("Quick solo question");
     });
     expect(firstOutcome).toBe("admit");
-    expect(postSpy).toHaveBeenCalledWith(
-      "t-solo-1",
-      expect.objectContaining({ mode: "solo", run_solo_once: true }),
-    );
+    expect(server.channelPosts[0]).toMatchObject({
+      threadId: "t-solo-1",
+      body: { mode: "solo", run_solo_once: true },
+    });
     // After one solo send, soloOnce and modeOverride reset back to Team mode (including shared thread state).
     expect(result.current.mode).toBe("team");
     expect(result.current.setupBanner).not.toBeNull();
-    rerender({ thread: makeThread("t-solo-2") });
-    rerender({ thread: makeThread("t-solo-1") });
+    rerender({ thread: staleThread("t-solo-2") });
+    rerender({ thread: staleThread("t-solo-1") });
     expect(result.current.mode).toBe("team");
     expect(result.current.setupBanner).not.toBeNull();
 
@@ -1214,26 +1108,16 @@ describe("Chief-of-Staff thread Crew components", () => {
     toggleView.unmount();
     expect(result.current.mode).toBe("solo");
 
-    rerender({ thread: makeThread("t-solo-2") });
+    rerender({ thread: staleThread("t-solo-2") });
     expect(result.current.mode).toBe("team");
   });
 
   it("useThreadBotPanelTabs gives bot.worktree precedence over parent thread branch and keys BotSessionPanel by threadId:botId", () => {
-    const parentThread: Thread = {
+    const parentThread = makeThread({
       id: "t-parent-1",
-      project_id: "proj-1",
       title: "Parent",
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
       worktree: { path: "/repo-wt/parent", branch: "wt/parent-branch", base: "main" },
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    };
+    });
     const botWithOwnWorktree: DelegatedBotSummary = {
       ...SAMPLE_BOTS[1]!,
       worktree: "wt/bot-builder",
@@ -1267,52 +1151,44 @@ describe("Chief-of-Staff thread Crew components", () => {
     render(<>{result.current.renderBotTab("build")}</>);
     expect(screen.getByText("wt/parent-branch")).toBeVisible();
   });
+
   it("useThreadBotPanelTabs Stop button stops ONLY the bot via stopThreadBot (never api.cancelRun on parent CoS)", async () => {
     const user = userEvent.setup();
-    const cancelRunSpy = vi.spyOn(api, "cancelRun").mockResolvedValue(undefined);
-    const stopBotSpy = vi.spyOn(crewFeature, "stopThreadBot").mockResolvedValue({
+    const server = new FakeCrewServer().setStopBot("t-stop", "build", {
       thread_id: "t-stop",
       state: "dispatched",
       bots: SAMPLE_BOTS.map((b) =>
         b.bot_id === "build" ? { ...b, state: "paused", status_label: "Stopped" } : b,
       ),
     });
-    const refreshThread = vi.fn().mockResolvedValue(undefined);
-    const refreshBots = vi.fn();
+    const refreshThread = recordAsyncCalls<[string]>();
+    const refreshBots = recordCalls<[]>();
 
     // Case 1: Parent CoS is IDLE (active_run === null) while Builder is executing -> Stop button still appears & stops Builder!
-    const idleParent: Thread = {
+    const idleParent = makeThread({
       id: "t-stop",
-      project_id: "proj-1",
       title: "CoS",
-      engine: "claude",
       model: null,
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-11T00:00:00Z",
-      updated_at: "2026-12-11T00:00:00Z",
-      active_run: null,
       last_run_state: "completed",
-    };
+    });
     const { result, rerender } = renderHook(
       ({ thread }) =>
         useThreadBotPanelTabs({
           threadId: thread.id,
           thread,
           bots: SAMPLE_BOTS,
-          onRefreshThread: refreshThread,
-          onRefreshBots: refreshBots,
+          onRefreshThread: refreshThread.fn,
+          onRefreshBots: refreshBots.fn,
         }),
       { initialProps: { thread: idleParent } },
     );
 
     const { unmount } = render(<>{result.current.renderBotTab("build")}</>);
-    const stopBtn = screen.getByRole("button", { name: "Stop bot" });
-    await user.click(stopBtn);
-    expect(stopBotSpy).toHaveBeenCalledWith("t-stop", "build");
-    expect(cancelRunSpy).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Stop bot" }));
+    await vi.waitFor(() => {
+      expect(server.stoppedBots).toEqual([{ threadId: "t-stop", botId: "build" }]);
+    });
+    expect(server.cancelledRuns).toEqual([]);
     unmount();
 
     // Case 2: Parent CoS is ACTIVE (active_run !== null) -> Stop button STILL stops ONLY Builder, never parent CoS run!
@@ -1330,44 +1206,45 @@ describe("Chief-of-Staff thread Crew components", () => {
     rerender({ thread: activeParent });
     render(<>{result.current.renderBotTab("build")}</>);
     await user.click(screen.getByRole("button", { name: "Stop bot" }));
-    expect(stopBotSpy).toHaveBeenCalledTimes(2);
-    expect(cancelRunSpy).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(server.stoppedBots).toHaveLength(2);
+    });
+    expect(server.cancelledRuns).toEqual([]);
   });
 
   it("ThreadDelegationCard renders Stop all when bots are live and useThreadCrewChannel wires stopBot / stopAll", async () => {
     const user = userEvent.setup();
-    const onStopAll = vi.fn().mockResolvedValue(undefined);
+    const onStopAll = recordAsyncCalls<[]>();
     const { rerender } = render(
-      <ThreadDelegationCard bots={SAMPLE_BOTS} onSelectBot={vi.fn()} onStopAll={onStopAll} />,
+      <ThreadDelegationCard bots={SAMPLE_BOTS} onSelectBot={noop} onStopAll={onStopAll.fn} />,
     );
-    const stopAllBtn = screen.getByRole("button", { name: "Stop all" });
-    await user.click(stopAllBtn);
-    expect(onStopAll).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Stop all" }));
+    expect(onStopAll.count()).toBe(1);
 
     // Dormant bots hide Stop all control.
     const dormant = SAMPLE_BOTS.map((b) => ({ ...b, state: "dormant" as const, status_label: "Done" }));
-    rerender(<ThreadDelegationCard bots={dormant} onSelectBot={vi.fn()} onStopAll={onStopAll} />);
+    rerender(<ThreadDelegationCard bots={dormant} onSelectBot={noop} onStopAll={onStopAll.fn} />);
     expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
 
     // useThreadCrewChannel stopBot / stopAll call new endpoints and reconcile immediately.
-    vi.spyOn(crewFeature, "getThreadBots").mockResolvedValue({
-      thread_id: "t-chan-stop",
-      state: "dispatched",
-      bots: SAMPLE_BOTS,
-    });
-    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
-    const stopBotSpy = vi.spyOn(crewFeature, "stopThreadBot").mockResolvedValue({
-      thread_id: "t-chan-stop",
-      state: "dispatched",
-      bots: SAMPLE_BOTS.map((b) =>
-        b.bot_id === "build" ? { ...b, state: "paused", status_label: "Stopped" } : b,
-      ),
-    });
-    const stopAllSpy = vi.spyOn(crewFeature, "stopAllThreadBots").mockResolvedValue({
-      thread_id: "t-chan-stop",
-      state: "idle",
-      bots: dormant,
-    });
+    const server = new FakeCrewServer()
+      .setThreadBots("t-chan-stop", {
+        thread_id: "t-chan-stop",
+        state: "dispatched",
+        bots: SAMPLE_BOTS,
+      })
+      .setStopBot("t-chan-stop", "build", {
+        thread_id: "t-chan-stop",
+        state: "dispatched",
+        bots: SAMPLE_BOTS.map((b) =>
+          b.bot_id === "build" ? { ...b, state: "paused", status_label: "Stopped" } : b,
+        ),
+      })
+      .setStopAll("t-chan-stop", {
+        thread_id: "t-chan-stop",
+        state: "idle",
+        bots: dormant,
+      });
 
     const { result } = renderHook(() => useThreadCrewChannel("t-chan-stop", true));
     await vi.waitFor(() => expect(result.current.bots.length).toBe(SAMPLE_BOTS.length));
@@ -1375,13 +1252,13 @@ describe("Chief-of-Staff thread Crew components", () => {
     await act(async () => {
       await result.current.stopBot("build");
     });
-    expect(stopBotSpy).toHaveBeenCalledWith("t-chan-stop", "build");
+    expect(server.stoppedBots).toEqual([{ threadId: "t-chan-stop", botId: "build" }]);
     expect(result.current.bots.find((b) => b.bot_id === "build")?.state).toBe("paused");
 
     await act(async () => {
       await result.current.stopAll();
     });
-    expect(stopAllSpy).toHaveBeenCalledWith("t-chan-stop");
+    expect(server.stoppedAll).toEqual(["t-chan-stop"]);
     expect(result.current.channelState).toBe("idle");
     expect(result.current.bots.every((b) => b.state === "dormant")).toBe(true);
   });
@@ -1408,23 +1285,14 @@ describe("Chief-of-Staff thread Crew components", () => {
         },
       },
     }));
-    const threadProp: Thread = {
+    const threadProp = makeThread({
       id: "t-prop",
       project_id: "proj-prop",
       title: "Proposed project",
-      engine: "claude",
       model: null,
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-11T00:00:00Z",
-      updated_at: "2026-12-11T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    };
-    const setError = vi.fn();
-    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+    });
+    const setError = recordCalls<[string | null]>();
+    const server = new FakeCrewServer().queueChannelPost({
       thread_id: threadProp.id,
       state: "setup_gate",
       target: { kind: "setup_gate" },
@@ -1432,7 +1300,7 @@ describe("Chief-of-Staff thread Crew components", () => {
       stale_reasons: [],
       delegated_bots: [],
     });
-    const { result: propHook } = renderHook(() => useComposerCrew(threadProp, false, false, setError));
+    const { result: propHook } = renderHook(() => useComposerCrew(threadProp, false, false, setError.fn));
     expect(propHook.current.setupBanner).not.toBeNull();
     let propOutcome: ChannelRouteOutcome = "admit";
     await act(async () => {
@@ -1480,9 +1348,9 @@ describe("Chief-of-Staff thread Crew components", () => {
         />
       </TimelineThread.Provider>,
     );
-    await user.click(screen.getByRole("button", { name: "Reply to Builder task task-reply-42" }));
+    await user.click(screen.getByRole("button", { name: "Reply to Builder about this task" }));
 
-    const postSpy = vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+    server.queueChannelPost({
       thread_id: threadReady.id,
       state: "dispatched",
       target: { kind: "reply_to_task", task_id: "task-reply-42", bot_id: "build" },
@@ -1491,7 +1359,7 @@ describe("Chief-of-Staff thread Crew components", () => {
       delegated_bots: [],
     });
     const { result: replyHook } = renderHook(() =>
-      useComposerCrew(threadReady, false, false, vi.fn()),
+      useComposerCrew(threadReady, false, false, noop),
     );
     expect(replyHook.current.replyBanner).not.toBeNull();
     let replyOutcome: ChannelRouteOutcome = "admit";
@@ -1499,14 +1367,13 @@ describe("Chief-of-Staff thread Crew components", () => {
       replyOutcome = await replyHook.current.routeChannelPost("Also update the docs");
     });
     expect(replyOutcome).toBe("dispatched");
-    expect(postSpy).toHaveBeenCalledWith(
-      threadReady.id,
-      expect.objectContaining({
+    expect(server.channelPosts.at(-1)).toMatchObject({
+      threadId: threadReady.id,
+      body: {
         reply_to_task_id: "task-reply-42",
         text: "Also update the docs",
-      }),
-    );
+      },
+    });
     expect(useCrewReplyTargets.getState().byThread[threadReady.id]).toBeUndefined();
   });
-
 });

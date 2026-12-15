@@ -5,6 +5,7 @@ import type { TerminalInfo } from "../../../api/types";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
+import { subscribeVisibility } from "./perf/visibility";
 
 const MAIN = "main";
 
@@ -27,6 +28,7 @@ export function TerminalBar({ threadId, onOpen }: { threadId: string; onOpen(): 
     if (away) return;
     let live = true;
     let empty = 0;
+    let reading = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       try {
@@ -40,16 +42,35 @@ export function TerminalBar({ threadId, onOpen }: { threadId: string; onOpen(): 
       }
     };
     const next = () => {
-      if (!live) return;
-      timer = setTimeout(async () => {
-        if (!document.hidden) await read();
-        next();
+      clearTimeout(timer);
+      timer = undefined;
+      if (!live || document.hidden) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        poll();
       }, Math.min(BAR_POLL_MS * 2 ** Math.min(empty, 3), BAR_POLL_MAX_MS));
     };
-    void read().then(next);
+    const poll = () => {
+      if (!live || document.hidden || reading) return;
+      reading = true;
+      void read().finally(() => {
+        reading = false;
+        next();
+      });
+    };
+    const stopVisibility = subscribeVisibility(() => {
+      if (document.hidden) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        poll();
+      }
+    });
+    poll();
     return () => {
       live = false;
       clearTimeout(timer);
+      stopVisibility();
     };
   }, [threadId, away, revealed]);
   if (count === 0) return null;

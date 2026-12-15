@@ -31,13 +31,9 @@ test("an existing folder is added from the browse list, through its rows and the
   // The browse listing names the parent row for the folder it climbs to, so the row at my-repo is named for home.
   const home = (await service.api<{ path: string }>("GET", "/api/fs/browse")).path;
   await page.goto(service.page);
-  await page.getByRole("button", { name: "Skip for now" }).click();
-  // The shipped empty home is the Welcome page; its Projects section adds a folder.
-  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering", level: 1 })).toBeVisible();
-  const projects = page.getByRole("region", { name: "Projects" });
-  // The Welcome page's Add a folder opens the add-project palette on its browse list.
+  await expect(page.getByRole("heading", { name: "Open a project", level: 1 })).toBeVisible();
   const browsed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/fs/browse");
-  await projects.getByRole("button", { name: "Add a folder" }).click();
+  await page.getByRole("button", { name: "Open folder" }).click();
   await browsed;
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const field = palette.getByLabel("Folder path");
@@ -49,7 +45,7 @@ test("an existing folder is added from the browse list, through its rows and the
   const repoRow = palette.locator(".add-project-entry").filter({ has: page.getByRole("button", { name: /^my-repo/ }) });
   const folderRow = palette.locator(".add-project-entry").filter({ has: page.getByRole("button", { name: "my-folder", exact: true }) });
   await expect(repo).toBeVisible();
-  await expect(repoRow.locator(".add-project-git-badge")).toHaveText("Git repo");
+  await expect(repoRow.getByText("Git repo", { exact: true })).toHaveText("Git repo");
   await expect(palette.getByRole("button", { name: "Add my-repo" })).toBeVisible();
   await expect(folder).toBeVisible();
   await expect(folderRow).not.toContainText("Folder");
@@ -76,7 +72,7 @@ test("an existing folder is added from the browse list, through its rows and the
   // An untrusted project lands on the trust step, as the typed-path add does.
   await expect(page.getByRole("button", { name: "Trust folder" })).toBeVisible();
   await page.getByRole("button", { name: "Trust folder" }).click();
-  await expect(page.locator(".hero-project")).toHaveText("my-folder");
+  await expect(page.locator(".hero-project")).toHaveAccessibleName("my-folder");
   // The folder stays where it is: no repository was made of it.
   expect(existsSync(join(service.folder, ".git"))).toBe(false);
 });
@@ -93,6 +89,7 @@ test("adding the same folder twice is refused", async ({ page }) => {
   await expect(field).toHaveValue(HOME);
 
   // The typed path names the folder that is already a project.
+  await expect(palette.getByRole("button", { name: "my-folder", exact: true })).toBeVisible();
   await field.fill("~/my-folder");
   await field.press("Enter");
   await expect(palette.getByRole("alert")).toHaveText("This folder is already a project.");

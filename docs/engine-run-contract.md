@@ -75,8 +75,8 @@ The shared run-end guard in `crates/orbyn-core/src/agents/driver/host/run.rs` ch
 
 Claude and Codex reproduce both steps with their fake engine in `crates/orbynd/src/bin/orbyn_fake_engine/`:
 a background task still running when the turn's result arrives, and a leftover turn ahead of the prompt.
-The Claude cases are `[agent-finish]` and `[leftover]` in `crates/orbynd/tests/workflows.rs`, and the
+The Claude cases are `[agent-finish]` and `[leftover]` in `crates/orbynd/tests/issues/workflows.rs`, and the
 mapper unit tests in `driver/claude/tests.rs`. The Codex cases (`[bg-agent-*]`, `[stale-turn]`) are in
-`crates/orbynd/tests/drivers.rs` and the driver unit tests under `crates/orbyn-core/src/agents/driver/`.
+`crates/orbynd/tests/engines/drivers/mod.rs` and the driver unit tests under `crates/orbyn-core/src/agents/driver/`.
 ACP and AG-UI have no background or leftover case, because their protocols carry no such signal; they test foreign-session
-or foreign-run frames (`[stray]`) and the stop-reason and error cases in `crates/orbynd/tests/drivers.rs`.
+or foreign-run frames (`[stray]`) and the stop-reason and error cases in `crates/orbynd/tests/engines/drivers/mod.rs`.

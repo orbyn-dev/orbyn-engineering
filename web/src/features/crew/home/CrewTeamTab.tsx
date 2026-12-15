@@ -1,11 +1,12 @@
-import type { JSX } from "react";
+import { useMemo, type JSX } from "react";
 import type { Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
-import { BotFace, BotStatusPill, type BotState } from "../bot-faces";
-import { BOT_ROLE_LABELS, toCanonicalBotRole } from "./botRole";
+import { NativeButton, StatusPill } from "../../../ui/native";
+import { BotFace } from "../bot-faces";
+import { resolveCrewRoleCard } from "../redesign/crewRedesignModel";
+import { BOT_ROLE_LABELS } from "./botRole";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { TeamRequests, TeamResults, TeamWork } from "./TeamOverview";
 import { toWireProvider } from "./crewProfileCodec";
@@ -16,12 +17,7 @@ import {
   type ProjectSetupStatus,
 } from "./crewProfileStore";
 import { CrewTeamSessionPicker } from "./CrewTeamSessionPicker";
-import {
-  presenceTaskLine,
-  type LiveTeamSession,
-  type TeamPresenceByRole,
-  type TeamSnapshot,
-} from "./useCrewTeamPresence";
+import type { TeamSnapshot } from "./useCrewTeamPresence";
 
 export interface CrewTeamTabProps {
   projectId: string | null;
@@ -34,34 +30,13 @@ export interface CrewTeamTabProps {
   onSetupProject(projectId: string): void;
 }
 
-interface CardPresence {
-  state: BotState;
-  pillLabel: string;
-  taskLine: string;
-  sessions: readonly LiveTeamSession[];
-}
-
-function cardPresence(
-  role: CrewRoleConfig,
-  presence: TeamPresenceByRole,
-): CardPresence {
-  const canonical = toCanonicalBotRole(role.role);
-  const live = presence[canonical];
-  if (live && live.sessions.length > 0) {
-    return {
-      state: live.state,
-      pillLabel: live.label,
-      taskLine: presenceTaskLine(live.sessions, role.responsibility),
-      sessions: live.sessions,
-    };
-  }
-
-  return {
-    state: "idle",
-    pillLabel: "Idle",
-    taskLine: role.responsibility,
-    sessions: [],
-  };
+function needsSetup(status: ProjectSetupStatus): boolean {
+  return (
+    status === "unconfigured" ||
+    status === "stale" ||
+    status === "proposed" ||
+    status === "probing"
+  );
 }
 
 export function CrewTeamTab({
@@ -74,107 +49,144 @@ export function CrewTeamTab({
   onEditRole,
   onSetupProject,
 }: CrewTeamTabProps): JSX.Element {
-  const global = useCrewProfiles((state) => state.global);
-  const storedProjects = useCrewProfiles((state) => state.projects);
+  const globalRoles = useCrewProfiles((state) => state.global.roles);
+  const globalBotAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const activeProfile = useCrewProfiles((state) =>
+    projectId ? state.projects[projectId] : undefined,
+  );
   const byEngine = useModelStore((state) => state.byEngine);
 
-  const activeProfile = projectId ? storedProjects[projectId] : undefined;
+  const selectedProject = useMemo(
+    () => (projectId ? projects.find((project) => project.id === projectId) : undefined),
+    [projectId, projects],
+  );
+
+  // Narrow selector returns a primitive string so unrelated project profile updates never re-render this tab.
+  const bannerKey = useCrewProfiles((state) => {
+    const statusOf = (id: string): ProjectSetupStatus =>
+      state.projects[id]?.status ?? "unconfigured";
+    const target = selectedProject && needsSetup(statusOf(selectedProject.id)) ? selectedProject : null;
+    return target ? `${target.id}::${statusOf(target.id)}` : "";
+  });
+
+  const [bannerProjectId, bannerStatus] = bannerKey
+    ? (bannerKey.split("::") as [string, ProjectSetupStatus])
+    : [null, null];
+  const bannerProject = bannerProjectId
+    ? projects.find((project) => project.id === bannerProjectId)
+    : undefined;
+
   const resolvedRoles =
     activeProfile && !activeProfile.useGlobalDefaults
       ? activeProfile.roles
-      : global.roles;
-  const roles = resolvedRoles.filter((role) => role.enabled);
+      : globalRoles;
+  const roles = useMemo(
+    () => resolvedRoles.filter((role) => role.enabled),
+    [resolvedRoles],
+  );
+
   const uiAnimations = useUi((state) => state.botAnimations);
-  const animated = !team.connection && uiAnimations && global.botAnimations !== "off";
+  const animated = !team.connection && uiAnimations && globalBotAnimations !== "off";
 
-  const statusOf = (id: string): ProjectSetupStatus =>
-    storedProjects[id]?.status ?? "unconfigured";
-
-  const needsSetup = (status: ProjectSetupStatus) =>
-    status === "unconfigured" || status === "stale" || status === "proposed" || status === "probing";
-
-  const selectedProject = projectId
-    ? projects.find((project) => project.id === projectId)
-    : undefined;
-  const bannerProject =
-    selectedProject && needsSetup(statusOf(selectedProject.id))
-      ? selectedProject
-      : projects.find((project) => needsSetup(statusOf(project.id)));
-  const bannerStatus = bannerProject ? statusOf(bannerProject.id) : null;
+  const resolvedCards = useMemo(
+    () => roles.map((role) => resolveCrewRoleCard(role, team)),
+    [roles, team],
+  );
 
   return (
-    <div className="ch-body">
+    <div className="ch-body cr-hub-body">
       <TeamRequests needs={needs} onReview={onReviewRequest} />
       <TeamWork team={team} />
-      <section className="ch-overview">
+
+      <section className="ch-overview ch-roster">
         <h2>Your crew</h2>
-        <div className="ch-team-grid" role="list" aria-label="Crew team">
-          {roles.map((role) => {
-            const card = cardPresence(role, team.presence);
-            const unavailable = card.sessions.length === 0 && (team.connection || team.unavailable || team.pending);
-            const state = unavailable ? "idle" : card.state;
-            const label = team.connection === "offline" ? "Offline" : team.connection === "service-down" ? "Disconnected"
-              : team.connection === "refreshing" || team.pending ? "Refreshing…" : unavailable ? "Status unavailable" : card.pillLabel;
-            const canonical = toCanonicalBotRole(role.role);
+        {roles.length === 0 ? <p>No roles are enabled. Choose Add bot to set up this project.</p> : null}
+        <div
+          className="ch-team-grid cr-team-grid"
+          role="list"
+          aria-label="Crew team"
+        >
+          {resolvedCards.map((card) => {
+            const { role, canonical, state, pillLabel, tone, taskLine, sessions, unavailable } =
+              card;
             return (
               <article
                 key={role.id}
-                className="ch-bot-card"
+                className="ch-bot-card cr-bot-card"
                 role="listitem"
                 aria-label={role.name}
                 data-presence={unavailable ? "unknown" : state}
               >
-                <div className="ch-bot-avatar">
-                  <BotStatusPill
-                    className="ch-bot-floating-pill"
-                    role={canonical}
-                    state={state}
-                    label={label}
-                    animated={animated && !unavailable}
-                    phaseSeed={role.id}
-                  />
-                  <BotFace
-                    role={canonical}
-                    state={state}
-                    size={48}
-                    reaction={team.reactions[canonical]}
-                    halo
-                    animated={animated && !unavailable}
-                    phaseSeed={role.id}
-                  />
+                <div className="ch-bot-head">
+                  <div className="ch-bot-identity">
+                    <BotFace
+                      role={canonical}
+                      state={state}
+                      size={32}
+                      reaction={team.reactions[canonical]}
+                      halo
+                      animated={animated && !unavailable}
+                      phaseSeed={sessions[0]?.botId ?? role.id}
+                    />
+                    <div className="ch-bot-titles">
+                      <h3 className="ch-card-title">{role.name}</h3>
+                      {role.name !== BOT_ROLE_LABELS[role.role] && (
+                        <span className="ch-card-role">{BOT_ROLE_LABELS[role.role]}</span>
+                      )}
+                    </div>
+                  </div>
+                  <StatusPill tone={tone} label={pillLabel} />
                 </div>
-                <h3 className="ch-card-title">{role.name}</h3>
-                <p className="ch-card-task">{BOT_ROLE_LABELS[role.role]}</p>
-                {!unavailable ? <div className="ch-card-actions">
-                  <CrewTeamSessionPicker
-                    roleName={role.name}
-                    sessions={card.sessions}
-                    onOpenSession={(threadId) => onOpenSession(role, threadId)}
-                  />
-                </div> : null}
-                <details className="ch-role-details">
-                  <summary>Bot details</summary>
-                  <span className="ch-model-pill">
-                    <ProviderLogo provider={role.provider} size={14} decorative />
-                    <span className="ch-model-pill-text">
-                      {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
-                    </span>
+
+                <span className="ch-model-pill cr-model-row">
+                  <ProviderLogo provider={role.provider} size={14} decorative />
+                  <span className="ch-model-pill-text">
+                    {role.provider} ·{" "}
+                    {formatCrewModelLabel(
+                      role.model,
+                      byEngine[toWireProvider(role.provider)]?.models,
+                    )}
                   </span>
-                  <p className="ch-card-task">{team.connection ? role.responsibility : card.taskLine}</p>
-                  <Button tone="quiet" small onClick={() => onEditRole(projectId)}>Edit</Button>
-                </details>
+                </span>
+
+                <p className="ch-card-resp">{taskLine}</p>
+
+                <div className="ch-card-footer">
+                  <div className="cr-card-actions-left">
+                    <NativeButton
+                      variant="secondary"
+                      size="sm"
+                      className="cr-pill-btn"
+                      onClick={() => onEditRole(projectId)}
+                    >
+                      Edit
+                    </NativeButton>
+                    {!unavailable ? (
+                      <CrewTeamSessionPicker
+                        roleName={role.name}
+                        sessions={sessions}
+                        onOpenSession={(threadId) => onOpenSession(role, threadId)}
+                      />
+                    ) : null}
+                  </div>
+                </div>
               </article>
             );
           })}
         </div>
       </section>
+
       <TeamResults team={team} />
 
       {bannerProject ? (
-        <section className="ch-setup-banner" aria-label="Project team setup">
+        <section
+          className="ch-setup-banner cr-setup-banner"
+          aria-label="Project team setup"
+        >
           <BotFace
             role="chief_of_staff"
-            state="thinking"
+            phaseSeed="chief"
+            state={bannerStatus === "probing" ? "thinking" : "idle"}
             size={28}
             halo
             animated={animated}
@@ -192,13 +204,14 @@ export function CrewTeamTab({
             <span>Chief of Staff can scan this repository and propose roles.</span>
           </div>
           <div className="ch-banner-actions">
-            <Button
-              tone="primary"
-              small
+            <NativeButton
+              variant="primary"
+              size="sm"
+              className="cr-pill-btn"
               onClick={() => onSetupProject(bannerProject.id)}
             >
               Set up with Chief of Staff
-            </Button>
+            </NativeButton>
           </div>
         </section>
       ) : null}

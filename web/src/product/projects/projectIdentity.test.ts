@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { deriveProjectIdentity, PROJECT_ICON_COLORS } from "./projectIdentity";
 

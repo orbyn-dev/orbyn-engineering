@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { FlowCell } from "../../../../generated/FlowCell";
 import type { FlowTaskRow } from "../../../../generated/FlowTaskRow";

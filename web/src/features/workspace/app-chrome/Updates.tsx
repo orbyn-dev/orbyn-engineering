@@ -8,7 +8,7 @@ import {
   type UpdateRun,
   type UpdateRunStep,
 } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { Markdown } from "../../content";
 import { Dialog } from "../../../ui/Dialog";
 import { Logo, LogoTile } from "../../../product/ui/Logo";
@@ -135,20 +135,20 @@ export function UpdateEverythingDialog({ onClose }: { onClose(): void }) {
       className="update-dialog"
       footer={
         <>
-          <Button onClick={onClose}>Not now</Button>
-          <Button
-            tone="primary"
+          <NativeButton onClick={onClose}>Not now</NativeButton>
+          <NativeButton
+            variant="primary"
             busy={applying}
             disabled={locked || (count === 0 && !failed)}
             onClick={() => void runAllUpdates()}
           >
             {failed ? "Retry" : "Update everything"}
-          </Button>
+          </NativeButton>
         </>
       }
     >
       <p className="update-intro">
-        Updates install one at a time; a running agent keeps going and picks up its CLI next turn.
+        {sources.app ? "Save Code files before the app restarts. Unsaved edits pause installation." : "Updates install one at a time. Running agents use the updated CLI on their next turn."}
       </p>
       {blocked ? <p className="update-reason">{blocked}</p> : null}
       {run ? <Steps steps={run.steps} /> : null}

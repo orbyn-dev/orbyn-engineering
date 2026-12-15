@@ -20,28 +20,21 @@ export const LAYOUT_CHOICES: readonly LayoutChoice[] = ["console", "ledger", "re
 /** The panel's own surfaces. A file opened from the left bar is a tab too (`FileTabId`). */
 export type BuiltinTab =
   | "diff"
-  | "memory"
-  | "details"
   | "terminal"
   | "browser"
   | "review"
   | "activity"
-  | "side"
-  | "crew"
   | "tools"
-  | "linked"
-  | "devices"
-  | "library"
-  | "gate";
+  | "crew"
+  | "devices";
 /** A file tab's id: `file:` and an encoded target (see `features/panels/files/fileTab.ts`). */
 export type FileTabId = `file:${string}`;
 /** A Crew bot session tab's id: `bot:` and the bot's id. */
 export type BotTab = `bot:${string}`;
 export type RightTab = BuiltinTab | FileTabId | BotTab;
-/** The panel's surfaces in their default order, the launcher's order: Pass 582 primary tabs first, then secondary tabs. */
+/** The panel's surfaces in their default order, the launcher's order: primary tabs first, then secondary tabs. */
 export const RIGHT_TAB_IDS: readonly BuiltinTab[] = [
-  "diff", "memory", "details", "terminal", "browser", "review",
-  "activity", "side", "crew", "tools", "linked", "devices", "library", "gate",
+  "diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices",
 ];
 
 export const isFileTab = (id: unknown): id is FileTabId => typeof id === "string" && id.length > 5 && id.startsWith("file:");
@@ -52,10 +45,10 @@ export const isDynamicTab = (id: unknown): id is FileTabId | BotTab => isFileTab
 export const isPanelTab = (id: unknown): id is RightTab => isDynamicTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
 
 /**
- * A saved order or closed set may be stale: unknown and repeated ids go (a Files tab saved before the left-bar
- * explorer goes with them), and missing surfaces return at the end, closed, except Crew, which a row saved before
- * it existed gets after Side chat where the designs put it. A dynamic tab (file or bot) in the order is open:
- * only a surface of the panel's own is ever "closed", a closed dynamic tab is simply gone.
+ * A saved order or closed set may be stale: unknown, removed, and repeated ids go (a Files tab saved before the
+ * left-bar explorer, or removed surfaces, go with them), and missing surfaces return at the end, closed. A dynamic
+ * tab (file or bot) in the order is open: only a surface of the panel's own is ever "closed", a closed dynamic tab
+ * is simply gone.
  */
 export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[]; closed: BuiltinTab[] } {
   const valid = (list: unknown): RightTab[] =>
@@ -64,9 +57,7 @@ export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[];
   const shut = valid(closed).filter((id): id is BuiltinTab => !isDynamicTab(id));
   // Every tab starts closed, so a thread's side panel starts with none; a saved row from before a tab existed has not seen it, so it starts closed too.
   for (const id of RIGHT_TAB_IDS) if (!saved.includes(id) && !shut.includes(id)) shut.push(id);
-  // A saved row from before Crew existed keeps it after Side chat, where the designs put it; the rest join at the end.
   const merged = [...saved];
-  if (!merged.includes("crew") && merged.includes("side")) merged.splice(merged.indexOf("side") + 1, 0, "crew");
   for (const id of RIGHT_TAB_IDS) if (!merged.includes(id)) merged.push(id);
   return { order: merged, closed: shut };
 }
@@ -274,6 +265,6 @@ export interface ThreadLayout {
 }
 
 export const DRAFT_LAYOUT = "draft";
-export type PaletteStart = "root" | "add-project" | "add-project-url" | "add-project-new" | "files" | "search";
+export type PaletteStart = "root" | "add-project" | "add-draft-project" | "add-project-url" | "add-project-new" | "files" | "search";
 
-export const DEFAULT_SIDEBAR_WIDTH = 224;
+export const DEFAULT_SIDEBAR_WIDTH = 248;

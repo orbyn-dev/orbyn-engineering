@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { WireThreadEvent } from "../../src/api/types";
+import type { EngineStatus, WireThreadEvent } from "../../src/api/types";
 import { send, settled, startProject, type Service } from "./service";
 
 /**
@@ -10,11 +10,11 @@ import { send, settled, startProject, type Service } from "./service";
  * `POST /api/threads/{id}/steer` 202 body; the queue is read back from `GET .../queue` and the log straight
  * from the service's own event stream.
  *
- * Fake, and only this: the engine process. Every run below is the repository's protocol double
+ * Every run below uses the repository's protocol double
  * (crates/orbynd/src/bin/orbyn-fake-engine) launched as the Codex binary, except the queued case, which
  * registers the same double as a custom ACP engine (`<double> acp`) because that driver has no mid-turn
- * input. No real Codex, Claude or ACP agent runs. There is no page.route, stub, sleep or skip: every wait is
- * on the service's own events or on the page's own state.
+ * input. After checking the normal queue path, the queued case simulates stale browser discovery by
+ * changing only the ACP steer flag. All writes, queue reads and events still come from the real service.
  *
  * One settle per case:
  * - delivered: the Codex double waits inside the turn for a steer, takes it, and answers what it was handed;
@@ -129,7 +129,36 @@ test("a steer the engine cannot take settles queued with the service's own queue
   expect(engine.tier).toBe("acp");
   const id = await threadOn(page, engine.id, "[hang]");
 
+  // With accurate discovery even the opposite shortcut must queue directly.
+  const direct = "queue directly on ACP";
+  const queue = page.getByLabel("Queued messages");
+  const writes: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && (path === `/api/threads/${id}/queue` || path === `/api/threads/${id}/steer`)) {
+      writes.push(path);
+    }
+  });
+  await box(page).fill(direct);
+  await box(page).press("ControlOrMeta+Enter");
+  await expect(queue.getByText(direct, { exact: true })).toBeVisible();
+  expect(writes).toEqual([`/api/threads/${id}/queue`]);
+  const addToTurn = queue.getByRole("button", { name: `Add to the running turn: ${direct}`, exact: true });
+  await expect(addToTurn).toHaveCount(0);
+
+  // Simulate a client with stale capabilities. The running ACP driver still has no input.
+  await page.route("**/api/engines", async route => {
+    const response = await route.fetch();
+    const engines = await response.json() as EngineStatus[];
+    await route.fulfill({ response, json: engines.map(item => item.id === engine.id
+      ? { ...item, capabilities: { ...item.capabilities, steer: true } }
+      : item) });
+  });
+  await page.reload();
+  await expect(addToTurn).toBeVisible();
+
   const answer = await steer(page, "hold this for the next turn");
+  expect(writes).toEqual([`/api/threads/${id}/queue`, `/api/threads/${id}/steer`]);
   expect(answer.state).toBe("queued");
   expect(answer.queued_message_id).toBeTruthy();
 
@@ -139,6 +168,8 @@ test("a steer the engine cannot take settles queued with the service's own queue
 
   // The service's queue row, named by the service's own answer, and the page's row drawn from that queue.
   const rows = await service.api<QueuedRow[]>("GET", `/api/threads/${id}/queue`);
+  expect(rows).toHaveLength(2);
+  expect(rows.find((row) => row.prompt === direct)).toMatchObject({ held: false });
   expect(rows.find((row) => row.id === answer.queued_message_id)).toMatchObject({
     prompt: "hold this for the next turn",
     held: false,

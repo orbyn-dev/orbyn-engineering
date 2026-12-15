@@ -61,7 +61,9 @@ beforeEach(() => {
 describe("the Browser start view's profiles, servers and recent pages", () => {
   it("says a private tab keeps its pages out of history, and says nothing otherwise", async () => {
     serveAll();
+    useUi.setState({ recentUrls: ["https://example.com/last-page"] });
     open({ isPrivate: true });
+    expect(screen.queryByRole("list", { name: "Recent pages" })).toBeNull();
     expect(await screen.findByText("This tab is private: its pages stay out of your history.")).toBeInTheDocument();
   });
 
@@ -71,17 +73,18 @@ describe("the Browser start view's profiles, servers and recent pages", () => {
     await waitFor(() => expect(calls.some((call) => call.path.includes("/browser-profiles"))).toBe(true));
     await screen.findByText(/Browser-ready localhost servers/);
     expect(screen.queryByText(/This tab is private/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
   });
 
   it("offers the saved profiles, disables one in use, and reports the one chosen", async () => {
     serveAll({ profiles: [{ id: "w", name: "Work", in_use: false }, { id: "h", name: "Home", in_use: true }] });
     const { setProfile } = open({ profile: "" });
-    const select = await screen.findByRole("combobox", { name: "Profile" });
+    const select = await screen.findByRole("button", { name: "Profile" });
+    await userEvent.click(select);
     expect(screen.getByRole("option", { name: "None, ends with the tab" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Home" })).toBeDisabled();
     expect(screen.getByRole("option", { name: "Work" })).toBeEnabled();
-    await userEvent.selectOptions(select, "Work");
+    await userEvent.click(screen.getByRole("option", { name: "Work" }));
     expect(setProfile).toHaveBeenCalledWith("w");
   });
 
@@ -154,7 +157,7 @@ describe("the Browser panel with no page open", () => {
     ).toBeVisible();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
     expect(container.querySelector(".browser-start")?.children).toHaveLength(2);
   });
 });

@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { PullHost } from "./pullHost";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullComment, PullThread } from "../../../api/types";
+import type { PullComment, PullRequestDetail, PullThread } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { PullConversation } from "./PullConversation";
 
@@ -31,16 +32,16 @@ const conversation = (comments: PullComment[] = [], threads: PullThread[] = []) 
 
 const show = async (data = conversation()) => {
   vi.mocked(pullsApi.conversation).mockResolvedValue(data);
-  const view = render(<PullConversation projectId="p" number={7} />);
+  const view = render(<PullConversation review={{ head: "abc", reject: () => false }} projectId="p" number={7} />);
   await waitFor(() => expect(pullsApi.conversation).toHaveBeenCalled());
   return view;
 };
 
-const detailsFor = (text: string) => {
-  const node = screen.getAllByText(text).find((one) => one.closest("details"));
-  const details = node?.closest("details");
-  if (!details) throw new Error(`No thread around ${text}`);
-  return details;
+const threadFor = (text: string) => {
+  const node = screen.getAllByText(text).find((one) => one.closest(".pull-thread"));
+  const container = node?.closest<HTMLElement>(".pull-thread");
+  if (!container) throw new Error(`No thread around ${text}`);
+  return container;
 };
 
 beforeEach(() => {
@@ -56,6 +57,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("the conversation", () => {
   it("pr-detail-conversation: lists comments and threads with their paths, resolution and reply boxes", async () => {
+    const user = userEvent.setup();
     await show(
       conversation(
         [
@@ -77,7 +79,8 @@ describe("the conversation", () => {
     expect(screen.getByText("auth/login.ts:15")).toBeInTheDocument();
     expect(screen.getByText("Resolved")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Reply on auth/login.ts" })).toBeInTheDocument();
-    const emptyThread = detailsFor("Conversation");
+    const emptyThread = threadFor("Conversation");
+    await user.click(emptyThread.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!);
     expect(within(emptyThread).getByRole("textbox", { name: "Reply on conversation" })).toBeInTheDocument();
     expect(within(emptyThread).getByRole("button", { name: "Reply" })).toBeDisabled();
     expect(within(emptyThread).getByRole("button", { name: "Unresolve" })).toBeInTheDocument();
@@ -110,12 +113,12 @@ describe("the conversation", () => {
     const user = userEvent.setup();
     await show();
     await user.click(screen.getByRole("button", { name: "Approve" }));
-    expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "");
+    expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", [], undefined, "abc");
     await waitFor(() => expect(pullsApi.conversation).toHaveBeenCalledTimes(2));
 
     await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Please rework this.");
     await user.click(screen.getByRole("button", { name: "Request changes" }));
-    expect(pullsApi.review).toHaveBeenLastCalledWith("p", 7, "request_changes", "Please rework this.");
+    expect(pullsApi.review).toHaveBeenLastCalledWith("p", 7, "request_changes", "Please rework this.", [], undefined, "abc");
   });
 
   it("keeps the body and says nothing was sent when the review fails", async () => {
@@ -221,7 +224,7 @@ describe("a review thread", () => {
     await show(conversation([], [thread({ id: "t1", comments: [comment({ id: "first" })] })]));
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
     await user.type(reply, "Yes, it does.");
-    await user.click(within(detailsFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
     expect(pullsApi.comment).toHaveBeenCalledWith("p", 7, "Yes, it does.", "first");
     await waitFor(() => expect(reply).toHaveValue(""));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -233,7 +236,7 @@ describe("a review thread", () => {
     await show(conversation([], [thread()]));
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
     await user.type(reply, "Keep me.");
-    await user.click(within(detailsFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
         "Couldn't reply. GitHub refused.",
@@ -254,11 +257,12 @@ describe("a review thread", () => {
         ],
       ),
     );
-    const open = detailsFor("auth/login.ts:15");
-    const done = detailsFor("auth/logout.ts:8");
+    const open = threadFor("auth/login.ts:15");
+    const done = threadFor("auth/logout.ts:8");
     await user.click(within(open).getByRole("button", { name: "Resolve" }));
     expect(pullsApi.resolve).toHaveBeenCalledWith("p", 7, "open", true);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await user.click(done.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!);
     await user.click(within(done).getByRole("button", { name: "Unresolve" }));
     expect(pullsApi.resolve).toHaveBeenCalledWith("p", 7, "done", false);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
@@ -268,7 +272,7 @@ describe("a review thread", () => {
     vi.mocked(pullsApi.resolve).mockRejectedValue(new ApiFailure("forbidden", "GitHub refused.", 403));
     const user = userEvent.setup();
     await show(conversation([], [thread()]));
-    await user.click(within(detailsFor("auth/login.ts:15")).getByRole("button", { name: "Resolve" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Resolve" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
         "Couldn't change that. GitHub refused.",
@@ -277,10 +281,58 @@ describe("a review thread", () => {
   });
 
   it("keeps its open state when the person toggles the thread", async () => {
+    const user = userEvent.setup();
     await show(conversation([], [thread()]));
-    const details = detailsFor("auth/login.ts:15");
-    details.setAttribute("open", "");
-    fireEvent(details, new Event("toggle"));
-    expect(details).toHaveAttribute("open");
+    const container = threadFor("auth/login.ts:15");
+    const trigger = container.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!;
+    expect(container).toHaveAttribute("data-open", "true");
+    await user.click(trigger);
+    expect(container).toHaveAttribute("data-open", "false");
+    await user.click(trigger);
+    expect(container).toHaveAttribute("data-open", "true");
   });
+});
+
+it("keeps review summaries read-only and links unsupported thread actions to the exact Forgejo instance", async () => {
+  const url = "https://code.example.org/mount/ada/repo/pulls/7";
+  const host = { forge: "forgejo", head_sha: "abc", capabilities: ["comment", "edit_comment", "react"], pull: { url, number: 7 } } as PullRequestDetail;
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread({ comments: [comment({ id: "review:22" })] })]));
+  render(<PullHost.Provider value={host}><PullConversation projectId="p" number={7} /></PullHost.Provider>);
+  expect(await screen.findByRole("link", { name: "Open in Forgejo" })).toHaveAttribute("href", url);
+  expect(screen.queryByRole("button", { name: /Reply|Resolve|React|Edit comment|Approve/ })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Leave a comment" })).toBeVisible();
+});
+
+it.each(["azure", "forgejo"])("posts comments and approval against the displayed %s head", async (forge) => {
+  const host = { forge, head_sha: "seen", capabilities: ["comment", "review"] } as PullRequestDetail;
+  render(<PullHost.Provider value={host}><PullConversation projectId="p" number={7} /></PullHost.Provider>);
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Looks good.");
+  await user.click(screen.getByRole("button", { name: "Comment" }));
+  expect(pullsApi.comment).toHaveBeenCalledWith("p", 7, "Looks good.", undefined, undefined, "seen");
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", undefined, undefined, "seen");
+});
+
+it.each(["github", "gitlab", "azure", "forgejo"])("pins %s approval to the reviewed commit", async (forge) => {
+  const host = { forge, head_sha: "seen", capabilities: ["comment", "review"],
+    pull: { number: 7, url: "https://example.org/project/7" } } as PullRequestDetail;
+  const view = (head: string | undefined) => (
+    <PullHost.Provider value={host}>
+      <PullConversation projectId="p" number={7} review={{ head, reject: () => false }} />
+    </PullHost.Provider>
+  );
+  const { rerender } = render(view(undefined));
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Please check.");
+  for (const head of [undefined, "earlier"]) {
+    rerender(view(head));
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    if (forge === "gitlab") expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+    else expect(screen.getByRole("button", { name: "Request changes" })).toBeDisabled();
+    expect(pullsApi.review).not.toHaveBeenCalled();
+  }
+  rerender(view("seen"));
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "Please check.", [], undefined, "seen");
 });

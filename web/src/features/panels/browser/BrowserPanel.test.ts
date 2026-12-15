@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { addRecent, stepZoom } from "./browserModel";
 import { pageSize } from "./viewportResize";
@@ -19,7 +20,10 @@ describe("browser helpers", () => {
   });
 
   it("keeps recent pages newest first and each once", () => {
-    expect(addRecent(["a", "b"], "b")).toEqual(["b", "a"]);
-    expect(addRecent(Array.from({ length: 60 }, (_, at) => `u${at}`), "new")).toHaveLength(50);
+    const a = "https://example.com/a";
+    const b = "http://localhost:3000/b";
+    expect(addRecent([a, b], b + "?token=synthetic#fragment")).toEqual([b, a]);
+    expect(addRecent([a], "https://user:pass@example.com/private")).toEqual([a]);
+    expect(addRecent(Array.from({ length: 60 }, (_, at) => `https://example.com/${at}`), "https://example.com/new")).toHaveLength(50);
   });
 });

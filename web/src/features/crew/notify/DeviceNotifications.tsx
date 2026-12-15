@@ -1,119 +1,75 @@
-// Settings › Crew › Device notifications (Crew Designs v140, frames `kc10-notify-settings*`): the switch for KC10's
-// system cards, on by default, with one status line that says what the computer and General allow right now. The
-// permission is read on every render and again when the window regains focus, so a person who allowed notifications in
-// the system's own settings sees the line change when they come back. Nothing here asks for the permission.
 import { useEffect, useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
+import "./DeviceNotifications.css";
 
-const OFF =
-  "Off. Nothing is raised on this computer. Items still show in Needs you and on the board.";
-const THREADS_OFF =
-  "Thread notifications in Settings › General is Off, so no system notification is raised. Choose Notifications or Both there.";
-const DENIED =
-  "Notifications are blocked by your computer. Allow them in System Settings › Notifications (Windows: Settings › System › Notifications). Needs you and the board still update.";
-const NOT_ASKED = "Not asked yet. Choose Notifications or Both in Settings › General to allow it.";
-const ALLOWED = "Allowed by your computer. Thread notifications in Settings › General is on.";
-
-interface Status {
-  text: string;
-  openGeneral?: boolean;
-  muted?: boolean;
-}
-
-interface TriggerSpec {
-  key: keyof CrewNotificationTriggers;
-  label: string;
-  description: string;
-}
-
-const TRIGGERS: readonly TriggerSpec[] = [
-  { key: "questions", label: "Questions", description: "Worker or task questions waiting for your answer." },
-  { key: "approvals", label: "Approvals", description: "Command and tool approvals waiting for your decision." },
-  { key: "blockedMerges", label: "Blocked merges", description: "Merges and merge gates waiting on you." },
-  { key: "failingWatch", label: "Failing watch", description: "Watches that turned failing or could not run." },
-  { key: "dailyDigest", label: "Daily digest", description: "Once-a-day summary after your scheduled digest time." },
+const triggers: readonly [keyof CrewNotificationTriggers, string, string][] = [
+  ["questions", "Questions", "A worker needs your answer."],
+  ["approvals", "Approvals", "A command or tool needs your approval."],
+  ["blockedMerges", "Blocked merges", "A merge is waiting for your decision."],
+  ["failingWatch", "Failing watch", "A watch failed or could not run."],
+  ["dailyDigest", "Daily digest", "A summary at your scheduled digest time."],
 ];
 
-/** The one line to draw: the switch first, then General, then the permission; an unasked permission only says where to allow it, and a browser with no Notification shows none. */
-function statusOf(on: boolean, threads: boolean, permission: NotificationPermission | null): Status | null {
-  if (!on) return { text: OFF };
-  if (!threads) return { text: THREADS_OFF, openGeneral: true };
-  if (permission === "denied") return { text: DENIED };
-  if (permission === "granted") return { text: ALLOWED };
-  if (permission === "default") return { text: NOT_ASKED, muted: true };
-  return null;
+const readPermission = () => window.Notification?.permission;
+
+function guidance(permission: NotificationPermission | undefined) {
+  switch (permission) {
+    case "denied":
+      return "Notifications are blocked by your computer. Allow Orbyn in System Settings › Notifications on macOS or Settings › System › Notifications on Windows.";
+    case "default":
+      return "Choose Notifications or Both for Thread notifications in General to request permission.";
+    case "granted":
+      return "Your computer allows notifications when Orbyn is in the background.";
+    default:
+      return "Device notifications are unavailable in this browser.";
+  }
 }
 
+/** Crew filters the alerts enabled in General. Only General requests system permission. */
 export function DeviceNotifications() {
-  const on = useUi((state) => state.crewNotifications);
+  const enabled = useUi((state) => state.crewNotifications);
   const threads = useUi((state) => state.threadNotifications);
-  const triggers = useUi((state) => state.crewNotificationTriggers);
-  // A focus event bumps this, so the permission is read again when a person comes back from the system's settings.
-  const [, setTick] = useState(0);
+  const selected = useUi((state) => state.crewNotificationTriggers);
+  const setPrefs = useUi((state) => state.setPrefs);
+  const [permission, setPermission] = useState(readPermission);
   useEffect(() => {
-    const reread = () => setTick((tick) => tick + 1);
-    window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
+    const refresh = () => setPermission(readPermission());
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
 
-  const permission = window.Notification ? window.Notification.permission : null;
-  const status = statusOf(on, threads, permission);
+  const status = !enabled ? "Crew notifications are off. Items still appear in Inbox."
+    : !threads ? "Thread notifications are off. Choose Notifications or Both in General."
+    : guidance(permission);
   return (
     <section className="dn-row" aria-label="Device notifications">
       <div>
         <b>Device notifications</b>
-        <small>
-          Notifies once when a question, merge, review, failing watch, refused start, or stopped task needs you. Uses Thread notifications in Settings › General.
-        </small>
+        <small>Choose which Crew updates to receive on this device across all projects.</small>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-label="Device notifications"
-        className="ap-switch"
-        onClick={() => useUi.getState().setPrefs({ crewNotifications: !on })}
-      >
-        {on ? "On" : "Off"}
-      </button>
-      {status ? (
-        <p className={status.muted ? "dn-note" : "dn-status"} role="status">
-          <span>{status.text}</span>
-          {status.openGeneral ? (
-            <button type="button" className="btn btn-small" onClick={() => navigate({ name: "settings", section: "general" })}>
-              Open General
-            </button>
-          ) : null}
-        </p>
-      ) : null}
-      <ul className="dn-triggers" aria-label="Notification triggers" data-disabled={on ? undefined : "true"}>
-        {TRIGGERS.map((trigger) => {
-          const checked = triggers[trigger.key];
-          return (
-            <li key={trigger.key} className="dn-trigger">
-              <div>
-                <b>{trigger.label}</b>
-                <small>{trigger.description}</small>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={checked}
-                aria-label={trigger.label}
-                className="ap-switch"
-                disabled={!on}
-                onClick={() =>
-                  useUi.getState().setPrefs({
-                    crewNotificationTriggers: { ...triggers, [trigger.key]: !checked },
-                  })
-                }
-              >
-                {checked ? "On" : "Off"}
-              </button>
-            </li>
-          );
-        })}
+      <div className="crew-switch-wrap">
+        <span className="crew-switch-label">{enabled ? "On" : "Off"}</span>
+        <ToggleSwitch className="crew-table-toggle" label="Device notifications" checked={enabled}
+          onChange={(crewNotifications) => setPrefs({ crewNotifications })} />
+      </div>
+      <p className="dn-status" role="status">
+        <span>{status}</span>
+        {enabled && (!threads || permission === "default") && (
+          <NativeButton size="sm" variant="secondary" onClick={() => navigate({ name: "settings", section: "general" })}>
+            Open General
+          </NativeButton>
+        )}
+      </p>
+      <ul className="dn-triggers" aria-label="Notification triggers">
+        {triggers.map(([key, label, description]) => (
+          <li key={key} className="dn-trigger">
+            <div><b>{label}</b><small>{description}</small></div>
+            <ToggleSwitch className="crew-table-toggle" label={label} checked={selected[key]} disabled={!enabled}
+              onChange={(checked) => setPrefs({ crewNotificationTriggers: { ...selected, [key]: checked } })} />
+          </li>
+        ))}
       </ul>
     </section>
   );

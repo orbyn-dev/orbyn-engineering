@@ -412,7 +412,7 @@ impl Core {
 
     /// The restore check at the start of queuing, skipped when the merge lock is held.
     pub(crate) fn area_restore_if_free(&self, task_id: &str, now: i64) -> Result<bool> {
-        let Ok(_free) = self.crew_merges.try_lock() else {
+        let Ok(_free) = self.crew.merges.try_lock() else {
             return Ok(false);
         };
         self.area_restore_check(task_id, now)?;

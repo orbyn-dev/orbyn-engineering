@@ -199,6 +199,10 @@ pub(super) struct PullFilesRead {
 /// The forge's changed files and, on GitHub, its own viewed state. A viewed read that does not
 /// name every changed file is not used at all, so no file is reported unviewed from a short answer.
 async fn read_pull_files(forge: Forge, cwd: PathBuf, number: u64) -> Result<PullFilesRead> {
+    // The remote may have changed since the caller selected the cached route.
+    if crate::source_control::forge::viewed::scoped(forge) {
+        return Err(CoreError::PullHeadChanged);
+    }
     let mut files = crate::source_control::forge::pull_files(forge, &cwd, number).await?;
     let viewed = match forge {
         Forge::GitHub => match crate::source_control::forge::pull_viewed(forge, &cwd, number).await

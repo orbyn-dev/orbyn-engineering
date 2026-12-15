@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { createDevicesPlannedMock } from "../../../mock/devices";
 import { devicesLivePlannedApi, devicesPlannedApi, setDevicesPlannedApi } from "./planned";

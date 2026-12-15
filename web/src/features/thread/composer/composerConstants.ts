@@ -1,6 +1,6 @@
 import type { StashedPrompt } from "../../../product/state/ui";
 import type { ComposerChip } from "../../../product/composer/composerContext";
-import type { Suggestion } from "./MentionMenu";
+import type { Suggestion } from "./input/MentionMenu";
 
 /** Past this a keystroke would lag behind the styling, so the text stays plain. */
 export const STYLED_CHARS = 20_000;

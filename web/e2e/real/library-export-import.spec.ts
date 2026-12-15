@@ -42,20 +42,10 @@ const counts = async () => ({
   envSets: (await service.api<unknown[]>("GET", "/api/library/env-sets")).length,
 });
 
-/** The thread page, its side panel and the Library tab: the panel offers the tab once the summary answered. */
+/** Library is a section of the thread's Tools panel. */
 async function openLibrary(page: Page) {
-  const probed = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/api/library");
   await page.goto(`${service.page}#/threads/${threadId}`);
-  const panel = await openPanelTab(page);
-  await probed;
-  const tab = panel.getByRole("tab", { name: "Library", exact: true });
-  if ((await tab.count()) === 0) {
-    await panel.getByRole("button", { name: "Open a tab", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Library" }).click();
-  }
-  await expect(tab).toBeVisible();
-  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
-  await expect(tab).toHaveAttribute("aria-selected", "true");
+  const panel = await openPanelTab(page, "Library");
   // The whole panel region: the tabs, the toolbar's actions, the notice under them and the rows.
   const library = panel.getByRole("region", { name: "Library" });
   await expect(library).toBeVisible({ timeout: 15_000 });

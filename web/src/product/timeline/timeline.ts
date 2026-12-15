@@ -1,4 +1,4 @@
-import type { ReasoningItem, RunSpan, ThreadItem, ToolItem } from "./types";
+import type { PlanItem, ReasoningItem, RunSpan, ThreadItem, ToolItem } from "./types";
 import { isBackgroundTaskNoticeCode } from "./backgroundTasks";
 import { isCompactionNoticeCode } from "./compaction";
 import { summarizeWork } from "./toolTrace";
@@ -28,7 +28,9 @@ export interface WorkingRow {
   since: string;
 }
 
-type Shown = Exclude<ThreadItem, WorkItem>;
+/** A provider checklist belongs to a single turn, even when a newer turn is live. */
+export type TurnPlan = PlanItem & { turnLive?: boolean; elapsedLabel?: string };
+type Shown = Exclude<ThreadItem, WorkItem | PlanItem> | TurnPlan;
 export type TimelineEntry = Shown | WorkGroup | TurnFold | WorkingRow;
 
 const isWork = (item: ThreadItem): item is WorkItem => item.kind === "reasoning" || item.kind === "tool";
@@ -111,7 +113,7 @@ function foldLabel(span: RunSpan | undefined, items: readonly ThreadItem[]): str
   const duration = Number.isFinite(ms) ? workDuration(ms) : null;
   if (span?.outcome === "cancelled") return duration ? `You stopped after ${duration}` : "You stopped this response";
   const work = items.filter(isWork);
-  if (work.some((item) => item.kind === "tool")) {
+  if (!items.some((item) => item.kind === "plan" && item.steps.length) && work.some((item) => item.kind === "tool")) {
     const { summary } = summarizeWork(work);
     return duration ? `${summary} · ${duration}` : summary;
   }
@@ -122,24 +124,41 @@ function arrangeTurn(items: readonly ThreadItem[], runId: string, span: RunSpan 
   const lead = items.findIndex((item) => item.kind !== "message" || item.role !== "user");
   const prompts = lead === -1 ? items : items.slice(0, lead);
   const body = lead === -1 ? [] : items.slice(lead);
+  // Replacements can keep their original array positions. Sequence, not row order,
+  // says which snapshot is newest. Different keys remain findable in the fold.
+  const plans = body.filter((item): item is PlanItem => item.kind === "plan");
+  const latest = plans.reduce<PlanItem | undefined>((last, item) => !last || item.seq > last.seq ? item : last, undefined);
+  const plan: TurnPlan | undefined = latest?.steps.length ? { ...latest, turnLive: live } : undefined;
   if (live) {
     const since = span?.startedAt ?? body[0]?.ts ?? prompts[0]?.ts;
+    const previous = plans.filter((item) => item !== latest && item.steps.length);
+    const earlier: TurnFold[] = previous.length
+      ? [{ kind: "fold", key: `plans:${runId}`, label: "Earlier plan updates", entries: previous }]
+      : [];
     return [
       ...groupWork(prompts),
       ...(since ? [{ kind: "working" as const, key: `working:${runId}`, since }] : []),
-      ...liveWork(body, runId),
+      ...(plan ? [plan] : []),
+      ...earlier,
+      ...liveWork(plans.length ? body.filter((item) => item.kind !== "plan") : body, runId),
     ];
   }
   let answer = -1;
   body.forEach((item, at) => {
     if (item.kind === "message" && item.role !== "user") answer = at;
   });
-  const hidden = body.filter((item, at) => at !== answer && !staysVisible(item));
-  if (hidden.length === 0) return groupWork(items);
+  const hidden = body.filter((item, at) => item !== latest && at !== answer && !staysVisible(item));
   const shown = body.filter((item, at) => at === answer || staysVisible(item));
+  if (!hidden.length && !plan) return groupWork(items.filter((item) => item !== latest));
+  const label = foldLabel(span, items);
+  const work: TurnFold[] = hidden.length
+    ? [{ kind: "fold", key: `fold:${runId}`, label, entries: groupWork(hidden) }]
+    : [];
+  if (plan && !hidden.length) plan.elapsedLabel = label;
   return [
     ...groupWork(prompts),
-    { kind: "fold", key: `fold:${runId}`, label: foldLabel(span, items), entries: groupWork(hidden) },
+    ...work,
+    ...(plan ? [plan] : []),
     ...groupWork(shown),
   ];
 }

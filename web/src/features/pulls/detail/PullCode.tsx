@@ -1,5 +1,8 @@
+import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
+import { ProviderNotice } from "./ProviderNotice";
+import { allows, canRequestChanges, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
 import { pullChanged } from "../model/pullTopics";
 import { numberRows, parsePatch, splitRows, type Row, type SplitPair } from "../../../lib/diffPatch";
@@ -8,10 +11,12 @@ import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
+import { DisclosureRow, NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { pullsApi, pullsIn } from "../api";
-import { repoPart, useFileReader, usePullRepo } from "./pullRepo";
+import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
 
 interface PatchLine {
   text: string;
@@ -55,6 +60,7 @@ function splitPatch(patch: string): SplitPair[] {
 function FileRow({
   file,
   open,
+  onOpenChange,
   layout = "unified",
   drafts,
   readOnly = false,
@@ -65,6 +71,7 @@ function FileRow({
 }: {
   file: PullFile;
   open: boolean;
+  onOpenChange(open: boolean): void;
   layout?: "unified" | "split";
   drafts: ReviewLineComment[];
   /** A single commit: comments and viewed marks belong to the whole pull request. */
@@ -72,7 +79,7 @@ function FileRow({
   /** Tooltip explaining why Open the file is disabled, when it cannot open. */
   openDisabledReason?: string;
   onOpen(): void;
-  onViewed(viewed: boolean): void;
+  onViewed?(viewed: boolean): void;
   onDraft(comment: ReviewLineComment | { path: string; line: number; body: null }): void;
 }) {
   const [writing, setWriting] = useState<{ line: number; text: string } | null>(null);
@@ -137,31 +144,40 @@ function FileRow({
     );
   };
   return (
-    <details open={open && !file.viewed}>
-      <summary tabIndex={0}>
-        <FileDiff size={14} aria-hidden />
-        <span>{file.path}</span>
-        <span className="diff-add">+{file.additions}</span>
-        <span className="diff-del">-{file.deletions}</span>
-        <IconButton
-          label={`Open the file ${file.path}`}
-          title={openDisabledReason ?? "Open the file"}
-          disabled={Boolean(openDisabledReason)}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onOpen();
-          }}
-        >
-          <SquarePen size={14} aria-hidden />
-        </IconButton>
-        {readOnly ? null : (
-          <label className="pull-viewed" onClick={(event) => event.stopPropagation()}>
-            <input type="checkbox" aria-label={`Viewed ${file.path}`} checked={file.viewed} onChange={(event) => onViewed(event.target.checked)} />
-            Viewed
-          </label>
-        )}
-      </summary>
+    <DisclosureRow
+      open={open}
+      onOpenChange={onOpenChange}
+      title={
+        <>
+          <FileDiff size={14} aria-hidden />
+          <span>{file.path}</span>
+        </>
+      }
+      meta={
+        <>
+          <span className="diff-add">+{file.additions}</span>
+          <span className="diff-del">-{file.deletions}</span>
+        </>
+      }
+      action={
+        <>
+          <IconButton
+            label={`Open the file ${file.path}`}
+            title={openDisabledReason ?? "Open the file"}
+            disabled={Boolean(openDisabledReason)}
+            onClick={onOpen}
+          >
+            <SquarePen size={14} aria-hidden />
+          </IconButton>
+          {readOnly || !onViewed ? null : (
+            <label className="pull-viewed">
+              <input type="checkbox" aria-label={`Viewed ${file.path}`} checked={file.viewed} onChange={(event) => onViewed(event.target.checked)} />
+              Viewed
+            </label>
+          )}
+        </>
+      }
+    >
       {file.patch ? (
         layout === "split" ? (
           <div className="pull-patch pull-patch-split" role="table" aria-label={`Changes in ${file.path}`}>
@@ -214,7 +230,7 @@ function FileRow({
       ) : (
         <p className="muted">No diff available</p>
       )}
-    </details>
+    </DisclosureRow>
   );
 }
 
@@ -222,38 +238,54 @@ function FileRow({
 export function PullCode({
   projectId,
   number,
+  review,
   headBranch,
   head,
   expected,
   shared,
   onReviewed,
+  onStale,
 }: {
   projectId: string;
   number: number;
   /** The pull request's head branch, to prefer a matching worktree when opening a file. */
   headBranch?: string;
+  review?: ReviewRevision;
   head?: string;
   expected?: number | null;
   /** The page already reads the changed files; the tab shows that read, not its own. */
-  shared?: ReturnType<typeof useAsync<PullFile[]>>;
+  shared?: ReturnType<typeof useAsync<PullFile[]>> | ReturnType<typeof useFileList>;
+  onStale?(): void;
   onReviewed(): void;
 }) {
   const [revision, setRevision] = useState("");
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
+  const detail = useContext(PullHost);
+  const canReview = allows(detail, "review");
+  const currentHead = reviewHead(detail);
+  const localState = useSubmissionState();
+  const state = review?.drafts?.codeState ?? localState;
+  const [draftHead, setDraftHead] = state.head;
+  const [uncertain, setUncertain] = state.incomplete;
+  const stale = !!draftHead && draftHead !== currentHead;
   const revisions = useAsync(`pull-revisions:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.revisions(projectId, number, signal), { refreshOn: changed });
-  const readFiles = useFileReader(projectId, number, head);
-  const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision || head || ""}`, (signal, how) =>
+  const readFiles = useFileReader(projectId, number, head, currentHead);
+  const own = useFileList(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision ? "commit:" + revision : currentHead || head || ""}`, (signal, how) =>
     revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : readFiles(signal, how),
     { refreshOn: revision ? undefined : changed, fresh: !revision },
   );
   const files = revision || !shared ? own : shared;
-  const [drafts, setDrafts] = useState<ReviewLineComment[]>([]);
-  const [body, setBody] = useState("");
+  const localLines = useState<ReviewLineComment[]>([]);
+  const localSummary = useState("");
+  const [drafts, setDrafts] = review?.drafts?.lines ?? localLines;
+  const [body, setBody] = review?.drafts?.summary ?? localSummary;
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [find, setFind] = useState("");
+  const [openByKey, setOpenByKey] = useState<Record<string, boolean>>({});
   const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<"unified" | "split">("unified");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = state.busy;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useWorkspace((state) => state.projects.data);
   const scopedRepo = repoId && repoId !== projectId ? repoId : undefined;
@@ -267,30 +299,39 @@ export function PullCode({
     : project?.trusted === false;
   if (files.status === "loading") return <Loading label="Loading files" rows={4} />;
   if (files.status === "error") {
-    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.reloadNow} />;
+    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.error.code === "pull_head_changed" && onStale ? onStale : files.reloadNow} />;
   }
+  const scoped = scopedHost(detail);
+  const canMark = !scoped || (!!currentHead && files.data.every((file) => !!file.viewed_scope));
   const viewed = files.data.filter((file) => file.viewed).length;
   const query = find.trim().toLowerCase();
   const shown = query ? files.data.filter((file) => file.path.toLowerCase().includes(query)) : files.data;
   const partial = expected != null && expected !== files.data.length;
   const nextFile = shown.findIndex((file) => !file.viewed);
+  const rowKeyFor = (path: string) => (currentHead ? `${currentHead}:${path}` : path);
   const jump = () => {
-    const section = root.current?.querySelectorAll<HTMLDetailsElement>(":scope > details")[nextFile];
-    if (!section) return;
-    section.open = true;
-    const heading = section.querySelector("summary");
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView?.({ block: "start" });
+    const target = shown[nextFile];
+    if (!target) return;
+    const key = rowKeyFor(target.path);
+    setOpenByKey((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+    const section = root.current?.querySelectorAll<HTMLElement>(":scope > .native-disclosure")[nextFile];
+    const trigger = section?.querySelector<HTMLButtonElement>(".native-disclosure-trigger");
+    trigger?.focus({ preventScroll: true });
+    trigger?.scrollIntoView?.({ block: "start" });
   };
   const names = files.data.map((file) => file.path);
   const sentence = names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   const mark = (file: PullFile, next: boolean) => {
-    api.setViewed(projectId, number, [file.path], next).then(
+    if (scoped && (!currentHead || !file.viewed_scope)) return;
+    const write = scoped && currentHead && file.viewed_scope
+      ? api.setViewed(projectId, number, [file.path], next, undefined, { expected_head: currentHead, viewed_scope: file.viewed_scope })
+      : api.setViewed(projectId, number, [file.path], next);
+    write.then(
       () => files.reload(),
       (failure: unknown) => {
-        // The service keeps a mark the forge did not save, and its message says so; read the
-        // files back so the box shows the mark that is kept instead of snapping back.
-        pushToast(`Couldn't mark that. ${toFailure(failure).message}`);
+        const problem = toFailure(failure);
+        pushToast(`Couldn't mark that. ${problem.message}`);
+        if (problem.code === "pull_head_changed") onStale?.();
         void files.reload();
       },
     );
@@ -311,26 +352,45 @@ export function PullCode({
         pushToast("Couldn't open the file. No worktree found.");
         return;
       }
-      useUi.getState().openFileTab({
-        kind: "explorer",
-        projectId,
+      await openCodeLocation({
+        project_id: projectId,
         worktreeId: chosen.id,
-        path,
+        path, line: null, column: null, switch_to_ide: true,
         ...(scopedRepo ? { repoId: scopedRepo } : {}),
       });
     } catch (failure) {
       pushToast(`Couldn't open the file. ${toFailure(failure).message}`);
     }
   };
+  const missing = revision ? [] : drafts.filter((draft) => {
+    const patch = files.data.find((file) => file.path === draft.path)?.patch;
+    return !patch || !numberedPatch(patch).some((row) => row.line === draft.line);
+  });
+  const reviewedHead = matchedReviewHead(detail, review?.head);
+  const blocked = busy || !reviewedHead || Boolean(revision) || missing.length > 0;
+  const discard = () => {
+    setDrafts([]);
+    setBody("");
+    setDraftHead(undefined);
+    setUncertain(false);
+    setUnconfirmed(false);
+  };
   const submit = async (event: string) => {
+    if (event === "request_changes" && !canRequestChanges(detail)) return;
+    if (stale || uncertain || !canReview || blocked || !review || !reviewedHead) return;
     setBusy(true);
     try {
-      await api.review(projectId, number, event, body, drafts);
-      setDrafts([]);
-      setBody("");
+      await api.review(projectId, number, event, body, drafts, undefined, reviewedHead);
+      discard();
       pushToast("Review submitted");
       onReviewed();
     } catch (failure) {
+      // Several host requests can make up one review. Never replay a partially delivered batch.
+      const problem = toFailure(failure);
+      if (problem.code === "review_incomplete" || (draftHead && (problem.code === "pull_head_changed"
+        || !problem.status || problem.status === 408 || problem.status >= 500))) setUncertain(true);
+      setUnconfirmed(true);
+      if (review.reject(failure)) return;
       pushToast(`Couldn't submit the review. ${toFailure(failure).message}`);
     } finally {
       setBusy(false);
@@ -339,14 +399,18 @@ export function PullCode({
   return (
     <div className="pull-files" ref={root}>
       {revisions.data && revisions.data.length > 1 ? (
-        <select aria-label="Revision" value={revision} onChange={(event) => setRevision(event.target.value)}>
-          <option value="">All changes</option>
-          {revisions.data.map((commit, at) => (
-            <option key={commit.sha} value={commit.sha}>
-              {at + 1}. {commit.message} ({commit.sha.slice(0, 7)})
-            </option>
-          ))}
-        </select>
+        <NativeSelect
+          ariaLabel="Revision"
+          value={revision}
+          options={[
+            { value: "", label: "All changes" },
+            ...revisions.data.map((commit, at) => ({
+              value: commit.sha,
+              label: `${at + 1}. ${commit.message} (${commit.sha.slice(0, 7)})`,
+            })),
+          ]}
+          onChange={setRevision}
+        />
       ) : null}
       <div className="pull-filter">
         <label className="pull-filter-field">
@@ -368,12 +432,15 @@ export function PullCode({
           </p>
         ) : (
           <p className="pull-filter-count" role="status">
-            {query ? `${shown.length} of ${files.data.length} files` : partial ? `${files.data.length} files loaded` : `${viewed} of ${files.data.length} files viewed`}
-            {!partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
+            {query ? `${shown.length} of ${files.data.length} files` : partial || !canMark ? `${files.data.length} files loaded` : `${viewed} of ${files.data.length} files viewed`}
+            {canMark && !partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
           </p>
         )}
+        {!revision && !partial && canMark && files.data.length > 0 && nextFile >= 0 ? (
+          <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
+        ) : null}
       </div>
-      {!revision ? (
+      {!revision && (partial || files.data.length === 0 || (canMark && (nextFile < 0 || query))) ? (
         <div className="pull-resume">
           {partial ? (
             <>
@@ -383,10 +450,7 @@ export function PullCode({
           ) : files.data.length === 0 ? (
             <span>No changed files</span>
           ) : nextFile >= 0 ? (
-            <>
-              <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
-              {query ? <span>{viewed} of {files.data.length} files viewed</span> : null}
-            </>
+            <span>{viewed} of {files.data.length} files viewed</span>
           ) : viewed === files.data.length ? (
             <span>All files viewed</span>
           ) : (
@@ -410,20 +474,25 @@ export function PullCode({
       {shown.map((file) => {
         const deleted = file.status === "removed" || file.status === "deleted";
         const openDisabledReason = repoUntrusted ? "Repository is untrusted" : deleted ? "File was deleted" : undefined;
+        const key = rowKeyFor(file.path);
+        const isOpen = openByKey[key] ?? (files.data.length <= 5 && !file.viewed);
         return (
           <FileRow
-            key={file.path}
+            key={key}
             file={file}
-            open={files.data.length <= 5}
+            open={isOpen}
+            onOpenChange={(next) => setOpenByKey((prev) => ({ ...prev, [key]: next }))}
             layout={layout}
-            drafts={drafts.filter((draft) => draft.path === file.path)}
-            readOnly={revision !== ""}
+            drafts={stale || uncertain ? [] : drafts.filter((draft) => draft.path === file.path)}
+            readOnly={revision !== "" || !canReview || stale || uncertain || busy}
             openDisabledReason={openDisabledReason}
             onOpen={() => void openFile(file.path)}
-            onViewed={(next) => mark(file, next)}
+            onViewed={canMark ? (next) => mark(file, next) : undefined}
             onDraft={(comment) => {
               const rest = drafts.filter((draft) => !(draft.path === comment.path && draft.line === comment.line));
-              setDrafts(comment.body === null ? rest : [...rest, comment as ReviewLineComment]);
+              const next = comment.body === null ? rest : [...rest, comment as ReviewLineComment];
+              setDraftHead(next.length ? draftHead ?? currentHead : undefined);
+              setDrafts(next);
             }}
           />
         );
@@ -433,18 +502,38 @@ export function PullCode({
           <h3>
             Review, {drafts.length} {drafts.length === 1 ? "comment" : "comments"}
           </h3>
-          <textarea aria-label="Review summary" placeholder="Summary" rows={2} value={body} onChange={(event) => setBody(event.target.value)} />
-          <div className="pull-form-actions">
-            <Button small disabled={busy} onClick={() => void submit("comment")}>
-              Submit comments
-            </Button>
-            <Button small disabled={busy} onClick={() => void submit("approve")}>
-              Approve
-            </Button>
-            <Button small disabled={busy} onClick={() => void submit("request_changes")}>
-              Request changes
-            </Button>
-          </div>
+          {stale || uncertain || !canReview ? (
+            <>
+              <ProviderNotice message={uncertain
+                ? "Some comments may already be on the host. Check the discussion before starting a new review."
+                : "The pull request changed. Review the latest changes before starting a new review."} />
+              {drafts.map((draft) => <p key={draft.path + ":" + draft.line}>{draft.path}:{draft.line} · {draft.body}</p>)}
+              {body ? <p>{body}</p> : null}
+              <Button small disabled={busy} onClick={discard}>Discard local review</Button>
+            </>
+          ) : <>
+            {unconfirmed ? <p role="alert">Check the conversation before retrying. Some comments may already be posted.</p> : null}
+            {revision ? <p>Choose All changes to submit your review.</p> : null}
+            {missing.map((draft) => (
+              <div key={JSON.stringify([draft.path, draft.line])}>
+                <p role="alert">{draft.path}:{draft.line} is no longer in the diff. Copy your note to a current line before removing it.</p>
+                <p>{draft.body}</p>
+                <Button small onClick={() => setDrafts(drafts.filter((item) => item !== draft))}>Remove outdated note</Button>
+              </div>
+            ))}
+            <textarea disabled={busy} aria-label="Review summary" placeholder="Summary" rows={2} value={body} onChange={(event) => setBody(event.target.value)} />
+            <div className="pull-form-actions">
+              <Button small disabled={blocked} onClick={() => void submit("comment")}>
+                Submit comments
+              </Button>
+              <Button small disabled={blocked} onClick={() => void submit("approve")}>
+                Approve
+              </Button>
+              {canRequestChanges(detail) && <Button small disabled={blocked} onClick={() => void submit("request_changes")}>
+                Request changes
+              </Button>}
+            </div>
+          </>}
         </section>
       ) : null}
     </div>

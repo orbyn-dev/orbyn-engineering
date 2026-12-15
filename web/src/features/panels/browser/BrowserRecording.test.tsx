@@ -22,7 +22,9 @@ it("starts with click and navigation key overlays off", async () => {
     return undefined as T;
   });
   render(<BrowserRecording tab={tab()} endpoint="/first/recording" actions={actions} refresh={vi.fn(async () => {})} />);
-  expect(screen.getByRole("combobox", { name: "Recording maximum FPS" })).toHaveValue("5");
+  expect(screen.queryByRole("checkbox", { name: "Show clicks" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Recording options" }));
+  expect(screen.getByRole("button", { name: "Recording maximum FPS" })).toHaveTextContent("5");
   expect(screen.getByRole("checkbox", { name: "Show clicks" })).not.toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Show navigation keys" })).not.toBeChecked();
   expect(screen.getAllByRole("checkbox")).toHaveLength(2);
@@ -34,7 +36,7 @@ it("reports the server's successful count and retained quota error on finish", a
   const receipt = { path: "owned/synthetic", frames: 3, error: "Recording reached its byte limit." };
   const actions = new PreviewRecordings(async <T,>() => receipt as T);
   render(<BrowserRecording tab={tab({ recording_error: receipt.error })} endpoint="/first/recording" actions={actions} refresh={vi.fn(async () => {})} />);
-  expect(screen.queryByRole("combobox", { name: "Recording maximum FPS" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Recording maximum FPS" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Finish recording" }));
   expect(await screen.findByText("Saved 3 frames.")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Recording folder" })).toHaveValue(receipt.path);
