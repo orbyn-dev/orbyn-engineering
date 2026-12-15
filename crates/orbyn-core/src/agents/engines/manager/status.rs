@@ -253,9 +253,13 @@ impl EngineManager {
                 }
             }
             if family == "fx" {
-                let fx_status = probe::probe_fx_status(&program).await;
+                let fx_status = probe::fx_probe::probe_fx_full(&program).await;
                 if fx_status.auth != AuthState::NotApplicable {
                     probe.auth = Some(fx_status.auth);
+                }
+                probe.account = fx_status.auth_label;
+                if probe.problem.is_none() {
+                    probe.problem = fx_status.problem;
                 }
                 if fx_status.modes.as_ref().is_some_and(|modes| {
                     !modes.is_empty()

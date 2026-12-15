@@ -253,3 +253,23 @@ fn claude_with_sets_config_dir_and_router_env_in_sdk_env() {
         "confined runs must never receive ANTHROPIC_AUTH_TOKEN"
     );
 }
+
+#[test]
+fn acp_options_forward_config_mode_for_kiro_agent_picker() {
+    let known = crate::agents::engines::known::known_engine("kiro").unwrap();
+    let mut custom = known.as_custom();
+    custom.target = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let agent = crate::agents::driver::host::acp::HostAcpAgent::for_engine(&custom, Some(known));
+    let mut spec = run_spec();
+    spec.options.insert("config:mode".into(), "reviewer".into());
+    let options = super::acp(&spec, &agent).unwrap();
+    assert_eq!(options["mode"], "reviewer");
+
+    spec.options
+        .insert(crate::agents::selection::MODE.into(), "architect".into());
+    let options = super::acp(&spec, &agent).unwrap();
+    assert_eq!(options["mode"], "architect");
+}

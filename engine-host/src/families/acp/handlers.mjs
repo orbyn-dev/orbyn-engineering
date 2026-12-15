@@ -15,6 +15,7 @@ export function createRequestHandlers({
   requestTimeoutMs,
   cancelGraceMs,
   steerCancelTimeoutMs,
+  kiroCancelHoldMs,
   sessionOf,
   runOf,
   emit,
@@ -222,6 +223,46 @@ export function createRequestHandlers({
     if (run.done || session.broken || session.processGone || session.closing || session.run !== run || run.steering) {
       return { outcome: "rejected", messageId: request.messageId };
     }
+    if (session.hooks.steersWithPrompt?.(session.init) && session.hooks.steerPromptMeta !== undefined) {
+      run.generation += 1;
+      const generation = run.generation;
+      run.lastErrorDetail = undefined;
+      try {
+        const steerPromise = session.connection
+          .request(
+            "session/prompt",
+            { sessionId: session.engineSessionId, prompt: blocks, _meta: session.hooks.steerPromptMeta },
+            { timeoutMs: 0 },
+          )
+          .catch((cause) => {
+            if (
+              cause?.code === -32600 &&
+              !run.done &&
+              !session.closing &&
+              !session.broken &&
+              !session.processGone &&
+              session.run === run &&
+              run.generation === generation
+            ) {
+              const fallback = session.connection.request(
+                "session/prompt",
+                { sessionId: session.engineSessionId, prompt: blocks },
+                { timeoutMs: 0 },
+              );
+              run.prompt = fallback;
+              return fallback;
+            }
+            throw cause;
+          });
+        run.prompt = steerPromise;
+        trackPrompt(session, run, steerPromise, generation);
+        return { outcome: "accepted", messageId: request.messageId };
+      } catch (cause) {
+        ctx.log({ type: "steerRejected", kind: acpError(cause).kind });
+        failRun(session, run, cause);
+        return { outcome: "rejected", messageId: request.messageId };
+      }
+    }
     run.steering = true;
     try {
       refuseAsks(session, run);
@@ -284,6 +325,11 @@ export function createRequestHandlers({
     const run = session.run;
     if (!run || run.done) return { cancelled: false };
     refuseAsks(session, run);
+    if (session.hooks.waitForPromptActivity !== undefined) {
+      const holdMs = kiroCancelHoldMs ?? session.hooks.cancelHoldMs;
+      await session.hooks.waitForPromptActivity(run, holdMs);
+      if (run.done || session.run !== run) return { cancelled: true };
+    }
     try {
       session.connection.notify("session/cancel", { sessionId: session.engineSessionId });
     } catch (cause) {
@@ -303,9 +349,13 @@ export function createRequestHandlers({
     const decision = isRecord(request.decision) ? request.decision : {};
     if (entry.kind === "permission") {
       const options = Array.isArray(entry.params.options) ? entry.params.options : [];
-      const allow = options.find((option) => option?.kind === "allow_once");
-      const reject = options.find((option) => option?.kind === "reject_once");
-      const selected = decision.behavior === "allow" && allow ? allow : reject;
+      const selected = entry.session.hooks.selectPermissionOption
+        ? entry.session.hooks.selectPermissionOption(options, decision.behavior)
+        : (() => {
+            const allow = options.find((option) => option?.kind === "allow_once");
+            const reject = options.find((option) => option?.kind === "reject_once");
+            return decision.behavior === "allow" && allow ? allow : reject;
+          })();
       answerAsk(entry, selected === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: selected.optionId } });
       return null;
     }

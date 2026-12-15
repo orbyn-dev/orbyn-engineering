@@ -34,6 +34,7 @@ export function acpFamily({
   requestTimeoutMs = REQUEST_TIMEOUT_MS,
   cancelGraceMs = CANCEL_GRACE_MS,
   steerCancelTimeoutMs = STEER_CANCEL_TIMEOUT_MS,
+  kiroCancelHoldMs = undefined,
   platform = process.platform,
 } = {}) {
   return {
@@ -257,9 +258,13 @@ export function acpFamily({
           compactId: undefined,
           sawCompactionCompleted: false,
           sawCompactionFailed: false,
+          promptStarted: false,
+          promptStartedResolve: undefined,
+          promptStartedPromise: undefined,
           settledResolve: undefined,
           settled: undefined,
         };
+        run.promptStartedPromise = new Promise((resolve) => (run.promptStartedResolve = resolve));
         run.settled = new Promise((resolve) => (run.settledResolve = resolve));
         session.run = run;
         return run;
@@ -309,6 +314,7 @@ export function acpFamily({
         requestTimeoutMs,
         cancelGraceMs,
         steerCancelTimeoutMs,
+        kiroCancelHoldMs,
         sessionOf,
         runOf,
         emit,

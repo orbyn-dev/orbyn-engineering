@@ -47,6 +47,23 @@ import {
   normalizeDevinToolCall,
   rewriteDevinSkillMentions,
 } from "./acpRegistry/flavors.mjs";
+import {
+  FX_STEER_PROMPT_META,
+  fxSteersWithPrompt,
+  isFxToolCallCancelled,
+  projectFxSubagentUpdate,
+} from "./fxHooks.mjs";
+import {
+  KIRO_CANCEL_HOLD_MS,
+  KIRO_CLIENT_CAPABILITIES_META,
+  isKiroPromptActivity,
+  normalizeKiroSessionUpdate,
+  presentKiroPermission,
+  selectKiroPermissionOption,
+  waitForPromptActivity,
+} from "./kiroHooks.mjs";
+
+export { isFxToolCallCancelled };
 
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const trimmed = (value) => (typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined);
@@ -221,32 +238,8 @@ export function normalizeKiroToolCall(toolCall) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// FX, Antigravity, Grok: clean-room ACP agent hooks.
+// Antigravity: clean-room ACP launch helper.
 // ---------------------------------------------------------------------------------------------
-
-const FX_CANCELLED_PATTERN = /cancel(?:l)?ed|interrupted/i;
-
-function hasCancelledDetail(value, depth = 0) {
-  if (depth > 3 || value === undefined || value === null) return false;
-  if (typeof value === "string") return FX_CANCELLED_PATTERN.test(value);
-  if (!isRecord(value)) return false;
-  if (value.cancelled === true || value.interrupted === true) return true;
-  if (value.code === -32800) return true;
-  for (const key of ["status", "reason", "message", "error", "code"]) {
-    if (hasCancelledDetail(value[key], depth + 1)) return true;
-  }
-  return false;
-}
-
-export function isFxToolCallCancelled(update) {
-  if (!isRecord(update)) return false;
-  if (update.sessionUpdate !== undefined && update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
-    return false;
-  }
-  if (update.status === "cancelled") return true;
-  if (update.status !== "failed") return false;
-  return hasCancelledDetail(update.rawOutput) || hasCancelledDetail(update.error);
-}
 
 export function antigravityLaunchArgs(command) {
   if (typeof command !== "string") return [];
@@ -309,6 +302,13 @@ export const ACP_AGENTS = Object.freeze({
   kiro: Object.freeze({
     extractElicitationForm: undefined,
     normalizeToolCall: normalizeKiroToolCall,
+    clientCapabilitiesMeta: KIRO_CLIENT_CAPABILITIES_META,
+    normalizeSessionUpdate: normalizeKiroSessionUpdate,
+    isPromptActivity: isKiroPromptActivity,
+    waitForPromptActivity,
+    cancelHoldMs: KIRO_CANCEL_HOLD_MS,
+    presentPermission: presentKiroPermission,
+    selectPermissionOption: selectKiroPermissionOption,
     launchArgs: KIRO_ACP_ARGS,
     configIds: KIRO_CONFIG_IDS,
     autopilotOff: KIRO_AUTOPILOT_OFF,
@@ -321,8 +321,14 @@ export const ACP_AGENTS = Object.freeze({
     extractElicitationForm: undefined,
     normalizeToolCall: undefined,
     isToolCallCancelled: isFxToolCallCancelled,
+    steersWithPrompt: fxSteersWithPrompt,
+    steerPromptMeta: FX_STEER_PROMPT_META,
+    projectSubagentUpdate: projectFxSubagentUpdate,
     sessionMeta: Object.freeze({ fx: Object.freeze({ profileMcpServers: true }) }),
+    configIds: Object.freeze({ model: "model" }),
     defaultEffort: "medium",
+    defaultEffortFallback: "auto",
+    allowUnlistedModel: true,
     modeAliases: Object.freeze({ auto: Object.freeze(["auto", "code"]) }),
     defaultModelSentinel: "default",
     backendSeparator: ":",
