@@ -7,10 +7,10 @@
     "crates/orbyn-core/src/agents/driver/codex/tests/usage_and_session.rs": 1,
     "crates/orbyn-core/src/agents/driver/host/tests/real.rs": 1,
     "crates/orbyn-core/src/agents/driver/pipes.rs": 1,
-    "crates/orbyn-core/src/source_control/forge/forgejo/tests.rs": 1,
-    "crates/orbyn-core/src/source_control/forge/lifecycle/tests.rs": 2,
-    "crates/orbyn-core/src/source_control/forge/publish/tests.rs": 1,
     "crates/orbyn-host/src/confine/codex_tests.rs": 2,
+    "crates/orbyn-scm/src/forge/forgejo/tests.rs": 1,
+    "crates/orbyn-scm/src/forge/lifecycle/tests.rs": 2,
+    "crates/orbyn-scm/src/forge/publish/tests.rs": 1,
     "crates/orbynd/tests/cli_lifecycle/cli.rs": 1,
     "crates/orbynd/tests/threads/perf_open_switch.rs": 1
   },
