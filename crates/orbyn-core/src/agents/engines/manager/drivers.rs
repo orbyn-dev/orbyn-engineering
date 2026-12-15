@@ -149,12 +149,14 @@ impl EngineManager {
                 .ok_or_else(|| {
                     CoreError::Invalid("A local ACP instance needs a program.".into())
                 })?;
+            let mut args = instance.args.clone();
+            args.extend(instance.launch_args.iter().cloned());
             let engine = CustomEngine {
                 id: instance.id.clone(),
                 name: instance.name.clone().unwrap_or_else(|| instance.id.clone()),
                 tier: EngineTier::Acp,
                 target,
-                args: instance.args.clone(),
+                args,
             };
             let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::new(engine.clone()));
             return Ok(self.hosted(rust, &engine, None));
@@ -182,6 +184,7 @@ impl EngineManager {
             })?;
         let mut args = custom.args;
         args.extend(instance.args.iter().cloned());
+        args.extend(instance.launch_args.iter().cloned());
         let target = instance.program.clone().unwrap_or(custom.target);
         let name = instance.name.clone().unwrap_or(custom.name);
         self.custom_driver_for(

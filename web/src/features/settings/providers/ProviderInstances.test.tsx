@@ -339,3 +339,132 @@ describe("local ACP command removal", () => {
     }
   });
 });
+
+describe("extended instance editor fields", () => {
+  it("validates environment variables and rejects secret-like keys before saving non-secret pairs", async () => {
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await settled();
+    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(within(dialog).getByRole("button", { name: "Add variable" }));
+    const keyInput = within(dialog).getByRole("textbox", { name: "Environment key 1" });
+    const valueInput = within(dialog).getByRole("textbox", { name: "Environment value 1" });
+
+    await user.type(keyInput, "OPENAI_API_KEY");
+    await user.type(valueInput, "sk-test");
+    expect(within(dialog).getByText("Secret-like keys belong in Secret keys below.")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(keyInput);
+    await user.type(keyInput, "LOG_LEVEL");
+    await user.clear(valueInput);
+    await user.type(valueInput, "debug");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(entries()[0]).toMatchObject({ environment: { LOG_LEVEL: "debug" } }));
+  });
+
+  it("saves and removes write-only keychain secret keys without ever displaying secret values", async () => {
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await settled();
+    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    const dialog = await screen.findByRole("dialog");
+
+    const keyInput = await within(dialog).findByRole("textbox", { name: "Secret key name" });
+    const valueInput = within(dialog).getByLabelText("Secret value") as HTMLInputElement;
+    expect(valueInput.type).toBe("password");
+
+    const secretText = "sk-live-never-render-this-value";
+    await user.type(keyInput, "OPENAI_API_KEY");
+    await user.type(valueInput, secretText);
+    await user.click(within(dialog).getByRole("button", { name: "Add secret" }));
+
+    expect(await within(dialog).findByText("OPENAI_API_KEY")).toBeVisible();
+    expect(valueInput.value).toBe("");
+    expect(dialog.textContent).not.toContain(secretText);
+    expect(wireWrites()).toContainEqual({
+      method: "PUT",
+      path: "/api/settings/provider-instances/work/secrets/OPENAI_API_KEY",
+      body: { value: secretText },
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove secret OPENAI_API_KEY" }));
+    await waitFor(() => expect(within(dialog).queryByText("OPENAI_API_KEY")).toBeNull());
+    expect(wireWrites()).toContainEqual({
+      method: "DELETE",
+      path: "/api/settings/provider-instances/work/secrets/OPENAI_API_KEY",
+    });
+  });
+
+  it("saves optional per-project enablement checklist", async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({
+      projects: {
+        data: [
+          { id: "p-app", name: "App Repo", path: "/code/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" },
+          { id: "p-api", name: "API Repo", path: "/code/api", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" },
+        ],
+        status: "ready",
+        error: null,
+        refreshing: false,
+      } as never,
+    });
+    render(<ProvidersSection />);
+    await settled();
+    await user.click(await screen.findByRole("button", { name: "Edit Claude Code · Work" }));
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(within(dialog).getByRole("checkbox", { name: "App Repo" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(entries()[0]).toMatchObject({ projects: ["p-app"] }));
+  });
+
+  it("edits opencode server_url and launch_args, and antigravity auth/GCP fields", async () => {
+    const user = userEvent.setup();
+    seedPreference(mock, "provider_instances", [
+      { id: "oc_team", driver: "opencode", name: "Team", enabled: true },
+      { id: "ag_ent", driver: "antigravity", name: "Enterprise", enabled: true },
+    ]);
+    await report([
+      engine({ id: "opencode", name: "OpenCode", tier: "acp", path: "/opt/opencode" }),
+      engine({ id: "oc_team", name: "OpenCode · Team", tier: "acp", path: "/opt/opencode", instance_of: "opencode" }),
+      engine({ id: "antigravity", name: "Antigravity", tier: "acp", path: "/opt/antigravity" }),
+      engine({ id: "ag_ent", name: "Antigravity · Enterprise", tier: "acp", path: "/opt/antigravity", instance_of: "antigravity" }),
+    ]);
+
+    render(<ProvidersSection />);
+    await settled();
+
+    // OpenCode: server_url validation + launch_args
+    await user.click(await screen.findByRole("button", { name: "Edit OpenCode · Team" }));
+    let dialog = await screen.findByRole("dialog");
+    const serverUrl = within(dialog).getByRole("textbox", { name: "Server URL" });
+    await user.type(serverUrl, "https://user:pass@opencode.internal");
+    expect(within(dialog).getByText("Use an http:// or https:// URL without embedded credentials.")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(serverUrl);
+    await user.type(serverUrl, "https://opencode.internal:4096");
+    await user.type(within(dialog).getByRole("textbox", { name: "Launch arguments" }), "--verbose --port 4096");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(entries()[0]).toMatchObject({
+      server_url: "https://opencode.internal:4096",
+      launch_args: ["--verbose", "--port", "4096"],
+    }));
+
+    // Antigravity: auth_method, gcp_project, gcp_location
+    await user.click(await screen.findByRole("button", { name: "Edit Antigravity · Enterprise" }));
+    dialog = await screen.findByRole("dialog");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Auth method" }), "vertex");
+    await user.type(within(dialog).getByRole("textbox", { name: "GCP project" }), "acme-prod");
+    await user.type(within(dialog).getByRole("textbox", { name: "GCP location" }), "us-central1");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(entries()[1]).toMatchObject({
+      auth_method: "vertex",
+      gcp_project: "acme-prod",
+      gcp_location: "us-central1",
+    }));
+  });
+});

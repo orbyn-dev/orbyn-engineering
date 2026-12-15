@@ -91,7 +91,7 @@ pub fn install_plan_for(id: &str, windows: bool) -> Option<InstallPlan> {
             "opencode",
             "curl -fsSL https://opencode.ai/install | bash",
         )),
-        ("opencode", true) => Some(npm_global(&["install", "-g", "opencode-ai"])),
+        ("opencode", true) => Some(npm_global(&["install", "-g", "@opencode/cli"])),
         ("kiro", false) => Some(posix_shell(
             "kiro",
             "curl -fsSL https://cli.kiro.dev/install | bash",
@@ -231,8 +231,8 @@ mod tests {
 
         let opencode = install_plan_for("opencode", true).unwrap();
         assert_eq!(opencode.program, "npm");
-        assert_eq!(opencode.args, ["install", "-g", "opencode-ai"]);
-        assert_eq!(opencode.display_command, "npm install -g opencode-ai");
+        assert_eq!(opencode.args, ["install", "-g", "@opencode/cli"]);
+        assert_eq!(opencode.display_command, "npm install -g @opencode/cli");
 
         let pi = install_plan_for("pi", true).unwrap();
         assert_eq!(pi.program, "npm");
