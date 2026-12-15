@@ -77,6 +77,7 @@ it("sends every shell item's id", async () => {
     ["Close Window", "close-window"],
     ["Paste as Text", "paste-text"],
     ["Toggle Sidebar", "toggle-sidebar"],
+    ["Toggle Focus View", "toggle-focus"],
     ["Command Palette", "palette"],
     ["Reload", "reload"],
     ["Force Reload", "force-reload"],
@@ -130,7 +131,7 @@ it("runs the Edit items in the page and keeps their shortcuts", async () => {
 it("does not show Chat actions over the Code workspace", async () => {
   render(<WindowMenu code />);
   const { menu } = await openMenu();
-  for (const label of ["New chat", "Toggle Sidebar", "Command Palette"]) {
+  for (const label of ["New chat", "Toggle Sidebar", "Toggle Focus View", "Command Palette"]) {
     expect(within(menu).queryByRole("menuitem", { name: named(label) })).toBeNull();
   }
   expect(within(menu).getByRole("menuitem", { name: named("Settings...") })).toBeVisible();
