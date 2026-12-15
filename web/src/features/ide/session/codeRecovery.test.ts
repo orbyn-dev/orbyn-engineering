@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { previousSelection, previousView, remember, safeDraft, saveView } from "./codeRecovery";
 import { rootKey, type Document } from "./codeSession";
-import type { FileContent } from "../../api/types";
+import type { FileContent } from "../../../api/types";
 
 const root = { projectId: "project", repoId: "repo", worktreeId: "checkout", revision: "revision" };
 function edited(path: string, text: string): Document {

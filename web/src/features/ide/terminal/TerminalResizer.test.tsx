@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../mock/api";
-import { useConnection } from "../../product/state/connection";
-import { installMockFetch } from "../../test-support";
+import type { MockApi } from "../../../../mock/api";
+import { useConnection } from "../../../product/state/connection";
+import { installMockFetch } from "../../../test-support";
 import {
   clampTerminalHeight,
   readStoredTerminalHeight,
@@ -13,21 +13,21 @@ import {
   TerminalResizer,
   writeStoredTerminalHeight,
 } from "./TerminalResizer";
-import { controlsOf, fitAllTerminals, registerTerminal, terminalKey } from "../panels/terminal/terminalControls";
-import { TerminalDrawerBody } from "../panels/terminal/TerminalDrawerBody";
+import { controlsOf, fitAllTerminals, registerTerminal, terminalKey } from "../../panels/terminal/terminalControls";
+import { TerminalDrawerBody } from "../../panels/terminal/TerminalDrawerBody";
 
 const layoutState = { current: "wide" as "phone" | "small" | "medium" | "wide" | "xwide" };
 
-vi.mock("../../lib/useLayout", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/useLayout")>();
+vi.mock("../../../lib/useLayout", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../lib/useLayout")>();
   return {
     ...actual,
     useLayoutWidth: () => layoutState.current,
   };
 });
 
-vi.mock("../workspace", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../workspace")>();
+vi.mock("../../workspace", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../workspace")>();
   return {
     ...actual,
     Explorer: () => <div data-testid="mock-explorer">Explorer</div>,

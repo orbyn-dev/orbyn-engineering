@@ -1,4 +1,4 @@
-import type { IdeOpenFileRequest } from "../../api/types";
+import type { IdeOpenFileRequest } from "../../../api/types";
 
 export type OpenCodeLocation = IdeOpenFileRequest & {
   worktreeId?: string;

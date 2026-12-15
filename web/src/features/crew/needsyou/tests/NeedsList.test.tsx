@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { NeedsList } from "./NeedsYou";
-import type { NeedsItem } from "./model";
+import { NeedsList } from "../NeedsYou";
+import type { NeedsItem } from "../model";
 
 const decision = (id: string): NeedsItem => ({
   id, ref: id, title: id, from: "Builder", kind: "approval",

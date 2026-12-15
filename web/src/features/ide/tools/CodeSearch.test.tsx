@@ -2,10 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { SearchTool } from "./CodeTools";
 import { FilePicker } from "./FilePicker";
-import { sessionFor } from "./codeSession";
+import { sessionFor } from "../session/codeSession";
 
 const search = vi.hoisted(() => vi.fn());
-vi.mock("./api", () => ({ checkoutApi: () => ({ search }) }));
+vi.mock("../api", () => ({ checkoutApi: () => ({ search }) }));
 
 it("cancels superseded searches and labels a partial search even with zero hits", async () => {
   const session = sessionFor({ projectId: "partial-search", worktreeId: "main", revision: "r" });

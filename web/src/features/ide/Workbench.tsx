@@ -11,14 +11,14 @@ import { Dialog } from "../../ui/Dialog";
 import { Button, IconButton } from "../../ui/controls";
 import { PaneSplitter } from "../../ui/native";
 import type { EditorTarget } from "./CodeEditor";
-import { ExplorerTool, GitTool, SearchTool } from "./CodeTools";
-import { FilePicker, type Command } from "./FilePicker";
-import { dirty, nameOf, type CodeSession, type Document, type Point, type Tool } from "./codeSession";
+import { ExplorerTool, GitTool, SearchTool } from "./tools/CodeTools";
+import { FilePicker, type Command } from "./tools/FilePicker";
+import { dirty, nameOf, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
 import { useIdeMode } from "./ideModeStore";
-import { TerminalResizer, TERMINAL_MIN_HEIGHT, TERMINAL_DEFAULT_HEIGHT, readStoredTerminalHeight, writeStoredTerminalHeight } from "./TerminalResizer";
+import { TerminalResizer, TERMINAL_MIN_HEIGHT, TERMINAL_DEFAULT_HEIGHT, readStoredTerminalHeight, writeStoredTerminalHeight } from "./terminal/TerminalResizer";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then(module => ({ default: module.CodeEditor })));
-const Terminal = lazy(() => import("./CodeTerminal").then(module => ({ default: module.CodeTerminal })));
+const Terminal = lazy(() => import("./terminal/CodeTerminal").then(module => ({ default: module.CodeTerminal })));
 const tools = [["Explorer", Files], ["Search", Search], ["Source Control", GitBranch]] as const;
 const start = { line: 1, column: 1 };
 

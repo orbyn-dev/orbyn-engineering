@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Dialog } from "../../ui/Dialog";
+import { Dialog } from "../../../ui/Dialog";
 import { useMatches } from "./CodeTools";
-import type { CodeSession } from "./codeSession";
+import type { CodeSession } from "../session/codeSession";
 
 export type Command = { label: string; run(): void };
 

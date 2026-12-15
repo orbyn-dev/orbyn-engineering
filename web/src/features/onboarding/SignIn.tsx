@@ -3,7 +3,7 @@ import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
 import { Field } from "../../ui/controls";
 import { Logo } from "../../product/ui/Logo";
-import "./start.css";
+import "./styles/start.css";
 import { NativeButton } from "../../ui/native";
 
 const isLoopback = (host: string) =>

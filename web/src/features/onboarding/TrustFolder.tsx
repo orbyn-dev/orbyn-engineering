@@ -11,7 +11,7 @@ import { NativeButton } from "../../ui/native";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { TRUST_CONFIRM, TRUST_DECLINE, TRUST_DESKTOP_ONLY, TRUST_TITLE, TrustBody } from "../../product/ui/TrustPrompt";
 import "./onboarding.css";
-import "./start.css";
+import "./styles/start.css";
 
 export function TrustFolder({ projectId, threadId }: { projectId: string; threadId: string | null }) {
   const project = useWorkspace((state) => state.projects.data?.find((p) => p.id === projectId));

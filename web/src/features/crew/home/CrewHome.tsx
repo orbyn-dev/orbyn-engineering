@@ -20,7 +20,7 @@ import { useCrewProfiles, type CrewRoleConfig } from "./crewProfileStore";
 import { useCrewActivityData } from "./useCrewActivityData";
 import { useCrewTeamPresence } from "./useCrewTeamPresence";
 import "./crewHome.css";
-import "./projectCrew.css";
+import "./styles/projectCrew.css";
 import "../redesign/crewRedesign.css";
 
 export type CrewHomeTab = "team" | "activity" | "inbox";

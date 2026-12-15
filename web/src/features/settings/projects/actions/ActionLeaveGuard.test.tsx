@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { navigate } from "../../../product/state/route";
+import { navigate } from "../../../../product/state/route";
 import { ActionLeaveGuard } from "./ActionLeaveGuard";
 
 it("keeps an action draft on Cancel and resumes only the confirmed destination", async () => {

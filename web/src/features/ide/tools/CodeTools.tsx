@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { ChevronDown, ChevronRight, File, FilePlus2, Folder, FolderPlus, Minus, Pencil, Plus, RotateCw, Trash2 } from "lucide-react";
-import type { ExplorerTree } from "../../generated/ExplorerTree";
-import type { ExplorerFileAction } from "../../generated/ExplorerFileAction";
-import type { SearchHit } from "../../generated/SearchHit";
-import type { FileDiff } from "../../generated/FileDiff";
-import { Dialog } from "../../ui/Dialog";
-import { Button, IconButton } from "../../ui/controls";
-import { dirty, errorText, nameOf, type CodeSession } from "./codeSession";
+import type { ExplorerTree } from "../../../generated/ExplorerTree";
+import type { ExplorerFileAction } from "../../../generated/ExplorerFileAction";
+import type { SearchHit } from "../../../generated/SearchHit";
+import type { FileDiff } from "../../../generated/FileDiff";
+import { Dialog } from "../../../ui/Dialog";
+import { Button, IconButton } from "../../../ui/controls";
+import { dirty, errorText, nameOf, type CodeSession } from "../session/codeSession";
 
 type Props = { session: CodeSession; locked: boolean; reveal(): void; refreshCheckout?(): void };
 type Action = ExplorerFileAction["action"];

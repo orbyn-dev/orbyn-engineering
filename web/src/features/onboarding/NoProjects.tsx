@@ -11,7 +11,7 @@ import { NativeButton } from "../../ui/native";
 import { SkillsNotice } from "./SkillsNotice";
 import { recentProjects } from "./welcomeModel";
 import "./onboarding.css";
-import "./start.css";
+import "./styles/start.css";
 
 /** Opening a workspace does not require account setup, an import or a new chat. */
 export function NoProjects() {

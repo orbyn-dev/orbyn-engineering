@@ -5,7 +5,7 @@ import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
 import { useWorkspace } from "../../product/state/workspace";
 import { IdeWorkspace, locate } from "./IdeWorkspace";
 import { useIdeMode } from "./ideModeStore";
-import { sessionFor, type CodeSession } from "./codeSession";
+import { sessionFor, type CodeSession } from "./session/codeSession";
 import { type CodeRoot } from "./api";
 
 const api = vi.hoisted(() => ({
@@ -20,7 +20,7 @@ vi.mock("./CodeEditor", () => ({
     <textarea aria-label={doc.file.path} readOnly={locked} value={doc.text}
       onChange={event => session.update(doc.file.path, { text: event.target.value, pinned: true })} />,
 }));
-vi.mock("./CodeTerminal", () => ({
+vi.mock("./terminal/CodeTerminal", () => ({
   CodeTerminal: ({ root, onClose }: { root: CodeRoot; onClose(): void }) =>
     <button type="button" onClick={onClose}>Close shell {root.worktreeId}</button>,
 }));

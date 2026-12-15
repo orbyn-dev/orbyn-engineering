@@ -1,8 +1,8 @@
 import { hasEdits, previousView, saveView, unavailableDraft, type SavedTab } from "./codeRecovery";
 import { createStore } from "zustand/vanilla";
-import type { FileContent } from "../../api/types";
-import type { FileDiff } from "../../generated/FileDiff";
-import { checkoutApi, type CodeRoot } from "./api";
+import type { FileContent } from "../../../api/types";
+import type { FileDiff } from "../../../generated/FileDiff";
+import { checkoutApi, type CodeRoot } from "../api";
 
 import type { Document, Point, Tool } from "./codeTypes";
 export type { Document, Point, Tool } from "./codeTypes";

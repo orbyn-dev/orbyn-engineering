@@ -8,13 +8,13 @@ import { Button, IconButton } from "../../ui/controls";
 import { NativeSelect } from "../../ui/native";
 import { reposApi, useRepos } from "../repos";
 import { codeRoots } from "./api";
-import { errorText, rootKey, sessionFor } from "./codeSession";
+import { errorText, rootKey, sessionFor } from "./session/codeSession";
 import { useIdeMode, type OpenCodeLocation } from "./ideModeStore";
 import { RootPicker } from "./RootPicker";
 import { Workbench } from "./Workbench";
 import "./ideWorkspace.css";
 
-import { previousSelection, remember as persist, type Selection } from "./codeRecovery";
+import { previousSelection, remember as persist, type Selection } from "./session/codeRecovery";
 let remembered: Selection | null = previousSelection();
 const folders = new Map<string, Selection>();
 

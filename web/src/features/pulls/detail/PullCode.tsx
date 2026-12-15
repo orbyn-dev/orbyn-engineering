@@ -14,7 +14,7 @@ import { Button, IconButton } from "../../../ui/controls";
 import { DisclosureRow, NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { openCodeLocation } from "../../../product/state/codeNavigation";
+import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { pullsApi, pullsIn } from "../api";
 import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
 

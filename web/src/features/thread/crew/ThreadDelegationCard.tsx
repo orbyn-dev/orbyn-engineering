@@ -17,7 +17,7 @@ import { useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useStripHandoff } from "./useStripHandoff";
 import type { LiveHandoff } from "./liveHandoff";
-import { workerSummary } from "./workerSummary";
+import { workerSummary } from "./delegation/workerSummary";
 import "./crewThread.css";
 
 export function CrewGoalLink({ thread, state }: { thread: Thread; state: string }) {

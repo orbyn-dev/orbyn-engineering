@@ -7,7 +7,7 @@ import { useWorkspace } from "../../product/state/workspace";
 import { Dialog } from "../../ui/Dialog";
 import { Button } from "../../ui/controls";
 import { canPickFolder, pickFolder } from "../repos";
-import { errorText } from "./codeSession";
+import { errorText } from "./session/codeSession";
 
 type Choice = "folder" | "clone";
 export function AddRoot({ onAdded, initial, onClose }: {

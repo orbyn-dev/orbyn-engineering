@@ -6,7 +6,7 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
-import type { CodeSession, Document, Point } from "./codeSession";
+import type { CodeSession, Document, Point } from "./session/codeSession";
 
 export type EditorCommand = "find" | "line" | "focus";
 export type EditorTarget = { run(command: EditorCommand): void; selection(): { line: number; end: number; text: string } | null };

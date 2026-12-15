@@ -1,9 +1,9 @@
 import { Maximize2, Minimize2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { TerminalInfo } from "../../generated/TerminalInfo";
-import { toFailure } from "../../lib/useAsync";
-import { useUi } from "../../product/state/ui";
-import { checkoutApi, forgetPersonKey, personKeyProtocols, type CheckoutApi, type CodeRoot } from "./api";
+import type { TerminalInfo } from "../../../generated/TerminalInfo";
+import { toFailure } from "../../../lib/useAsync";
+import { useUi } from "../../../product/state/ui";
+import { checkoutApi, forgetPersonKey, personKeyProtocols, type CheckoutApi, type CodeRoot } from "../api";
 import "./CodeTerminal.css";
 
 interface Props {

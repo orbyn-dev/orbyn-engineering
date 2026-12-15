@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { PaneSplitter } from "../../ui/native";
+import { PaneSplitter } from "../../../ui/native";
 
 export const TERMINAL_HEIGHT_KEY = "orbyn.ide.terminalHeight";
 export const TERMINAL_MIN_HEIGHT = 120;

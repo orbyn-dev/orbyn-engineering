@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { FileContent } from "../../api/types";
+import type { FileContent } from "../../../api/types";
 import { previousView, remember } from "./codeRecovery";
 import { dirty, rootKey, sessionFor } from "./codeSession";
 
 const api = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }));
-vi.mock("./api", () => ({ checkoutApi: () => api }));
+vi.mock("../api", () => ({ checkoutApi: () => api }));
 const file: FileContent = {
   path: "src/a.ts", content: "base", revision: "original", size: 4, max_bytes: 1024,
   read_only: false, binary: false, truncated: false,

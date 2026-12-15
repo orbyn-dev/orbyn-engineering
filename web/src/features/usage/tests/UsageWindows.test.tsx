@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { codexWindow, limitsOf } from "./support/fakeUsageServer";
-import { LimitsView } from "./UsageLimits";
+import { codexWindow, limitsOf } from "../support/fakeUsageServer";
+import { LimitsView } from "../UsageLimits";
 
 afterEach(() => { vi.useRealTimers(); });
 

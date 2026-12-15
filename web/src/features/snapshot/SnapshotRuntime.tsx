@@ -1,4 +1,4 @@
-import { SnapshotReview } from "./SnapshotReview";
+import { SnapshotReview } from "./review/SnapshotReview";
 import { useEffect } from "react";
 import { useSnapshot } from "./runtime";
 import { SnapshotSetupDialog } from "./SnapshotSetupDialog";

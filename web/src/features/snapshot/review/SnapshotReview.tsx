@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Dialog } from "../../ui/Dialog";
-import { NativeButton } from "../../ui/native";
-import { useSnapshot } from "./runtime";
-import { ACCESSIBILITY_TEXT_WARNING } from "./types";
+import { Dialog } from "../../../ui/Dialog";
+import { NativeButton } from "../../../ui/native";
+import { useSnapshot } from "../runtime";
+import { ACCESSIBILITY_TEXT_WARNING } from "../types";
 
 /** The object URL stays local until the original composer receives explicit approval. */
 export function SnapshotReview() {

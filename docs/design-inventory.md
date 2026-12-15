@@ -9,10 +9,10 @@ Previous passes below document historical coverage and do not define the new UI.
 | Journey | Frames | Implementation and verification |
 | --- | --- | --- |
 | Start and resume | `launch`, `launch-slow`, `launch-error`, `first-run`, `trust`, `sign-in`, `warm`, `project-picker` | Desktop loader, web first paint, onboarding and loaderPage tests |
-| Chat | `chat-empty`, `chat-focus`, `chat-solo`, `chat-live`, `chat-queued`, `chat-approval`, `chat-history`, `chat-recovery`, `narrow-chat` | DraftView, ThreadView, bot faces and `web/e2e/real/chat-motion.spec.ts` |
-| Code | `code-empty`, `code-editor`, `code-search`, `code-git`, `code-terminal`, `code-conflict`, `code-split`, `code-dirty`, `code-quit`, `code-quit-failed`, `narrow-code` | Checkout API, CodeMirror and `web/e2e/real/code-workspace.spec.ts` |
+| Chat | `chat-empty`, `chat-focus`, `chat-solo`, `chat-live`, `chat-queued`, `chat-approval`, `chat-history`, `chat-recovery`, `narrow-chat` | DraftView, ThreadView, bot faces and `web/e2e/real/workspace/chat-motion.spec.ts` |
+| Code | `code-empty`, `code-editor`, `code-search`, `code-git`, `code-terminal`, `code-conflict`, `code-split`, `code-dirty`, `code-quit`, `code-quit-failed`, `narrow-code` | Checkout API, CodeMirror and `web/e2e/real/workspace/code-workspace.spec.ts` |
 | Crew | `crew-team`, `crew-setup`, `crew-bots`, `crew-activity`, `crew-handoff`, `crew-futures-entry`, `crew-futures-review`, `inbox`, `inbox-empty` | Project roster, current run, Futures, shared decisions and Crew tests |
-| Work and preferences | `work-reviews`, `work-diff`, `work-issues`, `work-scheduled`, `preferences`, `preferences-unsaved`, `archive`, `account` | Shell destinations, grouped preferences and `web/e2e/real/workspace-layouts.spec.ts` |
+| Work and preferences | `work-reviews`, `work-diff`, `work-issues`, `work-scheduled`, `preferences`, `preferences-unsaved`, `archive`, `account` | Shell destinations, grouped preferences and `web/e2e/real/workspace/workspace-layouts.spec.ts` |
 | Specialist surfaces | `launcher`, `tray`, `preview-devices`, `preview`, `project-settings`, `skills`, `memory` | Open from the relevant command or project. Preserve device permissions and the originating selection. |
 
 The browser specifications cover representative transitions and layouts.
@@ -181,7 +181,7 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 58 | `tc-phone-sheet` | Tool calls, every state | Phone: output in a sheet | `missing` | missing | P2 | |
 | 59 | `tc-phone-needs-you` | Tool calls, every state | Phone: needs you | `missing` | missing | P2 | |
 | 60 | `panel-diff` | Side panel and terminal | Diff | `features/panels/diff/DiffPanel.tsx` | built | P2 | |
-| 61 | `panel-files` | Side panel and terminal | Files | `features/panels/FilePanel.tsx; features/ide/CodeTools.tsx` | built | P2 | |
+| 61 | `panel-files` | Side panel and terminal | Files | `features/panels/FilePanel.tsx; features/ide/tools/CodeTools.tsx` | built | P2 | |
 | 62 | `panel-browser` | Side panel and terminal | Browser | `features/panels/browser/BrowserPanel.tsx` | built | P2 | Engineer Designs v98, shell PR 1a |
 | 63 | `panel-activity` | Side panel and terminal | Activity | `features/panels/activity/ActivityPanel.tsx:13` | built | P2 | Engineer Designs v98, shell PR 1a |
 | 64 | `panel-side` | Side panel and terminal | Side chat | `features/thread/SideChatPanel.tsx` | built | P2 | Engineer Designs v98, shell PR 1a |
@@ -275,11 +275,11 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 152 | `x-files-empty` | Side panel, every state | Files: nothing selected | `features/panels/files/FileTab.tsx:149` | built | P2 | |
 | 153 | `x-files-loading` | Side panel, every state | Files: loading | `features/panels/files/FileTab.tsx:133` | built | P2 | |
 | 154 | `x-files-error` | Side panel, every state | Files: folder can't be read | `features/panels/files/FileTab.tsx:113` | built | P2 | |
-| 155 | `x-files-search` | Side panel, every state | Files: search in the tree | `features/ide/CodeTools.tsx; features/panels/files/FileTab.tsx` | built | P2 | |
+| 155 | `x-files-search` | Side panel, every state | Files: search in the tree | `features/ide/tools/CodeTools.tsx; features/panels/files/FileTab.tsx` | built | P2 | |
 | 156 | `x-files-edit` | Side panel, every state | Files: unsaved edit | `features/panels/editor/EditorShell.tsx; features/panels/files/FileTab.tsx:119` | built | P2 | |
 | 157 | `x-files-readonly` | Side panel, every state | Files: read-only file | `features/panels/files/FileTab.tsx:105` | built | P2 | |
 | 158 | `x-files-large` | Side panel, every state | Files: large tree | `features/panels/files/FileTab.tsx:114` | built | P2 | |
-| 159 | `x-files-menu` | Side panel, every state | Files: file menu open | `features/ide/CodeTools.tsx` | built | P2 | |
+| 159 | `x-files-menu` | Side panel, every state | Files: file menu open | `features/ide/tools/CodeTools.tsx` | built | P2 | |
 | 160 | `x-browser-empty` | Side panel, every state | Browser: no page open | `features/panels/browser/BrowserPanel.tsx:480` | built | P2 | |
 | 161 | `x-browser-loading` | Side panel, every state | Browser: loading a page | `unverified: no loading state found; the panel draws the streamed page` | unverified | P2 | |
 | 162 | `x-browser-error` | Side panel, every state | Browser: page error | `features/panels/browser/BrowserPanel.tsx:893` | built | P2 | |

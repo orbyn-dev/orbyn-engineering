@@ -1,5 +1,5 @@
-import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
-import { botFaceStateOf, isDelegatedBotLive } from "./botMapping";
+import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
+import { botFaceStateOf, isDelegatedBotLive } from "../botMapping";
 
 function category(bot: DelegatedBotSummary) {
   const state = botFaceStateOf(bot);

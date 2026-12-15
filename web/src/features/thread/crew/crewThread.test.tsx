@@ -30,7 +30,7 @@ import {
   recordCalls,
   sseResponse,
 } from "./support/fakeCrewServer";
-import { workerSummary } from "./workerSummary";
+import { workerSummary } from "./delegation/workerSummary";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { ThreadModeToggle } from "./ThreadModeToggle";
 import {

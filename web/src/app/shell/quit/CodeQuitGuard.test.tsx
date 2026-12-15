@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { pendingCodeChanges, sessionFor } from "../../../features/ide/codeSession";
+import { pendingCodeChanges, sessionFor } from "../../../features/ide/session/codeSession";
 import { CodeQuitGuard } from "./CodeQuitGuard";
 
 const { invoke, save, read } = vi.hoisted(() => ({ invoke: vi.fn(), save: vi.fn(), read: vi.fn() }));

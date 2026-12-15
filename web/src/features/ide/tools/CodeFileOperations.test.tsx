@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ExplorerTool } from "./CodeTools";
-import { sessionFor } from "./codeSession";
+import { sessionFor } from "../session/codeSession";
 
 const api = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), fileAction: vi.fn() }));
-vi.mock("./api", () => ({ checkoutApi: () => api }));
+vi.mock("../api", () => ({ checkoutApi: () => api }));
 let id = 0;
 
 beforeEach(() => {

@@ -1,4 +1,4 @@
-import type { FileContent } from "../../api/types";
+import type { FileContent } from "../../../api/types";
 
 export type Tool = "Explorer" | "Search" | "Source Control";
 export type Point = { line: number; column: number };

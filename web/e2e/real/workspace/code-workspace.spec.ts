@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startProject } from "./service";
+import { startProject } from "../service";
 
 test("Code edits, searches, shows Git changes and runs a PTY without creating a chat", async ({ page }, info) => {
   test.setTimeout(100_000);

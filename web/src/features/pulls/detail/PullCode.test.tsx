@@ -9,7 +9,7 @@ import type { PullFile, PullRequestDetail } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import * as codeNavigation from "../../../product/state/codeNavigation";
+import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
 import { numberedPatch, PullCode } from "./PullCode";
 import { useReviewRevision } from "./reviewRevision";
 import { PullRepoScope } from "./pullRepo";

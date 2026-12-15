@@ -1,4 +1,4 @@
-import { previousMode, remember } from "./codeRecovery";
+import { previousMode, remember } from "./session/codeRecovery";
 import { create } from "zustand";
 import { ideApi } from "./api";
 import type { IdeDockState, IdeMode, IdeSelectionHandoff, IdeStatus, ShellEvent } from "../../api/types";
@@ -6,8 +6,8 @@ import { chipId, languageForPath, type FileChip } from "../../product/composer/c
 import { useComposerChips } from "../../product/state/composerChipStore";
 import { parseRoute } from "../../product/state/route";
 
-import { registerCodeNavigation, type OpenCodeLocation } from "../../product/state/codeNavigation";
-export type { OpenCodeLocation } from "../../product/state/codeNavigation";
+import { registerCodeNavigation, type OpenCodeLocation } from "../../product/state/navigation/codeNavigation";
+export type { OpenCodeLocation } from "../../product/state/navigation/codeNavigation";
 
 export interface IdeModeState {
   location: OpenCodeLocation | null;

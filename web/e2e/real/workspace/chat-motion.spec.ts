@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { send, startProject, threadIdOf } from "./service";
+import { send, startProject, threadIdOf } from "../service";
 
 test("the active face follows real work and respects a change to reduced motion", async ({ page }, info) => {
   test.setTimeout(90_000);

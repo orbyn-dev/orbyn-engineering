@@ -1,4 +1,4 @@
-import { ActionLeaveGuard } from "./ActionLeaveGuard";
+import { ActionLeaveGuard } from "./actions/ActionLeaveGuard";
 import { deferNavigation } from "../../../product/state/navigationGuard";
 import { Plus } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";

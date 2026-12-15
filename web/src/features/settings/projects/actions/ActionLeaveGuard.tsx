@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
-import { deferNavigation, navigationGuarded, registerNavigationGuard, type NavigationResume } from "../../../product/state/navigationGuard";
-import { goToHash } from "../../../product/state/route";
-import { ConfirmDialog } from "../../../ui/Dialog";
+import { deferNavigation, navigationGuarded, registerNavigationGuard, type NavigationResume } from "../../../../product/state/navigationGuard";
+import { goToHash } from "../../../../product/state/route";
+import { ConfirmDialog } from "../../../../ui/Dialog";
 
 /** Keep the editor's route while Back, a command or a native menu asks to leave it. */
 export function ActionLeaveGuard({ busy, discard }: { busy: boolean; discard(): void }) {

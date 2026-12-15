@@ -1,4 +1,4 @@
-import { serviceUrl } from "../../api/origin";
+import { serviceUrl } from "../../../api/origin";
 import type { Document, Point, Tool } from "./codeTypes";
 
 export type Selection = { project: string; repo?: string; worktree?: string; revision?: string };

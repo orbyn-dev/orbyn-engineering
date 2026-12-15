@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startProject } from "./service";
+import { startProject } from "../service";
 
 test("Chat, Work, Inbox and preferences fit the active desktop and phone theme", async ({ page }, info) => {
   test.setTimeout(150_000);

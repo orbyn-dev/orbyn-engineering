@@ -1,9 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import { createLibraryMock } from "../../../mock/library";
-import { LibraryPanel } from "./LibraryPanel";
-import { setLibraryApi } from "./api";
+import { createLibraryMock } from "../../../../mock/library";
+import { LibraryPanel } from "../LibraryPanel";
+import { setLibraryApi } from "../api";
 
 afterEach(() => { setLibraryApi(null); });
 
