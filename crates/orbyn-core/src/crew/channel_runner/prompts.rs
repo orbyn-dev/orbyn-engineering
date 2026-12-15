@@ -325,29 +325,41 @@ impl Core {
         Some(text)
     }
 
-    /// Resolve the project coordinator before creating a checkout. Never launch
-    /// another provider when the draft and the current roster disagree.
+    /// Server-created chats (for example, an issue draft) have no provider picker.
+    /// Only a saved Chief can replace that launcher's default. Creation revalidates it.
+    pub(crate) fn configured_chief_provider(
+        &self,
+        project_id: &str,
+    ) -> crate::error::Result<Option<String>> {
+        if !self.crew_enabled() {
+            return Ok(None);
+        }
+        let saved = ProjectCrewStore::new(self.store.clone()).profile(project_id)?;
+        if !matches!(
+            saved.state,
+            ProjectCrewProfileState::Ready | ProjectCrewProfileState::Stale
+        ) {
+            return Ok(None);
+        }
+        Ok(saved
+            .roster
+            .into_iter()
+            .find(|bot| bot.enabled && is_chief_bot(bot))
+            .map(|bot| bot.provider))
+    }
+
+    /// Reject stale drafts before creating a checkout. Request options apply
+    /// only when the picker selected the same model as the configured Chief.
     pub(crate) async fn new_chief_selection(
         &self,
         project_id: &str,
-        request: &orbyn_contracts::CreateThread,
+        engine: &str,
+        request: Option<&orbyn_contracts::CreateThread>,
     ) -> crate::error::Result<Option<ModelSelection>> {
         use crate::agents::selection;
         use crate::error::CoreError;
 
-        if !self.crew_enabled() {
-            return Ok(None);
-        }
-        let store = ProjectCrewStore::new(self.store.clone());
-        let saved = store.profile(project_id)?;
-        if !matches!(
-            saved.state,
-            ProjectCrewProfileState::Ready | ProjectCrewProfileState::Stale
-        ) || !saved
-            .roster
-            .iter()
-            .any(|bot| bot.enabled && is_chief_bot(bot))
-        {
+        if self.configured_chief_provider(project_id)?.is_none() {
             return Ok(None);
         }
         let profile = self.crew_project_profile(project_id).await?;
@@ -361,24 +373,23 @@ impl Core {
                     .into(),
             ));
         };
-        if !chief.provider.eq_ignore_ascii_case(&request.engine) {
+        if !chief.provider.eq_ignore_ascii_case(engine) {
             return Err(CoreError::Invalid(format!(
                 "The Chief of Staff uses {}. Refresh the new thread before sending.",
                 chief.provider
             )));
         }
         let model = selection::explicit_model(Some(&chief.model)).map(str::to_owned);
-        let options = if selection::explicit_model(request.model.as_deref()) == model.as_deref() {
-            request.options.clone()
-        } else {
-            Default::default()
-        };
+        let options = request
+            .filter(|draft| selection::explicit_model(draft.model.as_deref()) == model.as_deref())
+            .map(|draft| draft.options.clone())
+            .unwrap_or_default();
         let chosen = ModelSelection {
             model,
             effort: bot_effort_wire(chief.effort).map(str::to_owned),
             options,
         };
-        selection::check(&self.engines.models(&request.engine, false).await?, &chosen)?;
+        selection::check(&self.engines.models(engine, false).await?, &chosen)?;
         Ok(Some(chosen))
     }
 }

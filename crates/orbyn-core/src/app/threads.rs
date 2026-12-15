@@ -27,11 +27,26 @@ fn real_title(title: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+enum ThreadPurpose {
+    Conversation,
+    Job,
+}
+
 impl Core {
     /// Creates a thread, with a worktree when asked. `git worktree add` runs repo
     /// hooks, so it needs a trusted folder like an engine does.
     pub async fn create_thread(&self, request: orbyn_contracts::CreateThread) -> Result<Thread> {
         self.create_thread_in(request, None).await
+    }
+
+    /// Only callers executing a configured job use its own engine and selection.
+    /// This choice is not part of the public CreateThread payload.
+    pub(crate) async fn create_job_thread(
+        &self,
+        request: orbyn_contracts::CreateThread,
+    ) -> Result<Thread> {
+        self.create_thread_for(request, None, ThreadPurpose::Job)
+            .await
     }
 
     /// `create_thread`, optionally in a folder the caller made and under an id it chose: a multi-repository
@@ -41,6 +56,16 @@ impl Core {
         request: orbyn_contracts::CreateThread,
         task_folder: Option<(String, String)>,
     ) -> Result<Thread> {
+        self.create_thread_for(request, task_folder, ThreadPurpose::Conversation)
+            .await
+    }
+
+    async fn create_thread_for(
+        &self,
+        request: orbyn_contracts::CreateThread,
+        task_folder: Option<(String, String)>,
+        purpose: ThreadPurpose,
+    ) -> Result<Thread> {
         self.workspace.root()?;
         let project = match self.scratch_request(&request)? {
             Some(scratch) => scratch,
@@ -48,10 +73,11 @@ impl Core {
                 .store
                 .project(request.project_id.as_deref().unwrap_or_default())?,
         };
-        let chief = if project.scratch {
+        let chief = if project.scratch || matches!(purpose, ThreadPurpose::Job) {
             None
         } else {
-            self.new_chief_selection(&project.id, &request).await?
+            self.new_chief_selection(&project.id, &request.engine, Some(&request))
+                .await?
         };
         let driver = self.engines.driver(&request.engine)?;
         self.check_engine_enabled(&request.engine, &project.id)?;

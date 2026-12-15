@@ -270,6 +270,12 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
     let error = core.create_thread(draft.clone()).await.unwrap_err();
     assert!(error.to_string().contains("Chief of Staff uses alpha"));
     draft.engine = "alpha".into();
+    let mut guide = draft.clone();
+    guide.model = Some("guide-model".into());
+    guide.options.clear();
+    let job = core.create_job_thread(guide).await.unwrap();
+    assert_eq!(job.model.as_deref(), Some("guide-model"));
+    assert_eq!(job.effort.as_deref(), Some("low"));
     let created = core.create_thread(draft).await.unwrap();
     assert!(created.options.is_empty());
     assert_eq!(created.model.as_deref(), Some("alpha-chief-v2"));

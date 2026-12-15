@@ -497,3 +497,61 @@ async fn configured_chief_runs_the_first_turn_in_solo_and_team() {
     }
     service.stop().await;
 }
+
+#[tokio::test]
+async fn scheduled_and_webhook_jobs_keep_the_task_engine_with_a_configured_chief() {
+    let dir = TempDir::new();
+    let launches = dir.path().join("launches.jsonl");
+    let checkout = init_git_project(&dir, "project");
+    let service = Service::start(&dir.path().join("data"), crew_options(&launches));
+    let project = service.project(&checkout, true).await;
+    service.json("/api/engines/codex/models").await;
+    let mut chief = bot_json("chief", "Chief of Staff", "architect", "codex", false);
+    chief["model"] = json!("fake-big");
+    chief["effort"] = json!("xhigh");
+    let builder = bot_json("builder", "Builder", "builder", "codex", false);
+
+    let (status, saved) = put_json(
+        &service,
+        &format!("/api/crew/projects/{project}/profile"),
+        ready_profile_json(&project, "solo", 4, json!([chief, builder])),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    for schedule in [
+        json!({"kind":"fixed_time","time":"09:30","weekdays":[1]}),
+        json!({"kind":"webhook"}),
+    ] {
+        let (code, task) = service.send("/api/tasks",json!({"project_id":project,"name":"Daily","prompt":"hi","engine":"claude","schedule":schedule})).await;
+        assert_eq!(code, 200, "{task}");
+        let id = task["id"].as_str().unwrap();
+        let started = if schedule["kind"] == "webhook" {
+            let (code, endpoint) = service
+                .send(&format!("/api/tasks/{id}/webhook"), json!({}))
+                .await;
+            assert_eq!(code, 200);
+            let path = endpoint["path"].as_str().unwrap();
+            let response = reqwest::Client::new()
+                .post(format!("{}{path}", service.url))
+                .body("{}")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 202);
+            service.json(&format!("/api/tasks/{id}/deliveries")).await[0].clone()
+        } else {
+            let (code, started) = service
+                .send(&format!("/api/tasks/{id}/run"), json!({}))
+                .await;
+            assert_eq!(code, 202, "{started}");
+            started
+        };
+        let id = started["thread_id"].as_str().unwrap();
+        assert_eq!(service.finished(id).await, "completed");
+        let thread = service.json(&format!("/api/threads/{id}")).await;
+        assert_eq!(thread["engine"], "claude");
+        assert_ne!(thread["model"], "fake-big");
+        assert_ne!(thread["effort"], "xhigh");
+    }
+    service.stop().await;
+}

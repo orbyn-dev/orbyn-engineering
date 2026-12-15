@@ -191,6 +191,10 @@ selection grants no permissions. Existing threads retain their selections. Scrat
 and unconfigured threads use the chosen engine as standalone Chief. Team delegation
 still requires a Ready profile. Ordinary standalone conversation works without one.
 
+Issue and pull request conversations use the same Chief selection. Scheduled
+tasks, webhook deliveries and review guide generation keep their own engine and
+model through a service-only job path. Imported transcripts retain their history.
+
 New side chats are closed to creation. Old `side`, `subagent` and `crew` records
 remain readable and refuse direct user messages, steering and queued sends.
 Bring back adds a legacy side chat's own messages to the idle parent's next handoff
