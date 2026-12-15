@@ -172,6 +172,11 @@ pub const ENFORCED: &[(&str, &str)] = &[
     // Engines, updates, workspace and the shell.
     ("POST", "/api/acp/registry/{id}"),
     ("DELETE", "/api/acp/registry/{id}"),
+    ("POST", "/api/acp/registry/{id}/update"),
+    ("POST", "/api/acp/registry/{id}/auth/login"),
+    ("POST", "/api/acp/registry/{id}/auth/logout"),
+    ("POST", "/api/acp/registry/{id}/providers/set"),
+    ("POST", "/api/acp/registry/{id}/providers/disable"),
     ("POST", "/api/engine-host/{family}/restart"),
     ("POST", "/api/engine-host/{family}/stop"),
     ("POST", "/api/engines/custom"),

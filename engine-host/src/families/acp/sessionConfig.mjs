@@ -30,6 +30,7 @@ import {
 } from "./catalog.mjs";
 import { connect, normalizeInitialize, mergeSessionMeta, acpMcpServers, modeStateOf, isKiro } from "./protocol.mjs";
 import { resolveCommandsWaiters } from "./events.mjs";
+import { buildInitializeCapabilities } from "../acpRegistry/dispatch.mjs";
 
 const SENTINEL_MODELS = new Set(["default", "Default", "antigravity-default"]);
 
@@ -376,14 +377,15 @@ export function createSessionConfigOps({
     });
 
     let initialize;
+    const initCapabilities = buildInitializeCapabilities(session);
     try {
       initialize = await session.connection.request(
         "initialize",
         {
           protocolVersion: ACP_PROTOCOL_VERSION,
           info: { name: "Orbyn", version: "1" },
-          capabilities: { elicitation: { form: {} } },
-          clientCapabilities: { elicitation: { form: {} } },
+          capabilities: initCapabilities,
+          clientCapabilities: initCapabilities,
           clientInfo: { name: "Orbyn", version: "1" },
         },
         { timeoutMs: startTimeoutMs },
