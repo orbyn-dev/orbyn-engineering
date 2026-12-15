@@ -3,15 +3,15 @@ import { afterEach, expect, it, vi } from "vitest";
 
 
 afterEach(() => {
-  vi.doUnmock("../../features/thread");
+  vi.doUnmock("../../../features/thread");
   vi.resetModules();
   vi.restoreAllMocks();
 });
 
 it("loads chat only on its route and reports focus after the requested thread mounts", async () => {
   const imported = vi.fn(() => ({ ThreadView: ({ id }: { id: string }) => <h1>{id}</h1> }));
-  vi.doMock("../../features/thread", imported);
-  const { RouteView } = await import("./routes");
+  vi.doMock("../../../features/thread", imported);
+  const { RouteView } = await import("../routes");
   const onScreen = vi.fn();
   const view = render(<RouteView route={{ name: "not-found", path: "missing" }} needsProject={false} onScreen={onScreen} />);
   expect(imported).not.toHaveBeenCalled();
@@ -33,8 +33,8 @@ it("loads chat only on its route and reports focus after the requested thread mo
 
 it("a failed direct chat import keeps the reload action and allows navigation away", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  vi.doMock("../../features/thread", () => { throw new Error("Missing chat chunk"); });
-  const { RouteView } = await import("./routes");
+  vi.doMock("../../../features/thread", () => { throw new Error("Missing chat chunk"); });
+  const { RouteView } = await import("../routes");
   const onScreen = vi.fn();
   const view = render(<RouteView route={{ name: "thread", id: "failed" }} needsProject={false} onScreen={onScreen} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("This screen did not open");
