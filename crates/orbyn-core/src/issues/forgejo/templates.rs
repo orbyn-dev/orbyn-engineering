@@ -18,8 +18,6 @@ pub(super) const TEMPLATE_FOLDERS: [&str; 8] = [
     "docs/ISSUE_TEMPLATE",
     "docs/issue_template",
 ];
-/// The most labels and the most people one candidates read answers (docs/issues.md, "Issue writes and list
-/// controls"); the route caps the answer again, so a reader cannot exceed it.
 
 /// this reader can carry, so the list keeps the templates it can read rather than failing on the one it cannot.
 pub(super) fn read_template(name: &str, file: &Value) -> Option<IssueTemplate> {

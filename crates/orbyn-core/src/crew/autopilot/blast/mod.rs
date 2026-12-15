@@ -294,9 +294,6 @@ pub(super) fn is_loopback(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// One `host[:port]` word: lowercase, no port, no brackets. The second is whether it is local. An empty word and a path are a unix
-/// socket.
-
 // ---- judging -------------------------------------------------------------------------------------------------------------
 
 /// Whether `pattern` (a name, or `*.suffix` for the suffix and what is under it) names `name`.

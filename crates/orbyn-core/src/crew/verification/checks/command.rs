@@ -12,7 +12,6 @@ pub const RAN_OUT_OF_TIME: &str = "The check ran out of time and was stopped.";
 pub const TOO_MUCH_OUTPUT: &str = "The check printed too much output and was stopped.";
 /// The first words of the reason a command that could not start carries; a watch reads them to say `could not start`.
 pub const COULD_NOT_START: &str = "The check could not start:";
-/// The most a diff-size count reads of an untracked file.
 
 /// Runs one command line in `worktree`, as the answer key's command checks run: it passes on exit 0.
 pub(crate) async fn run_line(run: &str, worktree: &Path, deadline: Instant) -> Ran {

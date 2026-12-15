@@ -18,7 +18,6 @@ pub(in crate::crew) const WATCH_CHECKS_PER_PASS: usize = 64;
 /// The watch-check cap in tests, small enough that a test needs only a few real crews.
 #[cfg(test)]
 pub(in crate::crew) const WATCH_CHECKS_PER_PASS: usize = 3;
-/// The most pages of one crew's matching issues a pass reads (100 issues each), so a tracker with a very long list cannot turn
 
 impl Core {
     /// The file triggers that have no crew (decision 5): nothing starts, nothing is adopted, and the most one earns is

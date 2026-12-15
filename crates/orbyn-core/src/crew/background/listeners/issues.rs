@@ -12,12 +12,10 @@ use crate::store::{BackgroundRow, tracker_name};
 /// slower than the forge, so a store full of crews must not turn one pass into unbounded tracker traffic; each tick
 /// starts from the pass's rotation, so every crew is reached over a few passes.
 const ISSUE_CREWS_MAX: usize = 64;
-/// The most watch checks one pass runs. Each check may take five minutes, so a store full of watches must not turn one
 
 /// The most pages of one crew's matching issues a pass reads (100 issues each), so a tracker with a very long list cannot turn
 /// one pass into unbounded traffic.
 const LABEL_PAGES_MAX: usize = 10;
-/// The most minutes a schedule may be told apart, as hours: the same bound the stored crew already has.
 
 impl Core {
     /// crew does not baseline again, so labels added while it was off fire once per pass unless the issue's label set

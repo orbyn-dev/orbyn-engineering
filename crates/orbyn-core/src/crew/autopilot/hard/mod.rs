@@ -144,8 +144,6 @@ pub(super) fn refuse_in(ctx: &Ctx<'_>) -> Option<Refusal> {
     None
 }
 
-/// Programs that open a connection, or run code that can: the ones an account route can be reached with.
-
 /// N1: a request to a state-changing account route, or to one this module does not know, and likewise a state-changing Crew
 /// route. **No agent approves; a person may approve once:** the routes that answer a held command (`approve-once`, `deny`,
 /// `dismiss`) are Crew routes that change state, so an agent's request to one is refused here, in every mode, and the person's

@@ -8,7 +8,6 @@ use crate::error::CoreError;
 
 /// The most a diff-size count reads of an untracked file.
 const COUNTED_BYTES: u64 = 2 * 1024 * 1024;
-/// The most a secret scan reads of one changed file: a larger one fails as an error, never as a
 
 /// Whether `path` is inside the pattern: the same file, or under a `dir/**` tree.
 pub fn covers(pattern: &CrewPathPattern, path: &str) -> bool {

@@ -48,8 +48,6 @@ pub(super) const CREATE_TYPES: [&str; 3] = ["Issue", "Task", "Bug"];
 /// The reactions Azure DevOps has, in the contract's words: it has six of the eight, on comments only.
 pub(super) const REACTION_SET: &str = "thumbs_up, thumbs_down, laugh, hooray, confused, heart";
 
-/// Azure DevOps' own reaction name for one contract reaction, when it has it. None is mapped to a near one.
-
 /// The work item ids one `/workitems?ids=` read may name, in order.
 pub(super) fn id_batches(ids: &[u64]) -> Vec<&[u64]> {
     ids.chunks(PAGE_LIMIT).collect()
