@@ -68,6 +68,7 @@ for (const [look, prefs] of looks) {
       await page.goto(`${service.page}#/new/scratch`);
       await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
       await expect(explore).toHaveCount(0);
+      await service.api("PATCH", `/api/threads/${thread.id}`, { archived: true });
       const opening = ordinaryThread();
       await page.goto(`${service.page}#/threads/${thread.id}`);
       expect((await opening).status()).toBe(404);
@@ -77,6 +78,16 @@ for (const [look, prefs] of looks) {
 
       const dialog = page.getByRole("dialog", { name: "Explore consequences" });
       const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+      await expect(page.getByText("This thread is archived and read-only.")).toBeVisible();
+      await expect(explore).toHaveCount(0);
+      // The explorer excludes archived conversations. Restoring one must
+      // resume its own scoped checkout lookup, never an unscoped fallback.
+      const checkout = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === `/api/projects/${projectId}/worktrees` && url.searchParams.get("thread") === thread.id;
+      });
+      await page.getByRole("button", { name: "Unarchive", exact: true }).click();
+      expect((await checkout).status()).toBe(200);
       await expect(explore).toHaveAttribute("aria-haspopup", "dialog");
       await expect(page.getByRole("tablist", { name: "Reply scope" })).toHaveCount(0);
       await expect(explore).toHaveAttribute("title", "Explore consequences");
