@@ -266,7 +266,7 @@
     "web/e2e/real/crew-restart-history.spec.ts": 695,
     "web/e2e/real/issue-pages-non-github-writes.spec.ts": 625,
     "web/e2e/real/narrow-ui.spec.ts": 664,
-    "web/e2e/real/pulls.spec.ts": 633,
+    "web/e2e/real/pulls.spec.ts": 632,
     "web/e2e/real/tracker-standin-fixtures.ts": 784,
     "web/e2e/real/tracker-standin.ts": 692,
     "web/e2e/real/tracker-token-settings.spec.ts": 690,

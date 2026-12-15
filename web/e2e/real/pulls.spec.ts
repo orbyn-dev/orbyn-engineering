@@ -56,13 +56,8 @@ test("the GitHub fixture keeps unselected ambient forge CLIs out of discovery", 
   expect(readFileSync(ambientForgeCalls, "utf8")).toBe("");
 });
 
-test("a reordered review list preserves unsent edits while the selected pull still matches", async ({ page }) => {
-  await keepReviewEdit(page, `${service.page}#/pulls`);
-});
-
-test("Reviews opens inline and keeps the same filter and list through delayed switches", async ({ page }) => {
-  await reviewSwitch(page, `${service.page}#/pulls`);
-});
+test("A refresh keeps the selected PR and edits", ({ page }) => keepReviewEdit(page, `${service.page}#/pulls`));
+test("Switching PRs preserves the list and filter", ({ page }) => reviewSwitch(page, `${service.page}#/pulls`));
 
 test("a compact review keeps the title, repository and forge action readable", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
