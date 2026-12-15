@@ -11,6 +11,8 @@ mod cursor_parity;
 mod muse;
 mod pi;
 mod pi_attachments;
+#[path = "pi/parity_tests.rs"]
+mod pi_parity;
 mod pi_rollback;
 mod pool;
 mod real;

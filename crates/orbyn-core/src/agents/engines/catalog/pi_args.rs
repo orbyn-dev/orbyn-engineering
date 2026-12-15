@@ -1,4 +1,4 @@
-//! Launch-argument rules for Pi, matching `engine-host/src/families/pi.mjs`
+//! Launch-argument rules for Pi, matching `engine-host/src/families/pi/launch.mjs`
 //! (`checkLaunchArgs` plus refusal of user-supplied extension flags).
 
 use crate::error::{CoreError, Result};
@@ -60,6 +60,7 @@ const ARGS_WITHOUT_VALUES: &[&str] = &[
     "-nc",
     "--no-extensions",
     "-ne",
+    "--no-mcp",
     "--no-prompt-templates",
     "-np",
     "--no-skills",
@@ -277,6 +278,7 @@ mod tests {
                 "-nc",
                 "--no-extensions",
                 "-ne",
+                "--no-mcp",
                 "--no-prompt-templates",
                 "-np",
                 "--no-skills",
@@ -374,5 +376,16 @@ mod tests {
             assert!(check(&strings(&args)).is_err(), "{args:?} should fail");
         }
         assert!(err_message(&["-z"]).contains("not supported"));
+    }
+
+    #[test]
+    fn treats_no_mcp_as_boolean_flag_without_consuming_next_argument() {
+        assert!(check(&strings(&["--no-mcp"])).is_ok());
+        assert!(check(&strings(&["--no-mcp", "--offline"])).is_ok());
+        let msg = err_message(&["--no-mcp", "unexpected-positional"]);
+        assert!(
+            msg.contains("positional prompts"),
+            "--no-mcp must not consume the following argument: {msg}"
+        );
     }
 }

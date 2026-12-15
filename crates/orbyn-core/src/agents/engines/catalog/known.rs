@@ -235,8 +235,8 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         programs: &["pi"],
         args: &[],
         env: &[],
-        // Pi has no approval gate, and the host injects none: it runs its tools unattended.
-        asks: false,
+        // Pi routes extension UI permission/question requests through Orbyn's host bridge.
+        asks: true,
         not_from: &[],
     },
 ];
@@ -583,7 +583,7 @@ mod tests {
             .collect();
         assert_eq!(
             silent,
-            ["droid", "glm", "kiro", "mistral-vibe", "omp", "pi"]
+            ["droid", "glm", "kiro", "mistral-vibe", "omp"]
         );
     }
 
