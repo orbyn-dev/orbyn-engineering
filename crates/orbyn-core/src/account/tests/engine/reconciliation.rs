@@ -148,3 +148,59 @@ async fn scheduled_deletion_restores_once_as_restricted_without_sync_or_compute(
     assert_eq!(server.calls("/zones"), 0);
     assert_eq!(server.calls("/oauth/"), 0);
 }
+
+#[tokio::test]
+async fn a_compute_peer_does_not_break_the_engineering_device_list() {
+    let server = Server::new();
+    let engineering = device(&server, APPROVER, "Engineering", true);
+    let keys = dc::DeviceKeys::generate().unwrap();
+    server.add_device(NEWCOMER, "Compute", Some("compute"), &keys.public(), true);
+    let devices = engineering.account.devices().await.unwrap();
+    assert!(
+        devices
+            .iter()
+            .any(|d| d.id == NEWCOMER && d.app == "compute" && !d.current)
+    );
+}
+
+#[tokio::test]
+async fn enrolled_compute_can_only_open_settings_after_signed_comparison() {
+    let server = Server::new();
+    let engineering = device(&server, APPROVER, "Engineering", true);
+    let compute = labelled_client(&server, NEWCOMER, "Compute", true, dc::DeviceApp::Compute);
+    let mut state = compute.open_engine(None).unwrap();
+    engineering
+        .zones
+        .peer_stage_raw(&[("preview_appearance".into(), json!("system"))], 1, 1)
+        .await
+        .unwrap();
+    let (approved, joined) = tokio::join!(
+        engineering.account.approve(NEWCOMER),
+        poll_until_async(Duration::from_secs(5), || async {
+            compute.join_approval(&state).await.unwrap()
+        })
+    );
+    let digits = approved.unwrap();
+    let joined = joined.unwrap();
+    // A sync pass between confirmation and typing must leave the key transfer pending.
+    engineering.zones.pull(ZONE).await.unwrap();
+    compute.sync_all(&mut state).await.unwrap();
+    assert!(state.current_key_id(ZONE).is_none());
+    assert!(state.record(ZONE, dc::PERSON_RECORD_ID).is_none());
+    compute
+        .finish_approval(&mut state, joined, Some(digits.expose()))
+        .await
+        .unwrap();
+    // The approval ID still matches, but the SDK cannot verify the signature. A
+    // successful sync with zero recipients must not discharge the pending transfer.
+    server.corrupt_approval_signature(true);
+    engineering.zones.pull(ZONE).await.unwrap();
+    compute.sync_all(&mut state).await.unwrap();
+    assert!(state.current_key_id(ZONE).is_none());
+    assert!(state.record(ZONE, dc::PERSON_RECORD_ID).is_none());
+    server.corrupt_approval_signature(false);
+    engineering.zones.pull(ZONE).await.unwrap();
+    compute.sync_all(&mut state).await.unwrap();
+    assert!(state.current_key_id(ZONE).is_some());
+    assert!(state.record(ZONE, dc::PERSON_RECORD_ID).is_some());
+}

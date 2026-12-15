@@ -2112,7 +2112,7 @@ dependencies = [
 [[package]]
 name = "orbyn-auth-client"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "argon2 0.5.3",
  "getrandom 0.2.17",
@@ -2128,12 +2128,12 @@ dependencies = [
 [[package]]
 name = "orbyn-client"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
  "orbyn-auth-client",
- "orbyn-contracts 0.1.0 (git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4)",
+ "orbyn-contracts 0.1.0 (git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3)",
  "orbyn-crypto",
  "orbyn-planner",
  "orbyn-sync",
@@ -2174,7 +2174,7 @@ dependencies = [
 [[package]]
 name = "orbyn-contracts"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "serde",
  "ts-rs",
@@ -2233,7 +2233,7 @@ dependencies = [
 [[package]]
 name = "orbyn-crypto"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "argon2 0.6.0",
  "chacha20poly1305",
@@ -2251,14 +2251,14 @@ dependencies = [
 [[package]]
 name = "orbyn-device-client"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.4.3",
  "orbyn-auth-client",
  "orbyn-client",
- "orbyn-contracts 0.1.0 (git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4)",
+ "orbyn-contracts 0.1.0 (git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3)",
  "orbyn-crypto",
  "orbyn-engineering",
  "orbyn-sync",
@@ -2275,7 +2275,7 @@ dependencies = [
 [[package]]
 name = "orbyn-engineering"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "orbyn-sync",
  "serde",
@@ -2304,7 +2304,7 @@ dependencies = [
 [[package]]
 name = "orbyn-planner"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "jiff",
  "orbyn-sync",
@@ -2332,7 +2332,7 @@ dependencies = [
 [[package]]
 name = "orbyn-sync"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2341,7 +2341,7 @@ dependencies = [
 [[package]]
 name = "orbyn-translog"
 version = "0.1.0"
-source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
+source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
 dependencies = [
  "ed25519-dalek",
  "sha2 0.11.1",

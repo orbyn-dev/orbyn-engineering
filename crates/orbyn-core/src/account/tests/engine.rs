@@ -31,34 +31,7 @@ struct Device {
 }
 
 fn device(server: &Arc<Server>, id: &str, name: &str, trusted: bool) -> Device {
-    let keys = dc::DeviceKeys::generate().unwrap();
-    let token = server.add_device(id, name, Some("engineering"), &keys.public(), trusted);
-    let store = dc::MemoryStore::new();
-    store
-        .save(&dc::StoredIdentity {
-            device_keys: keys.to_bytes(),
-            account_id: ACCOUNT.to_owned(),
-            device_id: id.to_owned(),
-            email: EMAIL.to_owned(),
-            session: Some(dc::StoredSession {
-                token: dc::Zeroizing::new(token),
-                expires_at: "2099-01-01T00:00:00Z".to_owned(),
-            }),
-            vault_key: dc::Zeroizing::new(crate::util::random_bytes::<32>().unwrap()),
-        })
-        .unwrap();
-    // Wrapped as every real client wraps its transport (retry.rs), so these tests take the same
-    // path a shipped cancel does; only the wait between attempts is shortened.
-    let client = dc::DeviceClient::new(
-        Retrying::with_pause(Wire(server.clone()), Duration::from_millis(1)),
-        store,
-        dc::SystemClock,
-        dc::ClientConfig {
-            device_name: name.to_owned(),
-            platform: dc::DevicePlatform::Macos,
-            app: Some(dc::DeviceApp::Engineering),
-        },
-    );
+    let client = labelled_client(server, id, name, trusted, dc::DeviceApp::Engineering);
     let (account, zones) = parts(
         client,
         Duration::from_millis(300),
@@ -220,4 +193,41 @@ fn only_a_loopback_address_builds_the_real_client() {
     }
     assert!(connect("http://127.0.0.1:9", "This computer").is_ok());
     assert!(connect("http://[::1]:9", "This computer").is_ok());
+}
+
+fn labelled_client(
+    server: &Arc<Server>,
+    id: &str,
+    name: &str,
+    trusted: bool,
+    app: dc::DeviceApp,
+) -> dc::DeviceClient<Retrying<Wire>, dc::MemoryStore, dc::SystemClock> {
+    let keys = dc::DeviceKeys::generate().unwrap();
+    let token = server.add_device(id, name, Some(app.as_str()), &keys.public(), trusted);
+    let store = dc::MemoryStore::new();
+    store
+        .save(&dc::StoredIdentity {
+            device_keys: keys.to_bytes(),
+            account_id: ACCOUNT.to_owned(),
+            device_id: id.to_owned(),
+            email: EMAIL.to_owned(),
+            session: Some(dc::StoredSession {
+                token: dc::Zeroizing::new(token),
+                expires_at: "2099-01-01T00:00:00Z".to_owned(),
+            }),
+            vault_key: dc::Zeroizing::new(crate::util::random_bytes::<32>().unwrap()),
+        })
+        .unwrap();
+    // Wrapped as every real client wraps its transport (retry.rs), so these tests take the same
+    // path a shipped cancel does; only the wait between attempts is shortened.
+    dc::DeviceClient::new(
+        Retrying::with_pause(Wire(server.clone()), Duration::from_millis(1)),
+        store,
+        dc::SystemClock,
+        dc::ClientConfig {
+            device_name: name.to_owned(),
+            platform: dc::DevicePlatform::Macos,
+            app: Some(app),
+        },
+    )
 }

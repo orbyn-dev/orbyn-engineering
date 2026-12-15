@@ -7,11 +7,11 @@
 //! one cancel on the screen makes the bounded attempts itself, without a handle.
 //!
 //! **Why a cancel may be sent twice.** The Engine's cancel is terminal and repeatable, so a
-//! repeated one cannot toggle an approval. At the pinned `engine-v0.2.4`: the route
+//! repeated one cannot toggle an approval. At the pinned `194ddb75`: the route
 //! `POST /v1/devices/approvals/{id}/cancel` (`orbyn-server/src/accounts/mod.rs`) calls
 //! `cancel_approval`, which reads the row with `approval_row` â€” the account and the device, never
 //! its state â€” and then `close`, an unconditional `UPDATE device_approvals SET state = 'closed'
-//! WHERE id = $1` (`orbyn-core/src/accounts/devices.rs`). Nothing in the Engine ever writes a
+//! WHERE id = $1` (`orbyn-core/src/accounts/devices/approvals.rs`). Nothing in the Engine ever writes a
 //! closed approval back to `open`, so a second cancel writes the same terminal state again and
 //! answers 200: one transition at most, however many attempts arrive.
 //!

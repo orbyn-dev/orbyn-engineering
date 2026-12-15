@@ -33,8 +33,8 @@ orbyn-scm = { path = "../orbyn-scm" }
 orbyn-issues = { path = "../orbyn-issues" }
 orbyn-crew = { path = "../orbyn-crew" }
 orbyn-code-sandbox = { path = "../orbyn-code-sandbox", default-features = false }
-# The Engine's device client, by tag: the one Engine crate the app names (docs/account.md, "Engine pin").
-orbyn-device-client = { git = "https://github.com/orbyn-dev/orbyn-engine", tag = "engine-v0.2.4", optional = true }
+# The Engine's device client, by immutable revision: the one Engine crate the app names (docs/account.md, "Engine pin").
+orbyn-device-client = { git = "https://github.com/orbyn-dev/orbyn-engine", rev = "194ddb75f1169c424ab40087dda370ce3aa3dfe3", optional = true }
 async-trait.workspace = true
 # Seals the Engine snapshot on disk (docs/account.md, "The device and its keys"); the same crate and version the Engine uses.
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
