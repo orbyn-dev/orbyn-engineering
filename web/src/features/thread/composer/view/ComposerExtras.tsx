@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { offerCompact } from "./compactOffer";
 import { useCompacting } from "../../useCompacting";
 import type { ThreadItem } from "../../../../product/timeline/types";
-import { api } from "../../api";
+import { api, readChatHint } from "../../api";
 import type { EngineLimits, EngineStatus, JsonValue } from "../../../../api/types";
 import { relativeTime } from "../../../../lib/format";
 import { topics } from "../../../../lib/dataRefresh";
@@ -26,6 +26,13 @@ export const usageShare = (usage: JsonValue | null | undefined): { used: number;
 /** The engine a thread runs on, which names the topics its limits and commands change under. */
 const engineOf = (threadId: string) => useWorkspace.getState().threads[threadId]?.engine ?? "";
 
+function hasCompact(threadId: string, signal: AbortSignal, fresh: boolean) {
+  const thread = useWorkspace.getState().threads[threadId];
+  return readChatHint(JSON.stringify(["compact", thread?.project_id, threadId, thread?.engine, thread?.model]),
+    async () => (await api.commands(threadId, signal)).some((command) => command.name === "compact"),
+    (offered) => !offered, () => false, signal, fresh);
+}
+
 const compactCount = (value: number) => (value >= 1000 ? `${Math.round(value / 100) / 10}k` : String(value));
 
 /** How full the context window is, as the engine last reported it. */
@@ -38,7 +45,7 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
   const thread = useWorkspace((state) => state.threads[threadId]);
   const compacting = useCompacting(thread);
   const share = usageShare(usage);
-  const commands = useAsync(`meter-commands:${threadId}`, (signal) => api.commands(threadId, signal), {
+  const commands = useAsync(`meter-commands:${threadId}`, (signal, context) => hasCompact(threadId, signal, context.force || context.background), {
     enabled: share !== null,
     refreshOn: topics("models", `models:${engineOf(threadId)}`),
   });
@@ -66,7 +73,7 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
       <span aria-hidden>{shown}</span>
     </>
   );
-  if (!commands.data?.some((command) => command.name === "compact")) {
+  if (!commands.data) {
     return (
       <span className="context-meter" role="img" aria-label={label} title={label}>
         {ring}
@@ -136,19 +143,20 @@ export function CompactOffer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Codex streams its usage into the log; Claude's is kept on the thread, so it is read once a turn.
-  const eligible = !dismissed && engine === "claude" && !active && items.length > 0;
+  // A recent visit cannot qualify even at the shortest prompt-cache lifetime.
+  const eligible = !dismissed && offerCompact({ engine, activeRun: active, items, arrivedAt });
   const logged = useThreadLogs((state) => state.logs[threadId]?.usage);
   const lastTs = items.at(-1)?.ts ?? "";
   const kept = useAsync(`compact-usage:${threadId}:${lastTs}`, (signal) => api.threadUsage(threadId, signal), { enabled: eligible && !logged });
   const usage = logged ?? kept.data ?? null;
-  const commands = useAsync(`compact-commands:${threadId}`, (signal) => api.commands(threadId, signal), {
+  const commands = useAsync(`compact-commands:${threadId}`, (signal, context) => hasCompact(threadId, signal, context.force || context.background), {
     enabled: eligible,
     refreshOn: topics("models", `models:${engineOf(threadId)}`),
   });
   if (dismissed || !offerCompact({ engine, activeRun: active, items, arrivedAt, usage })) return null;
   // The lifetime decides the window, so nothing is offered before the kept report has been read.
   if (!logged && kept.status === "loading") return null;
-  if (!commands.data?.some((command) => command.name === "compact")) return null;
+  if (!commands.data) return null;
   const compact = () => {
     setBusy(true);
     setError(null);

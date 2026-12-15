@@ -108,3 +108,16 @@ it("dialog-switch-branch-create: a name that matches no branch ends the list in 
   expect(dialog.getByText("Press Enter to create and switch.")).toBeVisible();
   expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
 });
+
+it("does not read branches until opening Git and rechecks every time", async () => {
+  const user = userEvent.setup();
+  const list = vi.spyOn(api, "branches").mockResolvedValue([]);
+  render(<GitActions thread={thread} />);
+  const button = screen.getByRole("button", { name: "Git" });
+  expect(list).not.toHaveBeenCalled();
+  await user.click(button);
+  expect(list).toHaveBeenCalledTimes(1);
+  await user.keyboard("{Escape}");
+  await user.click(button);
+  expect(list).toHaveBeenCalledTimes(2);
+});

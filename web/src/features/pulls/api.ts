@@ -5,3 +5,5 @@ export { ApiFailure } from "../../api/client";
 export { onForcedPullsList, pullsApi, pullsIn } from "../../api/pulls";
 export { api as threadApi } from "../../api/client";
 export { readPreferences } from "../../api/preferences";
+
+export { readChatHint } from "../../api/endpoints/chatHints";
