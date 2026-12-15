@@ -383,19 +383,20 @@ mod tests {
     fn the_capability_file_gives_the_shell_commands_to_the_main_window_alone() {
         let capability: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
-        // Preview windows are labelled `preview-…` and remote viewers are no window at all.
+        // Preview windows are labelled `preview-…`; remote viewers are no window at all.
         assert_eq!(capability["windows"], serde_json::json!(["main"]));
         assert!(capability.get("remote").is_none());
         let mut granted: Vec<_> = capability["permissions"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|item| item.as_str().unwrap().to_string())
+            .map(|i| i.as_str().unwrap().to_string())
             .collect();
         granted.sort();
         assert_eq!(
             granted,
             [
+                "allow-code-quit-guard",
                 "allow-crew-presence",
                 "allow-menubar-action",
                 "allow-person-key",
@@ -418,22 +419,15 @@ mod tests {
                 "allow-snapshot-take",
                 "allow-window-menu-run",
                 "allow-window-set-maximize-rect",
+                "allow-window-set-theme",
                 "core:event:allow-listen",
                 "core:event:allow-unlisten"
             ]
         );
-        // The dialog plugin is used from Rust only: no capability hands its commands to a page.
-        assert!(
-            !include_str!("../capabilities/main.json").contains("dialog:"),
-            "no page may call the dialog plugin"
-        );
-        // The handler list is exact: every product command is listed once.
+        assert!(!include_str!("../capabilities/main.json").contains("dialog:"));
         let main = include_str!("main.rs");
-        let list = main
-            .split("generate_handler![")
-            .nth(1)
-            .and_then(|rest| rest.split(']').next())
-            .unwrap();
+        let (_, tail) = main.split_once("generate_handler![").unwrap();
+        let (list, _) = tail.split_once(']').unwrap();
         let handlers: Vec<_> = list.split(',').map(str::trim).collect();
         assert_eq!(
             handlers,
@@ -441,6 +435,7 @@ mod tests {
                 "restart_core",
                 "show_core_log",
                 "quit_core",
+                "window_actions::quit::code_quit_guard",
                 "presence::crew_presence",
                 "person_key::person_key",
                 "folder_picker::pick_folder",
@@ -459,7 +454,8 @@ mod tests {
                 "quick_launcher::quick_launcher_hide",
                 "quick_launcher::menubar_action",
                 "window_frame::window_menu_run",
-                "window_frame::window_set_maximize_rect"
+                "window_frame::window_set_maximize_rect",
+                "chrome::window_set_theme"
             ]
         );
         // Dragging and zooming by the web title bar is granted where the system bar is gone: macOS's
@@ -540,6 +536,7 @@ mod tests {
                 "restart-core",
                 "show-core-log",
                 "quit-core",
+                "code-quit-guard",
                 "restart_core",
                 "show_core_log",
                 "quit_core",
@@ -574,6 +571,7 @@ mod tests {
             "restart_core",
             "show_core_log",
             "quit_core",
+            "code_quit_guard",
             "crew_presence",
             "person_key",
             "pick_folder",
@@ -593,6 +591,7 @@ mod tests {
             "menubar_action",
             "window_menu_run",
             "window_set_maximize_rect",
+            "window_set_theme",
         ] {
             assert!(build.contains(&format!("\"{command}\"")), "{command}");
         }

@@ -8,11 +8,12 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  * which is what the fade and the Tab order follow. Not asserted: the fade's timing curve, the strip's gradient, or the
  * multi-selected row that always shows it.
  */
-// A narrow window shows the thread list only on the home route; a thread route hides it behind the chat.
+// Narrow windows open the thread list in a drawer.
 async function open(page: Page, width: number, to = "/%23/threads/t-done", motion: "reduce" | "no-preference" = "reduce") {
   await page.setViewportSize({ width, height: 800 });
   await page.emulateMedia({ reducedMotion: motion });
   await page.goto(`/__mock/scenario/default?to=${to}`);
+  if (width === 390) await page.getByRole("button", { name: "Show sidebar" }).click();
   const rows = page.locator(".thread-row");
   await expect(rows.nth(1)).toBeVisible();
   return rows;

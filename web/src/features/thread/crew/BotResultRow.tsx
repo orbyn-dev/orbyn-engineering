@@ -1,11 +1,12 @@
-import { Check, ChevronRight, Reply } from "lucide-react";
+import { Check, ChevronRight, Reply, TriangleAlert } from "lucide-react";
 import { useContext } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
+import { botReviewNotice } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Markdown } from "../../content";
 import { BotFace, useBotSessionFocus } from "../../crew";
-import { TimelineThread, useThreadOfTimeline } from "../timelineThread";
+import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { useCrewReplyTargets } from "./useComposerCrew";
 import "./crewThread.css";
@@ -69,7 +70,9 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         ? "crew-rcard is-stopped"
         : "crew-rcard";
 
-  const summaryInfo = item.summary ? splitLeadSummary(item.summary) : null;
+  const review = botReviewNotice(item);
+  const reviewerOutput = item.role === "reviewer" && !!review;
+  const summaryInfo = !reviewerOutput && item.summary ? splitLeadSummary(item.summary) : null;
 
   const openSession = () => {
     if (item.workerThreadId) {
@@ -94,6 +97,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         <div className="crew-rwho">
           <BotFace
             role={role}
+            phaseSeed={item.botId}
             state={item.status === "Failed" ? "failed" : "idle"}
             size={24}
             halo
@@ -101,7 +105,6 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
           />
           <span className="crew-rname">{item.botName}</span>
           {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
-          <span className="crew-rtask">{item.taskId}</span>
         </div>
         <div className="crew-racts">
           {item.status === "Done" ? (
@@ -124,7 +127,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
             <button
               type="button"
               className="crew-ropen"
-              aria-label={`Reply to ${item.botName} task ${item.taskId}`}
+              aria-label={`Reply to ${item.botName} about this task`}
               onClick={() =>
                 setReplyTarget(threadId, {
                   taskId: item.taskId,
@@ -148,7 +151,27 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         </div>
       </header>
       <div className="crew-rbody">
-        {item.status === "Failed" ? (
+        {review?.title ? (
+          <div className="crew-setup-banner" role="status" aria-label={review.title}>
+            <TriangleAlert size={16} aria-hidden />
+            <div className="crew-setup-banner-copy">
+              <span className="crew-setup-banner-title">{review.title}</span>
+              <span className="crew-setup-banner-sub">{review.detail}</span>
+            </div>
+          </div>
+        ) : review ? <div className="crew-rlead">{review.detail}</div> : null}
+        {reviewerOutput ? (
+          <>
+            {item.error && <div className="crew-rerr" role="alert">{item.error}</div>}
+            {item.summary && <details className="crew-rdisc">
+              <summary>
+                <ChevronRight size={12} className="crew-rdisc-chv" aria-hidden />
+                <span>Original summary</span>
+              </summary>
+              <div className="crew-rdisc-body">{item.summary}</div>
+            </details>}
+          </>
+        ) : item.status === "Failed" ? (
           <div className="crew-rerr" role="alert">
             {item.error ?? item.summary ?? "Bot run failed."}
           </div>

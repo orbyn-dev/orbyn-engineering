@@ -5,7 +5,7 @@
   min-width: 0;
   padding: 2px 0 4px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-14);
   background: var(--color-background);
 }
 /* The card's title: not a control. */
@@ -29,8 +29,8 @@
   gap: 10px;
   margin: 6px 10px;
   padding: 10px 12px;
-  border: 1px solid var(--color-dangerBorder);
-  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
   background: var(--color-dangerSoft);
   color: var(--color-text);
   font-size: 13px;
@@ -67,7 +67,7 @@
   cursor: pointer;
 }
 .drow button.dmain:hover:not(:disabled) {
-  background: var(--color-sunken);
+  background: var(--color-hover);
 }
 .drow .dmain > svg {
   flex: none;
@@ -163,8 +163,9 @@
   min-width: 0;
   max-width: 100%;
   padding: 2px 9px;
+  border: 0;
   border-radius: var(--radius-pill);
-  background: var(--color-sunken);
+  background: var(--color-chip);
   color: var(--color-textSoft);
   font-size: 11.5px;
   line-height: 1.2;
@@ -296,8 +297,9 @@
   gap: 10px;
   width: min(var(--reading-w), calc(100% - 32px));
   margin-inline: auto;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
   background: var(--color-sunken);
   color: var(--color-textSoft);
   font-size: var(--text-nav);

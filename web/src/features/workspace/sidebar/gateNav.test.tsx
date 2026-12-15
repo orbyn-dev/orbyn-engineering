@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouteView, type PageRoute } from "../../../app/shell/routes";
 import { useConnection } from "../../../product/state/connection";
@@ -21,12 +21,13 @@ afterEach(() => {
   window.history.replaceState(null, "", "#/");
 });
 
-describe("Tools in the left rail", () => {
-  it("renders Skills under a single Tools heading and omits the standalone Review gate link", () => {
+describe("Workspace in the left rail", () => {
+  it("renders Reviews inside the Work disclosure and omits the standalone Review gate link", () => {
     const view = render(<SidebarNav route={{ name: "home" }} ledger={false} />);
 
-    expect(screen.getAllByText("Tools")).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /Skills/ })).toHaveAttribute("href", "#/skills");
+    expect(screen.queryByRole("link", { name: /^Reviews/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("href", "#/pulls");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
 
     view.rerender(<SidebarNav route={{ name: "gate" }} ledger={false} />);

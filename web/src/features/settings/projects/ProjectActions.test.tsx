@@ -34,7 +34,7 @@ function Harness({ initial, commit, disabled = false, mixed = false }: {
   mixed?: boolean;
 }) {
   const [value, setValue] = useState<ProjectScript[]>(initial);
-  return <ProjectActions value={value} control={{ disabled, mixed, commit: async (edit) => {
+  return <ProjectActions value={value} control={{ disabled, mixed, all: false, hasOverride: false, commit: async (edit) => {
     const result = await commit(edit);
     if (result.saved) setValue((result.row?.value as ProjectScript[] | undefined) ?? value);
     return result;

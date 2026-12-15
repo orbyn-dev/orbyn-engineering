@@ -40,6 +40,7 @@ setTimeout(hello, Number(env.STANDIN_HELLO_DELAY_MS ?? 0));
 const runs = new Map(); // sendId -> {cancelled}
 const pending = new Map(); // requestId -> {sendId}
 let stalled = false;
+let releaseHeldTask;
 
 const done = (sendId, result = { reason: "completed", threadDisposition: "reusable" }, extra = {}) =>
   write({ type: "runDone", sendId, ok: true, result, ...extra });
@@ -71,6 +72,62 @@ async function play(sendId, text) {
   if (text.includes("[dup]")) {
     done(sendId);
     done(sendId, { reason: "failed" });
+    return;
+  }
+  if (text.includes("[bg-hold-stop]")) {
+    const session = runs.get(sendId).session;
+    write({
+      type: "background",
+      sessionId: session,
+      event: {
+        type: "started",
+        id: "task-hold-stop",
+        kind: "shell",
+        toolCallId: "call-hold-stop",
+        command: "cargo test --watch",
+        cwd: "/repo",
+      },
+    });
+    write({ type: "delta", sendId, update: { text: "started stoppable task" } });
+    return done(sendId);
+  }
+  if (text.includes("[bg-hold]")) {
+    const session = runs.get(sendId).session;
+    write({
+      type: "background",
+      sessionId: session,
+      event: {
+        type: "started", id: "task-hold-1", kind: "shell",
+        toolCallId: "call-hold-1",
+        command: "cargo test -p orbyn-core",
+        cwd: "/repo",
+      },
+    });
+    write({ type: "delta", sendId, update: { text: "started held task" } });
+    const released = new Promise((resolve) => { releaseHeldTask = resolve; });
+    done(sendId);
+    await released;
+    write({
+      type: "background",
+      sessionId: session,
+      event: { type: "ended", id: "task-hold-1", kind: "shell", status: "exited", exit: 0 },
+    });
+    return;
+  }
+  if (text.includes("[bg-crash]")) {
+    const session = runs.get(sendId).session;
+    write({
+      type: "background",
+      sessionId: session,
+      event: {
+        type: "started",
+        id: "task-crash-1",
+        kind: "shell",
+        toolCallId: "call-crash-1",
+        command: "cargo test -p orbyn-core",
+      },
+    });
+    setTimeout(() => process.exit(3), 60);
     return;
   }
   if (text.includes("[bg]")) {
@@ -682,7 +739,17 @@ const handlers = {
     return { engineSessionId: forked };
   },
   steer: (r) => ({ outcome: String(r.text).includes("reject") ? "rejected" : "accepted", messageId: r.messageId }),
-  stopTask: () => ({ stopped: true }),
+  stopTask: (r) => {
+    if (r.taskId === "task-hold-stop") {
+      write({
+        type: "background",
+        sessionId: r.sessionId,
+        event: { type: "ended", id: r.taskId, kind: "shell", status: "stopped" },
+      });
+    }
+    return { stopped: true };
+  },
+  releaseHeldTask: () => releaseHeldTask(),
   closeSession: () => null,
   ping: () => null,
   close: () => {

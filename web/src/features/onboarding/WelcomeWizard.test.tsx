@@ -365,7 +365,11 @@ it("continuing without changing the choice after returning does not write again 
   expect(await screen.findByRole("radio", { name: /Supervised/ })).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByRole("heading", { name: "Bring in your agent history" });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(wizardWrites()).toHaveLength(1);
 });
 
@@ -463,8 +467,11 @@ it("connect-agent: lists Claude Code ready, Codex with its sign-in command and t
   });
   useUi.getState().setWelcomeStep(1);
   render(<WelcomeWizard onClose={() => undefined} />);
-  // Real wait: the wizard reads the engines again after the first paint and there is no event to wait for.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Connect an agent" })).toBeInTheDocument();
   expect(screen.getByText("Pick at least one. You can add more in Settings · Providers.")).toBeInTheDocument();
@@ -492,8 +499,11 @@ it("connect-agent-ready: with every agent ready there is no Check again, and Con
   });
   useUi.getState().setWelcomeStep(1);
   render(<WelcomeWizard onClose={() => undefined} />);
-  // Real wait: the wizard reads the engines again after the first paint and there is no event to wait for.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   const rows = Array.from(screen.getByRole("list", { name: "Agents on this computer" }).children);
   expect(rows[0]).toHaveTextContent("Claude Code2.1.318 · installedReady");
   expect(rows[1]).toHaveTextContent("Codex0.166.0 · installedReady");
@@ -519,7 +529,11 @@ it("welcome-agents-narrow: renders Step 1 agents with Ready, Copy command and AC
     });
     useUi.getState().setWelcomeStep(1);
     render(<WelcomeWizard onClose={() => undefined} />);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Connect an agent" })).toBeInTheDocument();
     expect(screen.getByText("Pick at least one. You can add more in Settings · Providers.")).toBeInTheDocument();

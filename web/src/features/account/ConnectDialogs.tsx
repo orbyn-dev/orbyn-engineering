@@ -1,8 +1,8 @@
 import { Check, Loader2 } from "lucide-react";
 import { useState } from "react";
 import type { AccountConnectPolicy } from "../../generated/AccountConnectPolicy";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Failure } from "./Card";
 import { ConfirmItsYou } from "./ConfirmItsYou";
@@ -64,8 +64,8 @@ export function ConnectChoice({ onClose, onConnected }: { onClose(): void; onCon
       busy={busy}
       footer={
         <>
-          <Button onClick={() => void later()} disabled={busy}>Not now</Button>
-          <Button tone="primary" onClick={() => void connect()} disabled={busy}>Connect</Button>
+          <NativeButton onClick={() => void later()} disabled={busy}>Not now</NativeButton>
+          <NativeButton variant="primary" onClick={() => void connect()} disabled={busy}>Connect</NativeButton>
         </>
       }
     >
@@ -97,8 +97,8 @@ export function ConnectChoice({ onClose, onConnected }: { onClose(): void; onCon
 /** The first sync, while it runs: no count, because the service does not report one. It can be dismissed; it keeps going. */
 export function ConnectProgress({ onDismiss }: { onDismiss(): void }) {
   return (
-    <Dialog title="Connecting your settings" onClose={onDismiss} footer={<Button tone="primary" onClick={onDismiss}>Keep working</Button>}>
-      <p className="ac-wait" role="status"><Loader2 size={12} className="spin" aria-hidden />Combining settings…</p>
+    <Dialog title="Connecting your settings" onClose={onDismiss} footer={<NativeButton variant="primary" onClick={onDismiss}>Keep working</NativeButton>}>
+      <p className="ac-wait" role="status"><Loader2 size={12} strokeWidth={1.5} className="spin" aria-hidden />Combining settings…</p>
       <p className="ac-sub">Nothing on this computer is deleted. You can keep using Orbyn while this runs.</p>
     </Dialog>
   );
@@ -110,9 +110,9 @@ export function ConnectProgress({ onDismiss }: { onDismiss(): void }) {
  */
 export function ConnectDone({ synced, onDone }: { synced: number; onDone(): void }) {
   return (
-    <Dialog title="Settings connected" onClose={onDone} footer={<Button tone="primary" onClick={onDone}>Done</Button>}>
+    <Dialog title="Settings connected" onClose={onDone} footer={<NativeButton variant="primary" onClick={onDone}>Done</NativeButton>}>
       <div className="ac-note">
-        <Check size={14} aria-hidden />
+        <Check size={14} strokeWidth={1.5} aria-hidden />
         <div><b>{synced} {synced === 1 ? "setting" : "settings"} synced.</b></div>
       </div>
     </Dialog>

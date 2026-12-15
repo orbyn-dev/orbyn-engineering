@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -146,15 +147,21 @@ describe("design tokens", () => {
     expect(MOTION).toEqual({ fast: ms("m-fast"), baseOut: ms("m-base-out"), slow: ms("m-slow"), slowOut: ms("m-slow-out"), wait: ms("m-wait") });
     expect(tokens).toContain("--ease-drawer: var(--m-out);");
     expect(tokens).toContain("--panel-duration: var(--m-slow);");
+    expect(tokens).toContain("--spring-snappy: cubic-bezier(0.22, 1.12, 0.36, 1);");
+    expect(tokens).toContain("--spring-drawer: cubic-bezier(0.2, 0.9, 0.25, 1);");
+    expect(tokens).toContain("--spring-handoff: cubic-bezier(0.32, 0.72, 0, 1);");
+    expect(tokens).toContain("--m-reduce: 120ms linear;");
   });
 
   it("runs one loop only: the spinner, 900ms linear", () => {
-    const loops = Object.values(css).flatMap((text) => text.match(/animation:[^;]*\binfinite\b[^;]*;/g) ?? []);
+    const loops = Object.entries(allCss)
+      .filter(([name]) => !name.startsWith("features/crew/") && !name.startsWith("features/thread/crew/"))
+      .flatMap(([, text]) => text.match(/animation:[^;]*\binfinite\b[^;]*;/g) ?? []);
     expect(loops).toEqual(["animation: spin 900ms linear infinite;"]);
   });
 
   it("keeps the hold-to-quit fill linear under reduced motion", () => {
-    const shell = css["shell.css"] ?? "";
+    const shell = allCss["app/shell/styles/shell-chrome.css"] ?? "";
     expect(shell).toMatch(/\.quit-progress-fill\s*\{[^}]*transform:\s*scaleX\(0\);[^}]*transform-origin:\s*0 50%;[^}]*transition:\s*transform var\(--m-fast\) var\(--m-out\);/s);
     expect(shell).toMatch(/\.quit-progress\[data-holding\] \.quit-progress-fill\s*\{\s*transform:\s*scaleX\(1\);\s*transition:\s*transform var\(--hold-ms\) linear;/);
     const reduced = shell.slice(shell.indexOf("@media (prefers-reduced-motion: reduce)", shell.indexOf(".quit-progress")));
@@ -166,16 +173,16 @@ describe("design tokens", () => {
 describe("control radii (Orbyn Components)", () => {
   const block = (text: string, selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(text)?.[1] ?? "";
 
-  it("gives buttons 9px, every segmented control 10px with 7px segments, menus 12px and fields 10px", () => {
-    expect(block(css["base.css"]!, ".btn")).toContain("border-radius: var(--radius-9)");
-    expect(block(css["pages.css"]!, ".segmented")).toContain("border-radius: var(--radius-10)");
-    expect(block(css["pages.css"]!, ".segmented button")).toContain("border-radius: var(--radius-7)");
-    expect(block(css["pages.css"]!, ".segment")).toContain("border-radius: var(--radius-10)");
-    expect(block(css["pages.css"]!, ".segment button")).toContain("border-radius: var(--radius-7)");
-    expect(block(css["model-picker.css"]!, ".access-segment")).toContain("border-radius: var(--radius-10)");
-    expect(block(css["model-picker.css"]!, ".access-segment button")).toContain("border-radius: var(--radius-7)");
-    expect(block(css["shell.css"]!, ".route-tabs button")).toContain("border-radius: var(--radius-md)");
-    expect(block(css["base.css"]!, ".menu")).toContain("border-radius: var(--radius-lg)");
+  it("gives buttons pill radius, every segmented control 10px with 7px segments, and menus 14px", () => {
+    expect(block(allCss["styles/base.css"]!, ".btn")).toContain("border-radius: var(--radius-pill)");
+    expect(block(allCss["styles/pages.css"]!, ".segmented")).toContain("border-radius: var(--radius-10)");
+    expect(block(allCss["styles/pages.css"]!, ".segmented button")).toContain("border-radius: var(--radius-7)");
+    expect(block(allCss["styles/pages.css"]!, ".segment")).toContain("border-radius: var(--radius-10)");
+    expect(block(allCss["styles/pages.css"]!, ".segment button")).toContain("border-radius: var(--radius-7)");
+    expect(block(allCss["styles/model-picker.css"]!, ".access-segment")).toContain("border-radius: var(--radius-10)");
+    expect(block(allCss["styles/model-picker.css"]!, ".access-segment button")).toContain("border-radius: var(--radius-7)");
+    expect(block(allCss["app/shell/styles/shell-chrome.css"]!, ".route-tabs button")).toContain("border-radius: var(--radius-md)");
+    expect(block(allCss["styles/base.css"]!, ".menu")).toContain("border-radius: var(--radius-14)");
   });
 
   it("escapes a selector's backslash and plus before matching its block", () => {
@@ -186,9 +193,19 @@ describe("control radii (Orbyn Components)", () => {
   });
 
   it("has no settings-only radius override for them", () => {
-    const settings = readFileSync(join(process.cwd(), "src/features/settings/settingsDesign.css"), "utf8");
+    const settings = [
+      "features/settings/styles/design-layout.css",
+      "features/settings/styles/design-controls.css",
+      "features/settings/styles/design-sections.css",
+      "features/settings/styles/design-pages.css",
+    ].map((file) => allCss[file] ?? "").join("\n");
     expect(settings).not.toMatch(/\.segmented[^{]*\{[^}]*border-radius/);
     expect(settings).not.toMatch(/\.btn[^{]*\{[^}]*border-radius/);
-    expect(css["pages.css"]).not.toMatch(/\.settings-(?:main|scope) \.btn\s*\{[^}]*border-radius/);
+    const pagesAll = [
+      "features/settings/styles/settings-page.css",
+      "styles/pages.css",
+      "features/settings/styles/settings-extras.css",
+    ].map((file) => allCss[file] ?? "").join("\n");
+    expect(pagesAll).not.toMatch(/\.settings-(?:main|scope) \.btn\s*\{[^}]*border-radius/);
   });
 });

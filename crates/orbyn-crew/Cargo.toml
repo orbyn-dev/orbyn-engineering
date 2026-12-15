@@ -1,0 +1,39 @@
+[package]
+name = "orbyn-crew"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[features]
+# Exposes test fixtures/helpers for downstream crate tests.
+test-support = ["orbyn-util/test-support", "orbyn-host/test-support", "orbyn-store/test-support", "orbyn-scm/test-support"]
+
+[dependencies]
+orbyn-contracts = { path = "../orbyn-contracts" }
+orbyn-host = { path = "../orbyn-host" }
+orbyn-redaction = { path = "../orbyn-redaction" }
+orbyn-scm = { path = "../orbyn-scm" }
+orbyn-store = { path = "../orbyn-store" }
+orbyn-util = { path = "../orbyn-util" }
+async-trait.workspace = true
+base64 = "0.22"
+boon.workspace = true
+image.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sha2.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+orbyn-host = { path = "../orbyn-host", features = ["test-support"] }
+orbyn-scm = { path = "../orbyn-scm", features = ["test-support"] }
+orbyn-store = { path = "../orbyn-store", features = ["test-support"] }
+orbyn-util = { path = "../orbyn-util", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

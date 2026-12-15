@@ -192,6 +192,33 @@ impl EngineManager {
             hub.shutdown().await;
         }
     }
+
+    /// Stops an open background task belonging to `thread_id` on whichever host owns it.
+    pub async fn stop_background_task(&self, thread_id: &str, task_id: &str) -> bool {
+        match &self.host {
+            Some(hub) => hub.stop_background_task(thread_id, task_id).await,
+            None => false,
+        }
+    }
+}
+
+impl crate::app::Core {
+    /// Stops a running background task on `thread_id`, returning `NotFound` if the thread
+    /// does not exist or no stoppable task with `task_id` is running for it.
+    pub async fn stop_background_task(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+    ) -> crate::error::Result<()> {
+        let _ = self.store.thread(thread_id)?;
+        if self.engines.stop_background_task(thread_id, task_id).await {
+            Ok(())
+        } else {
+            Err(crate::error::CoreError::NotFound(format!(
+                "background task {task_id}"
+            )))
+        }
+    }
 }
 
 #[cfg(test)]

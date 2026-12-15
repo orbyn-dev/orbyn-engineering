@@ -49,7 +49,7 @@ test("a permission change during a live run is noted in the thread and toasted",
       .toBe("running");
 
     await page.goto(`${service.page}#/threads/${thread.id}`);
-    await expect(page.getByRole("status").filter({ hasText: /^Working for/ })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".live-work").getByRole("status").filter({ hasText: /^Thinking$/ })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/Permission mode changed/)).toHaveCount(0);
 
     await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "full_access" });

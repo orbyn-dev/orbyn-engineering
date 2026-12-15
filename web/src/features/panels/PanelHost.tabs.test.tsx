@@ -32,7 +32,7 @@ async function closeOpenTab(user: ReturnType<typeof userEvent.setup>) {
 let mock: MockApi;
 
 const ALL_CLOSED: BuiltinTab[] = [...RIGHT_TAB_IDS];
-const DEFAULT_CLOSED: BuiltinTab[] = ["memory", "details", "terminal", "review", "tools", "linked", "devices", "library", "gate"];
+const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "tools", "devices"];
 
 beforeEach(() => {
   // The panel host draws the real panels; the service is the only fake.
@@ -61,12 +61,6 @@ function panel(props: { mode?: PanelMode; onReturn?: () => void; onToggleMaximiz
   return render(
     <PanelHost
       thread={thread}
-      content={{
-        side: <div>Side chat content</div>,
-        linked: <div>Linked threads content</div>,
-        details: <div>Details content</div>,
-        memory: <div>Memory content</div>,
-      }}
       mode={props.mode ?? "docked"}
       closing={false}
       moves={false}
@@ -116,8 +110,8 @@ describe("surface tabs", () => {
 
   it("shows labelled browser-style tabs with inline close buttons, and omits the sub-header title bar for built-in tabs", () => {
     panel();
-    expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
-    for (const label of ["Changes", "Browser", "Activity", "Side chat", "notes.md"]) {
+    expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
+    for (const label of ["Changes", "Browser", "Review", "Activity", "notes.md"]) {
       expect(screen.getByRole("tab", { name: label })).toHaveTextContent(label);
       expect(screen.getByRole("button", { name: `Close ${label}` })).toBeInTheDocument();
     }
@@ -137,9 +131,9 @@ describe("surface tabs", () => {
   });
 
   it("slots the Tools tab in once it is open, with its label and tooltip", () => {
-    useUi.setState({ panelTabsClosed: ["memory", "details", "terminal", "review", "linked", "devices", "library", "gate"] });
+    useUi.setState({ panelTabsClosed: ["terminal", "devices"] });
     panel();
-    expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools", "notes.md"]);
+    expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "Tools", "notes.md"]);
     expect(screen.getByRole("tab", { name: "Tools" })).toHaveTextContent("Tools");
     expect(screen.getByRole("tab", { name: "Tools" })).toHaveAttribute("title", "Tools");
   });
@@ -156,20 +150,20 @@ describe("surface tabs", () => {
     expect(screen.getByText("Loading file")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "notes.md" }));
     expect(screen.getByText("Loading file")).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Side chat" }));
-    expect(screen.getByText("Side chat content")).toBeInTheDocument();
-    expect(useUi.getState().panelTab).toBe("side");
+    await user.click(screen.getByRole("tab", { name: "Activity" }));
+    expect(screen.getByText("No activity yet")).toBeInTheDocument();
+    expect(useUi.getState().panelTab).toBe("activity");
   });
 
-  it("opens the Linked threads tab beside the Side chat one, and the side chat stays", async () => {
+  it("switches cleanly between Review and Activity tabs", async () => {
     const user = userEvent.setup();
-    useUi.setState({ panelTabsClosed: ["memory", "details", "terminal", "review", "tools", "devices", "library", "gate"] });
     panel();
-    await user.click(screen.getByRole("tab", { name: "Linked threads" }));
-    expect(screen.getByText("Linked threads content")).toBeInTheDocument();
-    expect(useUi.getState().panelTab).toBe("linked");
-    await user.click(screen.getByRole("tab", { name: "Side chat" }));
-    expect(screen.getByText("Side chat content")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Review" }));
+    expect(await screen.findByText("No comments yet")).toBeInTheDocument();
+    expect(useUi.getState().panelTab).toBe("review");
+    await user.click(screen.getByRole("tab", { name: "Activity" }));
+    expect(screen.getByText("No activity yet")).toBeInTheDocument();
+    expect(useUi.getState().panelTab).toBe("activity");
   });
 
   it("x-panel-maximised: keeps the layout controls: maximise and close", async () => {
@@ -231,7 +225,7 @@ describe("surface tabs", () => {
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Loading file");
     screen.getByRole("tab", { name: "notes.md" }).focus();
     await user.keyboard("{ArrowLeft}");
-    expect(useUi.getState().panelTab).toBe("side");
+    expect(useUi.getState().panelTab).toBe("activity");
     await user.keyboard("{Home}{ArrowLeft}");
     expect(useUi.getState().panelTab).toBe(FILE);
     await user.keyboard("{ArrowRight}");
@@ -260,7 +254,7 @@ describe("surface tabs", () => {
     expect(useUi.getState().panelTab).toBeNull();
   });
 
-  it("draws the Crew tab after Side chat only while Crew Preview is on, and falls back when it is off", async () => {
+  it("draws the Crew tab after Activity only while Crew Preview is on, and falls back when it is off", async () => {
     useUi.setState({
       panelTabOrder: [...RIGHT_TAB_IDS, FILE],
       panelTabsClosed: DEFAULT_CLOSED,
@@ -268,7 +262,6 @@ describe("surface tabs", () => {
     });
     const first = panel();
     expect(screen.queryByRole("tab", { name: "Crew" })).toBeNull();
-    // The saved choice falls back like a saved Library tab when the surface is not offered.
     expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
     first.unmount();
 
@@ -276,27 +269,27 @@ describe("surface tabs", () => {
     panel();
     expect(await screen.findByRole("tab", { name: "Crew" })).toBeInTheDocument();
     const labels = within(screen.getByRole("tablist", { name: "Panel tabs" })).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"));
-    expect(labels).toEqual(["Changes", "Browser", "Activity", "Side chat", "Crew", "notes.md"]);
+    expect(labels).toEqual(["Changes", "Browser", "Review", "Activity", "Crew", "notes.md"]);
   });
 
-  it("puts Crew after Side chat when a tab order saved before Crew existed loads", async () => {
+  it("puts Crew in the row when a tab order saved before Crew existed loads", async () => {
     mock.reset("crew");
     const { order, closed } = cleanTabs(
-      ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library"],
-      ["tools", "linked", "review", "devices", "library"],
+      ["diff", "browser", "review", "activity", "tools", "devices"],
+      ["tools", "devices"],
     );
     useUi.setState({ panelTabOrder: order, panelTabsClosed: closed.filter((id) => id !== "crew") });
     panel();
     expect(await screen.findByRole("tab", { name: "Crew" })).toBeInTheDocument();
     const labels = within(screen.getByRole("tablist", { name: "Panel tabs" })).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"));
-    expect(labels).toEqual(["Changes", "Browser", "Activity", "Side chat", "Crew"]);
+    expect(labels).toEqual(["Changes", "Browser", "Review", "Activity", "Crew"]);
   });
 
   it("opens or focuses the one Crew tab on Background from the live Crew views submenu", async () => {
     mock.reset("crew");
     useUi.setState({
-      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
-      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library", "gate"],
+      panelTabOrder: [...RIGHT_TAB_IDS, FILE],
+      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -325,8 +318,8 @@ describe("surface tabs", () => {
     const prevProjects = useWorkspace.getState().projects;
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
     useUi.setState({
-      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
-      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library", "gate"],
+      panelTabOrder: [...RIGHT_TAB_IDS, FILE],
+      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -352,8 +345,8 @@ describe("surface tabs", () => {
   it("opens Crew views -> Merge queue from the + launcher directly onto Merge queue cards", async () => {
     mock.reset("crew-review-queue");
     useUi.setState({
-      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
-      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library", "gate"],
+      panelTabOrder: [...RIGHT_TAB_IDS, FILE],
+      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -378,8 +371,8 @@ describe("surface tabs", () => {
     const prevProjects = useWorkspace.getState().projects;
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
     useUi.setState({
-      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
-      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library", "gate"],
+      panelTabOrder: [...RIGHT_TAB_IDS, FILE],
+      panelTabsClosed: ["terminal", "crew", "tools", "devices"],
       panelTab: null,
     });
     const user = userEvent.setup();
@@ -434,26 +427,47 @@ describe("surface tabs", () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    expect(screen.getByRole("menuitem", { name: "Changes" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("menuitem", { name: "Browser" })).toHaveAccessibleDescription("Open");
     // Primary tabs + Open file… appear first, followed by secondary tabs (with Devices disabled on 404, and Crew views omitted while Crew Preview is off).
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "ChangesCtrl+D",
       "Open file…Ctrl+P",
-      "Memory",
-      "Details",
       "TerminalCtrl+J",
-      "BrowserCtrl+Shift+J",
-      "Review",
-      "Activity",
-      "Side chat",
+      "BrowserOpenCtrl+Shift+J",
+      "ReviewOpen",
+      "ActivityOpen",
       "Tools",
-      "Linked threads",
       "Devices BetaDevices are not available on this service.",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Tools" }));
     expect(useUi.getState().panelTab).toBe("tools");
-    expect(useUi.getState().panelTabsClosed).toEqual(["memory", "details", "terminal", "review", "linked", "devices", "library", "gate"]);
+    expect(useUi.getState().panelTabsClosed).toEqual(["terminal", "devices"]);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     expect(screen.queryByRole("menuitem", { name: "Reset tab order" })).not.toBeInTheDocument();
+  });
+
+  it("renders the streamlined 8-tab launcher without any of the 6 removed tabs", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    panel();
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    await screen.findByRole("menuitem", { name: "Crew views" });
+    const labels = screen.getAllByRole("menuitem").map((item) => item.getAttribute("data-label"));
+    expect(labels).toEqual([
+      "Changes",
+      "Open file…",
+      "Terminal",
+      "Browser",
+      "Review",
+      "Activity",
+      "Tools",
+      "Devices",
+      "Crew views",
+    ]);
+    for (const removed of ["Details", "Memory", "Side chat", "Linked threads", "Library", "Review gate"]) {
+      expect(labels).not.toContain(removed);
+    }
   });
 
   it("shows an open tab when it is chosen again from the plus, and opens no second one", async () => {
@@ -463,7 +477,7 @@ describe("surface tabs", () => {
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     await user.click(screen.getByRole("menuitem", { name: /^Browser/ }));
     expect(useUi.getState().panelTab).toBe("browser");
-    expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
+    expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
   });
 
   it("moves focus to the neighbouring tab after Close tab, and announces it", async () => {
@@ -471,16 +485,16 @@ describe("surface tabs", () => {
     useUi.setState({ panelTab: FILE });
     panel();
     await closeOpenTab(user);
-    expect(screen.getByRole("tab", { name: "Side chat" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveFocus();
     expect(screen.getByRole("status")).toHaveTextContent("Tab closed");
   });
 
   it("closes with Backspace as well as Delete and keeps focus in the row", async () => {
     const user = userEvent.setup();
     panel();
-    screen.getByRole("tab", { name: "Side chat" }).focus();
+    screen.getByRole("tab", { name: "Activity" }).focus();
     await user.keyboard("{Backspace}");
-    expect(useUi.getState().panelTabsClosed).toEqual([...DEFAULT_CLOSED, "side"]);
+    expect(useUi.getState().panelTabsClosed).toEqual([...DEFAULT_CLOSED, "activity"]);
     expect(screen.getByRole("tab", { name: "notes.md" })).toHaveFocus();
   });
 
@@ -536,12 +550,13 @@ describe("surface tabs", () => {
 
     await user.click(screen.getByRole("button", { name: "Close Changes" }));
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "No tabs open" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Memory" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Open a workspace tool" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Terminal" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Memory" }));
-    expect(useUi.getState().panelTab).toBe("memory");
-    expect(names()).toEqual(["Memory"]);
+    expect(screen.getByRole("button", { name: "Browser" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Activity" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Terminal" }));
+    expect(useUi.getState().panelTab).toBe("terminal");
+    expect(names()).toEqual(["Terminal"]);
   });
 
   it("closes the last tab via Delete to reveal PanelEmpty", async () => {
@@ -551,7 +566,7 @@ describe("surface tabs", () => {
     screen.getByRole("tab", { name: "Changes" }).focus();
     await user.keyboard("{Delete}");
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "No tabs open" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Open a workspace tool" })).toBeInTheDocument();
   });
 
   it("panel-tab-menu: closes the other tabs, or all of them, from the tab menu, and Close all returns to the empty panel", async () => {
@@ -565,18 +580,18 @@ describe("surface tabs", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Other tabs closed");
     await waitFor(() => expect(screen.getByRole("tab", { name: "Browser" })).toHaveFocus());
     expect(useUi.getState().panelTab).toBe("browser");
-    useUi.getState().reopenPanelTab("side");
-    await screen.findByRole("tab", { name: "Side chat" });
+    useUi.getState().reopenPanelTab("tools");
+    await screen.findByRole("tab", { name: "Tools" });
     await user.click(screen.getByRole("button", { name: "Tab menu" }));
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "No tabs open" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Open a workspace tool" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("All tabs closed. Nothing is open.");
     expect(screen.getByRole("button", { name: "Open a tab" })).toHaveFocus();
     expect(useUi.getState().panelOpen).toBe(true);
   });
 
-  it("panel-empty: has no tab menu and offers Changes, Memory, and Terminal when nothing is open", async () => {
+  it("panel-empty: has no tab menu and offers Changes, Terminal, Browser, and Activity when nothing is open", async () => {
     const user = userEvent.setup();
     useUi.setState({ panelTabsClosed: ALL_CLOSED, panelTabOrder: [...RIGHT_TAB_IDS] });
     panel();
@@ -584,34 +599,27 @@ describe("surface tabs", () => {
     expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open a tab" })).toBeInTheDocument();
     expect(screen.queryByText(/Add a tab with \+/)).toBeNull();
-    const choices = screen.getByRole("heading", { name: "No tabs open" }).parentElement!;
-    expect([...choices.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Changes", "Memory", "Terminal"]);
-    await user.click(screen.getByRole("button", { name: "Memory" }));
-    expect(useUi.getState().panelTab).toBe("memory");
-    expect(names()).toEqual(["Memory"]);
+    const choices = screen.getByRole("heading", { name: "Open a workspace tool" }).parentElement!;
+    expect([...choices.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Changes", "Terminal", "Browser", "Activity"]);
+    await user.click(screen.getByRole("button", { name: "Terminal" }));
+    expect(useUi.getState().panelTab).toBe("terminal");
+    expect(names()).toEqual(["Terminal"]);
   });
 
-  it("opens and switches Memory, Details, and Terminal tabs via + Open a tab", async () => {
+  it("opens and switches Terminal and Tools tabs via + Open a tab", async () => {
     const user = userEvent.setup();
     const stripTab = (name: string) => within(screen.getByRole("tablist", { name: "Panel tabs" })).getByRole("tab", { name });
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
-    await user.click(screen.getByRole("menuitem", { name: "Memory" }));
-    expect(useUi.getState().panelTab).toBe("memory");
-    expect(screen.getByText("Memory content")).toBeInTheDocument();
-    expect(stripTab("Memory")).toHaveAttribute("aria-selected", "true");
-
-    await user.click(screen.getByRole("button", { name: "Open a tab" }));
-    await user.click(screen.getByRole("menuitem", { name: "Details" }));
-    expect(useUi.getState().panelTab).toBe("details");
-    expect(screen.getByText("Details content")).toBeInTheDocument();
-    expect(stripTab("Details")).toHaveAttribute("aria-selected", "true");
-
-    await user.click(screen.getByRole("button", { name: "Open a tab" }));
     await user.click(screen.getByRole("menuitem", { name: /^Terminal/ }));
     expect(useUi.getState().panelTab).toBe("terminal");
     expect(stripTab("Terminal")).toHaveAttribute("aria-selected", "true");
-    expect(names()).toEqual(["Changes", "Memory", "Details", "Terminal", "Browser", "Activity", "Side chat", "notes.md"]);
+
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    await user.click(screen.getByRole("menuitem", { name: "Tools" }));
+    expect(useUi.getState().panelTab).toBe("tools");
+    expect(stripTab("Tools")).toHaveAttribute("aria-selected", "true");
+    expect(names()).toEqual(["Changes", "Terminal", "Browser", "Review", "Activity", "Tools", "notes.md"]);
   });
 
   it("closes a tab on middle-click (auxclick button 1) and ignores other auxclick buttons", () => {
@@ -649,7 +657,7 @@ describe("surface tabs", () => {
     panel();
     screen.getByRole("tab", { name: "Browser" }).focus();
     await user.keyboard("{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}");
-    expect(names()).toEqual(["Changes", "Activity", "Browser", "Side chat", "notes.md"]);
+    expect(names()).toEqual(["Changes", "Review", "Browser", "Activity", "notes.md"]);
     expect(useUi.getState().panelTab).toBeNull();
     screen.getByRole("tab", { name: "Browser" }).focus();
     await user.keyboard("{Delete}");
@@ -685,22 +693,22 @@ describe("reordering by drag", () => {
     const rects = layout();
     try {
       panel();
-      press("Side chat", 16 + 3 * 92);
+      press("Activity", 16 + 3 * 92);
       move(16 + 3 * 92 - 40);
-      expect(screen.getByRole("tab", { name: "Side chat" }).closest(".ctx-tab")).toHaveAttribute("data-dragging");
+      expect(screen.getByRole("tab", { name: "Activity" }).closest(".ctx-tab")).toHaveAttribute("data-dragging");
       move(10);
       expect(document.querySelector(".ctx-ins")).not.toBeNull();
       expect(screen.getByRole("tab", { name: "Changes" }).closest(".ctx-tab")).toHaveAttribute("data-shifted");
       expect(screen.getByRole("tab", { name: "notes.md" }).closest(".ctx-tab")).not.toHaveAttribute("data-shifted");
       release(10);
-      expect(names()).toEqual(["Side chat", "Changes", "Browser", "Activity", "notes.md"]);
+      expect(names()).toEqual(["Activity", "Changes", "Browser", "Review", "notes.md"]);
       expect(document.querySelector(".ctx-ins")).toBeNull();
       // The panel's own live region: the DiffPanel's loading state has a status role too, so the region is named by
       // the one attribute only it carries.
       expect(document.querySelector('[role="status"][aria-live="polite"]')).toHaveTextContent("Tab moved");
       await user.click(screen.getByRole("button", { name: "Open a tab" }));
       await user.click(screen.getByRole("menuitem", { name: "Reset tab order" }));
-      expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
+      expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
     } finally {
       rects.mockRestore();
     }
@@ -711,16 +719,16 @@ describe("reordering by drag", () => {
     try {
       useUi.setState({ panelTab: "diff" });
       panel();
-      press("Activity", 16 + 2 * 92);
+      press("Review", 16 + 2 * 92);
       move(20);
       fireEvent.keyDown(document.body, { key: "Escape" });
       release(20);
-      expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
+      expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
       expect(document.querySelector(".ctx-ins")).toBeNull();
-      press("Activity", 16 + 2 * 92);
+      press("Review", 16 + 2 * 92);
       move(16 + 2 * 92 + 6);
       release(16 + 2 * 92 + 6);
-      expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
+      expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
       expect(useUi.getState().panelTab).toBe("diff");
     } finally {
       rects.mockRestore();
@@ -745,18 +753,18 @@ describe("a drag that cannot finish", () => {
     const spy = rects();
     try {
       panel();
-      press("Activity", 16 + 2 * 92);
+      press("Review", 16 + 2 * 92);
       move(20);
       expect(dragging()).not.toBeNull();
       fireEvent.blur(window);
       expect(dragging()).toBeNull();
       move(30);
       expect(dragging()).toBeNull();
-      press("Activity", 16 + 2 * 92);
+      press("Review", 16 + 2 * 92);
       move(20);
       fireEvent(window, Object.assign(new Event("lostpointercapture", { bubbles: true }), { pointerId: 1 }));
       expect(dragging()).toBeNull();
-      expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
+      expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
     } finally {
       spy.mockRestore();
     }
@@ -766,14 +774,14 @@ describe("a drag that cannot finish", () => {
     const spy = rects();
     try {
       panel();
-      press("Activity", 16 + 2 * 92);
+      press("Review", 16 + 2 * 92);
       move(20);
       expect(dragging()).not.toBeNull();
       act(() => useUi.getState().reopenPanelTab("tools"));
       expect(dragging()).toBeNull();
       expect(document.querySelector(".ctx-ins")).toBeNull();
       fireEvent.pointerUp(window, { pointerId: 1, clientX: 20, clientY: 16 });
-      expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools", "notes.md"]);
+      expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "Tools", "notes.md"]);
     } finally {
       spy.mockRestore();
     }
@@ -783,12 +791,13 @@ describe("a drag that cannot finish", () => {
 describe("connection states in the panel", () => {
   afterEach(() => useConnection.setState({ offline: false, serviceDown: false }));
 
-  it("x-panel-offline: puts no mark on a slot when offline, and says so over the content of a tab that needs the network", () => {
+  it("x-panel-offline: puts no mark on a slot when offline and keeps local tabs usable without an offline banner", () => {
     useConnection.setState({ offline: true });
-    useUi.setState({ panelTab: "side" });
+    useUi.setState({ panelTab: "activity" });
     panel();
     expect(document.querySelector("[data-offline]")).toBeNull();
-    expect(screen.getByText("You’re offline.")).toBeInTheDocument();
+    expect(document.querySelector(".conn-panel-banner")).toBeNull();
+    expect(screen.getByText("No activity yet")).toBeInTheDocument();
   });
 
   it("conn-service-down: says Diff is waiting for the Orbyn service when it does not answer", () => {
@@ -806,12 +815,12 @@ describe("connection states in the panel", () => {
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
   });
 
-  it("conn-service-down-files, conn-service-down-activity, conn-service-down-side: tells each tab what is waiting while the service is away, and leaves the Browser usable", () => {
+  it("conn-service-down-files, conn-service-down-activity, conn-service-down-review: tells each tab what is waiting while the service is away, and leaves the Browser usable", () => {
     useConnection.setState({ serviceDown: true });
     const lines: [RightTab, string][] = [
       [FILE, "Files open again as soon as it is back."],
       ["activity", "Activity shows again as soon as it is back."],
-      ["side", "Your side chats open again as soon as it is back. Nothing is lost."],
+      ["review", "Your comments are kept here and show again when it is back."],
     ];
     for (const [tab, line] of lines) {
       useUi.setState({ panelTab: tab });
@@ -858,28 +867,72 @@ describe("tabs that do not fit", () => {
   let restore = () => {};
   afterEach(() => restore());
 
+  it("panel-workflow-more: carries an unsaved edit through overflow and keeps the close guard", async () => {
+    const user = userEvent.setup();
+    restore = narrow(320);
+    const session: EditorSession = {
+      key: "k-thread-1", threadId: "thread-1", cwd: "", path: "notes.md", tabs: [FILE], text: "edited", saved: "was", line: null, eol: "LF", mixed: false, revision: "r", saving: false, trouble: null,
+    };
+    useEditorSessions.setState({ sessions: { [session.key]: session } });
+    try {
+      panel();
+      const more = screen.getByRole("button", { name: "More tabs" });
+      expect(more).toHaveAccessibleDescription("4 hidden, attention needed");
+      await user.click(more);
+      const file = screen.getByRole("menuitem", { name: "notes.md, unsaved changes" });
+      expect(file).toHaveTextContent("Unsaved");
+      await user.click(file);
+      const tab = screen.getByRole("tab", { name: "notes.md, unsaved changes" });
+      await waitFor(() => expect(tab).toHaveFocus());
+      await user.keyboard("{Delete}");
+      expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(tab).toHaveAttribute("aria-selected", "true");
+    } finally {
+      useEditorSessions.setState({ sessions: {} });
+    }
+  });
+
+  it("distinguishes two open files with the same basename by folder", () => {
+    const files = ["src/app/ui/index.ts", "src/app/api/index.ts"].map((path) => fileTabId({ kind: "thread", path }));
+    useUi.setState({ panelTabOrder: ["diff", ...files] });
+    panel();
+    expect(screen.getByRole("tab", { name: "ui · index.ts" })).toHaveAttribute("title", "src/app/ui/index.ts");
+    expect(screen.getByRole("tab", { name: "api · index.ts" })).toHaveAttribute("title", "src/app/api/index.ts");
+  });
+
+  it("retains the shortest distinguishing folders and paths when both files are in More tabs", async () => {
+    restore = narrow(320);
+    const files = ["src/app/ui/index.ts", "tests/app/ui/index.ts"].map((path) => fileTabId({ kind: "thread", path }));
+    useUi.setState({ panelTabOrder: ["diff", ...files] });
+    panel();
+    await userEvent.setup().click(screen.getByRole("button", { name: "More tabs" }));
+    expect(screen.getByRole("menuitem", { name: "src/app/ui · index.ts" })).toHaveAttribute("title", "src/app/ui/index.ts");
+    expect(screen.getByRole("menuitem", { name: "tests/app/ui · index.ts" })).toHaveAttribute("title", "tests/app/ui/index.ts");
+  });
+
   it("panel-tabs-overflow: folds the last tabs into a ... menu that names them, and keeps the open tab visible", async () => {
     const user = userEvent.setup();
     restore = narrow(460);
-    useUi.setState({ panelTab: "side" });
+    useUi.setState({ panelTab: "activity" });
     panel();
-    expect(ids()).toEqual(["diff", "browser", "side"]);
+    expect(ids()).toEqual(["diff", "browser", "activity"]);
     await user.click(screen.getByRole("button", { name: "More tabs" }));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Activity", "notes.md"]);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Review", "notes.md"]);
   });
 
-  it("x-panel-tabs-more: keeps the open Side chat visible, and the More tabs menu lists only the hidden tabs by name, with no heading and no Reset tab order", async () => {
+  it("x-panel-tabs-more: keeps the open Activity tab visible, and the More tabs menu lists only the hidden tabs by name, with no heading and no Reset tab order", async () => {
     const user = userEvent.setup();
     restore = narrow(460);
-    useUi.setState({ panelTab: "side" });
+    useUi.setState({ panelTab: "activity" });
     panel();
     const strip = screen.getByRole("tablist", { name: "Panel tabs" });
-    expect(within(strip).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"))).toEqual(["Changes", "Browser", "Side chat"]);
-    expect(screen.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
+    expect(within(strip).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"))).toEqual(["Changes", "Browser", "Activity"]);
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Open a tab" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "More tabs" }));
     const menu = screen.getByRole("menu", { name: "More tabs" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Activity", "notes.md"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Review", "notes.md"]);
     expect(within(menu).queryByText("Hidden tabs")).not.toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: /Gate|Reset tab order/ })).not.toBeInTheDocument();
   });
@@ -888,29 +941,29 @@ describe("tabs that do not fit", () => {
     const user = userEvent.setup();
     restore = narrow(460);
     panel();
-    expect(ids()).toEqual(["diff", "browser", "activity"]);
+    expect(ids()).toEqual(["diff", "browser", "review"]);
     await user.click(screen.getByRole("button", { name: "More tabs" }));
-    await user.click(screen.getByRole("menuitem", { name: "Side chat" }));
-    expect(useUi.getState().panelTab).toBe("side");
-    expect(ids()).toEqual(["diff", "browser", "side"]);
+    await user.click(screen.getByRole("menuitem", { name: "Activity" }));
+    expect(useUi.getState().panelTab).toBe("activity");
+    expect(ids()).toEqual(["diff", "browser", "activity"]);
     // Activating a visible tab afterwards moves nothing.
     await user.click(screen.getByRole("tab", { name: "Changes" }));
-    expect(ids()).toEqual(["diff", "browser", "side"]);
+    expect(ids()).toEqual(["diff", "browser", "activity"]);
     await user.click(screen.getByRole("button", { name: "More tabs" }));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Activity", "notes.md"]);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Review", "notes.md"]);
   });
 
-  it("opens and promotes overflowed Memory and Terminal tabs from the More tabs menu", async () => {
+  it("opens and promotes overflowed Terminal and Activity tabs from the More tabs menu", async () => {
     const user = userEvent.setup();
     restore = narrow(380);
-    useUi.setState({ panelTabsClosed: ["details", "review", "tools", "linked", "devices", "library", "gate"] });
+    useUi.setState({ panelTabsClosed: ["tools", "devices"] });
     panel();
-    expect(ids()).toEqual(["diff", "memory"]);
-    await user.click(screen.getByRole("button", { name: "More tabs" }));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Terminal", "Browser", "Activity", "Side chat", "notes.md"]);
-    await user.click(screen.getByRole("menuitem", { name: "Terminal" }));
-    expect(useUi.getState().panelTab).toBe("terminal");
     expect(ids()).toEqual(["diff", "terminal"]);
+    await user.click(screen.getByRole("button", { name: "More tabs" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Browser", "Review", "Activity", "notes.md"]);
+    await user.click(screen.getByRole("menuitem", { name: "Activity" }));
+    expect(useUi.getState().panelTab).toBe("activity");
+    expect(ids()).toEqual(["diff", "activity"]);
   });
 
   it("closes the menu with Escape and returns focus to the ... button", async () => {
@@ -928,10 +981,10 @@ describe("tabs that do not fit", () => {
     restore = narrow(460);
     panel();
     await user.click(screen.getByRole("button", { name: "More tabs" }));
-    await user.click(screen.getByRole("menuitem", { name: "Side chat" }));
-    expect(ids()).toEqual(["diff", "browser", "side"]);
-    act(() => useUi.getState().togglePanel("activity"));
+    await user.click(screen.getByRole("menuitem", { name: "Activity" }));
     expect(ids()).toEqual(["diff", "browser", "activity"]);
+    act(() => useUi.getState().togglePanel("review"));
+    expect(ids()).toEqual(["diff", "browser", "review"]);
   });
 
   it("focuses the tab that opens in the last slot when the next tab is folded away", async () => {
@@ -942,14 +995,13 @@ describe("tabs that do not fit", () => {
     await user.click(screen.getByRole("button", { name: "Tab menu" }));
     await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
     await waitFor(() => expect(screen.getByRole("tab", { selected: true })).toHaveFocus());
-    expect(screen.getByRole("tab", { selected: true })).toHaveAttribute("aria-label", "Activity");
-    // The real ActivityPanel over a thread with no log yet: it draws its own empty state instead of looping on the store.
-    expect(screen.getByText("No activity yet")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { selected: true })).toHaveAttribute("aria-label", "Review");
+    expect(await screen.findByText("No comments yet")).toBeInTheDocument();
   });
 
   it("panel-tabs-narrow: folds at 380px under 92px labelled slot math and fits six tabs at 750px", () => {
     restore = narrow(380);
-    useUi.setState({ panelTabsClosed: ["memory", "details", "terminal", "review", "linked", "devices", "library", "gate"] });
+    useUi.setState({ panelTabsClosed: ["terminal", "devices"] });
     const first = panel();
     expect(ids()).toEqual(["diff", "browser"]);
     expect(screen.getByRole("button", { name: "More tabs" })).toBeInTheDocument();
@@ -958,7 +1010,7 @@ describe("tabs that do not fit", () => {
     restore();
     restore = narrow(750);
     panel();
-    expect(ids()).toEqual(["diff", "browser", "activity", "side", "tools", FILE]);
+    expect(ids()).toEqual(["diff", "browser", "review", "activity", "tools", FILE]);
     expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
   });
 
@@ -968,7 +1020,7 @@ describe("tabs that do not fit", () => {
     panel();
     screen.getByRole("tab", { name: "Changes" }).focus();
     await user.keyboard("{End}");
-    expect(useUi.getState().panelTab).toBe("activity");
+    expect(useUi.getState().panelTab).toBe("review");
     await user.keyboard("{ArrowRight}");
     expect(useUi.getState().panelTab).toBe("diff");
   });
@@ -990,20 +1042,20 @@ describe("tabs that do not fit", () => {
     expect(tabMenuBtn.querySelector("svg.lucide-ellipsis")).not.toBeNull();
   });
 
-  it("refits using computed columnGap and re-runs refit when .titlebar-end mutates or resizes", async () => {
+  it("refits using computed columnGap and re-runs refit when .titlebar-end resizes", async () => {
     const end = document.createElement("span");
     end.className = "titlebar-end";
     document.body.appendChild(end);
     const resizeCallbacks: ResizeObserverCallback[] = [];
+    const observedTargets: Element[] = [];
     const OriginalResizeObserver = globalThis.ResizeObserver;
+    const fireResize = () => act(() => {
+      const entry = [{ target: end, contentRect: { width: 378 } } as unknown as ResizeObserverEntry];
+      resizeCallbacks.forEach((cb) => cb(entry, {} as ResizeObserver));
+    });
     class MockResizeObserver {
-      observed: Element[] = [];
-      constructor(cb: ResizeObserverCallback) {
-        resizeCallbacks.push(cb);
-      }
-      observe = (target: Element) => {
-        this.observed.push(target);
-      };
+      constructor(cb: ResizeObserverCallback) { resizeCallbacks.push(cb); }
+      observe = (target: Element) => { observedTargets.push(target); };
       disconnect = vi.fn();
       unobserve = vi.fn();
     }
@@ -1025,31 +1077,22 @@ describe("tabs that do not fit", () => {
       return base;
     });
     try {
-      useUi.setState({
-        panelTabOrder: ["diff", "browser", "activity"],
-        panelTabsClosed: [],
-        panelTab: "diff",
-      });
+      useUi.setState({ panelTabOrder: ["diff", "browser", "activity"], panelTabsClosed: [], panelTab: "diff" });
       panel();
+      expect(observedTargets).toContain(end);
       // At 378px (room 304px) with 2px gap: 3 * 92 + 28 = 304px -> all 3 tabs fit.
       expect(ids()).toEqual(["diff", "browser", "activity"]);
       expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
 
-      // Widening gap to 8px and mutating .titlebar-end triggers refit via MutationObserver -> 3 * 98 + 34 = 328px > 304px -> folds.
+      // Widening gap to 8px and firing ResizeObserver on .titlebar-end schedules rAF refit -> folds.
       currentGap = "8px";
-      const pill = document.createElement("span");
-      pill.textContent = "1 waiting";
-      act(() => {
-        end.appendChild(pill);
-      });
+      fireResize();
       await waitFor(() => expect(ids()).toEqual(["diff", "browser"]));
       expect(screen.getByRole("button", { name: "More tabs" })).toBeInTheDocument();
 
       // Restoring gap to 2px and firing ResizeObserver refits back to 3 visible tabs.
       currentGap = "2px";
-      act(() => {
-        for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
-      });
+      fireResize();
       await waitFor(() => expect(ids()).toEqual(["diff", "browser", "activity"]));
     } finally {
       styleSpy.mockRestore();
@@ -1062,7 +1105,7 @@ describe("tabs that do not fit", () => {
 describe("data-flush panel parity", () => {
   it("sets data-flush on full-bleed self-padded panels and omits it on padded panels", async () => {
     useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE], panelTabsClosed: [] });
-    for (const tab of ["memory", "terminal", "side", "browser", "diff", FILE] as RightTab[]) {
+    for (const tab of ["terminal", "browser", "diff", FILE] as RightTab[]) {
       useUi.setState({ panelTab: tab });
       const view = panel();
       expect(screen.getByRole("tabpanel")).toHaveAttribute("data-flush", "true");
@@ -1074,7 +1117,7 @@ describe("data-flush panel parity", () => {
     expect(await screen.findByRole("tabpanel")).toHaveAttribute("data-flush", "true");
     crewView.unmount();
 
-    for (const tab of ["details", "activity", "tools", "review", "linked"] as RightTab[]) {
+    for (const tab of ["activity", "tools", "review"] as RightTab[]) {
       useUi.setState({ panelTab: tab });
       const view = panel();
       expect(screen.getByRole("tabpanel")).not.toHaveAttribute("data-flush");
@@ -1110,7 +1153,7 @@ describe("unsaved files and the tab menu", () => {
   it("keeps every unsaved edit when Cancel comes partway through Close all tabs", async () => {
     const user = userEvent.setup();
     const SECOND = fileTabId({ kind: "thread", path: "other.md" });
-    useUi.setState({ panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library", "gate", FILE, SECOND] });
+    useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE, SECOND] });
     useEditorSessions.setState({
       sessions: {
         "k-thread-1": unsaved("thread-1"),
@@ -1126,6 +1169,38 @@ describe("unsaved files and the tab menu", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(Object.keys(useEditorSessions.getState().sessions).sort()).toEqual(["k-thread-1", "k-two"]);
     expect(names()).toContain("notes.md, unsaved changes");
+  });
+
+  it("rechecks a discard decision if the buffer changes while another tab is awaiting confirmation", async () => {
+    const user = userEvent.setup();
+    const second = fileTabId({ kind: "thread", path: "other.md" });
+    useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE, second] });
+    useEditorSessions.setState({ sessions: {
+      "k-thread-1": unsaved("thread-1"),
+      "k-two": { ...unsaved("thread-1"), key: "k-two", path: "other.md", tabs: [second] },
+    } });
+    panel();
+    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
+    await user.click(screen.getByRole("button", { name: "Don’t save" }));
+    expect(screen.getByRole("dialog", { name: "Save changes to other.md?" })).toBeVisible();
+    act(() => useEditorSessions.getState().patch("k-thread-1", { text: "newer" }));
+    expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(useEditorSessions.getState().sessions["k-thread-1"]?.text).toBe("newer");
+    expect(names()).toContain("notes.md, unsaved changes");
+  });
+
+  it("keeps a saving tab open without scheduling a later discard", async () => {
+    const user = userEvent.setup();
+    useEditorSessions.setState({ sessions: { "k-thread-1": { ...unsaved("thread-1"), saving: true } } });
+    panel();
+    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
+    expect(screen.getByText(/A file is saving/)).toBeInTheDocument();
+    expect(names()).toContain("notes.md, unsaved changes");
+    act(() => useEditorSessions.getState().patch("k-thread-1", { saving: false }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("asks before Close other tabs too", async () => {
@@ -1164,7 +1239,7 @@ describe("unsaved files and the tab menu", () => {
     setReposApi(createReposMock({ threads: { "thread-1": [{ repo_id: "planner", name: "orbyn-planner", branch: "orbyn/1058", added: 0, deleted: 0, trusted: true }] } }));
     useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", cwd: "/w" } as never } });
     const FOREIGN = fileTabId({ kind: "thread", path: "notes.txt", repoId: "planner" });
-    useUi.setState({ panelTab: FOREIGN, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library", "gate", FOREIGN] });
+    useUi.setState({ panelTab: FOREIGN, panelTabOrder: [...RIGHT_TAB_IDS, FOREIGN] });
     panel();
     await user.click(screen.getByRole("button", { name: "Tab menu" }));
     const copy = await screen.findByRole("menuitem", { name: "Copy path" });
@@ -1184,7 +1259,7 @@ describe("unsaved files and the tab menu", () => {
     setReposApi(createReposMock({ threads: { "thread-1": [{ repo_id: "p", name: "orbyn-engineering", branch: "orbyn/1058", added: 0, deleted: 0, trusted: true }] } }));
     useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "p", cwd: "/w" } as never } });
     const PRIMARY = fileTabId({ kind: "thread", path: "main.ts", repoId: "p", primary: true });
-    useUi.setState({ panelTab: PRIMARY, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library", "gate", PRIMARY] });
+    useUi.setState({ panelTab: PRIMARY, panelTabOrder: [...RIGHT_TAB_IDS, PRIMARY] });
     panel();
     // The primary repository's tab names it, so two files of the same name in two repositories are told apart.
     expect(await screen.findByRole("tab", { name: "main.ts (orbyn-engineering)" })).toBeInTheDocument();

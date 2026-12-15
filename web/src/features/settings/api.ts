@@ -162,6 +162,8 @@ export function listForges(signal?: AbortSignal) {
   return request<ForgeStatus[]>("GET", "/api/forges?rescan=true", undefined, signal);
 }
 
+export { checkRepositoryAccess, setRepositoryForge } from "../../api/forgeAccess";
+
 export function nativeSessionCapabilities(engineId: string, signal?: AbortSignal) {
   return request<AcpSessionCapabilities>("GET", `/api/engines/${q(engineId)}/native-sessions/capabilities`, undefined, signal);
 }
@@ -180,6 +182,7 @@ export function deleteNativeSession(engineId: string, body: { project_id: string
 
 export { ApiFailure, NETWORK_ERROR, api, authHeaders } from "../../api/client";
 export { serviceUrl } from "../../api/origin";
+export { semStatus } from "../../api/sem";
 export { inDesktopApp, onShellChange } from "../../api/shell";
 export { SseParser } from "../../api/sse";
 

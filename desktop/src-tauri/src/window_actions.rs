@@ -1,5 +1,7 @@
 //! Native menu ownership, independent of the platform event loop.
 
+pub mod quit;
+
 #[derive(Debug, PartialEq)]
 pub enum Target<'a> {
     MainCommand(&'static str),
@@ -15,6 +17,8 @@ pub fn target<'a>(id: &str, focused: Option<&'a str>) -> Target<'a> {
         "check-updates" => Target::MainCommand("updates.check"),
         "toggle-sidebar" => Target::MainCommand("sidebar.toggle"),
         "palette" => Target::MainCommand("commandPalette.toggle"),
+        "nav-back" => Target::MainCommand("navigation.back"),
+        "nav-forward" => Target::MainCommand("navigation.forward"),
         "speech-start" | "speech-stop" => Target::Responder,
         #[cfg(any(debug_assertions, feature = "devtools"))]
         "devtools" => focused.map_or(Target::None, Target::Window),
@@ -77,6 +81,8 @@ mod tests {
                 ("check-updates", "updates.check"),
                 ("toggle-sidebar", "sidebar.toggle"),
                 ("palette", "commandPalette.toggle"),
+                ("nav-back", "navigation.back"),
+                ("nav-forward", "navigation.forward"),
             ] {
                 assert_eq!(target(id, focused), Target::MainCommand(command));
             }

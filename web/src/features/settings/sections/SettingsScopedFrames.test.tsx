@@ -7,6 +7,7 @@ import { installMockFetch } from "../../../test-support";
 import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
 import { ProjectsSection } from "../projects/Projects";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
+import { sentEdits } from "../rows/preferenceWrites.test-support";
 import { SourceControlSection } from "./SourceControlSection";
 import { WorktreesSection } from "./WorktreesSection";
 
@@ -37,6 +38,7 @@ const forge = (id: string, name: string, patch: Record<string, unknown> = {}) =>
   ({ id, name, program: id, installed: true, version: "1.0.0", signed_in: false, enabled: true, accounts: [], problem: null, ...patch });
 
 it("s-source: Source control draws Writing style, Automatically pull and the Hosts list with their states", async () => {
+  const user = userEvent.setup();
   mock.handle("PUT", "/api/preferences", { values: { auto_pull: true } });
   serveForges([
     forge("github", "GitHub", { signed_in: true, accounts: ["sam-arden"] }),
@@ -46,10 +48,12 @@ it("s-source: Source control draws Writing style, Automatically pull and the Hos
   render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
   expect(await screen.findByText("Writing style")).toBeVisible();
   expect(screen.getByText("How generated commit messages read")).toBeVisible();
-  const writing = await screen.findByRole("combobox", { name: "Source control writing style" });
-  for (const name of ["Repository conventions", "Conventional Commits", "Custom instructions"]) expect(within(writing).getByRole("option", { name })).toBeInTheDocument();
+  const writing = await screen.findByRole("button", { name: "Source control writing style" });
+  await user.click(writing);
+  for (const name of ["Repository conventions", "Conventional Commits", "Custom instructions"]) expect(screen.getByRole("option", { name })).toBeInTheDocument();
+  await user.click(writing);
   expect(screen.getByRole("switch", { name: "Follow change request templates" })).toBeVisible();
-  expect(screen.getByText("Automatically pull")).toBeVisible();
+  expect(screen.getByText("Automatically pull", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Keep tracked branches up to date in the background")).toBeVisible();
   expect(screen.getByText("Hosts")).toBeVisible();
   expect(screen.getByRole("button", { name: "Rescan" })).toBeVisible();
@@ -61,15 +65,17 @@ it("s-source: Source control draws Writing style, Automatically pull and the Hos
   expect(within(gitlab).getByText("Not signed in")).toBeVisible();
   const azure = within(table).getByText("Azure DevOps").closest("[role=row]") as HTMLElement;
   expect(within(azure).getByText("Install az and sign in to it to use this.")).toBeVisible();
-  expect(within(azure).getByText("Can’t reach Azure DevOps")).toBeVisible();
+  expect(within(azure).getByText("Setup required")).toBeVisible();
+  expect(within(azure).queryByText("Can’t reach Azure DevOps")).toBeNull();
 });
 
 it("s-x-source-more: a host with two accounts lists both, and a custom writing style opens its instructions", async () => {
   const user = userEvent.setup();
   serveForges([forge("github", "GitHub", { signed_in: true, accounts: ["sam-arden", "sam-work"] })]);
   render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
-  const style = await screen.findByRole("combobox", { name: "Source control writing style" });
-  await user.selectOptions(style, "custom");
+  const style = await screen.findByRole("button", { name: "Source control writing style" });
+  await user.click(style);
+  await user.click(screen.getByRole("option", { name: "Custom instructions" }));
   expect(await screen.findByRole("textbox", { name: "Custom source control writing instructions" })).toBeVisible();
   expect(await screen.findByText("sam-arden, sam-work")).toBeVisible();
   expect(screen.getByText("Signed in")).toBeVisible();
@@ -110,20 +116,20 @@ it("s-worktrees: Worktrees draws the folder, Start from origin, Submodules, Bran
   expect(screen.getByText("Worktree folder")).toBeVisible();
   expect(screen.getByText("Next to each project")).toBeVisible();
   expect(screen.getByText("<project>-wt/<purpose>")).toBeVisible();
-  expect(await screen.findByText("Start from origin")).toBeVisible();
+  expect(await screen.findByText("Start from origin", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Base new worktrees on the remote branch, not the local one")).toBeVisible();
   expect(screen.getByText("Submodules")).toBeVisible();
   expect(screen.getByText("Initialise submodules in each new worktree")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Submodules" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Submodules" })).toBeVisible();
   const naming = await screen.findByRole("radiogroup", { name: "Branch naming" });
   for (const name of ["Static", "From the thread", "Custom"]) expect(within(naming).getByRole("radio", { name })).toBeVisible();
   expect(await screen.findByText("Named from the thread automatically.")).toBeVisible();
   expect(screen.getByText("Branch prefix")).toBeVisible();
   expect(screen.getByText("Added in front of every branch Orbyn creates. A / is added after the prefix, so orbyn gives orbyn/fix-login.")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Branch prefix" })).toHaveValue("orbyn");
-  expect(await screen.findByRole("combobox", { name: "Automatic worktree cleanup" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Automatic worktree cleanup" })).toBeVisible();
   // Delete settled worktrees is drawn here too, beside the cleanup rule.
-  expect(await screen.findByText("Delete settled worktrees")).toBeVisible();
+  expect(await screen.findByText("Delete settled worktrees", { selector: ".setting-line-title" })).toBeVisible();
 });
 
 it("s-x-worktrees-cleanup: with every project in scope, cleanup is a table with one rule for each project", async () => {
@@ -132,7 +138,7 @@ it("s-x-worktrees-cleanup: with every project in scope, cleanup is a table with 
   expect(within(table).getByRole("columnheader", { name: "Project and cleanup rules" })).toBeVisible();
   expect(within(table).getByRole("columnheader", { name: "Automatic worktree cleanup" })).toBeVisible();
   // Each project row has a mode select named for its project, beside the rule rows' own selects.
-  await waitFor(() => expect(within(table).getAllByRole("combobox", { name: /^Automatic worktree cleanup for / }).length).toBeGreaterThan(0));
+  await waitFor(() => expect(within(table).getAllByRole("button", { name: /^Automatic worktree cleanup for / }).length).toBeGreaterThan(0));
 });
 
 it("s-projects: a selected project draws its icon, name, checkouts, actions, defaults and the Danger group", async () => {
@@ -162,7 +168,7 @@ it("s-x-projects-general: a project's Default model, Effort and options and Fall
   expect(await screen.findByText("Default model")).toBeVisible();
   expect(screen.getByText("Overrides General")).toBeVisible();
   expect(screen.getByText("Effort and options")).toBeVisible();
-  const fallback = await screen.findByRole("combobox", { name: "Fallback model" });
+  const fallback = await screen.findByRole("button", { name: "Fallback model" });
   expect(screen.getByText("Used when the default model is unavailable")).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove…" })).toBeVisible();
   // The page order: Default model, then its effort and options, then Fallback model, then the Danger group.
@@ -183,10 +189,81 @@ it("s-projects-all: All projects renders a clickable list of workspace projects 
   const projectsGroup = await screen.findByRole("heading", { level: 2, name: "Projects" });
   expect(projectsGroup).toBeVisible();
   const manageButtons = await screen.findAllByRole("button", { name: /^Manage / });
-  const defaultModelRow = screen.getByText("Default model").closest(".setting-line") as HTMLElement;
+  // Project management and model defaults load independently.
+  const defaultModelRow = (await screen.findByText("Default model")).closest(".setting-line") as HTMLElement;
   expect(defaultModelRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
-  const effortRow = screen.getByText("Effort and options").closest(".setting-line") as HTMLElement;
+  const effortRow = (await screen.findByText("Effort and options")).closest(".setting-line") as HTMLElement;
   expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
   await user.click(manageButtons[0]!);
   expect(await screen.findByText("Project icon")).toBeVisible();
+});
+
+it("keeps automatic pull usable when the service rejects attribution and retries only that read", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  const service = fetch;
+  const reads: string[][] = [];
+  let supported = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/settings/preferences/query") {
+      const { keys } = JSON.parse(String(init?.body)) as { keys: string[] };
+      reads.push(keys);
+      if (!supported && keys.includes("orbyn_coauthor_attribution")) {
+        return new Response(JSON.stringify({ code: "invalid_input", message: "Unknown setting orbyn_coauthor_attribution" }),
+          { status: 400, headers: { "content-type": "application/json" } });
+      }
+    }
+    return service(url, init);
+  }));
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const failure = await screen.findByText("Unknown setting orbyn_coauthor_attribution");
+  expect(screen.queryByRole("switch", { name: "Co-authored attribution" })).toBeNull();
+  expect(sentEdits()).toEqual([]);
+  const row = (await screen.findByText("Automatically pull", { selector: ".setting-line-title" })).closest(".setting-line") as HTMLElement;
+  const toggle = within(row).getByRole("switch");
+  const next = toggle.getAttribute("aria-checked") !== "true";
+  await user.click(toggle);
+  await waitFor(() => expect(sentEdits()).toEqual([{ auto_pull: { op: "set", value: next } }]));
+  await waitFor(() => expect(within(row).getByRole("switch")).toBeEnabled());
+  supported = true;
+  reads.length = 0;
+  await user.click(within(failure.closest('[role="alert"]') as HTMLElement).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("switch", { name: "Co-authored attribution" })).toBeVisible();
+  expect(reads).toEqual([["orbyn_coauthor_attribution"]]);
+  expect(sentEdits()).toHaveLength(1);
+});
+
+it("s-source-coauthor: Source control renders Co-authored attribution switch in All projects scope and Default/On/Off segmented control in Project scope", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  const globalView = render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const toggle = await screen.findByRole("switch", { name: "Co-authored attribution" });
+  expect(toggle).toBeChecked();
+  await user.click(toggle);
+  await waitFor(() => expect(sentEdits()).toEqual([
+    { orbyn_coauthor_attribution: { op: "set", value: false } },
+  ]));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Co-authored attribution" })).not.toBeChecked());
+  globalView.unmount();
+
+  window.location.hash = "#/settings/source-control?project=mock%3Ap-app&checkout=p-app";
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const group = await screen.findByRole("radiogroup", { name: "Co-authored attribution" });
+  const defaultRadio = within(group).getByRole("radio", { name: "Default" });
+  const onRadio = within(group).getByRole("radio", { name: "On" });
+  expect(defaultRadio).toHaveAttribute("aria-checked", "true");
+  expect(within(group).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "false");
+
+  await user.click(onRadio);
+  await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "set", value: true } }));
+  await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true"));
+
+  await user.click(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Off" }));
+  await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "set", value: false } }));
+  await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true"));
+
+  await user.click(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Default" }));
+  await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "inherit" } }));
+  await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Default" })).toHaveAttribute("aria-checked", "true"));
+  expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "false");
 });

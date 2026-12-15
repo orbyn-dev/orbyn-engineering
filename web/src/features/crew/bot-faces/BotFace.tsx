@@ -1,6 +1,7 @@
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
+import { useFaceMotion } from "./useFaceMotion";
 import { motionPhase } from "./phase";
 import {
   ROLE_META,
@@ -186,7 +187,7 @@ function renderHeadShape(shape: BotShape, fill: string, eyeFill: string) {
   }
 }
 
-function renderEyes(shape: BotShape, state: BotState, eyeFill: string) {
+function renderEyes(shape: BotShape, state: BotState, eyeFill: string, variant: number) {
   const { left, right, waitPad, crossR } = EYE_SPECS[shape];
   if (state === "failed") {
     const drawCross = (rect: EyeRect) => {
@@ -207,7 +208,11 @@ function renderEyes(shape: BotShape, state: BotState, eyeFill: string) {
     const h = state === "waiting" ? rect.h + waitPad.h : rect.h;
     const x = state === "waiting" ? rect.x - waitPad.w / 2 : rect.x;
     const y = state === "waiting" ? rect.y - waitPad.h / 2 : rect.y;
-    return <rect className={`bf-eye-${side}`} x={x} y={y} width={w} height={h} rx={w / 2} fill={eyeFill} />;
+    // Keep the role silhouette. Vary the visor cut and gaze for same-role teammates.
+    const inset = variant === 1 ? 1.4 : variant === 2 && side === "r" ? 1 : 0;
+    const shift = variant === 3 ? (side === "l" ? -1 : 1) : 0;
+    return <rect className={`bf-eye-${side}`} x={x + shift} y={y + inset} width={w}
+      height={h - 2 * inset} rx={variant === 3 ? 1 : w / 2} fill={eyeFill} />;
   };
 
   return (
@@ -219,7 +224,7 @@ function renderEyes(shape: BotShape, state: BotState, eyeFill: string) {
 }
 
 /** Original geometric Orbyn Bot Face avatar with soft pastel halo and calm GPU micro-animations. */
-export function BotFace({
+export const BotFace = memo(function BotFace({
   role,
   state = "idle",
   size = 40,
@@ -229,6 +234,8 @@ export function BotFace({
   animated,
   animMode,
   phaseSeed,
+  activity,
+  reaction,
   label,
   className,
 }: BotFaceProps) {
@@ -240,11 +247,13 @@ export function BotFace({
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
 
+  const root = useFaceMotion(isAnimated && resolvedAnimMode !== "off" && size > 24, state, reaction);
   const meta = role === "custom" ? null : ROLE_META[role];
   const resolvedShape: BotShape = role === "custom" ? (shape ?? "squircle") : meta!.shape;
   const headFill = color ?? (meta ? meta.colorVar : "var(--color-primary)");
   const eyeFill = meta ? meta.eyeVar : color ? "var(--bot-eye-light)" : "var(--color-onAccent)";
 
+  const variant = phaseSeed ? Math.round(motionPhase(phaseSeed) * 100) % 4 : 0;
   const rootStyle = {
     "--bf-phase": String(motionPhase(`${role}:${phaseSeed ?? label ?? ""}`)),
     ...(color !== undefined || role === "custom"
@@ -257,9 +266,11 @@ export function BotFace({
 
   return (
     <span
+      ref={root}
       className={className ? `bf-root ${className}` : "bf-root"}
       data-role={role}
       data-state={state}
+      data-activity={state === "working" ? activity : undefined}
       data-size={size}
       data-halo={showHalo ? "true" : "false"}
       data-animated={isAnimated ? "true" : "false"}
@@ -274,10 +285,14 @@ export function BotFace({
         <svg className="bf-svg" viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
           <g className="bf-shell">
             {renderHeadShape(resolvedShape, headFill, eyeFill)}
-            {renderEyes(resolvedShape, state, eyeFill)}
+            {renderEyes(resolvedShape, state, eyeFill, variant)}
+            {reaction?.kind === "success" && state === "idle" ? (
+              <path className="bf-smile" d={resolvedShape === "diamond" ? "M27 42Q32 47 37 42" : "M27 39Q32 44 37 39"}
+                fill="none" stroke={eyeFill} strokeWidth={2} strokeLinecap="round" />
+            ) : null}
           </g>
         </svg>
       </span>
     </span>
   );
-}
+});

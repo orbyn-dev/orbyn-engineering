@@ -5,9 +5,9 @@ import type { MemoryEntry } from "../../generated/MemoryEntry";
 import { toFailure } from "../../lib/useAsync";
 import { routeHref } from "../../product/state/route";
 import { ErrorState, Loading } from "../../product/ui/states";
-import { Button, Pill } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { AddMemoryDialog } from "./AddMemoryDialog";
-import { createMemory, listMemories } from "./api";
+import { createMemory, listMemories, onProjectMemoryAdded } from "./api";
 import { MemoryDrawer, statusLabel, statusTone } from "./MemoryDrawer";
 import "./memory.css";
 
@@ -15,13 +15,14 @@ import "./memory.css";
  * Inline right-panel tab showing project-scoped remembered facts for the active thread.
  * Allows inspecting a memory inline, adding new memories, and navigating to the full Memory page.
  */
-export function ProjectMemoryPanel({
-  projectId,
-  projectName,
-}: {
+export function ProjectMemoryPanel(props: {
   projectId: string | null | undefined;
   projectName?: string | null;
 }) {
+  return <ProjectEntries key={props.projectId} {...props} />;
+}
+
+function ProjectEntries({ projectId, projectName }: Parameters<typeof ProjectMemoryPanel>[0]) {
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
   const [loading, setLoading] = useState(Boolean(projectId));
   const [error, setError] = useState<ApiFailure | null>(null);
@@ -31,9 +32,9 @@ export function ProjectMemoryPanel({
 
   const load = useCallback(() => setReloadTick((tick) => tick + 1), []);
 
-  useEffect(() => {
-    setSelected(null);
-  }, [projectId]);
+  useEffect(() => onProjectMemoryAdded((id) => {
+    if (id === projectId) load();
+  }), [load, projectId]);
 
   useEffect(() => {
     if (!projectId) {
@@ -48,7 +49,8 @@ export function ProjectMemoryPanel({
     listMemories({ scope: "project", project_id: projectId }, abort.signal).then(
       (data) => {
         if (abort.signal.aborted) return;
-        const visible = data.entries.filter((item) => item.status !== "pending");
+        const visible = data.entries.filter((item) =>
+          item.scope === "project" && item.project_id === projectId && item.status !== "pending");
         setEntries(visible);
         setSelected((current) =>
           current ? visible.find((item) => item.id === current.id) ?? null : null,
@@ -83,7 +85,7 @@ export function ProjectMemoryPanel({
       <div className="mem-panel">
         <div className="mem-panel-body">
           <div className="mem-panel-empty">
-            <Brain size={20} aria-hidden />
+            <Brain size={20} strokeWidth={1.5} aria-hidden />
             <b>No project linked</b>
           </div>
         </div>
@@ -110,9 +112,9 @@ export function ProjectMemoryPanel({
               <span className="mem-count">
                 {entries.length === 1 ? "1 memory" : `${entries.length} memories`}
               </span>
-              <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
+              <NativeButton size="sm" variant="secondary" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={() => setAdding(true)}>
                 Add memory
-              </Button>
+              </NativeButton>
             </div>
           ) : null}
           <div className="mem-panel-body">
@@ -122,11 +124,11 @@ export function ProjectMemoryPanel({
               <ErrorState title="Couldn't load memory" failure={error} onRetry={load} compact />
             ) : !entries || entries.length === 0 ? (
               <div className="mem-panel-empty">
-                <Brain size={20} aria-hidden />
+                <Brain size={20} strokeWidth={1.5} aria-hidden />
                 <b>No project memories</b>
-                <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
+                <NativeButton size="sm" variant="secondary" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={() => setAdding(true)}>
                   Add memory
-                </Button>
+                </NativeButton>
               </div>
             ) : (
               <ul className="mem-list" aria-label="Project memories">
@@ -139,7 +141,7 @@ export function ProjectMemoryPanel({
                     >
                       <div className="mem-row-top">
                         <span className="mem-row-title">{item.title}</span>
-                        <Pill tone={statusTone[item.status]}>{statusLabel[item.status]}</Pill>
+                        <StatusPill tone={statusTone[item.status]} label={statusLabel[item.status]} />
                       </div>
                       <p className="mem-row-lesson">{item.lesson}</p>
                     </button>
@@ -153,7 +155,7 @@ export function ProjectMemoryPanel({
 
       <footer className="mem-panel-foot">
         <span>{projectName ?? "Project"}</span>
-        <a className="link" href={routeHref({ name: "memory" })}>
+        <a className="link" href={routeHref({ name: "memory", projectId })}>
           Manage
         </a>
       </footer>
@@ -164,7 +166,6 @@ export function ProjectMemoryPanel({
           defaultProjectId={projectId}
           onSave={async (input) => {
             await createMemory(input);
-            load();
           }}
           onClose={() => setAdding(false)}
         />

@@ -1,6 +1,7 @@
-import { createContext, useContext, type ReactNode } from "react";
-import { useAsync } from "../../../lib/useAsync";
-import { pullsApi } from "../api";
+import { createContext, useContext, useRef, type ReactNode } from "react";
+import type { PullFile } from "../../../api/types";
+import { useAsync, type AsyncOptions, type LoadContext } from "../../../lib/useAsync";
+import { pullsApi, pullsIn } from "../api";
 
 /**
  * Which repository of the project the open pull request is in: a number belongs to one repository, so a
@@ -17,6 +18,34 @@ export const usePullRepo = () => useContext(PullRepo);
 
 /** The part of a read's cache key that tells one repository's pull request from another's of the same number. */
 export const repoPart = (repoId?: string) => (repoId ? `@${repoId}` : "");
+
+/** The service cache is keyed by pull number. Read the forge for a new head or an explicit retry,
+ * but retain the service's write-through copy immediately after a viewed mark. */
+export function useFileReader(projectId: string, number: number, head?: string, expectedHead?: string) {
+  const repoId = usePullRepo();
+  const identity = head || expectedHead ? JSON.stringify([projectId, repoId, number, head, expectedHead]) : null;
+  const loaded = useRef<string | null>(null);
+  return async (signal: AbortSignal, how: LoadContext) => {
+    const api = pullsIn(repoId);
+    const force = how.force || loaded.current !== identity;
+    const files = expectedHead
+      ? await api.files(projectId, number, signal, undefined, force, expectedHead)
+      : force
+      ? await api.files(projectId, number, signal, undefined, true)
+      : await api.files(projectId, number, signal);
+    if (!signal.aborted) loaded.current = identity;
+    return files;
+  };
+}
+
+/** Never render the previous revision during the render before useAsync resets its key. */
+export function useFileList(key: string, load: (signal: AbortSignal, how: LoadContext) => Promise<PullFile[]>, options: AsyncOptions) {
+  const result = useAsync(key, async (signal, how) => ({ key, rows: await load(signal, how) }), options);
+  const { reload, reloadNow } = result;
+  if (result.status === "error") return { status: "error" as const, data: null, error: result.error, reload, reloadNow };
+  if (result.data?.key !== key) return { status: "loading" as const, data: null, error: null, reload, reloadNow };
+  return { status: "ready" as const, data: result.data.rows, error: null, reload, reloadNow };
+}
 
 /** Resolves the repository name when a project has several repositories or `repoId` is scoped (`pull-detail-repo`). */
 export function usePullRepoName(projectId: string, repoId: string | undefined, enabled: boolean): string | null {

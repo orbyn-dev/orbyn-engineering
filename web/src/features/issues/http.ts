@@ -2,6 +2,7 @@ import { ApiFailure, request } from "../../api/client";
 import type { CommentIssue } from "../../generated/CommentIssue";
 import type { CreateIssue } from "../../generated/CreateIssue";
 import type { IssueKey } from "../../generated/IssueKey";
+import type { IssueWatch } from "../../generated/IssueWatch";
 import type { IssueSetStateInput } from "../../generated/IssueSetStateInput";
 import type { IssueUpdateInput as WireUpdate } from "../../generated/IssueUpdateInput";
 import type { ProjectIssueBindingRead } from "../../generated/ProjectIssueBindingRead";
@@ -11,7 +12,7 @@ import type { StartIssueThread } from "../../generated/StartIssueThread";
 import type {
   CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
 } from "./contract";
-import { assigneeIdsProblem, commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
+import { assigneeIdsProblem, commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./model/edit";
 
 /**
  * The HTTP client behind `IssuesApi`: one function per route in docs/issues.md, through the app's own `request`, which adds the
@@ -97,6 +98,10 @@ export function createHttpIssuesApi(): IssuesApi {
     draft: (issue, signal) => request<ThreadDraft>("GET", `/api/issues/draft?${target(issue)}`, undefined, signal),
     link: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links`, named(issue)),
     unlink: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links/remove`, named(issue)),
+    listIssueWatches: async (threadId, signal) =>
+      asArray<IssueWatch>(await request<unknown>("GET", `/api/threads/${segment(threadId)}/issue-watches`, undefined, signal)),
+    watchIssue: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-watches`, named(issue)),
+    unwatchIssue: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-watches/remove`, named(issue)),
     connect: (tracker: TrackerKind, input) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/connect`, input),
     disconnect: (tracker: TrackerKind) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/disconnect`),
     binding: async (projectId, signal) => {
@@ -160,9 +165,10 @@ export function createHttpIssuesApi(): IssuesApi {
       // person's: refused here, before anything is sent. One call creates one issue.
       const problem = createProblem(input) ?? assigneeIdsProblem(input.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
-      const optional: Pick<CreateIssue, "body" | "template"> = {
+      const optional: Pick<CreateIssue, "body" | "template" | "project_id"> = {
         ...(input.body !== undefined ? { body: input.body } : {}),
         ...(input.template !== undefined ? { template: input.template } : {}),
+        ...(input.project_id !== undefined ? { project_id: input.project_id } : {}),
       };
       const body = {
         tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [],
@@ -215,6 +221,9 @@ export function createLiveIssuesApi(http: IssuesApi = createHttpIssuesApi()): Is
     draft: strict(http.draft),
     link: strict(http.link),
     unlink: strict(http.unlink),
+    listIssueWatches: quiet(http.listIssueWatches, []),
+    watchIssue: strict(http.watchIssue),
+    unwatchIssue: strict(http.unwatchIssue),
     connect: strict(http.connect),
     disconnect: strict(http.disconnect),
     startThread: strict(http.startThread),

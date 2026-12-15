@@ -211,10 +211,13 @@ for (const failing of CASES) {
       expect(writes).toHaveLength(1);
       expect(writes[0]).toMatchObject({ method: "POST", path: `${WORK_ITEMS}/$Issue`, authorized: true });
       expect(azure.failedWrites.slice(failedBefore)).toEqual(writes);
-      // The one body the stand-in read is the create's JSON patch, with the title and nothing the person did not send.
+      // The failed create still sends exactly the title and default attribution.
       const sent = azure.bodies.slice(bodiesBefore);
       expect(sent).toHaveLength(1);
-      expect(sent[0]?.body).toEqual([{ op: "add", path: "/fields/System.Title", value: "Create under failure" }]);
+      expect(sent[0]?.body).toEqual([
+        { op: "add", path: "/fields/System.Title", value: "Create under failure" },
+        { op: "add", path: "/fields/System.Description", value: "Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)" },
+      ]);
       expect(azure.state.issues.map((issue) => issue.id)).toEqual(itemsBefore);
 
       // Off again: the same call is one more create POST and the work item exists.

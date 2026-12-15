@@ -1,16 +1,28 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Pill } from "../../ui/controls";
+import { NativeSelect, StatusPill } from "../../ui/native";
+import { loadDevMock } from "../../product/devMocks";
 import { useUi } from "../../product/state/ui";
-import type { Device, PlatformStatus } from "./contract";
+import type { Device, DevicesApi, PlatformStatus } from "./contract";
 import { setDevicesApi } from "./api";
 import { DevicesFloat } from "./FloatingDevice";
 import { DevicesPanel } from "./DevicesPanel";
 import { SetupHub } from "./setup/SetupHub";
 import { ToolVersions } from "./setup/ToolVersions";
-import { setDevicesPlannedApi } from "./planned";
+import { setDevicesPlannedApi, type DevicesPlannedApi } from "./planned";
 import { DevicesToolsPreview, TOOLS_FRAMES } from "./DevicesToolsPreview";
 import { DevicesLivePreview, LIVE_FRAMES } from "./DevicesLivePreview";
 import "./devices.css";
+
+interface DevicesMockApi extends DevicesApi {
+  failNextDetail(code: string): void;
+}
+
+interface DevicesPreviewMockModule {
+  createDevicesMock(options: { devices: Device[]; platforms: PlatformStatus[]; delayMs: number }): DevicesMockApi;
+  createDevicesPlannedMock(options: { iosMissing: boolean; offline: boolean; delayMs: number; supported: boolean }): DevicesPlannedApi;
+  deviceFixtures(): Device[];
+  stateFixture(state: "booted" | "frozen" | "crashed" | "shutdown"): Device;
+}
 
 /**
  * The dev-only page for the device-* frames (`#/preview/devices?frame=<id>`). It installs the mock clients and renders the
@@ -82,8 +94,8 @@ function Frame({ frame }: { frame: string }) {
   useEffect(() => {
     if (liveFrame) return;
     let live = true;
-    void import("../../../mock/devices").then((m) => {
-      if (!live) return;
+    void loadDevMock<DevicesPreviewMockModule>("devices").then((m) => {
+      if (!live || !m) return;
       const planned = m.createDevicesPlannedMock({
         iosMissing: frame === "device-setup-tools-ios-missing",
         offline: frame === "device-tool-versions-offline",
@@ -194,7 +206,7 @@ function Frame({ frame }: { frame: string }) {
         <div className="dvp-panel">
           <div className="dev">
             <div className="dev-head">
-              <div className="dev-head-title"><b>Devices</b><Pill>Planned</Pill></div>
+              <div className="dev-head-title"><b>Devices</b><StatusPill tone="preview" label="Planned" /></div>
             </div>
             <SetupHub
               platforms={prepared.platforms}
@@ -211,7 +223,7 @@ function Frame({ frame }: { frame: string }) {
       ) : VERSIONS.has(frame) ? (
         <div className="dvp-panel">
           <div className="dev">
-            <div className="dev-head"><div className="dev-head-title"><b>Devices</b><Pill>Planned</Pill></div></div>
+            <div className="dev-head"><div className="dev-head-title"><b>Devices</b><StatusPill tone="preview" label="Planned" /></div></div>
             <ToolVersions onBack={() => {}} initialOpenSteps={frame === "device-tool-versions-steps" ? ["ios-runtime"] : []} />
           </div>
         </div>
@@ -242,16 +254,15 @@ export default function DevicesPreview() {
           <b>Devices preview</b>
           <span className="dev-meta">dev only · mock service</span>
         </div>
-        <label className="dvp-choose">
+        <div className="dvp-choose">
           <span>Frame</span>
-          <select
-            aria-label="Preview frame"
+          <NativeSelect
+            ariaLabel="Preview frame"
             value={frame}
-            onChange={(event) => { window.location.hash = `#/preview/devices?frame=${encodeURIComponent(event.target.value)}`; }}
-          >
-            {FRAMES.map((id) => <option key={id} value={id}>{id}</option>)}
-          </select>
-        </label>
+            options={FRAMES.map((id) => ({ value: id, label: id }))}
+            onChange={(next) => { window.location.hash = `#/preview/devices?frame=${encodeURIComponent(next)}`; }}
+          />
+        </div>
       </header>
       <Frame key={frame} frame={frame} />
     </main>

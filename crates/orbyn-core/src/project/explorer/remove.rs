@@ -97,6 +97,7 @@ impl Core {
         );
         let project_id = project_id.to_owned();
         let runtime = tokio::runtime::Handle::current();
+        let code_terminals = self.code_terminals.clone();
         // Move the serialization permit into the blocking task: dropping an HTTP future
         // cannot let a second action race a still-running filesystem call.
         let permit = _writer;
@@ -119,6 +120,12 @@ impl Core {
                 ))
             });
             if result.is_ok() {
+                let prefix = format!(
+                    "{}{}:",
+                    super::CodeCheckout::project_prefix(&project_id),
+                    target.id
+                );
+                code_terminals.close_matching(|owner| owner.starts_with(&prefix));
                 explorer.changed(&project_id);
             }
             finish(&store, audit, result)

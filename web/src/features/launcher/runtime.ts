@@ -3,7 +3,7 @@
  * and handles navigation events emitted by the menubar popover and quick launcher windows.
  */
 import { create } from "zustand";
-import { DRAFT_KEY } from "../../product/state/draftStore";
+import { DRAFT_KEY, hasNewDraft } from "../../product/state/draftStore";
 import { goToHash, navigate } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
 import { readQuickLauncherGate, type LauncherClient } from "./shell";
@@ -64,8 +64,7 @@ export const useQuickLauncher = create<QuickLauncherRuntimeState>((set, get) => 
             const data = (payload as { project_id?: unknown; draft?: unknown } | null) ?? {};
             const projectId = typeof data.project_id === "string" && data.project_id ? data.project_id : null;
             const draft = typeof data.draft === "string" && data.draft.trim() ? data.draft.trim() : null;
-            if (draft) useUi.getState().setDraft(DRAFT_KEY, draft);
-            navigate({ name: "new", projectId });
+            openLauncherDraft(projectId, draft);
           }));
         }
       } catch {
@@ -164,4 +163,19 @@ export function resetQuickLauncherRuntimeForTests(): void {
   sentShortcut = "";
   requestSeq = 0;
   useQuickLauncher.setState(useQuickLauncher.getInitialState(), true);
+}
+
+/** A launcher handoff must never replace a draft or combine new text with old attachments. */
+export function openLauncherDraft(projectId: string | null, draft: string | null) {
+  const ui = useUi.getState();
+  if (hasNewDraft(ui.drafts[DRAFT_KEY])) {
+    ui.pushToast("Opened your existing draft. Finish or discard it before starting another.", "needs");
+    navigate({ name: "new", projectId: ui.draftProject });
+    return;
+  }
+  if (draft) {
+    ui.setPrefs({ draftProject: projectId });
+    ui.setDraft(DRAFT_KEY, draft);
+  }
+  navigate({ name: "new", projectId });
 }

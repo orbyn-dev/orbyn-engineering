@@ -1,0 +1,44 @@
+name: Arch guardrails
+# Fast, zero-compile architecture guardrails that run automatically on every pull request.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arch-guardrails-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  guardrails:
+    name: Arch guardrails
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Rust architecture guardrails
+        run: python3 scripts/test_check_rust_arch.py && python3 scripts/check_rust_arch.py
+      - name: Structure audit
+        run: python3 scripts/test_structure_audit.py && python3 scripts/structure_audit.py --check scripts/structure-baseline.json
+      - name: Web and engine-host architecture guardrails
+        run: node web/scripts/arch-check.mjs
+      - name: CI scope and required check names
+        run: |
+          python3 scripts/ci/test_ci_scope.py
+          python3 scripts/test_check_ci_required_names.py
+          python3 scripts/check_ci_required_names.py
+      - name: CI security and test hygiene
+        run: python3 scripts/hygiene/test_check_ci_and_test_hygiene.py && python3 scripts/hygiene/check_ci_and_test_hygiene.py
+      - name: Advisory PR size check
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python3 scripts/hygiene/check_ci_and_test_hygiene.py --pr-size HEAD^1 HEAD

@@ -1,12 +1,12 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TimelineRow } from "../items";
-import { TimelineThread } from "../timelineThread";
-import { rangesIn } from "../ThreadFind";
+import { TimelineRow } from "../timeline/items";
+import { TimelineThread } from "../timeline/timelineThread";
+import { rangesIn } from "../view/ThreadFind";
 import type { ToolItem } from "../../../product/timeline/types";
-import { entryText } from "../threadSearch";
-import { callFindText } from "../toolCalls";
+import { entryText } from "../view/threadSearch";
+import { callFindText } from "../tools/toolCalls";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
 import { arrangeTimeline, groupWork } from "../../../product/timeline/timeline";
 import { useUi } from "../../../product/state/ui";

@@ -36,24 +36,30 @@ it("keeps diagnostics and update controls without requesting a Network inventory
 
 const group = (kind: string, count: number, megabytes: number) => ({ kind, count, bytes: megabytes * 1_000_000, held: 0, held_in_use: 0 });
 const previewOf = (groups: ReturnType<typeof group>[], partial = false): CleanupPreview =>
-  ({ groups, count: groups.reduce((sum, entry) => sum + entry.count, 0), bytes: 0, partial, entries: [] });
+  ({ groups, count: groups.reduce((sum, entry) => sum + entry.count, 0), bytes: 0, partial,
+    entries: groups.flatMap(({ kind, count }) => Array.from({ length: count }, (_, at) => ({
+      kind, path: `/work/${kind}-${at}`, eligible: true, reason: "Expired", removed: false,
+    }))),
+  });
 /** The retention the person saved: browser files after 14 days and logs after 7. */
 const saveRetention = () => mock.handle("PUT", "/api/preferences", { values: { storage_cleanup: { browser_artifacts_after_days: 14, logs_after_days: 7 } } });
 
 it("s-x-maint-retention: turns automatic cleanup off or on a chosen cadence through the retention object", async () => {
   const user = userEvent.setup();
   render(<EnvironmentCleanup query={{}} disabled={false} />);
-  const auto = await screen.findByRole("combobox", { name: "Run automatically" });
+  const auto = await screen.findByRole("button", { name: "Run automatically" });
   await waitFor(() => expect(auto).not.toBeDisabled());
-  expect(auto).toHaveValue("");
+  expect(auto).toHaveTextContent("Off");
   expect(screen.getByText("Removes what the rules above allow, on its own. Off by default.")).toBeVisible();
 
-  await user.selectOptions(auto, "7");
+  await user.click(auto);
+  await user.click(screen.getByRole("option", { name: "Every 7 days" }));
   await waitFor(() => expect(wireWrites().find((call) => call.path === "/api/settings/preferences")?.body)
     .toMatchObject({ edits: { storage_cleanup: { op: "set", value: { auto_every_days: 7 } } } }));
   await waitFor(() => expect(auto).not.toBeDisabled());
 
-  await user.selectOptions(auto, "");
+  await user.click(auto);
+  await user.click(screen.getByRole("option", { name: "Off" }));
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/settings/preferences").at(-1)?.body)
     .toMatchObject({ edits: { storage_cleanup: { op: "set", value: { auto_every_days: null } } } }));
 });
@@ -72,6 +78,8 @@ it("s-x-maint-delete, s-x-worktrees-delete: asks before deleting old files, name
   expect(within(ask).getByText("1 · 2 MB")).toBeVisible();
   expect(within(ask).getByText("Settled worktrees")).toBeVisible();
   expect(within(ask).getByText("2 · 310 MB")).toBeVisible();
+  expect(await within(ask).findByText("/work/worktree-1")).toBeVisible();
+  expect(within(ask).getByText("/work/log-0")).toBeVisible();
   expect(screen.getByText("Would delete 3 browser artifacts (48 MB), 1 log (2 MB) and 2 settled worktrees (310 MB)")).toBeVisible();
   await user.click(within(ask).getByRole("button", { name: "Delete now" }));
   await waitFor(() => expect(requested("POST", "/api/storage/cleanup")).toBe(true));
@@ -101,4 +109,16 @@ it("leaves Settled worktrees out when the dry run finds none, and shows a worktr
   await user.click(await screen.findByRole("button", { name: "Delete now…" }));
   const third = await screen.findByRole("dialog", { name: "Delete old files now?" });
   expect(within(third).getByText("2")).toBeVisible();
+});
+
+it("refuses a maintenance cleanup when the worktree count lacks matching paths", async () => {
+  saveRetention();
+  mock.setCleanupPreview({ ...previewOf([group("worktree", 1, 1)]), entries: [] });
+  const user = userEvent.setup();
+  render(<EnvironmentCleanup query={{}} disabled={false} />);
+  await user.click(await screen.findByRole("button", { name: "Delete now…" }));
+  const ask = await screen.findByRole("dialog", { name: "Delete old files now?" });
+  expect(await within(ask).findByText(/Some worktree paths are missing/)).toBeVisible();
+  expect(within(ask).getByRole("button", { name: "Delete now" })).toBeDisabled();
+  expect(requested("POST", "/api/storage/cleanup")).toBe(false);
 });

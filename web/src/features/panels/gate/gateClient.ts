@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApiFailure } from "../../../api/client";
 import type { GateHistorySummary as WireGateHistorySummary } from "../../../generated/GateHistorySummary";
+import { useConnection } from "../../../product/state/connection";
+import { useThreadLogs } from "../../../product/state/threadLogs";
+import { useWorkspace } from "../../../product/state/workspace";
+import { readRunEvidence, useRunEvidence } from "./runEvidence";
 import { toFailure } from "../../../lib/useAsync";
 import type { GateHistorySummary, ThreadGateApi, ThreadGateState } from "./gateTypes";
 
@@ -45,24 +49,20 @@ export function fromWireGateHistory(wire: WireGateHistorySummary, nowMs = Date.n
   };
 }
 
-/**
- * Per-thread gate read (`read`) remains provisional until `/api/threads/{id}/gate` lands; standalone history
- * (`readHistory`) reads live from `GET /api/gate/history`. Tests and dev previews install overrides via `setGateApi`.
- */
-const provisionalGateApi: ThreadGateApi = {
-  read: async () => null,
+const liveGateApi: ThreadGateApi = {
+  read: readRunEvidence,
   readHistory: async (signal) => fromWireGateHistory(await api.gateHistory(signal)),
 };
 
-let current: ThreadGateApi = provisionalGateApi;
+let current: ThreadGateApi = liveGateApi;
 let version = 0;
 const listeners = new Set<() => void>();
 
 export const gateApi = (): ThreadGateApi => current;
 
-/** Installs a client for tests or dev previews; `null` restores the provisional no-op client. */
+/** Installs a client for tests or dev previews; `null` restores the live client. */
 export function setGateApi(next: ThreadGateApi | null): void {
-  current = next ?? provisionalGateApi;
+  current = next ?? liveGateApi;
   version += 1;
   for (const listener of listeners) listener();
 }
@@ -101,7 +101,20 @@ export function useThreadGate(threadId: string): {
 } {
   const seen = useGateVersion();
   const [localTick, setLocalTick] = useState(0);
-  const [gateEntry, setGateEntry] = useState<{ threadId: string; value: ThreadGateState | null }>({ threadId, value: null });
+  const preview = useConnection((state) => state.crewPreview);
+  const offline = useConnection((state) => state.offline || state.serviceDown);
+  const thread = useWorkspace((state) => state.threads[threadId]);
+  const active = thread?.active_run?.id;
+  const trusted = useWorkspace(({ projects }) => !projects.error &&
+    projects.data?.some((project) => project.id === thread?.project_id && project.trusted));
+  const diff = useThreadLogs((state) => state.diffVersion[threadId] ?? 0);
+  const latest = useThreadLogs((state) => !preview || active ? undefined : state.logs[threadId]?.events.findLast(({ event, thread_id }) =>
+    thread_id === threadId && (event.type === "RUN_STARTED" || event.type === "RUN_FINISHED" || event.type === "RUN_ERROR")));
+  const live = gateApi() === liveGateApi;
+  const runId = live && preview && !offline && trusted && !thread?.project_removed ? active ?? latest?.run_id ?? undefined : undefined;
+  const evidence = useRunEvidence(threadId, runId, thread?.project_id, JSON.stringify([seen, localTick, latest?.seq, diff]));
+  const scope = JSON.stringify([threadId, live]);
+  const [gateEntry, setGateEntry] = useState<{ scope: string; value: ThreadGateState | null }>({ scope, value: null });
   const [busyEntry, setBusyEntry] = useState<{ threadId: string; value: string | null }>({ threadId, value: null });
   const [errorEntry, setErrorEntry] = useState<{ threadId: string; value: string | null }>({ threadId, value: null });
   const pending = useRef(false);
@@ -112,29 +125,19 @@ export function useThreadGate(threadId: string): {
 
   useEffect(() => {
     pending.current = false;
-    setGateEntry({ threadId, value: null });
     setBusyEntry({ threadId, value: null });
     setErrorEntry({ threadId, value: null });
   }, [threadId]);
 
   useEffect(() => {
+    if (live) return;
     const controller = new AbortController();
-    void gateApi()
-      .read(threadId, controller.signal)
-      .then(
-        (next) => {
-          if (!controller.signal.aborted && activeThreadRef.current === threadId) {
-            setGateEntry({ threadId, value: next });
-          }
-        },
-        () => {
-          if (!controller.signal.aborted && activeThreadRef.current === threadId) {
-            setGateEntry({ threadId, value: null });
-          }
-        },
-      );
+    const receive = (value: ThreadGateState | null) => {
+      if (!controller.signal.aborted && activeThreadRef.current === threadId) setGateEntry({ scope, value });
+    };
+    void gateApi().read(threadId, controller.signal).then(receive, () => receive(null));
     return () => controller.abort();
-  }, [threadId, seen, localTick]);
+  }, [threadId, seen, localTick, scope, live]);
 
   const runAction = useCallback(async (name: string, fn: (() => Promise<void>) | undefined) => {
     if (!fn || pending.current) return;
@@ -158,7 +161,7 @@ export function useThreadGate(threadId: string): {
   }, []);
 
   return {
-    gate: gateEntry.threadId === threadId ? gateEntry.value : null,
+    gate: live ? evidence : gateEntry.scope === scope ? gateEntry.value : null,
     busyAction: busyEntry.threadId === threadId ? busyEntry.value : null,
     actionError: errorEntry.threadId === threadId ? errorEntry.value : null,
     runAction,

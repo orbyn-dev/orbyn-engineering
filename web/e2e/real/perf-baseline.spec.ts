@@ -180,9 +180,9 @@ test("long thread: memory, scroll, typing, thread and tab switch", async () => {
     if (!(await plus.isVisible())) await page.getByRole("button", { name: "Show side panel" }).click({ timeout: 10_000 });
     await plus.waitFor({ timeout: 10_000 }).catch(() => {});
     const tablist = page.getByRole("tablist", { name: "Panel tabs" });
-    // Open the four tabs the baseline has always timed, from the + launcher.
+    // Measure the three shared tabs. Side chat left the launcher before the rebuild.
     if (await plus.isVisible()) {
-      for (const label of ["Changes", "Browser", "Activity", "Side chat"]) {
+      for (const label of ["Changes", "Browser", "Activity"]) {
         if ((await tablist.getByRole("tab", { name: label, exact: true }).count()) > 0) continue;
         await plus.click();
         await page.getByRole("menuitem", { name: label }).click();

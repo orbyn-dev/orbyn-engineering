@@ -10,6 +10,7 @@ import type { ProviderList } from "../src/generated/ProviderList.ts";
 /** Known ACP engines the service has only run against a test agent, with the program each starts. */
 const UNVERIFIED: Record<string, { program: string; own?: string }> = {
   cursor: { program: "cursor-agent", own: "Starts over ACP. Not verified on a real install." },
+  deepseek: { program: "dsh", own: "Starts over ACP via dsh. Preview." },
   droid: { program: "droid" },
   glm: { program: "glm-acp-agent" },
   kimi: { program: "kimi" },
@@ -22,7 +23,7 @@ const UNVERIFIED: Record<string, { program: string; own?: string }> = {
  * answers `openable` for these and for every engine whose tier is not native, so in practice every
  * registered engine opens a page — Kimi Code and a named instance included.
  */
-const FIRST_CLASS = ["claude", "codex", "opencode", "cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok"];
+const FIRST_CLASS = ["claude", "codex", "opencode", "cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok", "gemini", "deepseek"];
 
 const planned = (id: string, name: string, note: string): ProviderEntry =>
   ({ id, name, group: "planned", labels: ["planned"], note, registered: false, openable: false });

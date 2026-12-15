@@ -19,7 +19,7 @@ const fresh = async (page: Page, prompt = "[scene:usage] hello") => {
  * (`TerminalPanel.tsx`), so a command typed while it connects is partly lost and the shell waits on the rest.
  */
 const connected = async (page: Page) => {
-  await expect(page.locator(".terminal-panel .pill")).toHaveText("Connected");
+  await expect(page.locator(".term-conn-text")).toHaveText("Connected");
 };
 
 /**

@@ -36,7 +36,8 @@ it("starts only in the ticked repositories, each from its chosen branch, with on
   const user = userEvent.setup();
   await user.click(within(dialog).getByRole("checkbox", { name: /^c/ }));
   expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeEnabled();
-  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Branch in a" }), "develop");
+  await user.click(within(dialog).getByRole("button", { name: "Branch in a" }));
+  await user.click(screen.getByRole("option", { name: "develop" }));
   expect(mock.writes).toEqual([]);
   await user.dblClick(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(mock.writes).toEqual(["start:a@develop,b@main"]));
@@ -261,7 +262,8 @@ it("Select all checks unchecked repositories from a partial selection, keeps cho
   const selectAll = within(dialog).getByRole("button", { name: "Select all" });
   const selectNone = within(dialog).getByRole("button", { name: "Select none" });
 
-  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Branch in a" }), "develop");
+  await user.click(within(dialog).getByRole("button", { name: "Branch in a" }));
+  await user.click(screen.getByRole("option", { name: "develop" }));
   await user.click(within(dialog).getByRole("checkbox", { name: /^c/ }));
   expect(selectAll).toBeEnabled();
   expect(selectNone).toBeEnabled();
@@ -311,11 +313,12 @@ it("shows server 400 branch-already-used error inline in the Branch name field, 
   const mock = createReposMock({ takenBranches: { "orbyn-planner": ["feat/login-fix"] } });
   const { dialog } = await open(mock);
   const user = userEvent.setup();
-  const baseSelect = within(dialog).getByRole("combobox", { name: "Branch in orbyn-engineering" });
+  const baseSelect = within(dialog).getByRole("button", { name: "Branch in orbyn-engineering" });
   const branchInput = within(dialog).getByRole("textbox", { name: "Branch name (optional)" });
   const messageInput = within(dialog).getByRole("textbox", { name: "First message" });
 
-  await user.selectOptions(baseSelect, "develop");
+  await user.click(baseSelect);
+  await user.click(screen.getByRole("option", { name: "develop" }));
   await user.type(branchInput, "feat/login-fix");
   await user.type(messageInput, "Fix redirect");
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
@@ -325,7 +328,7 @@ it("shows server 400 branch-already-used error inline in the Branch name field, 
   expect(alert).toHaveTextContent("orbyn-planner already has a branch named feat/login-fix.");
   expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
   expect(branchInput).toHaveAttribute("aria-invalid", "true");
-  expect(baseSelect).toHaveValue("develop");
+  expect(baseSelect).toHaveTextContent("develop");
   expect(branchInput).toHaveValue("feat/login-fix");
   expect(messageInput).toHaveValue("Fix redirect");
   expect(window.location.hash).not.toMatch(/^#\/threads\//);

@@ -1,0 +1,96 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { MockApi } from "../../../../../mock/api";
+import type { Project } from "../../../../generated/Project";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { useBoardFocus } from "../../board/focus";
+import { CrewSurface } from "./CrewSurface";
+import { useRunFocus } from "./runFocus";
+
+let mock: MockApi;
+beforeEach(() => {
+  mock = installMockFetch();
+  window.location.hash = "";
+  useRunFocus.getState().clear();
+  useBoardFocus.getState().clear();
+});
+
+type Scenario = "crew" | `crew-${string}`;
+const on = (scenario: Scenario) => mock.reset(scenario);
+
+describe("CrewSurface", () => {
+  it("renders no Crew screen while the service has no Crew routes", async () => {
+    const { container } = render(<CrewSurface tab="approvals" />);
+    await waitFor(() => expect(mock.scenario).toBe("default"));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("clears useRunFocus and useBoardFocus while mounted and lands on Activity", async () => {
+    on("crew");
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
+    const { rerender } = render(<CrewSurface tab="review" />);
+    const activityTab = await screen.findByRole("tab", { name: /^Activity/ });
+    expect(activityTab).toHaveAttribute("aria-selected", "true");
+
+    act(() => {
+      useRunFocus.getState().ask("r-main-1", "p-app");
+    });
+    await waitFor(() => expect(useRunFocus.getState()).toMatchObject({ id: null, project: null }));
+    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+
+    act(() => {
+      useBoardFocus.getState().ask("crew-1", "task-1");
+    });
+    await waitFor(() => expect(useBoardFocus.getState()).toMatchObject({ crew: null, task: null }));
+
+    rerender(<CrewSurface tab="team" />);
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    act(() => {
+      useRunFocus.getState().ask("r-main-2", "p-app");
+    });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true"));
+    expect(useRunFocus.getState()).toMatchObject({ id: null, project: null });
+  });
+
+  it("redirects legacy 9-tab Crew routes into the 3-tab Crew Home and 1-screen Project Setup while Preview is on", async () => {
+    on("crew");
+    const { rerender } = render(<CrewSurface tab="team" />);
+    const tabs = await screen.findByRole("tablist", { name: "Crew" });
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Team", "Activity", "Inbox"]);
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("list", { name: "Crew team" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Crew home" })).toBeNull();
+
+    rerender(<CrewSurface tab="activity" />);
+    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+
+    rerender(<CrewSurface tab="inbox" />);
+    expect(screen.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+
+    window.location.hash = "#/crew/setup?project=p-app";
+    rerender(<CrewSurface tab="setup" />);
+    expect(await screen.findByRole("region", { name: "Chief of Staff proposal" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Workspace rules" })).toBeVisible();
+
+    const legacyCases: readonly { tab: Parameters<typeof CrewSurface>[0]["tab"]; hash: string; expectedHash: string; selected: RegExp }[] = [
+      { tab: "approvals", hash: "#/crew/approvals", expectedHash: "#/crew/inbox", selected: /^Inbox/ },
+      { tab: "trust", hash: "#/crew/trust", expectedHash: "#/crew/team", selected: /^Team/ },
+      { tab: "review", hash: "#/crew/review", expectedHash: "#/crew/activity?filter=reviewer", selected: /^Activity/ },
+      { tab: "flow", hash: "#/crew/flow", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "board", hash: "#/crew/board", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "map", hash: "#/crew/map", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "lanes", hash: "#/crew/lanes", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "background", hash: "#/crew/background", expectedHash: "#/crew/activity", selected: /^Activity/ },
+    ];
+    for (const entry of legacyCases) {
+      window.location.hash = entry.hash;
+      rerender(<CrewSurface tab={entry.tab} />);
+      const tablist = await screen.findByRole("tablist", { name: "Crew" });
+      expect(within(tablist).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Team", "Activity", "Inbox"]);
+      expect(within(tablist).getByRole("tab", { name: entry.selected })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("link", { name: "Crew home" })).toBeNull();
+      await waitFor(() => expect(window.location.hash).toBe(entry.expectedHash));
+    }
+  });
+});

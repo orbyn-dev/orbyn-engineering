@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { repoFixtures } from "../../../mock/repos";
 import { groupByRepo, canJoinThread, branchText, cloneText, defaultTicks, isFolderName, isPublishName, plain, repoState, startLabel } from "./model";

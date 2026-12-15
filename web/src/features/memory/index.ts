@@ -1,6 +1,7 @@
 import { lazy } from "react";
 
 // Front door: the only module other features and app import from memory.
+export { AddMemoryDialog } from "./AddMemoryDialog";
 export { MemoryPage, MemoryView, type MemoryScopeFilter, type MemoryViewProps } from "./MemoryPage";
 export { MemoryDrawer, ThreadMemoryButton } from "./MemoryDrawer";
 export { ProjectMemoryPanel } from "./ProjectMemoryPanel";

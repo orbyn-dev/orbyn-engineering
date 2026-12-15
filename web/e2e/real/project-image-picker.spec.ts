@@ -234,13 +234,16 @@ test("a late committed image response cannot replace a newer project name", asyn
     expect(Object.fromEntries(newer.map((row) => [row.id, row.metadata_revision]))).toEqual(nameRevisions);
     expect(newer.every((row) => row.name === "Newer project name")).toBe(true);
     const names = page.getByRole("link", { name: "Review trust for Newer project name", exact: true });
-    await expect(names).toHaveCount(2);
+    await expect(title).toHaveValue("Newer project name");
     await expect.poll(async () => Object.fromEntries((await projects(service)).filter((row) => [one!.id, two!.id].includes(row.id)).map((row) => [row.id, { name: row.name, revision: row.metadata_revision }]))).toEqual(
       Object.fromEntries(initial.map((row) => [row.id, { name: "Newer project name", revision: nameRevisions[row.id] }])),
     );
     await info.attach("committed-image-and-newer-name", { body: JSON.stringify({ image: saved.rows, newer }), contentType: "application/json" });
     const delivered = page.waitForResponse((response) => new URL(response.url()).pathname === changePath && response.request().method() === "POST");
     release(); await imageFulfilled; await (await delivered).finished(); await page.clock.runFor(50);
+    await expect(title).toHaveValue("Newer project name");
+    await page.clock.resume();
+    await page.goto(`${service.page}#/new`);
     await expect(names).toHaveCount(2);
     await page.screenshot({ path: info.outputPath("newer-name-after-late-image.png") });
   } finally { release(); await service.stop(); }
@@ -287,7 +290,7 @@ test("a late image reply cannot replace a newer known icon when catalog refresh 
     expect(Object.fromEntries((await polled.json() as Project[]).filter((row) => ids.includes(row.id)).map((row) => [row.id, row.metadata_revision]))).toEqual(iconRevisions);
     await polled.finished(); await page.clock.runFor(50);
     const sidebarRobots = page.getByRole("navigation", { name: "Workspace", exact: true }).locator(".project-icon-visual").filter({ hasText: "🤖" });
-    await expect(sidebarRobots).toHaveCount(2);
+    await expect(iconRow(page).locator(".project-icon-visual")).toHaveText("🤖");
     await page.route("**/api/settings/project-scopes", (route) => route.fulfill({ status: 503, contentType: "application/json",
       body: JSON.stringify({ code: "unavailable", message: "Fixture icon scope read failed" }) }));
     const failedRead = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/settings/project-scopes" && response.status() === 503);
@@ -296,6 +299,8 @@ test("a late image reply cannot replace a newer known icon when catalog refresh 
     await expect(page.getByRole("alert").filter({ hasText: "Fixture icon scope read failed" })).toBeVisible();
     await expect(chooser(page)).toBeDisabled();
     await expect(iconRow(page).locator(".project-icon-visual")).toHaveText("🤖");
+    await page.clock.resume();
+    await page.goto(`${service.page}#/new`);
     await expect(sidebarRobots).toHaveCount(2); expect(requests).toHaveLength(1); expect(structuredWrites).toBe(0);
     expect(Object.fromEntries((await projects(service)).filter((row) => ids.includes(row.id)).map((row) => [row.id, row.metadata_revision]))).toEqual(iconRevisions);
     await info.attach("older-image-newer-icon", { body: JSON.stringify({ initial, imageRows, newer }), contentType: "application/json" });

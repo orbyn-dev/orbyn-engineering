@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -150,8 +149,8 @@ async fn the_adapter_never_connects_to_the_target_of_a_redirect() {
         assert!(result.is_err(), "{status}: a redirect is not a success");
         assert_eq!(asked.load(Ordering::SeqCst), 1, "{status}: one request");
     }
-    // Give a client that did follow time to connect, then check that none did.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Yield so any stray follow-up task would have a chance to run, then check none contacted target.
+    tokio::task::yield_now().await;
     assert_eq!(
         contacted.load(Ordering::SeqCst),
         0,

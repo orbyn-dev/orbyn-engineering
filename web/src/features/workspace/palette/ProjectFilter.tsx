@@ -1,5 +1,4 @@
-import { Check, Folder, Settings } from "lucide-react";
-import { SlidersIcon } from "./SlidersIcon";
+import { Brain, Check, ChevronDown, Folder, Settings, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "../../../api/types";
@@ -7,9 +6,10 @@ import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { usePopover } from "../../../ui/usePopover";
+import { NativeButton, SearchPill } from "../../../ui/native";
 
 export const POPUP_WIDTH = 288;
-/** The popup's tallest size (max-height in shell.css), which the vertical clamp keeps inside the window. */
+/** The popup's tallest size (max-height in features/workspace/sidebar/styles/sidebar-groups.css), which the vertical clamp keeps inside the window. */
 export const POPUP_HEIGHT = 320;
 /** The popup under its trigger, left edges aligned, pulled back in when the window is too small for it. */
 export function popupPlace(
@@ -35,6 +35,11 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
   const popup = useRef<HTMLDivElement>(null);
   const popover = usePopover({ kind: "fields", root: popup, active: open, trigger: () => trigger.current, onClose: () => setOpen(false) });
 
+  // Focus the SearchPill input when the filter popup opens.
+  useEffect(() => {
+    if (open) popup.current?.querySelector<HTMLInputElement>("input")?.focus();
+  }, [open]);
+
   // The popup follows its trigger when the window is resized or anything scrolls (the sidebar list under it, say).
   useEffect(() => {
     if (!open) return;
@@ -57,6 +62,12 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
   }, [projects, query]);
   const items: (Project | null)[] = query.trim() ? [...matches] : [null, ...matches];
 
+  const target = items[at] ?? (scoped.length === 1 ? scoped[0] : undefined) ?? (projects.length === 1 ? projects[0] : undefined);
+  const openResource = (name: "skills" | "memory") => {
+    if (!target) return;
+    popover.dismiss("select");
+    navigate({ name, projectId: target.id });
+  };
   const toggle = (id: string) =>
     setPrefs({
       projectFilter: filter.includes(id) ? filter.filter((entry) => entry !== id) : [...filter, id],
@@ -84,10 +95,11 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
 
   return (
     <div className="project-filter">
-      <button
+      <NativeButton
         ref={trigger}
-        type="button"
-        className="icon-btn"
+        variant="ghost"
+        size="sm"
+        className="project-scope"
         aria-label={label}
         title={label}
         aria-expanded={open}
@@ -107,27 +119,22 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
           </span>
         ) : scoped[0] ? (
           <ProjectBadge name={scoped[0].name} project={scoped[0]} />
-        ) : (
-          <SlidersIcon size={14} />
-        )}
-      </button>
+        ) : null}
+        <span className="project-scope-name">
+          {scoped.length > 1 ? scoped.length + " projects" : scoped[0]?.name ?? "Projects"}
+        </span>
+        <ChevronDown size={13} aria-hidden />
+      </NativeButton>
       {open ? createPortal(
         <div className="filter-popup" ref={popup} style={place ?? undefined}>
-          <input
-            autoFocus
-            aria-label="Search projects"
-            placeholder="Search projects..."
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setAt(0);
-            }}
+          <div
+            className="filter-search"
             onKeyDown={(event) => {
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const step = event.key === "ArrowDown" ? 1 : -1;
                 setAt((current) => Math.min(items.length - 1, Math.max(0, current + step)));
-              } else if (event.key === "Enter") {
+              } else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
                 event.preventDefault();
                 const item = items[at];
                 if (item !== undefined) pick(item, event.shiftKey);
@@ -136,7 +143,17 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
                 if (items[at]) projectSettings();
               }
             }}
-          />
+          >
+            <SearchPill
+              value={query}
+              placeholder="Search projects..."
+              ariaLabel="Search projects"
+              onChange={(next) => {
+                setQuery(next);
+                setAt(0);
+              }}
+            />
+          </div>
           {items.length === 0 ? <p className="filter-empty">No matching projects.</p> : null}
           <div role="listbox" aria-multiselectable aria-label="Projects">
             {items.map((project, index) => {
@@ -148,7 +165,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
                   aria-selected={selected}
                   className="filter-item"
                   data-active={index === at || undefined}
-                  onPointerEnter={() => setAt(index)}
+                  onPointerEnter={() => setAt((prev) => (prev === index ? prev : index))}
                   onClick={(event) => pick(project, event.shiftKey)}
                   onContextMenu={(event) => {
                     if (!project) return;
@@ -184,6 +201,11 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
                 </div>
               );
             })}
+          </div>
+          <div className="project-resources">
+            <span>{target?.name ?? "Select a project"}</span>
+            <button type="button" disabled={!target} onClick={() => openResource("skills")}><Sparkles size={14} aria-hidden /> Skills</button>
+            <button type="button" disabled={!target} onClick={() => openResource("memory")}><Brain size={14} aria-hidden /> Memory</button>
           </div>
         </div>,
         document.body,

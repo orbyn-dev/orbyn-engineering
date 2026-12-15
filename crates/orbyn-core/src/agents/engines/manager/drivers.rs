@@ -1,0 +1,294 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use orbyn_contracts::{CustomEngine, EngineTier, ProviderInstance};
+
+use super::super::known::{KNOWN_ENGINES, KnownEngine, known_engine};
+use super::super::{EngineManager, instances, lock, pi_args};
+use crate::agents::driver::EngineDriver;
+use crate::agents::driver::acp::AcpDriver;
+use crate::agents::driver::agui::AguiDriver;
+use crate::agents::driver::terminal::TerminalDriver;
+use crate::error::{CoreError, Result};
+
+impl EngineManager {
+    fn custom_driver(&self, engine: CustomEngine) -> Result<Arc<dyn EngineDriver>> {
+        let id = engine.id.clone();
+        self.custom_driver_for(engine, &id)
+    }
+
+    /// `engine`, launched the way the known engine `base` has to be, if it is one.
+    pub(in crate::agents::engines) fn custom_driver_for(
+        &self,
+        engine: CustomEngine,
+        base: &str,
+    ) -> Result<Arc<dyn EngineDriver>> {
+        let known = known_engine(base);
+        if known.is_some_and(|known| known.id == "pi") {
+            pi_args::check(&engine.args)?;
+        }
+        let tier = engine.tier;
+        let rust: Arc<dyn EngineDriver> = match tier {
+            EngineTier::Acp => Arc::new(match known {
+                Some(known) => AcpDriver::known(engine.clone(), known),
+                None => AcpDriver::new(engine.clone()),
+            }),
+            EngineTier::Agui => Arc::new(AguiDriver::new(engine.clone(), self.http.clone())),
+            EngineTier::Terminal => {
+                Arc::new(TerminalDriver::new(engine.clone(), self.terminals.clone()))
+            }
+            EngineTier::Native => {
+                return Err(CoreError::Invalid(
+                    "Custom engines use the ACP, AG-UI or terminal tier.".into(),
+                ));
+            }
+        };
+        Ok(self.hosted(rust, &engine, known))
+    }
+
+    /// Every engine the native ACP driver serves goes through the ACP host when its flag
+    /// is on. Cursor keeps its own family flag, and non-ACP tiers are untouched.
+    fn hosted(
+        &self,
+        inner: Arc<dyn EngineDriver>,
+        engine: &CustomEngine,
+        known: Option<&'static KnownEngine>,
+    ) -> Arc<dyn EngineDriver> {
+        if engine.tier != EngineTier::Acp || known.is_some_and(|known| known.id == "cursor") {
+            return inner;
+        }
+        let Some(hub) = &self.host else {
+            return inner;
+        };
+        if known.is_some_and(|known| known.id == "muse") {
+            return hub.wrap("muse", inner, engine.target.clone());
+        }
+        if known.is_some_and(|known| known.id == "pi") {
+            return hub.wrap_args("pi", inner, engine.target.clone(), engine.args.clone());
+        }
+        hub.wrap_acp(
+            inner,
+            crate::agents::driver::host::HostAcpAgent::for_engine(engine, known),
+        )
+    }
+
+    /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
+    /// exists only while the engine host can wrap its family (on by default; `ORBYN_ENGINE_HOST_PI=0`
+    /// or `=false` opts out for Pi).
+    pub(in crate::agents::engines) fn known_engine_for(
+        &self,
+        id: &str,
+    ) -> Option<&'static KnownEngine> {
+        known_engine(id).filter(|known| {
+            !matches!(known.id, "muse" | "pi")
+                || self
+                    .host
+                    .as_ref()
+                    .is_some_and(|hub| hub.runs_on_host(known.id))
+        })
+    }
+
+    pub fn driver(&self, id: &str) -> Result<Arc<dyn EngineDriver>> {
+        if let Some(driver) = self.base_driver(id)? {
+            return Ok(driver);
+        }
+        let instance = self
+            .instances()?
+            .into_iter()
+            .find(|instance| instance.id == id)
+            .ok_or_else(|| CoreError::NotFound(format!("engine {id}")))?;
+        self.instance_driver(&instance)
+    }
+
+    pub(crate) fn engine_tier_and_family(
+        &self,
+        id: &str,
+    ) -> Option<(orbyn_contracts::EngineTier, String)> {
+        let driver = self.driver(id).ok()?;
+        let tier = driver.descriptor().tier;
+        let family = self
+            .instances()
+            .ok()
+            .and_then(|list| list.into_iter().find(|i| i.id == id).map(|i| i.driver))
+            .unwrap_or_else(|| driver.family());
+        Some((tier, family))
+    }
+
+    /// A built-in, custom or known engine: anything that is not an instance. Custom
+    /// comes before known, so a person's own launch of an agent wins.
+    fn base_driver(&self, id: &str) -> Result<Option<Arc<dyn EngineDriver>>> {
+        if let Some(driver) = lock(&self.drivers)
+            .iter()
+            .find(|driver| driver.descriptor().id == id)
+        {
+            return Ok(Some(driver.clone()));
+        }
+        let custom = self
+            .store
+            .list_custom_engines()?
+            .into_iter()
+            .find(|engine| engine.id == id);
+        match custom.or_else(|| self.known_engine_for(id).map(KnownEngine::as_custom)) {
+            Some(engine) => self.custom_driver(engine).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(in crate::agents::engines) fn instance_driver(
+        &self,
+        instance: &ProviderInstance,
+    ) -> Result<Arc<dyn EngineDriver>> {
+        let base = self.base_driver(&instance.driver)?;
+        if instance.driver == instances::LOCAL_ACP_DRIVER && base.is_none() {
+            let target = instance
+                .program
+                .clone()
+                .filter(|program| {
+                    !program.trim().is_empty() && !program.contains('\0') && program.len() <= 4096
+                })
+                .ok_or_else(|| {
+                    CoreError::Invalid("A local ACP instance needs a program.".into())
+                })?;
+            let engine = CustomEngine {
+                id: instance.id.clone(),
+                name: instance.name.clone().unwrap_or_else(|| instance.id.clone()),
+                tier: EngineTier::Acp,
+                target,
+                args: instance.args.clone(),
+            };
+            let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::new(engine.clone()));
+            return Ok(self.hosted(rust, &engine, None));
+        }
+        let base =
+            base.ok_or_else(|| CoreError::NotFound(format!("engine {}", instance.driver)))?;
+        if let Some(driver) = base.instance(instance) {
+            return Ok(driver);
+        }
+        let custom = self
+            .store
+            .list_custom_engines()?
+            .into_iter()
+            .find(|engine| engine.id == instance.driver)
+            .or_else(|| {
+                known_engine(&instance.driver).map(|known| {
+                    instance
+                        .program
+                        .as_deref()
+                        .map_or_else(|| known.as_custom(), |program| known.as_custom_for(program))
+                })
+            })
+            .ok_or_else(|| {
+                CoreError::Invalid(format!("{} cannot have instances.", instance.driver))
+            })?;
+        let mut args = custom.args;
+        args.extend(instance.args.iter().cloned());
+        let target = instance.program.clone().unwrap_or(custom.target);
+        let name = instance.name.clone().unwrap_or(custom.name);
+        self.custom_driver_for(
+            CustomEngine {
+                id: instance.id.clone(),
+                name,
+                tier: custom.tier,
+                target,
+                args,
+            },
+            &instance.driver,
+        )
+    }
+
+    pub(in crate::agents::engines) fn instances(&self) -> Result<Vec<ProviderInstance>> {
+        let value = crate::settings::preferences::stored_preference(
+            &self.store,
+            instances::PREFERENCE,
+            None,
+        )?;
+        instances::parse(&value)
+    }
+
+    /// Refuses a list of instances that could not launch as written.
+    pub fn check_instances(&self, list: &[ProviderInstance]) -> Result<()> {
+        instances::check(list, |id| {
+            self.base_driver(id)
+                .ok()
+                .flatten()
+                .map(|driver| driver.descriptor().tier)
+        })
+    }
+
+    /// The name the status list shows for an engine, or its id when none is known.
+    pub(crate) fn display_name(&self, id: &str) -> String {
+        self.driver(id)
+            .ok()
+            .map(|driver| driver.descriptor().name)
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    /// Refuses a new run on an instance that was turned off.
+    pub fn check_enabled(&self, id: &str) -> Result<()> {
+        let off = self
+            .instances()?
+            .iter()
+            .any(|instance| instance.id == id && !instance.enabled);
+        if off {
+            return Err(CoreError::Invalid(format!(
+                "{} is turned off.",
+                self.display_name(id)
+            )));
+        }
+        Ok(())
+    }
+
+    pub(in crate::agents::engines) fn all_drivers(&self) -> Result<Vec<Arc<dyn EngineDriver>>> {
+        self.all_drivers_with(|engine| engine.is_installed())
+    }
+
+    pub(in crate::agents::engines) fn all_drivers_with(
+        &self,
+        mut is_installed: impl FnMut(&KnownEngine) -> bool,
+    ) -> Result<Vec<Arc<dyn EngineDriver>>> {
+        let mut drivers = lock(&self.drivers).clone();
+        let custom = self.store.list_custom_engines()?;
+        for engine in KNOWN_ENGINES {
+            if self
+                .config
+                .known_engine_ids
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
+                && self.known_engine_for(engine.id).is_some()
+                && is_installed(engine)
+                && !drivers
+                    .iter()
+                    .any(|existing| existing.descriptor().id == engine.id)
+                && !custom.iter().any(|own| own.id == engine.id)
+            {
+                drivers.push(self.custom_driver(engine.as_custom())?);
+            }
+        }
+        let custom_ids: HashSet<String> = custom.iter().map(|own| own.id.clone()).collect();
+        for engine in custom {
+            if let Some(registry_id) = engine.id.strip_prefix("acp-")
+                && let Some(known_id) =
+                    crate::agents::acp_registry::built_in_engine_for_registry_agent(registry_id)
+                && (drivers
+                    .iter()
+                    .any(|existing| existing.descriptor().id == known_id)
+                    || custom_ids.contains(known_id))
+            {
+                continue;
+            }
+            drivers.push(self.custom_driver(engine)?);
+        }
+        for instance in self.instances()? {
+            if !instance.enabled {
+                continue;
+            }
+            // A driver since removed leaves the instance listed nowhere, not the
+            // whole engine list failed.
+            if let Ok(driver) = self.instance_driver(&instance) {
+                drivers.push(driver);
+            }
+        }
+        Ok(drivers)
+    }
+}

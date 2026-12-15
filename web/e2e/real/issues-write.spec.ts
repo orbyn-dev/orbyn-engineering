@@ -59,7 +59,7 @@ test("New issue creates one issue through the real route and opens it", async ({
   expect(creates()).toHaveLength(1);
   const detail = await service.api<{ title: string; body: string }>("GET", `/api/issues/item?tracker=github&scope=o%2Fr&key=${made.key}`);
   expect(detail.title).toBe("The queue loses a job on restart");
-  expect(detail.body).toBe("Steps: restart the worker while a job is running.");
+  expect(detail.body).toBe("Steps: restart the worker while a job is running.\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)");
 });
 
 test("a template from the repository's files fills the description, and the create names it", async ({ page }) => {

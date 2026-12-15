@@ -1,24 +1,25 @@
 import type { ReactNode } from "react";
-import { CopyCommand, Pill } from "../../../ui/controls";
+import { CopyCommand } from "../../../ui/controls";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import type { DeviceTool, ToolState } from "../planned";
 import { plain, safeHref } from "../model";
 
 /** The chip each tool state draws. Red is only for a failed install. */
-export function toolChip(state: ToolState): { label: string; tone: "neutral" | "accent" | "warn" | "danger" | "info" } {
+export function toolChip(state: ToolState): { label: string; tone: StatusPillTone } {
   switch (state) {
-    case "ready": return { label: "Ready", tone: "info" };
-    case "missing": return { label: "Missing", tone: "warn" };
-    case "update": return { label: "Update available", tone: "warn" };
-    case "failed": return { label: "Failed", tone: "danger" };
-    case "checking": return { label: "Checking…", tone: "neutral" };
-    case "installing": return { label: "Installing…", tone: "neutral" };
-    case "not_checked": return { label: "Not checked", tone: "neutral" };
+    case "ready": return { label: "Ready", tone: "done" };
+    case "missing": return { label: "Missing", tone: "waiting" };
+    case "update": return { label: "Update available", tone: "waiting" };
+    case "failed": return { label: "Failed", tone: "failed" };
+    case "checking": return { label: "Checking…", tone: "working" };
+    case "installing": return { label: "Installing…", tone: "working" };
+    case "not_checked": return { label: "Not checked", tone: "idle" };
   }
 }
 
 export function ToolChip({ state }: { state: ToolState }) {
   const chip = toolChip(state);
-  return <Pill tone={chip.tone}>{chip.label}</Pill>;
+  return <StatusPill tone={chip.tone} label={chip.label} />;
 }
 
 /** The vendor's steps, with the command to copy and the official page with its domain. Nothing here runs an update. */

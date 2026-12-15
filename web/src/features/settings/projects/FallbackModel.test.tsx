@@ -31,11 +31,14 @@ beforeEach(async () => {
 });
 
 it("s-x-projects-fallback: picks a known model from the select", async () => {
+  const user = userEvent.setup();
   const save = vi.fn();
   render(<FallbackControl value="" save={save} disabled={false} />);
+  const picker = screen.getByRole("button", { name: "Fallback model" });
+  await user.click(picker);
   expect(screen.getByRole("option", { name: "Other…" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "Opus 5.5" })).toBeInTheDocument();
-  await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: "Fallback model" }), "opus");
+  await user.click(screen.getByRole("option", { name: "Opus 5.5" }));
   expect(save).toHaveBeenCalledWith("opus");
 });
 
@@ -44,7 +47,8 @@ it("s-x-projects-fallback-other: reveals a model id field for Other… and saves
   const user = userEvent.setup();
   render(<FallbackControl value="sonnet" save={save} disabled={false} />);
   expect(screen.queryByRole("textbox", { name: "Model id" })).toBeNull();
-  await user.selectOptions(screen.getByRole("combobox", { name: "Fallback model" }), "__other");
+  await user.click(screen.getByRole("button", { name: "Fallback model" }));
+  await user.click(screen.getByRole("option", { name: "Other…" }));
   const field = screen.getByRole("textbox", { name: "Model id" });
   expect(save).not.toHaveBeenCalled();
   await user.type(field, "claude-fable-5-1");
@@ -54,6 +58,6 @@ it("s-x-projects-fallback-other: reveals a model id field for Other… and saves
 
 it("shows a saved id the provider doesn't list under Other…", () => {
   render(<FallbackControl value="claude-fable-5-1" save={() => undefined} disabled={false} />);
-  expect(screen.getByRole("combobox", { name: "Fallback model" })).toHaveValue("__other");
+  expect(screen.getByRole("button", { name: "Fallback model" })).toHaveTextContent("Other…");
   expect(screen.getByRole("textbox", { name: "Model id" })).toHaveValue("claude-fable-5-1");
 });

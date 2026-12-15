@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Architecture guardrails for web/src (docs/refactor.md). Zero dependencies.
+// Architecture guardrails for web/src and engine-host/src (docs/refactor.md). Zero dependencies.
 //
-//   node scripts/arch-check.mjs            fail on NEW violations only
-//   node scripts/arch-check.mjs --update   rewrite scripts/arch-baseline.json
+//   node web/scripts/arch-check.mjs            fail on NEW violations only
+//   node web/scripts/arch-check.mjs --update   rewrite web/scripts/arch-baseline.json
+//   node web/scripts/arch-check.mjs --help     show usage and rules
 //
-// Rules, over hand-written files (tests, generated code and test helpers excluded):
+// Rules over hand-written web/src files (tests, generated code and test helpers excluded):
 //   direction  app -> features -> product -> generic (ui, lib, api), one way: features never import app;
 //              product, ui, lib and api never import app or a feature; api never imports ui or lib
 //   tier       generic code (ui, lib, api) never imports product/ (the product tier holds this product's
@@ -13,29 +14,36 @@
 //   cycle      no import cycle between files; an edge inside a cycle is a violation (always an error)
 //   feature    no import cycle between features (the one-way order in docs/refactor.md); always an error
 //   lines      TypeScript over 600 lines, CSS over 1500 lines; may not grow past baseline
+// Rules over engine-host/src (.mjs/.js/.ts, excluding .test.* files):
+//   cycle      no import cycle between files (always an error)
+//   lines      files over 600 lines may not grow past baseline; unresolved relative imports warn
 // direction, tier and lines keep their existing violations in the baseline, which may only shrink: a new
 // violation or growth fails, and so does a baselined item that no longer exists (re-run --update so it
 // cannot quietly return). deep and cycle have no baseline: any violation fails.
 // A long file that shrinks but stays long only prints a notice; --update lowers its recorded size.
 // Type-only imports count as edges. Imports inside comments are ignored. CI runs this on Ubuntu only.
-import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const LIMITS = { ts: 600, css: 1500 };
+const ENGINE_HOST_PREFIX = "engine-host/src/";
 const SHARED = new Set(["ui", "lib", "product", "api"]);
 const GENERIC = new Set(["ui", "lib", "api"]);
 const ASSET = /\.(css|json|svg|png|jpe?g|gif|webp|woff2?|ttf|txt|md)$/;
 const SKIP_DIRS = new Set(["generated", "node_modules"]);
-const TEST_FILE = /\.test\.(ts|tsx)$|(^|\/)test-(setup|support)\.ts$/;
-const SOURCE = /\.(ts|tsx)$/;
+const TEST_FILE = /\.test\.(ts|tsx|mjs|js)$|(^|\/)test-(setup|support)\.ts$/;
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']*|\.{1,2})["']/g;
+
+const isEngineHost = (rel) => rel.startsWith(ENGINE_HOST_PREFIX);
+const isSourceFile = (rel) => (isEngineHost(rel) ? /\.(mjs|js|ts)$/.test(rel) : /\.(ts|tsx)$/.test(rel));
 
 export function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'\\])\/\/.*$/gm, "$1");
 }
 
 export function isHandWritten(rel) {
+  if (isEngineHost(rel)) return !TEST_FILE.test(rel);
   return !rel.startsWith("generated/") && !TEST_FILE.test(rel);
 }
 
@@ -47,7 +55,10 @@ export function layerOf(rel) {
 
 export function resolveImport(fromRel, spec, files) {
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec));
-  for (const c of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+  const candidates = isEngineHost(fromRel)
+    ? [base, `${base}.mjs`, `${base}.js`, `${base}.ts`, `${base}/index.mjs`, `${base}/index.js`, `${base}/index.ts`]
+    : [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`];
+  for (const c of candidates) {
     if (files.has(c)) return c;
   }
   return null;
@@ -86,24 +97,30 @@ function stronglyConnected(graph) {
   return groups;
 }
 
-/** sources: Map<relative path under src, text>. Returns violations and line counts. */
+/** sources: Map<relative path under src or engine-host/src/..., text>. Returns violations and line counts. */
 export function analyze(sources) {
-  const files = new Set([...sources.keys()].filter((f) => SOURCE.test(f) && isHandWritten(f)));
+  const files = new Set([...sources.keys()].filter((f) => isSourceFile(f) && isHandWritten(f)));
   const direction = [];
   const tier = [];
   const deep = [];
   const unresolved = [];
   const graph = new Map([...files].map((f) => [f, new Set()]));
   for (const from of files) {
+    const engineHostFile = isEngineHost(from);
     for (const m of stripComments(sources.get(from)).matchAll(IMPORT)) {
       const to = resolveImport(from, m[1], files);
       if (!to) {
-        const target = path.posix.normalize(path.posix.join(path.posix.dirname(from), m[1]));
-        if (!ASSET.test(m[1]) && !target.startsWith("generated/")) unresolved.push(`${from}: ${m[1]}`);
+        const specPath = m[1].split(/[?#]/)[0];
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(from), specPath));
+        const allowedBootstrapMock = !engineHostFile && from === "main.tsx" && target.startsWith("../mock/");
+        if (!ASSET.test(specPath) && !allowedBootstrapMock && (engineHostFile || !target.startsWith("generated/"))) {
+          unresolved.push(`${from}: ${m[1]}`);
+        }
         continue;
       }
       if (to === from) continue;
       graph.get(from).add(to);
+      if (engineHostFile || isEngineHost(to)) continue;
       const a = layerOf(from);
       const b = layerOf(to);
       const up = b.layer === "app" || b.layer === "features";
@@ -124,10 +141,12 @@ export function analyze(sources) {
   }
   const featureGraph = new Map();
   for (const [from, tos] of graph) {
+    if (isEngineHost(from)) continue;
     const a = layerOf(from);
     if (a.layer !== "features") continue;
     if (!featureGraph.has(a.feature)) featureGraph.set(a.feature, new Set());
     for (const to of tos) {
+      if (isEngineHost(to)) continue;
       const b = layerOf(to);
       if (b.layer === "features" && b.feature !== a.feature) {
         featureGraph.get(a.feature).add(b.feature);
@@ -146,8 +165,8 @@ export function analyze(sources) {
   for (const [rel, text] of sources) {
     if (!isHandWritten(rel)) continue;
     const n = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-    if (SOURCE.test(rel) && n > LIMITS.ts) lines[rel] = n;
-    if (rel.endsWith(".css") && n > LIMITS.css) css[rel] = n;
+    if (isSourceFile(rel) && n > LIMITS.ts) lines[rel] = n;
+    if (!isEngineHost(rel) && rel.endsWith(".css") && n > LIMITS.css) css[rel] = n;
   }
   const sort = (xs) => [...new Set(xs)].sort();
   const sortObj = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -194,10 +213,43 @@ export function readSources(srcDir) {
   return out;
 }
 
+export function readEngineHostSources(engineHostSrcDir) {
+  const out = new Map();
+  if (!existsSync(engineHostSrcDir)) return out;
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) {
+        if (name !== "node_modules" && name !== "test") walk(full);
+      } else if (/\.(mjs|js|ts)$/.test(name)) {
+        const rel = path.relative(engineHostSrcDir, full).split(path.sep).join("/");
+        out.set(`${ENGINE_HOST_PREFIX}${rel}`, readFileSync(full, "utf8"));
+      }
+    }
+  };
+  walk(engineHostSrcDir);
+  return out;
+}
+
 function main() {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    console.log(
+      [
+        "Usage: node web/scripts/arch-check.mjs [--update]",
+        "Checks web/src (direction, tier, deep, cycle, featureCycle, lines/css caps)",
+        "and engine-host/src (lines cap, cycle, unresolved relative imports).",
+      ].join("\n"),
+    );
+    return;
+  }
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const repoRoot = path.resolve(root, "..");
   const baselinePath = path.join(root, "scripts", "arch-baseline.json");
-  const current = analyze(readSources(path.join(root, "src")));
+  const sources = new Map([
+    ...readSources(path.join(root, "src")),
+    ...readEngineHostSources(path.join(repoRoot, "engine-host", "src")),
+  ]);
+  const current = analyze(sources);
   if (process.argv.includes("--update")) {
     const recorded = { ...current };
     delete recorded.unresolved;

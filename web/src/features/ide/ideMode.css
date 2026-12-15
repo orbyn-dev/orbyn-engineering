@@ -1,0 +1,60 @@
+/* Chat and Code share a compact workspace switch. */
+.ide-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 26px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-7);
+  background: var(--color-sunken);
+  gap: 2px;
+}
+
+.ide-mode-switch .ide-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-5);
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: transform var(--m-fast) var(--m-out), opacity var(--m-fast) var(--m-out), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+
+.ide-mode-switch .ide-mode-btn:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-rowHover);
+}
+
+.ide-mode-switch .ide-mode-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ide-mode-switch .ide-mode-btn[data-active] {
+  background: var(--color-background);
+  color: var(--color-text);
+  box-shadow: 0 1px 2px var(--color-shadow);
+}
+
+.ide-mode-switch .ide-mode-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.ide-mode-switch .ide-mode-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 420px) {
+  .ide-mode-switch .ide-mode-btn { padding-inline: 6px; }
+}

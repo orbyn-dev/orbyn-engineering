@@ -5,12 +5,19 @@
 import { useEffect } from "react";
 import { ApiFailure, request } from "../../../api/client";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
-import type { NeedsYouList } from "../../../generated/NeedsYouList";
 import type { NeedsYouNotified } from "../../../generated/NeedsYouNotified";
 import type { NeedsYouRef } from "../../../generated/NeedsYouRef";
 import { navigate, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
+import {
+  fetchNeedsYouList,
+  getRecentNeedsYouSnapshot,
+  hasActiveNeedsYouSubscriber,
+  NEEDS_YOU_REUSE_MS,
+  startVisibilityTimeoutPoll,
+  subscribeNeedsYouSnapshot,
+} from "../needsyou/poll/coordinator";
 import { groupNoticeOf, NEEDS_YOU_INBOX, noticeOf } from "./text";
 import { isNeedsYouTriggerEnabled } from "./triggers";
 
@@ -35,7 +42,6 @@ export function useCrewNotifications(): void {
     const asked = new Set<string>();
     const buffered = new Map<string, { item: NeedsYouItem; ref: NeedsYouRef }>();
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
-    let pollTimer: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
 
     /** The card itself, only while the app is in the background and Thread notifications is on. */
@@ -108,26 +114,43 @@ export function useCrewNotifications(): void {
       }
     };
 
-    const poll = async () => {
+    const unsubscribeSnapshot = subscribeNeedsYouSnapshot((list) => {
+      if (!stopped) offer(list.items);
+    });
+
+    const poll = async (): Promise<boolean> => {
+      if (stopped) return false;
+      // When `useNeedsYou` is actively mounted in a visible window, it polls `/api/crew/needs-you`
+      // and broadcasts each snapshot to `subscribeNeedsYouSnapshot`; skip firing a redundant GET.
+      if (hasActiveNeedsYouSubscriber()) {
+        const recent = getRecentNeedsYouSnapshot(CREW_NOTIFY_POLL_MS);
+        if (recent && !stopped) offer(recent.items);
+        return true;
+      }
       try {
-        const list = await request<NeedsYouList>("GET", "/api/crew/needs-you", undefined, abort.signal);
+        const list = await fetchNeedsYouList(abort.signal, { maxAgeMs: NEEDS_YOU_REUSE_MS });
         if (!stopped) offer(list.items);
       } catch (failure) {
         if (failure instanceof ApiFailure && failure.status === 404) {
           // No notify routes in this service: nothing is read, said or retried.
           stopped = true;
-          return;
+          return false;
         }
         // Any other failed read is ignored; the next poll tries again.
       }
-      if (!stopped) pollTimer = setTimeout(() => void poll(), CREW_NOTIFY_POLL_MS);
+      return !stopped;
     };
 
-    pollTimer = setTimeout(() => void poll(), CREW_NOTIFY_FIRST_POLL_MS);
+    const stopPoll = startVisibilityTimeoutPoll({
+      initialDelayMs: CREW_NOTIFY_FIRST_POLL_MS,
+      intervalMs: CREW_NOTIFY_POLL_MS,
+      onTick: poll,
+    });
     return () => {
       stopped = true;
       abort.abort();
-      if (pollTimer !== undefined) clearTimeout(pollTimer);
+      stopPoll();
+      unsubscribeSnapshot();
       if (flushTimer !== undefined) clearTimeout(flushTimer);
     };
   }, [enabled, preview]);

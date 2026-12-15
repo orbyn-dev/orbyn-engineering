@@ -449,7 +449,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   one-writer-per-device guard (`device_busy`) and the same shutdown path as `power_off` (`xcrun simctl shutdown <udid>` on iOS,
   `adb -s <serial> emu kill` plus owned-emulator expected-stop/wait on Android), has no start rate cap, and writes one `devices.shutdown`
   audit row with device id, platform and outcome for any listed device. **Unverified:** the `/shutdown` route ran only against the
-  stand-in `adb` and `xcrun` tools (`crates/orbynd/tests/devices.rs`), never a real simulator or emulator.
+  stand-in `adb` and `xcrun` tools (`crates/orbynd/tests/devices_preview/devices.rs`), never a real simulator or emulator.
 - **Android start and restart (slice 2, built, fake tool only).** The same routes, answers and guards (id matched to the live list, `device_busy`,
   the 10 second cap, audit rows `devices.start` / `devices.restart`, person and local only, never from the agent shim). **Start** spawns
   `emulator -avd <name> -no-snapshot-save` as a long-running child (`devices/android_start.rs`): null stdin, stdout and stderr to
@@ -537,17 +537,17 @@ Not verified: every route and field against a real service other than the H26 de
 
 **Service (built; its device tools ran against a real iOS simulator, parity H26, and nothing else has run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
-`crates/orbyn-core/src/agents/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
-`crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
+`crates/orbyn-core/src/agents/runtime/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
+`crates/orbynd/src/routes/devices/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
 `POST /api/devices/{id}/start`, `POST /api/devices/{id}/restart`, `POST /api/devices/{id}/shutdown`, `GET /api/devices/tools`,
 `POST /api/devices/tools/agent-device/install`, `GET /api/devices/{id}/tools`, `PUT /api/devices/{id}/tools`,
 `GET /api/devices/{id}/elements`, `POST /api/devices/{id}/push` and `GET /api/devices/agent-access`, and
-`crates/orbynd/src/routes/agent_device.rs` owns the shim, answer, switch and revoke routes below. The contracts are `Device`,
+`crates/orbynd/src/routes/devices/agent_device.rs` owns the shim, answer, switch and revoke routes below. The contracts are `Device`,
 `PlatformStatus`, `DeviceList`, `DeviceDetail`, `DeviceActionType`, `DeviceActionInput`, `DeviceActionOutput`, `DeviceToolRow`,
 `DeviceToolList`, `DeviceToolState`, `DeviceToolInstallState`, `DeviceToolInstallResult`, `AgentAccessState`, `AgentDeviceRequest`,
 `AgentDeviceGrant`, `AgentGrantScope`, `AgentGrantBy`, `AgentDeviceStatus`, `AgentDeviceDecision`, `AgentDeviceRequestInput`,
 `AgentDeviceOpened`, `AgentDeviceState`, `AgentDeviceAnswer` and `AgentAccessSetting` in
-`crates/orbyn-contracts/src/devices.rs`.
+`crates/orbyn-contracts/src/devices/mod.rs`.
 
 - **Verified, with fake `adb`, `emulator` and `xcrun` programs:** every parser (including the `wm size` override and physical
   lines), the argv for every action and refusal (unknown type, extra field, angle 0/180/1000/-1, body over 4 KiB, unlisted ids
@@ -609,7 +609,7 @@ answerer and is recorded `by: lead` in the audit; the thread's Auto or Full Acce
 `agent_access::write_shim` writes `<run>/bin/agent-device` (mode `0700`, in an owner-only folder) at the
 same time as the token file. `agent_access::env` puts that folder first on `PATH` and adds
 `ORBYN_AGENT_SHIM_DIR`; the token file path, service origin and thread stay the three variables above.
-The script is `crates/orbyn-core/src/agents/agent_device_shim.sh`, included with `include_str!`. The token
+The script is `crates/orbyn-core/src/agents/runtime/agent_device_shim.sh`, included with `include_str!`. The token
 is read from its file and sent with `curl --config -` on stdin, so it never appears in argv.
 
 The shim parses only the real CLI's `--device <name or id>` and `--device=<name or id>` flags; it does not parse

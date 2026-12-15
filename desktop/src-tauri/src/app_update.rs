@@ -4,7 +4,7 @@ use ownership::{Ownership, Settlement};
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -95,8 +95,9 @@ fn epoch(app: &AppHandle) -> u64 {
         .0
         .load(Ordering::SeqCst)
 }
-fn slot(updates: &Updates) -> std::sync::MutexGuard<'_, Slot> {
-    updates
+fn slot(app: &AppHandle) -> std::sync::MutexGuard<'_, Slot> {
+    app.state::<Updates>()
+        .inner()
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -123,8 +124,7 @@ fn failed(
 
 /// Called before stopping/replacing a service. An install owns exclusion until its blocking effect settles.
 pub fn prepare_service(app: &AppHandle) -> Option<u64> {
-    let state = app.state::<Updates>();
-    let mut state = slot(&state);
+    let mut state = slot(app);
     if !state.owner.request_restart() {
         return None;
     }
@@ -158,8 +158,7 @@ pub fn service_exited(app: &AppHandle, generation: u64) -> bool {
         return false;
     }
     let download = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         state.owner.exited(generation);
         state.candidate = None;
         state.staged = None;
@@ -175,8 +174,7 @@ pub fn shutdown(app: &AppHandle) {
         .0
         .fetch_add(1, Ordering::SeqCst);
     let download = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         state.owner.shutdown();
         state.download.take()
     };
@@ -194,8 +192,7 @@ fn settlement(
 ) -> Settlement<impl FnOnce(bool)> {
     Settlement::new(move |reported| {
         let (restart, report) = {
-            let state = app.state::<Updates>();
-            let mut state = slot(&state);
+            let mut state = slot(&app);
             if !state.owner.owns(generation, effect) {
                 return;
             }
@@ -259,8 +256,7 @@ pub fn check(app: &AppHandle, generation: u64) {
         return;
     }
     let check = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if !state.owner.current(generation) {
             return;
         }
@@ -279,8 +275,7 @@ pub fn check(app: &AppHandle, generation: u64) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let result = read_release(&app).await;
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(&app);
         if !state.owner.current(generation) || epoch(&app) != generation || state.check != check {
             return;
         }
@@ -356,8 +351,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
         return;
     }
     let (update, effect, preflight) = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if !state.owner.current(generation) {
             return;
         }
@@ -417,8 +411,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
         let mut guard = guard;
         let fresh = read_release(&app).await;
         let superseded = {
-            let state = app.state::<Updates>();
-            let state = slot(&state);
+            let state = slot(&app);
             state.check != preflight
                 || !state.owner.current(generation)
                 || state.pending_report.is_some()
@@ -447,8 +440,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
             .is_some_and(|fresh| same_release(fresh, &update));
         if !same {
             let message = {
-                let state = app.state::<Updates>();
-                let mut state = slot(&state);
+                let mut state = slot(&app);
                 if !state.owner.current(generation)
                     || epoch(&app) != generation
                     || state.check != preflight
@@ -494,8 +486,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
             return;
         }
         let revoked = {
-            let state = app.state::<Updates>();
-            let state = slot(&state);
+            let state = slot(&app);
             !state.owner.current(generation)
                 || state.pending_report.is_some()
                 || state
@@ -508,18 +499,27 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
             drop(guard);
             return;
         }
-        let progress = app.clone();
-        let preparing = app.clone();
-        let progress_id = release_id.clone();
-        let preparing_id = release_id.clone();
-        let mut downloaded = 0u64;
-        let result=update.download(move |chunk,total| {
-            downloaded=downloaded.saturating_add(chunk as u64);
-            send(&progress,generation,json!({"type":"app_update_progress","release_id":progress_id,"operation":operation,"downloaded":downloaded,"total":total}));
-        },move || {send(&preparing,generation,json!({"type":"app_update_preparing","release_id":preparing_id,"operation":operation}));}).await;
+        let (progress, preparing) = (app.clone(), app.clone());
+        let (progress_id, preparing_id) = (release_id.clone(), release_id.clone());
+        let (mut downloaded, mut last_progress) = (0u64, None::<Instant>);
+        let result = update
+            .download(
+                move |chunk, total| {
+                    downloaded = downloaded.saturating_add(chunk as u64);
+                    let now = Instant::now();
+                    if total.is_some_and(|t| downloaded >= t)
+                        || last_progress
+                            .is_none_or(|p| now.duration_since(p) >= Duration::from_millis(100))
+                    {
+                        last_progress = Some(now);
+                        send(&progress, generation, json!({"type":"app_update_progress","release_id":progress_id,"operation":operation,"downloaded":downloaded,"total":total}));
+                    }
+                },
+                move || send(&preparing, generation, json!({"type":"app_update_preparing","release_id":preparing_id,"operation":operation})),
+            )
+            .await;
         let message = {
-            let state = app.state::<Updates>();
-            let mut state = slot(&state);
+            let mut state = slot(&app);
             if !state.owner.current(generation)
                 || epoch(&app) != generation
                 || state.pending_report.is_some()
@@ -558,8 +558,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
     });
     let mut task = Some(task);
     {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if state.owner.current(generation)
             && state.owner.owns(generation, effect)
             && state.pending_report.is_none()
@@ -576,8 +575,7 @@ pub fn install(app: &AppHandle, generation: u64, release_id: String, operation: 
         return;
     }
     let (payload, effect) = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if !state.owner.current(generation) {
             return;
         }
@@ -637,8 +635,16 @@ pub fn install(app: &AppHandle, generation: u64, release_id: String, operation: 
     // The closure owns the lease. Dropping a join handle cannot release an installer that is still running.
     tauri::async_runtime::spawn_blocking(move || {
         let mut guard = guard;
-        match payload.0.install(payload.1.as_ref()) {
-            Ok(()) => {
+        let install =
+            super::window_actions::quit::begin_install(&app, generation).and_then(|lease| {
+                payload
+                    .0
+                    .install(payload.1.as_ref())
+                    .map(|()| lease)
+                    .map_err(|e| e.to_string())
+            });
+        match install {
+            Ok(_lease) => {
                 #[cfg(not(windows))]
                 {
                     guard.reported();
@@ -661,83 +667,11 @@ pub fn install(app: &AppHandle, generation: u64, release_id: String, operation: 
             Err(error) => {
                 guard.reported();
                 drop(guard);
-                failed(
-                    &app,
-                    generation,
-                    &release_id,
-                    operation,
-                    error.to_string(),
-                    true,
-                );
+                failed(&app, generation, &release_id, operation, error, true);
             }
         }
     });
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{signed_version, version_binding};
-
-    const SIGNED: &str = "timestamp:1700000000\tfile:app_1.2.3_x64.msi.zip\tversion:1.2.3";
-
-    /// A minisign `.sig` file, base64 encoded the way an update manifest carries it. The signature
-    /// bodies are placeholders: these tests cover the version binding, not the cryptography, which
-    /// stays the updater plugin's (`Update::download`/`verify`).
-    fn signature(trusted_comment: &str) -> String {
-        use base64::Engine;
-        let file = format!(
-            "untrusted comment: signature from tauri secret key\nplaceholder signature\n\
-             trusted comment: {trusted_comment}\nplaceholder global signature"
-        );
-        base64::engine::general_purpose::STANDARD.encode(file)
-    }
-
-    #[test]
-    fn a_release_signed_for_the_announced_version_is_accepted() {
-        let signature = signature(SIGNED);
-        assert_eq!(signed_version(&signature).as_deref(), Some("1.2.3"));
-        assert!(version_binding("1.2.3", &signature).is_ok());
-        // The CLI and the endpoint may spell the same version differently.
-        assert!(version_binding("v1.2.3", &signature).is_ok());
-    }
-
-    #[test]
-    fn a_release_without_a_versioned_signature_is_rejected() {
-        // Unsigned, blank, or not a signature at all.
-        assert!(version_binding("1.2.3", "").is_err());
-        assert!(version_binding("1.2.3", "   ").is_err());
-        assert!(version_binding("1.2.3", "not base64").is_err());
-        // A signature made by a CLI that did not record the version names no version.
-        let unversioned = signature("timestamp:1600000000\tfile:app_1.0.0_x64.msi.zip");
-        assert_eq!(signed_version(&unversioned), None);
-        assert!(version_binding("1.2.3", &unversioned).is_err());
-    }
-
-    #[test]
-    fn a_tampered_signature_is_rejected() {
-        // An endpoint announcing a newer version than the artifact was signed for.
-        let err = version_binding("9.9.9", &signature(SIGNED)).unwrap_err();
-        assert!(err.contains("1.2.3") && err.contains("9.9.9"), "{err}");
-        // A trusted comment edited after signing no longer names the announced version.
-        let edited = signature("timestamp:1700000000\tfile:app.zip\tversion:1.2.4");
-        assert!(version_binding("1.2.3", &edited).is_err());
-        // Only a whole `version:` field counts, never the tail of another field.
-        assert_eq!(
-            signed_version(&signature("timestamp:1\tfile:app-version:2.zip")),
-            None
-        );
-    }
-
-    #[test]
-    fn the_shipped_updater_configuration_requires_a_signed_version() {
-        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
-            .expect("tauri.conf.json is not valid JSON");
-        let updater: tauri_plugin_updater::Config =
-            serde_json::from_value(config["plugins"]["updater"].clone())
-                .expect("the updater configuration does not match the plugin's schema");
-        assert!(
-            updater.require_signed_version,
-            "the app updater must reject a version its signature does not cover"
-        );
-    }
-}
+mod tests;

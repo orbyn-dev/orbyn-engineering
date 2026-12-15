@@ -1,10 +1,12 @@
 import { ChevronDown, Plus, X, type LucideIcon } from "lucide-react";
-import type { KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
+import { memo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { RightTab } from "../../../product/state/ui";
 import { slotShift, type TabDrag } from "./tabDrag";
 
 export interface PanelTabMeta {
   label: string;
+  title?: string;
+  hideIcon?: boolean;
   icon: LucideIcon;
   iconNode?: ReactNode;
   ariaLabel?: string;
@@ -26,6 +28,8 @@ interface SharedTabBarProps {
   onStartDrag?: (id: RightTab) => (event: ReactPointerEvent<HTMLElement>) => void;
   wasDrag?: () => boolean;
   folded?: boolean;
+  hiddenCount?: number;
+  hiddenAttention?: boolean;
   moreOpen?: boolean;
   plusRef?: RefObject<HTMLButtonElement | null>;
   plusOpen?: boolean;
@@ -98,7 +102,7 @@ function normalizeProps(props: PanelTabBarProps) {
 }
 
 /** Browser-style 44px tab strip shared by the thread panel and file panel. */
-export function PanelTabBar(props: PanelTabBarProps) {
+export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
   const { stripRef, listRef, drag = null, onStartDrag, wasDrag, folded = false, moreOpen = false, plusRef, plusOpen = false } = props;
   const { items, active, idPrefix, controlsPrefix, onSelect, onClose, onKeyDown, onContextMenu, onToggleMore, onTogglePlus, endControls } = normalizeProps(props);
 
@@ -129,7 +133,7 @@ export function PanelTabBar(props: PanelTabBarProps) {
                 role="tab"
                 className="ctx-tab-btn"
                 id={`${idPrefix}${keyId}`}
-                title={label}
+                title={item.title ?? label}
                 aria-label={ariaLabel}
                 aria-selected={selected}
                 aria-controls={selected && controlsPrefix ? `${controlsPrefix}${keyId}` : undefined}
@@ -137,7 +141,7 @@ export function PanelTabBar(props: PanelTabBarProps) {
                 onPointerDown={onStartDrag?.(id)}
                 onClick={() => { if (!wasDrag?.() && !selected) onSelect(id); }}
               >
-                {item.iconNode ?? <Icon size={12} aria-hidden />}
+                {item.hideIcon ? null : item.iconNode ?? <Icon size={12} aria-hidden />}
                 <span className="ctx-tab-label">{label}</span>
                 {dirty ? <i className="ctx-dot" aria-hidden /> : null}
                 {waiting !== undefined && waiting > 0 ? <span className="ctx-count" aria-hidden>{waiting}</span> : null}
@@ -158,8 +162,11 @@ export function PanelTabBar(props: PanelTabBarProps) {
         {drag ? <span className="ctx-ins" aria-hidden style={{ left: drag.insertLeft - 1 }} /> : null}
       </div>
       {folded && onToggleMore ? (
-        <button type="button" className="ctx-more" title="More tabs" aria-label="More tabs" aria-haspopup="menu" aria-expanded={moreOpen} data-open={moreOpen || undefined} onClick={onToggleMore}>
+        <button type="button" className="ctx-more"
+          aria-description={props.hiddenCount ? `${props.hiddenCount} hidden${props.hiddenAttention ? ", attention needed" : ""}` : undefined}
+          data-attention={props.hiddenAttention || undefined} title="More tabs" aria-label="More tabs" aria-haspopup="menu" aria-expanded={moreOpen} data-open={moreOpen || undefined} onClick={onToggleMore}>
           <ChevronDown size={14} aria-hidden />
+          {props.hiddenCount ? <span aria-hidden>{props.hiddenCount}</span> : null}
         </button>
       ) : null}
       {onTogglePlus ? (
@@ -170,4 +177,4 @@ export function PanelTabBar(props: PanelTabBarProps) {
       <div className="ctx-end">{endControls}</div>
     </header>
   );
-}
+});

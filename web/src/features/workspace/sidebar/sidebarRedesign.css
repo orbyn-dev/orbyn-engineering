@@ -1,0 +1,216 @@
+/* Pass 617. One main navigation list and one row per conversation. */
+.sidebar .nav-row,
+.sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+  min-height: 33px;
+  flex: none;
+  padding-inline: 9px;
+  gap: 9px;
+  font-size: var(--text-nav);
+  color: var(--color-textSoft);
+  border-radius: var(--radius-7);
+}
+.sidebar .sidebar-actions > button.nav-row {
+  text-align: start;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  appearance: none;
+  cursor: pointer;
+}
+.sidebar .sidebar-actions > button.nav-row:hover { background: var(--color-rowHover); }
+.sidebar-actions kbd {
+  margin-inline-start: auto;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-label);
+}
+.sidebar .nav-row[aria-current="page"] {
+  font-weight: 550;
+  color: var(--color-text);
+}
+.sidebar-actions, .sidebar .sidebar-nav { gap: 2px; }
+.sidebar .sidebar-actions { display: flex; flex-direction: column; margin-bottom: 2px; }
+.workspace-tools .side-label { margin-block: 16px 6px; }
+.sidebar-foot-row { display: flex; flex-direction: column; }
+
+li[data-thread-item] { position: relative; }
+.sb-bot-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.sidebar .thread-row[data-nested] { padding-inline-start: 22px; }
+.sidebar-ws-disclosure .native-disclosure-head {
+  min-height: 28px;
+}
+.sidebar-ws-disclosure .native-disclosure-trigger {
+  min-height: 28px;
+  gap: 8px;
+  padding: 0 8px;
+  color: var(--color-muted);
+  font-size: var(--text-nav);
+  font-weight: 400;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.sidebar-ws-disclosure .native-disclosure-trigger:hover {
+  background: var(--color-rowHover);
+  color: var(--color-textSoft);
+}
+.sidebar-ws-disclosure .native-disclosure-chevron {
+  color: inherit;
+}
+.sidebar-ws-disclosure .native-disclosure-body {
+  padding: 0;
+}
+.sidebar-ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 12px;
+}
+.side-label.sidebar-proj-hd {
+  container: projects-heading / inline-size;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin: 10px 0 4px;
+  padding: 0 8px;
+  gap: 4px 2px;
+}
+.side-label-tools.sidebar-proj-ctrls {
+  gap: 2px;
+  margin: 0;
+}
+.sidebar-ws-disclosure .native-disclosure-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.sidebar-ws-disclosure .native-disclosure-chevron {
+  order: 2;
+  margin-inline-start: auto;
+}
+.sidebar-hd-ic {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.sidebar-proj-hd .sidebar-proj-ctrls .icon-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+.sidebar-hd-ic:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.sidebar-hd-ic[aria-pressed="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.sidebar-hd-ic:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
+}
+.sidebar-proj-hd .project-filter {
+  flex: 1;
+  min-width: 0;
+}
+.sidebar-proj-hd .project-scope {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 2px;
+  gap: 5px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+.project-scope-name {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.project-scope > svg { flex: none; }
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-disclosure .native-disclosure-head,
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+  min-height: 34px;
+  font-size: var(--text-nav);
+}
+
+/* A marked row wraps its controls together when the title needs the full line.
+   The status slot, never the pin or Woke button, hosts Snooze and Settle. */
+.thread-row:has(.row-woke, .row-pin) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.thread-row:has(.row-woke, .row-pin) .row-trailing {
+  position: relative;
+  justify-content: flex-end;
+  min-width: 42px;
+  min-height: 20px;
+  margin-left: auto;
+}
+@container thread-row (max-width: 240px) {
+  .thread-row:has(.row-woke, .row-pin) .thread-row-title {
+    flex-basis: calc(100% - 24px);
+    padding-block: 4px;
+  }
+  .thread-row:has(.row-woke, .row-pin) .row-trailing {
+    margin-bottom: 4px;
+  }
+}
+/* At the narrowest width the Woke label and dismiss cross carry the
+   meaning without the decorative clock when a pin shares their line. */
+@container thread-row (max-width: 150px) {
+  .thread-row:has(.row-pin) .row-woke > svg:first-child {
+    display: none;
+  }
+}
+.thread-row:has(.row-woke, .row-pin) .row-actions {
+  inset-inline: 0;
+  justify-content: flex-end;
+  padding: 0;
+  background: linear-gradient(var(--row-state), var(--row-state)), var(--color-sidebar);
+}
+
+.project-resources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px 2px;
+  border-top: 1px solid var(--color-border);
+}
+.project-resources span {
+  grid-column: 1 / -1;
+  padding-inline: 6px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-resources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-textSoft);
+}
+.project-resources button:enabled:hover { background: var(--color-rowHover); }
+.project-resources button:disabled { opacity: 0.6; }

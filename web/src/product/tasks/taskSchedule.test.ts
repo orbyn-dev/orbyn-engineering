@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { ScheduledTask } from "../../api/types";
 import { scheduleLabel, taskTone } from "./taskSchedule";

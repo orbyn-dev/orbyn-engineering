@@ -76,7 +76,7 @@ No route was added.
   `unknown` (a manual commit, history before the identities, a bot, the app's own `crew@orbyn.invalid` merge, so a conflict
   resolution is `unknown`). Migration 55 rebuilds `crew_hunks` so `author_kind` allows `unknown` and copies old rows as they were.
   Coverage counts `unknown` with the agent's lines (`crew/capacity/coverage.rs:109-111`); the wire shape did not change, so
-  `agent_lines` is labelled "Agent or unconfirmed" (`crates/orbyn-contracts/src/crew_capacity.rs:166`,
+  `agent_lines` is labelled "Agent or unconfirmed" (`crates/orbyn-contracts/src/crew/runtime/crew_capacity.rs:166`,
   `web/src/features/crew/capacity/live/LiveCoverage.tsx`), not the three fields the design's item 4 described.
 - **The table, and the person path.** `crew_person_commits` (project, full commit id, time, action) is written only
   by `Store::record_person_commit`, in the same transaction as its `crew.person_commit` audit row

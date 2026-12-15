@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { accentColor, newInstanceId, patchInstance, readInstance, validInstanceId } from "./providerInstanceData";
 

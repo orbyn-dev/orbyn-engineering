@@ -250,6 +250,21 @@ impl RunManager {
         for task in tasks {
             let _ = tokio::time::timeout(STOP_TIMEOUT * 2, task).await;
         }
+        loop {
+            let end_tasks: Vec<JoinHandle<()>> = {
+                let mut tasks = self
+                    .crew_end_tasks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if tasks.is_empty() {
+                    break;
+                }
+                std::mem::take(&mut *tasks)
+            };
+            for task in end_tasks {
+                let _ = tokio::time::timeout(STOP_TIMEOUT * 2, task).await;
+            }
+        }
     }
 
     pub fn active_count(&self) -> usize {

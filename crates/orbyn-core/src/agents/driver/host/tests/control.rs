@@ -21,8 +21,12 @@ async fn a_stop_ends_the_host_and_its_open_run_and_the_next_run_starts_it_again(
     assert_eq!(connection.closed().await, ClosedReason::Stopped);
     let (_, outcome) = started.outcome().await;
     assert_eq!(outcome, EngineOutcome::Cancelled);
-    let (_, outcome) = start(&driver, spec("again")).await.unwrap().outcome().await;
-    assert_eq!(outcome, EngineOutcome::Completed);
+    let (_, out) = start(&rig.driver(), spec("again"))
+        .await
+        .unwrap()
+        .outcome()
+        .await;
+    assert_eq!(out, EngineOutcome::Completed);
     // The stop was not a crash.
     let status = rig.pool.status().await;
     assert_eq!((status.restart_count, status.last_crash), (0, None));
@@ -31,7 +35,13 @@ async fn a_stop_ends_the_host_and_its_open_run_and_the_next_run_starts_it_again(
 
 #[tokio::test]
 async fn a_host_with_background_work_open_is_not_stopped_unless_the_stop_says_so() {
-    let Some(rig) = standin(&[], fast()) else {
+    let Some(rig) = standin(
+        &[(
+            "STANDIN_CAPS",
+            "steer,stopTask,background,backgroundReport,backgroundHold",
+        )],
+        fast(),
+    ) else {
         return;
     };
     let (_, outcome) = start(&rig.driver(), spec("[bg]"))
@@ -88,15 +98,12 @@ async fn a_restart_gives_a_family_that_gave_up_a_clean_slate() {
     // The tally since the app started stays; the backoff and the give-up count are fresh.
     let status = rig.pool.status().await;
     assert_eq!(status.restart_count, 5);
-    let (_, outcome) = start(&rig.driver(), spec("[crash]"))
+    let (_, out) = start(&rig.driver(), spec("[crash]"))
         .await
         .unwrap()
         .outcome()
         .await;
-    assert!(
-        matches!(outcome, EngineOutcome::FailedWith(_)),
-        "{outcome:?}"
-    );
+    assert!(matches!(out, EngineOutcome::FailedWith(_)), "{out:?}");
     match rig.pool.state() {
         HostState::Restarting { attempt, .. } => {
             assert_eq!(attempt, 1, "the old crashes still count")
@@ -237,20 +244,19 @@ async fn a_stop_while_the_host_waits_to_restart_ends_the_restarts() {
     let Some(rig) = standin(&[], slow) else {
         return;
     };
-    let (_, outcome) = start(&rig.driver(), spec("[crash]"))
+    let (_, out) = start(&rig.driver(), spec("[crash]"))
         .await
         .unwrap()
         .outcome()
         .await;
-    assert!(
-        matches!(outcome, EngineOutcome::FailedWith(_)),
-        "{outcome:?}"
-    );
+    assert!(matches!(out, EngineOutcome::FailedWith(_)), "{out:?}");
     assert!(matches!(rig.pool.state(), HostState::Restarting { .. }));
     rig.pool.stop(false).await.unwrap();
     assert_eq!(rig.pool.state(), HostState::Stopped);
     // The wait is over and nothing started the host.
-    tokio::time::sleep(Duration::from_millis(900)).await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_millis(900)).await;
+    tokio::task::yield_now().await;
     assert_eq!(rig.pool.state(), HostState::Stopped);
     rig.pool.shutdown().await;
 }
@@ -677,4 +683,84 @@ async fn a_host_that_finds_its_sdk_at_start_clears_the_flag_and_a_silent_one_kee
     silent.pool.acquire().await.unwrap();
     assert!(silent.pool.status().await.sdk_missing);
     silent.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn host_driver_gates_control_channel_on_stop_task_capability_and_reports_family_caps() {
+    use crate::agents::driver::codex::CodexDriver;
+
+    let Some(codex_rig) = standin_family(
+        "codex",
+        &[("STANDIN_CAPS", "steer,fork,rollback,backgroundReport")],
+        fast(),
+    ) else {
+        return;
+    };
+    let codex_inner: Arc<dyn EngineDriver> =
+        Arc::new(CodexDriver::new("codex".into(), "workspace-write".into()));
+    let codex_driver = HostDriver::new(codex_inner, codex_rig.pool.clone(), "codex".into());
+    let codex_caps = codex_driver.descriptor().capabilities;
+    assert!(codex_caps.background_tasks);
+    assert!(!codex_caps.stop_task);
+    assert!(codex_caps.steer);
+    assert!(codex_caps.fork);
+    assert!(codex_caps.revert);
+    codex_rig.pool.shutdown().await;
+
+    // A host that does not advertise `stopTask` must not expose a control channel on RunHandle,
+    // so `stop_workflow` rejects with `CoreError::Invalid("This engine cannot stop a workflow.")`.
+    let Some(no_stop_rig) = standin(
+        &[("STANDIN_CAPS", "steer,fork,rollback,backgroundReport")],
+        fast(),
+    ) else {
+        return;
+    };
+    let no_stop_driver = no_stop_rig.driver();
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = no_stop_driver.start_run(spec("hello"), tx).await.unwrap();
+    assert!(
+        handle.control.is_none(),
+        "host without stopTask must not expose a control channel"
+    );
+    while rx.recv().await.is_some() {}
+    let _ = handle.task.await;
+    no_stop_rig.pool.shutdown().await;
+
+    let Some(claude_rig) = standin_family(
+        "claude",
+        &[(
+            "STANDIN_CAPS",
+            "steer,fork,rollback,stopTask,background,backgroundReport",
+        )],
+        fast(),
+    ) else {
+        return;
+    };
+    let claude_caps = claude_rig.driver().descriptor().capabilities;
+    assert!(claude_caps.background_tasks);
+    assert!(claude_caps.stop_task);
+    assert!(claude_caps.steer);
+    assert!(claude_caps.fork);
+    assert!(claude_caps.revert);
+    claude_rig.pool.shutdown().await;
+
+    let Some(with_stop_rig) = standin(
+        &[(
+            "STANDIN_CAPS",
+            "steer,fork,rollback,stopTask,background,backgroundReport",
+        )],
+        fast(),
+    ) else {
+        return;
+    };
+    let with_stop_driver = with_stop_rig.driver();
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = with_stop_driver.start_run(spec("hello"), tx).await.unwrap();
+    assert!(
+        handle.control.is_some(),
+        "host with stopTask must expose a control channel"
+    );
+    while rx.recv().await.is_some() {}
+    let _ = handle.task.await;
+    with_stop_rig.pool.shutdown().await;
 }

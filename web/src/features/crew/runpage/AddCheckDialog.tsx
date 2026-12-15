@@ -5,6 +5,7 @@ import type { FlowRunAddedCheck } from "../../../generated/FlowRunAddedCheck";
 import { toFailure } from "../../../lib/useAsync";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, Field } from "../../../ui/controls";
+import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { flowApi } from "../flow/live/api";
 import "./runpage.css";
 
@@ -37,7 +38,18 @@ const CHECK_KINDS: readonly { value: CheckKind; label: string }[] = [
 ];
 
 const BUDGET_METRICS = ["total_bytes", "js_bytes", "dom_nodes", "lcp_ms"] as const;
+const BUDGET_METRIC_OPTIONS: readonly NativeSelectOption[] = BUDGET_METRICS.map((m) => ({
+  value: m,
+  label: m,
+}));
 type AuditImpact = "" | "minor" | "moderate" | "serious" | "critical";
+const IMPACT_OPTIONS: readonly NativeSelectOption[] = [
+  { value: "", label: "Serious (default)" },
+  { value: "minor", label: "Minor" },
+  { value: "moderate", label: "Moderate" },
+  { value: "serious", label: "Serious" },
+  { value: "critical", label: "Critical" },
+];
 
 const isRunKind = (kind: CheckKind): boolean =>
   kind === "command" || kind === "test" || kind === "lint" || kind === "typecheck" || kind === "custom_script";
@@ -240,20 +252,15 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
         </Field>
         <Field label="Check kind">
           {(props) => (
-            <select
+            <NativeSelect
               {...props}
+              options={CHECK_KINDS}
               value={kind}
-              onChange={(event) => {
-                setKind(event.target.value as CheckKind);
+              onChange={(value) => {
+                setKind(value as CheckKind);
                 setError(null);
               }}
-            >
-              {CHECK_KINDS.map((one) => (
-                <option key={one.value} value={one.value}>
-                  {one.label}
-                </option>
-              ))}
-            </select>
+            />
           )}
         </Field>
 
@@ -421,17 +428,12 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
             {kind === "accessibility_audit" ? (
               <Field label="Minimum impact">
                 {(props) => (
-                  <select
+                  <NativeSelect
                     {...props}
+                    options={IMPACT_OPTIONS}
                     value={impact}
-                    onChange={(event) => setImpact(event.target.value as AuditImpact)}
-                  >
-                    <option value="">Serious (default)</option>
-                    <option value="minor">Minor</option>
-                    <option value="moderate">Moderate</option>
-                    <option value="serious">Serious</option>
-                    <option value="critical">Critical</option>
-                  </select>
+                    onChange={(value) => setImpact(value as AuditImpact)}
+                  />
                 )}
               </Field>
             ) : null}
@@ -493,17 +495,12 @@ export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }
           <div className="rp-add-check-row">
             <Field label="Metric">
               {(props) => (
-                <select
+                <NativeSelect
                   {...props}
+                  options={BUDGET_METRIC_OPTIONS}
                   value={metric}
-                  onChange={(event) => setMetric(event.target.value as (typeof BUDGET_METRICS)[number])}
-                >
-                  {BUDGET_METRICS.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(value) => setMetric(value as (typeof BUDGET_METRICS)[number])}
+                />
               )}
             </Field>
             <Field label="Max value">

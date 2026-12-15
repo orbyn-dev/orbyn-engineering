@@ -21,11 +21,11 @@ beforeEach(() => {
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
   useConnection.setState({ offline: false, serviceDown: false });
-  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices"], panelTabsClosed: ["tools", "linked", "review"] });
+  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "terminal", "browser", "review", "activity", "tools", "devices"], panelTabsClosed: ["terminal", "tools", "review"] });
 });
 afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); setAgentApi(null); vi.unstubAllGlobals(); });
 
-const host = () => render(<PanelHost thread={thread} mode="docked" closing={false} moves={false} content={{}} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />);
+const host = () => render(<PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />);
 const openLauncher = async () => {
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Open a tab" }));
@@ -35,7 +35,7 @@ const openLauncher = async () => {
 it("draws no Devices tab, and a disabled launcher entry with the reason, when the service answers 404", async () => {
   const fetching = vi.fn(async () => new Response("{}", { status: 404 }));
   vi.stubGlobal("fetch", fetching);
-  useUi.setState({ panelTabsClosed: ["tools", "linked", "review"] });
+  useUi.setState({ panelTabsClosed: ["terminal", "tools", "review"] });
   host();
   await openLauncher();
   const item = await screen.findByRole("menuitem", { name: "Devices" });
@@ -55,7 +55,7 @@ it("leaves the launcher entry out when the list read fails", async () => {
 it("shows a Devices tab and its list once the service reports devices, and the launcher can open it", async () => {
   setDevicesApi(createDevicesMock());
   setDevicesPlannedApi(createDevicesPlannedMock());
-  useUi.setState({ panelTabsClosed: ["tools", "linked", "review", "devices"] });
+  useUi.setState({ panelTabsClosed: ["terminal", "tools", "review", "devices"] });
   host();
   const user = await openLauncher();
   await user.click(await screen.findByRole("menuitem", { name: "Devices" }));
@@ -104,6 +104,24 @@ it("does not show the Devices entry on a phone", async () => {
   expect(screen.queryByRole("menuitem", { name: "Devices" })).toBeNull();
   expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).not.toContain("DevicesBeta");
   await user.keyboard("{Escape}");
+});
+
+it("panel-workflow-more: exposes a waiting device request when its tab is hidden", async () => {
+  setAgentApi(createAgentDeviceApiMock({ access: true, request: { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "thread-1" } }));
+  setDevicesApi(createDevicesMock());
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("ctx-strip") ? 320 : 0;
+  });
+  try {
+    host();
+    const more = await screen.findByRole("button", { name: "More tabs" });
+    await waitFor(() => expect(more).toHaveAccessibleDescription(/attention needed/));
+    await userEvent.setup().click(more);
+    expect(screen.getByRole("menuitem", { name: "Devices, 1 request waiting" })).toHaveTextContent("Waiting");
+  } finally {
+    width.mockRestore();
+  }
 });
 
 it("counts a waiting agent request on the Devices tab, and drops the count once it is answered", async () => {

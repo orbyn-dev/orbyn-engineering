@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSnapshotMock } from "../../../mock/snapshot";
 import { useUi } from "../../product/state/ui";
@@ -139,6 +140,9 @@ describe("capturing", () => {
     const id = useSnapshot.getState().capture?.id;
     expect(id).toBeTruthy();
     mock.emit("snapshot://ready", { id });
+    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
+    expect(delivered).toHaveLength(0);
+    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
     expect(mock.calls.map((call) => call.command)).toEqual(
       expect.arrayContaining(["snapshot_capture", "snapshot_take"]),
@@ -149,6 +153,27 @@ describe("capturing", () => {
       "Captured Safari · it is a draft in Fix login redirect. Nothing is sent until you send it.",
     );
     expect(useUi.getState().toasts.at(-1)?.kind).toBe("done");
+  });
+
+  it("discards a reviewed image when its original composer disappears", async () => {
+    mock.setTake(takeOf());
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const first = recordingTarget();
+    const unregister = useSnapshot.getState().registerTarget(first.target);
+    await useSnapshot.getState().captureFromPerson();
+    const id = useSnapshot.getState().capture!.id;
+    mock.emit("snapshot://ready", { id });
+    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
+    unregister();
+    const next = recordingTarget();
+    useSnapshot.getState().registerTarget(next.target);
+    await useSnapshot.getState().attach(id, false);
+    expect(useSnapshot.getState().review).toBeNull();
+    expect(first.delivered).toEqual([]);
+    expect(next.delivered).toEqual([]);
+    expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id } });
   });
 
   it("ignores late events for a discarded id", async () => {
@@ -215,6 +240,9 @@ describe("capturing", () => {
     const { target, delivered, phases } = recordingTarget();
     useSnapshot.getState().registerTarget(target);
     await useSnapshot.getState().captureFromPerson();
+    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
+    expect(delivered).toHaveLength(0);
+    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
     expect(delivered[0]).toMatchObject({ captureId: "snap-early", source: expect.objectContaining({ app_name: "Safari" }) });
     expect(useSnapshot.getState().capture).toBeNull();
@@ -244,6 +272,9 @@ describe("capturing", () => {
     expect(mock.calls.at(-1)).toEqual({ command: "snapshot_setup", args: { action: "test_capture" } });
     mock.emit("snapshot://started", { id: "test-1" });
     mock.emit("snapshot://ready", { id: "test-1" });
+    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
+    expect(delivered).toHaveLength(0);
+    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
     expect(useSnapshot.getState().testCaptureWorked).toBe(true);
   });
@@ -333,6 +364,9 @@ describe("the no-thread composer", () => {
     useSnapshot.getState().registerTarget(target);
     await useSnapshot.getState().captureFromPerson();
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
+    expect(delivered).toHaveLength(0);
+    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
     expect(useUi.getState().toasts.at(-1)?.text).toBe(
       "Captured Safari · no thread is open, so it is a draft in the new-thread composer. Nothing is sent.",

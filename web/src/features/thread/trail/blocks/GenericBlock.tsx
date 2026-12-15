@@ -1,5 +1,5 @@
 import type { ToolItem } from "../../../../product/timeline/types";
-import { meaningfulArgs } from "../../toolCalls";
+import { meaningfulArgs } from "../../tools/toolCalls";
 import { FooterText } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 import { OutputBlock } from "./OutputBlock";

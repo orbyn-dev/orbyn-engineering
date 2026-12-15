@@ -10,6 +10,7 @@ export type ProviderBrand =
   | "ollama"
   | "aider"
   | "kimi"
+  | "deepseek"
   | "custom";
 
 export type ProviderLogoSize = 12 | 13 | 14 | 16;
@@ -23,6 +24,7 @@ export const PROVIDER_BRAND_LABELS: Record<ProviderBrand, string> = {
   ollama: "Ollama",
   aider: "Aider",
   kimi: "Kimi",
+  deepseek: "DeepSeek",
   custom: "Custom / ACP",
 };
 
@@ -31,6 +33,8 @@ export interface ProviderIdentity {
   instance_of?: string | null;
   name?: string | null;
 }
+
+export type ProviderLogoTarget = string | ProviderIdentity | null | undefined;
 
 export interface ProviderLogoProps {
   provider?: string | null;
@@ -56,10 +60,11 @@ function resolveBrandFromText(raw?: string | null): ProviderBrand {
   if (tokens.includes("ollama")) return "ollama";
   if (tokens.includes("aider")) return "aider";
   if (tokens.includes("kimi")) return "kimi";
+  if (tokens.includes("deepseek") || tokens.includes("dsh")) return "deepseek";
   return "custom";
 }
 
-export function resolveProviderBrand(input?: string | ProviderIdentity | null): ProviderBrand {
+export function resolveProviderBrand(input?: ProviderLogoTarget): ProviderBrand {
   if (!input) return "custom";
   if (typeof input === "string") return resolveBrandFromText(input);
 
@@ -68,6 +73,10 @@ export function resolveProviderBrand(input?: string | ProviderIdentity | null): 
     if (brand !== "custom") return brand;
   }
   return "custom";
+}
+
+export function isPreviewProvider(target?: ProviderLogoTarget): boolean {
+  return resolveProviderBrand(target) === "deepseek";
 }
 
 export function isOllamaProxyModel(model: {
@@ -226,6 +235,28 @@ function renderBrandMark(brand: ProviderBrand): ReactNode {
             d="M11.8 2.2L12.3 4L14.1 4.5L12.3 5L11.8 6.8L11.3 5L9.5 4.5L11.3 4Z"
             fill="currentColor"
           />
+        </>
+      );
+    case "deepseek":
+      return (
+        <>
+          <path
+            d="M1.7 10.2C1.7 6.8 3.6 5.4 6.2 5.4C8.1 5.4 9.2 7.0 10.6 8.0C11.2 8.5 11.8 8.1 12.0 7.1C11.2 6.0 11.4 4.5 12.7 4.4C13.3 5.2 13.3 6.0 13.1 6.6C14.0 6.8 14.3 7.7 14.1 8.7C13.5 8.6 13.0 8.3 12.6 7.9C12.0 11.1 9.6 13.5 6.0 13.5C3.2 13.5 1.7 12.1 1.7 10.2Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M5.2 3.8C5.0 2.8 4.3 2.3 3.5 2.4M6.3 3.8C6.5 2.8 7.2 2.3 8.0 2.4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="4.2" cy="8.9" r="0.75" fill="currentColor" />
         </>
       );
     case "custom":

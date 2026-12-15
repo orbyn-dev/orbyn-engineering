@@ -2,95 +2,81 @@
 //! This group holds the router, the task lifecycle, the verifier, the bus and the tools; the protocol's objects are in
 //! `orbyn-contracts` and their tables in `store`.
 
-mod accessibility;
-mod artifact_retention;
 mod autopilot;
 mod background;
-mod background_daily;
-mod background_listeners;
-mod background_start;
 pub mod backtest;
-pub mod bot_drain;
-mod browser;
-mod budget;
+pub use orbyn_crew::bot_drain;
 mod bus;
-mod cancel;
 pub(crate) mod capacity;
-pub mod changes;
-mod channel_api;
 pub mod channel_router;
 pub(crate) mod channel_runner;
-pub(crate) mod channel_wake;
-mod checks;
+pub(crate) use orbyn_crew::channel_wake;
+mod check_kinds;
 mod classes;
-mod close_lead;
-mod codex_homes;
-mod dashboard;
-#[cfg(debug_assertions)]
-pub mod dev_seed;
-#[cfg(debug_assertions)]
-pub mod dev_seed_merges;
-mod draft;
+pub mod decisions;
 pub mod escapes;
-mod evidence_files;
-mod filters;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 mod flow;
-mod gather;
-mod guard;
-mod http_probe;
-mod index_flags;
-mod leases;
-pub mod lessons;
-mod lessons_person;
-pub mod lessons_view;
-mod licence;
-pub(crate) mod lifecycle;
-mod needs_you;
+pub mod futures;
+pub(crate) mod goal;
+pub(crate) mod goal_delivery;
+mod ops;
 pub mod oracle;
-mod page_detail;
-mod persist;
-mod person_check;
-mod person_start;
-mod preview;
 pub mod profile;
-pub mod proposals;
-mod protect;
-mod prove_head;
-mod recover;
-mod report;
 pub mod rerun;
-mod resume;
-mod retry_start;
 mod review;
-mod router;
-mod score;
-mod settle;
-mod stamp;
+mod routing;
 mod start;
-mod stop;
-mod task_checks;
-mod task_ledger;
-mod tier_settings;
-mod tiers;
-mod tool;
-pub mod triggers;
-mod verify;
-mod view;
-mod visual;
-mod watch;
-pub(crate) mod worker_process;
-mod workers;
-mod working;
-mod worktree;
+mod task_lifecycle;
+mod verification;
+mod workspace;
+
+pub use background::triggers;
+#[allow(unused_imports)]
+pub(in crate::crew) use background::{
+    daily as background_daily, listeners as background_listeners, start as background_start, watch,
+};
+#[allow(unused_imports)]
+pub(in crate::crew) use check_kinds::{
+    accessibility, browser, budget, http_probe, licence, page_detail, preview, visual,
+};
+pub use ops::changes;
+#[allow(unused_imports)]
+pub(in crate::crew) use ops::{
+    channel_api, dashboard, lessons_person, needs_you, task_ledger, tool,
+};
+#[cfg(debug_assertions)]
+pub use ops::{dev_seed, dev_seed_merges};
+pub use ops::{lessons, lessons_view, proposals};
+pub(crate) use routing::worker_process;
+#[allow(unused_imports)]
+pub(in crate::crew) use routing::{
+    filters, gather, router, score, tier_settings, tiers, view, workers, working,
+};
+pub(crate) use task_lifecycle::lifecycle;
+#[allow(unused_imports)]
+pub(in crate::crew) use task_lifecycle::{
+    cancel, close_lead, draft, persist, person_start, recover, report, resume, retry_start, stamp,
+    stop,
+};
+#[allow(unused_imports)]
+pub(in crate::crew) use verification::{
+    checks, person_check, prove_head, settle, task_checks, thread_gate, verify,
+};
+#[allow(unused_imports)]
+pub(in crate::crew) use workspace::{
+    artifact_retention, codex_homes, evidence_files, guard, index_flags, leases, protect, worktree,
+};
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use flow::scrub::Scrub;
 pub(crate) use workers::worker_refusal;
 
+pub use crate::redaction::{
+    find_secret, key_needles, redact, refuse_leak, refuse_secret, withhold,
+};
 pub use artifact_retention::DEFAULT_ARTIFACT_RETENTION_DAYS;
 pub(crate) use autopilot::GateReview;
 pub use autopilot::{
@@ -115,7 +101,6 @@ pub use classes::{
     classify_paths, read_class_file,
 };
 pub use gather::{LeftOut, Machine};
-pub use guard::{find_secret, key_needles, redact, refuse_leak, refuse_secret, withhold};
 pub(crate) use leases::LeaseGuard;
 pub use leases::{LEASE_RELEASE_TOOL, LEASE_REQUEST_TOOL, LEASE_TOOLS, refuse_protected};
 pub use needs_you::WORKER_STOPPED_TWICE;

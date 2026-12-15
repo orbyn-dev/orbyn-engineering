@@ -8,8 +8,8 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { FILE_MENTION_REPO_TYPE, FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
 import { Composer } from "./Composer";
-import { setPhotoConversionApi } from "./photoConversion";
-import { setTranscriptsApi, TRANSCRIPT_TYPE } from "./transcriptDrop";
+import { setPhotoConversionApi } from "./attachments/photoConversion";
+import { setTranscriptsApi, TRANSCRIPT_TYPE } from "./transcripts/transcriptDrop";
 
 const thread: Thread = {
   id: "t1", project_id: "p", title: "Thread", engine: "claude", model: "opus", cwd: "/r", worktree: null, skill_profile: null,

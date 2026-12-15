@@ -1,4 +1,4 @@
-/* Orbyn Bot Faces (Pass 597 & Pass 598): geometric faces, pastel halos, GPU-composited micro-animations, and status pills. */
+/* Orbyn Bot Faces (Pass 617): geometric faces, pastel halos, GPU-composited micro-animations, and status pills. */
 
 .bf-root {
   --bf-color: var(--color-primary);
@@ -64,6 +64,11 @@
   width: 72px;
   height: 72px;
 }
+
+.bf-root[data-size="48"] { width: 48px; height: 48px; }
+.bf-root[data-size="48"][data-halo="true"] { width: 64px; height: 64px; }
+.bf-root[data-size="32"] { width: 32px; height: 32px; }
+.bf-root[data-size="32"][data-halo="true"] { width: 42px; height: 42px; }
 
 .bf-root[data-size="40"] {
   width: 40px;
@@ -278,14 +283,6 @@
   transform-origin: center;
 }
 
-@keyframes bf-blink {
-  0%, 44%, 48%, 94%, 100% {
-    transform: scaleY(1);
-  }
-  46% {
-    transform: scaleY(0.12);
-  }
-}
 
 @keyframes bf-look {
   0%, 15%, 85%, 100% {
@@ -354,36 +351,7 @@
   }
 }
 
-@keyframes bf-halo-wait {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.78;
-  }
-  50% {
-    transform: scale(1.08);
-    opacity: 1;
-  }
-}
 
-@keyframes bf-breathe {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.82;
-  }
-  50% {
-    transform: scale(1.035);
-    opacity: 1;
-  }
-}
-
-@keyframes bf-float {
-  0%, 100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-1.5px);
-  }
-}
 
 @keyframes bf-tilt {
   0%, 100% {
@@ -459,208 +427,67 @@
   }
 }
 
-@keyframes bf-wait-eye {
-  0%, 100% {
-    transform: scaleX(1);
-  }
-  50% {
-    transform: scaleX(1.12);
-  }
+/* Only verified activity moves. A short tool call never flashes a loop. */
+@keyframes bf-scan {
+  0%, 85%, 100% { transform: translate(0, 0); }
+  18%, 38% { transform: translate(2.4px, -1px); }
+  46% { transform: translate(-2.4px, 1px); }
+  70% { transform: translate(2.4px, 1px); }
 }
-
-/* Subtle: one calm loop per state. */
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="idle"] .bf-eyes {
-  animation: bf-blink 4.5s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
+@keyframes bf-type {
+  0%, 60%, 100% { transform: translateY(0); }
+  16%, 41% { transform: translateY(2px) scaleY(.78); }
+  28% { transform: translateY(1px); }
 }
-
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="thinking"] .bf-eyes {
-  animation: bf-look 3.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
+.bf-root[data-animated="true"] {
+  --bf-period: calc(2.4s + var(--bf-phase, 0) * .22s);
+  --bf-loop: var(--bf-period) ease-in-out 400ms infinite;
 }
-
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="thinking"] .bf-halo {
-  animation: bf-halo-think 3.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
+.bf-root[data-animated="true"][data-state="thinking"] .bf-eyes { animation: bf-look var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="thinking"] .bf-halo { animation: bf-halo-think var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="working"] .bf-eyes { animation: bf-eye-focus var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="working"] .bf-halo { animation: bf-halo-work var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="working"]:is([data-activity="read"], [data-role="reviewer"]:not([data-activity]), [data-role="researcher"]:not([data-activity])) .bf-eyes {
+  animation-name: bf-scan;
 }
-
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="working"] .bf-head {
-  animation: bf-bob 2.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
+.bf-root[data-animated="true"][data-state="working"]:is([data-activity="edit"], [data-role="builder"]:not([data-activity])) .bf-eyes {
+  animation-name: bf-type;
 }
+.bf-root[data-animated="true"][data-state="working"][data-activity="run"] .bf-head { animation: bf-bob var(--bf-loop); }
+.bf-root[data-animated="true"][data-state="compacting"] .bf-head { animation: bf-compact var(--bf-loop); }
+.bf-root[data-anim-mode="expressive"][data-state="compacting"] .bf-halo { animation: bf-halo-compact var(--bf-loop); }
+.bf-root[data-anim-mode="expressive"][data-state="thinking"] .bf-shell { animation: bf-tilt var(--bf-loop); }
+.bf-root[data-anim-mode="expressive"][data-state="working"] .bf-sheen { animation: bf-sheen var(--bf-loop); }
+.bf-root[data-anim-mode="expressive"][data-state="working"] .bf-visor { animation: bf-visor var(--bf-loop); }
+.bf-root[data-anim-mode="expressive"][data-state="working"] .bf-accent { animation: bf-accent var(--bf-loop); }
+.bf-root[data-anim-mode="expressive"][data-state="working"] .bf-crown { animation: bf-crown var(--bf-loop); }
 
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="working"] .bf-halo {
-  animation: bf-halo-work 2.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
+/* A face already communicates activity when both are shown. */
+.bf-pill[data-animated="true"]:is([data-state="working"], [data-state="thinking"]) .bf-pill-dot {
+  animation: bf-dot-pulse 2.8s ease-in-out 400ms infinite;
 }
-
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="compacting"] .bf-head {
-  animation: bf-compact 1.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
+.bf-pill[data-animated="true"][data-state="compacting"] .bf-pill-spin {
+  animation: bf-spin 2.4s linear 400ms infinite;
 }
+.bf-root ~ .bf-pill * { animation: none !important; }
 
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="waiting"] .bf-halo {
-  animation: bf-halo-wait 2.6s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
+/* One-shot reactions are separate from the six durable states. */
+.bf-root[data-state="waiting"] .bf-eyes { transform: translateY(-2px); }
+.bf-smile { opacity: 0; }
+.bf-root:is([data-size="16"], [data-size="24"]) * { animation: none !important; }
+:is(.bf-root, .bf-pill):is([data-offscreen], [data-background]) * { animation-play-state: paused !important; }
 
-/* Expressive: layered body, crown, sheen and accent loops. */
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="idle"] .bf-head {
-  animation: bf-float 5.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
+@keyframes bf-focus { 50% { transform: scaleY(.65) translateY(1px); } }
+@keyframes bf-nod { 45% { transform: translateY(3px) rotate(3deg); } }
+@keyframes bf-smile { 25%, 75% { opacity: 1; } }
+@keyframes bf-send { 35%, 70% { transform: translateX(2px); } }
 
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="idle"] .bf-halo {
-  animation: bf-breathe 5.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="idle"] .bf-sheen {
-  animation: bf-sheen 7.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="idle"] .bf-crown {
-  animation: bf-crown 5.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-eyes {
-  animation: bf-look 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-halo {
-  animation: bf-halo-think 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-shell {
-  animation: bf-tilt 4.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-sheen {
-  animation: bf-sheen 2.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-crown {
-  animation: bf-crown 3.6s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-eye-l,
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-eye-r {
-  animation: bf-eye-focus 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-head {
-  animation: bf-bob 1.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-halo {
-  animation: bf-halo-work 1.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-shell {
-  animation: bf-tilt 2.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-sheen {
-  animation: bf-sheen 1.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-accent {
-  animation: bf-accent 1.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-visor {
-  animation: bf-visor 1.6s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-crown {
-  animation: bf-crown 1.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="compacting"] .bf-head {
-  animation: bf-compact 1.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="compacting"] .bf-halo {
-  animation: bf-halo-compact 1.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="compacting"] .bf-accent {
-  animation: bf-accent 0.9s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-halo {
-  animation: bf-halo-wait 1.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-head {
-  animation: bf-tilt 3.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-eye-l,
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-eye-r {
-  animation: bf-wait-eye 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-accent {
-  animation: bf-accent 2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-/* Pills move with the same mode and phase. */
-.bf-pill[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="working"] .bf-pill-dot {
-  animation: bf-dot-pulse 1.6s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-pill[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="thinking"] .bf-pill-dot {
-  animation: bf-dot-pulse 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-pill[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="waiting"] .bf-pill-dot {
-  animation: bf-dot-pulse 2.6s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-pill[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="compacting"] .bf-pill-spin {
-  animation: bf-spin 0.9s linear infinite;
-}
-
-.bf-pill[data-animated="true"][data-anim-mode="expressive"][data-state="working"] .bf-pill-dot {
-  animation-duration: 1.1s;
-}
-
-.bf-pill[data-animated="true"][data-anim-mode="expressive"][data-state="thinking"] .bf-pill-dot {
-  animation-duration: 1.8s;
-}
-
-.bf-pill[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-pill-dot {
-  animation-duration: 1.7s;
-}
-
-.bf-pill[data-animated="true"][data-anim-mode="expressive"][data-state="compacting"] .bf-pill-spin {
-  animation-duration: 0.65s;
+@media (prefers-reduced-motion: no-preference) {
+  .bf-root[data-reaction="focus"] .bf-eyes { animation: bf-focus .32s ease-in-out !important; }
+  .bf-root[data-reaction="success"] .bf-svg { animation: bf-nod .18s ease-in-out !important; }
+  .bf-root[data-reaction="success"] .bf-smile { animation: bf-smile .18s ease-in-out; }
+  .bf-root[data-reaction="send"] .bf-eyes { animation: bf-send .2s ease-in-out !important; }
+  .bf-root[data-reaction="receive"] .bf-svg { animation: bf-nod .18s .18s ease-in-out !important; }
 }
 
 /* Off and failed are still. */

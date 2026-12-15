@@ -1,10 +1,11 @@
-import { ArrowDown, ArrowUp, Plus, Search } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Check, Minus, Plus, Search } from "lucide-react";
+import { useId, useState } from "react";
 import type { EngineStatus, ModelInfo } from "../../../api/types";
 import { arrangeModels, modelKey, useEngineModels, useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
-import { Button, IconButton } from "../../../ui/controls";
+import { IconButton } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { groupModels, matchesModel, planBulk, restoreKeys, titleInGroup } from "./modelGroups";
 import { useCustomModels } from "./ProviderParts";
@@ -15,8 +16,8 @@ function AddModelDialog({ onClose, add, disabled, error }: { onClose(): void; ad
   const [label, setLabel] = useState("");
   return (
     <Dialog title="Add custom model" onClose={onClose} className="provider-dialog"
-      footer={<><Button data-dialog-focus onClick={onClose}>Cancel</Button>
-        <Button tone="primary" disabled={disabled || !id.trim()} onClick={() => void add(id, label).then((saved) => { if (saved) onClose(); })}>Add model</Button></>}>
+      footer={<><NativeButton data-dialog-focus onClick={onClose}>Cancel</NativeButton>
+        <NativeButton variant="primary" disabled={disabled || !id.trim()} onClick={() => void add(id, label).then((saved) => { if (saved) onClose(); })}>Add model</NativeButton></>}>
       <div className="fld"><label htmlFor="custom-model-id">Model id</label><input id="custom-model-id" value={id} spellCheck={false} onChange={(event) => setId(event.target.value)} /></div>
       <div className="fld"><label htmlFor="custom-model-label">Display name</label><input id="custom-model-label" value={label} onChange={(event) => setLabel(event.target.value)} /></div>
       {/* A refused save keeps the draft here, so its reason shows here and not behind the dialog. */}
@@ -25,12 +26,26 @@ function AddModelDialog({ onClose, add, disabled, error }: { onClose(): void; ad
   );
 }
 
-/** A native tri-state box: checked when every model is on, mixed when only some are. ARIA switches have no mixed state. */
+/** Accessible tri-state checkbox button (24x24 WCAG hit target): checked when every model is on, mixed when only some are. */
 function BulkBox({ on, total, label, id, onToggle }: { on: number; total: number; label?: string; id?: string; onToggle(): void }) {
-  const box = useRef<HTMLInputElement>(null);
-  // `indeterminate` is a property, not an attribute, and a click clears it, so it is set after every render.
-  useEffect(() => { if (box.current) box.current.indeterminate = on > 0 && on < total; });
-  return <input ref={box} id={id} type="checkbox" aria-label={label} checked={total > 0 && on === total} disabled={total === 0} onChange={onToggle} />;
+  const checked = total > 0 && on === total;
+  const mixed = on > 0 && on < total;
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      id={id}
+      aria-label={label}
+      aria-checked={mixed ? "mixed" : checked}
+      disabled={total === 0}
+      className="native-checkbox-btn"
+      onClick={onToggle}
+    >
+      <span className="native-checkbox-box" aria-hidden>
+        {checked ? <Check size={12} strokeWidth={2} /> : mixed ? <Minus size={12} strokeWidth={2} /> : null}
+      </span>
+    </button>
+  );
 }
 
 /** What the last bulk change did, so Undo can put back just those models. No keys: it has been undone. */
@@ -95,14 +110,14 @@ export function Models({ engine }: { engine: EngineStatus }) {
     return (
     <SettingRow key={model.id} title={flat ? model.label : titleInGroup(model)}>
       {customIds.has(model.id) ? <>
-        <span className="set-pill">Custom</span>
+        <StatusPill tone="idle" label="Custom" />
         {searching ? null : <span className="set-model-moves">
           <IconButton label={`Move ${model.label} up`} disabled={model === mine[0]} onClick={() => move(group, model, -1)}><ArrowUp size={14} aria-hidden /></IconButton>
           <IconButton label={`Move ${model.label} down`} disabled={model === mine[mine.length - 1]} onClick={() => move(group, model, 1)}><ArrowDown size={14} aria-hidden /></IconButton>
         </span>}
         <button type="button" className="set-red-link" aria-label={`Remove ${model.label}`} disabled={custom.disabled} onClick={() => void custom.remove(model.id)}>Remove</button>
       </> : null}
-      <input type="checkbox" role="switch" aria-label={`Show ${model.label}`} checked={isShown(model)} onChange={() => toggleOne(model)} />
+      <ToggleSwitch checked={isShown(model)} onChange={() => toggleOne(model)} label={`Show ${model.label}`} className="setting-toggle-bare" />
     </SettingRow>
     );
   };
@@ -128,7 +143,7 @@ export function Models({ engine }: { engine: EngineStatus }) {
       {models.length > 0 ? (
         <div className="set-models-state">
           <div className="set-models-status" role="status">
-            {undo ? <>{undo.text}{undo.keys.length > 0 ? <Button small onClick={() => undoBulk(undo)}>Undo</Button> : null}</>
+            {undo ? <>{undo.text}{undo.keys.length > 0 ? <NativeButton size="sm" onClick={() => undoBulk(undo)}>Undo</NativeButton> : null}</>
               : on === 0 ? `No models on. ${engine.name} models won't appear in the model picker.` : null}
           </div>
           <span className="set-models-count">{on} of {models.length} on</span>
@@ -149,10 +164,10 @@ export function Models({ engine }: { engine: EngineStatus }) {
           </div>
         ))}
       </SettingGroup>
-      {custom.error ? <p className="field-error" role="alert">{custom.error}{custom.retry ? <Button small onClick={custom.retry}>Retry</Button> : null}</p> : null}
+      {custom.error ? <p className="field-error" role="alert">{custom.error}{custom.retry ? <NativeButton size="sm" onClick={custom.retry}>Retry</NativeButton> : null}</p> : null}
       <div className="set-tools">
-        <Button small disabled={custom.disabled} onClick={() => setAdding(true)}><Plus size={13} aria-hidden />Add custom model</Button>
-        <Button small busy={refreshing} aria-label={`Refresh ${engine.name} models`} onClick={() => void reload(engine.id)}>Refresh models</Button>
+        <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} disabled={custom.disabled} onClick={() => setAdding(true)}>Add custom model</NativeButton>
+        <NativeButton size="sm" busy={refreshing} aria-label={`Refresh ${engine.name} models`} onClick={() => void reload(engine.id)}>Refresh models</NativeButton>
       </div>
       {adding ? <AddModelDialog onClose={() => setAdding(false)} disabled={custom.disabled} add={custom.add} error={custom.error} /> : null}
     </>

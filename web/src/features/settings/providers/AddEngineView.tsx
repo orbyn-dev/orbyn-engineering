@@ -1,17 +1,17 @@
-import { Check, CloudOff, RefreshCw, Search } from "lucide-react";
+import { CloudOff, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
-import { ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Empty, Loading } from "../../../product/ui/states";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
 import { addRegistryEntry, api, listRegistry } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
-import { InstallProviderButton, MissingProviderRow } from "./AddEngineRows";
+import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline } from "./AddEngineRows";
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
@@ -29,42 +29,40 @@ function extraChips(entry: ProviderEntry | undefined) {
   return (entry?.labels ?? [])
     .filter((label): label is VisibleProviderLabel => EXTRA_LABELS.has(label as VisibleProviderLabel))
     .map((label) => (
-      <span key={label} className="set-pill dot">
-        {LABEL_TEXT[label]}
-      </span>
+      <StatusPill key={label} tone="idle" label={LABEL_TEXT[label]} />
     ));
 }
 
 function detectedState(engine: EngineStatus, entry?: ProviderEntry): {
-  pill: { tone: "ok" | "warn" | "err" | "dot"; label: string; check?: boolean };
+  pill: { tone: StatusPillTone; label: string };
   error: string | null;
   note: string | null;
 } {
   const startFailed = engine.start_issue?.kind === "failed" || entry?.labels.includes("start_failed");
   if (startFailed) {
     return {
-      pill: { tone: "err", label: "Start failed" },
+      pill: { tone: "failed", label: "Start failed" },
       error: engine.start_issue?.message ?? entry?.note ?? "Engine failed to start.",
       note: null,
     };
   }
   if (entry?.labels.includes("cant_start")) {
     return {
-      pill: { tone: "err", label: LABEL_TEXT.cant_start },
+      pill: { tone: "failed", label: LABEL_TEXT.cant_start },
       error: entry.note ?? engine.problem ?? "Engine cannot start.",
       note: null,
     };
   }
   if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out")) {
     return {
-      pill: { tone: "warn", label: "Needs sign-in" },
+      pill: { tone: "waiting", label: "Needs sign-in" },
       error: null,
       note: engine.start_issue?.message ?? entry?.note ?? null,
     };
   }
   if (!engine.installed) {
     return {
-      pill: { tone: "dot", label: "Not found" },
+      pill: { tone: "idle", label: "Not found" },
       error: null,
       note: entry?.note ?? "Not found on this computer.",
     };
@@ -75,7 +73,7 @@ function detectedState(engine: EngineStatus, entry?: ProviderEntry): {
     entry?.note ?? null,
   ].filter(Boolean).join(" · ") || null;
   return {
-    pill: { tone: "ok", label: "Found", check: true },
+    pill: { tone: "done", label: "Found" },
     error: null,
     note: foundNote,
   };
@@ -235,14 +233,14 @@ export function AddProviderView({
   return (
     <>
       <BackBar title="Add provider" onBack={onBack}>
-        <Button
-          small
-          icon={<RefreshCw size={13} aria-hidden />}
+        <NativeButton
+          size="sm"
+          icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />}
           busy={rechecking || (registry.refreshing && registry.status === "ready")}
           onClick={() => void recheck()}
         >
           Check again
-        </Button>
+        </NativeButton>
       </BackBar>
 
       <label className="set-find">
@@ -268,7 +266,7 @@ export function AddProviderView({
       {registry.status === "error" && !registry.data && !offline ? (
         <SettingsBanner
           tone="err"
-          actions={<Button small icon={<RefreshCw size={13} aria-hidden />} onClick={registry.reload}>Retry</Button>}
+          actions={<NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={registry.reload}>Retry</NativeButton>}
         >
           Couldn’t load the ACP registry. {registry.error.message}
         </SettingsBanner>
@@ -312,7 +310,16 @@ export function AddProviderView({
                       </span>
                     </span>
                     <span role="cell">
-                      <span className="name">{engine.name}</span>
+                      <span className="prov-name-row">
+                        <span className="name">{engine.name}</span>
+                        {isPreviewProvider(engine) ? <StatusPill tone="preview" label="Preview" /> : null}
+                      </span>
+                      {(engine.instance_of ?? engine.id) === "deepseek" ? (
+                        <>
+                          <br />
+                          <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span>
+                        </>
+                      ) : null}
                       {installError ? (
                         <>
                           <br />
@@ -335,15 +342,15 @@ export function AddProviderView({
                           <span className="mono t3">{engine.sign_in_command}</span>
                         </>
                       ) : null}
+                      {!engine.installed && !installError && !state.error ? (
+                        <ProviderSetupSubline id={engine.instance_of ?? engine.id} />
+                      ) : null}
                     </span>
                     <span role="cell" className="eh-chips">
                       {installError ? (
-                        <span className="set-pill err">Error</span>
+                        <StatusPill tone="failed" label="Error" />
                       ) : (
-                        <span className={`set-pill ${state.pill.tone}`}>
-                          {state.pill.check ? <Check size={13} aria-hidden /> : null}
-                          {state.pill.label}
-                        </span>
+                        <StatusPill tone={state.pill.tone} label={state.pill.label} />
                       )}
                       {extraChips(entry)}
                     </span>
@@ -360,37 +367,43 @@ export function AddProviderView({
                         />
                       ) : null}
                       {openable ? (
-                        <Button small onClick={() => onOpen(engine.id)}>Open</Button>
+                        <NativeButton size="sm" onClick={() => onOpen(engine.id)}>Open</NativeButton>
                       ) : null}
                       {canAddInstance ? (
-                        <Button
-                          small
+                        <NativeButton
+                          size="sm"
                           aria-label={`Add instance for ${engine.name}`}
                           onClick={() => onAddInstance?.(engine)}
                         >
                           Add instance
-                        </Button>
+                        </NativeButton>
                       ) : null}
                     </span>
                   </div>
                 );
               })}
-              {missingFamilies.map(({ family, catalogEntry, name, note }) => (
-                <MissingProviderRow
-                  key={family.id}
-                  id={family.id}
-                  name={name}
-                  note={note}
-                  isCantStart={catalogEntry?.labels.includes("cant_start") ?? false}
-                  emptyLabel="Not installed"
-                  installCommand={catalogEntry?.install_command ?? catalog?.install_commands?.[family.id] ?? null}
-                  installError={installErrors[`provider:${family.id}`]}
-                  installingIds={installingIds}
-                  offline={offline}
-                  remote={remote}
-                  onInstall={(id) => void installProvider(id)}
-                />
-              ))}
+              {missingFamilies.map(({ family, catalogEntry, name, note }) => {
+                const installCommand = catalogEntry?.install_command ?? catalog?.install_commands?.[family.id] ?? null;
+                const installError = installErrors[`provider:${family.id}`];
+                const isCantStart = catalogEntry?.labels.includes("cant_start") ?? false;
+                return (
+                  <MissingProviderRow
+                    key={family.id}
+                    id={family.id}
+                    name={name}
+                    preview={isPreviewProvider({ id: family.id, name })}
+                    note={note}
+                    isCantStart={isCantStart}
+                    emptyLabel="Not installed"
+                    installCommand={installCommand}
+                    installError={installError}
+                    installingIds={installingIds}
+                    offline={offline}
+                    remote={remote}
+                    onInstall={(id) => void installProvider(id)}
+                  />
+                );
+              })}
               {showLocalAcp ? (
                 <div key="acp" role="row" className="set-tr">
                   <span role="cell">
@@ -404,11 +417,11 @@ export function AddProviderView({
                     <span className="sub">Runs a program you point to that speaks ACP</span>
                   </span>
                   <span role="cell" className="eh-chips">
-                    <span className="set-pill dot">Custom</span>
+                    <StatusPill tone="idle" label="Custom" />
                   </span>
                   <span role="cell" className="row-actions prov-add-actions">
                     {onAddLocalAcp ? (
-                      <Button small onClick={onAddLocalAcp}>Add custom command</Button>
+                      <NativeButton size="sm" onClick={onAddLocalAcp}>Add custom command</NativeButton>
                     ) : null}
                   </span>
                 </div>
@@ -418,6 +431,7 @@ export function AddProviderView({
                   key={entry.id}
                   id={entry.id}
                   name={entry.name}
+                  preview={isPreviewProvider({ id: entry.id, name: entry.name })}
                   note={entry.note ?? null}
                   isCantStart={entry.labels.includes("cant_start")}
                   emptyLabel={LABEL_TEXT.not_found}
@@ -455,7 +469,16 @@ export function AddProviderView({
                       </span>
                     </span>
                     <span role="cell">
-                      <span className="name">{entry.name}</span>
+                      <span className="prov-name-row">
+                        <span className="name">{entry.name}</span>
+                        {isPreviewProvider(linked ?? { id: entry.engine ?? entry.id, name: entry.name }) ? <StatusPill tone="preview" label="Preview" /> : null}
+                      </span>
+                      {(entry.engine ?? entry.id) === "deepseek" ? (
+                        <>
+                          <br />
+                          <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span>
+                        </>
+                      ) : null}
                       {installError ? (
                         <>
                           <br />
@@ -489,39 +512,33 @@ export function AddProviderView({
                     </span>
                     <span role="cell" className="eh-chips">
                       {installError ? (
-                        <span className="set-pill err">Error</span>
+                        <StatusPill tone="failed" label="Error" />
                       ) : linkedState ? (
-                        <span className={`set-pill ${linkedState.pill.tone}`}>
-                          {linkedState.pill.check ? <Check size={13} aria-hidden /> : null}
-                          {linkedState.pill.label}
-                        </span>
+                        <StatusPill tone={linkedState.pill.tone} label={linkedState.pill.label} />
                       ) : entry.engine ? (
-                        <span className="set-pill ok">
-                          <Check size={13} aria-hidden />
-                          Found
-                        </span>
+                        <StatusPill tone="done" label="Found" />
                       ) : (
                         <>
-                          <span className="set-pill dot">Not found</span>
-                          {how ? <span className="set-pill">{how.pill}</span> : <span className="set-pill">Not available</span>}
+                          <StatusPill tone="idle" label="Not found" />
+                          <StatusPill tone="idle" label={how ? how.pill : "Not available"} />
                         </>
                       )}
                     </span>
                     <span role="cell" className="row-actions prov-add-actions">
                       {!entry.engine && entry.installable.length > 0 ? (
-                        <Button
-                          small
+                        <NativeButton
+                          size="sm"
                           aria-label={`Install ${entry.name}`}
                           busy={busy}
                           disabled={installLocked || offline}
                           onClick={() => void install(entry)}
                         >
                           {busy ? "Installing…" : "Install"}
-                        </Button>
+                        </NativeButton>
                       ) : !entry.engine ? (
                         <span className="t3">Can’t be installed here</span>
                       ) : linkedOpenable && linked ? (
-                        <Button small onClick={() => onOpen(linked.id)}>Open</Button>
+                        <NativeButton size="sm" onClick={() => onOpen(linked.id)}>Open</NativeButton>
                       ) : null}
                     </span>
                   </div>

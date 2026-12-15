@@ -311,14 +311,12 @@ async fn supervised_is_refused_with_the_reason_and_no_approvals_runs_through_the
     assert!(core.store.thread(&thread).unwrap().active_run.is_none());
     save(PermissionMode::NoApprovals);
     let run = core.runs.admit(&thread, "[pi] go", "t").unwrap();
-    let mut state = core.store.run(&run.id).unwrap().state;
-    for _ in 0..4000 {
-        state = core.store.run(&run.id).unwrap().state;
-        if state.is_terminal() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    let state = crate::testing::poll_until(std::time::Duration::from_secs(20), || {
+        let state = core.store.run(&run.id).unwrap().state;
+        state.is_terminal().then_some(state)
+    })
+    .await
+    .unwrap_or_else(|| core.store.run(&run.id).unwrap().state);
     assert_eq!(state, RunState::Completed);
     rig.pool.shutdown().await;
 }
@@ -697,14 +695,12 @@ async fn open_pi_core(rig: &super::Rig) -> (crate::Core, String, crate::testing:
 
 async fn run_pi_turn(core: &crate::Core, thread: &str, prompt: &str) -> orbyn_contracts::RunState {
     let run = core.runs.admit(thread, prompt, "t").unwrap();
-    for _ in 0..4000 {
+    crate::testing::poll_until(std::time::Duration::from_secs(20), || {
         let state = core.store.run(&run.id).unwrap().state;
-        if state.is_terminal() {
-            return state;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    panic!("Pi run {} never ended", run.id);
+        state.is_terminal().then_some(state)
+    })
+    .await
+    .unwrap_or_else(|| panic!("Pi run {} never ended", run.id))
 }
 
 fn raw_requests(rig: &super::Rig) -> Vec<serde_json::Value> {

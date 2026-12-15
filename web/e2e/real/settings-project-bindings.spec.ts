@@ -43,7 +43,7 @@ for (const row of ROWS) {
     await expect.poll(async () => pref(row.key, projectId)).toMatchObject({ value: !row.initial, source: "project" });
     expect(await pref(row.key)).toEqual(environment);
 
-    await page.getByRole("button", { name: `Reset ${row.title} to default`, exact: true }).click();
+    await page.getByRole("button", { name: `Use inherited value for ${row.title}`, exact: true }).click();
     await expect.poll(async () => (await pref(row.key, projectId))?.source).not.toBe("project");
     expect((await pref(row.key, projectId))?.value).toBe(row.initial);
     await expect(toggle).toHaveAttribute("aria-checked", String(row.initial));
@@ -53,20 +53,22 @@ for (const row of ROWS) {
 
 test("default access mode and show answers are set for the environment on the Chat page", async ({ page }) => {
   await page.goto(`${service.page}#/settings/chat`);
-  for (const [key, title, value] of [
-    ["default_permission_mode", "Default access mode", "auto"],
-    ["response_streaming_mode", "Show answers", "turn"],
+  for (const [key, title, value, label] of [
+    ["default_permission_mode", "Default access mode", "auto", "Auto"],
+    ["response_streaming_mode", "Show answers", "turn", "When the turn ends"],
   ] as const) {
     const before = (await pref(key))?.value;
-    const select = page.getByRole("combobox", { name: title, exact: true });
+    const select = page.getByRole("button", { name: title, exact: true });
     await expect(select).toBeEnabled();
-    await select.selectOption(value);
+    await select.click();
+    await page.getByRole("option", { name: label, exact: true }).click();
     await expect.poll(async () => (await pref(key))?.value).toBe(value);
     await page.getByRole("button", { name: `Reset ${title} to default`, exact: true }).click();
     await expect.poll(async () => (await pref(key))?.value).toBe(before);
   }
   // A new thread takes the environment's default access mode.
-  await page.getByRole("combobox", { name: "Default access mode", exact: true }).selectOption("auto_edits");
+  await page.getByRole("button", { name: "Default access mode", exact: true }).click();
+  await page.getByRole("option", { name: "Auto-accept edits", exact: true }).click();
   await expect.poll(async () => (await pref("default_permission_mode"))?.value).toBe("auto_edits");
   const thread = await service.api<{ lifecycle: { permission_mode: string } }>("POST", "/api/threads", {
     project_id: projectId, engine: "codex", model: null, title: "Scoped mode", worktree: null, skill_profile: null,

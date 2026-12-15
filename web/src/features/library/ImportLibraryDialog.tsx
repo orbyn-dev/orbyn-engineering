@@ -2,8 +2,8 @@ import { CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure, NETWORK_ERROR } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { libraryApi } from "./api";
 import type { ImportAnswer } from "./contract";
 import { importNotice, plain } from "./model";
@@ -247,15 +247,15 @@ export function ImportLibraryDialog({ file, limit, onChooseAnother, onApplied, o
 
   const footer = refused ? (
     <>
-      {refused.chooseAnother ? <Button tone="quiet" onClick={onChooseAnother}>Choose another file…</Button> : null}
-      <Button tone="primary" onClick={onClose} data-dialog-focus>Close</Button>
+      {refused.chooseAnother ? <NativeButton variant="ghost" onClick={onChooseAnother}>Choose another file…</NativeButton> : null}
+      <NativeButton variant="primary" onClick={onClose} data-dialog-focus>Close</NativeButton>
     </>
   ) : applied ? (
-    <Button tone="primary" onClick={onClose} data-dialog-focus>Close</Button>
+    <NativeButton variant="primary" onClick={onClose} data-dialog-focus>Close</NativeButton>
   ) : (
     <>
-      <Button onClick={onClose} disabled={applying} data-dialog-focus>Cancel</Button>
-      <Button tone="primary" disabled={answer === null || added === 0 || applying} busy={applying} onClick={() => void apply()}>{importLabel}</Button>
+      <NativeButton variant="secondary" onClick={onClose} disabled={applying} data-dialog-focus>Cancel</NativeButton>
+      <NativeButton variant="primary" disabled={answer === null || added === 0 || applying} busy={applying} onClick={() => void apply()}>{importLabel}</NativeButton>
     </>
   );
 
@@ -264,7 +264,7 @@ export function ImportLibraryDialog({ file, limit, onChooseAnother, onApplied, o
       <p className="lib-note">From <b>{plain(file.name, 80)}</b> · {sizeText(file.size)}. Into Personal, on this computer; nothing is written into a repository.</p>
       {refused ? (
         <div className="lib-refusal" role="alert">
-          <CircleAlert size={16} aria-hidden />
+          <CircleAlert size={16} strokeWidth={1.5} aria-hidden />
           <div>
             <p>{refused.message}</p>
             {refused.detail ? <p className="lib-refusal-detail">{refused.detail}</p> : null}
@@ -275,6 +275,7 @@ export function ImportLibraryDialog({ file, limit, onChooseAnother, onApplied, o
       ) : answer ? (
         <>
           {applied ? <p className="lib-done" role="status">{importNotice(answer)}</p> : <p className="lib-note" role="status">Checked by the service. Nothing is written until you choose Import.</p>}
+          {!applied && added > 0 && <p className="lib-note">There’s no undo for the whole import. Review renamed items now. If the import is interrupted, check your Personal library before trying again.</p>}
           <Report answer={answer} />
           {applyFailure ? <p className="field-error" role="alert">{applyFailure}</p> : null}
         </>

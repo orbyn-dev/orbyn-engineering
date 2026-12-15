@@ -51,6 +51,54 @@ const touchesFiles = (event: WireThreadEvent) =>
 const refusedSteer = (event: WireThreadEvent) =>
   event.event.type === "CUSTOM" && event.event.name === "steer.failed";
 
+/** Maximum number of inactive thread logs kept in memory; active/watched threads are never evicted. */
+export const MAX_CACHED_THREADS = 12;
+
+/** Active stream reference counts per thread (from `useThreadStream` and `warmThread`). */
+const activeStreams = new Map<string, number>();
+
+/** Insertion-ordered recency set (oldest first, most recently used last). */
+const logRecency = new Set<string>();
+
+function touchRecency(threadId: string): void {
+  logRecency.delete(threadId);
+  logRecency.add(threadId);
+}
+
+function isThreadActive(threadId: string): boolean {
+  return (activeStreams.get(threadId) ?? 0) > 0;
+}
+
+function evictInactiveLogs(
+  logs: Record<string, ThreadLog>,
+  pinnedThreadId: string,
+): Record<string, ThreadLog> {
+  const keys = Object.keys(logs);
+  if (keys.length <= MAX_CACHED_THREADS) return logs;
+  let excess = keys.length - MAX_CACHED_THREADS;
+  for (const id of logRecency) {
+    if (excess <= 0) break;
+    if (!(id in logs)) {
+      logRecency.delete(id);
+      continue;
+    }
+    if (id === pinnedThreadId || isThreadActive(id)) continue;
+    delete logs[id];
+    logRecency.delete(id);
+    excess -= 1;
+  }
+  if (excess > 0) {
+    for (const id of keys) {
+      if (excess <= 0) break;
+      if (!(id in logs) || id === pinnedThreadId || isThreadActive(id)) continue;
+      delete logs[id];
+      logRecency.delete(id);
+      excess -= 1;
+    }
+  }
+  return logs;
+}
+
 export const useThreadLogs = create<ThreadLogState>((set, get) => ({
   logs: {},
   streams: {},
@@ -58,6 +106,7 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
   diffVersion: {},
   queueVersion: {},
   ingest(threadId, events) {
+    touchRecency(threadId);
     const log = get().logs[threadId] ?? emptyLog;
     const workspace = useWorkspace.getState();
     const thread = workspace.threads[threadId];
@@ -67,7 +116,7 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
     const previousSeq = log.lastSeq;
     const fresh = events.filter((event) => event.seq > previousSeq);
     set((state) => ({
-      logs: { ...state.logs, [threadId]: next },
+      logs: evictInactiveLogs({ ...state.logs, [threadId]: next }, threadId),
       diffVersion: fresh.some(touchesFiles)
         ? { ...state.diffVersion, [threadId]: (state.diffVersion[threadId] ?? 0) + 1 }
         : state.diffVersion,
@@ -92,6 +141,7 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
     }));
   },
   forget(threadId) {
+    logRecency.delete(threadId);
     set((state) => {
       const logs = { ...state.logs };
       delete logs[threadId];
@@ -113,12 +163,34 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
 
 /** Follows one thread's log into the store: the held log resumes by seq. */
 function followLog(threadId: string): () => void {
-  return followThread(threadId, {
+  touchRecency(threadId);
+  activeStreams.set(threadId, (activeStreams.get(threadId) ?? 0) + 1);
+  const reconcile = async () => {
+    const workspace = useWorkspace.getState();
+    await Promise.all([
+      workspace.refreshThread(threadId),
+      workspace.refreshApprovals(),
+    ]);
+  };
+  const stop = followThread(threadId, {
     lastSeq: () => useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0,
     onEvents: (events) => useThreadLogs.getState().ingest(threadId, events),
-    onResync: () => useThreadLogs.getState().forget(threadId),
+    onResync: () => {
+      useThreadLogs.getState().forget(threadId);
+      void reconcile();
+    },
+    onReconnect: reconcile,
     onStatus: (status, failure) => useThreadLogs.getState().setStream(threadId, status, failure),
   });
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    const count = activeStreams.get(threadId) ?? 0;
+    if (count <= 1) activeStreams.delete(threadId);
+    else activeStreams.set(threadId, count - 1);
+    stop();
+  };
 }
 
 /**

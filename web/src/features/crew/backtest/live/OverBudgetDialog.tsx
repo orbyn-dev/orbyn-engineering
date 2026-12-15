@@ -3,6 +3,7 @@ import type { BacktestEstimate } from "../../../../generated/BacktestEstimate";
 import type { BacktestLaneInput } from "../../../../generated/BacktestLaneInput";
 import type { BacktestSettings } from "../../../../generated/BacktestSettings";
 import { Dialog } from "../../../../ui/Dialog";
+import { NativeSelect } from "../../../../ui/native";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
 import { budgetForEngine, count, tokens } from "./model";
@@ -188,20 +189,17 @@ export function OverBudgetDialog({
         </button>
         {selected === "one" && availableLanes.length > 0 ? (
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", paddingLeft: "24px" }}>
-            <select
-              aria-label="Choose lane to replay"
+            <NativeSelect
+              ariaLabel="Choose lane to replay"
               className="cx-sv"
-              style={{ border: "1px solid var(--color-borderStrong)" }}
-              value={laneIndex}
+              options={availableLanes.map((l, idx) => ({
+                value: String(idx),
+                label: `${l.lane} · ${l.engine} · ${l.model}`,
+              }))}
+              value={String(laneIndex)}
               disabled={busy}
-              onChange={(e) => setLaneIndex(Number(e.target.value))}
-            >
-              {availableLanes.map((l, idx) => (
-                <option key={`${l.lane}:${l.engine}:${idx}`} value={idx}>
-                  {`${l.lane} · ${l.engine} · ${l.model}`}
-                </option>
-              ))}
-            </select>
+              onChange={(value) => setLaneIndex(Number(value))}
+            />
           </div>
         ) : null}
       </div>

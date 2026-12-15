@@ -19,7 +19,9 @@ export type FileTarget =
   /** A worktree with nothing to browse (its folder is missing): the tab says so. */
   | { kind: "worktree"; projectId: string; worktreeId: string }
   /** An issue opened beside the thread: it rides the file tab's identity, order, saving and closing, and reads from the tracker, not a folder. */
-  | { kind: "issue"; tracker: string; scope: string; key: string };
+  | { kind: "issue"; tracker: string; scope: string; key: string }
+  /** A sent message attachment opened in the panel viewer, read from the attachment content endpoint. */
+  | { kind: "attachment"; id: string; name: string; mime: string };
 
 /**
  * A file tab's id is its identity (the project and worktree ids and the path), never a display name, so a rename changes
@@ -34,9 +36,11 @@ export function fileTabId(target: FileTarget): FileTabId {
         ? ["w", target.projectId, target.worktreeId]
         : target.kind === "issue"
           ? ["i", target.tracker, target.scope, target.key]
-          : target.repoId !== undefined
-            ? ["xr", target.projectId, target.worktreeId, target.path, target.repoId]
-            : ["x", target.projectId, target.worktreeId, target.path];
+          : target.kind === "attachment"
+            ? ["a", target.id, target.name, target.mime]
+            : target.repoId !== undefined
+              ? ["xr", target.projectId, target.worktreeId, target.path, target.repoId]
+              : ["x", target.projectId, target.worktreeId, target.path];
   return `file:${encodeURIComponent(JSON.stringify(parts))}`;
 }
 
@@ -50,6 +54,9 @@ export function parseFileTab(id: string): FileTarget | null {
     if (kind === "w" && rest.length === 2) return { kind: "worktree", projectId: rest[0]!, worktreeId: rest[1]! };
     // An issue tab saved before the scope was part of its name (two parts) cannot be opened, so it is dropped by the caller.
     if (kind === "i" && rest.length === 3) return { kind: "issue", tracker: rest[0]!, scope: rest[1]!, key: rest[2]! };
+    if (kind === "a" && rest.length === 3 && rest[0] !== "" && rest[1] !== "") {
+      return { kind: "attachment", id: rest[0]!, name: rest[1]!, mime: rest[2]! };
+    }
     if (kind === "t" && rest.length === 1) return { kind: "thread", path: rest[0]! };
     if (kind === "t" && rest.length === 2 && rest[1] !== "") return { kind: "thread", path: rest[0]!, repoId: rest[1]! };
     // A primary repository's file names its repository too, marked apart from another repository's tab: its reads and

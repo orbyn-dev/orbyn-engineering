@@ -5,7 +5,7 @@ export { CloseLeadDialog } from "./lead/CloseLeadDialog";
 export { useCrewNotifications } from "./notify/useCrewNotifications";
 export { useCrewDigestNotification } from "./notify/useCrewDigestNotification";
 export * from "./autopilot/approvals";
-export { NeedsYouShared, refreshNeedsYou } from "./needsyou/NeedsYouShared";
+export { NeedsYouShared, refreshNeedsYou, useSharedNeeds } from "./needsyou/NeedsYouShared";
 export {
   DEFAULT_CREW_MODEL,
   formatCrewModelLabel,
@@ -25,6 +25,7 @@ export {
   probeProjectCrewProfile,
   putCrewSettings,
   putProjectCrewProfile,
+  startCrewGoal,
   stopAllThreadBots,
   stopThreadBot,
   subscribeThreadChannel,
@@ -33,6 +34,7 @@ export {
 } from "./home/crewChannelApi";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
+export { FuturesAction } from "./futures/Futures";
 export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
 export { lineCountOf } from "./brief/model";
@@ -87,3 +89,8 @@ export {
   type ResolvedCrewSubagentBot,
   type ThreadBotsReadResult,
 } from "./bot-faces";
+
+export { PullStepWatch } from "./stepWatch/StepWatches";
+export { StepWatchCard } from "./stepWatch/StepWatchCard";
+export { StepWatchSetup } from "./stepWatch/StepWatchSetup";
+export { useStepWatches } from "./stepWatch/useStepWatches";

@@ -6,7 +6,7 @@
 #
 # Mirrors the lint job, then runs the scripts tests nothing else runs:
 #   Rust scope  (crates/, Cargo.toml/lock, desktop/src-tauri/, scripts/, web/src/generated/,
-#                .github/workflows/, docs/crew/protocol/):
+#                .github/workflows/, docs/crew/protocol/, engine-host/entitlements.plist):
 #       cargo fmt --all --check
 #       cargo test -p orbyn-contracts, then a clean `web/src/generated`
 #       python3 scripts/test_check_rust_arch.py && python3 scripts/check_rust_arch.py
@@ -16,6 +16,7 @@
 #       node --test scripts/host-plan.test.mjs scripts/node-host-check.test.mjs
 #                   scripts/smoke-app-install.test.mjs
 #   Web scope   (web/): npm run check, in web, only when web/node_modules exists
+#   Engine host scope (engine-host/): npm test, in engine-host, only when engine-host/node_modules exists
 # It runs no build, no clippy and no Rust test other than `cargo test -p orbyn-contracts`,
 # which regenerates the committed wire types (what CI compares). It checks your working
 # tree, not the pushed commits: commit or stash first. A check it cannot run prints a
@@ -59,18 +60,20 @@ if [ -z "$seen" ]; then # run by hand, not by git push
   if git rev-parse --verify --quiet '@{upstream}' >/dev/null; then add_range '@{upstream}' HEAD; else fallback_base HEAD; fi
 fi
 
-rust='^(crates/|Cargo\.(toml|lock)$|desktop/src-tauri/|scripts/|web/src/generated/|\.github/workflows/|docs/crew/protocol/)'
+rust='^(crates/|Cargo\.(toml|lock)$|desktop/src-tauri/|scripts/|web/src/generated/|\.github/workflows/|docs/crew/protocol/|engine-host/entitlements\.plist$)'
 web='^web/'
+engine_host='^engine-host/'
 if [ -n "$base_missing" ]; then
   echo "pre-push: could not compare with the upstream or origin/main; running every check."
-  do_rust=1; do_web=1
+  do_rust=1; do_web=1; do_engine_host=1
 else
-  do_rust=""; do_web=""
+  do_rust=""; do_web=""; do_engine_host=""
   printf '%s\n' "$files" | grep -Eq "$rust" && do_rust=1
   printf '%s\n' "$files" | grep -Eq "$web" && do_web=1
+  printf '%s\n' "$files" | grep -Eq "$engine_host" && do_engine_host=1
 fi
 
-if [ -z "$do_rust" ] && [ -z "$do_web" ]; then
+if [ -z "$do_rust" ] && [ -z "$do_web" ] && [ -z "$do_engine_host" ]; then
   echo "pre-push: no changed path needs a cheap check; nothing to run."
   exit 0
 fi
@@ -117,6 +120,14 @@ if [ -n "$do_web" ]; then
     check "cd web && npm run check"
   else
     echo "pre-push: SKIPPED web check (npm run check): web/ changed but web/node_modules is missing; run npm ci in web to enable it."
+  fi
+fi
+
+if [ -n "$do_engine_host" ]; then
+  if [ -d engine-host/node_modules ]; then
+    check "cd engine-host && npm test"
+  else
+    echo "pre-push: SKIPPED engine-host check (npm test): engine-host/ changed but engine-host/node_modules is missing; run npm ci in engine-host to enable it."
   fi
 fi
 

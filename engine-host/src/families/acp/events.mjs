@@ -1,0 +1,331 @@
+// Available commands, agent notifications, tool tracking, permissions, elicitations, and prompt blocks.
+
+import { readFile } from "node:fs/promises";
+import { makeCloudConfigFilter, makeSteeringNoteFilter } from "../kiroFilters.mjs";
+import { MAX_TRACKED_TOOL_CALLS, isRecord, text, hostError, acpError, extractRefusalDetail } from "./process.mjs";
+import { parseElicitationForm } from "./forms.mjs";
+import { wellFormedUpdate, isKiro } from "./protocol.mjs";
+
+export const resolveCommandsWaiters = (session) => {
+  if (!session?.commandsWaiters) return;
+  for (const waiter of [...session.commandsWaiters]) waiter();
+};
+
+export const waitForAvailableCommands = (session, timeoutMs) => {
+  if (session.availableCommands !== null || session.closing || session.broken || session.processGone) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let timer;
+    const done = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      session.commandsWaiters.delete(done);
+      resolve();
+    };
+    session.commandsWaiters.add(done);
+    timer = setTimeout(done, timeoutMs);
+    timer.unref?.();
+  });
+};
+
+const parseAvailableCommands = (update) => {
+  const names = new Set();
+  if (Array.isArray(update.availableCommands)) {
+    for (const command of update.availableCommands) {
+      const name = text(command?.name);
+      if (name !== undefined) names.add(name);
+    }
+  }
+  return names;
+};
+
+export const messageText = (message) => {
+  if (typeof message === "string") return message;
+  if (isRecord(message) && typeof message.text === "string") return message.text;
+  throw hostError("InvalidMessage", "message must be text.", "invalid_request");
+};
+
+export const attachmentList = (message) => {
+  if (!isRecord(message) || !Array.isArray(message.attachments)) return [];
+  return message.attachments.flatMap((entry) => {
+    if (typeof entry === "string") return [{ path: entry }];
+    if (isRecord(entry) && typeof entry.path === "string") return [{ path: entry.path, mimeType: typeof entry.mimeType === "string" ? entry.mimeType : undefined }];
+    return [];
+  });
+};
+
+export const promptBlocks = async (session, textValue, message) => {
+  const blocks = [{ type: "text", text: textValue }];
+  const promptCapabilities = session.caps?.promptCapabilities ?? {};
+  for (const attachment of attachmentList(message)) {
+    let bytes;
+    try {
+      bytes = await readFile(attachment.path);
+    } catch (cause) {
+      throw hostError("AcpAttachment", `Could not read attachment ${attachment.path}.`, "invalid_request", cause);
+    }
+    const mimeType = attachment.mimeType ?? (attachment.path.toLowerCase().endsWith(".png") ? "image/png" : attachment.path.toLowerCase().endsWith(".jpg") || attachment.path.toLowerCase().endsWith(".jpeg") ? "image/jpeg" : undefined);
+    if (mimeType?.startsWith("image/")) {
+      if (promptCapabilities.image !== true) throw hostError("AcpAttachment", "The agent does not accept image prompts.", "unsupported");
+      blocks.push({ type: "image", data: bytes.toString("base64"), mimeType });
+      continue;
+    }
+    if (promptCapabilities.embeddedContext === true) {
+      blocks.push({
+        type: "resource",
+        resource: {
+          uri: new URL(`file://${attachment.path.startsWith("/") ? "" : "/"}${attachment.path}`).href,
+          ...(mimeType ? { mimeType } : {}),
+          text: bytes.toString("utf8"),
+        },
+      });
+    } else {
+      blocks[0].text += `\n\n[attachment: ${attachment.path}]`;
+    }
+  }
+  return blocks;
+};
+
+export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSession, sendIdOf, refreshConfig, enforceKiroAutopilot }) {
+  const dropCloudConfig = makeCloudConfigFilter();
+  const kiroSteeringNotes = makeSteeringNoteFilter();
+
+  const trackTool = (session, update) => {
+    const id = update.toolCallId;
+    const previous = session.tools.get(id) ?? { toolCallId: id };
+    const merged = { ...previous };
+    for (const key of ["title", "kind", "status", "content", "locations", "rawInput", "rawOutput", "_meta"]) {
+      if (update[key] !== undefined) merged[key] = update[key];
+    }
+    session.tools.set(id, merged);
+    if (session.tools.size > MAX_TRACKED_TOOL_CALLS) session.tools.delete(session.tools.keys().next().value);
+  };
+
+  const withTrackedToolCall = (session, toolCall) => {
+    if (!isRecord(toolCall)) return toolCall;
+    const tracked = typeof toolCall.toolCallId === "string" ? session.tools.get(toolCall.toolCallId) : undefined;
+    if (tracked === undefined) return session.hooks.normalizeToolCall?.(toolCall) ?? toolCall;
+    const merged = { ...tracked, ...toolCall };
+    if (toolCall.title === undefined && tracked.title !== undefined) merged.title = tracked.title;
+    if (toolCall.kind === undefined && tracked.kind !== undefined) merged.kind = tracked.kind;
+    if (toolCall.rawInput === undefined && tracked.rawInput !== undefined) merged.rawInput = tracked.rawInput;
+    if (toolCall._meta === undefined && tracked._meta !== undefined) merged._meta = tracked._meta;
+    return session.hooks.normalizeToolCall?.(merged) ?? merged;
+  };
+
+  /**
+   * ACP v1 names the tool call `toolCall`; v2 names it `subject` (`{type:"tool_call",
+   * toolCall}` or a command). T3 normalizes both to a tool call before the ask reaches its UI.
+   */
+  const requestToolCall = (params, message) => {
+    if (isRecord(params.toolCall)) return params.toolCall;
+    const subject = isRecord(params.subject) ? params.subject : undefined;
+    if (subject?.type === "tool_call" && isRecord(subject.toolCall)) return subject.toolCall;
+    return {
+      toolCallId: typeof subject?.toolCallId === "string" ? subject.toolCallId : String(message.id),
+      ...(typeof params.title === "string" ? { title: params.title } : {}),
+      kind: subject?.type === "command" ? "execute" : "other",
+    };
+  };
+
+  const permissionTool = (toolCall) => text(toolCall?.title) ?? text(toolCall?.kind) ?? "tool";
+
+  const onAgentNotification = (session, method, params) => {
+    if (method !== "session/update") {
+      ctx.log({ type: "unknownAgentNotification", method });
+      return;
+    }
+    const paramsSession = params.sessionId;
+    const update = params.update;
+    if (!wellFormedUpdate(update)) {
+      ctx.log({ type: "malformedSessionUpdate", method: "session/update" });
+      return;
+    }
+    if (typeof paramsSession === "string" && session.engineSessionId === undefined && update.sessionUpdate === "available_commands_update") {
+      session.pendingCommands ??= new Map();
+      session.pendingCommands.set(paramsSession, parseAvailableCommands(update));
+      return;
+    }
+    if (typeof paramsSession === "string" && paramsSession !== session.engineSessionId) return;
+    // Kiro's startup cloud-config fetch is its own business, never a tool call of the person's turn.
+    if (isKiro(session) && dropCloudConfig(session.id, update)) return;
+    if (update.sessionUpdate === "available_commands_update") {
+      session.availableCommands = parseAvailableCommands(update);
+      resolveCommandsWaiters(session);
+    }
+    if (update.sessionUpdate === "config_option_update") {
+      refreshConfig(session, update.configOptions);
+      if (isKiro(session)) {
+        // Kiro can advertise a new option set at any time; a supervised session never keeps
+        // autopilot on, so correct an advert that says on (without delaying the delta stream).
+        void enforceKiroAutopilot(session).catch((cause) => {
+          ctx.log({ type: "kiroAutopilotFailed", sessionId: session.id, kind: acpError(cause).kind });
+        });
+      }
+    }
+    if (update.sessionUpdate === "current_mode_update" && session.modes !== undefined) {
+      const modeId = text(update.currentModeId);
+      if (modeId !== undefined) session.modes = { ...session.modes, currentModeId: modeId };
+    }
+    const shownUpdate =
+      (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+      update.status !== "cancelled" &&
+      session.hooks.isToolCallCancelled?.(update)
+        ? { ...update, status: "cancelled" }
+        : update;
+    if (shownUpdate.sessionUpdate === "tool_call" || shownUpdate.sessionUpdate === "tool_call_update") trackTool(session, shownUpdate);
+    const run = session.run;
+    if (!run || run.done) {
+      ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(shownUpdate.sessionUpdate) });
+      return;
+    }
+    if (
+      shownUpdate.sessionUpdate === "error" ||
+      shownUpdate.error !== undefined ||
+      shownUpdate.refusal !== undefined ||
+      shownUpdate.refusalReason !== undefined ||
+      shownUpdate._meta?.error !== undefined ||
+      shownUpdate._meta?.refusal !== undefined
+    ) {
+      const detail = extractRefusalDetail(shownUpdate);
+      if (detail !== undefined) run.lastErrorDetail = detail;
+    }
+    if (run.compact) {
+      if (
+        (shownUpdate.sessionUpdate === "compaction_update" || shownUpdate.sessionUpdate === "compaction_summary_chunk") &&
+        typeof shownUpdate.compactionId === "string" &&
+        shownUpdate.compactionId.length > 0
+      ) {
+        run.compactId ??= shownUpdate.compactionId;
+      }
+      if (shownUpdate.sessionUpdate === "compaction_update") {
+        if (shownUpdate.status === "completed") run.sawCompactionCompleted = true;
+        else if (shownUpdate.status === "failed" || shownUpdate.status === "cancelled") run.sawCompactionFailed = true;
+      } else if (shownUpdate.sessionUpdate === "session_info_update" && shownUpdate._meta?.kiro?.kind === "summarization_completed") {
+        run.sawCompactionCompleted = true;
+      }
+    }
+    // Kiro's `[STEERING ...]` note ends a steered reply; it is cut out of the streamed text.
+    for (const shown of isKiro(session) ? kiroSteeringNotes.apply(session.id, shownUpdate) : [shownUpdate]) {
+      emit(run, { type: "delta", sendId: run.sendId, update: shown });
+    }
+  };
+
+  const publishPermission = (session, message) => {
+    const params = isRecord(message.params) ? message.params : {};
+    if (typeof params.sessionId === "string" && params.sessionId !== session.engineSessionId) {
+      try {
+        session.connection.respond(message.id, { outcome: { outcome: "cancelled" } });
+      } catch {
+        // The process is gone; the ask is unanswerable either way.
+      }
+      return;
+    }
+    if (!session.run || session.run.done) {
+      // An ask with no run has no `sendId` to route; policy cannot answer it.
+      ctx.log({ type: "askWithoutRun", method: "session/request_permission" });
+      try {
+        session.connection.respond(message.id, { outcome: { outcome: "cancelled" } });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const toolCall = withTrackedToolCall(session, requestToolCall(params, message));
+    const entry = {
+      kind: "permission",
+      session,
+      run: session.run,
+      jsonrpcId: message.id,
+      requestId: nextRequestId("p"),
+      params,
+    };
+    pending.set(entry.requestId, entry);
+    forSession(session, {
+      type: "permission",
+      ...sendIdOf(session),
+      requestId: entry.requestId,
+      tool: permissionTool(toolCall),
+      input: { ...params, toolCall },
+      options: Array.isArray(params.options) ? params.options : [],
+    });
+  };
+
+  const publishElicitation = (session, message) => {
+    const params = isRecord(message.params) ? message.params : {};
+    if (params.mode !== "form" || !isRecord(params.requestedSchema)) {
+      try {
+        session.connection.respond(message.id, { action: "decline" });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (typeof params.sessionId === "string" && params.sessionId !== session.engineSessionId) {
+      try {
+        session.connection.respond(message.id, { action: "decline" });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const native = session.hooks.extractElicitationForm?.(params);
+    const form = native ?? (() => {
+      const parsed = parseElicitationForm(params.requestedSchema, typeof params.message === "string" ? params.message : "The agent asks a question.", {
+        allowOther: isRecord(params._meta) && params._meta["cognition.ai/allowOther"] === true,
+      });
+      if (parsed === undefined) return undefined;
+      return {
+        questions: parsed.questions,
+        respond: (answers) => {
+          const content = parsed.content(answers);
+          // A required field without a valid answer keeps the question open for the desk.
+          if (content === undefined) throw hostError("InvalidAnswer", "Answer every required question.", "invalid_request");
+          return { action: "accept", content };
+        },
+      };
+    })();
+    if (form === undefined) {
+      try {
+        session.connection.respond(message.id, { action: "decline" });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (!session.run || session.run.done) {
+      ctx.log({ type: "askWithoutRun", method: "elicitation/create" });
+      try {
+        session.connection.respond(message.id, { action: "cancel" });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const entry = { kind: "question", session, run: session.run, jsonrpcId: message.id, requestId: nextRequestId("q"), form };
+    pending.set(entry.requestId, entry);
+    forSession(session, {
+      type: "question",
+      ...sendIdOf(session),
+      requestId: entry.requestId,
+      tool: "AskUserQuestion",
+      input: { questions: form.questions },
+    });
+  };
+
+  const onAgentRequest = (session, message) => {
+    if (message.method === "session/request_permission") return publishPermission(session, message);
+    if (message.method === "elicitation/create" || message.method === "session/elicitation" || message.method === "unstable_session/elicitation") {
+      return publishElicitation(session, message);
+    }
+    // A host that advertises no fs and no terminal refuses them; policy is not the agent's.
+    ctx.log({ type: "unsupportedAgentRequest", method: message.method });
+    try {
+      session.connection.respondError(message.id, -32601, `Method not found: ${message.method}`);
+    } catch {
+      // The process is gone.
+    }
+  };
+
+  return { onAgentNotification, onAgentRequest };
+}

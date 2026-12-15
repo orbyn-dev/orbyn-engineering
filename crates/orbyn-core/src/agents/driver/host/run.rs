@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::connection::{ClosedReason, Connection, RunFrame, RunRoute};
+use super::connection::{
+    ClosedReason, Connection, RunFrame, RunRoute, background_ended_event, background_failed_event,
+    background_progress_event, background_started_event,
+};
 use super::delta::DeltaMapper;
 use super::frames::{AskFrame, ErrorKind, Reason};
 use super::outcome::{host_stopped, map_family};
@@ -54,7 +57,7 @@ pub(super) struct Run {
     pub events: mpsc::Sender<EngineEvent>,
     pub cancel: CancellationToken,
     pub steering: mpsc::UnboundedReceiver<SteerMessage>,
-    pub controls: mpsc::UnboundedReceiver<RunControl>,
+    pub controls: Option<mpsc::UnboundedReceiver<RunControl>>,
     pub cancel_grace: std::time::Duration,
     /// What the `send` response already said.
     pub accepted: Value,
@@ -299,6 +302,7 @@ impl Run {
         let mut tasks: HashMap<String, String> = HashMap::new();
         let mut last_denial: Option<String> = None;
         let mut cancel_sent = false;
+        let mut host_closed_without_done = false;
         let mut grace: Option<tokio::time::Instant> = None;
         for event in self.accepted_events() {
             if self.events.send(event).await.is_err() {
@@ -343,7 +347,7 @@ impl Run {
                     }
                     self.respond(&resolution.request_id, resolution.decision);
                 }
-                Some(RunControl::StopWorkflow { tool_call_id }) = self.controls.recv() => {
+                Some(RunControl::StopWorkflow { tool_call_id }) = recv_control(&mut self.controls) => {
                     if let Some(task) = tasks.get(&tool_call_id) {
                         self.connection.fire(
                             "stopTask",
@@ -352,7 +356,10 @@ impl Run {
                     }
                 }
                 frame = self.route.frames.recv() => match frame {
-                    None => break self.after_close().await,
+                    None => {
+                        host_closed_without_done = true;
+                        break self.after_close().await;
+                    }
                     Some(RunFrame::Delta(update)) => {
                         if self.family != "acp" && turn.note(&update, &self.message_id) {
                             // Lifecycle bookkeeping makes no event.
@@ -410,14 +417,32 @@ impl Run {
                             }
                         }
                     }
-                    Some(RunFrame::Background(event)) => {
-                        if event.get("type").and_then(Value::as_str) == Some("started")
+                    Some(RunFrame::Background { event, record }) => {
+                        let event_type = event.get("type").and_then(Value::as_str);
+                        let id = event.get("id").and_then(Value::as_str);
+                        if event_type == Some("started")
                             && let (Some(call), Some(id)) = (
                                 event.get("toolCallId").and_then(Value::as_str),
-                                event.get("id").and_then(Value::as_str),
+                                id,
                             )
                         {
                             tasks.insert(call.to_owned(), id.to_owned());
+                        }
+                        let agui = match (event_type, id) {
+                            (Some("started"), _) => record.as_ref().map(background_started_event),
+                            (Some("progress"), Some(id)) => {
+                                Some(background_progress_event(id, record.as_ref(), &event))
+                            }
+                            (Some("ended"), Some(id)) => {
+                                Some(background_ended_event(id, record.as_ref(), &event))
+                            }
+                            _ => None,
+                        };
+                        if let Some(agui) = agui
+                            && self.events.send(agui.into()).await.is_err()
+                        {
+                            self.abandon();
+                            return;
                         }
                     }
                     Some(RunFrame::Done(done)) => {
@@ -469,17 +494,47 @@ impl Run {
         for event in self.mapper.finish() {
             let _ = self.events.send(event).await;
         }
-        self.connection
-            .fire("closeSession", json!({ "sessionId": self.session }));
+        let can_hold = !cancel_sent
+            && !host_closed_without_done
+            && !matches!(outcome, EngineOutcome::Cancelled)
+            && self.connection.has_capability("backgroundHold");
+        let close_deferred = can_hold && self.connection.is_session_deferred(&self.session);
+        if !close_deferred {
+            let remaining = self
+                .connection
+                .take_open_background_for_session(&self.session);
+            let reason = if host_closed_without_done {
+                "terminated_without_result"
+            } else {
+                "terminated_on_run_end"
+            };
+            for record in remaining {
+                let _ = self
+                    .events
+                    .send(background_failed_event(&record, reason).into())
+                    .await;
+            }
+            let force = cancel_sent || matches!(outcome, EngineOutcome::Cancelled);
+            let params = if force {
+                json!({ "sessionId": self.session, "force": true })
+            } else {
+                json!({ "sessionId": self.session })
+            };
+            self.connection.fire("closeSession", params);
+        }
         let _ = self.events.send(EngineEvent::Finished(outcome)).await;
     }
 
     /// The receiver of events is gone: nobody reads this run, so the host stops it.
     fn abandon(&self) {
         self.connection
-            .fire("cancel", json!({ "sendId": self.send_id }));
+            .take_open_background_for_session(&self.session);
         self.connection
-            .fire("closeSession", json!({ "sessionId": self.session }));
+            .fire("cancel", json!({ "sendId": self.send_id }));
+        self.connection.fire(
+            "closeSession",
+            json!({ "sessionId": self.session, "force": true }),
+        );
     }
 
     /// The route ended without a `runDone`: the host is gone.
@@ -489,5 +544,14 @@ impl Run {
             ClosedReason::Shutdown | ClosedReason::Stopped => EngineOutcome::Cancelled,
             ClosedReason::Crash(_) | ClosedReason::Idle => host_stopped(),
         }
+    }
+}
+
+async fn recv_control(
+    controls: &mut Option<mpsc::UnboundedReceiver<RunControl>>,
+) -> Option<RunControl> {
+    match controls {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
     }
 }

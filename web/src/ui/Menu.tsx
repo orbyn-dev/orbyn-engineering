@@ -78,6 +78,9 @@ function MenuList({
   const [open, setOpen] = useState<{ item: MenuItem; x: number; y: number } | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  useEffect(() => {
+    if (closing) clearTimeout(hoverTimer.current);
+  }, [closing]);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -133,6 +136,9 @@ function MenuList({
         style={{ left: x, top: y, transformOrigin: origin, ...(minWidth ? { minWidth } : {}) }}
         data-origin={origin}
         onKeyDown={onKeyDown}
+        onPointerLeave={() => {
+          clearTimeout(hoverTimer.current);
+        }}
         {...closingProps(closing)}
       >
         {heading ? <div className="menu-heading" role="presentation">{heading}</div> : null}
@@ -155,6 +161,7 @@ function MenuList({
               data-option-on={item.checkbox && item.selected ? "" : undefined}
               onPointerEnter={(event) => {
                 clearTimeout(hoverTimer.current);
+                if (closing) return;
                 const button = event.currentTarget;
                 hoverTimer.current = setTimeout(() => {
                   if (item.children && !item.disabled) openSubmenu(item, button);
@@ -176,7 +183,7 @@ function MenuList({
               ) : null}
               {item.icon}
               {item.content ?? <span>{item.label}</span>}
-              {item.shortcut ? <span className="menu-shortcut">{item.shortcut}</span> : null}
+              {item.shortcut ? <kbd className="menu-shortcut">{item.shortcut}</kbd> : null}
               {(item.keepOpen || item.checkbox) && item.selected && !item.leadCheck ? <Check size={14} className="menu-check" aria-hidden /> : null}
               {item.children ? <ChevronRight size={14} className="menu-chev" aria-hidden /> : null}
             </button>
@@ -269,6 +276,8 @@ export function Menu({
   const dismiss = (cause: CloseCause, target?: EventTarget | null) => {
     if (closing || moved.current) return;
     moved.current = true;
+    // Do not cancel `afterOutsideClick` on menu unmount: non-Presence callers unmount
+    // synchronously inside `onClose()` while the trigger stays connected and expects focus return.
     moveFocus(focusReturn, cause, target);
     onClose();
   };

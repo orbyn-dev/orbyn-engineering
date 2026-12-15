@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import { useAsync } from "../../../../lib/useAsync";
 import { navigate, useRoute } from "../../../../product/state/route";
+import { useUi } from "../../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { ErrorState, Loading } from "../../../../product/ui/states";
 import type { AutopilotAreaEvent } from "../../../../generated/AutopilotAreaEvent";
@@ -29,10 +30,17 @@ export function useRepo(): { id: string; name: string; several: boolean } | "loa
   const route = useRoute();
   const projects = useWorkspace((now) => now.projects.data);
   const visible = useVisibleProjects();
+  const threadProject = useWorkspace((now) => route.name === "thread" ? now.threads[route.id]?.project_id : null);
+  const draftProject = useUi((now) => now.draftProject);
   if (!projects || !visible) return "loading";
   const repos = visible.filter((project) => project.is_git);
-  const wanted = route.name === "settings" ? route.repo : undefined;
-  const one = wanted ? projects.find((project) => project.id === wanted) : repos[0];
+  const wanted = route.name === "settings" || route.name === "crew" ? route.repo
+    : route.name === "project" ? route.projectId
+    : route.name === "new" ? route.projectId ?? draftProject
+    : route.name === "home" ? draftProject : threadProject;
+  const projectScope = route.name === "crew" || route.name === "project" || route.name === "thread" || route.name === "new" || route.name === "home";
+  const one = wanted ? (projectScope ? visible : repos).find((project) => project.id === wanted)
+    : repos[0] ?? (projectScope ? visible[0] : undefined);
   return one ? { id: one.id, name: one.name, several: repos.length > 1 } : null;
 }
 

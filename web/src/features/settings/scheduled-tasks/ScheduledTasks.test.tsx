@@ -5,8 +5,10 @@ import * as fixtures from "../../../../mock/fixtures";
 import { api } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
+import { wireWrites } from "../../../wire.test-support";
 import { installMockFetch } from "../../../test-support";
-import { ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTaskDefaults, ScheduledTasksPage, ScheduledTasksSection } from "./ScheduledTasks";
+import { cadence, nextFiring } from "./scheduleTime";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -39,14 +41,83 @@ it("opens the editor straight away from an Edit link", async () => {
   expect(await screen.findByRole("dialog", { name: "Edit scheduled task" })).toBeVisible();
 });
 
-it("drops a link to a task that no longer exists without opening an editor", async () => {
+it.each(["#/settings/tasks", "#/tasks"])("keeps the linked task from %s in Work after Edit, Cancel and reload", async (base) => {
   ready();
-  window.location.hash = "#/settings/tasks?task=gone";
+  const detail = `${base}?task=task-review`;
+  window.location.hash = detail;
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  const user = userEvent.setup();
+  const Page = ScheduledTasksPage;
+  const canonical = "#/tasks?task=task-review";
+  const view = render(<Page />);
+  expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
+  expect(window.location.hash).toBe(detail);
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+  expect(window.location.hash).toBe(`${canonical}&edit=1`);
+  await user.type(within(dialog).getByLabelText("Name"), " draft");
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(window.location.hash).toBe(canonical);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Daily review" })).toBeVisible();
+  view.unmount();
+  render(<Page />);
+  expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Scheduled tasks" }));
+  expect(await screen.findByRole("table", { name: "Tasks" })).toBeVisible();
+  expect(window.location.hash).toBe("#/tasks");
+  expect(wireWrites()).toEqual([]);
+});
 
-  await waitFor(() => expect(window.location.hash).toBe("#/settings/tasks"));
-  expect(screen.queryByRole("dialog", { name: "Edit scheduled task" })).toBeNull();
+it.each(["", "&edit=1"])("explains unavailable tasks without silently changing the link (%s)", async (suffix) => {
+  ready();
+  const url = `#/settings/tasks?task=gone${suffix}`;
+  window.location.hash = url;
+  installMockFetch();
+  const user = userEvent.setup();
+  render(<ScheduledTasksSection />);
+  expect(await screen.findByText("Task unavailable")).toBeVisible();
+  expect(window.location.hash).toBe(url);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back to scheduled tasks" }));
+  expect(window.location.hash).toBe("#/settings/tasks");
+  expect(await screen.findByRole("table", { name: "Tasks" })).toBeVisible();
+});
+
+it("keeps the saved UTC offset when editing a fixed schedule on a different device", async () => {
+  ready();
+  window.location.hash = "#/settings/tasks?task=task-elsewhere&edit=1";
+  vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-345);
+  installMockFetch();
+  const user = userEvent.setup();
+  const view = render(<ScheduledTasksSection />);
+  const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+  expect(within(dialog).getByText(/Fixed at UTC\+00:00/)).toBeVisible();
+  await user.type(within(dialog).getByLabelText("Name"), " updated");
+  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => {
+    const call = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith("/api/tasks/task-elsewhere") && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body)).schedule).toMatchObject({ kind: "fixed_time", time: "09:00", utc_offset_minutes: 0 });
+  });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(window.location.hash).toBe("#/tasks?task=task-elsewhere");
+  expect(await screen.findByRole("heading", { name: "Explain the event log updated" })).toBeVisible();
+  view.unmount();
+  render(<ScheduledTasksSection />);
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const reopened = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+  expect(within(reopened).getByLabelText("Name")).toHaveValue("Explain the event log updated");
+  expect(within(reopened).getByText(/Fixed at UTC\+00:00/)).toBeVisible();
+});
+
+it("displays a fixed offset and shifts the supplied next instant across midnight", () => {
+  const task = fixtures.scheduledTasks().find((entry) => entry.schedule.kind === "fixed_time")!;
+  task.schedule.utc_offset_minutes = -210;
+  task.next_run_at = "2026-12-01T03:15:00Z";
+  expect(cadence(task.schedule)).toBe("Weekdays at 09:00 · UTC−03:30");
+  expect(nextFiring(task)).toBe("2026-11-30 23:45 UTC−03:30");
+  expect(nextFiring({ ...task, enabled: false })).toBe("Paused");
+  expect(nextFiring({ ...task, next_run_at: null })).toBe("Not reported");
 });
 
 it("s-x-task-edit: deletes a task only after the second question inside Edit", async () => {
@@ -130,10 +201,10 @@ it("s-x-task-history: names each of the eight outcomes and gives a refused or sk
 it("draws Interrupted, Refused and Skipped as neutral marks: only Failed is red and Running blue", async () => {
   await openIncomingHook();
   const runs = await screen.findByRole("table", { name: "Runs" });
-  const pill = (label: string) => within(runs).getByText(label).closest(".set-pill");
-  for (const label of ["Interrupted", "Refused", "Skipped", "Cancelled", "Queued"]) expect(pill(label)).toHaveProperty("className", "set-pill");
-  expect(pill("Failed")).toHaveClass("bad");
-  expect(pill("Running")).toHaveClass("blue");
+  const pill = (label: string) => within(runs).getByText(label).closest(".native-status-pill");
+  for (const label of ["Interrupted", "Refused", "Skipped", "Cancelled", "Queued"]) expect(pill(label)).toHaveAttribute("data-tone", "idle");
+  expect(pill("Failed")).toHaveAttribute("data-tone", "failed");
+  expect(pill("Running")).toHaveAttribute("data-tone", "working");
 });
 
 it("s-x-tasks-list: lists each task with when it runs and nothing under it but the schedule", async () => {
@@ -166,11 +237,12 @@ it("s-x-task-deliveries-outcomes: answers a delivery as 202 Accepted or 200 with
   const table = await screen.findByRole("table", { name: "Deliveries" });
   const answers = ["202 Accepted", "200 Bad signature", "200 Filtered out", "200 Duplicate", "200 Stale", "200 Disabled", "200 Failed"];
   expect(answers.map((text) => within(table).getByText(text).textContent)).toEqual(answers);
-  expect(within(table).getByText("200 Bad signature")).toHaveAttribute("title", "The signature didn’t match. Nothing ran.");
-  expect(within(table).getByText("200 Stale")).toHaveAttribute("title", "Too old to run. Nothing ran.");
-  expect(within(table).getByText("200 Failed")).toHaveAttribute("title", "Accepted, but the run failed.");
-  expect(within(table).getByText("200 Failed")).toHaveClass("bad");
-  expect(within(table).getByText("200 Bad signature")).not.toHaveClass("bad");
+  const deliveryPill = (text: string) => within(table).getByText(text).closest(".native-status-pill") as HTMLElement;
+  expect(deliveryPill("200 Bad signature").closest("[title]")).toHaveAttribute("title", "The signature didn’t match. Nothing ran.");
+  expect(deliveryPill("200 Stale").closest("[title]")).toHaveAttribute("title", "Too old to run. Nothing ran.");
+  expect(deliveryPill("200 Failed").closest("[title]")).toHaveAttribute("title", "Accepted, but the run failed.");
+  expect(deliveryPill("200 Failed")).toHaveAttribute("data-tone", "failed");
+  expect(deliveryPill("200 Bad signature")).not.toHaveAttribute("data-tone", "failed");
 });
 
 it("s-x-task-webhook-none: with no address yet, the deliveries tab says there are none and how to get some", async () => {
@@ -225,7 +297,9 @@ it("s-tasks: shows the two task defaults on the settings page, with Run while cl
   ready();
   window.location.hash = "#/settings/tasks";
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTaskDefaults />);
+  expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+  expect(screen.queryByRole("table", { name: "Tasks" })).toBeNull();
   expect(await screen.findByRole("switch", { name: "Skip a run when a limit is near" })).toBeVisible();
   expect(screen.getByText("Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Notify when a run finishes or fails" })).toBeChecked();
@@ -319,12 +393,14 @@ it.each([["", 30], ["1.5", 30], ["4294967296", 30]])(
 it("offers the projects the rest of the app lists, choosing the first", async () => {
   installMockFetch();
   await useWorkspace.getState().refreshAll();
-  const { dialog } = await openNewTask();
-  const picker = within(dialog).getByRole("combobox", { name: "Project" });
-  expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual(
+  const { user, dialog } = await openNewTask();
+  const picker = within(dialog).getByRole("button", { name: "Project" });
+  expect(picker).toHaveTextContent(fixtures.projects[0]!.name);
+  await user.click(picker);
+  expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual(
     fixtures.projects.map((project) => project.name),
   );
-  expect(picker).toHaveValue("p-app");
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: fixtures.projects[0]!.name }));
 });
 
 it("leaves the skills library and scratch projects out of the Project list, as every other list does", async () => {
@@ -335,9 +411,10 @@ it("leaves the skills library and scratch projects out of the Project list, as e
     engines: { data: fixtures.engines, error: null, loading: false },
   });
   installMockFetch();
-  const { dialog } = await openNewTask();
-  const picker = within(dialog).getByRole("combobox", { name: "Project" });
-  expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual(
+  const { user, dialog } = await openNewTask();
+  const picker = within(dialog).getByRole("button", { name: "Project" });
+  await user.click(picker);
+  expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual(
     fixtures.projects.map((project) => project.name),
   );
 });
@@ -353,7 +430,7 @@ it("keeps an edited task's own project, and Save, even when that project is not 
   render(<ScheduledTasksSection />);
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled();
-  expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveValue("p-app");
+  expect(within(dialog).getByRole("button", { name: "Project" })).toHaveTextContent("This task's project");
 });
 
 it("uses the projects when the workspace read answers after the dialog opens, and says it is still reading until then", async () => {
@@ -362,16 +439,17 @@ it("uses the projects when the workspace read answers after the dialog opens, an
     engines: { data: fixtures.engines, error: null, loading: false },
   });
   installMockFetch();
-  const { dialog } = await openNewTask();
-  const picker = within(dialog).getByRole("combobox", { name: "Project" });
-  expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual(["Loading projects…"]);
+  const { user, dialog } = await openNewTask();
+  const picker = within(dialog).getByRole("button", { name: "Project" });
+  expect(picker).toHaveTextContent("Loading projects…");
   const save = within(dialog).getByRole("button", { name: "Save task" });
   expect(save).toBeDisabled();
   expect(save).toHaveAccessibleDescription("Save task needs a name, what the agent should do and a project.");
 
   act(() => useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } }));
-  await waitFor(() => expect(picker).toHaveValue("p-app"));
-  expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual(
+  await waitFor(() => expect(picker).toHaveTextContent(fixtures.projects[0]!.name));
+  await user.click(picker);
+  expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual(
     fixtures.projects.map((project) => project.name),
   );
 });
@@ -381,10 +459,9 @@ it("with no projects, says to add one first and keeps Save's reason visible and 
   mock.reset("empty");
   await useWorkspace.getState().refreshAll();
   const { user, dialog } = await openNewTask();
-  const picker = within(dialog).getByRole("combobox", { name: "Project" });
-  expect(picker).toHaveAttribute("required");
-  expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual(["No projects yet"]);
-  expect(picker).toHaveAccessibleDescription("No projects yet. Add one in Settings › Projects, then come back.");
+  const picker = within(dialog).getByRole("button", { name: "Project" });
+  expect(picker).toHaveTextContent("No projects yet");
+  expect(within(dialog).getByText("No projects yet. Add one in Settings › Projects, then come back.")).toBeVisible();
   const save = within(dialog).getByRole("button", { name: "Save task" });
   expect(save).toBeDisabled();
   expect(save).toHaveAccessibleDescription("Save task needs a name, what the agent should do and a project.");
@@ -431,4 +508,22 @@ it("s-x-tasks-states: shows New task once while the list is empty (the empty sta
   render(<ScheduledTasksSection />);
   await screen.findByRole("table", { name: "Tasks" });
   expect(screen.getAllByRole("button", { name: "New task" })).toHaveLength(1);
+});
+
+it("task-new: switching Schedule to At a time reveals the Time input and Days checkboxes", async () => {
+  ready();
+  installMockFetch();
+  const { user, dialog } = await openNewTask();
+  const scope = within(dialog);
+  const schedule = scope.getByRole("button", { name: "Schedule" });
+  await user.click(schedule);
+  expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Every few minutes", "At a time", "From a webhook", "After another thread",
+  ]);
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "At a time" }));
+  expect(scope.getByLabelText("Time")).toHaveValue("09:00");
+  const days = scope.getByRole("group", { name: "Days, none for every day" });
+  expect(within(days).getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual([
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+  ]);
 });

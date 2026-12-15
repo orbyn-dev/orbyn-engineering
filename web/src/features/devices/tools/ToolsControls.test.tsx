@@ -112,8 +112,8 @@ it("shows the location empty state with both fields empty and Set disabled", asy
   renderDrawer("location", "ios", {
     location: { place: null, latitude: null, longitude: null, places: ["Cupertino", "London"] },
   });
-  const place = await screen.findByRole("combobox", { name: "Place" });
-  expect(place).toHaveValue("None");
+  const place = await screen.findByRole("button", { name: "Place" });
+  expect(place).toHaveTextContent("None");
   expect(screen.getByRole("textbox", { name: "Latitude" })).toHaveValue("");
   expect(screen.getByRole("textbox", { name: "Longitude" })).toHaveValue("");
   expect(screen.getByText("Unknown")).toBeVisible();
@@ -123,10 +123,12 @@ it("shows the location empty state with both fields empty and Set disabled", asy
 it("sets a preset place and typed coordinates as one change each", async () => {
   const { tools } = renderDrawer("location");
   const user = userEvent.setup();
-  const place = await screen.findByRole("combobox", { name: "Place" });
-  await user.selectOptions(place, "Tokyo");
+  const place = await screen.findByRole("button", { name: "Place" });
+  await user.click(place);
+  await user.click(screen.getByRole("option", { name: "Tokyo" }));
   await waitFor(() => expect(tools.writes).toContainEqual({ type: "location", place: "Tokyo" }));
-  await user.selectOptions(place, "None");
+  await user.click(place);
+  await user.click(screen.getByRole("option", { name: "None" }));
   await waitFor(() => expect(tools.writes).toContainEqual({ type: "location", place: null }));
   await user.type(screen.getByRole("textbox", { name: "Latitude" }), "52.52");
   await user.type(screen.getByRole("textbox", { name: "Longitude" }), "13.405");
@@ -140,10 +142,11 @@ it("shows the service's sentence, and re-enables the controls, when Android cann
   setDeviceToolsApi(tools);
   render(<DeviceToolsDrawer device={pixel()} initialTab="location" onClose={() => {}} />);
   const user = userEvent.setup();
-  const place = await screen.findByRole("combobox", { name: "Place" });
-  await user.selectOptions(place, "None");
+  const place = await screen.findByRole("button", { name: "Place" });
+  await user.click(place);
+  await user.click(screen.getByRole("option", { name: "None" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("This device cannot do that.");
-  expect(screen.getByRole("combobox", { name: "Place" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Place" })).toBeEnabled();
 });
 
 it("draws Unknown for every unreadable field, with usable controls and the permissions help line", async () => {

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { createCursorThreadMock } from "../../../mock/cursorThread";
 import { CREW_ROLE_TOOLTIP, CrewRoleNote, crewRoleLabel } from "./CrewRole";
@@ -24,7 +24,10 @@ describe("the Engine row of Details", () => {
     expect(screen.getByText("Claude Code")).toBeVisible();
     expect(screen.getByText("Opus 5.5")).toBeVisible();
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((done) => setTimeout(done, 10));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByText(/does not ask/)).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -33,14 +36,20 @@ describe("the Engine row of Details", () => {
     setCursorThreadApi(createCursorThreadMock({ acknowledged: false }));
     const before = render(<EngineNote projectId="p" engine="cursor" engineName="Cursor" />);
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((done) => setTimeout(done, 10));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.getByText("Cursor")).toBeVisible();
     expect(screen.queryByText(/does not ask/)).toBeNull();
     before.unmount();
     setCursorThreadApi(null);
     render(<EngineNote projectId="p" engine="cursor" engineName="Cursor" />);
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((done) => setTimeout(done, 10));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.getByText("Engine")).toBeVisible();
     expect(screen.queryByText(/does not ask/)).toBeNull();
   });

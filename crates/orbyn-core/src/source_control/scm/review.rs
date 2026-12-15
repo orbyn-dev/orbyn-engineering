@@ -6,12 +6,38 @@ use crate::error::{CoreError, Result};
 use crate::source_control::forge::{self, fetch_pull};
 use orbyn_contracts::{
     AddPullComment, EditPullComment, MergePull, PullBulkResult, PullCandidate, PullRequestDetail,
-    ReactPullComment, SetPullPeople, SubmitReview, UpdatePull,
+    PullWorkItems, ReactPullComment, SetFilesViewed, SetPullPeople, SetPullWorkItem, SubmitReview,
+    UpdatePull,
 };
 use serde_json::json;
 use std::path::Path;
 
 impl Core {
+    pub async fn pull_work_items(&self, project_id: &str, number: u64) -> Result<PullWorkItems> {
+        let (project, forge) = self.pull_site(project_id).await?;
+        forge::pull_work_items(forge, Path::new(&project.path), number).await
+    }
+
+    pub async fn set_pull_work_item(
+        &self,
+        project_id: &str,
+        number: u64,
+        change: &SetPullWorkItem,
+        actor: &str,
+    ) -> Result<PullWorkItems> {
+        let (project, forge) = self.pull_site(project_id).await?;
+        self.scm_audit(
+            actor,
+            "git.pull_work_item",
+            &format!("{number}/{}", change.id),
+            None,
+        )?;
+        let outcome =
+            forge::set_pull_work_item(forge, Path::new(&project.path), number, change).await;
+        self.scm_reads.pull_changed(project_id, number);
+        outcome
+    }
+
     pub async fn comment_pull(
         &self,
         project_id: &str,
@@ -274,8 +300,57 @@ impl Core {
         viewed: bool,
         actor: &str,
     ) -> Result<()> {
+        self.set_files_viewed_at(
+            project_id,
+            number,
+            &SetFilesViewed {
+                paths: paths.to_vec(),
+                viewed,
+                expected_head: None,
+                viewed_scope: None,
+            },
+            actor,
+        )
+        .await
+    }
+
+    pub async fn set_files_viewed_at(
+        &self,
+        project_id: &str,
+        number: u64,
+        request: &SetFilesViewed,
+        actor: &str,
+    ) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
         let repo_id = self.pull_repo_id(project_id);
+        let paths = request.paths.as_slice();
+        let viewed = request.viewed;
+        if forge::viewed::scoped(forge) {
+            let head = request
+                .expected_head
+                .as_deref()
+                .ok_or(CoreError::PullHeadChanged)?;
+            let scope = request
+                .viewed_scope
+                .as_deref()
+                .ok_or(CoreError::PullHeadChanged)?;
+            let read = forge::viewed::read(
+                forge,
+                Path::new(&project.path),
+                project_id,
+                &repo_id,
+                number,
+                Some(head),
+            )
+            .await?;
+            let verified = read.verified_scope(Some(scope), paths)?;
+            return self
+                .store
+                .set_files_viewed(project_id, verified, number, paths, viewed);
+        }
+        if request.expected_head.is_some() || request.viewed_scope.is_some() {
+            return Err(CoreError::PullHeadChanged);
+        }
         if forge != forge::Forge::GitHub || paths.is_empty() {
             return self
                 .store

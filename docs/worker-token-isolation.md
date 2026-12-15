@@ -5,7 +5,7 @@ the service stops an engine process that runs as the person from calling routes 
 
 ## The problem
 
-One credential opens all of `/api`, `/agui` and `/ws`: the per-launch service token (`crates/orbynd/src/http/access.rs`,
+One credential opens all of `/api`, `/agui` and `/ws`: the per-launch service token (`crates/orbynd/src/http/access/mod.rs`,
 `require_auth`). `orbynd` writes it to `<data>/service.json` (`main.rs`, `SERVICE_FILE`) so the `orbyn` CLI can find it
 (`bin/orbyn.rs`, `Service::find`), and sends it to the desktop shell on the ready line. The file is mode 0600 on Unix
 (`util::write_private_atomic`); on Windows no ACL is set, so it keeps the data folder's. Any process of the same OS user

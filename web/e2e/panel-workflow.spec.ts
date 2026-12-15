@@ -1,0 +1,187 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const panel = (page: Page) => page.getByRole("complementary", { name: "Thread context" });
+
+async function openTool(page: Page, tool: string) {
+  await panel(page).getByRole("button", { name: "Open a tab" }).click();
+  await page.getByRole("menu", { name: "Open a tab" }).getByRole("menuitem", { name: new RegExp(`^${tool}`) }).click();
+  await expect(panel(page).getByRole("tablist", { name: "Panel tabs" }).getByRole("tab", { name: tool })).toHaveAttribute("aria-selected", "true");
+}
+
+test("panel-workflow: review, edit, check Terminal and Browser, then recover the diff and unsaved file", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true, projectFolders: true })));
+  const patch = ["@@ -0,0 +1,120 @@", ...Array.from({ length: 120 }, (_, index) => `+line ${index + 1}`), ""].join("\n");
+  await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, (route) => route.fulfill({
+    json: [
+      { path: "src/first.ts", patch: "@@ -0,0 +1 @@\n+first\n", status: "added", additions: 1, deletions: 0 },
+      { path: "src/second.ts", patch, status: "added", additions: 120, deletions: 0 },
+    ],
+  }));
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  await openTool(page, "Changes");
+  const changed = panel(page).getByRole("button", { name: /^Added src\/second\.ts/ });
+  await changed.click();
+  const main = panel(page).locator(".x2main");
+  await main.evaluate((element) => { element.scrollTop = 300; });
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
+  const actions = panel(page).getByRole("button", { name: "Actions for src/second.ts" });
+  await actions.click();
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
+  await page.getByRole("menuitem", { name: "Open in tab" }).click();
+  const editor = panel(page).getByRole("textbox", { name: "Edit src/second.ts" });
+  await editor.fill("unsaved draft");
+  await expect(panel(page).getByRole("tab", { name: "second.ts, unsaved changes" })).toBeVisible();
+  await openTool(page, "Terminal");
+  await expect(panel(page).locator(".terminal-drawer-body")).toBeVisible();
+  await openTool(page, "Browser");
+  await expect(panel(page).getByLabel("Search or enter URL")).toBeVisible();
+  await openTool(page, "Changes");
+  await expect(changed).toHaveAttribute("aria-current", "true");
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
+  // Jump from the last match back to the first. The sticky toolbar must not cover it.
+  const filter = panel(page).getByRole("searchbox", { name: "Filter files" });
+  await filter.press("Control+f");
+  const find = panel(page).getByRole("searchbox", { name: "Find in diff" });
+  await find.fill("line ");
+  await find.press("ArrowUp");
+  await expect(panel(page).locator("mark[aria-current]")).toHaveText("line");
+  await expect.poll(() => main.evaluate((node) => node.scrollTop)).toBeGreaterThan(300);
+  await find.press("ArrowDown");
+  await expect.poll(() => main.evaluate((node) => {
+    const match = node.querySelector("mark[aria-current]")?.getBoundingClientRect();
+    const header = node.querySelector(".fh2")?.getBoundingClientRect();
+    return match && header ? match.top - header.bottom : -1;
+  })).toBeGreaterThanOrEqual(0);
+  await find.press("Escape");
+  const more = panel(page).getByRole("button", { name: "More tabs" });
+  await expect(more).toHaveAccessibleDescription(/attention needed/);
+  await more.press("Enter");
+  const file = page.getByRole("menuitem", { name: "second.ts, unsaved changes" });
+  await expect(file).toContainText("Unsaved");
+  await file.press("Enter");
+  await expect(editor).toHaveValue("unsaved draft");
+  const tab = panel(page).getByRole("tab", { name: "second.ts, unsaved changes" });
+  await tab.press("Delete");
+  const dialog = page.getByRole("dialog", { name: "Save changes to second.ts?" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor).toHaveValue("unsaved draft");
+});
+
+const themes = [
+  ["light", { theme: "light" }],
+  ["dark", { theme: "dark", darkPreset: null }],
+  ["dim", { theme: "dark", darkPreset: "dim" }],
+] as const;
+
+for (const [name, theme] of themes) {
+  test(`panel-workflow: labelled tabs and long paths across all panel widths (${name})`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((prefs) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, panelOpen: true, projectFolders: true })), theme);
+    await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, (route) => route.fulfill({
+      json: ["src/auth/flows/redirect.ts", "tests/integration/fixtures/auth/redirect.ts"].map((path) => ({
+        path, patch: "@@ -1 +1 @@\n-return next;\n+return safePath(next);\n", status: "modified", additions: 1, deletions: 1,
+      })),
+    }));
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    const context = panel(page);
+    const capture = async (state: string) => {
+      await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
+      const path = info.outputPath(`${name}-${state}.png`);
+      await context.screenshot({ path, animations: "disabled" });
+      await info.attach(`${name}-${state}`, { path, contentType: "image/png" });
+    };
+    await expect(context.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
+    await capture("empty");
+    for (const tool of ["Terminal", "Tools", "Activity", "Review", "Browser", "Changes"]) await openTool(page, tool);
+    await expect(context.getByRole("group", { name: "Patch" })).toBeVisible();
+    const handle = context.getByRole("separator", { name: "Resize panel" });
+    for (const width of [320, 380, 520, 720]) {
+      const box = await handle.boundingBox();
+      const bounds = await context.boundingBox();
+      if (!box || !bounds) throw new Error("Missing panel resize handle");
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + box.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width - width, y, { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(() => context.evaluate((node) => Math.round(node.getBoundingClientRect().width))).toBe(width);
+      await expect(context.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+      await expect.poll(() => context.locator(".ctx-tabs").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      if (width === 380) {
+        const label = context.getByRole("tab", { name: "Changes" }).locator(".ctx-tab-label");
+        await expect.poll(() => label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      }
+      await capture(String(width));
+      if (width === 380) {
+        for (const label of ["More tabs", "Open a tab"]) {
+          const button = context.getByRole("button", { name: label });
+          await button.click();
+          await expect(page.getByRole("menu", { name: label })).toBeVisible();
+          await capture(label === "More tabs" ? "more" : "add");
+          await page.keyboard.press("Escape");
+          await expect(button).toBeFocused();
+        }
+      }
+    }
+    await openTool(page, "Browser");
+    await page.context().setOffline(true);
+    await expect(context.getByText("You’re offline", { exact: true })).toBeVisible();
+    await capture("offline");
+  });
+}
+
+for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
+  test(`panel-workflow: ${mode} returns keyboard focus to the thread`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    const toggle = page.getByRole("button", { name: "Show side panel", exact: true });
+    await toggle.press("Enter");
+    await expect(panel(page)).toHaveAttribute("data-mode", mode);
+    const plus = panel(page).getByRole("button", { name: "Open a tab" });
+    await plus.press("Enter");
+    await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(plus).toBeFocused();
+    if (mode === "sheet") {
+      await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toHaveCount(0);
+      await panel(page).getByRole("button", { name: "Back to thread" }).press("Enter");
+    } else {
+      await page.keyboard.press("Escape");
+    }
+    await expect(panel(page)).toBeHidden();
+    await expect(toggle).toBeFocused();
+  });
+}
+
+for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Win32", "Control", "Ctrl+D"]] as const) {
+  test(`panel-workflow: launcher and maximise shortcuts under ${platform} keyboard emulation`, async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.addInitScript((value) => Object.defineProperty(navigator, "platform", { value }), platform);
+    // The dev mock has only a subset of orbynd's built-in keymap. Use the panel rules from settings/keybindings.rs.
+    await page.route("**/api/keybindings", (route) => route.fulfill({ json: {
+      path: "keybindings.json", issues: [], conflicts: [],
+      rules: [
+        { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus", remove: false },
+        { key: "mod+alt+shift+b", command: "rightPanel.maximize", when: "rightPanelOpen && !terminalFocus", remove: false },
+        { key: "mod+d", command: "diff.toggle", when: "!terminalFocus", remove: false },
+      ],
+    } }));
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    await page.getByRole("button", { name: "Show side panel" }).click();
+    await expect(panel(page)).toHaveAttribute("data-mode", "docked");
+    await page.keyboard.press(`${modifier}+t`);
+    const changes = page.getByRole("menuitem", { name: /^Changes/ });
+    await expect(changes.locator(".menu-shortcut")).toHaveText(shortcut);
+    await changes.press("Enter");
+    await expect(panel(page).getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press(`${modifier}+Alt+Shift+b`);
+    await expect(panel(page)).toHaveAttribute("data-maximized", "true");
+    await expect(panel(page).getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+    await page.keyboard.press(`${modifier}+Alt+Shift+b`);
+    await expect(panel(page)).not.toHaveAttribute("data-maximized", "true");
+    await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toBeVisible();
+  });
+}

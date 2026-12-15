@@ -3,14 +3,13 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use orbyn_contracts::{EngineLimits, LimitsOverview, LimitsUnavailable};
+use orbyn_contracts::{EngineLimits, LimitWindow, LimitsOverview, LimitsUnavailable, PooledWindow};
 use serde_json::Value;
 
-use super::{limit_windows, pool_windows};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::util::now;
 use crate::util::swr::Notify;
+use crate::util::{now, parse_time};
 
 #[derive(Default)]
 pub(super) struct LimitsReads {
@@ -104,4 +103,85 @@ impl Core {
             unavailable,
         })
     }
+}
+
+/// Claude's driver supplies sanitized windows; Codex supplies a `rateLimits`
+/// block with reset times as Unix seconds.
+pub(super) fn limit_windows(report: &Value) -> Vec<LimitWindow> {
+    if let Some(windows) = report.get("windows") {
+        return serde_json::from_value(windows.clone()).unwrap_or_default();
+    }
+    let Some(limits) = report.get("rateLimits") else {
+        return Vec::new();
+    };
+    ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|id| {
+            let window = limits.get(id)?;
+            let minutes = window.get("windowDurationMins").and_then(Value::as_u64);
+            Some(LimitWindow {
+                id: id.to_owned(),
+                label: window_label(minutes),
+                used_percent: window.get("usedPercent")?.as_f64()?,
+                window_minutes: minutes,
+                resets_at: window
+                    .get("resetsAt")
+                    .and_then(Value::as_i64)
+                    .and_then(rfc3339),
+            })
+        })
+        .collect()
+}
+
+fn rfc3339(unix: i64) -> Option<String> {
+    let at = time::OffsetDateTime::from_unix_timestamp(unix).ok()?;
+    at.format(&time::format_description::well_known::Rfc3339)
+        .ok()
+}
+
+fn window_label(minutes: Option<u64>) -> String {
+    match minutes {
+        Some(minutes) if minutes % 1440 == 0 && minutes >= 1440 => {
+            format!("{} days", minutes / 1440)
+        }
+        Some(minutes) if minutes % 60 == 0 && minutes >= 60 => format!("{} hours", minutes / 60),
+        Some(minutes) => format!("{minutes} minutes"),
+        None => "Window".to_owned(),
+    }
+}
+
+pub(super) fn pool_windows(engines: &[EngineLimits]) -> Vec<PooledWindow> {
+    let mut pooled: Vec<PooledWindow> = Vec::new();
+    for engine in engines {
+        for window in &engine.windows {
+            let slot = pooled.iter().position(|known| {
+                window.window_minutes.is_some() && known.window_minutes == window.window_minutes
+            });
+            let slot = slot.unwrap_or_else(|| {
+                pooled.push(PooledWindow {
+                    label: window.label.clone(),
+                    window_minutes: window.window_minutes,
+                    used_percent: 0.0,
+                    resets_at: None,
+                    engines: Vec::new(),
+                });
+                pooled.len() - 1
+            });
+            let entry = &mut pooled[slot];
+            entry.used_percent = entry.used_percent.max(window.used_percent);
+            if !entry.engines.contains(&engine.engine) {
+                entry.engines.push(engine.engine.clone());
+            }
+            entry.resets_at = match (entry.resets_at.take(), &window.resets_at) {
+                (Some(known), Some(new)) => Some(if parse_time(new) < parse_time(&known) {
+                    new.clone()
+                } else {
+                    known
+                }),
+                (known, new) => known.or_else(|| new.clone()),
+            };
+        }
+    }
+    pooled.sort_by_key(|window| window.window_minutes);
+    pooled
 }

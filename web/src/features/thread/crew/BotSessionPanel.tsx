@@ -11,18 +11,19 @@ import {
   botPillToneOf,
   botStatusLabelOf,
 } from "./botMapping";
+import { BotHelpersSection } from "./BotHelpersSection";
 import { BotSessionComposer } from "./BotSessionComposer";
 import { BotSessionTranscript } from "./BotSessionTranscript";
 import {
   isBotActiveState,
-  type BotSubWorkerItem,
+  type BotSessionPanelProps,
   type BotToolCallItem,
   type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import "./crewThread.css";
 
-export type { BotSubWorkerItem, BotToolCallItem, DelegatedBotSummaryExt };
+export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
 
 /** Flush interactive Bot Session view rendered inside a `PanelHost` `bot:<botId>` tab. */
 export function BotSessionPanel({
@@ -32,22 +33,12 @@ export function BotSessionPanel({
   worktree,
   ownedPaths,
   contextPercent,
-  subWorkers,
+  subagents,
+  helpers,
   toolCalls,
   onStop,
   onViewDiff,
-}: {
-  bot: DelegatedBotSummaryExt;
-  threadId?: string;
-  projectId: string;
-  worktree?: string | null;
-  ownedPaths?: readonly string[];
-  contextPercent?: number | null;
-  subWorkers?: readonly BotSubWorkerItem[];
-  toolCalls?: readonly BotToolCallItem[];
-  onStop?: (botId: string) => void;
-  onViewDiff?: () => void;
-}) {
+}: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
   const globalRoles = useCrewProfiles((state) => state.global.roles);
@@ -109,12 +100,15 @@ export function BotSessionPanel({
   const stripContextChip =
     pct !== null ? `Context ${pct}%` : waitingToStart ? "Waiting to start" : null;
   const canStop = Boolean(onStop && isBotActiveState(bot.state));
+  const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
+  const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
 
   return (
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
       <div className="crew-dhd">
         <div className="crew-dhd-main">
-          <BotFace role={role} state={state} size={24} halo animated={animated} />
+          <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
+            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind} />
           <span className="crew-dhd-name">{bot.bot_name}</span>
           <span className={pillClass}>
             <i className={botDotClassOf(role, bot)} aria-hidden="true" />
@@ -208,19 +202,7 @@ export function BotSessionPanel({
             ) : null}
           </div>
 
-          {subWorkers && subWorkers.length > 0 ? (
-            <div className="crew-dsub">
-              <span className="crew-dlabel">Sub-workers (max depth 1)</span>
-              <div className="crew-tcalls">
-                {subWorkers.map((worker) => (
-                  <div key={worker.id} className="crew-tc">
-                    <span className="crew-tc-code">{worker.label}</span>
-                    <span>{worker.status}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
+          <BotHelpersSection subagents={resolvedSubagents} helpers={resolvedHelpers} />
         </div>
       ) : null}
 
@@ -229,6 +211,7 @@ export function BotSessionPanel({
         entries={transcript.entries}
         runs={transcript.runs}
         runningTools={transcript.runningTools}
+        toolHeartbeat={transcript.toolHeartbeat}
         live={transcript.live}
         loading={transcript.loading}
         fallbackToolCalls={transcript.fallbackToolCalls}

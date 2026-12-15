@@ -1,7 +1,7 @@
 import { ChevronRight, FilePen, Plus, ShieldAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Project } from "../../../api/types";
-import { DRAFT_KEY, useDraftStore } from "../../../product/state/draftStore";
+import { DRAFT_KEY, hasNewDraft, useDraftStore } from "../../../product/state/draftStore";
 import { routeHref, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { ProjectBadge } from "../../../product/ui/badges";
@@ -50,22 +50,31 @@ export function DraftRow({ route }: { route: Route }) {
   const text = useUi((state) => state.drafts[DRAFT_KEY] ?? "");
   const projectId = useUi((state) => state.draftProject);
   const files = useDraftStore((state) => state.files);
-  if (route.name === "new" || route.name === "home" || (!text.trim() && files.length === 0)) return null;
+  const snapShots = useDraftStore((state) => state.snapShots);
+  const launch = useDraftStore((state) => state.launch);
+  const missingAttachments = useDraftStore((state) => state.missingAttachments);
+  if (route.name === "new" || route.name === "home" || (!text.trim() && !files.length && !snapShots.length && !missingAttachments && !launch)) return null;
   const discard = () => {
-    const { setDraft } = useUi.getState();
-    const { setFiles } = useDraftStore.getState();
+    const { setDraft, setPrefs, pushToast } = useUi.getState();
+    const { reuseWorktree, currentCheckout } = useDraftStore.getState();
+    if (launch?.phase === "sending") return;
     setDraft(DRAFT_KEY, "");
-    setFiles([]);
+    useDraftStore.setState({ files: [], snapShots: [], missingAttachments: false, launch: null, reuseWorktree: null, currentCheckout: false });
     pushUndo("Discarded", async () => {
+      if (hasNewDraft(useUi.getState().drafts[DRAFT_KEY])) {
+        pushToast("A newer draft is open. It was left unchanged.", "needs");
+        return;
+      }
+      setPrefs({ draftProject: projectId });
       setDraft(DRAFT_KEY, text);
-      setFiles(files);
+      useDraftStore.setState({ files, snapShots, missingAttachments, launch, reuseWorktree, currentCheckout });
     });
   };
   return (
     <li className="draft-row">
       <a className="thread-row" href={routeHref({ name: "new", projectId })}>
         <FilePen size={14} aria-hidden />
-        <span className="thread-row-title">{text.trim().split("\n")[0] || `${files.length} files`}</span>
+        <span className="thread-row-title">{text.trim().split("\n")[0] || (missingAttachments ? "Reattach files" : snapShots.length ? `${files.length + snapShots.length} attachments` : files.length ? `${files.length} files` : "Review send")}</span>
         <span className="row-trailing">
           <span className="row-rest">
             <span className="row-age">Unsent</span>
@@ -75,6 +84,7 @@ export function DraftRow({ route }: { route: Route }) {
               type="button"
               className="row-action"
               aria-label="Discard draft"
+              disabled={launch?.phase === "sending"}
               title="Discard draft"
               onClick={(event) => {
                 event.preventDefault();
@@ -167,6 +177,7 @@ export function FolderHeader({
   return (
     <li
       className="folder-head"
+      data-empty={count === 0 || undefined}
       data-file-over={drop.over || undefined}
       {...drop.handlers}
     >
@@ -198,8 +209,8 @@ export function FolderHeader({
       <a
         className="icon-btn folder-new"
         href={routeHref({ name: "new", projectId: project.id })}
-        aria-label={`New thread in ${project.name}`}
-        title={`New thread in ${project.name}`}
+        aria-label={`New chat in ${project.name}`}
+        title={`New chat in ${project.name}`}
       >
         <Plus size={14} aria-hidden />
       </a>

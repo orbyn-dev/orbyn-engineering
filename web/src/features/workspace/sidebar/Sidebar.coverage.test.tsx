@@ -148,12 +148,12 @@ describe("the flat thread list", () => {
     expect(screen.getByRole("link", { name: "Open Beta" })).toBeVisible();
   });
 
-  it("puts running threads on the Working shelf", () => {
+  it("keeps a running conversation in the same list exactly once", () => {
     const run = { id: "r1", thread_id: "t1", state: "running" as const, error: null, started_at: iso(-5000), ended_at: null };
     load([thread("t1", "Busy one", { active_run: run }), thread("t2", "Idle one")]);
     render(<Sidebar route={home} />);
-    const working = screen.getByText("Working", { selector: ".group-head span" }).closest(".group") as HTMLElement;
-    expect(within(working).getByRole("link", { name: /Busy one/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Working/ })).toBeNull();
+    expect(screen.getAllByRole("link", { name: /Busy one/ })).toHaveLength(1);
   });
 
   it("lists pinned threads with an Unpin mark that sends the unpin request", async () => {
@@ -325,22 +325,27 @@ describe("folders and Ledger", () => {
 });
 
 describe("quick jump and toolbar layout", () => {
-  it("places the Threads | Files switch in .sidebar-seg below the nav and drops the inline thread search toggle", () => {
+  it("keeps Work collapsed, with one project filter and no file-tree switch", async () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
-    const { container } = render(<Sidebar route={home} />);
-    expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
-    const nav = container.querySelector(".sidebar-nav")!;
-    const seg = container.querySelector<HTMLElement>(".sidebar-seg")!;
-    expect(nav.nextElementSibling).toBe(seg);
-    expect(within(seg).getByRole("tablist", { name: "Left bar view" })).toBeVisible();
+    const user = userEvent.setup();
+    render(<Sidebar route={home} />);
+    expect(screen.getByRole("button", { name: "Search" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "New chat" })).toHaveAttribute("href", "#/new");
+    const work = screen.getByRole("button", { name: "Work" });
+    expect(work).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Scheduled" })).toBeNull();
+    await user.click(work);
+    expect(work).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: "Scheduled" })).toHaveAttribute("href", "#/tasks");
+    expect(screen.getByRole("button", { name: "Active chats only" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "Toggle project files" })).toBeNull();
   });
 
   it("opens the command palette from the Quick jump trigger", async () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: /Quick jump/ }));
+    await user.click(screen.getByRole("button", { name: /^Search$/ }));
     expect(useUi.getState().palette).toBe("root");
   });
 
@@ -457,8 +462,8 @@ describe("selecting and acting on threads", () => {
     fireEvent.contextMenu(link(/Fix login/), { clientX: 4, clientY: 4 });
     const menu = await screen.findByRole("menu", { name: "Actions for Fix login" });
     const items = within(menu).getAllByRole("menuitem");
-    // "New thread on <branch>" rows come first when the project reports a branch; the frame draws none.
-    expect(items.map((item) => item.textContent?.trim() ?? "").filter((label) => !label.startsWith("New thread"))).toEqual([
+    // "New chat on <branch>" rows come first when the project reports a branch; the frame draws none.
+    expect(items.map((item) => item.textContent?.trim() ?? "").filter((label) => !label.startsWith("New chat"))).toEqual([
       "Pin thread",
       "Settle thread",
       "Snooze",
@@ -624,11 +629,11 @@ describe("dragging rows", () => {
 });
 
 describe("the file view", () => {
-  it("shows the Explorer in place of the thread list", () => {
+  it("shows chats even with a saved legacy Files preference", () => {
     useUi.setState({ leftBarView: "files" });
     load([thread("t1", "Fix login")]);
     render(<Sidebar route={home} />);
-    expect(screen.queryByRole("link", { name: /Fix login/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
+    expect(screen.getByRole("link", { name: /Fix login/ })).toBeVisible();
+    expect(screen.queryByRole("tree", { name: "Projects, worktrees and files" })).toBeNull();
   });
 });

@@ -9,6 +9,7 @@
 export interface Row {
   readonly line: number;
   readonly isDisposed?: boolean;
+  dispose?(): void;
 }
 
 export interface Position {
@@ -51,6 +52,12 @@ export function decodeCommandLine(raw: string): string {
 const exitOf = (value: string | undefined): number | null =>
   value !== undefined && /^-?\d+$/.test(value) ? Number(value) : null;
 
+const EMPTY_ROWS: ReadonlySet<Row> = new Set();
+
+function disposeRow(row: Row | null | undefined): void {
+  if (row && !row.isDisposed) row.dispose?.();
+}
+
 export class ShellMarks {
   private commands: ShellCommand[] = [];
   private commandStart: Position | null = null;
@@ -67,14 +74,23 @@ export class ShellMarks {
     if (ident !== 133 && ident !== 633) return;
     const [kind, ...rest] = data.split(";");
     switch (kind) {
-      case "A":
+      case "A": {
         this.closeRunning(at);
+        const start = this.commandStart;
         this.commandStart = null;
         this.commandLine = null;
+        if (start && !this.isRowReferenced(start.row)) disposeRow(start.row);
         return;
-      case "B":
-        this.commandStart = at();
+      }
+      case "B": {
+        const previous = this.commandStart;
+        const next = at();
+        this.commandStart = next;
+        if (previous && previous.row !== next.row && !this.isRowReferenced(previous.row)) {
+          disposeRow(previous.row);
+        }
         return;
+      }
       case "E":
         // Only 633 carries the command line; its optional nonce follows the line.
         if (ident === 633) this.commandLine = decodeCommandLine(rest[0] ?? "");
@@ -91,9 +107,18 @@ export class ShellMarks {
         const command = typed?.trim() ? typed.trim() : null;
         this.commands.push({ seq: this.next, command, outputStart: here.row, end: null, exitCode: null });
         this.next += 1;
-        if (this.commands.length > KEPT) this.commands.splice(0, this.commands.length - KEPT);
         this.commandStart = null;
         this.commandLine = null;
+        if (start && start.row !== here.row && !this.isRowReferenced(start.row)) {
+          disposeRow(start.row);
+        }
+        if (this.commands.length > KEPT) {
+          const evicted = this.commands.splice(0, this.commands.length - KEPT);
+          this.disposeRows(
+            evicted.flatMap((item) => [item.outputStart, item.end?.row]),
+            this.referencedRows(),
+          );
+        }
         return;
       }
       case "D": {
@@ -113,6 +138,45 @@ export class ShellMarks {
   private closeRunning(at: () => Position) {
     const running = this.commands.at(-1);
     if (running && running.end === null) running.end = at();
+  }
+
+  private referencedRows(): Set<Row> {
+    const kept = new Set<Row>();
+    if (this.commandStart) kept.add(this.commandStart.row);
+    for (const command of this.commands) {
+      kept.add(command.outputStart);
+      if (command.end) kept.add(command.end.row);
+    }
+    return kept;
+  }
+
+  private isRowReferenced(row: Row): boolean {
+    if (this.commandStart?.row === row) return true;
+    return this.commands.some((command) => command.outputStart === row || command.end?.row === row);
+  }
+
+  private disposeRows(rows: Iterable<Row | null | undefined>, kept: ReadonlySet<Row>): void {
+    const disposed = new Set<Row>();
+    for (const row of rows) {
+      if (!row || kept.has(row) || disposed.has(row)) continue;
+      disposed.add(row);
+      disposeRow(row);
+    }
+  }
+
+  /** Disposes all tracked markers and clears stored commands and prompt state. */
+  clear(): void {
+    const rows: (Row | undefined)[] = [this.commandStart?.row];
+    for (const command of this.commands) rows.push(command.outputStart, command.end?.row);
+    this.commands = [];
+    this.commandStart = null;
+    this.commandLine = null;
+    this.disposeRows(rows, EMPTY_ROWS);
+  }
+
+  /** Disposes all tracked markers; call during terminal teardown. */
+  dispose(): void {
+    this.clear();
   }
 
   /**

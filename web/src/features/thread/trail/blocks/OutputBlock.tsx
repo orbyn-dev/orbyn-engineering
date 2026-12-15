@@ -11,7 +11,7 @@ import {
   isDroppedOutputNotice,
   lineCount,
   parseDroppedMetadata,
-} from "../../toolCalls";
+} from "../../tools/toolCalls";
 import { MoreBar } from "./BlockParts";
 
 export function OutputBlock({ item, running }: { item: ToolItem; running: boolean }) {
@@ -79,7 +79,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
     <>
       <div
         ref={scroller}
-        tabIndex={mode.includes("scr") ? 0 : undefined}
+        tabIndex={mode.includes("scr") || (!wrap && wide) ? 0 : undefined}
         className={`co ${mode} ${wrap ? "" : "nowrap"}`}
         onScroll={(event) => {
           const element = event.currentTarget;
@@ -100,6 +100,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
         <>
           <MoreBar
             icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
+            expanded={all}
             label={all ? "Show less" : `Show all ${lines} lines`}
             note={all ? `${lines} lines · scrolls here` : `Fades after ${LINES_SHOWN} lines`}
             onClick={() => setAll(!all)}
@@ -107,7 +108,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
           <MoreBar
             icon={<ScrollText size={14} aria-hidden />}
             label="Open full log"
-            note={`${lines - LINES_SHOWN} more lines`}
+            note={all ? `${lines} lines` : `${lines - LINES_SHOWN} more lines`}
             onClick={() => setLog(true)}
           />
         </>

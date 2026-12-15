@@ -1,12 +1,13 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AccountView } from "../../generated/AccountView";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Failure } from "./Card";
 import { ConfirmItsYou } from "./ConfirmItsYou";
 import { NETWORK_TEXT, problemOf } from "./problem";
+import { useVisibilityPoll } from "./useCountdown";
 
 const changes = (count: number) => `${count} settings ${count === 1 ? "change" : "changes"}`;
 
@@ -89,19 +90,23 @@ export function SignOutDialog({ view, reload, onClose, onDone }: { view: Account
     }
   };
 
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  const syncing = phase === "syncing";
+  const uploaded = syncing && (view.sync.waiting === 0 || (view.sync.last_synced ?? 0) > (startedWith.current ?? 0));
+  useVisibilityPoll(syncing && !uploaded, 1000, () => reloadRef.current());
+
   // Sync now only wakes the worker. Wait until nothing is waiting, or a newer sync shows, then sign out.
   useEffect(() => {
-    if (phase !== "syncing") return;
-    const uploaded = view.sync.waiting === 0 || (view.sync.last_synced ?? 0) > (startedWith.current ?? 0);
+    if (!syncing) return;
     if (uploaded) {
       void finish(false);
       return;
     }
-    const again = setInterval(reload, 1000);
     const giveUp = setTimeout(() => { setPhase("stuck"); setBusy(false); }, Math.max(0, deadline.current - Date.now()));
-    return () => { clearInterval(again); clearTimeout(giveUp); };
+    return () => clearTimeout(giveUp);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, view.sync.waiting, view.sync.last_synced]);
+  }, [syncing, uploaded]);
 
   const stops = ["Settings sync", "Access to your account on this computer", "This device’s keys and its sealed sync copy, deleted from this computer"];
   const choice = (
@@ -129,7 +134,7 @@ export function SignOutDialog({ view, reload, onClose, onDone }: { view: Account
   }
   if (phase === "failed") {
     return (
-      <Dialog title={title} onClose={onClose} footer={<Button tone="primary" onClick={onClose}>OK</Button>}>
+      <Dialog title={title} onClose={onClose} footer={<NativeButton variant="primary" onClick={onClose}>OK</NativeButton>}>
         <Failure>{problem}</Failure>
       </Dialog>
     );
@@ -143,15 +148,15 @@ export function SignOutDialog({ view, reload, onClose, onDone }: { view: Account
         busy={signingOut}
         footer={
           <>
-            <Button onClick={onClose} disabled={signingOut} data-dialog-focus>Cancel</Button>
-            {stuck ? <Button tone="danger" onClick={() => void finish(false)} disabled={busy}>Sign out, keep changes</Button> : null}
+            <NativeButton onClick={onClose} disabled={signingOut} data-dialog-focus>Cancel</NativeButton>
+            {stuck ? <NativeButton variant="danger" onClick={() => void finish(false)} disabled={busy}>Sign out, keep changes</NativeButton> : null}
           </>
         }
       >
         {stuck ? (
           <p>Couldn’t finish syncing. Your changes are kept on this computer and sync the next time you sign in.</p>
         ) : (
-          <p className="ac-wait" role="status"><Loader2 size={12} className="spin" aria-hidden />Syncing your changes before signing out…</p>
+          <p className="ac-wait" role="status"><Loader2 size={12} strokeWidth={1.5} className="spin" aria-hidden />Syncing your changes before signing out…</p>
         )}
         {problem ? <Failure>{problem}</Failure> : null}
       </Dialog>
@@ -164,9 +169,9 @@ export function SignOutDialog({ view, reload, onClose, onDone }: { view: Account
       busy={busy}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy} data-dialog-focus>Cancel</Button>
-          {waiting > 0 && !offline ? <Button onClick={() => void syncFirst()} disabled={busy}>Sync now, then sign out</Button> : null}
-          <Button tone="danger" onClick={run} disabled={busy}>Sign out</Button>
+          <NativeButton onClick={onClose} disabled={busy} data-dialog-focus>Cancel</NativeButton>
+          {waiting > 0 && !offline ? <NativeButton onClick={() => void syncFirst()} disabled={busy}>Sync now, then sign out</NativeButton> : null}
+          <NativeButton variant="danger" onClick={run} disabled={busy}>Sign out</NativeButton>
         </>
       }
     >
@@ -189,8 +194,8 @@ export function SignOutEverywhere({ view, devices, onClose, onDone, onThisComput
         onClose={onClose}
         footer={
           <>
-            <Button onClick={onThisComputer}>Sign out of this computer only</Button>
-            <Button tone="primary" onClick={onClose}>OK</Button>
+            <NativeButton onClick={onThisComputer}>Sign out of this computer only</NativeButton>
+            <NativeButton variant="primary" onClick={onClose}>OK</NativeButton>
           </>
         }
       >
@@ -218,8 +223,8 @@ export function SignOutEverywhere({ view, devices, onClose, onDone, onThisComput
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose} data-dialog-focus>Cancel</Button>
-          <Button tone="danger" onClick={() => setConfirming(true)}>Sign out everywhere</Button>
+          <NativeButton onClick={onClose} data-dialog-focus>Cancel</NativeButton>
+          <NativeButton variant="danger" onClick={() => setConfirming(true)}>Sign out everywhere</NativeButton>
         </>
       }
     >

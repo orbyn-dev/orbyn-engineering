@@ -3,11 +3,8 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, 
 import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button, LinkButton } from "../../../ui/controls";
-import { CrewDiskFloor } from "../autopilot/approvals/CrewDiskFloor";
-import { BacktestEntry, EscapesEntry } from "../autopilot/approvals/CrewEntries";
-import { CapacityEntry } from "../capacity/live/CapacityEntry";
-import { OracleEntry } from "../oracle/live/OracleEntry";
+import { LinkButton } from "../../../ui/controls";
+import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -22,23 +19,31 @@ import {
   isAuthoritativeEngineModels,
   normalizeProviderName,
   useCrewProfiles,
+  useCrewProfileWrites,
   type BotAnimMode,
   type CrewRoleConfig,
   type CrewThreadMode,
   type ProjectCrewProfile,
   type WorktreeCleanup,
 } from "../home/crewProfileStore";
+import { DeviceNotifications } from "../notify/DeviceNotifications";
 import { CrewTemplateTable } from "./CrewTemplateTable";
 import "./crewSettings.css";
 
 const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
+const WORKTREE_CLEANUP_OPTIONS: readonly NativeSelectOption[] = [
+  { value: "on_archive", label: "When thread is archived" },
+  { value: "on_complete", label: "When task finishes" },
+  { value: "manual", label: "Manually" },
+];
 
-function SettingLine({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
+function SettingLine({ id, title, description, scope, children }: { id?: string; title: string; description: string; scope?: string; children: ReactNode }) {
   return (
     <div id={id} tabIndex={id ? -1 : undefined} className="crew-setting-row">
       <div className="crew-setting-text">
         <span className="crew-setting-title">{title}</span>
         <span className="crew-setting-desc">{description}</span>
+        {scope ? <span className="crew-setting-desc">{scope}</span> : null}
       </div>
       <div className="crew-setting-control">{children}</div>
     </div>
@@ -47,6 +52,10 @@ function SettingLine({ id, title, description, children }: { id?: string; title:
 
 function CrewSegmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { value: T; label: string }[]; onChange(value: T): void }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+  }, []);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
     if (step === 0) return;
@@ -55,7 +64,11 @@ function CrewSegmented<T extends string>({ label, value, options, onChange }: { 
     const nextOption = options[(currentIndex + step + options.length) % options.length];
     if (!nextOption || nextOption.value === value) return;
     onChange(nextOption.value);
-    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    });
   };
 
   return (
@@ -98,6 +111,17 @@ function CrewAdvancedGroup({ id, label, summary, defaultOpen = false, children }
       </div>
     </section>
   );
+}
+
+function CrewSaveFeedback({ projectId, label }: { projectId: string | null; label: string }) {
+  const status = useCrewProfileWrites((writes) => writes.get(projectId));
+  if (!status) return null;
+  if (status.state === "failed") {
+    return <div role="alert" className="field-error">
+      Couldn’t save changes for {label}. <NativeButton variant="secondary" size="sm" onClick={status.retry}>Retry</NativeButton>
+    </div>;
+  }
+  return <span role="status" className="crew-setting-desc">{label} · {status.state === "saving" ? "Saving…" : "Saved"}</span>;
 }
 
 export function CrewSettingsPage() {
@@ -169,6 +193,10 @@ export function CrewSettingsPage() {
     hasProjectOverride && scopedProfile?.defaultThreadMode
       ? scopedProfile.defaultThreadMode
       : global.defaultThreadMode;
+  const modeOverridden = hasProjectOverride && scopedProfile?.defaultThreadMode != null;
+  const modeScope = selectedProject
+    ? `${selectedProject.name} · ${activeDefaultThreadMode === "team" ? "Team" : "Solo"} · ${modeOverridden ? "Project override" : "Inherited"}`
+    : "Applies to projects without a mode override";
   const activeTurnLimit =
     hasProjectOverride && scopedProfile?.turnLimit
       ? scopedProfile.turnLimit
@@ -260,6 +288,14 @@ export function CrewSettingsPage() {
             ? "Using global defaults"
             : "Not set up yet";
 
+  const scopeBadgeTone: StatusPillTone = !isProjectScope
+    ? "idle"
+    : storedProjectProfile?.status === "probing" || hasProjectOverride
+      ? "working"
+      : storedProjectProfile?.status === "proposed" || !storedProjectProfile || storedProjectProfile.status === "unconfigured"
+        ? "waiting"
+        : "idle";
+
   const templateSubtitle = !isProjectScope
     ? "Applies to projects using global defaults"
     : hasProjectOverride
@@ -275,25 +311,36 @@ export function CrewSettingsPage() {
       <section className="crew-scope-bar" role="region" aria-label="Settings scope">
         <div className="crew-scope-left">
           <label htmlFor={scopeSelectId} className="crew-scope-label">Applying settings for</label>
-          <select id={scopeSelectId} className="crew-scope-select" value={isProjectScope ? selectedProject.id : ""} onChange={(event) => setSelectedProjectId(event.target.value)}>
-            <option value="">All projects</option>
-            {projectsList.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select>
-          <span className="crew-scope-badge" data-override={hasProjectOverride || undefined}>{scopeBadgeText}</span>
+          <NativeSelect
+            id={scopeSelectId}
+            ariaLabel="Applying settings for"
+            className="crew-scope-select"
+            options={[
+              { value: "", label: "All projects" },
+              ...projectsList.map((project) => ({ value: project.id, label: project.name })),
+            ]}
+            value={isProjectScope ? selectedProject.id : ""}
+            onChange={setSelectedProjectId}
+          />
+          <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
         <div className="crew-scope-right">
           {isProjectScope && hasProjectOverride ? (
-            <Button small onClick={() => resetProjectToDefaults(selectedProject.id)}>Reset to global defaults</Button>
+            <NativeButton variant="secondary" size="sm" onClick={() => resetProjectToDefaults(selectedProject.id)}>Reset to global defaults</NativeButton>
           ) : (
             <span className="crew-scope-helper">Choose a specific project to edit a per-project override</span>
           )}
         </div>
+        <CrewSaveFeedback projectId={null} label="All projects" />
+        {selectedProject ? <CrewSaveFeedback projectId={selectedProject.id} label={selectedProject.name} /> : null}
       </section>
 
       <div className="crew-basics-list">
-        <SettingLine id="crew-default-new-thread-mode" title="Default new thread mode" description="Start every new thread with your project team, or chat with a single model.">
+        <SettingLine id="crew-default-new-thread-mode" title="Default mode for new threads" scope={modeScope}
+          description="New threads start with Crew or a single model. Existing threads keep their current mode.">
+          {modeOverridden ? <NativeButton variant="ghost" size="sm" onClick={() => patchScopedProject({ defaultThreadMode: null })}>Use inherited value</NativeButton> : null}
           <CrewSegmented<CrewThreadMode>
-            label="Default new thread mode"
+            label="Default mode for new threads"
             value={activeDefaultThreadMode}
             options={[{ value: "team", label: "Chief of Staff (Team)" }, { value: "solo", label: "Solo" }]}
             onChange={(next) =>
@@ -304,14 +351,19 @@ export function CrewSettingsPage() {
           />
         </SettingLine>
 
-        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
+        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" scope="Applies to all new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
           <div className="crew-switch-wrap">
             <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
-            <input type="checkbox" role="switch" aria-label="Auto-setup new projects" checked={global.autoSetupProjects} onChange={(event) => setGlobal({ autoSetupProjects: event.target.checked })} />
+            <ToggleSwitch
+              className="crew-table-toggle"
+              label="Auto-setup new projects"
+              checked={global.autoSetupProjects}
+              onChange={(checked) => setGlobal({ autoSetupProjects: checked })}
+            />
           </div>
         </SettingLine>
 
-        <SettingLine id="crew-bot-face-animations" title="Bot face animations" description="Always respects your system Reduced Motion setting.">
+        <SettingLine id="crew-bot-face-animations" title="Bot face animations" scope="Applies to all projects" description="Always respects your system Reduced Motion setting.">
           <CrewSegmented<BotAnimMode>
             label="Bot face animations"
             value={global.botAnimations}
@@ -321,6 +373,8 @@ export function CrewSettingsPage() {
         </SettingLine>
       </div>
 
+      <DeviceNotifications />
+
       <section id="crew-default-team-template" tabIndex={-1} className="crew-block" aria-labelledby="crew-template-heading">
         <div className="crew-block-head">
           <div className="crew-block-titles">
@@ -328,19 +382,14 @@ export function CrewSettingsPage() {
             <p className="crew-block-subtitle">{templateSubtitle}</p>
           </div>
           <div className="crew-block-actions">
-            <select
+            <NativeSelect
               className="crew-role-type-add"
-              aria-label="New role type"
+              ariaLabel="New role type"
+              options={CUSTOM_BOT_ROLE_OPTIONS}
               value={newRoleType}
-              onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
-            >
-              {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <Button small onClick={() => handleAddRole(newRoleType)}>+ Add custom role</Button>
+              onChange={(value) => setNewRoleType(value as CustomBotRole)}
+            />
+            <NativeButton variant="secondary" size="sm" onClick={() => handleAddRole(newRoleType)}>+ Add custom role</NativeButton>
           </div>
         </div>
 
@@ -375,7 +424,7 @@ export function CrewSettingsPage() {
                   <div key={project.id} className="crew-project-row">
                     <div className="crew-project-info">
                       <span className="crew-project-name">{project.name}</span>
-                      <span className="crew-status-pill" data-tone="warn">Not set up yet</span>
+                      <StatusPill tone="waiting" label="Not set up yet" />
                     </div>
                     <div className="crew-project-cta">
                       <LinkButton tone="primary" small href={setupHref}>Set up with Chief of Staff</LinkButton>
@@ -389,7 +438,7 @@ export function CrewSettingsPage() {
                   <div key={project.id} className="crew-project-row">
                     <div className="crew-project-info">
                       <span className="crew-project-name">{project.name}</span>
-                      <span className="crew-status-pill" data-tone="warn">Needs re-check</span>
+                      <StatusPill tone="waiting" label="Needs re-check" />
                     </div>
                     <div className="crew-project-cta">
                       <LinkButton small href={setupHref}>Re-probe</LinkButton>
@@ -403,9 +452,10 @@ export function CrewSettingsPage() {
                   <div key={project.id} className="crew-project-row">
                     <div className="crew-project-info">
                       <span className="crew-project-name">{project.name}</span>
-                      <span className="crew-status-pill" data-tone="warn">
-                        {profile.status === "probing" ? "Scanning…" : "Proposal ready"}
-                      </span>
+                      <StatusPill
+                        tone={profile.status === "probing" ? "working" : "waiting"}
+                        label={profile.status === "probing" ? "Scanning…" : "Proposal ready"}
+                      />
                     </div>
                     <div className="crew-project-cta">
                       <LinkButton tone="primary" small href={setupHref}>Review setup</LinkButton>
@@ -460,33 +510,29 @@ export function CrewSettingsPage() {
           </SettingLine>
 
           <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
-            <select
-              aria-label="Turn limit per task"
+            <NativeSelect
+              ariaLabel="Turn limit per task"
+              options={turnLimits.map((turns) => ({ value: String(turns), label: `${turns} turns` }))}
               value={String(activeTurnLimit)}
-              onChange={(event) => {
-                const next = Number(event.target.value);
+              onChange={(value) => {
+                const next = Number(value);
                 if (isProjectScope) patchScopedProject({ turnLimit: next });
                 else setGlobal({ turnLimit: next });
               }}
-            >
-              {turnLimits.map((turns) => <option key={turns} value={String(turns)}>{turns} turns</option>)}
-            </select>
+            />
           </SettingLine>
 
           <SettingLine id="crew-clean-up-bot-worktrees" title="Clean up bot worktrees" description="Remove temporary worktree folders automatically after work finishes.">
-            <select
-              aria-label="Clean up bot worktrees"
+            <NativeSelect
+              ariaLabel="Clean up bot worktrees"
+              options={WORKTREE_CLEANUP_OPTIONS}
               value={activeWorktreeCleanup}
-              onChange={(event) => {
-                const next = event.target.value as WorktreeCleanup;
+              onChange={(value) => {
+                const next = value as WorktreeCleanup;
                 if (isProjectScope) patchScopedProject({ worktreeCleanup: next });
                 else setGlobal({ worktreeCleanup: next });
               }}
-            >
-              <option value="on_archive">When thread is archived</option>
-              <option value="on_complete">When task finishes</option>
-              <option value="manual">Manually</option>
-            </select>
+            />
           </SettingLine>
 
           <SettingLine id="crew-sub-bot-delegation" title="Sub-bot delegation" description="Workers finish their assigned slice and never spawn nested teams.">
@@ -496,12 +542,6 @@ export function CrewSettingsPage() {
             </span>
           </SettingLine>
         </div>
-
-        <CrewDiskFloor />
-        <CapacityEntry />
-        <EscapesEntry />
-        <OracleEntry />
-        <BacktestEntry />
       </CrewAdvancedGroup>
     </div>
   );

@@ -35,18 +35,33 @@ test("the + launcher lists every surface and opens each one as a selected tab", 
   const menu = page.getByRole("menu", { name: "Open a tab" });
   await expect(menu).toBeVisible();
   const names = await menu.getByRole("menuitem").allInnerTexts();
-  for (const label of ["Changes", "Memory", "Details", "Terminal", "Browser", "Review", "Activity", "Side chat", "Tools", "Linked threads", "Open file"]) {
+  const tabs = ["Changes", "Terminal", "Browser", "Review", "Activity", "Tools"];
+  for (const label of [...tabs, "Open file"]) {
     expect(names.some((name) => name.startsWith(label)), `${label} is in the launcher: ${names.join(" | ")}`).toBe(true);
+  }
+  // Memory lives in Settings, and Details and Linked threads share Activity.
+  for (const label of ["Memory", "Details", "Side chat", "Linked threads"]) {
+    await expect(menu.getByRole("menuitem", { name: label, exact: true })).toHaveCount(0);
   }
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(side.getByRole("button", { name: "Open a tab", exact: true })).toBeFocused();
 
-  for (const label of ["Changes", "Memory", "Details", "Terminal", "Browser", "Review", "Activity", "Side chat", "Tools", "Linked threads"]) {
+  for (const label of tabs) {
     await side.getByRole("button", { name: "Open a tab", exact: true }).click();
     await page.getByRole("menuitem", { name: label, exact: false }).first().click();
     await expect(side.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab", { name: label, exact: true })).toHaveAttribute("aria-selected", "true");
-    await expect(side.getByRole("tabpanel")).toBeVisible();
+    const content = side.getByRole("tabpanel", { name: label, exact: true });
+    await expect(content).toBeVisible();
+    if (label === "Activity") {
+      const sections = content.getByRole("group", { name: "Activity section" });
+      for (const name of ["Details", "Linked threads", "Events"]) {
+        const section = sections.getByRole("button", { name, exact: true });
+        await section.click();
+        await expect(section).toHaveAttribute("aria-pressed", "true");
+        if (name === "Details") await expect(content.getByRole("group", { name: "Thread details" })).toBeVisible();
+      }
+    }
   }
   // Choosing one that is already open shows it again; it never adds a second tab.
   await side.getByRole("button", { name: "Open a tab", exact: true }).click();
@@ -59,14 +74,14 @@ test("a tab closes from its menu and can be opened again from the launcher", asy
   await page.setViewportSize({ width: 1500, height: 900 });
   await freshThread(page);
   const side = await openPanelTab(page, "Activity");
-  await openPanelTab(page, "Side chat");
+  await openPanelTab(page, "Tools");
   await side.getByRole("button", { name: "Tab menu", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Close tab/ }).click();
-  await expect(side.getByRole("tab", { name: "Side chat", exact: true })).toHaveCount(0);
+  await expect(side.getByRole("tab", { name: "Tools", exact: true })).toHaveCount(0);
   await expect(side.getByRole("tab", { name: "Activity", exact: true })).toBeVisible();
   await side.getByRole("button", { name: "Open a tab", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Side chat" }).click();
-  await expect(side.getByRole("tab", { name: "Side chat", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("menuitem", { name: "Tools" }).click();
+  await expect(side.getByRole("tab", { name: "Tools", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 test("the panel maximises and restores, and its resize handle drags it within the window", async ({ page }) => {
@@ -118,8 +133,8 @@ test("a phone opens the panel as a sheet with no resize handle and no maximise",
   await expect(side.getByRole("separator", { name: "Resize panel" })).toHaveCount(0);
   await expect(side.getByRole("button", { name: "Maximise panel" })).toHaveCount(0);
   await side.getByRole("button", { name: "Open a tab", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Side chat" }).click();
-  await expect(side.getByRole("tab", { name: "Side chat", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("menuitem", { name: "Tools" }).click();
+  await expect(side.getByRole("tab", { name: "Tools", exact: true })).toHaveAttribute("aria-selected", "true");
   // Close side panel and Back to thread both return to the thread with focus on the header button.
   await side.getByRole("button", { name: "Close side panel" }).click();
   await expect(side).toHaveCount(0);

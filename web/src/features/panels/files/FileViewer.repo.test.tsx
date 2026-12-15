@@ -431,3 +431,19 @@ it("keeps the thread's own rendered Markdown media and links in its own checkout
   expect(useUi.getState().fileReveal).not.toHaveProperty("repoId");
   window.location.hash = "#/";
 });
+
+it("keeps the active draft in preview while marking saved source separately", async () => {
+  serve({ content: "# Original heading\n" });
+  render(<Viewer threadId="t" tabId="tab" path="README.md" line={null} />);
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  const input = screen.getByRole("textbox", { name: "Edit README.md" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "# Draft heading");
+  await userEvent.click(screen.getByRole("radio", { name: "Preview" }));
+  expect(await screen.findByRole("heading", { name: "Draft heading" })).toBeVisible();
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await userEvent.click(screen.getByRole("radio", { name: "Source" }));
+  expect(screen.getByText("Unsaved changes · Showing saved source")).toBeVisible();
+  await userEvent.click(screen.getByRole("radio", { name: "Edit" }));
+  expect(screen.getByRole("textbox", { name: "Edit README.md" })).toHaveValue("# Draft heading");
+});

@@ -1,214 +1,366 @@
-//! The machine's power state, polled by the macOS shell. The service pauses
-//! background work from it: every profile while the screen is locked, and Saver
-//! also on battery power or in Low Power Mode.
+//! The machine's power state, observed natively by the macOS shell. The service
+//! pauses background work from it: every profile while the screen is locked, and
+//! Saver also on battery power or in Low Power Mode.
 //!
-//! The shell sends a line every tick even when nothing changed: the service can
-//! restart underneath it, and the newest reading is never assumed.
+//! On macOS, state is read once natively on startup and updated via IOKit,
+//! CoreFoundation distributed notifications, and `NSNotificationCenter` on a
+//! dedicated `CFRunLoop`, with zero periodic polling and zero subprocess forks.
 
 #[cfg(target_os = "macos")]
-use std::io::Read;
+mod ffi;
 #[cfg(target_os = "macos")]
-use std::process::{Command, Stdio};
+mod macos;
+
+#[cfg(target_os = "macos")]
+use std::sync::{Arc, Condvar, Mutex};
+#[cfg(target_os = "macos")]
+use std::thread::JoinHandle;
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 
-/// How often the shell tells the service what it sees.
-#[cfg(target_os = "macos")]
-const POLL: Duration = Duration::from_secs(30);
-/// A command that takes longer than this counts as no answer for its field.
-#[cfg(target_os = "macos")]
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-/// The most output kept from one command. Anything past this is read and dropped.
-#[cfg(target_os = "macos")]
-const OUTPUT_CAP: usize = 256 * 1024;
-
-/// True when `pmset -g batt` says the machine is drawing from its battery.
-// Only the macOS poller calls this in a normal build; the tests on every OS do too.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn battery_from_pmset(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.trim()
-            .strip_prefix("Now drawing from '")
-            .is_some_and(|rest| rest.starts_with("Battery Power'"))
-    })
+/// A point-in-time snapshot of the host power and screen-lock state sent to `orbynd`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PowerSnapshot {
+    pub locked: bool,
+    pub on_battery: bool,
+    pub low_power: bool,
 }
 
-/// True when the `lowpowermode` line of `pmset -g` is 1.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn low_power_from_pmset(text: &str) -> bool {
-    text.lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        fields.next() == Some("lowpowermode") && fields.next() == Some("1")
-    })
+impl PowerSnapshot {
+    /// Serializes the snapshot to the JSON line format consumed by `orbynd`.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn to_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "power",
+            "locked": self.locked,
+            "on_battery": self.on_battery,
+            "low_power": self.low_power,
+        })
+    }
 }
 
-/// True when `ioreg -n Root -d1` reports `"CGSSessionScreenIsLocked"=Yes`.
-/// An absent, malformed or different value reads as unlocked.
+/// Tracks the latest power state and deduplicates unchanged snapshots.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn locked_from_ioreg(text: &str) -> bool {
-    const KEY: &str = "\"CGSSessionScreenIsLocked\"";
-    let Some(at) = text.find(KEY) else {
-        return false;
-    };
-    let Some(rest) = text[at + KEY.len()..].trim_start().strip_prefix('=') else {
-        return false;
-    };
-    let Some(rest) = rest.trim_start().strip_prefix("Yes") else {
-        return false;
-    };
-    // No alphanumeric run-on: `Yes` must be the whole value.
-    rest.chars()
-        .next()
-        .is_none_or(|next| !next.is_ascii_alphanumeric())
+#[derive(Debug, Default)]
+pub(crate) struct PowerStateTracker {
+    current: PowerSnapshot,
+    last_sent: Option<PowerSnapshot>,
 }
 
-/// Starts the one thread that polls the machine and tells the service. A restarted
-/// service is told again on the next tick, because every tick sends the whole state.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl PowerStateTracker {
+    pub(crate) fn new(initial: PowerSnapshot) -> Self {
+        Self {
+            current: initial,
+            last_sent: None,
+        }
+    }
+
+    /// Returns the initial snapshot once, marking it as sent.
+    pub(crate) fn take_initial(&mut self) -> Option<PowerSnapshot> {
+        if self.last_sent.is_some() {
+            return None;
+        }
+        self.last_sent = Some(self.current);
+        Some(self.current)
+    }
+
+    pub(crate) fn set_locked(&mut self, locked: bool) -> Option<PowerSnapshot> {
+        self.current.locked = locked;
+        self.take_if_changed()
+    }
+
+    pub(crate) fn set_on_battery(&mut self, on_battery: bool) -> Option<PowerSnapshot> {
+        self.current.on_battery = on_battery;
+        self.take_if_changed()
+    }
+
+    pub(crate) fn set_low_power(&mut self, low_power: bool) -> Option<PowerSnapshot> {
+        self.current.low_power = low_power;
+        self.take_if_changed()
+    }
+
+    fn take_if_changed(&mut self) -> Option<PowerSnapshot> {
+        if self.last_sent == Some(self.current) {
+            return None;
+        }
+        self.last_sent = Some(self.current);
+        Some(self.current)
+    }
+}
+
+/// Handle to a running power monitor. Dropping or calling [`Self::stop`] stops
+/// the observer thread and unregisters all native macOS observers cleanly.
+pub struct PowerMonitorHandle {
+    #[cfg(target_os = "macos")]
+    inner: Option<macos::MacosMonitor>,
+    #[cfg(target_os = "macos")]
+    startup_sync: Option<StartupSync>,
+}
+
+impl PowerMonitorHandle {
+    /// Stops the power monitor and waits for its observer thread to exit.
+    #[allow(dead_code)]
+    pub fn stop(mut self) {
+        self.stop_in_place();
+    }
+
+    fn stop_in_place(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(sync) = self.startup_sync.take() {
+                sync.stop();
+            }
+            if let Some(mut inner) = self.inner.take() {
+                inner.stop();
+            }
+        }
+    }
+}
+
+impl Drop for PowerMonitorHandle {
+    fn drop(&mut self) {
+        self.stop_in_place();
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct StartupSync {
+    stop_signal: Arc<(Mutex<bool>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[cfg(target_os = "macos")]
+impl StartupSync {
+    /// `power::start` is called right before `launch_core`, so `Core` may still be `None` for
+    /// a few hundred milliseconds on startup. This one-shot helper waits until `Core` is ready
+    /// (bounded to 10s, interruptible on shutdown), delivers the latest snapshot once, and exits.
+    fn spawn(app: AppHandle, latest: Arc<Mutex<PowerSnapshot>>) -> Self {
+        let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_signal = Arc::clone(&stop_signal);
+        let thread = std::thread::Builder::new()
+            .name("orbyn-power-initial-sync".into())
+            .spawn(move || {
+                const CHECK_INTERVAL: Duration = Duration::from_millis(250);
+                const MAX_WAIT: Duration = Duration::from_secs(10);
+                let deadline = Instant::now() + MAX_WAIT;
+                let (lock, cvar) = &*worker_signal;
+                let mut stopped = match lock.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                while !*stopped && Instant::now() < deadline {
+                    if crate::core_app_url(&app).is_some() {
+                        let snapshot = match latest.lock() {
+                            Ok(guard) => *guard,
+                            Err(poisoned) => *poisoned.into_inner(),
+                        };
+                        crate::tell_core(&app, snapshot.to_json());
+                        break;
+                    }
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    let wait = remaining.min(CHECK_INTERVAL);
+                    stopped = match cvar.wait_timeout(stopped, wait) {
+                        Ok((guard, _)) => guard,
+                        Err(poisoned) => poisoned.into_inner().0,
+                    };
+                }
+            })
+            .ok();
+        Self {
+            stop_signal,
+            thread,
+        }
+    }
+
+    fn stop(mut self) {
+        let (lock, cvar) = &*self.stop_signal;
+        {
+            let mut stopped = match lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *stopped = true;
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+static ACTIVE_MONITOR: Mutex<Option<PowerMonitorHandle>> = Mutex::new(None);
+
+/// Starts the native macOS power observer and keeps it running for the app lifetime.
 #[cfg(target_os = "macos")]
 pub fn start(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(POLL);
-            let locked = run("/usr/sbin/ioreg", &["-n", "Root", "-d1"])
-                .is_some_and(|text| locked_from_ioreg(&text));
-            let on_battery = run("/usr/bin/pmset", &["-g", "batt"])
-                .is_some_and(|text| battery_from_pmset(&text));
-            let low_power =
-                run("/usr/bin/pmset", &["-g"]).is_some_and(|text| low_power_from_pmset(&text));
-            crate::tell_core(
-                &app,
-                serde_json::json!({
-                    "type": "power",
-                    "locked": locked,
-                    "on_battery": on_battery,
-                    "low_power": low_power,
-                }),
-            );
-        }
-    });
+    let handle = start_monitor(app);
+    let mut slot = match ACTIVE_MONITOR.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    *slot = Some(handle);
 }
 
-/// Windows reports no power state yet, so nothing pauses there.
+/// Starts a native macOS power observer and returns a handle that stops it on [`PowerMonitorHandle::stop`] or drop.
+#[cfg(target_os = "macos")]
+pub fn start_monitor(app: &AppHandle) -> PowerMonitorHandle {
+    let latest = Arc::new(Mutex::new(macos::read_snapshot()));
+    let latest_for_sink = Arc::clone(&latest);
+    let app_for_sink = app.clone();
+    let sink = Arc::new(move |snapshot: PowerSnapshot| {
+        match latest_for_sink.lock() {
+            Ok(mut guard) => *guard = snapshot,
+            Err(poisoned) => *poisoned.into_inner() = snapshot,
+        }
+        crate::tell_core(&app_for_sink, snapshot.to_json());
+    });
+    let inner = macos::MacosMonitor::start(sink);
+    let startup_sync = if crate::core_app_url(app).is_none() {
+        Some(StartupSync::spawn(app.clone(), latest))
+    } else {
+        None
+    };
+    PowerMonitorHandle {
+        inner: Some(inner),
+        startup_sync,
+    }
+}
+
+/// Non-macOS targets report no power state yet, so nothing pauses there.
 #[cfg(not(target_os = "macos"))]
 pub fn start(_app: &AppHandle) {}
 
-/// Runs one command without a shell and returns its stdout, or none when it fails
-/// or outlives [`COMMAND_TIMEOUT`]. Output is kept up to [`OUTPUT_CAP`]; the rest is
-/// drained so a talkative command can still finish.
-#[cfg(target_os = "macos")]
-fn run(path: &str, args: &[&str]) -> Option<String> {
-    let mut child = Command::new(path)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut pipe = stdout;
-        let mut chunk = [0u8; 8192];
-        loop {
-            match pipe.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => {
-                    let room = OUTPUT_CAP.saturating_sub(kept.len());
-                    let keep = read.min(room);
-                    kept.extend_from_slice(&chunk[..keep]);
-                }
-            }
-        }
-        kept
-    });
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let output = reader.join().ok()?;
-    match status {
-        Some(status) if status.success() => Some(String::from_utf8_lossy(&output).into_owned()),
-        _ => None,
-    }
+/// Non-macOS targets return a no-op monitor handle.
+#[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
+pub fn start_monitor(_app: &AppHandle) -> PowerMonitorHandle {
+    PowerMonitorHandle {}
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// This Mac, `pmset -g batt`, drawing from the battery.
-    const BATTERY: &str = "Now drawing from 'Battery Power'\n \
-        -InternalBattery-0 (id=27590755)\t96%; discharging; 13:01 remaining present: true";
-
-    /// The same output on AC power.
-    const AC: &str = "Now drawing from 'AC Power'\n \
-        -InternalBattery-0 (id=27590755)\t100%; charged; 0:00 remaining present: true";
-
-    /// This Mac, `pmset -g`, with Low Power Mode off.
-    const LOW_POWER_OFF: &str = "System-wide power settings:\n\
-        Currently in use:\n \
-        standby              1\n \
-        lowpowermode         0\n";
-
-    /// An excerpt of this Mac's `ioreg -n Root -d1` while unlocked: it has no
-    /// `CGSSessionScreenIsLocked` value at all.
-    const UNLOCKED: &str = "+--o Root  <class IORegistryEntry, id 0x100000100, retain 45>\n\
-        {\n \
-        \"IOKitBuildVersion\" = \"Darwin Kernel Version 27.2.0\"\n \
-        \"IOConsoleUsers\" = ({\"kCGSSessionOnConsoleKey\"=Yes,\"kCGSSessionSystemSafeBoot\"=No})\n\
-        }";
-
     #[test]
-    fn battery_is_only_when_pmset_says_battery_power() {
-        assert!(battery_from_pmset(BATTERY));
-        assert!(!battery_from_pmset(AC));
-        assert!(!battery_from_pmset("Now drawing from 'UPS Power'"));
-        assert!(!battery_from_pmset("garbage"));
-        assert!(!battery_from_pmset(""));
+    fn snapshot_serializes_expected_protocol_fields() {
+        let json = PowerSnapshot {
+            locked: true,
+            on_battery: false,
+            low_power: true,
+        }
+        .to_json();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "power",
+                "locked": true,
+                "on_battery": false,
+                "low_power": true,
+            })
+        );
     }
 
     #[test]
-    fn low_power_is_only_the_lowpowermode_line_set_to_one() {
-        assert!(!low_power_from_pmset(LOW_POWER_OFF));
-        // The hand-made on case: a lock or Low Power Mode could not be triggered here.
-        assert!(low_power_from_pmset(" lowpowermode         1"));
-        assert!(low_power_from_pmset("lowpowermode 1\n"));
-        assert!(!low_power_from_pmset(" lowpowermode         0"));
-        assert!(!low_power_from_pmset("lowpowermode 10"));
-        assert!(!low_power_from_pmset("lowpowermode yes"));
-        assert!(!low_power_from_pmset("not lowpowermode 1"));
-        assert!(!low_power_from_pmset(""));
+    fn tracker_emits_initial_once_and_deduplicates_unchanged_updates() {
+        let initial = PowerSnapshot {
+            locked: false,
+            on_battery: true,
+            low_power: false,
+        };
+        let mut tracker = PowerStateTracker::new(initial);
+
+        assert_eq!(tracker.take_initial(), Some(initial));
+        assert_eq!(tracker.take_initial(), None);
+
+        // Unchanged field updates produce no duplicate emission.
+        assert_eq!(tracker.set_locked(false), None);
+        assert_eq!(tracker.set_on_battery(true), None);
+        assert_eq!(tracker.set_low_power(false), None);
+
+        // Each real transition emits the updated full snapshot once.
+        let locked = tracker.set_locked(true);
+        assert_eq!(
+            locked,
+            Some(PowerSnapshot {
+                locked: true,
+                on_battery: true,
+                low_power: false,
+            })
+        );
+        assert_eq!(tracker.set_locked(true), None);
+
+        let ac = tracker.set_on_battery(false);
+        assert_eq!(
+            ac,
+            Some(PowerSnapshot {
+                locked: true,
+                on_battery: false,
+                low_power: false,
+            })
+        );
+        assert_eq!(tracker.set_on_battery(false), None);
+
+        let lpm = tracker.set_low_power(true);
+        assert_eq!(
+            lpm,
+            Some(PowerSnapshot {
+                locked: true,
+                on_battery: false,
+                low_power: true,
+            })
+        );
+        assert_eq!(tracker.set_low_power(true), None);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn a_locked_screen_is_only_the_yes_value() {
-        assert!(!locked_from_ioreg(UNLOCKED));
-        // The hand-made locked case.
-        assert!(locked_from_ioreg(
-            r#"      "IOConsoleUsers" = ({"CGSSessionScreenIsLocked"=Yes})"#
-        ));
-        assert!(locked_from_ioreg(r#""CGSSessionScreenIsLocked" = Yes"#));
-        assert!(locked_from_ioreg("\"CGSSessionScreenIsLocked\"=Yes,"));
-        assert!(!locked_from_ioreg(r#""CGSSessionScreenIsLocked"=No"#));
-        assert!(!locked_from_ioreg(r#""CGSSessionScreenIsLocked"=yes"#));
-        assert!(!locked_from_ioreg(r#""CGSSessionScreenIsLocked"="Yes""#));
-        assert!(!locked_from_ioreg(
-            r#""CGSSessionScreenIsLocked"=Yesterday"#
-        ));
-        assert!(!locked_from_ioreg("garbage"));
-        assert!(!locked_from_ioreg(""));
+    fn macos_native_readers_return_without_panicking() {
+        let snapshot = macos::read_snapshot();
+        // Verify JSON conversion produces the exact expected shape.
+        let json = snapshot.to_json();
+        assert_eq!(json["type"], "power");
+        assert!(json["locked"].is_boolean());
+        assert!(json["on_battery"].is_boolean());
+        assert!(json["low_power"].is_boolean());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_monitor_emits_initial_snapshot_and_stops_cleanly() {
+        use std::sync::mpsc;
+
+        let (tx, rx) = mpsc::channel();
+        let monitor = macos::MacosMonitor::start(Arc::new(move |snapshot| {
+            let _ = tx.send(snapshot);
+        }));
+
+        let initial = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("initial snapshot should arrive immediately");
+        assert_eq!(initial.to_json()["type"], "power");
+
+        // Explicit clean shutdown must return promptly without hanging.
+        let mut monitor = monitor;
+        let before_stop = Instant::now();
+        monitor.stop();
+        assert!(
+            before_stop.elapsed() < Duration::from_secs(2),
+            "CFRunLoop shutdown took too long: {:?}",
+            before_stop.elapsed()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_monitor_immediate_drop_is_race_free() {
+        // Repeatedly start and immediately stop/drop to verify no CFRunLoopStop startup race.
+        for _ in 0..5 {
+            let monitor = macos::MacosMonitor::start(Arc::new(|_| {}));
+            drop(monitor);
+        }
     }
 }

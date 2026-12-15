@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import {
   changeOf, diffCommentRange, findHits, gutterNumber, hunkLabel, isBinaryPatch, isLockFile, numberRows, parsePatch, renameOf,

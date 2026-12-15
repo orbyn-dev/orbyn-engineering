@@ -21,6 +21,13 @@ the last section. The Rust types live in `orbyn-contracts` and generate the web 
 | `forgejo` | the REST API | token in the OS keychain | stored with the connection, no default |
 | `linear` | the GraphQL API | token in the OS keychain | `https://api.linear.app`, fixed |
 
+Azure DevOps and Forgejo issue connections are separate from Source Control.
+Connecting a tracker leaves the forge CLI login unchanged. Pull requests and
+publishing use `az` with the Azure DevOps extension or `gt` 2 or later for
+Forgejo. Legacy `tea` supports basic Forgejo pull request operations only.
+Check the CLI account and target instance separately when a tracker works but
+a pull request or publish action fails.
+
 - A token goes through `orbyn_core::credentials` (an allowlist entry per tracker: `gitlab`, `azure_devops`,
   `forgejo`, `linear`), never plaintext, never logged, never sent anywhere but the connection's host, and
   never returned by any route. No OAuth.
@@ -166,7 +173,7 @@ A message never contains a token or a raw tracker body.
 
 ## GitLab as built
 
-`gitlab` reads issues in `crates/orbyn-core/src/issues/gitlab.rs`, behind the same `ORBYN_ISSUES` flag. List and
+`gitlab` reads issues in `crates/orbyn-issues/src/gitlab/mod.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
 and the `candidates` read are built (R15 PR4), and the list's `sort` option orders the page (`order_by` `updated_at` or `created_at`, newest first).
 
@@ -221,7 +228,7 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option orde
 
 ## Forgejo as built
 
-`forgejo` reads issues in `crates/orbyn-core/src/issues/forgejo.rs`, behind the same `ORBYN_ISSUES` flag. List and
+`forgejo` reads issues in `crates/orbyn-issues/src/forgejo/mod.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
 and the `candidates` read are built (R15 PR5), and the list's `sort` orders the fetch too (`sort=recentupdate` for `updated`, `sort=latest` for `created`, newest first).
 
@@ -236,6 +243,11 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` orders the 
   and the core validates every write field and checks the scope. Tests: `a_create_resolves_label_ids_and_answers_the_new_issue`,
   `a_comment_sends_the_body_and_answers_the_stored_comment`, `a_reaction_is_added_once_taken_back_once_and_answered_with_counts`,
   `a_refused_write_keeps_the_contract_error_and_never_its_raw_body`.
+- **Reactions.** Before writing to a comment, Orbyn looks for its numeric ID in the selected issue’s
+  `GET .../issues/{number}/comments` response, before applying the 50-comment display limit. An absent ID
+  returns `404 not_found` without reading or writing that comment’s reactions. Forgejo 17.0.3 returns JSON
+  `null` for an empty reaction list. The reaction lookup accepts this and `[]` as empty. A failed request,
+  invalid JSON or a reaction missing its content or user login stops the write.
 - **Credentials and host.** The token is read from the keychain for each source (`tracker:forgejo`) and sent only as
   the `Authorization: token <token>` header to the connection's own host, which must be `https://` (re-checked when
   the reader is built, and the HTTP client itself refuses plain `http`). No proxy, no referer, 10 second timeout, an
@@ -277,14 +289,13 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` orders the 
   start-thread, draft and find already work through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Forgejo link is not parsed as one and goes to the tracker as
   search text. A bare number is looked up as the issue `number` in every connected scope.
-- **Not verified.** No real Forgejo (or Codeberg) was contacted. The reader is tested against a local fake server;
-  the field names, `X-Total-Count`, the `Link` header, `sort=recentupdate`, the comments endpoint returning every
-  comment, and the `assigned_by` filter are UNVERIFIED: they are from the API as understood, and a version or a
-  proxy may differ.
+- **Verification.** A local Forgejo 17.0.3 instance exercised issue creation, detail and commenting through
+  `orbynd`, and exposed the empty reaction list response. Codeberg, custom pagination limits, sorting and
+  assignee filtering still need live checks.
 
 ## Azure DevOps as built
 
-`azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
+`azure_devops` reads work items in `crates/orbyn-issues/src/azure/mod.rs`, behind the same `ORBYN_ISSUES` flag.
 List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
 writes and the `candidates` read are built (R15 PR6), and the list's `sort` orders the fetch and the cut too
 (`ORDER BY [System.ChangedDate|CreatedDate] DESC`).
@@ -417,7 +428,7 @@ writes and the `candidates` read are built (R15 PR6), and the list's `sort` orde
 
 ## Linear as built
 
-`linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
+`linear` reads issues in `crates/orbyn-issues/src/linear/mod.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
 and the `candidates` read are built (R15 PR7), and the list's `sort` orders the fetch too (`orderBy: updatedAt` or `createdAt`).
 
@@ -572,7 +583,7 @@ write answers the updated `IssueDetail`.
   one, so that apply stops with a sentence naming her instead of dropping her from the set or sending her login as an
   id (`assigneeChoice`, `web/src/features/issues/edit.ts`). A display name the people list carries more than once is
   refused the same way: Linear's candidate `login` is the display name a read reports
-  (`crates/orbyn-core/src/issues/linear_edit.rs`, `candidates`), so two members can share one and no id on this side
+  (`crates/orbyn-issues/src/linear/edit.rs`, `candidates`), so two members can share one and no id on this side
   can say which of them was picked, and that apply stops with a sentence naming them rather than sending either
   member's id. `update` and `create` also refuse an id of the shape those two trackers cannot take — not all digits on
   GitLab, not a workspace user id on Linear (`assigneeIdsProblem`) — and, when the caller hands them the people list
@@ -612,7 +623,7 @@ write answers the updated `IssueDetail`.
   `GET /api/issues/candidates` with no query, a read that changes nothing, and the answer decides. A `400` or `409` is the route
   answering, so the writes and the sort are offered, and so is a `404 not_found` that names the thing the route could not find.
   "No such route" is a `405`, a `404` whose code is not `not_found`, or the SPA fallback's own `404 not_found` whose message is
-  `No such route.` (`crates/orbynd/src/routes/ui.rs` answers that for any `/api` path no route claimed;
+  `No such route.` (`crates/orbynd/src/routes/system/ui.rs` answers that for any `/api` path no route claimed;
   `crates/orbynd/src/routes/tests.rs`'s `a_service_prefix_miss_answers_no_such_route` pins its status, code and message, and the
   web's one copy of the sentence is `NO_SUCH_ROUTE` in `web/src/features/issues/edit.ts`): those keep each control as the disabled
   Planned pill and send nothing, and a write that meets one returns to Planned (#1530).
@@ -620,10 +631,26 @@ write answers the updated `IssueDetail`.
   `tracker_unavailable`) and changes nothing here. Issue text going in is as untrusted as issue text coming
   out: it is sent as a field value, never in an argument position, and never rendered as markup by this side.
 
+### Returning to triage (web only)
+
+State lives in the tabs. Clear filters removes labels and assignee, and Clear search
+removes the text query. Both keep the selected tracker, state and sort. On return
+from detail the queue uses the same query and reloads up to the previous number of
+pages to find the issue. If the issue left the queue, focus moves to the closest
+remaining position.
+
+One shared links read supplies Open thread or a chooser for several threads. An
+unavailable read hides row shortcuts. Start a thread reads the issue again before
+showing its linked work and editable message. The optional Investigation brief
+uses the issue key, title and URL inside the untrusted data markers, then leaves
+space for reproduction, expected behavior and verification. It excludes the body
+and discussion. Switching between the draft and brief preserves both edits while
+the dialog is open. Only Start thread sends the selected message.
+
 ### Saved views (web only)
 
 A Views control sits beside Sort in the Issues toolbar (frames `issues-views-empty`, `-menu`, `-save`, `-save-refused`, `-applied`,
-`-row-menu`, `-failed`; `web/src/features/issues/IssueViews.tsx`, `views.ts`). Views live in the browser on this device and nothing
+`-row-menu`, `-failed`; `web/src/features/issues/list/IssueViews.tsx`, `views.ts`). Views live in the browser on this device and nothing
 goes through the service: one flat list for the whole Issues page, kept as one JSON array in `localStorage` under
 `orbyn.issues.views`, every access in a try/catch.
 
@@ -914,7 +941,7 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   stored after the tracker's own, keeps a failed draft and says nothing changed, refuses a blank or over-64 KiB body
   before sending anything, and goes back to Planned when a first answer says the route is not there (the rule above, "How the
   web decides a route is offered": a `405`, a `404` whose code is not `not_found`, or the fallback's own `404 not_found`)
-  (`web/src/features/issues/IssueComment.tsx`, `http.ts`). The Issues page bar's New issue opens the create dialog
+  (`web/src/features/issues/detail/IssueComment.tsx`, `http.ts`). The Issues page bar's New issue opens the create dialog
   (`IssueCreate.tsx`): one `POST /api/issues/item/create` through the dialog's own one-write guard; the tracker's own
   templates fill a missing description and are read while the dialog is open (`GET /api/issues/templates`); the label
   and assignee rows are drawn only where `candidates` is offered, so a tracker that cannot edit its issues shows the
@@ -929,8 +956,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   cannot take the person's own reaction back; and a reaction on a comment is supported by the service, but its answer
   carries no comment counts, so comment reactions are not drawn.
   `web/src/api/personKey.ts` lists all three routes, so the key goes with them.
-- **Not verified.** No real GitHub, GitLab, Forgejo, Azure DevOps or Linear issue was created, commented on or
-  reacted to; every writer is tested against its own local fake server, and the REST/GraphQL shapes (field names,
+- **Verification.** See “Forgejo as built” for live coverage. Every writer also has local fake-server tests.
+  The REST/GraphQL shapes (field names,
   GitLab's award names and its delete-by-id, Forgejo's reaction `content` words and delete body, Azure DevOps' JSON
   Patch create (a create path is `/workitems/$<type>`), work item types, the comment reaction path and six reaction
   names, Linear's mutations, label/team
@@ -938,7 +965,7 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   tracker allows: GitHub's mutations are, GitLab and Forgejo look the reader's own reaction up first, Azure DevOps'
   PUT/DELETE are and an absent removal is treated as done, and Linear's add is sent as-is (its documented behaviour is
   a success for a duplicate) with a removal that writes only when it finds the reader's own reaction. The older-`gh`
-  shape is scripted too, not observed on a real old `gh`. No real `orbynd` service run exercises these routes.
+  shape is scripted too, not observed on a real old `gh`.
 
 ### As built (R15 PR2)
 
@@ -1103,9 +1130,6 @@ this row they were list, read, link, unlink and thread list; now `orbyn_issue_cr
 
 Found in the post-merge review of the create, comment, react, template and binding work; each is a later change.
 
-- Forgejo comment reactions are scoped to the repository, not the issue: a comment id from another issue of the same
-  repository is accepted while the answer describes issue `key`. GitHub and Linear check that the comment belongs to the
-  issue; Forgejo should read the comment first and require its `issue_url` to end in `/issues/{key}`.
 - GitLab template keys that contain a space (file names such as "Bug Report") are skipped by the plain-segment check
   and silently missing from the list; the key should be percent-encoded as one path segment instead.
 - A project binding is not removed when the project is removed softly (`removed_at`), so the row comes back if the

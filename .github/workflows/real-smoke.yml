@@ -6,6 +6,18 @@ name: Real-spec smoke
 # in `ci.yml`, which is disabled on GitHub (#2186), so none of them fires and nothing runs the full suite
 # in the meantime. That is true again once `ci.yml` is enabled.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "crates/orbynd/**"
+      - "crates/orbyn-core/**"
+      - "Cargo.lock"
+      - ".github/workflows/real-smoke.yml"
+      - "!**/*_tests.rs"
+      - "!**/tests/**"
+      - "!**/*.test.ts"
+      - "!**/*.test.tsx"
   pull_request:
     paths:
       - "web/**"
@@ -13,6 +25,10 @@ on:
       - "crates/orbyn-core/**"
       - "Cargo.lock"
       - ".github/workflows/real-smoke.yml"
+      - "!**/*_tests.rs"
+      - "!**/tests/**"
+      - "!**/*.test.ts"
+      - "!**/*.test.tsx"
   workflow_dispatch:
 
 permissions:
@@ -32,12 +48,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      # The cache the E2E build job saves on main; a pull request only restores it. That job is in
-      # `ci.yml`, disabled on GitHub (#2186), so this restores a cache nothing refreshes while it is off.
+      - name: Enable lld linker
+        shell: bash
+        run: |
+          if ! command -v ld.lld >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          if command -v ld.lld >/dev/null 2>&1; then
+            echo "RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          fi
+      # Dedicated cache warmed on pushes to main; pull requests restore it without overwriting.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: e2e-shard
-          save-if: false
+          shared-key: real-smoke
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build -p orbynd --bin orbynd --bin orbyn-fake-engine
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -46,8 +71,27 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
-      - run: npm run test:e2e:install
+      - name: Resolve Playwright version
+        id: pw
+        shell: bash
+        run: echo "version=$(node -p 'require("./web/node_modules/playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/node_modules/playwright-core/.local-browsers
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-chromium-headless-shell-${{ steps.pw.outputs.version }}
+      - name: Install Playwright browser on cache miss
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npm run test:e2e:install
         working-directory: web
+      - name: Verify Playwright browser binary
+        shell: bash
+        working-directory: web
+        run: |
+          if [ -z "$(find node_modules/playwright-core/.local-browsers -type f -name chrome-headless-shell 2>/dev/null | head -n 1)" ]; then
+            npm run test:e2e:install
+          fi
       # Specs that each start their own orbynd and Vite: first run, project settings, a thread lifecycle,
       # the library's first load, an action form, markdown in a question, the engine console and a catalog
       # owner. About two minutes of running time.

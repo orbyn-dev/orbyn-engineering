@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import "./codemode.css";
 import { useAsync } from "../../lib/useAsync";
 import type { ToolItem } from "../../product/timeline/types";
+import { StatusPill, type StatusPillTone } from "../../ui/native";
 import { listCodeRuns } from "./api";
 import { callWord, capText } from "./model";
 import { CodeRunBlock } from "./RunBlock";
@@ -57,6 +58,14 @@ function RunDetail({ run }: { run: CodeRunSummary }) {
   return <CodeRunBlock item={item} live={false} inspect={null} />;
 }
 
+const STATUS_TONE: Record<"run" | "wait" | "done" | "fail" | "unknown", StatusPillTone> = {
+  run: "working",
+  wait: "waiting",
+  done: "done",
+  fail: "failed",
+  unknown: "idle",
+};
+
 /**
  * The runs of this thread, newest first: id, status, when, call count and the first 120 characters of the script. The list holds no
  * calls; opening a run shows the same block as in the thread. A run the person cancelled reads Cancelled (from `error_kind`), not Error. The Cancel run button lives on the run block, not on a row. Where this opens is not settled, so it sits under the Tools tab for now. When the service does not offer Code Mode
@@ -71,8 +80,18 @@ export function CodeRunsList({ threadId }: { threadId: string }) {
   const { refreshQuietly } = read;
   useEffect(() => {
     if (!moving) return;
-    const timer = setInterval(() => void refreshQuietly(), POLL_MS);
-    return () => clearInterval(timer);
+    const poll = () => {
+      if (!document.hidden) void refreshQuietly();
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) void refreshQuietly();
+    };
+    const timer = setInterval(poll, POLL_MS);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [moving, refreshQuietly]);
   if (runs.length === 0) return null;
   return (
@@ -84,7 +103,7 @@ export function CodeRunsList({ threadId }: { threadId: string }) {
         return (
           <div key={`${at}-${run.run_id}`} className="cm-run" data-status={word.tone}>
             <button type="button" className="cm-run-row" aria-expanded={opened} disabled={word.tone === "unknown"} onClick={() => setOpen(opened ? null : run.run_id)}>
-              <span className="cm-run-top"><span className="cm-id">{capText(String(run.run_id), 64)}</span><span className={`cm-run-status ${word.tone}`}>{word.label}</span></span>
+              <span className="cm-run-top"><span className="cm-id">{capText(String(run.run_id), 64)}</span><StatusPill tone={STATUS_TONE[word.tone]} label={word.label} className="cm-run-status" /></span>
               <span className="cm-run-when">{when(run)}</span>
               {run.script_head ? <span className="cm-run-head mono">{head(run.script_head)}</span> : null}
             </button>

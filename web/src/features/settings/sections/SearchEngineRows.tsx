@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { checkSearchAddress, customSearchUrl, SEARCH_PREVIEW_WORDS } from "../../panels";
 import { useUi } from "../../../product/state/ui";
+import { NativeSelect } from "../../../ui/native";
 import { settingsLabel } from "../settingsSearch";
 import { SettingRow } from "../rows/SettingRow";
 
@@ -23,19 +24,23 @@ export function SearchEngineRows() {
   return (
     <>
       <SettingRow title={settingsLabel("chat-search-engine")} description="For the Browser panel’s address bar">
-        <select aria-label="Search engine" value={engine} onChange={(event) => {
-          setDraft(saved);
-          setPrefs({ previewSearchEngine: event.target.value });
-        }}>
-          <option value="google">Google</option>
-          <option value="duckduckgo">DuckDuckGo</option>
-          <option value="bing">Bing</option>
-          <option value="brave">Brave</option>
-          <option value="kagi">Kagi</option>
-          <option value="startpage">Startpage</option>
-          <hr />
-          <option value="custom">Custom…</option>
-        </select>
+        <NativeSelect
+          ariaLabel="Search engine"
+          value={engine}
+          options={[
+            { value: "google", label: "Google" },
+            { value: "duckduckgo", label: "DuckDuckGo" },
+            { value: "bing", label: "Bing" },
+            { value: "brave", label: "Brave" },
+            { value: "kagi", label: "Kagi" },
+            { value: "startpage", label: "Startpage" },
+            { value: "custom", label: "Custom…" },
+          ]}
+          onChange={(next) => {
+            setDraft(saved);
+            setPrefs({ previewSearchEngine: next });
+          }}
+        />
       </SettingRow>
       {custom ? (
         <>

@@ -1,7 +1,8 @@
 import { Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { EngineLimits, EngineStatus, LimitsOverview } from "../../api/types";
-import { LinkButton, Button } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
+import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { routeHref } from "../../product/state/route";
 
 /** How long Limits may load before the page stops waiting for the engine. */
@@ -35,26 +36,6 @@ export function resetText(iso: string | null, now = Date.now()): { sub: string; 
   return { sub: `Resets in ${left}`, at: `Resets ${two(at.getHours())}:${two(at.getMinutes())}` };
 }
 
-/** The tile letter: the first letter, except where the design disambiguates. */
-const TILE: Record<string, string> = { codex: "X", "cursor-agent": "Cu" };
-
-function Tile({ id, name }: { id: string; name: string }) {
-  return (
-    <span className="limit-tile" aria-hidden>
-      {TILE[id] ?? name.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
-function Status({ children }: { children: string }) {
-  return (
-    <span className="limit-status">
-      <i aria-hidden />
-      {children}
-    </span>
-  );
-}
-
 function NotReportedRow({ label, note }: { label: string; note?: string }) {
   return (
     <div className="limit-win limit-win-plain">
@@ -62,13 +43,31 @@ function NotReportedRow({ label, note }: { label: string; note?: string }) {
         <b>{label}</b>
         {note ? <small>{note}</small> : null}
       </div>
-      <Status>Not reported</Status>
+      <StatusPill tone="idle" label="Not reported" />
     </div>
   );
 }
 
 /** A quota window: bar, percentage and reset time. Near the cap and at it stay in neutral ink (usage-claude-windows-near). */
-function WindowRow({ name, used, resets }: { name: string; used: number; resets: string | null }) {
+function WindowRow({ name, used, resets, onCheck }: { name: string; used: number; resets: string | null; onCheck?(): void }) {
+  const [, tick] = useState(0);
+  const remaining = resets ? Date.parse(resets) - Date.now() : Number.NaN;
+  useEffect(() => {
+    if (!(remaining > 0)) return;
+    const timer = window.setTimeout(() => tick((n) => n + 1), Math.min(60_000, remaining));
+    return () => window.clearTimeout(timer);
+  }, [remaining]);
+  if (remaining <= 0 || !Number.isFinite(used) || used < 0) {
+    return (
+      <div className="limit-win limit-win-plain" role="group" aria-label={name}>
+        <div>
+          <b>{name}</b>
+          <small>{remaining <= 0 ? "This window ended. Check again for the current limit." : "Usage not reported."}</small>
+        </div>
+        {onCheck ? <NativeButton size="sm" variant="secondary" onClick={onCheck}>Check again</NativeButton> : null}
+      </div>
+    );
+  }
   const percent = Math.min(100, Math.max(0, Math.round(used)));
   const reset = resetText(resets);
   const state = percent >= 100 ? "Limit reached" : percent >= 90 ? "Near the limit" : null;
@@ -94,7 +93,7 @@ function WindowRow({ name, used, resets }: { name: string; used: number; resets:
       </div>
       <span className="limit-end">
         {reset ? <span className="limit-at">{reset.at}</span> : null}
-        {state ? <Status>{state}</Status> : null}
+        {state ? <StatusPill tone="idle" label={state} /> : null}
       </span>
     </div>
   );
@@ -103,7 +102,7 @@ function WindowRow({ name, used, resets }: { name: string; used: number; resets:
 function ProviderRow({ id, name, note, tone, children }: { id: string; name: string; note: string; tone?: "failed"; children: ReactNode }) {
   return (
     <div className="limit-prow">
-      <Tile id={id} name={name} />
+      <ProviderLogo engine={{ id, name }} size={16} decorative />
       <span>
         <b>{name}</b>
         <small data-tone={tone}>{note}</small>
@@ -172,19 +171,19 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
                 <small>{nameOf(WINDOW_ENGINE)} is signed out. Sign in with the CLI, then check again.</small>
               </div>
               <span className="limit-end">
-                <LinkButton small href={routeHref({ name: "settings", section: "providers" })}>
+                <a className="native-btn native-btn-secondary native-btn-sm usage-link-btn" href={routeHref({ name: "settings", section: "providers" })}>
                   Open Providers
-                </LinkButton>
+                </a>
                 {onCheck ? (
-                  <Button small onClick={onCheck}>
+                  <NativeButton size="sm" variant="secondary" onClick={onCheck}>
                     Check again
-                  </Button>
+                  </NativeButton>
                 ) : null}
               </span>
             </div>
           ) : codexWindows.length > 0 ? (
             codexWindows.map((entry) => (
-              <WindowRow key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
+              <WindowRow onCheck={onCheck} key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
             ))
           ) : (
             <NotReportedRow label="Subscription window" />
@@ -201,15 +200,15 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           {codexFailed ? (
             <ProviderRow id={WINDOW_ENGINE} name={nameOf(WINDOW_ENGINE)} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
-                <Button small onClick={() => onRetry(WINDOW_ENGINE)}>
+                <NativeButton size="sm" variant="secondary" onClick={() => onRetry(WINDOW_ENGINE)}>
                   Try again
-                </Button>
+                </NativeButton>
               ) : null}
             </ProviderRow>
           ) : null}
           {others.map((id) => (
             <ProviderRow key={id} id={id} name={nameOf(id)} note="No supported route yet">
-              <Status>Not reported</Status>
+              <StatusPill tone="idle" label="Not reported" />
             </ProviderRow>
           ))}
         </section>
@@ -243,7 +242,7 @@ export function LimitsAsking({ nameOf, engines }: { nameOf(engine: string): stri
             </span>
           </div>
           <span className="limit-end">
-            <Loader2 size={11} className="spin" aria-label="Loading" />
+            <Loader2 size={11} strokeWidth={1.5} className="spin" aria-label="Loading" />
           </span>
         </div>
       </section>
