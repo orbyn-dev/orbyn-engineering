@@ -15,7 +15,7 @@ use crate::util::{now, parse_time};
 pub(super) struct LimitsReads {
     generation: Arc<AtomicU64>,
     notify: OnceLock<Notify>,
-    pub(super) antigravity: super::antigravity_limits::AntigravityLimitsCache,
+    pub(super) antigravity: super::antigravity::AntigravityLimitsCache,
 }
 
 impl LimitsReads {
@@ -86,6 +86,10 @@ impl Core {
                 .get("planType")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            billed_cents: report
+                .get("billed_cents")
+                .or_else(|| report.get("billedCents"))
+                .and_then(Value::as_i64),
             limits: report,
         })
     }
@@ -112,7 +116,7 @@ impl Core {
             .is_none_or(|ids| ids.iter().any(|id| id == "antigravity"));
         if !installed.iter().any(|id| id == "antigravity")
             && antigravity_allowed
-            && super::antigravity_limits::has_managed_runtime(&self.config.data_dir)
+            && super::antigravity::has_managed_runtime(&self.config.data_dir)
         {
             installed.push("antigravity".to_owned());
         }

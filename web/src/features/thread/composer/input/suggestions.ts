@@ -40,36 +40,7 @@ export function pickResult(
   return { text: next.text, caret: next.caret };
 }
 
-const REMOVED_COMMANDS = new Set(["plan", "default"]);
-
-export function crewBotSuggestions(
-  query: string,
-  crewBots?: readonly CrewMentionBot[],
-): Suggestion[] {
-  if (!crewBots || crewBots.length === 0) return [];
-  const needle = query.trim().toLowerCase();
-  const bots: Suggestion[] = crewBots
-    .filter(
-      (bot) =>
-        needle === "" ||
-        bot.name.toLowerCase().includes(needle) ||
-        bot.id.toLowerCase().includes(needle),
-    )
-    .map((bot) => ({
-      value: bot.name,
-      detail: bot.statusLabel,
-      ...(/\s/.test(bot.name) ? { insert: `@${bot.id}` } : {}),
-      bot: { role: bot.role },
-    }));
-  if (needle === "" || "everyone".includes(needle)) {
-    bots.push({
-      value: "everyone",
-      detail: "All bots",
-      bot: { role: "everyone" },
-    });
-  }
-  return bots;
-}
+const REMOVED_COMMANDS = new Set(["plan", "default", "side", "btw"]);
 
 /** What the @, $, / and # menus offer for the trigger under the caret. */
 export async function loadSuggestions(
@@ -109,20 +80,13 @@ export async function loadSuggestions(
         pull: { number: pull.number, title: pull.title, url: pull.url },
       }));
   }
-  const botMatches = trigger.char === "@" ? crewBotSuggestions(trigger.query, crewBots) : [];
-  let found: Awaited<ReturnType<typeof api.mentions>>;
-  try {
-    found = await api.mentions(thread.id, trigger.query, signal);
-  } catch (err) {
-    if (botMatches.length > 0) return botMatches;
-    throw err;
-  }
+  const found = await api.mentions(thread.id, trigger.query, signal);
   if (trigger.char === "$") return found.skills.map((value) => ({ value, detail: null }));
   const threads = found.threads.map((other) => ({
     value: other.title,
     detail: "Thread",
     thread: { id: other.id, title: other.title },
   }));
-  const files = found.files.slice(0, Math.max(MENU_ROWS - botMatches.length - threads.length, 2));
-  return [...botMatches, ...files.map((value) => ({ value, detail: null })), ...threads];
+  const files = found.files.slice(0, Math.max(MENU_ROWS - threads.length, 2));
+  return [...files.map((value) => ({ value, detail: null })), ...threads];
 }

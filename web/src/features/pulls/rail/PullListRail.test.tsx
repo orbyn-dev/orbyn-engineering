@@ -24,6 +24,25 @@ const makeRow = (number: number, title: string, extra: Partial<PullRowEntry["pul
   }) as unknown as PullRowEntry;
 
 describe("PullListRail", () => {
+  it("separates empty, searched, loading and retry states", () => {
+    const props = {
+      rows: [], selected: null, filters: noFilters, onFilters: vi.fn(), openCount: 0, draftCount: 0,
+      loading: false, projectName: () => "orbyn-engineering", onSelect: vi.fn(), emptyLabel: "No open pull requests",
+    };
+    const retry = vi.fn();
+    const { rerender } = render(<PullListRail {...props} />);
+    expect(screen.getByText("No open pull requests")).toBeVisible();
+    rerender(<PullListRail {...props} needle="missing" />);
+    expect(screen.getByText("No matching pull requests")).toBeVisible();
+    rerender(<PullListRail {...props} loading />);
+    expect(screen.getByText("Loading pull requests…")).toBeVisible();
+    rerender(<PullListRail {...props} onRetry={retry} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load pull requests");
+    expect(screen.queryByText(/No (open|matching) pull requests/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("filters by search, marks the active PR with aria-selected and aria-current, and supports Arrow/Enter navigation", () => {
     const onSelect = vi.fn();
     const onFilters = vi.fn();

@@ -174,12 +174,14 @@ impl EngineManager {
                 .ok_or_else(|| {
                     CoreError::Invalid("A local ACP instance needs a program.".into())
                 })?;
+            let mut args = instance.args.clone();
+            args.extend(instance.launch_args.iter().cloned());
             let engine = CustomEngine {
                 id: instance.id.clone(),
                 name: instance.name.clone().unwrap_or_else(|| instance.id.clone()),
                 tier: EngineTier::Acp,
                 target,
-                args: instance.args.clone(),
+                args,
             };
             let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::new(engine.clone()));
             return Ok(self.hosted(rust, &engine, None));
@@ -207,6 +209,7 @@ impl EngineManager {
             })?;
         let mut args = custom.args;
         args.extend(instance.args.iter().cloned());
+        args.extend(instance.launch_args.iter().cloned());
         let target = instance.program.clone().unwrap_or(custom.target);
         let name = instance.name.clone().unwrap_or(custom.name);
         self.custom_driver_for(
@@ -238,6 +241,40 @@ impl EngineManager {
                 .flatten()
                 .map(|driver| driver.descriptor().tier)
         })
+    }
+
+    /// Resolves `"claude"` or a Claude `ProviderInstance` to `(binary, config_dir, base_url)`.
+    pub fn claude_instance_config(
+        &self,
+        engine_id: &str,
+    ) -> Result<(String, Option<String>, Option<String>)> {
+        if engine_id == "claude" {
+            return Ok((self.config.claude_program.clone(), None, None));
+        }
+        if let Some(instance) = self
+            .instances()?
+            .into_iter()
+            .find(|instance| instance.id == engine_id)
+        {
+            if instance.driver != "claude" {
+                return Err(CoreError::Invalid(format!(
+                    "{engine_id} is not a Claude engine."
+                )));
+            }
+            return Ok((
+                instance
+                    .program
+                    .unwrap_or_else(|| self.config.claude_program.clone()),
+                instance.config_dir,
+                instance.base_url,
+            ));
+        }
+        if self.base_driver(engine_id)?.is_some() {
+            return Err(CoreError::Invalid(format!(
+                "{engine_id} is not a Claude engine."
+            )));
+        }
+        Err(CoreError::NotFound(format!("engine {engine_id}")))
     }
 
     /// The name the status list shows for an engine, or its id when none is known.

@@ -14,4 +14,8 @@ windows: Array<LimitWindow>,
 /**
  * The subscription plan, when the engine names it.
  */
-plan: string | null, };
+plan: string | null, 
+/**
+ * Billed amount in cents reported by the engine for the current billing period, when available.
+ */
+billed_cents?: bigint, };

@@ -22,8 +22,20 @@ const GATED: &[&str] = &[
     "readHistory",
     "readSubagent",
     "usage",
+    "limits",
     "models",
     "probe",
+    "skills",
+    "one_shot",
+    "auth/login",
+    "auth/status",
+    "auth/logout",
+    "auth/cancel",
+    "mcpCall",
+    "mcpToolInfo",
+    "mcpAuthenticate",
+    "mcpSubmitOAuthCallback",
+    "mcpReconnect",
 ];
 
 /// Whether `request` needs a capability the host must have announced.
@@ -230,6 +242,15 @@ pub struct RunDone {
     pub usage: Option<Value>,
 }
 
+/// An auth event the host pushed during a login flow (e.g. `loginUrl`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthFrame {
+    pub request_id: u64,
+    pub event: String,
+    pub url: Option<String>,
+    pub instance_id: Option<String>,
+}
+
 /// A frame the host sent.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Incoming {
@@ -256,6 +277,7 @@ pub enum Incoming {
         session_id: String,
         event: Value,
     },
+    Auth(AuthFrame),
 }
 
 fn uint(object: &Map<String, Value>, key: &'static str) -> Result<u64, FrameError> {
@@ -423,6 +445,12 @@ pub fn decode(line: &str) -> Result<Incoming, FrameError> {
             session_id: string(&object, "sessionId")?,
             event: object.get("event").cloned().unwrap_or(Value::Null),
         },
+        "auth" => Incoming::Auth(AuthFrame {
+            request_id: uint(&object, "requestId")?,
+            event: string(&object, "event")?,
+            url: optional_string(&object, "url"),
+            instance_id: optional_string(&object, "instanceId"),
+        }),
         other => return Err(FrameError::UnknownType(other.to_owned())),
     })
 }

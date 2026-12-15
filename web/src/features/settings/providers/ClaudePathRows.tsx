@@ -12,6 +12,7 @@ import { useHostFor } from "../../enginehost";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { StatusPill } from "../../../ui/native";
 import { HostChip } from "../engineHost/HostParts";
+import { ClaudeRouterTokenRow } from "./claude/ClaudeRouterTokenRow";
 import "./providersUnified.css";
 
 /** The helper line under each Claude path, in the provider list and the engine picker. */
@@ -214,6 +215,7 @@ export function ClaudeCollapsibleRow({
                 {alertMessage}
               </p>
             ) : null}
+            <ClaudeRouterTokenRow engineId={engine.id} compact />
           </div>
         </div>
       ) : null}

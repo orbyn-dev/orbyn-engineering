@@ -63,7 +63,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     },
     KnownEngine {
         id: "cursor",
-        name: "Cursor",
+        name: "Grok Build (Cursor)",
         programs: &["cursor-agent"],
         args: &["acp"],
         env: &[],
@@ -411,7 +411,7 @@ pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
 }
 
 pub fn known_engine(id: &str) -> Option<&'static KnownEngine> {
-    KNOWN_ENGINES.iter().find(|engine| engine.id == id)
+    KNOWN_ENGINES.iter().find(|engine| engine.id == id || (id == "grok-build" && engine.id == "cursor"))
 }
 
 /// A lowercase id from a name: runs of anything but letters and digits become one `-`.
@@ -679,8 +679,8 @@ mod tests {
         assert_eq!(grok.name, "Grok");
         assert_eq!(grok.not_from, ["@vibe-kit/grok-cli"]);
         let cursor = known_engine("cursor").unwrap();
-        assert_eq!(cursor.name, "Cursor");
-        assert_ne!(cursor.name, grok.name);
+        assert_eq!(cursor.name, "Grok Build (Cursor)");
+        assert_eq!(known_engine("grok-build").unwrap().id, "cursor"); assert_ne!(cursor.name, grok.name);
     }
 }
 

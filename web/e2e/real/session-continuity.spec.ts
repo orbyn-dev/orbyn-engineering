@@ -118,7 +118,7 @@ test("a person continues a saved checklist in an empty Solo session and can retu
       }
     });
     await page.keyboard.press("ControlOrMeta+k");
-    const palette = page.getByRole("dialog", { name: "Command palette" });
+    const palette = page.getByRole("dialog", { name: "Search chats" });
     await palette.getByRole("button", { name: "Search plan steps" }).click();
     const query = "verify dates";
     await palette.getByRole("combobox", { name: "Search plan steps" }).fill(query);

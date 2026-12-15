@@ -52,3 +52,18 @@ export async function openTabs(page: Page, names: string[]) {
   }
 }
 export const FIVE = ["Changes", "Browser", "Review", "Activity", "Tools"];
+
+export const openHero = async (page: Page, animationMs: number) => {
+  await page.addInitScript(
+    (ms) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelAnimationMs: ms })),
+    animationMs,
+  );
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-empty");
+  await expect(page.getByRole("heading", { name: /What should we build/ })).toBeVisible();
+};
+
+export const send = async (page: Page, text: string) => {
+  const box = page.getByRole("textbox", { name: /^Message/ });
+  await box.fill(text);
+  await box.press("Enter");
+};

@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+import { clearChatHints } from "./api/endpoints/chatHints";
 import { resetSharedReadsForTests } from "./api/singleFlight";
 import { forgetKept } from "./lib/keptData";
 import { resetLimitsStore } from "./lib/limitsStore";
@@ -21,6 +22,7 @@ configure({ asyncUtilTimeout: 5_000 });
 afterEach(() => {
   if (hasDom) cleanup();
   resetSharedReadsForTests();
+  clearChatHints();
   forgetKept();
   resetLimitsStore();
   resetHistoryImportForTests();

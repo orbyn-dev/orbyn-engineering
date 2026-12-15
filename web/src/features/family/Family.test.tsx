@@ -182,24 +182,20 @@ describe("relation line", () => {
 describe("panel tab", () => {
   it("lists the family", async () => {
     serve([root, fork]);
-    render(<FamilyPanel thread={root} onStart={() => undefined} />);
+    render(<FamilyPanel thread={root} />);
     expect(await screen.findByRole("link", { name: /Try cookie-based redirect/ })).toBeInTheDocument();
   });
 
-  it("says when there are none and starts one only on a click", async () => {
+  it("shows an empty history without offering a side fork", async () => {
     serve([root]);
-    const onStart = vi.fn();
-    const user = userEvent.setup();
-    render(<FamilyPanel thread={root} onStart={onStart} />);
+    render(<FamilyPanel thread={root} />);
     await screen.findByText("No linked threads");
-    expect(onStart).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Start a linked thread" }));
-    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Start a linked thread" })).toBeNull();
   });
 
   it("shows quiet bars while loading", () => {
     vi.spyOn(client, "request").mockReturnValue(new Promise(() => undefined) as never);
-    render(<FamilyPanel thread={root} onStart={() => undefined} />);
+    render(<FamilyPanel thread={root} />);
     const loading = screen.getByLabelText("Loading linked threads");
     expect(loading).toHaveAttribute("aria-busy", "true");
     expect(loading.querySelectorAll(".fam-skel-row")).toHaveLength(3);
@@ -208,7 +204,7 @@ describe("panel tab", () => {
   it("says the thread is fine on a failed read and Retry reads again", async () => {
     const spy = vi.spyOn(client, "request").mockRejectedValueOnce(new client.ApiFailure("unexpected", "no", 500)).mockResolvedValue(family([root, fork], "a") as never);
     const user = userEvent.setup();
-    render(<FamilyPanel thread={root} onStart={() => undefined} />);
+    render(<FamilyPanel thread={root} />);
     expect(await screen.findByText("Can’t load linked threads")).toBeInTheDocument();
     expect(screen.getByText(/The thread is fine/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -219,7 +215,7 @@ describe("panel tab", () => {
   it("exposes a Linked threads region landmark and supports Arrow/Home/End keyboard navigation", async () => {
     serve([root, fork, side]);
     const user = userEvent.setup();
-    render(<FamilyPanel thread={root} onStart={() => undefined} />);
+    render(<FamilyPanel thread={root} />);
     const region = await screen.findByRole("region", { name: "Linked threads" });
     const rows = within(region).getAllByRole("link");
     expect(rows).toHaveLength(3);
@@ -364,7 +360,7 @@ describe("thread family frames", () => {
     expect(window.location.hash).toBe("#/threads/b");
     view.unmount();
 
-    render(<FamilyPanel thread={rRoot} onStart={() => undefined} />);
+    render(<FamilyPanel thread={rRoot} />);
     expect(await screen.findAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("link", { name: /Run the e2e shard/ })).toBeInTheDocument();
   });

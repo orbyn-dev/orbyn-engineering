@@ -9,18 +9,62 @@ use super::acp::HostAcpAgent;
 use crate::agents::driver::{MCP_SERVER_NAME, RunSpec};
 use crate::error::Result;
 
+/// Per-instance Claude account and router options for SDK spawns.
+#[derive(Default)]
+pub struct ClaudeAccountOptions<'a> {
+    pub config_dir: Option<&'a Path>,
+    pub base_url: Option<&'a str>,
+    /// Router auth token (`ANTHROPIC_AUTH_TOKEN`); injected into `sdk.env` only
+    /// for unconfined runs and never serialized into `settings.json` or logs.
+    pub router_token: Option<&'a str>,
+}
+
 /// Claude: the Agent SDK's `query()` options under `sdk`, and the person's own `claude` path.
-/// The permission mode is never one that skips asking: every tool the SDK is unsure about
-/// reaches the core as a `permission` frame.
+/// The permission mode is `"auto"` only when `PermissionMode::Auto` is requested and Claude's
+/// settings have not disabled auto mode; otherwise `"default"`.
+#[allow(dead_code)]
 pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
+    claude_with(
+        spec,
+        claude_path,
+        false,
+        None,
+        ClaudeAccountOptions::default(),
+    )
+}
+
+/// Full Claude SDK options builder with host-configured task tools, auto-compact window,
+/// and optional per-instance Claude account/router configuration.
+pub fn claude_with(
+    spec: &RunSpec,
+    claude_path: Option<&Path>,
+    claude_task_tools: bool,
+    auto_compact_window: Option<u32>,
+    account: ClaudeAccountOptions<'_>,
+) -> Value {
+    let config_dir = account.config_dir;
     let mut sdk = Map::new();
-    sdk.insert("permissionMode".into(), json!("default"));
+    let permission_mode =
+        crate::agents::driver::claude::args::permission_mode_arg(spec.mode, &spec.cwd, config_dir);
+    sdk.insert("permissionMode".into(), json!(permission_mode));
     // The CLI driver loads every settings source, so the checkout's CLAUDE.md and skills work.
     sdk.insert("settingSources".into(), json!(["user", "project", "local"]));
+    if let Some(settings) =
+        crate::agents::driver::claude::settings::launch_settings(spec, auto_compact_window)
+    {
+        sdk.insert("settings".into(), settings);
+    }
+    if let Some(agents) = crate::agents::driver::claude::settings::library_agents(&spec.library) {
+        sdk.insert("agents".into(), agents);
+    }
     if let Some(model) = &spec.model {
         sdk.insert("model".into(), json!(model));
     }
-    if let Some(effort) = &spec.effort {
+    if let Some(effort) = spec
+        .effort
+        .as_deref()
+        .and_then(crate::agents::driver::claude::args::normalize_effort)
+    {
         sdk.insert("effort".into(), json!(effort));
     }
     if let Some(url) = &spec.mcp_url {
@@ -35,31 +79,74 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
             json!({ "type": "preset", "preset": "claude_code", "append": spec.context }),
         );
     }
-    // The checkout is the start folder; the library comes in for its skills, as `--add-dir` does.
-    let extra: Vec<&Path> = [&spec.checkout, &spec.library]
-        .into_iter()
-        .map(std::path::PathBuf::as_path)
-        .filter(|dir| *dir != spec.cwd)
-        .collect();
+    // The checkout is the start folder; the library and device-local skills come in as `--add-dir`.
     let mut extra_dirs: Vec<&Path> = Vec::new();
-    for dir in extra {
-        if !extra_dirs.contains(&dir) {
+    for dir in [
+        Some(spec.checkout.as_path()),
+        Some(spec.library.as_path()),
+        spec.local_skills.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if dir != spec.cwd && !extra_dirs.contains(&dir) {
             extra_dirs.push(dir);
         }
     }
     if !extra_dirs.is_empty() {
         sdk.insert("additionalDirectories".into(), json!(extra_dirs));
     }
-    let agent = crate::agents::agent_access::env(spec);
-    if !agent.is_empty() {
-        sdk.insert(
-            "env".into(),
-            json!(
-                agent
-                    .into_iter()
-                    .collect::<std::collections::BTreeMap<_, _>>()
-            ),
+    let mut env = std::collections::BTreeMap::<String, String>::new();
+    for (name, value) in crate::agents::driver::claude::args::run_env(
+        claude_task_tools,
+        spec.confine.is_some(),
+        std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").as_deref(),
+    ) {
+        env.insert(name.to_owned(), value.to_owned());
+    }
+    if let Some(task) = spec.crew_task.as_deref() {
+        for (name, value) in crate::agents::driver::worker_identity::worker_env(
+            task,
+            "claude",
+            spec.model.as_deref(),
+        ) {
+            env.insert(name.to_owned(), value);
+        }
+    }
+    // Matches t3code ClaudeAdapter.ts:3040-3042 & 7014-7045: enable Claude in Chrome via
+    // CLAUDE_CODE_ENABLE_CFC=1 when unconfined and the extension is present without opt-out.
+    if spec.confine.is_none()
+        && crate::agents::driver::claude::parity::chrome::is_chrome_enabled(config_dir)
+    {
+        env.insert("CLAUDE_CODE_ENABLE_CFC".into(), "1".into());
+    }
+    if let Some(dir) = config_dir {
+        env.insert(
+            "CLAUDE_CONFIG_DIR".into(),
+            dir.to_string_lossy().into_owned(),
         );
+    }
+    if let Some(url) = account
+        .base_url
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        env.insert("ANTHROPIC_BASE_URL".into(), url.to_owned());
+        env.insert("ANTHROPIC_API_KEY".into(), String::new());
+        if spec.confine.is_none()
+            && let Some(token) = account
+                .router_token
+                .map(str::trim)
+                .filter(|token| !token.is_empty())
+        {
+            env.insert("ANTHROPIC_AUTH_TOKEN".into(), token.to_owned());
+        }
+    }
+    for (name, value) in crate::agents::agent_access::env(spec) {
+        env.insert(name, value);
+    }
+    if !env.is_empty() {
+        sdk.insert("env".into(), json!(env));
     }
     let mut options = Map::new();
     options.insert("sdk".into(), Value::Object(sdk));
@@ -69,28 +156,17 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
     Value::Object(options)
 }
 
-/// Cursor: the SDK's `AgentOptions`/`SendOptions` fields this host reads. The model is the
-/// SDK's `{id}` selection, mode is `agent`, and the run's MCP endpoint is an HTTP
-/// server the host hands to the SDK. There is no context field in the recorded calls, so
-/// none is invented here.
+/// Cursor: delegates to `cursor::open_options` (`mode`, `runtimeMode`, `autoReview`,
+/// Windows-safe sandbox, workspace MCP expansion, and per-instance auth state).
 pub fn cursor(spec: &RunSpec) -> Value {
-    let mut options = Map::new();
-    if let Some(model) = &spec.model {
-        options.insert("model".into(), json!({ "id": model }));
-    }
-    options.insert("mode".into(), json!("agent"));
-    if let Some(url) = &spec.mcp_url {
-        options.insert(
-            "mcpServers".into(),
-            json!({ (MCP_SERVER_NAME): { "type": "http", "url": url } }),
-        );
-    }
-    Value::Object(options)
+    super::cursor::open_options(spec, None, None)
 }
 
-/// Muse Code: the model id and effort its session and turn start accept. The approval
-/// mode is the family's own ask setting, so no mode is sent from here.
+/// Muse Code: model, effort, approval mode (`supervised`, `auto`, `full-access`),
+/// sandbox override (`disableSandbox` for full-access), and the run's MCP endpoint.
 pub fn muse(spec: &RunSpec) -> Value {
+    use orbyn_contracts::PermissionMode;
+
     let mut options = Map::new();
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
@@ -98,6 +174,64 @@ pub fn muse(spec: &RunSpec) -> Value {
     if let Some(effort) = &spec.effort {
         options.insert("effort".into(), json!(effort));
     }
+    let mode = match spec.mode {
+        PermissionMode::Auto => "auto",
+        PermissionMode::FullAccess => "full-access",
+        PermissionMode::Supervised | PermissionMode::AutoEdits | PermissionMode::NoApprovals => {
+            "supervised"
+        }
+    };
+    options.insert("mode".into(), json!(mode));
+    options.insert(
+        "disableSandbox".into(),
+        json!(spec.mode == PermissionMode::FullAccess),
+    );
+    if let Some(url) = &spec.mcp_url {
+        options.insert("mcpUrl".into(), json!(url));
+    }
+    Value::Object(options)
+}
+
+/// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
+/// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
+pub fn opencode(spec: &RunSpec) -> Value {
+    let mut options = Map::new();
+    if let Some(model) = &spec.model {
+        options.insert("model".into(), json!(model));
+    }
+    if let Some(effort) = &spec.effort {
+        options.insert("effort".into(), json!(effort));
+    }
+    if let Some(url) = &spec.mcp_url {
+        options.insert("mcpUrl".into(), json!(url));
+    }
+    if let Some(raw) = spec
+        .options
+        .get("disabledSkills")
+        .or_else(|| spec.options.get("disabled_skills"))
+    {
+        let skills: Vec<String> = serde_json::from_str::<Vec<String>>(raw)
+            .ok()
+            .unwrap_or_else(|| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            });
+        if !skills.is_empty() {
+            options.insert("disabledSkills".into(), json!(skills));
+        }
+    }
+    let disable_bg_compaction = spec
+        .options
+        .get("disableBackgroundCompaction")
+        .or_else(|| spec.options.get("disable_background_compaction"))
+        .is_none_or(|value| !matches!(value.as_str(), "0" | "false"));
+    options.insert(
+        "disableBackgroundCompaction".into(),
+        json!(disable_bg_compaction),
+    );
     Value::Object(options)
 }
 
@@ -210,5 +344,157 @@ mod antigravity_host_tests {
         spec.options.clear();
         spec.mode = PermissionMode::Auto;
         assert_eq!(acp(&spec, &agent).unwrap()["mode"], "auto");
+    }
+}
+
+#[cfg(test)]
+mod claude_parity_tests {
+    use std::path::PathBuf;
+
+    use orbyn_contracts::PermissionMode;
+    use serde_json::json;
+
+    use super::{ClaudeAccountOptions, claude_with};
+    use crate::agents::driver::host::support::run_spec;
+    use crate::agents::selection::FAST_MODE;
+
+    #[test]
+    fn claude_with_plumbs_settings_agents_local_skills_and_env() {
+        let dir = crate::testing::TempDir::new();
+        let library = dir.path().join("lib");
+        let cwd = dir.path().join("app");
+        let local_skills = dir.path().join("local-skills");
+        let cfg = dir.path().join("claude-cfg");
+        std::fs::create_dir_all(library.join(".claude/agents")).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&local_skills).unwrap();
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(
+            library.join(".claude/agents/reviewer.md"),
+            "---\nname: reviewer\ndescription: Reviews code\n---\nCheck diffs.\n",
+        )
+        .unwrap();
+
+        let task_id = format!("sha256:{}", "a".repeat(64));
+        let mut spec = run_spec();
+        spec.cwd = cwd.clone();
+        spec.checkout = cwd;
+        spec.library = library.clone();
+        spec.local_skills = Some(local_skills.clone());
+        spec.crew_task = Some(task_id.clone());
+        spec.options.insert(FAST_MODE.into(), "on".into());
+
+        let options = claude_with(
+            &spec,
+            None,
+            true,
+            Some(250_000),
+            ClaudeAccountOptions {
+                config_dir: Some(&cfg),
+                ..Default::default()
+            },
+        );
+        let sdk = &options["sdk"];
+
+        assert_eq!(sdk["settings"]["fastMode"], true);
+        assert_eq!(sdk["settings"]["autoCompactWindow"], 250_000);
+        assert_eq!(sdk["settings"]["disableAllHooks"], true);
+        assert!(sdk["settings"]["permissions"]["ask"].is_array());
+        assert_eq!(sdk["agents"]["reviewer"]["description"], "Reviews code");
+        assert_eq!(sdk["additionalDirectories"], json!([library, local_skills]));
+        assert_eq!(
+            sdk["env"]["GIT_AUTHOR_EMAIL"],
+            format!("worker+{task_id}@orbyn.invalid")
+        );
+        if std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_none() {
+            assert_eq!(sdk["env"]["CLAUDE_CODE_ENABLE_TODO_TOOLS"], "1");
+        }
+    }
+
+    #[test]
+    fn claude_with_normalizes_ultracode_and_omits_ultrathink_effort() {
+        let dir = crate::testing::TempDir::new();
+        let mut spec = run_spec();
+        spec.cwd = dir.path().to_path_buf();
+
+        spec.effort = Some("ultracode".into());
+        let opts = claude_with(
+            &spec,
+            None,
+            false,
+            None,
+            ClaudeAccountOptions {
+                config_dir: Some(dir.path()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(opts["sdk"]["effort"], "xhigh");
+
+        spec.effort = Some("ultrathink".into());
+        let opts = claude_with(
+            &spec,
+            None,
+            false,
+            None,
+            ClaudeAccountOptions {
+                config_dir: Some(dir.path()),
+                ..Default::default()
+            },
+        );
+        assert!(opts["sdk"].get("effort").is_none());
+    }
+
+    #[test]
+    fn claude_with_sets_auto_permission_mode_unless_disabled_in_settings() {
+        let dir = crate::testing::TempDir::new();
+        let cwd = dir.path().join("repo");
+        let cfg = dir.path().join("cfg");
+        std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+        std::fs::create_dir_all(&cfg).unwrap();
+
+        let mut spec = run_spec();
+        spec.cwd = cwd.clone();
+        spec.mode = PermissionMode::Auto;
+
+        let enabled = claude_with(
+            &spec,
+            None,
+            false,
+            None,
+            ClaudeAccountOptions {
+                config_dir: Some(&cfg),
+                ..Default::default()
+            },
+        );
+        assert_eq!(enabled["sdk"]["permissionMode"], "auto");
+
+        std::fs::write(
+            cwd.join(".claude/settings.local.json"),
+            r#"{"permissions":{"disableAutoMode":"disable"}}"#,
+        )
+        .unwrap();
+        let disabled = claude_with(
+            &spec,
+            None,
+            false,
+            None,
+            ClaudeAccountOptions {
+                config_dir: Some(&cfg),
+                ..Default::default()
+            },
+        );
+        assert_eq!(disabled["sdk"]["permissionMode"], "default");
+    }
+
+    #[test]
+    fn claude_with_deduplicates_local_skills_and_excludes_cwd() {
+        let mut spec = run_spec();
+        spec.cwd = PathBuf::from("/workspace/app");
+        spec.checkout = PathBuf::from("/workspace/app");
+        spec.library = PathBuf::from("/workspace");
+        spec.local_skills = Some(PathBuf::from("/workspace/app"));
+
+        let opts = claude_with(&spec, None, false, None, ClaudeAccountOptions::default());
+        assert_eq!(opts["sdk"]["additionalDirectories"], json!(["/workspace"]));
     }
 }

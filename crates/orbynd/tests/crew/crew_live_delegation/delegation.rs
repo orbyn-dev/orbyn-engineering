@@ -180,7 +180,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
 }
 
 #[tokio::test]
-async fn direct_target_bot_id_routes_without_mention_reuses_worker_thread_and_steers() {
+async fn chief_reuses_worker_thread_and_direct_human_steering_is_refused() {
     let dir = TempDir::new();
     let launches = dir.path().join("launches.jsonl");
     let checkout = init_git_project(&dir, "project");
@@ -201,26 +201,7 @@ async fn direct_target_bot_id_routes_without_mention_reuses_worker_thread_and_st
     .await;
     assert_eq!(status, 200, "{saved}");
 
-    // 1. Direct target_bot_id routes plain text without @mention and keeps worker_thread_id when Dormant.
-    let (status, first_decision) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "first direct drawer reply",
-                "target_bot_id": "builder"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{first_decision}");
-    assert_eq!(first_decision["state"], "dispatched", "{first_decision}");
-    assert_eq!(
-        first_decision["target"],
-        json!({ "kind": "direct_bot", "bot_id": "builder" }),
-        "{first_decision}"
-    );
-    assert_eq!(first_decision["llm_routing_calls"], 0, "{first_decision}");
-
+    super::delegate(&service, &thread, "builder", "first delegated assignment").await;
     let bot_after_first = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
     })
@@ -231,25 +212,7 @@ async fn direct_target_bot_id_routes_without_mention_reuses_worker_thread_and_st
         .expect("worker_thread_id populated after settling to dormant")
         .to_owned();
 
-    // 2. Follow-up target_bot_id reuses the exact same worker_thread_id and appends to its transcript.
-    let (status, second_decision) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "second direct drawer reply",
-                "target_bot_id": "builder"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{second_decision}");
-    assert_eq!(
-        second_decision["target"],
-        json!({ "kind": "direct_bot", "bot_id": "builder" }),
-        "{second_decision}"
-    );
-    assert_eq!(second_decision["llm_routing_calls"], 0, "{second_decision}");
-
+    super::delegate(&service, &thread, "builder", "second delegated assignment").await;
     let parent_results = Cell::new(0usize);
     service
         .events_until(&thread, None, |event| {
@@ -292,29 +255,17 @@ async fn direct_target_bot_id_routes_without_mention_reuses_worker_thread_and_st
     assert!(
         prompt_deltas
             .iter()
-            .any(|d| d.contains("first direct drawer reply")),
+            .any(|d| d.contains("first delegated assignment")),
         "{prompt_deltas:?}"
     );
     assert!(
         prompt_deltas
             .iter()
-            .any(|d| d.contains("second direct drawer reply")),
+            .any(|d| d.contains("second delegated assignment")),
         "{prompt_deltas:?}"
     );
 
-    // 3. While an active turn is running, target_bot_id steers live without incrementing queue_depth.
-    let (status, hang_decision) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "[hang] wait for live steer",
-                "target_bot_id": "builder"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{hang_decision}");
-
+    super::delegate(&service, &thread, "builder", "[hang] wait for live steer").await;
     wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "executing"
     })
@@ -342,85 +293,40 @@ async fn direct_target_bot_id_routes_without_mention_reuses_worker_thread_and_st
         )
         .await;
     assert_eq!(status, 200, "{steer_decision}");
-    assert_eq!(
-        steer_decision["target"],
-        json!({ "kind": "direct_bot", "bot_id": "builder" }),
-        "{steer_decision}"
-    );
-    assert_eq!(steer_decision["llm_routing_calls"], 0, "{steer_decision}");
-    let steered_bot_summary = steer_decision["delegated_bots"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|b| b["bot_id"] == "builder")
-        .expect("builder summary in steer decision");
-    assert_eq!(
-        steered_bot_summary["queue_depth"], 0,
-        "live steer must not increment queue_depth: {steered_bot_summary}"
-    );
-
-    let parent_results = Cell::new(0usize);
-    service
-        .events_until(&thread, None, |event| {
-            if event["event"]["type"] == "CUSTOM" && event["event"]["name"] == "crew.bot_result" {
-                parent_results.set(parent_results.get() + 1);
-            }
-            parent_results.get() >= 3
+    assert_eq!(steer_decision["target"]["kind"], "cos_direct");
+    for (path, payload) in [
+        ("runs", json!({"prompt":"direct"})),
+        ("queue", json!({"prompt":"queue"})),
+        ("delegate", json!({"prompt":"nested"})),
+        ("steer", json!({"prompt":"steer"})),
+        ("send-without-approvals", json!({"prompt":"unsafe"})),
+    ] {
+        let (status, reply) = service
+            .send(&format!("/api/threads/{worker_thread_id}/{path}"), payload)
+            .await;
+        assert_eq!(status, 400, "{path}: {reply}");
+        assert!(reply.to_string().contains("Chief of Staff"), "{reply}");
+    }
+    let (status, reply) = service
+        .send(
+            &format!("/api/crew/threads/{thread}/bots/builder/stop"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    let after = two_turn_events.last().unwrap()["seq"].as_i64();
+    let events = service
+        .events_until(&worker_thread_id, after, |event| {
+            matches!(
+                event["event"]["type"].as_str(),
+                Some("RUN_FINISHED" | "RUN_ERROR")
+            )
         })
         .await;
-
-    let bot_after_steer = wait_for_bot(&service, &thread, "builder", |bot| {
-        bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
-    })
-    .await;
-    assert_eq!(
-        bot_after_steer["worker_thread_id"].as_str(),
-        Some(worker_thread_id.as_str()),
-        "{bot_after_steer}"
-    );
-
-    let finished_after_steer = Cell::new(0usize);
-    let three_turn_events = service
-        .events_until(&worker_thread_id, None, |event| {
-            if event["event"]["type"] == "RUN_FINISHED" {
-                finished_after_steer.set(finished_after_steer.get() + 1);
-            }
-            finished_after_steer.get() >= 3
-        })
-        .await;
-    assert_eq!(finished_after_steer.get(), 3, "{three_turn_events:?}");
-
-    let steer_msg_id = three_turn_events
-        .iter()
-        .find_map(|event| {
-            if event["event"]["type"] == "TEXT_MESSAGE_CONTENT"
-                && event["event"]["delta"] == "steered live from drawer"
-            {
-                event["event"]["messageId"].as_str().map(str::to_owned)
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| {
-            panic!("missing steered user message in worker events: {three_turn_events:?}")
-        });
     assert!(
-        three_turn_events.iter().any(|event| {
-            event["event"]["type"] == "TEXT_MESSAGE_START"
-                && event["event"]["messageId"].as_str() == Some(steer_msg_id.as_str())
-                && event["event"]["role"] == "user"
-        }),
-        "expected steered message with role=user: {three_turn_events:?}"
+        !events
+            .iter()
+            .any(|event| event.to_string().contains("steered live from drawer"))
     );
-    assert!(
-        three_turn_events.iter().any(|event| {
-            event["event"]["type"] == "TEXT_MESSAGE_CONTENT"
-                && event["event"]["delta"]
-                    .as_str()
-                    .is_some_and(|d| d.contains("steered: steered live from drawer"))
-        }),
-        "expected fake engine steered reply in worker events: {three_turn_events:?}"
-    );
-
     service.stop().await;
 }

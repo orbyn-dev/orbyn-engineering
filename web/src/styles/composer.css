@@ -247,9 +247,8 @@
   padding: 4px 10px 10px;
   flex-wrap: wrap;
 }
-.composer-controls {
-  display: contents;
-}
+.composer-chief { display: inline-flex; flex: none; align-items: center; }
+.composer-controls { display: contents; }
 /* Folded into the overflow menu, and still what the menu opens from. */
 .composer-controls[data-folded] {
   position: absolute;

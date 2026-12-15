@@ -4,9 +4,12 @@
 pub mod auth;
 pub mod profile;
 pub mod runtime;
+mod runtime_install;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_runtime;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -156,9 +156,22 @@ test("a new worktree starts from the base the draft names", async ({ page }) => 
 test("the editor menu lists what's installed and opens the chosen one", async ({ page }) => {
   const log = standInEditor();
   const made = await thread("Editors");
+  // The two-line Tools result can arrive while the editor picker is already open.
+  let releaseTools!: () => void;
+  const toolsReady = new Promise<void>((resolve) => { releaseTools = resolve; });
+  await page.route(`**/api/threads/${made.id}/tools`, async (route) => {
+    await toolsReady;
+    await route.continue();
+  });
   await page.goto(`${service.page}#/threads/${made.id}`);
   const card = await openDetails(page);
-  await card.getByRole("button", { name: "Choose editor" }).click();
+  try {
+    await card.getByRole("button", { name: "Choose editor" }).click();
+    await expect(page.getByRole("menu", { name: "Open in", exact: true })).toBeVisible();
+  } finally {
+    releaseTools();
+  }
+  await expect(card.getByRole("button", { name: "Tools", exact: true })).toContainText("ready");
   await page.getByRole("menuitem", { name: "VS Code" }).or(page.getByRole("menuitemradio", { name: "VS Code" })).first().click();
   await expect.poll(() => existsSync(log)).toBe(true);
   expect(readFileSync(log, "utf8")).toContain(".");

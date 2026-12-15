@@ -127,6 +127,9 @@ async fn serve(name: &str, flag_on: bool) -> Option<Served> {
     core.engines.bind_host_core(&core);
     let state = AppState {
         core,
+        claude_auth: Arc::new(
+            orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+        ),
         access: Arc::new(fixture::person_access("the-key")),
         remote: false,
         ui_dir: None,

@@ -11,7 +11,7 @@ test("hello names the family, the pinned SDK version and the requests it impleme
   const hello = await h.next((f) => f.type === "hello");
   assert.equal(hello.family, "muse");
   assert.equal(hello.sdk.name, "@muse-code/sdk");
-  assert.deepEqual(hello.capabilities, ["steer", "models", "usage"]);
+  assert.deepEqual(hello.capabilities, ["steer", "models", "usage", "oneShot"]);
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.dependencies["@muse-code/sdk"], SDK_VERSION);
   assert.equal(hello.sdk.version, SDK_VERSION);

@@ -11,4 +11,8 @@ status: string, files_scanned: number, files_skipped: number,
  * The folder this engine's history is read from, `~/` for a folder under the person's
  * home. Empty when there is no local history to name.
  */
-history_path: string | null, models: Array<ModelUsage>, days: Array<DailyUsage>, };
+history_path: string | null, models: Array<ModelUsage>, days: Array<DailyUsage>, 
+/**
+ * Billed amount in cents reported by the engine's account API for this period, when available.
+ */
+billed_cents?: bigint, };

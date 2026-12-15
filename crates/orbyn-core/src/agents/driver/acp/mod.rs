@@ -3,8 +3,6 @@
 //! agent cannot act through Orbyn without asking.
 
 mod antigravity;
-#[cfg(test)]
-mod antigravity_tests;
 mod compact;
 mod events;
 mod handshake;

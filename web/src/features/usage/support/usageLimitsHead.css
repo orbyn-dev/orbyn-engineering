@@ -1,0 +1,17 @@
+/* Group header row for limits sections that display account-reported billing alongside the heading. */
+.limit-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 0 4px;
+}
+
+.limit-group-head h2 {
+  padding: 0;
+}
+
+.limit-group-head + .limit-win,
+.limit-group-head + .limit-prow {
+  border-top: 0;
+}

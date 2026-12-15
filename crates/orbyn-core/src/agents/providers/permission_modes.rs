@@ -16,7 +16,7 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
         // and `danger-full-access` (`never`) to FullAccess; Auto falls back to Supervised.
         "deepseek" => vec![Supervised, AutoEdits, FullAccess],
         "fx" => vec![Supervised, Auto, FullAccess],
-        "muse" => vec![Supervised, FullAccess],
+        "muse" => vec![Supervised, Auto, FullAccess],
         "pi" => vec![Supervised, AutoEdits, FullAccess],
         "antigravity" => vec![Supervised, AutoEdits, FullAccess],
         "gemini" => vec![Supervised, AutoEdits, FullAccess],
@@ -68,7 +68,7 @@ mod tests {
     #[test]
     fn the_matrix_matches_each_provider() {
         assert_eq!(offered("fx"), [Supervised, Auto, FullAccess]);
-        assert_eq!(offered("muse"), [Supervised, FullAccess]);
+        assert_eq!(offered("muse"), [Supervised, Auto, FullAccess]);
         assert_eq!(offered("pi"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("opencode"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("deepseek"), [Supervised, AutoEdits, FullAccess]);
@@ -91,6 +91,7 @@ mod tests {
         assert_eq!(effective(&offered("antigravity"), Auto), Supervised);
         assert_eq!(effective(&offered("gemini"), Auto), Supervised);
         assert_eq!(effective(&offered("muse"), AutoEdits), Supervised);
+        assert_eq!(effective(&offered("muse"), Auto), Auto);
         assert_eq!(effective(&offered("fx"), AutoEdits), Supervised);
         assert_eq!(effective(&offered("fx"), FullAccess), FullAccess);
         assert_eq!(effective(&offered("pi"), FullAccess), FullAccess);

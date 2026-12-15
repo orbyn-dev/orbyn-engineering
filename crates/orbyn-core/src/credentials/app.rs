@@ -6,7 +6,10 @@ use orbyn_contracts::{EngineCredentialsState, EngineCredentialsStatus};
 
 #[cfg(debug_assertions)]
 use super::backend::{DebugMemory, Failure};
-use super::{CredentialError, Credentials, ENGINES, EnvSets, SpawnSecret, Status};
+use super::{
+    CredentialError, Credentials, ENGINES, EnvSets, InstanceSecretError, InstanceSecretStatus,
+    InstanceSecrets, SpawnSecret, Status,
+};
 use crate::app::Core;
 
 fn setting_key(engine: &str) -> String {
@@ -220,5 +223,73 @@ impl Core {
     ) -> Result<Option<SpawnSecret>, CredentialError> {
         let opted_in = self.credentials_opt_in(engine)?;
         self.credentials.take_for_spawn(engine, opted_in)
+    }
+
+    fn instance_secrets_store(&self) -> InstanceSecrets {
+        InstanceSecrets::new(
+            self.credentials.backend().clone(),
+            super::default_instance_env_service(),
+        )
+    }
+
+    /// Returns `{ available, keys }` for a provider instance's secret env vars. Never values.
+    pub fn instance_secret_keys(
+        &self,
+        instance_id: &str,
+    ) -> Result<InstanceSecretStatus, InstanceSecretError> {
+        self.instance_secrets_store().list_keys(instance_id)
+    }
+
+    /// Saves or replaces a write-only secret env var for `instance_id` in the OS keychain.
+    pub fn save_instance_secret(
+        &self,
+        instance_id: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<InstanceSecretStatus, InstanceSecretError> {
+        self.instance_secrets_store().save(instance_id, key, value)
+    }
+
+    /// Removes a secret env var for `instance_id` from the OS keychain.
+    pub fn remove_instance_secret(
+        &self,
+        instance_id: &str,
+        key: &str,
+    ) -> Result<InstanceSecretStatus, InstanceSecretError> {
+        self.instance_secrets_store().remove(instance_id, key)
+    }
+
+    /// Returns all saved `(env_key, SpawnSecret)` pairs for spawning `instance_id`.
+    /// Each `SpawnSecret` zeroizes on drop and hides its value in `Debug`.
+    pub fn take_instance_secrets_for_spawn(&self, instance_id: &str) -> Vec<(String, SpawnSecret)> {
+        self.instance_secrets_store().take_for_spawn(instance_id)
+    }
+
+    /// Whether a Claude router auth token is saved in the keychain for `instance_id`.
+    pub fn claude_router_token_saved(&self, instance_id: &str) -> Result<bool, CredentialError> {
+        self.credentials.claude_router_token_saved(instance_id)
+    }
+
+    /// Saves or replaces a Claude router auth token in the keychain for `instance_id`.
+    pub fn claude_router_token_save(
+        &self,
+        instance_id: &str,
+        token: &str,
+    ) -> Result<(), CredentialError> {
+        self.credentials
+            .claude_router_token_save(instance_id, token)
+    }
+
+    /// Removes the saved Claude router auth token for `instance_id`.
+    pub fn claude_router_token_remove(&self, instance_id: &str) -> Result<(), CredentialError> {
+        self.credentials.claude_router_token_remove(instance_id)
+    }
+
+    /// Reads the Claude router auth token for child spawn (`ANTHROPIC_AUTH_TOKEN`).
+    pub fn claude_router_token_for_spawn(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<SpawnSecret>, CredentialError> {
+        self.credentials.claude_router_token_for_spawn(instance_id)
     }
 }

@@ -6,7 +6,7 @@ use orbyn_contracts::{
     TokenCosts,
 };
 
-use super::antigravity_history::antigravity_rate_model;
+use super::antigravity::antigravity_rate_model;
 #[cfg(test)]
 use super::scan::ScanResult;
 use super::{FIRST_CLASS_PROVIDERS, STANDARD_TIER, Tokens};
@@ -98,7 +98,32 @@ fn daily(days: BTreeMap<String, Day>) -> Vec<DailyUsage> {
         .collect()
 }
 
+fn zero_price() -> &'static ModelPrice {
+    static FREE: std::sync::OnceLock<ModelPrice> = std::sync::OnceLock::new();
+    FREE.get_or_init(|| ModelPrice {
+        model: String::new(),
+        input: 0.0,
+        output: 0.0,
+        cache_read: 0.0,
+        cache_write: 0.0,
+        tier: None,
+    })
+}
+
+fn price_for_engine<'a>(
+    engine: &str,
+    settings: &'a ServerSettings,
+    model: &str,
+    tier: &str,
+) -> Option<Cow<'a, ModelPrice>> {
+    if engine == "opencode" && super::opencode_usage::is_free_model(model) {
+        return Some(Cow::Borrowed(zero_price()));
+    }
+    price_for(settings, model, tier)
+}
+
 pub(super) fn model_usage(
+    engine: &str,
     model: String,
     tiers: BTreeMap<String, Tokens>,
     days: BTreeMap<String, Day>,
@@ -111,8 +136,8 @@ pub(super) fn model_usage(
         .into_iter()
         .map(|(tier, counted)| {
             tokens.add(counted);
-            let costs =
-                price_for(settings, &model, &tier).map(|price| cost_split(counted, price.as_ref()));
+            let costs = price_for_engine(engine, settings, &model, &tier)
+                .map(|price| cost_split(counted, price.as_ref()));
             match &costs {
                 Some(costs) => {
                     let sum = split.get_or_insert(TokenCosts {
@@ -210,7 +235,7 @@ pub(super) fn summarize_entries(
         let model = resolve_model(settings, &model);
         // One source of cost for every engine: the configured price table. An amount the account
         // reports is not mixed in here, since a day row and its model row would then disagree.
-        let cost = price_for(settings, &model, &tier)
+        let cost = price_for_engine(engine, settings, &model, &tier)
             .map(|price| split_total(&cost_split(tokens, price.as_ref())));
         model_days
             .entry(model.clone())
@@ -236,10 +261,11 @@ pub(super) fn summarize_entries(
             .into_iter()
             .map(|(model, tiers)| {
                 let days = model_days.remove(&model).unwrap_or_default();
-                model_usage(model, tiers, days, settings)
+                model_usage(engine, model, tiers, days, settings)
             })
             .collect(),
         days: daily(days),
+        billed_cents: None,
     }
 }
 

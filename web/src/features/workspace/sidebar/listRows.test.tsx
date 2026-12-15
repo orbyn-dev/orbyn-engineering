@@ -239,6 +239,7 @@ describe("FolderHeader", () => {
     const { view } = folder({}, { collapsed: true, count: 5, needs: 2 });
     const toggle = screen.getByRole("button", { name: /Alpha/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("link", { name: "2 waiting on you in Alpha" })).toHaveAttribute("href", "#/crew/inbox?project=p1");
     expect(view.container.querySelector(".folder-needs .sr-only")).toHaveTextContent("2 waiting on you");
     expect(view.container.querySelector(".folder-needs [aria-hidden]")).toHaveTextContent("2");
     expect(view.container.querySelector(".group-count")).toHaveTextContent("5");

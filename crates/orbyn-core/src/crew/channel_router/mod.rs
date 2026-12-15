@@ -24,7 +24,7 @@ mod sync;
 mod tests;
 
 pub(super) use handoff::DirectCaller;
-pub(crate) use mentions::{bot_matches_identifier, is_continue_command};
+pub(crate) use mentions::bot_matches_identifier;
 pub use state::{MAX_REVIEW_ROUNDS, ReviewVerdict};
 
 use std::collections::{HashMap, HashSet};

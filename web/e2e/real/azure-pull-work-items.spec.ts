@@ -79,7 +79,7 @@ for (const width of [1500, 760]) {
       execFileSync("git", ["remote", "add", "origin", "https://dev.azure.com/fabrikam/Billing/_git/App"], { cwd: service.repo });
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${service.page}#/pulls`);
-      await page.getByRole("button", { name: /Round invoices/ }).click();
+      await page.getByRole("option", { name: /Round invoices/ }).click();
       const card = page.getByRole("article", { name: "Round invoices" }).locator(".pull-work-items");
       const toggle = card.getByRole("button", { name: /^Azure Boards/ });
       await expect(toggle).toHaveAttribute("aria-expanded", "false");

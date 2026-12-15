@@ -269,11 +269,8 @@ async fn three_pcs_merge_all_providers_filter_devices_and_preserve_privacy() {
         id: "local-acp-inst".into(),
         driver: "_local_acp".into(),
         name: Some("Local ACP".into()),
-        accent: None,
-        enabled: true,
         program: Some("my-acp".into()),
-        args: vec![],
-        auto_compact_window: None,
+        ..Default::default()
     }];
     pc2_store
         .set_setting(

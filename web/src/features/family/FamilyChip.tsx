@@ -22,7 +22,7 @@ export function FamilyChip({
   thread: Thread;
   bots?: readonly DelegatedBotSummary[];
 }) {
-  const read = useFamily(thread.id);
+  const read = useFamily(thread.id, thread);
   const hasParent = Boolean(thread.lifecycle?.parent_thread_id);
   const known = useWorkspace((state) => (hasParent ? true : hasKnownRelatives(thread, state.threads)));
   const [open, setOpen] = useState<HTMLElement | null>(null);

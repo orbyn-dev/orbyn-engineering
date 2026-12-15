@@ -1,5 +1,5 @@
 import { Check, CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +12,7 @@ import { EditorTitleExtras } from "./editor/EditorTitleExtras";
 import { SaveChangesDialog } from "./editor/SaveChangesDialog";
 import { isDirty, saveSession, sessionOfTab, useEditorSessions, type EditorSession } from "./editor/editorSessions";
 import { useFileTabMenu, withFileItems } from "./editor/useFileTabMenu";
-import { useFileTabNames } from "../workspace";
+import { threadPathOf, useExplorer, useFileTabNames } from "../workspace";
 import { useWorkspace } from "../../product/state/workspace";
 import { api } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
@@ -22,7 +22,7 @@ import { PanelEmpty } from "./strip/PanelEmpty";
 import { PanelResizer } from "./strip/PanelResizer";
 import "./strip/panelWorkflow.css";
 import { PanelTabBar } from "./strip/PanelTabBar";
-import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
+import { deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
 import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, fileTabFolders, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
@@ -32,7 +32,7 @@ import { useLayoutWidth } from "../../lib/useLayout";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useAgentWaiting, useDevicesEntry } from "../devices";
-import { useCrewPanelFocus, useCrewPreview } from "../crew";
+import { useCrewFlag } from "../crew";
 
 export { PanelResizer };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
@@ -79,11 +79,29 @@ export function PanelHost({
   const closedTabs = useUi((state) => state.panelTabsClosed);
   const devices = useDevicesEntry();
   const phone = useLayoutWidth() === "phone";
-  const crewPreview = useCrewPreview();
+  const crewPreview = useCrewFlag();
   const devicesShown = devices.state === "ready" && devices.enabled, waiting = useAgentWaiting(devicesShown);
+  const explorerTab = order.some((id) => {
+    const file = isFileTab(id) ? parseFileTab(id) : null;
+    return file?.kind === "explorer" && file.projectId === thread.project_id;
+  });
+  const checkout = useExplorer((state) => explorerTab ? state.worktrees[thread.project_id] : undefined);
+  useLayoutEffect(() => {
+    if (explorerTab && !checkout) void useExplorer.getState().loadWorktrees(thread.project_id, { thread: thread.id });
+  }, [explorerTab, checkout, thread.id, thread.project_id]);
   const rowIds = useMemo(
-    () => order.filter((id) => isDynamicTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "crew" || crewPreview))),
-    [order, closedTabs, devicesShown, crewPreview],
+    () => order.filter((id) => {
+      const file = isFileTab(id) ? parseFileTab(id) : null;
+      if (file?.kind === "worktree") return false;
+      if (file?.kind === "explorer") {
+        if (file.projectId !== thread.project_id || file.repoId || !checkout?.data || checkout.loading
+          || checkout.error || checkout.data.project_id !== thread.project_id) return false;
+        const row = checkout.data.worktrees.find((entry) => entry.id === file.worktreeId);
+        return !!row && row.read_only_reason !== "missing" && threadPathOf(row.path, thread.cwd, file.path) !== null;
+      }
+      return isDynamicTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "crew" || crewPreview));
+    }),
+    [order, closedTabs, devicesShown, crewPreview, checkout, thread.project_id, thread.cwd],
   );
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);
@@ -294,10 +312,7 @@ export function PanelHost({
     const secondaryItems = [
       ...SECONDARY_ORDER.map(launcherItem).filter((item): item is MenuItem => item !== null),
       ...devicesItem,
-      ...(crewPreview ? [crewViewsItem((view) => {
-        useCrewPanelFocus.getState().ask(view);
-        reopenTab("crew");
-      })] : []),
+      ...(crewPreview ? [launcherItem("crew")].filter((item): item is MenuItem => item !== null) : []),
     ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item));
     const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
     return [
@@ -306,7 +321,7 @@ export function PanelHost({
       ...(orderChanged(order) ? [reset] : []),
     ];
   }, [rowIds, tab, phone, devices, keymap.data?.rules, gitless, crewPreview, order, reopenTab, resetTabs]);
-  const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" ? onToggleMaximize : null);
+  const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" && !closing ? onToggleMaximize : null, !closing);
   // A file with unsaved changes asks before its tab goes, one file at a time: Save, Don't save or Cancel. Closing several asks for each.
   const [pending, setPending] = useState<{
     ids: RightTab[]; then(): void; discard: Map<string, string>; scope: string;
@@ -428,14 +443,15 @@ export function PanelHost({
       {mode === "overlay" && !maximized ? <button type="button" className="context-scrim" tabIndex={-1} aria-label="Dismiss side panel" data-closing={closing || undefined} onClick={onReturn} /> : null}
       <aside
         className="context"
+        inert={closing}
         aria-label="Thread context"
         data-closing={closing || undefined}
         data-moves={moves || undefined}
         data-maximized={maximized || undefined}
         data-mode={mode}
-        style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}
+        style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}
       >
-      {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer />}
+      {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer key={mode} />}
       {mode === "sheet" ? (
         <header className="drawer-head">
           <Button small onClick={onReturn}>

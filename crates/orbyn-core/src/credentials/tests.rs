@@ -430,3 +430,56 @@ fn antigravity_gemini_and_vertex_keys_round_trip_without_leaking() {
         assert_eq!(c.status(engine, true), Ok(Status::NotSaved));
     }
 }
+
+#[test]
+fn claude_router_token_roundtrip_and_validation() {
+    let backend = Arc::new(MemoryBackend::default());
+    let creds = Credentials::new(backend, DEV_SERVICE);
+
+    assert_eq!(creds.claude_router_token_saved("claude-work"), Ok(false));
+    assert!(
+        creds
+            .claude_router_token_for_spawn("claude-work")
+            .unwrap()
+            .is_none()
+    );
+
+    assert_eq!(
+        creds.claude_router_token_save("bad/id", "sk-router-123"),
+        Err(CredentialError::UnknownEngine)
+    );
+    assert_eq!(
+        creds.claude_router_token_save("claude-work", "   "),
+        Err(CredentialError::InvalidKey)
+    );
+    assert_eq!(
+        creds.claude_router_token_save("claude-work", "has space"),
+        Err(CredentialError::InvalidKey)
+    );
+
+    creds
+        .claude_router_token_save("claude-work", "  sk-router-secret  ")
+        .unwrap();
+    assert_eq!(creds.claude_router_token_saved("claude-work"), Ok(true));
+    assert_eq!(creds.claude_router_token_saved("claude-other"), Ok(false));
+
+    let secret = creds
+        .claude_router_token_for_spawn("claude-work")
+        .unwrap()
+        .expect("saved secret");
+    assert_eq!(secret.env, "ANTHROPIC_AUTH_TOKEN");
+    assert_eq!(secret.expose(), "sk-router-secret");
+    assert!(
+        !format!("{secret:?}").contains("sk-router-secret"),
+        "SpawnSecret Debug must never leak the token"
+    );
+
+    creds.claude_router_token_remove("claude-work").unwrap();
+    assert_eq!(creds.claude_router_token_saved("claude-work"), Ok(false));
+    assert!(
+        creds
+            .claude_router_token_for_spawn("claude-work")
+            .unwrap()
+            .is_none()
+    );
+}

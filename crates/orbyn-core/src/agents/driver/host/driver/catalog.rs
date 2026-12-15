@@ -140,7 +140,7 @@ pub(super) fn has_cursor_login_env() -> bool {
 }
 
 /// A request that failed, as the error `start_run` returns.
-pub(super) fn refused(error: RequestError) -> CoreError {
+pub(in crate::agents::driver::host) fn refused(error: RequestError) -> CoreError {
     match error {
         RequestError::Closed => CoreError::EngineUnavailable(HOST_STOPPED.to_owned()),
         RequestError::Unsupported(kind) => {
@@ -275,8 +275,15 @@ pub(super) async fn begin(
         .request("open", open)
         .await
         .map_err(BeginError::Open)?;
-    let text = HostDriver::message(family, spec);
-    let message = if family == "pi" && !spec.attachments.is_empty() {
+    let raw_text = HostDriver::message(family, spec);
+    let text = if family == "claude" && spec.kind == RunKind::Turn {
+        crate::agents::driver::claude::args::apply_effort_prompt(raw_text, spec.effort.as_deref())
+    } else {
+        raw_text.to_owned()
+    };
+    let message = if crate::agents::driver::host::muse_opencode::supports_attachments(family)
+        && !spec.attachments.is_empty()
+    {
         let attachments: Vec<String> = spec
             .attachments
             .iter()
@@ -341,7 +348,14 @@ pub(super) fn apply_host_family_capabilities(
             capabilities.fork = true;
             capabilities.revert = true;
         }
-        "cursor" | "muse" | "acp" => {
+        "cursor" => {
+            capabilities.background_tasks = true;
+            capabilities.stop_task = true;
+            capabilities.steer = true;
+            capabilities.fork = false;
+            capabilities.revert = true;
+        }
+        "muse" | "acp" => {
             capabilities.background_tasks = false;
             capabilities.stop_task = false;
             capabilities.steer = true;

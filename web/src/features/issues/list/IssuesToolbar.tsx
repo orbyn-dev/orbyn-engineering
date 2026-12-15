@@ -1,5 +1,5 @@
-import { Check, ChevronDown, ListFilter, Search, X } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { ArrowUpDown, Bookmark, Check, ChevronDown, ListFilter, Search, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
 import { navigate } from "../../../product/state/route";
 import { Button, IconButton } from "../../../ui/controls";
 import { ToolbarPopover } from "../../pulls";
@@ -14,6 +14,8 @@ const STATES = [["open", "Open"], ["closed", "Closed"], ["all", "All"]] as const
 const ASSIGNEES = [["any", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]] as const;
 
 export interface ToolbarProps {
+  compact?: boolean;
+  actions?: ReactNode;
   query: IssueQuery;
   onQuery(next: IssueQuery): void;
   trackers: TrackerRow[];
@@ -113,6 +115,12 @@ export function IssuesToolbar(props: ToolbarProps) {
     setText(parsed.text);
     onQuery({ ...query, text: parsed.text, labels: [...new Set([...query.labels, ...parsed.labels])] });
   };
+  // Filter the desktop queue as people type. Only Enter commits structured label syntax.
+  useEffect(() => {
+    if (!props.compact || text === query.text || /(?:^|\s)label:/i.test(text)) return;
+    const timer = window.setTimeout(() => onQuery({ ...query, text }), 250);
+    return () => window.clearTimeout(timer);
+  }, [props.compact, query, text, onQuery]);
   const remove = (id: string) => {
     if (id === "text") { setText(""); onQuery({ ...query, text: "" }); }
     else if (id === "assignee") onQuery({ ...query, assignee: "any" });
@@ -132,13 +140,13 @@ export function IssuesToolbar(props: ToolbarProps) {
       </div>
       <form className="iss-search" role="search" onSubmit={submit}>
         <Search size={14} aria-hidden />
-        <input ref={input} type="search" aria-label="Search issues" placeholder="Search, or label:bug" value={text} onChange={(event) => setText(event.target.value)} />
+        <input ref={input} type="search" aria-label="Search issues" placeholder={props.compact ? "Filter issues" : "Search, or label:bug"} value={text} onChange={(event) => setText(event.target.value)} />
         {phone ? null : <kbd aria-hidden>/</kbd>}
       </form>
       <div className="iss-ctls">
         {phone ? <span className="iss-quiet">{trackerLabel}</span> : (
           <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "tracker"} aria-label={`Tracker: ${trackerLabel}`} onClick={(event) => toggle("tracker", event.currentTarget)}>
-            <span className="iss-badge" aria-hidden>{badge(query.tracker)}</span>{trackerLabel}<ChevronDown size={12} aria-hidden />
+            {!props.compact && query.tracker ? <span className="iss-badge" aria-hidden>{badge(query.tracker)}</span> : null}{trackerLabel}<ChevronDown size={12} aria-hidden />
           </button>
         )}
         <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} onClick={(event) => toggle("filters", event.currentTarget)}>
@@ -152,13 +160,13 @@ export function IssuesToolbar(props: ToolbarProps) {
               className="iss-ctl"
               aria-haspopup="menu"
               aria-expanded={sortMenu !== null}
-              aria-label={`Sort: ${sortWord(query.sort)}`}
+              title={`Sort: ${sortWord(query.sort)}`} aria-label={`Sort: ${sortWord(query.sort)}`}
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 setSortMenu(sortMenu ? null : { x: rect.left, y: rect.bottom + 4 });
               }}
             >
-              Sort: {sortWord(query.sort)}<ChevronDown size={12} aria-hidden />
+              {props.compact ? <ArrowUpDown size={14} aria-hidden /> : <>Sort: {sortWord(query.sort)}<ChevronDown size={12} aria-hidden /></>}
             </button>
             <Presence>
               {sortMenu ? (
@@ -180,10 +188,11 @@ export function IssuesToolbar(props: ToolbarProps) {
           </>
         )}
         {phone ? null : (
-          <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "views"} aria-label={current ? `Views: ${shownView.name}${shownView.edited ? ", edited" : ""}` : "Views"} onClick={(event) => toggle("views", event.currentTarget)}>
-            <span className="iss-view-name">{shownView.name}</span>{shownView.edited ? <span className="iss-view-edited">· edited</span> : null}<ChevronDown size={12} aria-hidden />
+          <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "views"} title={shownView.name} aria-label={current ? `Views: ${shownView.name}${shownView.edited ? ", edited" : ""}` : "Views"} onClick={(event) => toggle("views", event.currentTarget)}>
+            {props.compact ? <Bookmark size={14} aria-hidden /> : <><span className="iss-view-name">{shownView.name}</span>{shownView.edited ? <span className="iss-view-edited">· edited</span> : null}<ChevronDown size={12} aria-hidden /></>}
           </button>
         )}
+        {props.actions}
       </div>
       {chips.length > 0 ? (
         <div className="iss-chips">

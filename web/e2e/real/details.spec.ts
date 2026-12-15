@@ -121,34 +121,16 @@ test("Linked threads in Activity reuses the family without flashing loading bars
   expect(seen).toEqual({ loading: false, bars: 0 });
 });
 
-test("Linked threads in Activity says when there are none and starts a side chat", async ({ page }) => {
+test("Linked threads explains delegation without offering a direct side conversation", async ({ page }) => {
   const id = await fresh(page, "[scene:usage] root");
   await settled(service, id);
-  const sidePanel = await openLinkedThreads(page);
-  await expect(sidePanel.getByText("No linked threads")).toBeVisible();
-  await expect(sidePanel.getByText("Fork this thread to try another approach, or start a linked thread to ask something on the side.")).toBeVisible();
-  const created = page.waitForResponse(
-    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${id}/fork`,
-  );
-  await sidePanel.getByRole("button", { name: "Start a linked thread" }).click();
-  const answer = await created;
-  expect(answer.status()).toBe(201);
-  const side = (await answer.json()) as Listed;
-  expect(side.title).toBe("Side chat");
-  expect(side.lifecycle).toMatchObject({ relation: "side", parent_thread_id: id });
-  // The service's own family read holds the side chat, and Activity shows the relation once it reads the family again.
+  const panel = await openLinkedThreads(page);
+  await expect(panel.getByText("No linked threads")).toBeVisible();
+  await expect(panel.getByText("Related work will appear here when Chief of Staff delegates a task.")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Start a linked thread" })).toHaveCount(0);
   const family = await service.api<Family>("GET", `/api/threads/${id}/family`);
   expect(family.root_thread_id).toBe(id);
-  expect(family.threads.map((thread) => thread.id).sort()).toEqual([id, side.id].sort());
-  expect(family.threads.find((thread) => thread.id === side.id)?.lifecycle).toMatchObject({ relation: "side", parent_thread_id: id });
-  await expect(page).toHaveURL(new RegExp(`#/threads/${side.id}$`));
-  await page.goto(`${service.page}#/threads/${id}`);
-  const rows = (await openLinkedThreads(page)).getByRole("link");
-  await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("Root");
-  await expect(rows.first()).toContainText("This thread");
-  await expect(rows.nth(1)).toContainText("Side chat");
-  await expect(page.locator(".fam-chip")).toHaveText(/Linked 1/);
+  expect(family.threads.map((thread) => thread.id)).toEqual([id]);
 });
 
 test("the Linked chip opens the family as a sheet on a phone", async ({ page }) => {

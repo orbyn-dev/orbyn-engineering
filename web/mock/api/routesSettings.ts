@@ -25,6 +25,25 @@ import {
   writePreferences,
 } from "./workspaceHelpers.ts";
 
+/** Write-only secret key names stored per provider instance; values are never retained or echoed. */
+const instanceSecretKeys = new WeakMap<MockContext, Map<string, Set<string>>>();
+
+function instanceSecretsFor(ctx: MockContext, id: string): Set<string> {
+  let byInstance = instanceSecretKeys.get(ctx);
+  if (!byInstance) {
+    byInstance = new Map();
+    instanceSecretKeys.set(ctx, byInstance);
+  }
+  let keys = byInstance.get(id);
+  if (!keys) {
+    keys = new Set();
+    byInstance.set(id, keys);
+  }
+  return keys;
+}
+
+const VALID_SECRET_KEY = /^[A-Z_][A-Z0-9_]{0,127}$/;
+
 export function handleSettingsRoutes(
   ctx: MockContext,
   key: string,
@@ -241,6 +260,9 @@ export function handleSettingsRoutes(
           return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
         }
       case "GET /api/settings":
+        if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg.length === 5) {
+          return { status: 200, body: { available: true, keys: [...instanceSecretsFor(ctx, seg[3])].sort() } };
+        }
         return { status: 200, body: ctx.settings };
       // Where a kept attachment came from (docs/snapshots.md): the service answers for a Local image route.
       case "PUT /api/attachments":
@@ -258,6 +280,15 @@ export function handleSettingsRoutes(
         return { status: 200, body: { path, content, revision, size: content.length, binary: false, truncated: false } };
       }
       case "PUT /api/settings":
+        if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
+          const secretKey = seg[5];
+          if (!VALID_SECRET_KEY.test(secretKey)) return err(400, "invalid_key", "Invalid environment variable name.");
+          const value = typeof data.value === "string" ? data.value : "";
+          if (!value || value.includes("\0")) return err(400, "invalid_value", "The secret value is empty, too long, or contains a NUL byte.");
+          const keys = instanceSecretsFor(ctx, seg[3]);
+          keys.add(secretKey);
+          return { status: 200, body: { available: true, keys: [...keys].sort() } };
+        }
         if (seg[2] === "preferences") {
           const change = data as unknown as ScopedPreferencesChange;
           const before = scopedPreferences(ctx, change.scope, Object.keys(change.edits));
@@ -296,6 +327,13 @@ export function handleSettingsRoutes(
         }
         ctx.settings = data as ServerSettings;
         return { status: 200, body: ctx.settings };
+      case "DELETE /api/settings":
+        if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
+          const keys = instanceSecretsFor(ctx, seg[3]);
+          keys.delete(seg[5]);
+          return { status: 200, body: { available: true, keys: [...keys].sort() } };
+        }
+        break;
       case "GET /api/workspace":
         return { status: 200, body: workspaceBody(ctx) };
       case "POST /api/workspace":

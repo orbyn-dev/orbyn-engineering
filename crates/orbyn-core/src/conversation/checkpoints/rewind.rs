@@ -12,8 +12,6 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::store::NativeSessionMove;
 
-const SIDE_CHAT_TITLE: &str = "Side chat";
-
 /// The native rollback a rewind applied, and what it needs to drop the point again if a
 /// later step fails before the rewrite is committed.
 struct NativeRevert {
@@ -208,7 +206,12 @@ impl Core {
 
     pub async fn fork_thread(&self, id: &str, request: &ForkThread, actor: &str) -> Result<Thread> {
         let parent = self.store.thread(id)?;
-        if parent.active_run.is_some() && request.run_id.is_none() && !request.side {
+        if request.side {
+            return Err(CoreError::Invalid(
+                "Side chats are read-only. Message the Chief of Staff in the parent thread.".into(),
+            ));
+        }
+        if parent.active_run.is_some() && request.run_id.is_none() {
             return Err(CoreError::ThreadBusy);
         }
         let through = match &request.run_id {
@@ -216,14 +219,11 @@ impl Core {
             Some(run) => self.store.last_seq_of_run(id, run)?,
             None => self.store.latest_seq(id)?,
         };
-        let title = request.title.clone().unwrap_or_else(|| {
-            if request.side {
-                SIDE_CHAT_TITLE.to_owned()
-            } else {
-                format!("Fork of {}", parent.title)
-            }
-        });
-        let relation = if request.side { "side" } else { "fork" };
+        let title = request
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("Fork of {}", parent.title));
+        let relation = "fork";
         let forked_session = self
             .fork_natively(&parent, request.run_id.as_deref(), request.before)
             .await;

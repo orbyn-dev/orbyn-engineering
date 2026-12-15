@@ -14,18 +14,6 @@ async fn project(service: &Service, name: &str) -> Value {
     project
 }
 
-async fn fork(service: &Service, parent: &str, side: bool) -> String {
-    let (status, thread) = service
-        .send(
-            &format!("/api/threads/{parent}/fork"),
-            json!({ "side": side }),
-        )
-        .await;
-    assert_eq!(status, 201, "{thread}");
-    assert_eq!(thread["lifecycle"]["parent_thread_id"], parent);
-    thread["id"].as_str().unwrap().to_owned()
-}
-
 #[tokio::test]
 async fn removing_a_project_with_a_pinned_parent_keeps_each_family_archived_and_peers() {
     let dir = TempDir::new();
@@ -36,8 +24,8 @@ async fn removing_a_project_with_a_pinned_parent_keeps_each_family_archived_and_
     let root = Path::new(removed["path"].as_str().unwrap());
     std::fs::write(root.join("keep.txt"), "project files stay").unwrap();
     let parent = service.thread(removed_id, "codex").await;
-    let child = fork(&service, &parent, true).await;
-    let grandchild = fork(&service, &child, false).await;
+    let child = service.family_fork(&parent, true).await;
+    let grandchild = service.family_fork(&child, false).await;
     assert_eq!(
         service
             .patch(&grandchild, json!({ "archived": true }))
@@ -149,7 +137,7 @@ async fn an_active_child_still_prevents_any_project_family_deletion() {
         .await;
     assert_eq!(status, 200, "{body}");
     let parent = service.thread(id, "codex").await;
-    let child = fork(&service, &parent, true).await;
+    let child = service.family_fork(&parent, false).await;
     assert_eq!(
         service.patch(&parent, json!({ "pinned": true })).await.0,
         200

@@ -1,9 +1,7 @@
 import "./mentionMenu.css";
-import { Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { closingProps, Presence } from "../../../../ui/Presence";
 import type { Trigger } from "../../../../product/composer/skillMention";
-import { BotFace, type BotRole } from "../../../crew";
 
 export interface Suggestion {
   value: string;
@@ -14,8 +12,6 @@ export interface Suggestion {
   thread?: { id: string; title: string };
   /** A pull request this row picks: it waits above the draft as a chip, not inline text. */
   pull?: { number: number; title: string; url: string };
-  /** A Crew bot mention row (`@Builder`, `@Reviewer`, `@Researcher`, `@everyone`). */
-  bot?: { role: BotRole | "everyone" };
 }
 
 /** The name with its matched query marked once, as the frame draws it. */
@@ -56,7 +52,7 @@ export function MentionMenu({
   return (
     <ul id={closing ? undefined : listboxId} className="mention-menu" role="listbox" aria-label="Suggestions" {...closingProps(closing)}>
       {matches.map((suggestion, at) => {
-        const keyKind = suggestion.bot ? "bot" : suggestion.thread ? "thread" : suggestion.pull ? "pull" : "item";
+        const keyKind = suggestion.thread ? "thread" : suggestion.pull ? "pull" : "item";
         return (
         <li id={!closing && listboxId ? `${listboxId}-opt-${at}` : undefined} key={`${keyKind}:${suggestion.value}`} role="option" aria-selected={at === active}>
           <button
@@ -67,15 +63,6 @@ export function MentionMenu({
             onClick={() => onPick(suggestion)}
           >
             <span className="mention-name">
-              {suggestion.bot ? (
-                <span className="crew-mention-icon" aria-hidden="true">
-                  {suggestion.bot.role === "everyone" ? (
-                    <Users size={15} aria-hidden />
-                  ) : (
-                    <BotFace role={suggestion.bot.role} size={16} animated={false} />
-                  )}
-                </span>
-              ) : null}
               {marker}
               {marked(suggestion.value, mark)}
             </span>

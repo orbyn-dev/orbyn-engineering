@@ -1,16 +1,25 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { RefreshCw, MoreHorizontal } from "lucide-react";
+import { Menu } from "../../../ui/Menu";
+import { IconButton } from "../../../ui/controls";
 import { compactAge } from "../../../lib/format";
 import { SearchPill } from "../../../ui/native";
 import { detailsKey, type PullFilters, type PullRowEntry } from "../model/pullModel";
 
 export interface PullListRailProps {
   rows: readonly PullRowEntry[];
-  selected: { project: string; number: number; repo?: string };
+  selected: { project: string; number: number; repo?: string } | null;
+  needle?: string;
+  onNeedle?(value: string): void;
+  onRefresh?(): void;
+  refreshing?: boolean;
+  onTable?(): void;
   filters: PullFilters;
   onFilters(next: PullFilters): void;
   openCount: number;
   draftCount: number;
   loading: boolean;
+  emptyLabel?: string;
   onRetry?(): void;
   projectName(id: string): string;
   onSelect(entry: PullRowEntry): void;
@@ -36,7 +45,12 @@ function checksTone(pull: PullRowEntry["pull"]): "pass" | "fail" | "pending" | n
   return null;
 }
 
+export function matchesRail({ pull, project_id, repo_name }: PullRowEntry, needle: string, projectName: (id: string) => string) {
+  return [`#${pull.number}`, pull.title, pull.author, pull.head, repo_name, projectName(project_id)].join(" ").toLowerCase().includes(needle.trim().toLowerCase());
+}
+
 export function PullListRail({
+  needle: controlled, onNeedle, onTable, onRefresh, refreshing,
   rows,
   selected,
   filters,
@@ -44,25 +58,23 @@ export function PullListRail({
   openCount,
   draftCount,
   loading,
+  emptyLabel = "No matching pull requests",
   onRetry,
   projectName,
   onSelect,
 }: PullListRailProps) {
-  const [needle, setNeedle] = useState("");
+  const [local, setLocal] = useState("");
+  const needle = controlled ?? local;
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
   const visible = useMemo(() => {
-    const q = needle.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(({ pull, project_id, repo_name }) => {
-      const hay = `#${pull.number} ${pull.title} ${pull.author ?? ""} ${pull.head} ${repo_name ?? projectName(project_id)}`.toLowerCase();
-      return hay.includes(q);
-    });
+    return rows.filter((entry) => matchesRail(entry, needle, projectName));
   }, [rows, needle, projectName]);
 
   const activeIndex = visible.findIndex(
     (entry) =>
-      entry.project_id === selected.project &&
+      entry.project_id === selected?.project &&
       entry.pull.number === selected.number &&
       (entry.repo_id ?? undefined) === selected.repo,
   );
@@ -106,13 +118,21 @@ export function PullListRail({
   return (
     <aside className="pulls-rail" role="region" aria-label="Pull requests list">
       <div className="pulls-rail-head">
+        <div className="pulls-rail-tools">
         <SearchPill
           value={needle}
-          onChange={setNeedle}
-          placeholder="Filter pull requests…"
+          onChange={onNeedle ?? setLocal}
+          placeholder="Filter…"
           ariaLabel="Filter pull requests"
           className="pulls-rail-search"
         />
+        {onRefresh && <IconButton label="Refresh reviews" aria-busy={refreshing || loading} onClick={onRefresh}><RefreshCw size={14} aria-hidden /></IconButton>}
+        {onTable && <IconButton label="More review options" aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setMenu({ x: rect.left, y: rect.bottom + 4 });
+        }}><MoreHorizontal size={14} aria-hidden /></IconButton>}
+        {menu && onTable && <Menu {...menu} label="Review options" items={[{ label: "Table view", onSelect: onTable }]} onClose={() => setMenu(null)} />}
+        </div>
         <div className="pulls-rail-filters" role="group" aria-label="Pull request state">
           {RAIL_STATES.map((item) => {
             const count = item.id === "open" ? openCount : item.id === "draft" ? draftCount : null;
@@ -135,7 +155,7 @@ export function PullListRail({
         Couldn’t load pull requests. <button type="button" className="btn btn-small" onClick={onRetry}>Retry</button>
       </div>}
       <ul
-        ref={listRef}
+        ref={listRef} data-queue
         className="pulls-rail-list"
         role="listbox"
         aria-label="Pull requests"
@@ -143,14 +163,14 @@ export function PullListRail({
       >
         {visible.length === 0 && !onRetry ? (
           <li className="pulls-rail-empty" role="presentation">
-            {loading ? "Loading pull requests…" : "No matching pull requests"}
+            {loading ? "Loading pull requests…" : needle.trim() ? "No matching pull requests" : emptyLabel}
           </li>
         ) : (
           visible.map((entry, idx) => {
             const { project_id, repo_id, pull } = entry;
             const key = detailsKey(project_id, pull.number, repo_id);
             const isSelected =
-              project_id === selected.project &&
+              project_id === selected?.project &&
               pull.number === selected.number &&
               (repo_id ?? undefined) === selected.repo;
             const state = statusKind(pull);
@@ -159,6 +179,7 @@ export function PullListRail({
               <li
                 key={key}
                 role="option"
+                data-focus-kept="" data-queue-key={key}
                 className="pulls-rail-item"
                 aria-selected={isSelected}
                 aria-current={isSelected ? "true" : undefined}
@@ -170,6 +191,7 @@ export function PullListRail({
                   <span className="pulls-rail-title">{pull.title}</span>
                   <span className="pulls-rail-meta">
                     <span className="pulls-rail-num">#{pull.number}</span>
+                    <span>· {entry.repo_name ?? projectName(project_id)}</span>
                     {pull.author ? <span>· {pull.author}</span> : null}
                     {pull.updated_at ? <span className="pulls-rail-age">{compactAge(pull.updated_at)}</span> : null}
                     {checks ? <span className="pulls-rail-check" data-tone={checks} aria-hidden="true" /> : null}

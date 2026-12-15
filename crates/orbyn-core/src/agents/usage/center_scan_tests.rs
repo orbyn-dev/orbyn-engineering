@@ -127,7 +127,7 @@ async fn the_progress_read_never_waits_on_a_scan_and_a_second_read_joins_it() {
         .unwrap();
     let progress = center.scan_progress();
     assert!(progress.running);
-    assert_eq!(progress.engines.len(), 5);
+    assert_eq!(progress.engines.len(), 6);
     // A refresh while it runs joins it.
     let second = {
         let (center, settings) = (center.clone(), settings.clone());

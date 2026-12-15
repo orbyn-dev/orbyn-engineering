@@ -117,3 +117,17 @@ describe("Background crews refresh", () => {
     expect(crewsRead.mock.calls.length).toBe(calls + 1);
   });
 });
+
+it("shares a preview read across panels, drops a discarded mount and revalidates on return", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ enabled: true }));
+  const controller = new AbortController();
+  const discarded = crewApi.preview(controller.signal);
+  controller.abort();
+  const first = crewApi.preview();
+  const second = crewApi.preview();
+  await expect(discarded).rejects.toMatchObject({ name: "AbortError" });
+  expect(await Promise.all([first, second])).toEqual([{ enabled: true }, { enabled: true }]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await Promise.all([crewApi.preview(), crewApi.preview(undefined, true)]);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});

@@ -67,6 +67,8 @@ pub struct EngineConfig {
     pub approval_timeout: Duration,
     /// The engine host the desktop shell found, when the service was told to use one.
     pub engine_host: Option<crate::agents::driver::host::HostConfig>,
+    /// Where Option B per-instance Cursor browser auth files live (`<data_dir>/cursor-auth`).
+    pub cursor_auth_dir: Option<PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -82,6 +84,7 @@ impl Default for EngineConfig {
             cache_dir: None,
             approval_timeout: crate::app::DEFAULT_APPROVAL_TIMEOUT,
             engine_host: None,
+            cursor_auth_dir: None,
         }
     }
 }
@@ -129,10 +132,14 @@ impl EngineManager {
         http: reqwest::Client,
         config: EngineConfig,
     ) -> Self {
-        let host = config
-            .engine_host
-            .as_ref()
-            .map(|host| Arc::new(crate::agents::driver::host::HostHub::new(host)));
+        let host = config.engine_host.as_ref().map(|host| {
+            Arc::new(
+                crate::agents::driver::host::HostHub::new_with_cursor_auth_dir(
+                    host,
+                    config.cursor_auth_dir.as_deref(),
+                ),
+            )
+        });
         let claude: Arc<dyn EngineDriver> = Arc::new(
             ClaudeDriver::new(config.claude_program.clone(), config.approval_timeout)
                 .with_task_tools(config.claude_task_tools),
@@ -150,7 +157,12 @@ impl EngineManager {
                         )?,
                     )
                 });
-                hub.wrap_with("claude", claude, config.claude_program.clone(), path)
+                hub.wrap_claude(
+                    claude,
+                    config.claude_program.clone(),
+                    path,
+                    config.claude_task_tools,
+                )
             }
             None => claude,
         };
@@ -221,6 +233,18 @@ impl EngineManager {
     /// Adds a driver alongside the built-ins.
     pub fn register(&self, driver: Arc<dyn EngineDriver>) {
         lock(&self.drivers).push(driver);
+    }
+
+    /// The Cursor engine-host pool, when the Cursor host is active.
+    pub fn cursor_host_pool(&self) -> Option<Arc<crate::agents::driver::host::Pool>> {
+        self.host
+            .as_ref()
+            .and_then(|hub| hub.cursor_pool().cloned())
+    }
+
+    /// The active engine host hub, when running with `ORBYN_ENGINE_HOST`.
+    pub fn host(&self) -> Option<&crate::agents::driver::host::HostHub> {
+        self.host.as_deref()
     }
 }
 
