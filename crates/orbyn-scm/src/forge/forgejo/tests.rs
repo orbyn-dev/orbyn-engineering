@@ -1,11 +1,27 @@
 use super::*;
 use crate::forge;
 use orbyn_contracts::{AddPullComment, ReviewLineComment, SubmitReview, UpdatePull};
+use orbyn_util::testing::{TempDir, run_git};
 use serde_json::json;
 use std::sync::Arc;
 
 const BASE: &str = "https://forgejo.example:8443/forge";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn invoice_checkout() -> TempDir {
+    let dir = TempDir::new();
+    run_git(dir.path(), &["init", "-q"]);
+    run_git(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("{BASE}/org/invoice.git"),
+        ],
+    );
+    dir
+}
 
 fn repo() -> Repository<'static> {
     Repository {
@@ -341,19 +357,8 @@ fn review_payload_requires_the_displayed_commit() {
 
 #[tokio::test]
 async fn pinned_checks_reject_a_different_head_before_or_during_an_empty_read() {
-    use orbyn_util::testing::{TempDir, run_git};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let dir = TempDir::new();
-    run_git(dir.path(), &["init", "-q"]);
-    run_git(
-        dir.path(),
-        &[
-            "remote",
-            "add",
-            "origin",
-            &format!("{BASE}/org/invoice.git"),
-        ],
-    );
+    let dir = invoice_checkout();
     for change_at in [0, 1, 2] {
         let pulls = AtomicUsize::new(0);
         let fixture = Arc::new(move |_: forge::Forge, _: &Path, args: &[&str]| {
@@ -433,18 +438,7 @@ async fn latest_status_uses_the_largest_id_per_context_across_pages_in_either_or
 
 #[tokio::test]
 async fn a_failed_forgejo_job_replaces_pending_and_exposes_the_verified_attempt() {
-    use orbyn_util::testing::{TempDir, run_git};
-    let dir = TempDir::new();
-    run_git(dir.path(), &["init", "-q"]);
-    run_git(
-        dir.path(),
-        &[
-            "remote",
-            "add",
-            "origin",
-            &format!("{BASE}/org/invoice.git"),
-        ],
-    );
+    let dir = invoice_checkout();
     const CONTEXT: &str = "Receipt / rounding (pull_request)";
     let target = "/forge/org/invoice/actions/runs/1/jobs/0";
     let fixture = Arc::new(move |_: forge::Forge, _: &Path, args: &[&str]| {
@@ -535,26 +529,17 @@ fn local_marks_require_matching_gt_account_repository_and_target() {
 
 #[tokio::test]
 async fn pull_detail_tracks_blocking_dependencies_separately_from_references() {
-    use orbyn_util::testing::{TempDir, run_git};
-    let dir = TempDir::new();
-    run_git(dir.path(), &["init", "-q"]);
-    run_git(
-        dir.path(),
-        &[
-            "remote",
-            "add",
-            "origin",
-            &format!("{BASE}/org/invoice.git"),
-        ],
-    );
+    let dir = invoice_checkout();
     let cases = [
-        ("open", true, Some("blocked")),
-        ("missing_state", true, Some("blocked")),
-        ("closed", true, Some("mergeable")),
-        ("refs_only", true, Some("mergeable")),
-        ("server_error", true, Some("unknown")),
-        ("not_found", true, Some("mergeable")),
-        ("conflict_wins", false, Some("conflicting")),
+        ("open", Some(true), Some("blocked")),
+        ("missing_state", Some(true), Some("blocked")),
+        ("closed", Some(true), Some("mergeable")),
+        ("refs_only", Some(true), Some("mergeable")),
+        ("server_error", Some(true), Some("unknown")),
+        ("not_found", Some(true), Some("unknown")),
+        ("not_found", None, Some("unknown")),
+        ("not_found", Some(false), Some("conflicting")),
+        ("conflict_wins", Some(false), Some("conflicting")),
     ];
     for (case, pr_mergeable, expected) in cases {
         let fixture = Arc::new(move |_: forge::Forge, _: &Path, args: &[&str]| {
@@ -569,19 +554,21 @@ async fn pull_detail_tracks_blocking_dependencies_separately_from_references() {
             }
             let url = args.last().unwrap();
             if url.ends_with("/pulls/5") {
-                return Ok(json!({
+                let mut pull = json!({
                     "number": 5,
                     "title": "Export invoices",
                     "body": "Body",
                     "html_url": format!("{BASE}/org/invoice/pulls/5"),
                     "state": "open",
                     "merged": false,
-                    "mergeable": pr_mergeable,
                     "user": {"login": "ada"},
                     "head": {"ref": "fix", "sha": SHA},
                     "base": {"ref": "main", "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
-                })
-                .to_string());
+                });
+                if let Some(mergeable) = pr_mergeable {
+                    pull["mergeable"] = json!(mergeable);
+                }
+                return Ok(pull.to_string());
             }
             if url.contains("/issues/5/dependencies") {
                 return match case {

@@ -187,15 +187,12 @@ pub(in super::super) async fn open_dependencies(
     repo: &Repository<'_>,
     number: u64,
 ) -> Result<Vec<Option<u64>>> {
-    match repo.pages(&format!("issues/{number}/dependencies")).await {
-        Ok(rows) => Ok(rows
-            .iter()
-            .filter(|row| field(row, "state") != "closed")
-            .map(|row| row["number"].as_u64().filter(|id| *id > 0))
-            .collect()),
-        Err(CoreError::NotFound(_)) => Ok(Vec::new()),
-        Err(err) => Err(err),
-    }
+    let rows = repo.pages(&format!("issues/{number}/dependencies")).await?;
+    Ok(rows
+        .iter()
+        .filter(|row| field(row, "state") != "closed")
+        .map(|row| row["number"].as_u64().filter(|id| *id > 0))
+        .collect())
 }
 
 pub(in super::super) async fn pull_detail(cwd: &Path, number: u64) -> Result<PullRequestDetail> {
@@ -250,17 +247,12 @@ pub(in super::super) async fn pull_detail(cwd: &Path, number: u64) -> Result<Pul
         body: field(&value, "body").to_owned(),
         checks: json!(checks.ok()),
         comments: json!(comments.ok()),
-        mergeable: match value["mergeable"].as_bool() {
-            Some(false) => Some("conflicting".into()),
-            Some(true) => match dependencies {
-                Ok(open) if !open.is_empty() => Some("blocked".into()),
-                Ok(_) => Some("mergeable".into()),
-                Err(_) => Some("unknown".into()),
-            },
-            None => match dependencies {
-                Ok(open) if !open.is_empty() => Some("blocked".into()),
-                _ => None,
-            },
+        mergeable: match (value["mergeable"].as_bool(), dependencies) {
+            (Some(false), _) => Some("conflicting".into()),
+            (_, Err(_)) => Some("unknown".into()),
+            (_, Ok(open)) if !open.is_empty() => Some("blocked".into()),
+            (Some(true), Ok(_)) => Some("mergeable".into()),
+            (None, Ok(_)) => None,
         },
         reviewers: value["requested_reviewers"]
             .as_array()

@@ -408,7 +408,13 @@ async fn forgejo_loopback_review_lifecycle() {
 #[tokio::test]
 async fn gt_merge_refuses_open_or_unverified_dependencies_without_merging() {
     let dir = checkout("https://codeberg.org/org/repo.git");
-    for case in ["open", "open_no_number", "error", "not_found"] {
+    for case in [
+        "open",
+        "open_no_number",
+        "error",
+        "not_found",
+        "missing_page",
+    ] {
         let posts = Arc::new(AtomicUsize::new(0));
         let writes = posts.clone();
         let fixture = Arc::new(
@@ -438,7 +444,12 @@ async fn gt_merge_refuses_open_or_unverified_dependencies_without_merging() {
                             "Forgejo did not confirm the operation. Refresh before retrying."
                                 .into(),
                         )),
-                        "not_found" => Err(CoreError::NotFound("Forgejo resource".into())),
+                        "missing_page" if url.ends_with("page=1") => {
+                            Ok(json!(vec![json!({"state":"closed"}); 50]).to_string())
+                        }
+                        "not_found" | "missing_page" => {
+                            Err(CoreError::NotFound("Forgejo resource".into()))
+                        }
                         _ => unreachable!(),
                     };
                 }
@@ -464,34 +475,18 @@ async fn gt_merge_refuses_open_or_unverified_dependencies_without_merging() {
                 ),
             )
             .await;
-        match case {
-            "open" => {
-                assert!(
-                    matches!(&result, Err(CoreError::Invalid(msg)) if msg.contains("#1, #2")),
-                    "{case}: {result:?}"
-                );
-                assert_eq!(posts.load(Ordering::SeqCst), 0);
+        assert_eq!(posts.load(Ordering::SeqCst), 0, "{case}");
+        let refused = match (case, &result) {
+            ("open", Err(CoreError::Invalid(msg))) => msg.contains("#1, #2"),
+            ("open_no_number", Err(CoreError::Invalid(msg))) => {
+                msg.contains("Merge is blocked by an open dependency.")
             }
-            "open_no_number" => {
-                assert!(
-                    matches!(&result, Err(CoreError::Invalid(msg)) if msg.contains("Merge is blocked by an open dependency.")),
-                    "{case}: {result:?}"
-                );
-                assert_eq!(posts.load(Ordering::SeqCst), 0);
+            ("error" | "not_found" | "missing_page", Err(CoreError::Git(msg))) => {
+                msg.contains("Could not verify pull request dependencies")
             }
-            "error" => {
-                assert!(
-                    matches!(&result, Err(CoreError::Git(msg)) if msg.contains("Could not verify pull request dependencies")),
-                    "{case}: {result:?}"
-                );
-                assert_eq!(posts.load(Ordering::SeqCst), 0);
-            }
-            "not_found" => {
-                assert!(result.is_ok(), "{case}: {result:?}");
-                assert_eq!(posts.load(Ordering::SeqCst), 1);
-            }
-            _ => unreachable!(),
-        }
+            _ => false,
+        };
+        assert!(refused, "{case}: {result:?}");
     }
 }
 

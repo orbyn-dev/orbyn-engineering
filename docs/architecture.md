@@ -1073,6 +1073,12 @@ comments and does not expose thread resolution or draft conversion. Neither
 adapter schedules automatic merges. Source branch deletion can be requested as
 part of a manual merge.
 
+Forgejo checks explicit issue dependencies on the PR detail page and again before
+submitting a merge. An open dependency blocks the merge. If any page fails to load,
+including a 404, Orbyn reports unknown readiness and refuses to submit the merge.
+A reported conflict still takes precedence. A reference in a comment such as
+`Refs #1` does not create a dependency.
+
 An Azure policy can link to a pipeline build. Orbyn checks the repository, project,
 PR merge ref and merge commit before linking to the build. Logs and retries stay in
 Azure Pipelines. An optional policy carries `blocking: false`. A shared build inherits

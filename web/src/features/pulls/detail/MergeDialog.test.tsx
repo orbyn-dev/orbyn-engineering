@@ -38,6 +38,14 @@ describe("the merge dialog from a row", () => {
     expect(pullsApi.merge).not.toHaveBeenCalled();
   });
 
+  it.each(["unknown", "blocked", null])("keeps a Forgejo row from merging with %s eligibility", async (mergeable) => {
+    vi.mocked(pullsApi.detail).mockResolvedValue({ ...detail, forge: "forgejo", capabilities: ["merge"], mergeable });
+    await open();
+    expect(screen.getByText(/verify dependencies|blocked by an open dependency/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+    expect(pullsApi.merge).not.toHaveBeenCalled();
+  });
+
   it("sends what the dialog shows, and remembers the delete choice", async () => {
     const { onMerged } = await open();
     fireEvent.click(screen.getByLabelText("Merge method"));
