@@ -30,7 +30,11 @@ test("Tab, Shift+Tab, Enter, the language picker and Mod+Enter follow the code b
     if (sent.method() === "POST" && sent.url().endsWith(`/api/threads/${id}/runs`)) runs.push(sent.url());
   });
 
-  const language = page.getByRole("combobox", { name: "Code block language" });
+  const language = page.getByRole("button", { name: "Code block language" });
+  const pickLanguage = async (name: string) => {
+    await language.click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
   await box(page).fill("```");
   await expect(language).toBeVisible();
   // Inside a block, Enter adds a line rather than sending.
@@ -65,18 +69,18 @@ test("Tab, Shift+Tab, Enter, the language picker and Mod+Enter follow the code b
   expect(await selected(page)).toBe("onst a = 1;\nret");
 
   // The picker names, renames and clears the language on the opening fence.
-  await expect(language).toHaveValue("");
-  await language.selectOption("javascript");
+  await expect(language).toHaveText("Plain text");
+  await pickLanguage("javascript");
   await expect(box(page)).toHaveValue("```javascript\nconst a = 1;\nreturn a;");
-  await language.selectOption("python");
+  await pickLanguage("python");
   await expect(box(page)).toHaveValue("```python\nconst a = 1;\nreturn a;");
-  await language.selectOption("");
+  await pickLanguage("Plain text");
   await expect(box(page)).toHaveValue("```\nconst a = 1;\nreturn a;");
-  await language.selectOption("typescript");
+  await pickLanguage("typescript");
   // A language typed by hand that the list lacks is still offered and kept.
   await box(page).fill("```zig\nconst a = 1;\nreturn a;");
   await select(page, 8);
-  await expect(language).toHaveValue("zig");
+  await expect(language).toHaveText("zig");
   await box(page).fill("```typescript\nconst a = 1;\nreturn a;");
 
   // Enter on a filled last line adds one; Enter on that empty last line closes the block.
@@ -102,7 +106,7 @@ test("Tab, Shift+Tab, Enter, the language picker and Mod+Enter follow the code b
   const [at] = await caret(page);
   expect(at).toBeGreaterThan("```typescript".length);
   expect(at).toBeLessThanOrEqual("```typescript\nconst a = 1;".length);
-  await expect(language).toHaveValue("typescript");
+  await expect(language).toHaveText("typescript");
   const request = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().endsWith(`/api/threads/${id}/runs`));
   await box(page).press("ControlOrMeta+Enter");
   const { prompt } = (await request).postDataJSON() as { prompt: string };

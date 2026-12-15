@@ -68,7 +68,7 @@ async fn a_protocol_mismatch_is_final_and_names_both_numbers() {
         }
     );
     // nothing restarts it
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::task::yield_now().await;
     assert_eq!(rig.pool.status().await.restart_count, 0);
     assert!(rig.pool.acquire().await.is_err());
 }
@@ -136,7 +136,7 @@ async fn five_restarts_in_five_minutes_make_the_family_unavailable_until_asked()
     let refusal = rig.pool.acquire().await.unwrap_err();
     assert!(refusal.0.contains("unavailable"));
     // no restarts until the person asks
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::task::yield_now().await;
     assert_eq!(rig.pool.status().await.restart_count, 5);
     rig.pool.retry().await;
     assert_eq!(rig.pool.state(), HostState::Crashed);
@@ -209,7 +209,7 @@ async fn a_failure_keeps_the_hosts_cause_chain() {
         .await
         .unwrap();
     let send_id = connection.next_id();
-    let mut route = connection.register(send_id, "s", "thread-s").unwrap();
+    let mut route = connection.register(send_id, "s", "thread-s", None).unwrap();
     connection
         .request_as(
             send_id,
@@ -288,7 +288,13 @@ async fn an_idle_host_stops_but_never_one_with_an_open_background_task() {
         ..fast()
     };
     // with background work open
-    let Some(busy) = standin(&[], timings.clone()) else {
+    let Some(busy) = standin(
+        &[(
+            "STANDIN_CAPS",
+            "steer,stopTask,background,backgroundReport,backgroundHold",
+        )],
+        timings.clone(),
+    ) else {
         return;
     };
     let (_, outcome) = start(&busy.driver(), spec("[bg]"))

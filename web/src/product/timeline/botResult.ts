@@ -41,7 +41,32 @@ export function readBotResult(
     summary: str("summary"),
     error: str("error"),
     fallbackMessageId: str("messageId"),
+    reviewRequired: body.reviewRequired === true,
+    reviewerBotId: str("reviewerBotId"),
+    reviewWarning: str("reviewWarning"),
+    // Legacy status normalization defaults to Done. Never infer review success from it.
+    reviewDecision: str("status")?.trim().toLowerCase() === "done" ? str("reviewDecision") : null,
   };
+}
+
+/** Only the core can confirm a review. An agent's summary is always just data. */
+export function botReviewNotice(item: BotResultItem): { title: string | null; detail: string } | null {
+  if (item.reviewWarning) return { title: "Unverified", detail: item.reviewWarning };
+  if (item.reviewRequired) {
+    return {
+      title: "Review required",
+      detail: item.reviewerBotId
+        ? `Independent review by @${item.reviewerBotId} before closing.`
+        : "Independent review is required before closing.",
+    };
+  }
+  if (item.role === "reviewer") {
+    if (item.status === "Done" && item.reviewDecision) return { title: null, detail: item.reviewDecision };
+    if (item.reviewDecision || item.summary?.trimStart().startsWith("{")) {
+      return { title: "Unverified", detail: "No verified review decision was recorded." };
+    }
+  }
+  return null;
 }
 
 /** True when a legacy synthetic `crew-bot-*` assistant chunk matches an already projected bot task. */

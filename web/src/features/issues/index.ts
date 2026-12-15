@@ -1,12 +1,13 @@
 // Front door: the only module other features import from issues.
-export { IssueChip } from "./IssueChip";
-export { IssueMark } from "./IssueMark";
+export { useCachedThreadIssues, useProjectIssueLinks } from "./model/links";
+export { IssueChip } from "./linking/IssueChip";
+export { IssueMark } from "./list/IssueMark";
 export { IssuesNav } from "./IssuesNav";
-export { IssuesPage } from "./IssuesPage";
+export { IssuesPage } from "./list/IssuesPage";
 export { useTrackers } from "./api";
 export { TRACKER_NAMES } from "./contract";
 export type { TrackerKind, TrackerRow } from "./contract";
-export { IssueTrackersSettings } from "./TrackerTokens";
-export { WelcomeTrackers } from "./WelcomeTrackers";
-export { IssuePanel } from "./IssuePanel";
-export { IssuesRow } from "./ThreadIssues";
+export { IssueTrackersSettings } from "./trackers/TrackerTokens";
+export { WelcomeTrackers } from "./trackers/WelcomeTrackers";
+export { IssuePanel } from "./detail/IssuePanel";
+export { IssuesRow } from "./linking/ThreadIssues";

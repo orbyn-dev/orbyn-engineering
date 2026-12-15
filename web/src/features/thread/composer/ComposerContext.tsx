@@ -2,7 +2,7 @@ import { Folder, GitBranch, ShieldOff } from "lucide-react";
 import type { EngineStatus, PermissionMode, Thread } from "../../../api/types";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
-import { ACCESS, type AccessView, type useTraitsMenu } from "./ComposerTraits";
+import { ACCESS, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
 
 /** The checkout, branch and access row under the composer. */
 export function ComposerContext({

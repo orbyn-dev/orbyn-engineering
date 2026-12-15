@@ -25,6 +25,15 @@ first, up to 12); it is disabled on GitHub, so nothing is posted, and nothing is
 
 Frames built:
 
+## Before / After (UI/UX)
+
+<!-- Required for any visible UI/UX change (Desktop or Web/PWA). Embed real side-by-side screenshots for every changed screen or state (one row per screen/state), or write "n/a (no UI changes)". -->
+
+| Before | After |
+| :---: | :---: |
+| ![Before — screen 1](<!-- image url -->) | ![After — screen 1](<!-- image url -->) |
+| ![Before — screen 2](<!-- image url -->) | ![After — screen 2](<!-- image url -->) |
+
 ## Testing
 
 - <!-- what you ran yourself, with its result: local checks, packaged app, real engine, manual -->

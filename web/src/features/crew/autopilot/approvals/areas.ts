@@ -5,6 +5,7 @@ import type { AutopilotAreaEvent } from "../../../../generated/AutopilotAreaEven
 import type { AutopilotAreaRow } from "../../../../generated/AutopilotAreaRow";
 import type { AutopilotMode } from "../../../../generated/AutopilotMode";
 import type { AutopilotThresholds } from "../../../../generated/AutopilotThresholds";
+import { plural } from "../../../../lib/format";
 import { MODE_COPY } from "./copy";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -30,7 +31,7 @@ const clockOf = (seconds: number) => {
 export { clockOf as clock };
 
 export const modeName = (mode: AutopilotMode) => MODE_COPY[mode].name;
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export { plural };
 
 /** The chip around a mode is quiet when the mode is Off or when the area sits below its ceiling. */
 export const quiet = (mode: AutopilotMode, ceiling: AutopilotMode, now: boolean) => mode === "off" || (now && mode !== ceiling);

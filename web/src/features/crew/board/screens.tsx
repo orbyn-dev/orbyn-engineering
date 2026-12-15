@@ -15,6 +15,11 @@ const baseCapabilities = (managed: boolean): EngineStatus["capabilities"] => ({
   goal_control: false,
   decline_feedback: false,
   permission_modes: ["supervised", "auto_edits"],
+  background_tasks: false,
+  stop_task: false,
+  steer: false,
+  fork: false,
+  revert: false,
 });
 
 const sample = (id: string, name: string, over: Partial<EngineStatus> = {}): EngineStatus => ({

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Paperclip, Scan, Send } from "lucide-react";
-import { Button } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { Toasts } from "../../product/ui/Toasts";
 import { useUi } from "../../product/state/ui";
 import { resetSnapshotRuntimeForTests, setSnapshotPreviewQuiet, useSnapshot } from "./runtime";
@@ -58,7 +58,7 @@ function PermissionRows({ frame }: { frame: string }) {
   if (!state || state.platform !== "macos" || frame === "snapshot-settings-linux") return null;
   const permission = (title: string, description: string, granted: boolean, allow: () => void) => (
     <PreviewRow key={title} title={title} description={granted ? "Granted by macOS" : description}>
-      {granted ? <span className="set-pill good">Granted</span> : <><span className="set-pill">Not granted</span><Button small onClick={allow}>Open System Settings</Button></>}
+      {granted ? <StatusPill tone="done" label="Granted" /> : <><StatusPill tone="idle" label="Not granted" /><NativeButton size="sm" onClick={allow}>Open System Settings</NativeButton></>}
     </PreviewRow>
   );
   return (
@@ -80,7 +80,7 @@ function SettingsFrame({ frame }: { frame: string }) {
         <p className="settings-scope">Desktop app · applies to this computer</p>
         {linux ? (
           <section className="setting-group"><div className="setting-list">
-            <PreviewRow title="Command line tool" description="Not installed. Installs orbyn into ~/.local/bin."><Button small>Install</Button></PreviewRow>
+            <PreviewRow title="Command line tool" description="Not installed. Installs orbyn into ~/.local/bin."><NativeButton size="sm">Install</NativeButton></PreviewRow>
           </div></section>
         ) : (
           <>

@@ -1,0 +1,32 @@
+[package]
+name = "orbyn-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[features]
+# Enables test-only hooks (disk::set_free_for_test, process spawn counter, etc.).
+test-support = ["orbyn-util/test-support"]
+
+[dependencies]
+orbyn-contracts = { path = "../orbyn-contracts" }
+orbyn-util = { path = "../orbyn-util" }
+portable-pty.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+orbyn-util = { path = "../orbyn-util", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+ulid.workspace = true

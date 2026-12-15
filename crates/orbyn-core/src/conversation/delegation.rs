@@ -98,6 +98,9 @@ impl Core {
             relation: Some("subagent".to_owned()),
             scratch: owner.scratch,
         })?;
+        if let Some(active) = owner.active_run.as_ref() {
+            self.store.set_thread_parent_run(&child.id, &active.id)?;
+        }
         let mut options = if same_engine {
             owner.options.clone()
         } else {
@@ -152,9 +155,8 @@ mod tests {
                     sandbox: true,
                     managed: true,
                     skill_delivery: Vec::new(),
-                    goal_control: false,
-                    decline_feedback: false,
                     permission_modes: PermissionMode::ALL.to_vec(),
+                    ..Default::default()
                 },
             }
         }

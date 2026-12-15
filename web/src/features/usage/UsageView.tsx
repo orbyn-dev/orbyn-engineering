@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { UsageReport } from "../../api/types";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { UsageChart } from "./UsageChart";
 import { UsageDevices } from "./UsageDevices";
 import {
@@ -88,9 +88,9 @@ export function UsageView({
             <>
               No usage for {nameOf(only)} in this period.{" "}
               {onSelectProvider ? (
-                <Button small onClick={() => onSelectProvider(null)}>
+                <NativeButton size="sm" variant="secondary" onClick={() => onSelectProvider(null)}>
                   Show all providers
-                </Button>
+                </NativeButton>
               ) : null}
             </>
           ) : (

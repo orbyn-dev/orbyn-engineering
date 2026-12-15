@@ -6,13 +6,14 @@
   gap: 6px;
   max-width: 192px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--color-muted);
   font-size: var(--text-meta);
   white-space: nowrap;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 /* Only a control takes the pointer cursor and the hover fill: a `.composer-control` span shows a value and is not one. */
 button.composer-control {
@@ -39,15 +40,17 @@ button.composer-control:hover:not(:disabled) {
   opacity: 0.6;
 }
 .composer-effort {
-  margin-left: -6px;
-  padding: 0 2px;
+  margin-left: -4px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
   color: var(--color-muted);
 }
 .effort-glyph {
   fill: currentColor;
 }
 .composer-access {
-  margin-left: -6px;
+  margin-left: -4px;
+  border-radius: var(--radius-pill);
   color: var(--color-text);
 }
 .hero-sub {
@@ -87,11 +90,11 @@ button.composer-control:hover:not(:disabled) {
 .traits-menu {
   position: fixed;
   z-index: 70;
-  border: 1px solid color-mix(in srgb, var(--color-text) 10%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-raised) 84%, transparent);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
+  background: var(--surface-popover);
   backdrop-filter: blur(16px) saturate(1.08);
-  box-shadow: 0 18px 44px -18px var(--color-shadow);
+  box-shadow: var(--shadow-popover);
   transition:
     translate var(--m-base) var(--m-out),
     scale var(--m-base) var(--m-out),
@@ -114,12 +117,6 @@ button.composer-control:hover:not(:disabled) {
   width: min(380px, calc(100vw - 12px));
   max-height: calc(100dvh - 12px);
   overflow: hidden;
-  border: 0;
-  background: var(--color-raised);
-  backdrop-filter: none;
-  box-shadow:
-    0 10px 30px var(--color-shadow),
-    0 0 0 1px var(--color-borderStrong);
 }
 /* After the wide rule: same specificity, so the later one wins in a phone-width window. */
 @media (max-width: 640px) {
@@ -210,7 +207,7 @@ button.composer-control:hover:not(:disabled) {
   right: 0;
   bottom: 8px;
   width: 36px;
-  background: linear-gradient(90deg, transparent, var(--color-raised));
+  background: linear-gradient(90deg, transparent, var(--surface-popover));
   pointer-events: none;
 }
 .model-list {
@@ -234,12 +231,12 @@ button.composer-control:hover:not(:disabled) {
 .model-list::after {
   bottom: 0;
   height: 34px;
-  background: linear-gradient(transparent, var(--color-raised));
+  background: linear-gradient(transparent, var(--surface-popover));
 }
 .model-list::before {
   top: 0;
   height: 30px;
-  background: linear-gradient(var(--color-raised), transparent);
+  background: linear-gradient(var(--surface-popover), transparent);
 }
 .model-list[data-below]::after,
 .model-list[data-above]::before {
@@ -264,6 +261,21 @@ button.composer-control:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.model-preview-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--sem-mod-bg);
+  color: var(--sem-mod);
+  box-shadow: inset 0 0 0 1px var(--sem-mod-bd);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  white-space: nowrap;
 }
 /* The word after an ACP engine's name when the service has not verified it: quiet, and it never wraps inside the word. */
 .model-heading .not-verified-label {
@@ -299,6 +311,20 @@ button.composer-control:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.model-option-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 .model-via-pill {
   display: inline-flex;

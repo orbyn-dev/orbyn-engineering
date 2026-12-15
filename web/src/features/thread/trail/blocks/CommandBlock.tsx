@@ -1,6 +1,6 @@
 import { Loader2 } from "lucide-react";
 import { traceTool } from "../../../../product/timeline/toolTrace";
-import { commandText } from "../../toolCalls";
+import { commandText } from "../../tools/toolCalls";
 import { BlockHead, CopyButton, Dot, FooterText } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 import { OutputBlock } from "./OutputBlock";

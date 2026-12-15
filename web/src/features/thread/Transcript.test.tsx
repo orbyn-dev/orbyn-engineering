@@ -4,20 +4,20 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../product/state/ui";
 import { Transcript } from "./Transcript";
-import { Minimap } from "./Minimap";
-import { ThreadFind } from "./ThreadFind";
+import { Minimap } from "./view/Minimap";
+import { ThreadFind } from "./view/ThreadFind";
 import type { Approval } from "../../api/types";
 import { forgetOpenState } from "../../ui/openState";
 import { useWorkspace } from "../../product/state/workspace";
-import { LedgerPin } from "./LedgerPin";
-import { findMatches } from "./threadSearch";
-import { rangesIn } from "./ThreadFind";
+import { LedgerPin } from "./session/LedgerPin";
+import { findMatches } from "./view/threadSearch";
+import { rangesIn } from "./view/ThreadFind";
 import { emptyLog } from "../../product/timeline/projection";
 import type { ApprovalItem, MessageItem, ThreadItem, ToolItem } from "../../product/timeline/types";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { arrangeTimeline } from "../../product/timeline/timeline";
-import { transcriptFor } from "./transcriptRegistry";
-import { estimateRow, sizesFor } from "./windowing";
+import { transcriptFor } from "./timeline/transcriptRegistry";
+import { estimateRow, sizesFor } from "./timeline/windowing";
 
 /**
  * jsdom has no layout, so this gives the transcript a small one: every `.item` is HEIGHT tall
@@ -149,11 +149,11 @@ afterEach(() => {
 });
 
 describe("Transcript windowing", () => {
-  it("mounts only the rows near the view and keeps the full scroll height", () => {
-    const items = turns(500); // 1,000 rows
+  it("keeps the full scroll height with fewer than 40 mounted rows across 10,000 messages", () => {
+    const items = turns(5_000);
     load("t-window", items);
     render(<Transcript threadId="t-window" active={false} />);
-    expect(mountedRows()).toBeGreaterThan(0);
+    expect(mountedKeys()).toContain("msg:a4999");
     expect(mountedRows()).toBeLessThan(40);
     // The page is as tall as if every row were mounted: each row at its measured height, or at its
     // estimate until it has been on screen, with the 16px gaps and the column's 24px padding.
@@ -181,7 +181,7 @@ describe("Transcript windowing", () => {
     expect(mountedRows()).toBeLessThan(40);
   });
 
-  it("follows a growing last row while pinned, and lets go once you scroll up", () => {
+  it("pauses streaming follow while reading and resumes it with one jump", async () => {
     load("t-stream", turns(100));
     const { rerender } = render(<Transcript threadId="t-stream" active />);
     const end = () => scroller().scrollHeight - VIEW;
@@ -196,6 +196,12 @@ describe("Transcript windowing", () => {
     resize();
     rerender(<Transcript threadId="t-stream" active />);
     expect(scroller().scrollTop).toBe(reading);
+    await userEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(scroller().scrollTop).toBe(end());
+    heights.set("msg:a99", 1200);
+    resize();
+    expect(scroller().scrollTop).toBe(end());
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
   });
 
   it("lets go of the end for a jump to the top even when no earlier scroll event was seen", () => {
@@ -379,6 +385,25 @@ describe("Find in thread", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Find in thread" }), { target: { value: text } });
   };
 
+  it("returns focus to the draft when Escape is pressed from a Find control", async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<textarea aria-label="Draft" defaultValue="Keep this" />);
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    draft.focus();
+    rerender(
+      <>
+        <textarea aria-label="Draft" defaultValue="Keep this" />
+        <ThreadFind threadId="t-return" onClose={onClose} />
+      </>,
+    );
+    expect(screen.getByRole("textbox", { name: "Find in thread" })).toHaveFocus();
+    screen.getByRole("button", { name: "Close find" }).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(draft).toHaveFocus();
+    expect(draft).toHaveValue("Keep this");
+  });
+
   it("find: counts matches in rows that are not mounted and scrolls to each one", async () => {
     const items = turns(500);
     items[2] = message("a1", "assistant", "Answer 1 mentions zebra", "r1");
@@ -392,6 +417,15 @@ describe("Find in thread", () => {
     expect(await screen.findByText("2/2")).toBeInTheDocument();
     expect(await screen.findByText("Answer 499 also zebra")).toBeInTheDocument();
     expect(screen.queryByText("Answer 1 mentions zebra")).not.toBeInTheDocument();
+  });
+
+  it("find: opens the capped log containing a match beyond the first twelve lines", async () => {
+    const output = Array.from({ length: 30 }, (_, n) => n === 27 ? "needle" : `line ${n + 1}`).join("\n");
+    load("t-find-output", foldedTurns(1, () => output));
+    await find("t-find-output", "needle");
+    expect(await screen.findByText("1/1")).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^Show less/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Find in thread" })).toHaveFocus();
   });
 
   it("find: reports no matches for text that is nowhere in the thread", async () => {

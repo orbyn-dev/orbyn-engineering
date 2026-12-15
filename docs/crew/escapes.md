@@ -73,7 +73,7 @@ counts, checks added, being written and failed, and a per-week series, grouped b
 against the engine, model and area copied from the merge **when logged**. A hard-deleted lead thread drops out, as for 4j.
 
 **As built: the report.** `GET /api/crew/escapes/report?project=<id>&days=<30|60|90>` (core: `crew/escapes/report.rs`; wire types
-`EscapeReport` and its parts in `crates/orbyn-contracts/src/crew_escapes.rs`, generated to `web/src/generated/EscapeReport.ts`). `days`
+`EscapeReport` and its parts in `crates/orbyn-contracts/src/crew/reviews/crew_escapes.rs`, generated to `web/src/generated/EscapeReport.ts`). `days`
 defaults to 60; any other value is `400 invalid_input`; an unknown project is refused (404), never served as an empty report. A read:
 class **Local**, in `READS`, writes nothing, and **display only** (the Router and every gate ignore it). Answer, snake_case:
 
@@ -445,7 +445,7 @@ PR 1 to PR 4 already serve; 25 of the 28 frame ids in `web/src/features/crew/esc
   `LiveEscapeLog.tsx`, `LiveEscapePossible.tsx`, `LiveEscapeDetail.tsx`, `live/check.tsx`, `LiveEscapeSettings.tsx`,
   `LiveRouteCounts.tsx` and `LiveEscapeDashboard.tsx` draw them over `live/api.ts` and `live/useEscapes.ts`; `screens.ts` splits live from drawn and `names.ts` lists every
   frame. The drawn frames are `report.tsx`, `create-check.tsx`
-  and `create-check-tooling.tsx`. Tests: `live/*.test.tsx`, `frames.test.ts` and `web/e2e/crew-designs.spec.ts`.
+  and `create-check-tooling.tsx`. Tests: `live/*.test.tsx` and `frames.test.ts`.
 - **Writes stay a person's.** Every act is a person's click carrying `seen`; a stale answer shows the service's own words and
   reloads, and drawing a screen never writes. Settings save stays Planned (the thresholds read is bound; no write).
 - **Derived, not invented.** The log's limit banner draws only when the unfiltered read's total reaches the store's own 5,000 cap

@@ -9,6 +9,7 @@ mod pulls;
 pub mod read_cache;
 mod review;
 mod stack;
+mod step_watch;
 mod watch;
 pub(crate) mod writing;
 
@@ -26,27 +27,11 @@ use crate::error::{CoreError, Result};
 use crate::source_control::forge::{create_pull, fetch_pull, forge_of, number_from_url};
 use crate::source_control::git::{git, text};
 use crate::store::AuditRecord;
-use crate::util::tail;
 
 const FORGE_TIMEOUT: Duration = Duration::from_secs(120);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Runs git for a real user action: hooks stay on, and nothing may prompt.
-pub(crate) async fn git_user(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String> {
-    let mut command = crate::source_control::git::command(cwd);
-    command.args(args).env("GIT_TERMINAL_PROMPT", "0");
-    let output = tokio::time::timeout(timeout, command.output())
-        .await
-        .map_err(|_| CoreError::Git("Git did not finish in time.".into()))?
-        .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
-    if !output.status.success() {
-        return Err(CoreError::Git(tail(
-            &String::from_utf8_lossy(&output.stderr),
-            1024,
-        )));
-    }
-    Ok(text(&output.stdout))
-}
+pub(crate) use orbyn_scm::git::git_user;
 
 fn phase(name: &str, outcome: Result<Option<String>>) -> GitPhase {
     match outcome {
@@ -198,13 +183,18 @@ impl Core {
             if message.trim().is_empty() {
                 return Err(CoreError::Invalid("Enter a commit message.".into()));
             }
-            self.scm_audit(actor, "git.commit", message, Some(id))?;
+            let message = if self.orbyn_coauthor_attribution_enabled(Some(&thread.project_id)) {
+                crate::source_control::attribution::append_commit_trailer(message)
+            } else {
+                message.clone()
+            };
+            self.scm_audit(actor, "git.commit", &message, Some(id))?;
             let outcome = async {
                 self.scm_idle(id)?;
                 git_user(cwd, &["add", "-A"], FORGE_TIMEOUT).await?;
                 prepared.check(cwd, Some(&self.config.data_dir)).await?;
                 self.scm_idle(id)?;
-                git_user(cwd, &["commit", "-q", "-m", message], FORGE_TIMEOUT).await?;
+                git_user(cwd, &["commit", "-q", "-m", &message], FORGE_TIMEOUT).await?;
                 Ok(None)
             }
             .await;
@@ -234,7 +224,10 @@ impl Core {
         }
         if let Some(draft) = &action.pull_request {
             self.scm_audit(actor, "git.pull_request", &draft.title, Some(id))?;
-            let outcome = self.open_pull(id, cwd, &branch, draft).await.map(Some);
+            let outcome = self
+                .open_pull(id, &thread.project_id, cwd, &branch, draft)
+                .await
+                .map(Some);
             self.record_phase(id, &mut phases, phase("pull_request", outcome))?;
         }
         Ok(GitActionResult {
@@ -246,18 +239,24 @@ impl Core {
     async fn open_pull(
         &self,
         id: &str,
+        project_id: &str,
         cwd: &Path,
         branch: &str,
         draft: &PullRequestDraft,
     ) -> Result<String> {
         let forge = forge_of(cwd).await?;
         self.ensure_host_enabled(forge)?;
+        let body = if self.orbyn_coauthor_attribution_enabled(Some(project_id)) {
+            crate::source_control::attribution::append_body_attribution(&draft.body)
+        } else {
+            draft.body.clone()
+        };
         let url = create_pull(
             forge,
             cwd,
             branch,
             &draft.title,
-            &draft.body,
+            &body,
             draft.base.as_deref(),
         )
         .await?;

@@ -139,7 +139,7 @@ it("s-x-provider-states: offline, the list says the versions are from the last c
   expect(screen.getAllByText("2.1.318")).toHaveLength(1);
 });
 
-it("s-x-provider-add: the unified Add provider view lists detected engines, all 11 families without Planned, custom command, and ACP registry", async () => {
+it("s-x-provider-add: the unified Add provider view lists detected engines, all 12 families without Planned, custom command, and ACP registry", async () => {
   const onOpen = vi.fn();
   const onAddInstance = vi.fn();
   const onAddLocalAcp = vi.fn();
@@ -168,7 +168,7 @@ it("s-x-provider-add: the unified Add provider view lists detected engines, all 
   expect(within(providersGroup).getByText("Codex", { selector: ".name" })).toBeVisible();
   expect(within(providersGroup).getByText("/opt/homebrew/bin/codex · 0.166.0")).toBeVisible();
 
-  for (const name of ["Claude Code", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok"]) {
+  for (const name of ["Claude Code", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok", "Gemini"]) {
     expect(within(providersGroup).getByText(name, { selector: ".name" })).toBeVisible();
   }
   expect(within(table).queryByText("Planned")).toBeNull();
@@ -213,4 +213,56 @@ it("acp-detail: an ACP agent detail page shows its name, Version and Check for u
   expect(screen.getByRole("button", { name: "Check for update" })).toBeVisible();
   await screen.findByRole("button", { name: "Add custom model" });
   expect(screen.queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
+  expect(screen.queryByText(/Google’s official Gemini CLI directly over ACP/)).toBeNull();
+});
+
+it("renders Gemini CLI in ProviderTable and ProviderDetail with its logo, direct ACP notice, and uninstalled setup guidance", async () => {
+  seedPreference(mock, "disabled_engines", []);
+  const installedGemini = engine({
+    id: "gemini",
+    name: "Gemini CLI",
+    tier: "acp",
+    version: "0.31.0",
+    auth: "not_applicable",
+    path: "/opt/homebrew/bin/gemini",
+  });
+  const store = { raw: [], instances: [], disabled: false, error: null, conflict: false, save: vi.fn(), reload: vi.fn() };
+  const onOpen = vi.fn();
+  render(
+    <ProviderTable
+      store={store}
+      onOpen={onOpen}
+      onEdit={() => undefined}
+      engines={[installedGemini]}
+      catalog={{ providers: [entry({ id: "gemini", name: "Gemini CLI" })] }}
+    />,
+  );
+  const table = await screen.findByRole("table", { name: "Providers" });
+  const row = within(table).getByText("Gemini CLI", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  expect(row.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
+  await userEvent.setup().click(within(row).getByRole("button", { name: "Gemini CLI" }));
+  expect(onOpen).toHaveBeenCalledWith("gemini");
+
+  const missingGemini = engine({
+    id: "gemini",
+    name: "Gemini CLI",
+    tier: "acp",
+    installed: false,
+    version: null,
+    path: null,
+    auth: "unknown",
+    install_command: "npm install -g --ignore-scripts @google/gemini-cli",
+  });
+  mock.setEngines([missingGemini]);
+  render(<ProviderDetail engine={missingGemini} store={detailStore} onBack={() => undefined} onEdit={() => undefined} />);
+  expect(await screen.findByRole("link", { name: "Open Gemini CLI’s instructions · geminicli.com" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Install Gemini CLI" })).toHaveAttribute(
+    "title",
+    "npm install -g --ignore-scripts @google/gemini-cli",
+  );
+  expect(screen.getByText("brew install gemini-cli")).toBeVisible();
+  expect(screen.getByText(/Run gemini to sign in with Google; Orbyn never stores Google credentials\./)).toBeVisible();
+  expect(
+    screen.getByText("Orbyn runs Google’s official Gemini CLI directly over ACP with your own CLI login and no credential proxy, and never stores or extracts tokens."),
+  ).toBeVisible();
 });

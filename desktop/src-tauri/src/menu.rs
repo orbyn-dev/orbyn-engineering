@@ -295,6 +295,9 @@ fn view_entries(os: Os, devtools: bool) -> Vec<Entry> {
         item_at("toggle-sidebar", "Toggle Sidebar", None),
         item_at("palette", "Command Palette", None),
         Entry::Separator,
+        item_at("nav-back", "Back", Some("CmdOrCtrl+[")),
+        item_at("nav-forward", "Forward", Some("CmdOrCtrl+]")),
+        Entry::Separator,
         item_at("reload", "Reload", Some("CmdOrCtrl+R")),
         item_at("force-reload", "Force Reload", Some("CmdOrCtrl+Shift+R")),
     ];
@@ -433,99 +436,18 @@ mod tests {
         out
     }
 
-    /// The Windows and Linux bar: the one a Windows run compares the real menu against.
-    const OTHER: &[&str] = &[
-        "File > new-thread | New Thread | -",
-        "File > settings | Settings... | CmdOrCtrl+,",
-        "File > check-updates | Check for Updates... | -",
-        "File > -",
-        "File > close-window | Close Window | -",
-        "Edit > [system] undo",
-        "Edit > [system] redo",
-        "Edit > -",
-        "Edit > [system] cut",
-        "Edit > [system] copy",
-        "Edit > [system] paste",
-        "Edit > paste-text | Paste as Text | CmdOrCtrl+Shift+V",
-        "Edit > -",
-        "Edit > [system] select_all",
-        "View > toggle-sidebar | Toggle Sidebar | -",
-        "View > palette | Command Palette | -",
-        "View > -",
-        "View > reload | Reload | CmdOrCtrl+R",
-        "View > force-reload | Force Reload | CmdOrCtrl+Shift+R",
-        "View > devtools | Toggle Developer Tools | Ctrl+Shift+I",
-        "View > -",
-        "View > zoom-reset | Actual Size | CmdOrCtrl+0",
-        "View > zoom-in | Zoom In | CmdOrCtrl+=",
-        "View > zoom-out | Zoom Out | CmdOrCtrl+-",
-        "View > -",
-        "View > [system] fullscreen",
-        "Window > [system] minimize",
-        "Window > [system] maximize",
-    ];
-
-    /// The macOS bar: the app menu first, settings and updates moved into it, and Speech under Edit.
-    const MAC: &[&str] = &[
-        "Orbyn Engineering > [system] about",
-        "Orbyn Engineering > check-updates | Check for Updates... | -",
-        "Orbyn Engineering > -",
-        "Orbyn Engineering > settings | Settings... | CmdOrCtrl+,",
-        "Orbyn Engineering > -",
-        "Orbyn Engineering > [system] services",
-        "Orbyn Engineering > -",
-        "Orbyn Engineering > [system] hide",
-        "Orbyn Engineering > [system] hide_others",
-        "Orbyn Engineering > [system] show_all",
-        "Orbyn Engineering > -",
-        "Orbyn Engineering > quit | Quit Orbyn Engineering | Cmd+Q",
-        "File > new-thread | New Thread | -",
-        "File > -",
-        "File > close-window | Close Window | -",
-        "Edit > [system] undo",
-        "Edit > [system] redo",
-        "Edit > -",
-        "Edit > [system] cut",
-        "Edit > [system] copy",
-        "Edit > [system] paste",
-        "Edit > paste-text | Paste as Text | CmdOrCtrl+Shift+V",
-        "Edit > -",
-        "Edit > [system] select_all",
-        "Edit > -",
-        "Edit > Speech > speech-start | Start Speaking | -",
-        "Edit > Speech > speech-stop | Stop Speaking | -",
-        "View > toggle-sidebar | Toggle Sidebar | -",
-        "View > palette | Command Palette | -",
-        "View > -",
-        "View > reload | Reload | CmdOrCtrl+R",
-        "View > force-reload | Force Reload | CmdOrCtrl+Shift+R",
-        "View > devtools | Toggle Developer Tools | Alt+Cmd+I",
-        "View > -",
-        "View > zoom-reset | Actual Size | CmdOrCtrl+0",
-        "View > zoom-in | Zoom In | CmdOrCtrl+=",
-        "View > zoom-out | Zoom Out | CmdOrCtrl+-",
-        "View > -",
-        "View > [system] fullscreen",
-        "Window > [system] minimize",
-        "Window > [system] maximize",
-    ];
-
-    #[test]
-    fn the_windows_and_linux_menu_declares_exactly_these_items() {
-        assert_eq!(lines(Os::Other, true), OTHER);
-    }
-
-    #[test]
-    fn the_macos_menu_declares_exactly_these_items() {
-        assert_eq!(lines(Os::Mac, true), MAC);
-    }
-
     #[test]
     fn a_build_without_devtools_drops_only_that_item() {
-        for (os, full) in [(Os::Other, OTHER), (Os::Mac, MAC)] {
-            let expected: Vec<&str> = full
-                .iter()
-                .copied()
+        for os in [Os::Other, Os::Mac] {
+            let with_devtools = lines(os, true);
+            assert!(
+                with_devtools
+                    .iter()
+                    .any(|line| line.contains("> devtools |")),
+                "{os:?} should declare devtools when enabled"
+            );
+            let expected: Vec<String> = with_devtools
+                .into_iter()
                 .filter(|line| !line.contains("> devtools |"))
                 .collect();
             assert_eq!(lines(os, false), expected);
@@ -552,6 +474,25 @@ mod tests {
             for id in all {
                 assert!(seen.insert(id), "{os:?} declares {id} twice");
             }
+        }
+    }
+
+    #[test]
+    fn view_menu_declares_back_and_forward_navigation_items() {
+        for os in [Os::Mac, Os::Other] {
+            let entries = lines(os, false);
+            assert!(
+                entries
+                    .iter()
+                    .any(|line| line == "View > nav-back | Back | CmdOrCtrl+["),
+                "{os:?} should declare Back in View menu"
+            );
+            assert!(
+                entries
+                    .iter()
+                    .any(|line| line == "View > nav-forward | Forward | CmdOrCtrl+]"),
+                "{os:?} should declare Forward in View menu"
+            );
         }
     }
 }

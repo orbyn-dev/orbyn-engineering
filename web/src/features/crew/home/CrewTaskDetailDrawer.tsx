@@ -273,7 +273,8 @@ export function CrewTaskDetailDrawer({
           <div className="ch-drawer-title-group">
             <BotFace
               role={resolvedRole}
-              state={botStateForPlainStatus(plainStatus)}
+              phaseSeed={botName ?? detail?.row.owner ?? resolvedRole}
+              state={read.status === "loading" ? "idle" : botStateForPlainStatus(plainStatus)}
               size={28}
               halo
               animated={animated}

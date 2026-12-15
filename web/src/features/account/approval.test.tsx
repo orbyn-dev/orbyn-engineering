@@ -242,6 +242,7 @@ describe("a trusted device answering", () => {
     const prompt = await screen.findByRole("dialog", { name: "New sign-in" });
     expect(prompt).toHaveTextContent("Allow it only if you started this sign-in on that device.");
     expect(prompt).toHaveTextContent("Orbyn Planner on iPad");
+    expect(prompt).toHaveTextContent("Access to all Orbyn apps on your account");
     expect(prompt).toHaveTextContent("Near Melbourne");
     expect(prompt).not.toHaveTextContent("418 207");
     expect(within(prompt).getAllByRole("button").map((button) => button.textContent)).toEqual(["Don’t allow", "Allow"]);

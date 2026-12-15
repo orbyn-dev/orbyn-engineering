@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Approval, LimitsOverview, Project, RunState, Thread } from "../../api/types";
 import {
@@ -10,6 +11,7 @@ import {
   quickLauncherShortcutText,
   DEFAULT_QUICK_LAUNCHER_SHORTCUT,
 } from "./index";
+import { extractPlanUsage, parsePlanUsageText } from "./model";
 
 const NOW = new Date("2026-12-06T14:32:00Z").getTime();
 const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
@@ -126,6 +128,86 @@ describe("popoverAge & formatPlanUsage", () => {
     expect(formatPlanUsage({ pooled: [], engines: [], unavailable: [] })).toBe("Free / local engines");
     expect(formatPlanUsage(null)).toBe("Free / local engines");
   });
+
+  it("extracts structured plan usage, tones, clamping, and reset labels", () => {
+    const resetsAt = new Date(2026, 11, 10, 9, 5, 0).toISOString(); // Thu Dec 10 2026 09:05 local
+    const overview = (usedPercent: number, plan: string | null = "Pro", reset: string | null = resetsAt): LimitsOverview => ({
+      pooled: [],
+      unavailable: [],
+      engines: [
+        {
+          engine: "codex",
+          checked_at: minutesAgo(1),
+          limits: {},
+          plan,
+          windows: [
+            { id: "primary", label: "5-hour window", used_percent: 12, window_minutes: 300, resets_at: null },
+            { id: "secondary", label: "Weekly limit", used_percent: usedPercent, window_minutes: 10080, resets_at: reset },
+          ],
+        },
+      ],
+    });
+
+    expect(extractPlanUsage(overview(38.4))).toEqual({
+      text: "Pro · 38% of weekly limit",
+      plan: "Pro",
+      usedPercent: 38,
+      resetsLabel: "Resets Thu 09:05",
+      tone: "normal",
+    });
+    expect(extractPlanUsage(overview(95, "Max", "not-a-date"))).toEqual({
+      text: "Max · 95% of weekly limit",
+      plan: "Max",
+      usedPercent: 95,
+      resetsLabel: null,
+      tone: "warn",
+    });
+    expect(extractPlanUsage(overview(112, null, null))).toEqual({
+      text: "100% of weekly limit",
+      plan: null,
+      usedPercent: 100,
+      resetsLabel: null,
+      tone: "danger",
+    });
+    expect(extractPlanUsage(null)).toEqual({
+      text: "Free / local engines",
+      plan: null,
+      usedPercent: null,
+      resetsLabel: null,
+      tone: "normal",
+    });
+  });
+
+  it("parses plan usage override strings into structured PlanUsageView", () => {
+    expect(parsePlanUsageText("Pro · 38% of weekly limit")).toEqual({
+      text: "Pro · 38% of weekly limit",
+      plan: "Pro",
+      usedPercent: 38,
+      resetsLabel: null,
+      tone: "normal",
+    });
+    expect(parsePlanUsageText("95% of weekly limit")).toEqual({
+      text: "95% of weekly limit",
+      plan: null,
+      usedPercent: 95,
+      resetsLabel: null,
+      tone: "warn",
+    });
+    expect(parsePlanUsageText("Max · 120% of weekly limit")).toEqual({
+      text: "Max · 120% of weekly limit",
+      plan: "Max",
+      usedPercent: 100,
+      resetsLabel: null,
+      tone: "danger",
+    });
+    expect(parsePlanUsageText("Free / local engines")).toEqual({
+      text: "Free / local engines",
+      plan: null,
+      usedPercent: null,
+      resetsLabel: null,
+      tone: "normal",
+    });
+  });
 });
 
 describe("buildPopoverGroups", () => {
@@ -206,7 +288,7 @@ describe("buildQuickLauncherModel", () => {
       now: NOW,
     });
     expect(emptyQuery.groups.map((g) => g.label)).toEqual(["New", "Running", "Needs you"]);
-    expect(emptyQuery.flatRows[0]).toMatchObject({ kind: "new", label: "New thread in orbyn-engineering" });
+    expect(emptyQuery.flatRows[0]).toMatchObject({ kind: "new", label: "New chat in orbyn-engineering" });
 
     const typed = buildQuickLauncherModel({
       query: "login",
@@ -216,11 +298,11 @@ describe("buildQuickLauncherModel", () => {
       draftProject: "p1",
       now: NOW,
     });
-    expect(typed.groups.map((g) => g.label)).toEqual(["Threads", "New"]);
+    expect(typed.groups.map((g) => g.label)).toEqual(["Chats", "New"]);
     expect(typed.flatRows[0]).toMatchObject({ kind: "thread", thread: { id: "t1" } });
     expect(typed.flatRows[1]).toMatchObject({
       kind: "new",
-      label: "Start a thread: “login” in orbyn-engineering",
+      label: "New chat · “login” in orbyn-engineering",
       draft: "login",
       projectId: "p1",
     });

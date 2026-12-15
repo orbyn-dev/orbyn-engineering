@@ -138,7 +138,8 @@ test("the Details card links an issue from its search dialog, and the chip and t
   const row = card.getByRole("button", { name: "#7 Retry the queue" });
   await expect(row).toBeVisible();
   await expect(row).toContainText("GitHub · #7");
-  await expect(row).toContainText("Retry the queue");
+  await expect(row).toContainText("Open");
+  await expect(card.getByText("Retry the queue", { exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: "Unlink #7" })).toBeVisible();
 
   // The header chip left of the pull request chip, and the thread list row's marker.

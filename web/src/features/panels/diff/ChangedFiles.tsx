@@ -1,7 +1,7 @@
 import { Search } from "lucide-react";
 import { useRef, type KeyboardEvent } from "react";
 import type { FileDiff } from "../../../api/types";
-import { ChangeLetter, MiddleName } from "../../workspace";
+import { ChangeLetter } from "../../workspace";
 import { Button } from "../../../ui/controls";
 import { groupByRepo, plain, RepoGitMenu, type ThreadRepo } from "../../repos";
 import { changeOf, isBinaryPatch, renameOf } from "./diffModel";
@@ -12,7 +12,7 @@ const KIND = { modified: "Modified", added: "Added", deleted: "Deleted", renamed
 const count = (value: number) => value.toLocaleString("en-US");
 
 /** What a file's row says at its end: its counts, the similarity of a rename, or that it is in conflict. */
-function fileNumbers(file: FileDiff): string {
+function fileNumbers(file: FileDiff): string | { added: string; removed: string } {
   if (file.status === "conflicted") return "conflict";
   if (file.status === "renamed") {
     const similarity = renameOf(file.patch)?.similarity;
@@ -20,7 +20,17 @@ function fileNumbers(file: FileDiff): string {
   }
   // A binary file has no lines to count and its sizes are not reported, so its row ends at its name.
   if (isBinaryPatch(file.patch)) return "";
-  return `+${count(file.additions)} −${count(file.deletions)}`;
+  return { added: `+${count(file.additions)}`, removed: `−${count(file.deletions)}` };
+}
+
+function FilePath({ path }: { path: string }) {
+  const split = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+  return (
+    <span className="nm change-path">
+      {split > 0 ? <span>{path.slice(0, split)}</span> : null}
+      <strong>{path.slice(split)}</strong>
+    </span>
+  );
 }
 
 /** A renamed file's row names the new path and the old one it came from. */
@@ -72,23 +82,33 @@ export function ChangedFiles({ files, more, selected, filter, onFilter, onPick, 
     event.preventDefault();
     next.focus();
   };
-  const row = (file: RepoFile) => (
-    <button
-      key={fileKey(file)}
-      type="button"
-      className={`fli ${fileKey(file) === selected ? "on" : ""}`}
-      data-diff-row={file.path}
-      aria-current={fileKey(file) === selected || undefined}
-      tabIndex={fileKey(file) === (selected ?? (files[0] ? fileKey(files[0]) : null)) ? 0 : -1}
-      title={fileName(file)}
-      aria-label={`${KIND[changeOf(file)]} ${fileName(file)}${fileNumbers(file) ? `, ${fileNumbers(file)}` : ""}`}
-      onClick={() => onPick(fileKey(file))}
-    >
-      <ChangeLetter change={changeOf(file)} />
-      {file.status === "renamed" ? <span className="nm">{fileName(file)}</span> : <MiddleName text={file.path} middle />}
-      <span className="num">{fileNumbers(file)}</span>
-    </button>
-  );
+  // A filter can hide the file whose patch is still open. Keep one visible result in the tab sequence.
+  const focusKey = files.some((file) => fileKey(file) === selected) ? selected : files[0] ? fileKey(files[0]) : null;
+  const row = (file: RepoFile) => {
+    const numbers = fileNumbers(file);
+    const summary = typeof numbers === "string" ? numbers : `${numbers.added} ${numbers.removed}`;
+    return (
+      <button
+        key={fileKey(file)}
+        type="button"
+        className={`fli ${fileKey(file) === selected ? "on" : ""}`}
+        data-diff-row={file.path}
+        aria-current={fileKey(file) === selected || undefined}
+        tabIndex={fileKey(file) === focusKey ? 0 : -1}
+        title={fileName(file)}
+        aria-label={`${KIND[changeOf(file)]} ${fileName(file)}${summary ? `, ${summary}` : ""}`}
+        onClick={() => onPick(fileKey(file))}
+      >
+        <ChangeLetter change={changeOf(file)} />
+        {file.status === "renamed" ? <span className="nm">{fileName(file)}</span> : <FilePath path={file.path} />}
+        <span className="num">
+          {typeof numbers === "string" ? numbers : <>
+            <span className="change-add">{numbers.added}</span>{" "}<span className="change-del">{numbers.removed}</span>
+          </>}
+        </span>
+      </button>
+    );
+  };
   return (
     <div className="fl2">
       <label className="flf">

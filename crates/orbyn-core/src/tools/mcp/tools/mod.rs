@@ -46,6 +46,17 @@ const MAX_PULL_HEAD_SHA: usize = 64;
 const PULL_HEAD_MOVED: &str =
     "The pull request moved since you read it. Read it again before merging.";
 
+fn arg_schema(name: &str, kind: &str) -> Value {
+    if kind != "array" {
+        return json!({ "type": kind });
+    }
+    let item_type = match name {
+        "threads" | "stops" => "object",
+        _ => "string",
+    };
+    json!({ "type": "array", "items": { "type": item_type } })
+}
+
 /// The tool list for `tools/list`. The device tools exist only where this machine has
 /// platform tools to drive, so elsewhere they are not listed and a call is unknown.
 pub(crate) fn tool_specs(devices_available: bool) -> impl Iterator<Item = Value> {
@@ -56,7 +67,7 @@ pub(crate) fn tool_specs(devices_available: bool) -> impl Iterator<Item = Value>
             let properties: serde_json::Map<String, Value> = tool
                 .args
                 .iter()
-                .map(|(name, kind)| ((*name).to_owned(), json!({ "type": kind })))
+                .map(|(name, kind)| ((*name).to_owned(), arg_schema(name, kind)))
                 .collect();
             json!({
                 "name": tool.name,
@@ -364,6 +375,10 @@ fn pull_review(args: &Value) -> Result<SubmitReview> {
         pull_comment_body(args)?.to_owned()
     };
     Ok(SubmitReview {
+        expected_head: args
+            .get("head_sha")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         event: event.to_owned(),
         body,
         comments: Vec::new(),
@@ -491,12 +506,27 @@ fn pull_detail_value(detail: &PullRequestDetail, body: String) -> Value {
 fn pull_checks_value(number: u64, checks: &[PullCheck]) -> Value {
     json!({
         "number": number,
-        "checks": checks.iter().map(|check| json!({
-            "name": check.name,
-            "state": check.state,
-            "workflow": check.workflow,
-            "url": check.url,
-        })).collect::<Vec<_>>(),
+        "checks": checks.iter().map(|check| {
+            let mut row = json!({
+                "name": check.name,
+                "state": check.state,
+                "workflow": check.workflow,
+                "url": check.url,
+            });
+            if let Some(selector) = &check.action_selector {
+                row["action_selector"] = json!(selector);
+            }
+            for (key, flag) in [
+                ("can_view_log", check.can_view_log),
+                ("can_rerun", check.can_rerun),
+                ("blocking", check.blocking),
+            ] {
+                if let Some(flag) = flag {
+                    row[key] = json!(flag);
+                }
+            }
+            row
+        }).collect::<Vec<_>>(),
         "note": PULL_NOTE,
     })
 }
@@ -665,5 +695,9 @@ pub(crate) fn matches_words(haystack: &str, query: &str) -> bool {
     words.peek().is_some() && words.all(|word| haystack.contains(&word.to_lowercase()))
 }
 
+#[cfg(test)]
+mod issue_watch_tests;
+#[cfg(test)]
+mod sem_tests;
 #[cfg(test)]
 mod tests;

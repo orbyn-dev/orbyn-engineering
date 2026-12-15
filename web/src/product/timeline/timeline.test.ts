@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { arrangeTimeline } from "./timeline";
 import type { ThreadItem } from "./types";
@@ -38,5 +39,35 @@ describe("arrangeTimeline live working guard (#3222)", () => {
     const working = entries.filter((entry) => entry.kind === "working");
     expect(working).toHaveLength(1);
     expect(working[0]).toMatchObject({ kind: "working", key: "working:r2", since: at(10) });
+  });
+});
+
+describe("provider checklist and elapsed row", () => {
+  const plan = (seq: number): ThreadItem => ({
+    kind: "plan", key: `plan:${seq}`, seq, ts: at(seq), runId: "r",
+    steps: [{ status: "running", text: `Step ${seq}` }],
+  });
+  const answer: ThreadItem = { kind: "message", key: "answer", ts: at(15), seq: 15, runId: "r", role: "assistant", done: true, text: "Answer" };
+  const runs = { r: { startedAt: at(0), endedAt: at(15), outcome: "success" as const } };
+
+  it("selects the newest sequence despite replacement order and leaves older rows reachable", () => {
+    const entries = arrangeTimeline([plan(6), plan(3), answer], runs, "r");
+    expect(entries.map((entry) => entry.kind)).toEqual(["working", "plan", "fold", "message"]);
+    expect(entries[1]).toMatchObject({ key: "plan:6", turnLive: true });
+    expect(entries[2]).toMatchObject({ entries: [{ key: "plan:3" }] });
+  });
+
+  it("keeps the last checklist, unresolved failure and answer visible after a turn", () => {
+    const failure: ThreadItem = { kind: "notice", key: "error", ts: at(8), seq: 8, runId: "r", code: "background.task.failed", tone: "error", text: "Failed" };
+    const entries = arrangeTimeline([plan(3), plan(6), failure, answer], runs, null);
+    expect(entries.map((entry) => entry.kind)).toEqual(["fold", "plan", "notice", "message"]);
+    expect(entries[0]).toMatchObject({ label: "Worked for 15s", entries: [{ key: "plan:3" }] });
+    expect(entries[1]).toMatchObject({ key: "plan:6", turnLive: false });
+  });
+
+  it("does not fabricate a tool fold for a plan-only turn", () => {
+    const entries = arrangeTimeline([plan(2), answer], runs, null);
+    expect(entries.map((entry) => entry.kind)).toEqual(["plan", "message"]);
+    expect(entries[0]).toMatchObject({ elapsedLabel: "Worked for 15s", turnLive: false });
   });
 });

@@ -5,6 +5,7 @@ import type { MockApi } from "../../../../mock/api";
 import type { EngineStatus, JsonValue } from "../../../api/types";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
 import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wire, wireWrites } from "../../../wire.test-support";
@@ -36,6 +37,7 @@ const settled = () => screen.findByRole("rowgroup", { name: "In use" });
 
 beforeEach(async () => {
   mock = installMockFetch();
+  useUi.setState({ toasts: [] });
   seedPreference(mock, "provider_instances", [{ id: "work", driver: "claude", name: "Work", enabled: false, forward: "mine", program: "/opt/work" }, { id: "other", driver: "acp-base", enabled: true, forward: { nested: true } }]);
   seedPreference(mock, "disabled_engines", []);
   await report(engines());
@@ -244,5 +246,96 @@ describe("provider pages", () => {
     expect(row).not.toHaveAttribute("tabindex");
     // The ACP provider has no detail page to open, so its row offers no control at all.
     expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
+  });
+});
+
+describe("local ACP command removal", () => {
+  const localAcpEntry = { id: "acp_custom", driver: "_local_acp", name: "Custom ACP", enabled: true, program: "/opt/custom-acp" };
+  const seedLocalAcp = async () => {
+    seedPreference(mock, "provider_instances", [
+      { id: "work", driver: "claude", name: "Work", enabled: false, forward: "mine", program: "/opt/work" },
+      localAcpEntry,
+      { id: "other", driver: "acp-base", enabled: true, forward: { nested: true } },
+    ]);
+    await report([
+      ...engines(),
+      engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", path: "/opt/custom-acp" }),
+    ]);
+  };
+
+  it("renders Remove beside Edit for a _local_acp row and omits it on openable instances", async () => {
+    await seedLocalAcp();
+    render(<ProvidersSection />);
+    await settled();
+    const edit = await screen.findByRole("button", { name: "Edit Custom ACP" });
+    const remove = screen.getByRole("button", { name: "Remove Custom ACP" });
+    expect(remove).toHaveTextContent("Remove…");
+    expect(remove).toHaveClass("set-remove");
+    expect(remove).toBeEnabled();
+    expect(edit.parentElement).toBe(remove.parentElement);
+    expect(remove.parentElement).toHaveClass("row-actions");
+    expect(screen.queryByRole("button", { name: "Remove Claude Code · Work" })).toBeNull();
+  });
+
+  it("confirms and removes only the _local_acp entry via CAS, keeping peers and refreshing engines", async () => {
+    const user = userEvent.setup();
+    await seedLocalAcp();
+    render(<ProvidersSection />);
+    await settled();
+    const held = read();
+    const engineReadsBefore = wire().filter((call) => call.method === "GET" && call.path === "/api/engines").length;
+    await user.click(await screen.findByRole("button", { name: "Remove Custom ACP" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Custom ACP?" });
+    expect(within(dialog).getByText("It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(instanceWrites()).toHaveLength(1));
+    expect(instanceWrites()[0]).toMatchObject({
+      scope: {},
+      membership_version: held.catalog.version,
+      if_match: { provider_instances: held.rows[0]?.revision },
+    });
+    expect(entries()).toEqual([
+      { id: "work", driver: "claude", name: "Work", enabled: false, forward: "mine", program: "/opt/work" },
+      { id: "other", driver: "acp-base", enabled: true, forward: { nested: true } },
+    ]);
+    await waitFor(() => expect(wire().filter((call) => call.method === "GET" && call.path === "/api/engines").length).toBeGreaterThan(engineReadsBefore));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(useUi.getState().toasts.some((t) => t.text.includes("Custom ACP removed"))).toBe(true);
+  });
+
+  it("shows the error in ConfirmDialog and leaves provider_instances untouched when the write fails", async () => {
+    const user = userEvent.setup();
+    await seedLocalAcp();
+    render(<ProvidersSection />);
+    await settled();
+    const before = entries();
+    await user.click(await screen.findByRole("button", { name: "Remove Custom ACP" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Custom ACP?" });
+    mock.fail("/api/settings/preferences", 1, 400, "invalid_input", "Could not save preferences.");
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("Could not save preferences.");
+    expect(entries()).toEqual(before);
+    expect(screen.getByRole("dialog", { name: "Remove Custom ACP?" })).toBeVisible();
+  });
+
+  it("disables Remove with an explanation when a thread is running on the _local_acp engine", async () => {
+    await seedLocalAcp();
+    useWorkspace.setState({
+      threads: { t1: { id: "t1", title: "Debug build", engine: "acp_custom", active_run: { id: "r1" } } as never },
+    });
+    let unmount: (() => void) | undefined;
+    try {
+      ({ unmount } = render(<ProvidersSection />));
+      await settled();
+      await screen.findByRole("switch", { name: "Use Custom ACP" });
+      const remove = await screen.findByRole("button", { name: "Remove Custom ACP" });
+      expect(remove).toBeDisabled();
+      expect(remove).toHaveAttribute("title", "A thread is running on Custom ACP: “Debug build”. Stop it, then remove it.");
+      expect(screen.getByText("A thread is running on Custom ACP: “Debug build”. Stop it, then remove it.")).toBeVisible();
+    } finally {
+      unmount?.();
+      useWorkspace.setState({ threads: {} });
+    }
   });
 });

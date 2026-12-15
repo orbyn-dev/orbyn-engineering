@@ -8,7 +8,7 @@ status: string, additions: bigint, deletions: bigint, patch: string | null,
 /**
  * Marked viewed. On a GitHub pull request this is GitHub's own `viewerViewedState` for the
  * file; on a forge without viewed files, or while GitHub cannot be asked, it is this
- * service's mark, kept per project.
+ * service's mark. Azure and gt Forgejo marks belong to a verified viewer and revision.
  */
 viewed: boolean, 
 /**
@@ -16,4 +16,8 @@ viewed: boolean,
  * viewed files, while GitHub's state cannot be read, or when GitHub did not save a mark the
  * person made here (the mark is then still shown, never dropped).
  */
-viewed_synced: boolean, };
+viewed_synced: boolean, 
+/**
+ * Opaque viewer and revision identity. Echo it unchanged when marking this file.
+ */
+viewed_scope?: string, };

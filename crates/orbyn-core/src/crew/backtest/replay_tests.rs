@@ -877,66 +877,62 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
     rust_files(&crates, &mut files);
     assert!(files.len() > 100, "the scan found no sources");
 
-    // Any mention of the backtest outside its own module and store, however it is imported (`backtest::run`,
-    // `use crate::crew::{backtest}`, a glob, a re-export), is a possible caller. Each mention must be one of the places
-    // below, line by line: the wire types, the route table and the one route file (transport only), the marker lists,
-    // the module declarations, the store's registration, and the core's own slot and startup recovery (`app.rs`).
-    // Built in parts so this file never matches itself.
+    // Any mention outside its own module and store must be one of the allowed wiring sites below.
     let word = ["back", "test"].concat();
     for file in &files {
         let name = file.to_string_lossy().replace('\\', "/");
-        let is_test = name.ends_with("_tests.rs") || name.contains("/tests/");
-        let inside = name.contains("/crew/backtest/") || name.contains("/store/crew_backtest");
-        if is_test || inside {
+        if name.ends_with("_tests.rs")
+            || name.ends_with("/tests.rs")
+            || name.contains("/tests/")
+            || name.contains("/crew/backtest/")
+            || name.contains("/orbyn-crew/src/backtest/")
+            || name.contains("/orbyn-store/src/crew/lessons/crew_backtest")
+        {
             continue;
         }
         let text = std::fs::read_to_string(file).unwrap();
         for line in text.lines().filter(|l| l.to_lowercase().contains(&word)) {
             let line = line.trim();
-            let declaration = (name.ends_with("/crew/mod.rs")
-                && line == format!("pub mod {word};"))
-                || (name.ends_with("/routes/mod.rs")
-                    && (line == format!("mod crew_{word};")
-                        || line == format!("mod crew_{word}_tests;")))
-                || (name.ends_with("/orbyn-contracts/src/lib.rs")
-                    && line.contains(&format!("crew_{word}")));
-            let registration = (name.ends_with("/store/mod.rs")
-                || name.ends_with("/store/migrations.rs"))
-                && (line.contains(&format!("crew_{word}")) || line.starts_with("Backtest"))
-                || (name.ends_with("/store/mod.rs") && line.contains("MOST_BUDGET_TOKENS"));
-            let wire_types = name.ends_with("/orbyn-contracts/src/crew_backtest.rs");
-            let core_slot =
-                name.ends_with("/orbyn-core/src/app.rs") && line.contains(&format!("crew_{word}"));
-            let markers =
-                name.ends_with("/crew/changes.rs") && line.contains(&format!("/api/crew/{word}/"));
-            let route_table = name.ends_with("/routes/crew.rs")
-                && (line.contains(&format!("/api/crew/{word}/"))
-                    || line.contains(&format!("crew_{word}::"))
-                    || line.contains(&format!("core crew_{word}_")));
-            let route_file = name.ends_with("/routes/crew_backtest.rs");
-            let route_classes = name.ends_with("/routes/classes.rs")
-                && (line.contains(&format!("/api/crew/{word}/"))
-                    || line.contains(&format!("reviewer {word}")));
-            let settings_catalog = name.ends_with("/settings/preferences.rs")
-                && (line.contains(&format!("crew_{word}_settings"))
-                    || line.contains(&format!("CREW_{}_SETTINGS", word.to_uppercase()))
-                    || line.contains(&format!("crew.{word}.settings"))
-                    || line.contains(&format!("crew::{word}::")));
+            let end = |s: &str| name.ends_with(s);
+            let has = |s: &str| line.contains(s);
+            let allowed = (end("/crew/mod.rs") && line == format!("pub mod {word};"))
+                || (end("/orbyn-crew/src/lib.rs")
+                    && (line == format!("pub mod {word};") || line.starts_with("//!")))
+                || (end("/routes/mod.rs")
+                    && (line.starts_with(&format!("mod crew_{word}"))
+                        || line.starts_with(&format!("#[path = \"crew_intel/crew_{word}"))))
+                || (end("/routes/crew/mod.rs") && has(&format!("super::crew_{word}::")))
+                || (end("/orbyn-contracts/src/crew/reviews/mod.rs")
+                    && has(&format!("crew_{word}")))
+                || ((end("/orbyn-store/src/crew/mod.rs") || end("/orbyn-store/src/migrations.rs"))
+                    && (has(&format!("crew_{word}"))
+                        || line.starts_with("Backtest")
+                        || has("MOST_BUDGET_TOKENS")))
+                || end("/orbyn-contracts/src/crew/reviews/crew_backtest.rs")
+                || end("/orbyn-util/src/util/primitives/crew_types.rs")
+                || (end("/orbyn-core/src/app.rs") && has(&format!("crew_{word}")))
+                || (end("/orbyn-core/src/app/crew_runtime.rs")
+                    && (has("crew::backtest::Slot") || line.starts_with("backtest:")))
+                || (end("/crew/ops/changes.rs") && has(&format!("/api/crew/{word}/")))
+                || (end("/routes/crew/guards.rs")
+                    && (has(&format!("/api/crew/{word}/"))
+                        || has(&format!("crew_{word}::"))
+                        || has(&format!("core crew_{word}_"))))
+                || end("/routes/crew_intel/crew_backtest.rs")
+                || (name.contains("/routes/classes")
+                    && (has(&format!("/api/crew/{word}/")) || has(&format!("reviewer {word}"))))
+                || ((end("/settings/preferences/mod.rs") || end("/settings/preferences/core.rs"))
+                    && (has(&format!("crew_{word}_settings"))
+                        || has(&format!("CREW_{}_SETTINGS", word.to_uppercase()))
+                        || has(&format!("crew.{word}.settings"))
+                        || has(&format!("crew::{word}::"))));
             assert!(
-                declaration
-                    || registration
-                    || wire_types
-                    || core_slot
-                    || markers
-                    || route_table
-                    || route_file
-                    || route_classes
-                    || settings_catalog,
-                "{name} mentions the backtest: `{line}`; only a person's start (the routes) may reach it"
+                allowed,
+                "{name} mentions the backtest: `{line}`; only a person's start may reach it"
             );
         }
         // The start is called by the route file and nowhere else (outside the tests).
-        if !name.ends_with("/routes/crew_backtest.rs") {
+        if !name.ends_with("/routes/crew_intel/crew_backtest.rs") {
             assert!(
                 !text.contains(&format!("crew_{word}_start(")),
                 "{name} calls the start; only the person's route may"
@@ -945,8 +941,8 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
     }
 
     // The replay itself schedules and spawns nothing.
-    let replay = code_of(&read("src/crew/backtest/replay.rs"));
-    for word in [
+    let replay = code_of(&read("../orbyn-crew/src/backtest/replay.rs"));
+    for w in [
         "tokio",
         "spawn",
         "interval",
@@ -954,37 +950,35 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
         "cron",
         "Command::new",
     ] {
-        assert!(!replay.contains(word), "replay.rs mentions {word}");
+        assert!(!replay.contains(w), "replay.rs mentions {w}");
     }
 
-    // The core's entry point has no timer either, runs one background task, and reaches `begin` and `finish` once each,
-    // from the start and from nowhere else in the module.
     let api = code_of(&read("src/crew/backtest/api.rs"));
-    for word in ["interval", "sleep", "cron", "Command::new", "Instant"] {
-        assert!(!api.contains(word), "api.rs mentions {word}");
+    for w in ["interval", "sleep", "cron", "Command::new", "Instant"] {
+        assert!(!api.contains(w), "api.rs mentions {w}");
     }
     assert_eq!(api.matches("spawn_blocking(").count(), 1);
     assert_eq!(api.matches("begin(&").count(), 1);
     assert_eq!(api.matches("finish(").count(), 1);
     let start = api.find("fn crew_backtest_start").unwrap();
-    let after = &api[start..];
-    let end = after.find("pub fn crew_backtest_stop").unwrap();
-    assert!(after[..end].contains("begin(&") && after[..end].contains("finish("));
-    // The route file reaches the core only through its `crew_backtest_*` methods, never the replay itself.
-    let routes = code_of(
-        &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbynd/src/routes/crew_backtest.rs"),
-        )
-        .unwrap(),
-    );
-    for word in ["begin(", "finish(", "::run", "run(", "replay", "LaneRunner"] {
-        assert!(!routes.contains(word), "the route file mentions {word}");
+    let end = api[start..].find("pub fn crew_backtest_stop").unwrap();
+    let span = &api[start..start + end];
+    assert!(span.contains("begin(&") && span.contains("finish("));
+    let routes = code_of(&read("../orbynd/src/routes/crew_intel/crew_backtest.rs"));
+    for w in ["begin(", "finish(", "::run", "run(", "replay", "LaneRunner"] {
+        assert!(!routes.contains(w), "the route file mentions {w}");
     }
-    for other in ["history.rs", "outcomes.rs", "score.rs", "mod.rs"] {
-        let text = code_of(&read(&format!("src/crew/backtest/{other}")));
-        assert!(
-            !text.contains("begin(") && !text.contains("finish("),
-            "{other} reaches the replay"
-        );
+    for f in [
+        "escape_log",
+        "history",
+        "outcomes",
+        "score",
+        "settings",
+        "mod",
+    ] {
+        let text = code_of(&read(&format!("../orbyn-crew/src/backtest/{f}.rs")));
+        assert!(!text.contains("begin(") && !text.contains("finish("), "{f}");
     }
+    let core_mod = code_of(&read("src/crew/backtest/mod.rs"));
+    assert!(!core_mod.contains("begin(") && !core_mod.contains("finish("));
 }

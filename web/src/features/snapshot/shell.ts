@@ -4,6 +4,7 @@
  * `supported: false`, `readSnapShotGate` answers null and every Snap Shot control is absent.
  */
 import { bridge } from "../../api/bridge";
+import { loadDevMock } from "../../product/devMocks";
 import {
   isSnapShotState,
   isSnapShotTake,
@@ -154,7 +155,7 @@ export function resetSnapshotShellForTests(): void {
 // Dev only: `#/preview/snapshot` installs the mock so every frame can be reached before the shell exists. The production build
 // defines the flag false, so this branch and the mock chunk are not emitted.
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/snapshot")) {
-  previewInstall = import("../../../mock/snapshot").then((module) => {
-    installed = module.createSnapshotMock();
+  previewInstall = loadDevMock<{ createSnapshotMock(): SnapShotMock }>("snapshot").then((module) => {
+    if (module) installed = module.createSnapshotMock();
   });
 }

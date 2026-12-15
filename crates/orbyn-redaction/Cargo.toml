@@ -1,0 +1,17 @@
+[package]
+name = "orbyn-redaction"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[dependencies]
+orbyn-contracts = { path = "../orbyn-contracts" }
+orbyn-store = { path = "../orbyn-store" }
+orbyn-util = { path = "../orbyn-util" }
+regex.workspace = true
+regex-syntax.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

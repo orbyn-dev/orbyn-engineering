@@ -6,6 +6,7 @@ import { toFailure } from "../../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../../product/ui/states";
 import { ProjectChip } from "../../escape/live/parts";
 import { Dialog } from "../../../../ui/Dialog";
+import { NativeSelect } from "../../../../ui/native";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
@@ -142,22 +143,16 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
             <span className="cx-rtag cx-lo">This device only</span>
             <span className="cx-t10sp">
               <ProjectChip name={project.name} projects={projects} current={project.id} onPick={onPick} />
-              <select
-                aria-label="History window in days"
+              <NativeSelect
+                ariaLabel="History window in days"
                 className="cx-t10sel"
-                style={{ border: "1px solid var(--color-borderStrong)" }}
-                value={effectiveDays}
-                onChange={(e) => {
-                  setHistoryDaysOverride(Number(e.target.value));
+                options={dayChoices.map((d) => ({ value: String(d), label: `Last ${d} days` }))}
+                value={String(effectiveDays)}
+                onChange={(value) => {
+                  setHistoryDaysOverride(Number(value));
                   setStartMessage(null);
                 }}
-              >
-                {dayChoices.map((d) => (
-                  <option key={d} value={d}>
-                    Last {d} days
-                  </option>
-                ))}
-              </select>
+              />
               <a className="cx-ghost" href={href({ page: "backtest" })}>Settings</a>
               <button
                 type="button"

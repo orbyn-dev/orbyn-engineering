@@ -219,7 +219,7 @@ describe("FolderHeader", () => {
     expect(view.container.querySelector(".project-icon-visual")).toBeNull();
     expect(view.container.querySelector(".group-count")).toHaveTextContent("0");
     expect(view.container.querySelector(".folder-needs")).toBeNull();
-    const plus = screen.getByRole("link", { name: "New thread in Alpha" });
+    const plus = screen.getByRole("link", { name: "New chat in Alpha" });
     expect(plus).toHaveAttribute("href", "#/new/p1");
 
     fireEvent.click(toggle);
@@ -250,4 +250,21 @@ describe("FolderHeader", () => {
     expect(view.container.querySelector(".project-swatch")).toBeNull();
     expect(screen.getByRole("button", { name: /Rocket/ })).toBeVisible();
   });
+});
+
+it("includes snapshot-only drafts and restores the exact project, checkout and capture on undo", async () => {
+  const file = new File(["png"], "capture.png");
+  const shot = { file, key: "s", captureId: "s", name: file.name, preview: "", source: null };
+  setDraft("");
+  useDraftStore.setState({ snapShots: [shot], reuseWorktree: "feature" });
+  render(<DraftRow route={{ name: "thread", id: "t1" }} />);
+  expect(screen.getByRole("link")).toHaveAttribute("href", "#/new/p1");
+  fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+  expect(useDraftStore.getState()).toMatchObject({ snapShots: [], reuseWorktree: null });
+  await act(async () => {
+    useUi.setState({ draftProject: "p2" });
+    await undoLatest();
+  });
+  expect(screen.getByRole("link")).toHaveAttribute("href", "#/new/p1");
+  expect(useDraftStore.getState()).toMatchObject({ snapShots: [shot], reuseWorktree: "feature" });
 });

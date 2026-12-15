@@ -1,7 +1,7 @@
 import { FileText, Folder, FolderOpen, ChevronDown } from "lucide-react";
 import type { ToolItem } from "../../../../product/timeline/types";
 import { useOpenState } from "../../../../ui/openState";
-import { DROPPED_OUTPUT_LABEL, ENTRIES_SHOWN, isDroppedOutputNotice, pluralize } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, ENTRIES_SHOWN, isDroppedOutputNotice, pluralize } from "../../tools/toolCalls";
 import { BlockHead, Dot, FooterText, MoreBar } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 
@@ -30,6 +30,7 @@ export function ListBlock({ item, entries, duration, onOpen, shown }: { item: To
       {!dropped && entries.length > ENTRIES_SHOWN ? (
         <MoreBar
           icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
+          expanded={all}
           label={all ? "Show less" : `Show all ${entries.length} entries`}
           note=""
           onClick={() => setAll(!all)}

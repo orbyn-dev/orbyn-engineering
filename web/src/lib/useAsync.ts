@@ -15,7 +15,9 @@ export function toFailure(error: unknown): ApiFailure {
     : new ApiFailure("unexpected", "Something went wrong.", 0);
 }
 
-const isAbort = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
+export function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+}
 
 /**
  * One read owned by a screen. `key` is the resource identity: changing it drops
@@ -128,7 +130,7 @@ export function useAsync<T>(key: string, load: (signal: AbortSignal, context: Lo
         // away: nothing answers it and nothing failed. The lane still has to be released, or an event
         // parked behind the read waits forever and later events only set eventWaiting. A cancellation from
         // this screen's own cleanup or a newer read already failed the generation check above.
-        if (isAbort(error)) {
+        if (isAbortError(error)) {
           settled();
           return;
         }

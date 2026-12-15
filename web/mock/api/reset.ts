@@ -1,0 +1,181 @@
+import * as fixtures from "../fixtures.ts";
+import { customModels, instanceEngines, providerInstances } from "../instances.ts";
+import { resetMapMock } from "../map.ts";
+import { seedInvoicePlan } from "../sessionPlans.ts";
+import type { MockContext } from "./state.ts";
+import type { Scenario } from "./types.ts";
+
+export function resetMockContext(ctx: MockContext, next: Scenario = "default"): void {
+    ctx.sessionPlans.clear();
+    for (const timer of ctx.timers) clearTimeout(timer);
+    ctx.timers.clear();
+    ctx.scenario = next;
+    ctx.accountMock.reset(next === "account");
+    ctx.crewMock.reset(next);
+    ctx.crewBriefMock.reset();
+    ctx.crewChannelMock.reset(next === "crew-goals");
+    ctx.codeModeMock.reset();
+    ctx.capacityMock.reset(next);
+    ctx.oracleMock.reset(next);
+    ctx.escapesMock.reset(next);
+    ctx.lessonsMock.reset(next);
+    ctx.proposalsMock.reset(next);
+    ctx.backtestMock.reset(next);
+    ctx.backgroundMock.reset(next);
+    ctx.needsYouMock.reset();
+    ctx.reviewControlsMock.reset(next);
+    ctx.flowStateMock.reset();
+    resetMapMock();
+    ctx.secretsMock.reset();
+    ctx.terminalsMock.reset();
+    ctx.questionsMock.reset();
+    ctx.foldersMock.reset();
+    ctx.keybindingsMock.resetView(
+      next === "keybindings-reset-moved" ? "moved" : next === "keybindings-reset-clash" ? "clash" : "default",
+    );
+    ctx.deviceToolsMock.reset();
+    ctx.cleanupPreviewOverride = null;
+    ctx.cleanupRunEntries = null;
+    ctx.signedIn = false;
+    ctx.infoPatch = {};
+    ctx.modelLists = {};
+    ctx.idCounter = 0;
+    ctx.preferenceValues = {};
+    ctx.preferenceOverrides = {};
+    ctx.failures = [];
+    ctx.clones = [];
+    ctx.importedHistory.clear();
+    ctx.importedNative.clear();
+    ctx.nativeDeleted.clear();
+    ctx.diagnosticsPatch = {};
+    ctx.recentRequests = { requests: [] };
+    ctx.groupedProjects = [];
+    ctx.nativeCounts.clear();
+    ctx.foundPrograms = [];
+    ctx.cloneError = null;
+    ctx.reviewsSent.clear();
+    ctx.detailsReads = 0;
+    ctx.delayMs = 0;
+    const blank = next === "empty" || next === "first-run" || next === "no-skills";
+    ctx.projects = blank ? [] : structuredClone(fixtures.projects);
+    // Autopilot by area is drawn for one repository (the design has a separate frame for several): its scenarios keep the first project.
+    if (next.startsWith("crew-step-watch-")) ctx.projects = ctx.projects.map((p) => p.id === "p-app" ? { ...p, name: "Billing" } : p);
+    if (next.startsWith("crew-areas")) ctx.projects = ctx.projects.slice(0, 1);
+    ctx.threads = blank ? [] : fixtures.threads();
+    ctx.stepWatches.reset(next, ctx.sessionPlans, ctx.threads);
+    if (next === "settings-checkouts") {
+      ctx.projects = [...ctx.projects, { id: "p-app-fix", name: "orbyn-engineering-app (fix-login)", path: "/Users/dev/code/orbyn-engineering-app-wt/fix-login",
+        trusted: true, is_git: true, managed: false, scratch: false, created_at: fixtures.projects[0]!.created_at }];
+    }
+    if (next === "transcript-imported") ctx.threads = [...ctx.threads, fixtures.importedThread()];
+    ctx.approvals = blank ? [] : fixtures.pendingApprovals();
+    ctx.tasks = blank ? [] : fixtures.scheduledTasks();
+    ctx.cursorSends = 0;
+    if (next === "cursor-thread") ctx.threads = ctx.threads.map((t) => (t.id === "t-bg-stopped" ? { ...t, engine: "cursor" } : t));
+    ctx.browserProfiles = next === "browser-profiles"
+      ? [
+          { id: "bp-work", name: "Work", in_use: true },
+          { id: "bp-personal", name: "Personal sign-ins", in_use: false },
+          { id: "bp-long", name: "Staging environment for the checkout flow with the long customer name", in_use: false },
+        ]
+      : [];
+    ctx.logs = blank ? {} : fixtures.logs();
+    if (next === "invoice-outcome" || next === "invoice-skills") {
+      const events = next === "invoice-skills" ? fixtures.invoiceSkillsLog() : fixtures.invoiceOutcomeLog();
+      ctx.logs["t-done"] = events;
+      ctx.threads = ctx.threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: events[0]!.ts, updated_at: events.at(-1)!.ts } : thread);
+    }
+    if (next === "invoice-receipt") {
+      seedInvoicePlan(ctx.sessionPlans);
+      ctx.logs["t-done"] = fixtures.invoiceLog(true);
+      ctx.threads = ctx.threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, engine: "codex", model: null, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) }
+        : thread);
+    }
+    if (next === "invoice-jump") {
+      seedInvoicePlan(ctx.sessionPlans);
+      ctx.threads = ctx.threads.map((thread) => {
+        if (thread.id !== "t-done" && thread.id !== "t-empty") return thread;
+        const branch = thread.id === "t-done" ? "fix/dates" : "fix/receipts";
+        const path = `${thread.cwd}/.worktrees/${thread.id}`;
+        return { ...thread, title: "Check invoice dates", cwd: path, worktree: { path, branch, base: "main" },
+          updated_at: fixtures.iso(thread.id === "t-done" ? -90 : -1680) };
+      });
+      ctx.logs["t-done"] = fixtures.invoiceLog();
+    }
+    if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice" || next === "crew-decisions" || next.startsWith("crew-step-watch-")) {
+      ctx.logs["t-done"] = fixtures.invoiceLog();
+      ctx.threads = ctx.threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) } : thread);
+      if (next === "invoice-plan") seedInvoicePlan(ctx.sessionPlans);
+      if (next === "crew-decisions") ctx.crewChannelMock.seedInvoice(ctx.threads.map((thread) => thread.id), false);
+      if (next === "crew-invoice") {
+        for (const { thread, events } of fixtures.invoiceWorkers()) {
+          ctx.threads.push(thread);
+          ctx.logs[thread.id] = events;
+        }
+        ctx.crewChannelMock.seedInvoice(ctx.threads.filter((thread) => thread.project_id === "p-app").map((thread) => thread.id));
+        ctx.failures.push({ path: "/api/crew/threads/t-approval/bots", remaining: 1, status: 503,
+          code: "unavailable", message: "Could not load this session.", method: "GET" });
+      }
+    }
+    if (next === "transcript-imported") ctx.logs["t-imported"] = fixtures.importedLog();
+    if (next === "reference") {
+      const state = fixtures.referenceState(Date.now());
+      ctx.projects = state.projects;
+      ctx.threads = state.threads;
+      ctx.logs = state.logs;
+      ctx.approvals = [];
+    }
+    if (next === "codemode") {
+      // Code Mode (docs/code-mode.md): the first thread shows a search, a describe, a finished run and a paused one with its approval.
+      ctx.logs["t-approval"] = fixtures.codeModeLog();
+      ctx.approvals = [fixtures.codeModeApproval()];
+      ctx.codeModeMock.seedDemo();
+    }
+    ctx.managed = fixtures.workspaceStatus(ctx.projects);
+    ctx.failNextSetup = false;
+    ctx.updates = fixtures.updateStatus(2);
+    if (next === "updates-unconfigured") {
+      ctx.updates.app = { ...ctx.updates.app, latest: null, notes: null, can_apply: false, unconfigured: true };
+    }
+    ctx.settings = fixtures.serverSettings();
+    ctx.failStep = null;
+    if (next === "no-skills") ctx.managed = fixtures.workspaceStatus([], false);
+    ctx.engines = structuredClone([...fixtures.engines, ...instanceEngines(fixtures.engines)]);
+    if (next.startsWith("limits")) {
+      const keep = next === "limits-providers" ? ["gemini", "aider"] : next === "limits-claude" ? ["claude"] : next === "limits-error" ? ["codex", "gemini"] : ["claude", "codex"];
+      ctx.engines = ctx.engines.filter((engine) => keep.includes(engine.id));
+      for (const engine of ctx.engines) if (engine.id === "codex" && next !== "limits-signedout") engine.auth = "logged_in";
+    }
+    if (next === "transcript-import" || next === "transcript-imported") {
+      ctx.preferenceValues = { ...ctx.preferenceValues, default_engine: "claude", default_model: "", default_effort: "", default_model_options: {}, disabled_engines: [] };
+    }
+    if (next === "transcript-import-no-default") ctx.preferenceValues = { ...ctx.preferenceValues, disabled_engines: [] };
+    // The engine picker's Unmanaged label, on an ACP engine the service says it cannot gate.
+    if (next === "crew-engine-picker") {
+      ctx.addKiro(["supervised", "auto", "full_access"]);
+      ctx.preferenceValues = {
+        ...ctx.preferenceValues,
+        default_engine: "kiro",
+        default_model: "",
+        default_effort: "",
+        default_model_options: {},
+        disabled_engines: [],
+      };
+    }
+    // The unmanaged thread's one mode, notice and labels, on a thread the service says Orbyn cannot gate.
+    if (next === "unmanaged-thread") {
+      ctx.addKiro(["no_approvals"]);
+      ctx.threads = ctx.threads.map((thread) => thread.id === "t-empty"
+        ? { ...thread, project_id: "p-app", engine: "kiro", model: "sonnet", lifecycle: { ...(thread.lifecycle ?? fixtures.lifecycle()), permission_mode: "auto" } }
+        : thread);
+    }
+    if (!blank) {
+      ctx.preferenceValues = { ...ctx.preferenceValues, text_generation_model: "haiku-5-5", provider_instances: structuredClone(providerInstances), custom_models: structuredClone(customModels) };
+      // The project scope's own Codex choice, as the textgen-list frame draws it.
+      const firstProject = ctx.projects[0]?.id;
+      if (firstProject) ctx.preferenceOverrides[firstProject] = { text_generation_models: { codex: "gpt-5.2-codex" } };
+    }
+}

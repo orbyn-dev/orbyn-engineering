@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { startProject, type Service } from "./service";
 
 /**
- * K55: Settings navigation against the real service, in a real browser: the sidebar lists the pages in three groups (20 here:
- * Crew is on by default and Account stays out while its gate is off; Basics and Workspace show 9 initially and Advanced expands to all 20), each page has its own address that opens it, a sub-page shows the
+ * K55: The sidebar shows six groups. Crew is on by default and Account stays out while its gate is off.
+ * Each page has its own address that opens it, a sub-page shows the
  * breadcrumb Settings › Page › Sub-page, an unknown page opens General with its own note, a page that is off opens General with
  * the "off on this device" note, and an address that names a row scrolls it to the middle, focuses it and rings it.
  */
@@ -16,21 +16,28 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 const settings = (page: Page) => page.getByRole("region", { name: "Settings" });
 const nav = (page: Page) => settings(page).getByRole("navigation", { name: "Settings sections" });
 
-test("the sidebar lists the 20 pages and every address opens its page", async ({ page }) => {
+test("six settings groups expose all 19 enabled pages and every address opens its page", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto(`${service.page}#/settings/general`);
   await expect(nav(page)).toBeVisible({ timeout: 30_000 });
-  const links = nav(page).getByRole("link");
-  await expect(links).toHaveCount(9);
-  await nav(page).getByRole("button", { name: "Advanced", exact: true }).click();
-  await expect(links).toHaveCount(20);
-  const hrefs = await links.evaluateAll((els) => els.map((el) => (el as HTMLAnchorElement).getAttribute("href") ?? ""));
-  // Three groups: Basics holds General first, Workspace follows, and Advanced holds Connections (ungated) and Crew (default-on); Account is not offered.
+  const groups = nav(page).getByRole("link");
+  await expect(groups).toHaveText(["General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage"]);
+  const pages = settings(page).getByRole("navigation", { name: "Settings pages" });
+  const hrefs: string[] = [];
+  for (const group of await groups.all()) {
+    await group.click();
+    await expect(group).toHaveAttribute("aria-current", "page");
+    const links = pages.locator('a[href^="#/settings/"]');
+    hrefs.push(...await links.evaluateAll((items) => items.map((item) => item.getAttribute("href")!)));
+  }
+  expect(hrefs).toHaveLength(19);
+  expect(new Set(hrefs).size).toBe(19);
   expect(hrefs.some((href) => href.endsWith("/connections"))).toBe(true);
   expect(hrefs.some((href) => href.endsWith("/crew"))).toBe(true);
   expect(hrefs.some((href) => href.endsWith("/account"))).toBe(false);
   for (const href of hrefs) {
     await page.goto(`${service.page}${href.startsWith("#") ? "" : "/"}${href}`);
+    await expect(pages.locator('a[aria-current="page"]')).toHaveAttribute("href", href);
     await expect(settings(page).getByRole("heading", { level: 1 })).toBeVisible();
     await expect(settings(page).getByText(/There is no setting called/)).toHaveCount(0);
     await expect(settings(page).getByText(/That page is off on this device/)).toHaveCount(0);

@@ -8,8 +8,9 @@
     "node": ">=22 <23"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
     "build:sea": "node scripts/build-sea.mjs",
+    "build:bun": "node scripts/build-bun.mjs",
     "prepare:sdks": "node scripts/prepare-sdks.mjs"
   },
   "devDependencies": {

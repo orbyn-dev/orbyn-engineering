@@ -45,7 +45,7 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// and dirty flag never include a local skill; this number is how a stale edit is refused.
 pub const REVISION_KEY: &str = "local_revision";
 /// The area's folder name under the data folder. A worker's confinement refuses any allowance that overlaps it.
-pub const AREA_DIR: &str = "skills-local";
+pub use crate::util::primitives::LOCAL_SKILLS_AREA_DIR as AREA_DIR;
 const SKILL_FILE: &str = "SKILL.md";
 /// The contract's exact sentence for a scan refusal (docs/crew-lessons.md, KC9).
 const SECRET_MESSAGE: &str =

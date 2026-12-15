@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { useUi } from "../../../product/state/ui";
 import { BotFace } from "./BotFace";
 import { BotStatusPill } from "./BotStatusPill";
@@ -29,14 +30,16 @@ const MOTION_STATES: ReadonlyArray<{
   { state: "thinking", role: "chief_of_staff", title: "Thinking", pill: "Thinking", spec: "Look + halo · 3.2s" },
   { state: "working", role: "builder", title: "Working", pill: "Working", spec: "Bob + pulse · 2.2s" },
   { state: "compacting", role: "reviewer", title: "Compacting", pill: "Compacting", spec: "Compress · 1.8s" },
-  { state: "waiting", role: "chief_of_staff", title: "Waiting on you", pill: "Waiting", spec: "Amber pulse · 2.6s" },
+  { state: "waiting", role: "chief_of_staff", title: "Waiting on you", pill: "Waiting", spec: "Look up · 420 ms" },
   { state: "failed", role: "builder", title: "Failed", pill: "Failed", spec: "Static alert · 0 loop" },
 ];
 
 const SCALE_ROWS: ReadonlyArray<{ size: BotSize; label: string; role: Exclude<BotRole, "custom">; state: BotState }> = [
   { size: 64, label: "Hero roster", role: "chief_of_staff", state: "thinking" },
   { size: 56, label: "Team card", role: "builder", state: "working" },
+  { size: 48, label: "Crew overview", role: "builder", state: "working" },
   { size: 40, label: "Motion tile", role: "designer", state: "working" },
+  { size: 32, label: "Active session", role: "reviewer", state: "working" },
   { size: 28, label: "Thread header strip", role: "reviewer", state: "thinking" },
   { size: 24, label: "Transcript attribution", role: "qa", state: "idle" },
   { size: 16, label: "Sidebar session row", role: "researcher", state: "working" },
@@ -46,6 +49,13 @@ const SCALE_ROWS: ReadonlyArray<{ size: BotSize; label: string; role: Exclude<Bo
 export default function BotFacesPreview() {
   const botAnimations = useUi((ui) => ui.botAnimations);
   const setPrefs = useUi((ui) => ui.setPrefs);
+  const [replay, setReplay] = useState(0);
+  const pair = useRef<HTMLDivElement>(null);
+  const [handoff, setHandoff] = useState(0);
+  const replayEvents = () => {
+    setReplay((n) => n + 1);
+    if (pair.current && !pair.current.querySelector("[data-offscreen]")) setHandoff((n) => n + 1);
+  };
 
   return (
     <section id="crew-bot-faces" className="bfp-stage">
@@ -106,12 +116,35 @@ export default function BotFacesPreview() {
                   role={item.role}
                   label={item.pill}
                 />
-                <BotFace role={item.role} state={item.state} size={40} label={item.title} />
+                <BotFace role={item.role} state={item.state} size={40} label={item.title}
+                  reaction={replay && (item.state === "working" || item.state === "waiting")
+                    ? { id: String(replay), kind: item.state === "waiting" ? "look-up" : "focus" } : undefined} />
               </div>
               <b>{item.title}</b>
               <span className="bfp-mspec">{item.spec}</span>
             </div>
           ))}
+        </div>
+      </div>
+
+      <div className="bfp-card">
+        <div className="bfp-card-hd">
+          <b>Confirmed events</b>
+          <button type="button" className="bfp-toggle" disabled={!botAnimations} onClick={replayEvents}>Replay reactions</button>
+        </div>
+        <div className="bfp-hero-row">
+          <div className="bfp-tile">
+            <BotFace role="builder" size={48} reaction={replay ? { id: String(replay), kind: "success" } : undefined} />
+            <b>Task succeeded</b><span className="bfp-mspec">Smile and nod · 560 ms</span>
+          </div>
+          <div className="bfp-tile">
+            <div ref={pair} className="bfp-pair">
+              <BotFace role="chief_of_staff" size={48} reaction={handoff ? { id: String(handoff), kind: "send" } : undefined} />
+              <span aria-hidden="true">→</span>
+              <BotFace role="reviewer" size={48} reaction={handoff ? { id: String(handoff), kind: "receive" } : undefined} />
+            </div>
+            <b>Handoff</b><span className="bfp-mspec">Glance and acknowledge · 640 ms</span>
+          </div>
         </div>
       </div>
 
@@ -152,7 +185,7 @@ export default function BotFacesPreview() {
         <div className="bfp-card">
           <div className="bfp-card-hd">
             <b>Scale Reference</b>
-            <span>64 · 56 · 40 · 28 · 24 · 16 px</span>
+            <span>64 · 56 · 48 · 40 · 32 · 28 · 24 · 16 px</span>
           </div>
           <div className="bfp-scale-list">
             {SCALE_ROWS.map((row) => (

@@ -9,8 +9,8 @@ use orbyn_contracts::{
     Approval, DeviceToolList, DeviceToolState,
 };
 
-use super::PACKAGE;
 use crate::app::Core;
+use crate::devices::PACKAGE;
 use crate::error::Result;
 use crate::store::DeviceGrant;
 

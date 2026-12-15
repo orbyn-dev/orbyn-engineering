@@ -2,7 +2,8 @@ import { Check, CloudOff, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { navigate } from "../../product/state/route";
-import { Button, IconButton } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { usePopover } from "../../ui/usePopover";
 import type { AccountView } from "../../generated/AccountView";
 import { accountApi } from "./api";
@@ -55,7 +56,7 @@ function Status({ view }: { view: AccountView }) {
   const line = syncLine(view.sync);
   return (
     <span className="ac-st" data-tone={line.tone}>
-      {line.done ? <Check size={12} aria-hidden /> : line.tone === "bad" ? <span className="ac-d" aria-hidden /> : view.sync.kind === "offline" ? <CloudOff size={12} aria-hidden /> : null}
+      {line.done ? <Check size={12} strokeWidth={1.5} aria-hidden /> : line.tone === "bad" ? <span className="ac-d" aria-hidden /> : view.sync.kind === "offline" ? <CloudOff size={12} strokeWidth={1.5} aria-hidden /> : null}
       {line.label}
     </span>
   );
@@ -109,7 +110,7 @@ function SyncPopover({ view, anchor, place, reload, onClose }: { view: AccountVi
   return createPortal(
     <div ref={root} className="ac-pop" role="dialog" aria-label="Sync" style={style}>
       <h2>Sync</h2>
-      <div className="ac-big">{title === "Up to date" ? <Check size={14} aria-hidden /> : null}{title}</div>
+      <div className="ac-big">{title === "Up to date" ? <Check size={14} strokeWidth={1.5} aria-hidden /> : null}{title}</div>
       <p className="ac-sub">{detail}</p>
       {sync.kind === "not_connected" ? null : (
       <div className="ac-zone">
@@ -123,20 +124,20 @@ function SyncPopover({ view, anchor, place, reload, onClose }: { view: AccountVi
       <div className="ac-acts">
         {pause ? (
           pause.action.kind === "resume" ? (
-            <button type="button" className="btn btn-secondary btn-small" disabled={busy || !pause.action.enabled} onClick={() => void act(() => accountApi.resumeSync())}>Resume sync</button>
+            <NativeButton variant="secondary" size="sm" disabled={busy || !pause.action.enabled} onClick={() => void act(() => accountApi.resumeSync())}>Resume sync</NativeButton>
           ) : pause.action.kind === "keybindings" ? (
-            <button type="button" className="btn btn-secondary btn-small" onClick={() => { onClose(); navigate({ name: "settings", section: "keybindings" }); }}>Open keybindings</button>
+            <NativeButton variant="secondary" size="sm" onClick={() => { onClose(); navigate({ name: "settings", section: "keybindings" }); }}>Open keybindings</NativeButton>
           ) : pause.action.kind === "retry" ? (
-            <button type="button" className="btn btn-secondary btn-small" disabled={busy} onClick={() => void act(() => accountApi.syncNow())}>Try again</button>
+            <NativeButton variant="secondary" size="sm" disabled={busy} onClick={() => void act(() => accountApi.syncNow())}>Try again</NativeButton>
           ) : null
         ) : sync.kind === "not_connected" ? (
-          <Button small tone="primary" onClick={() => { onClose(); requestConnect(); navigate({ name: "settings", section: "account" }); }}>Connect settings</Button>
+          <NativeButton size="sm" variant="primary" onClick={() => { onClose(); requestConnect(); navigate({ name: "settings", section: "account" }); }}>Connect settings</NativeButton>
         ) : (
           <>
-            <button type="button" className="btn btn-secondary btn-small" disabled={busy || offline} onClick={() => void act(() => accountApi.syncNow())}>
+            <NativeButton variant="secondary" size="sm" disabled={busy || offline} onClick={() => void act(() => accountApi.syncNow())}>
               {refused ? "Try again" : "Sync now"}
-            </button>
-            <button type="button" className="btn btn-secondary btn-small" disabled={busy} onClick={() => void act(() => accountApi.pauseSync())}>Pause sync</button>
+            </NativeButton>
+            <NativeButton variant="secondary" size="sm" disabled={busy} onClick={() => void act(() => accountApi.pauseSync())}>Pause sync</NativeButton>
           </>
         )}
       </div>
@@ -169,7 +170,7 @@ export function SyncFooter({ view, reload, settingsCurrent }: { view: AccountVie
         <Status view={view} />
       </button>
       <IconButton label="Settings" pressed={settingsCurrent} onClick={() => navigate({ name: "settings", section: null })}>
-        <Settings size={15} aria-hidden />
+        <Settings size={15} strokeWidth={1.5} aria-hidden />
       </IconButton>
       {open && button.current ? <SyncPopover view={view} anchor={button.current} place="above" reload={reload} onClose={() => setOpen(false)} /> : null}
     </div>
@@ -193,7 +194,7 @@ export function SyncTitleButton({ view, reload }: { view: AccountView; reload():
         aria-label={`Sync: ${line.label}`}
         onClick={() => setOpen((was) => !was)}
       >
-        {line.done ? <Check size={16} aria-hidden /> : line.tone === "bad" ? <span className="ac-d" aria-hidden /> : view.sync.kind === "offline" ? <CloudOff size={16} aria-hidden /> : <span className="ac-spin" aria-hidden />}
+        {line.done ? <Check size={16} strokeWidth={1.5} aria-hidden /> : line.tone === "bad" ? <span className="ac-d" aria-hidden /> : view.sync.kind === "offline" ? <CloudOff size={16} strokeWidth={1.5} aria-hidden /> : <span className="ac-spin" aria-hidden />}
       </button>
       {open && button.current ? <SyncPopover view={view} anchor={button.current} place="below" reload={reload} onClose={() => setOpen(false)} /> : null}
     </>

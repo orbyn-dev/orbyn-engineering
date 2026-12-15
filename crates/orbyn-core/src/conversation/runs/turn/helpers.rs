@@ -1,0 +1,153 @@
+use orbyn_contracts::ThreadUsage;
+
+use super::super::*;
+
+/// True when `usage` carries a post-compaction context-window fill snapshot
+/// rather than a cumulative turn-end billing summary.
+pub(super) fn is_post_compaction_context_snapshot(usage: &ThreadUsage) -> bool {
+    usage.raw.get("used").is_some() || usage.raw.pointer("/last/totalTokens").is_some()
+}
+
+pub(super) fn compaction_failure_message(outcome: &EngineOutcome) -> String {
+    match outcome {
+        EngineOutcome::Cancelled => "Compaction was cancelled.".to_owned(),
+        EngineOutcome::Failed(message) => message.clone(),
+        EngineOutcome::FailedWith(failure) => failure.message.clone(),
+        EngineOutcome::SessionLost => "The engine lost this conversation.".to_owned(),
+        EngineOutcome::Completed => String::new(),
+    }
+}
+
+/// A leftover turn's event as itself, and whether it is the prompt's own: only the prompt's own counts as the engine answering.
+pub(super) fn split_leftover(event: EngineEvent) -> (EngineEvent, bool) {
+    match event {
+        EngineEvent::Leftover(inner) => (*inner, false),
+        event => (event, true),
+    }
+}
+
+/// How a run reads when the engine ended an ordinary turn without saying or doing anything.
+pub(in crate::conversation::runs) const NO_REPLY: &str =
+    "No reply: the engine finished without answering. Send your message again.";
+
+/// Whether an engine event is the engine answering: words, a tool, a command, a plan, a state change
+/// or a question for the person. Thinking alone is not, nor is an echo of the person's own message.
+pub(super) fn shows_work(
+    event: &EngineEvent,
+    user_messages: &mut std::collections::HashSet<String>,
+) -> bool {
+    match event {
+        EngineEvent::Agui(AgUiEvent::TextMessageStart { message_id, role }) => {
+            if role == "user" {
+                user_messages.insert(message_id.clone());
+            }
+            false
+        }
+        EngineEvent::Agui(AgUiEvent::TextMessageContent { message_id, delta }) => {
+            !user_messages.contains(message_id) && !delta.trim().is_empty()
+        }
+        EngineEvent::Agui(
+            AgUiEvent::ToolCallStart { .. }
+            | AgUiEvent::ActivitySnapshot { .. }
+            | AgUiEvent::Raw { .. },
+        ) => true,
+        // The engine's own record of the prompt and of its thinking is not an answer.
+        EngineEvent::Item(item) => !matches!(item.kind.as_str(), "userMessage" | "reasoning"),
+        EngineEvent::Question(_) | EngineEvent::Permission(_) | EngineEvent::McpApp(_) => true,
+        _ => false,
+    }
+}
+
+pub(super) fn injects_crew_coordinator(kind: &RunKind) -> bool {
+    matches!(kind, RunKind::Turn | RunKind::Goal(_))
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::super::trackers::tail_chars_safely;
+    use super::*;
+    use crate::agents::driver::ItemRecord;
+
+    fn item(kind: &str) -> EngineEvent {
+        EngineEvent::Item(ItemRecord {
+            id: "i".into(),
+            kind: kind.into(),
+            raw: serde_json::Value::Null,
+            exit_code: None,
+        })
+    }
+
+    fn agui(event: AgUiEvent) -> EngineEvent {
+        EngineEvent::Agui(event)
+    }
+
+    #[test]
+    fn a_leftover_turns_words_are_shown_but_are_not_the_engine_answering() {
+        let said = || {
+            agui(AgUiEvent::TextMessageContent {
+                message_id: "a".into(),
+                delta: "the old agent finished".into(),
+            })
+        };
+        let (shown, own) = split_leftover(EngineEvent::Leftover(Box::new(said())));
+        assert!(!own, "a leftover turn is not the prompt's");
+        assert!(
+            matches!(shown, EngineEvent::Agui(_)),
+            "it is still shown as itself"
+        );
+        let (_, own) = split_leftover(said());
+        assert!(own, "an ordinary event is the prompt's");
+    }
+
+    #[test]
+    fn only_the_engines_own_words_and_work_are_a_reply() {
+        let mut users = std::collections::HashSet::new();
+        let mut shows = |event: EngineEvent| shows_work(&event, &mut users);
+        assert!(!shows(item("reasoning")));
+        assert!(!shows(item("userMessage")));
+        assert!(shows(item("commandExecution")));
+        // An echo of the person's own message is not an answer.
+        assert!(!shows(agui(AgUiEvent::TextMessageStart {
+            message_id: "u".into(),
+            role: "user".into(),
+        })));
+        assert!(!shows(agui(AgUiEvent::TextMessageContent {
+            message_id: "u".into(),
+            delta: "hello".into(),
+        })));
+        assert!(!shows(agui(AgUiEvent::TextMessageContent {
+            message_id: "a".into(),
+            delta: "  ".into(),
+        })));
+        assert!(shows(agui(AgUiEvent::TextMessageContent {
+            message_id: "a".into(),
+            delta: "hi".into(),
+        })));
+        // An AG-UI agent may answer only through frames outside the subset.
+        assert!(shows(agui(AgUiEvent::Raw {
+            event: serde_json::json!({ "type": "MESSAGES_SNAPSHOT" }),
+            source: None,
+        })));
+    }
+
+    #[test]
+    fn goal_turns_inject_chief_of_staff_coordinator_context() {
+        assert!(injects_crew_coordinator(&RunKind::Turn));
+        assert!(injects_crew_coordinator(&RunKind::Goal(GoalAction::Set(
+            "resolve issues".into()
+        ))));
+        assert!(injects_crew_coordinator(&RunKind::Goal(GoalAction::Clear)));
+        assert!(!injects_crew_coordinator(&RunKind::Compact));
+    }
+
+    #[test]
+    fn tail_chars_safely_keeps_hidden_marker_intact_when_cut_lands_in_prefix() {
+        let text = "prefix [hidden: api key] suffix";
+        // Cut lands inside "[hidden: " (right after "[hid").
+        assert_eq!(tail_chars_safely(text, 20), "[hidden: api key] suffix");
+        // Cut lands inside the label ("api key").
+        assert_eq!(tail_chars_safely(text, 12), "[hidden: api key] suffix");
+        // Cut lands after the closing ']'.
+        assert_eq!(tail_chars_safely(text, 6), "suffix");
+    }
+}

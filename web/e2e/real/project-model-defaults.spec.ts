@@ -1,3 +1,4 @@
+import { selectNative } from "../support/nativeSelect";
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -85,11 +86,13 @@ test("Inherit and environment Reset all preserve defaults and remove only projec
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_engine: "codex", default_model: "fake-small" } });
     await page.goto(await projectSettingsUrl(service, projectId));
     await modelRow(page).getByRole("button", { name: "Inherit", exact: true }).click();
+    await page.getByRole("dialog", { name: "Reset model defaults?" }).getByRole("button", { name: "Reset model defaults" }).click();
     await expect.poll(() => values(service, projectId)).toEqual(await values(service));
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_engine: "codex", default_model: "fake-small" } });
     await page.goto(`${service.page}#/settings/projects`);
     await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName("fake-model");
     await modelRow(page).getByRole("button", { name: "Reset all", exact: true }).click();
+    await page.getByRole("dialog", { name: "Reset model defaults?" }).getByRole("button", { name: "Reset model defaults" }).click();
     await expect.poll(() => values(service, projectId)).toEqual({ default_engine: "codex", default_model: "fake-model" });
     expect(await values(service)).toEqual({ default_engine: "codex", default_model: "fake-model" });
     await page.setViewportSize({ width: 600, height: 850 });
@@ -174,18 +177,18 @@ test("default effort, options and fallback save for the project and reach a new 
     expect((await saved).ok()).toBe(true);
 
     // Effort and options save with the model as one tuple.
-    const effortSelect = page.getByRole("combobox", { name: `Default ${effort.label}` });
+    const effortSelect = page.getByRole("button", { name: `Default ${effort.label}` });
     await expect(effortSelect).toBeEnabled();
     saved = put();
-    await effortSelect.selectOption(deep.id);
+    await selectNative(page, `Default ${effort.label}`, `${effort.label}: ${deep.label}`);
     expect((await saved).request().postDataJSON().edits).toEqual({
       default_engine: { op: "set", value: "codex" }, default_model: { op: "set", value: tuned.id },
       default_effort: { op: "set", value: deep.id }, default_model_options: { op: "set", value: {} },
     });
-    const tierSelect = page.getByRole("combobox", { name: `Default ${tier.label}` });
+    const tierSelect = page.getByRole("button", { name: `Default ${tier.label}` });
     await expect(tierSelect).toBeEnabled();
     saved = put();
-    await tierSelect.selectOption(tier.values[0]!.id);
+    await selectNative(page, `Default ${tier.label}`, `${tier.label}: ${tier.values[0]!.label}`);
     expect((await saved).ok()).toBe(true);
     await expect.poll(async () => {
       const project = await prefs(service, projectId);
@@ -193,7 +196,7 @@ test("default effort, options and fallback save for the project and reach a new 
     }).toEqual([tuned.id, deep.id, { service_tier: tier.values[0]!.id }]);
 
     // The fallback model is the project's own; the environment keeps none.
-    await page.getByRole("combobox", { name: "Fallback model" }).selectOption("__other");
+    await selectNative(page, "Fallback model", "Other…");
     const fallback = page.getByRole("textbox", { name: "Model id" });
     saved = put();
     await fallback.fill(" fake-small ");
@@ -213,7 +216,7 @@ test("default effort, options and fallback save for the project and reach a new 
     await selectModel(page, tuned.label);
     await saved;
     saved = put();
-    await page.getByRole("combobox", { name: `Default ${effort.label}` }).selectOption(deep.id);
+    await selectNative(page, `Default ${effort.label}`, `${effort.label}: ${deep.label}`);
     await saved;
 
     await page.goto(`${service.page}#/new/${projectId}`);

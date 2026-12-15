@@ -6,23 +6,28 @@ import { useUi } from "../../product/state/ui";
 import { useSteerMarks, withSteerMarks } from "../../product/state/steerMarks";
 import { Button } from "../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
-import { TimelineRow } from "./items";
-import { TimelineThread } from "./timelineThread";
-import { Minimap, type MinimapItem } from "./Minimap";
+import { ChatSourceLinks } from "./messages/ChatSourceLinks";
+import { ApprovalQueue } from "./prompts/ApprovalQueue";
+import { TimelineRow } from "./timeline/items";
+import { PlanCorrectionProvider } from "./plan-review/PlanCorrectionAction";
+import { TurnSkills, useTurnSkills } from "./messages/TurnSkills";
+import { TimelineThread } from "./timeline/timelineThread";
+import { Minimap, type MinimapItem } from "./view/Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
-import { rowOfItems, rowWhere } from "./threadSearch";
-import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningTools, type TimelineEntry } from "../../product/timeline/timeline";
-import { registerTranscript } from "./transcriptRegistry";
+import { rowOfItems, rowWhere } from "./view/threadSearch";
+import { liveRunTools } from "../../product/timeline/liveRunTools";
+import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
+import { registerTranscript } from "./timeline/transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
 import { isBareCompactPrompt } from "../../product/timeline/compaction";
-import { isCrewWakePrompt } from "./runFailures";
+import { isCrewWakePrompt } from "./prompts/runFailures";
 import { isUnmanaged } from "../../product/engines/unmanaged";
 import { engineById, useWorkspace } from "../../product/state/workspace";
-import { UnmanagedFirstAction } from "./UnmanagedFirstAction";
-import { useAnnounce } from "./useAnnounce";
-import { useHeldRows } from "./useHeldRows";
-import { useRowWindow, type Anchor } from "./useRowWindow";
+import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
+import { useAnnounce } from "./timeline/useAnnounce";
+import { useHeldRows } from "./timeline/useHeldRows";
+import { useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
 function entryHasTool(entry: TimelineEntry): boolean {
   if (entry.kind === "work") return entry.items.some((item) => item.kind === "tool");
@@ -126,6 +131,7 @@ export function Transcript({
   threadId,
   active,
   activeRunId,
+  statusInFooter,
   header,
   footer,
   readUpTo,
@@ -135,7 +141,8 @@ export function Transcript({
   activeRunId?: string | null;
   /** Rows after this time are new to you, and a line marks where they start. */
   readUpTo?: string | null;
-  /** The run status line, which sits at the end of the conversation. */
+  /** Main Chat draws the run at the live edge. Side chats retain the inline row. */
+  statusInFooter?: boolean;
   /** Pinned at the top of the column while the transcript scrolls. */
   header?: ReactNode;
   footer?: ReactNode;
@@ -147,28 +154,42 @@ export function Transcript({
   const steerMarks = useSteerMarks((state) => state.marks[threadId]);
   const thread = useWorkspace((state) => state.threads[threadId]);
   const engine = useWorkspace((state) => (thread ? engineById(state.engines.data, thread.engine) : null));
+  const logItems = log?.items ?? NO_ITEMS;
+  const logRuns = log?.runs ?? NO_RUNS;
+  const localItems = useMemo(
+    () => withLocalPrompts(logItems, prompts ?? NO_PROMPTS),
+    [logItems, prompts],
+  );
   const items = useMemo(
-    () => withSteerMarks(withLocalPrompts(log?.items ?? NO_ITEMS, prompts ?? NO_PROMPTS), steerMarks ?? NO_MARKS),
-    [log, prompts, steerMarks],
+    () => withSteerMarks(localItems, steerMarks ?? NO_MARKS),
+    [localItems, steerMarks],
   );
 
   const entries = useMemo(
-    () => arrangeTimeline(items, log?.runs ?? NO_RUNS, activeRunId ?? null),
-    [items, log?.runs, activeRunId],
+    () => {
+      const rows = arrangeTimeline(items, logRuns, activeRunId ?? null);
+      return statusInFooter || thread?.active_run?.state === "awaiting_approval"
+        ? rows.filter((row) => row.kind !== "working")
+        : rows;
+    },
+    [items, logRuns, activeRunId, statusInFooter, thread?.active_run?.state],
   );
+  const skillsByRow = useTurnSkills(threadId, stream?.status === "failed" ? undefined : log?.skillEvents ?? log?.events, entries);
   const firstToolEntryKey = useMemo(() => {
     if (!engine || !isUnmanaged(engine)) return null;
     // Terminal runs emit their own `unmanaged` notice item; never draw a duplicate note.
     if (items.some((item) => item.kind === "notice" && item.key.endsWith(":unmanaged"))) return null;
     return entries.find((entry) => entryHasTool(entry))?.key ?? null;
   }, [engine, items, entries]);
-  const tools = useMemo(() => (active ? runningTools(items) : []), [items, active]);
+  const run = thread?.id === threadId ? thread.active_run : null;
+  const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
+    [active, activeRunId, log, run, threadId]);
   const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
 
   const [arrivedAt] = useState(() => new Date().toISOString());
   const spoken = useAnnounce(items, arrivedAt);
   const newKey = useMemo(() => firstUnread(items, readUpTo ?? null, arrivedAt), [items, readUpTo, arrivedAt]);
-  const newAt = newKey ? entryIndexOf(entries, newKey) : -1;
+  const newAt = useMemo(() => (newKey ? entryIndexOf(entries, newKey) : -1), [entries, newKey]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -232,9 +253,25 @@ export function Transcript({
     return () => observer.disconnect();
   }, [stickToEnd]);
 
+  // Jumping remounts the last rows. Their actual height may have grown beyond
+  // the virtual spacer while the reader was away, even with unchanged items.
   useLayoutEffect(() => {
     if (pinned.current) stickToEnd();
-  }, [items, stickToEnd]);
+  }, [items, following, stickToEnd]);
+
+  // Only the first block of a newly arrived reply enters. Neither history remounts
+  // nor token updates should animate. Skip arrivals while the reader is upthread.
+  const seenReply = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const latest = items[items.length - 1];
+    if (!activeRunId || latest?.kind !== "message" || latest.role !== "assistant"
+      || latest.runId !== activeRunId || latest.ts <= arrivedAt || !latest.text || seenReply.current === activeRunId) return;
+    seenReply.current = activeRunId;
+    if (!pinned.current || document.visibilityState !== "visible") return;
+    const replies = inner.current?.querySelectorAll<HTMLElement>(".item-message .msg-assistant");
+    const reply = replies?.item(replies.length - 1);
+    if (reply?.dataset.messageKey === latest.key) reply.setAttribute("data-enter-reply", "");
+  }, [items, activeRunId, arrivedAt]);
 
   const reveal = useUi((state) => (state.messageReveal?.threadId === threadId ? state.messageReveal : null));
   const clearReveal = useUi((state) => state.clearMessageReveal);
@@ -262,7 +299,7 @@ export function Transcript({
   const wasAtEnd = useRef(restore === null);
   const onScroll = () => {
     const element = scroller.current;
-    if (!element) return;
+    if (!element || !element.clientHeight) return;
     const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM;
     const shrunk = lastHeight.current - element.scrollHeight;
     const clamped = wasAtEnd.current && shrunk > 1 && lastTop.current - element.scrollTop <= shrunk + 1;
@@ -282,7 +319,6 @@ export function Transcript({
     const element = scroller.current;
     if (!element) return;
     setPinned(true);
-    element.scrollTop = element.scrollHeight;
     stickToEnd();
   };
 
@@ -320,7 +356,7 @@ export function Transcript({
           {header}
           {empty && status === "failed" && stream?.failure ? (
             <ErrorState title="Couldn't load this thread" failure={stream.failure} />
-          ) : empty && (status === "connecting" || status === "reconnecting") ? (
+          ) : empty && active ? null : empty && (status === "connecting" || status === "reconnecting") ? (
             <Loading label="Loading messages" rows={3} />
           ) : empty ? (
             <Empty title="No messages yet">
@@ -328,6 +364,9 @@ export function Transcript({
             </Empty>
           ) : (
             <TimelineThread value={threadId}>
+              <ChatSourceLinks threadId={threadId}>
+              <ApprovalQueue threadId={threadId} items={items}>
+              <PlanCorrectionProvider>
               <OpenStateScope value={threadId}>
               {win.segments.map((segment) => {
                 if (segment.kind === "gap") {
@@ -335,6 +374,7 @@ export function Transcript({
                   return <div key={`gap:${entries[segment.from]!.key}`} aria-hidden style={{ height: segment.height, flex: "none" }} />;
                 }
                 const entry = entries[segment.index]!;
+                const skills = skillsByRow.get(entry.key);
                 return (
                   <Fragment key={entry.key}>
                     {segment.index === newAt ? (
@@ -343,13 +383,18 @@ export function Transcript({
                       </p>
                     ) : null}
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
+                      {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
                       <Row entry={entry} live={active} tools={tools} />
+                      {skills && !skills.before && <TurnSkills threadId={threadId} {...skills} />}
                       {entry.key === firstToolEntryKey && engine ? <UnmanagedFirstAction engine={engine} /> : null}
                     </div>
                   </Fragment>
                 );
               })}
               </OpenStateScope>
+              </PlanCorrectionProvider>
+              </ApprovalQueue>
+              </ChatSourceLinks>
             </TimelineThread>
           )}
           {footer}

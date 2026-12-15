@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as fixtures from "../../../../mock/fixtures";
@@ -28,4 +29,19 @@ it("s-archive: lists a removed project's threads under its name with a Removed t
   const live = screen.getByRole("region", { name: fixtures.projects[0]?.name ?? "" });
   expect(within(live).queryByText("Removed")).toBeNull();
   expect(within(live).getByRole("button", { name: "Unarchive" })).toBeEnabled();
+});
+
+it("retains an archived chat when restore fails and lets the person try again", async () => {
+  useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
+  const thread = archived("retry", "Review configuration", { project_id: "p-app" });
+  vi.spyOn(api, "archivedThreads").mockResolvedValue([thread]);
+  const restore = vi.spyOn(api, "patchThread").mockRejectedValueOnce(new Error("Restore failed")).mockResolvedValueOnce(thread);
+  render(<ArchiveSection />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Unarchive" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+  expect(screen.getByText(thread.title)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Unarchive" }));
+  expect(await screen.findByText("No archived threads")).toBeVisible();
+  expect(restore).toHaveBeenCalledTimes(2);
 });

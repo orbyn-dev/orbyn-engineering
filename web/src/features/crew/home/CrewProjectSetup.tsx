@@ -3,8 +3,9 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
+import { CrewGoalSetup } from "./CrewGoalSetup";
 import { SetupRulesCard } from "./CrewProjectSetupRules";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
@@ -19,6 +20,7 @@ import {
   defaultModelForProvider,
   isAuthoritativeEngineModels,
   normalizeProviderName,
+  saveTeamSetup,
   useCrewProfiles,
   type CrewRoleConfig,
   type CrewWorkMode,
@@ -26,6 +28,7 @@ import {
 } from "./crewProfileStore";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
 import "./crewHome.css";
+import "../redesign/crewRedesign.css";
 
 function cloneDraft(profile: ProjectCrewProfile): ProjectCrewProfile {
   return {
@@ -91,7 +94,18 @@ function CrewProjectSetupForm({
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const probeProject = useCrewProfiles((state) => state.probeProject);
-  const saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
+  const [loading, setLoading] = useState<"reading" | "failed" | "ready">("reading");
+  const [readAttempt, setReadAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const table = useRef<HTMLDivElement>(null);
+  const focusRow = useRef<number | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     for (const entry of engines ?? []) {
@@ -115,6 +129,7 @@ function CrewProjectSetupForm({
   globalRef.current = global;
 
   const [probing, setProbing] = useState(false);
+  const locked = loading !== "ready" || probing || saving;
   const probeSeqRef = useRef(0);
   const rescanAbortRef = useRef<AbortController | null>(null);
   const runProbe = useCallback(async (): Promise<ProjectCrewProfile | null> => {
@@ -150,35 +165,38 @@ function CrewProjectSetupForm({
       byEngine,
     );
   });
+  const initialDraft = useRef(draft);
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
 
   useEffect(() => {
     const abort = new AbortController();
     void (async () => {
-      await hydrateGlobal(abort.signal);
-      if (abort.signal.aborted) return;
-      const hydrated = await hydrateProject(effectiveProjectId, abort.signal);
-      if (abort.signal.aborted || userEditedRef.current) return;
-      if (hydrated.status === "unconfigured" || hydrated.status === "stale") {
-        const probed = await runProbe();
-        if (!abort.signal.aborted && probed && !userEditedRef.current) {
-          setDraft(cloneDraft(probed));
-        }
-        return;
+      try {
+        await hydrateGlobal(abort.signal, "require-fresh");
+        if (abort.signal.aborted) return;
+        const hydrated = await hydrateProject(effectiveProjectId, abort.signal, "require-fresh");
+        if (abort.signal.aborted) return;
+        // Only a confirmed absent profile can start from a new proposal. Keep stale custom roles.
+        const initial = hydrated.status === "unconfigured" ? await runProbe() : hydrated;
+        if (abort.signal.aborted || !initial) return;
+        initialDraft.current = cloneDraft(initial);
+        setDraft(initialDraft.current);
+        setLoading("ready");
+      } catch {
+        if (!abort.signal.aborted) setLoading("failed");
       }
-      setDraft(cloneDraft(hydrated));
     })();
     return () => {
       abort.abort();
       rescanAbortRef.current?.abort();
     };
-  }, [effectiveProjectId, hydrateGlobal, hydrateProject, runProbe]);
+  }, [effectiveProjectId, hydrateGlobal, hydrateProject, runProbe, readAttempt]);
 
   // Keep an unedited non-ready draft reconciled when engine statuses / live model catalogs load.
   useEffect(() => {
     if (userEditedRef.current || probing) return;
     setDraft((current) => {
-      if (current.status === "ready") return current;
+      if (current.status === "ready" || current.status === "stale") return current;
       const reconciled = buildProposedProfile(
         effectiveProjectId,
         current,
@@ -213,12 +231,26 @@ function CrewProjectSetupForm({
 
   const updateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
     userEditedRef.current = true;
+    setAnnouncement("");
     setDraft((current) => ({
       ...current,
       roles: current.roles.map((role) =>
         role.id === id ? { ...role, ...patch } : role,
       ),
     }));
+  };
+
+  useEffect(() => {
+    if (focusRow.current === null) return;
+    table.current?.querySelectorAll<HTMLInputElement>(".ch-role-name-input")[focusRow.current]?.focus();
+    focusRow.current = null;
+  }, [draft.roles]);
+
+  const handleMissingRoles = (roles: CrewRoleConfig[], message: string) => {
+    userEditedRef.current = true;
+    focusRow.current = draft.roles.length;
+    setDraft({ ...draft, roles: [...draft.roles, ...roles] });
+    setAnnouncement(message);
   };
 
   const handleAddRole = (roleType: CustomBotRole) => {
@@ -242,22 +274,12 @@ function CrewProjectSetupForm({
 
   const handleRemoveRole = (id: string) => {
     if (isCoreRoleId(id)) return;
+    setAnnouncement("");
     userEditedRef.current = true;
     setDraft((current) => ({
       ...current,
       roles: current.roles.filter((role) => role.id !== id),
     }));
-  };
-
-  const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
-    const nextModel = defaultModelForProvider(liveModelsFor(provider));
-    const nextEffort = defaultEffortForModel(
-      provider,
-      nextModel,
-      role.effort,
-      byEngine[toWireProvider(provider)],
-    );
-    updateRole(role.id, { provider, model: nextModel, effort: nextEffort });
   };
 
   const setWorkMode = (workMode: CrewWorkMode) => {
@@ -293,19 +315,37 @@ function CrewProjectSetupForm({
 
   const handleRescan = async () => {
     userEditedRef.current = false;
+    setAnnouncement("");
+    setSaveFailed(false);
     const probed = await runProbe();
     if (probed) setDraft(cloneDraft(probed));
   };
 
-  const handleSave = () => {
+  const handleCancel = () => {
+    // A quick history return can reuse this mounted form before the route commits.
+    setDraft(initialDraft.current);
+    setAnnouncement("");
+    setSaveFailed(false);
+    setNewRoleType("build");
+    navigate({ name: "crew", tab: "team" });
+  };
+
+  const handleSave = async () => {
+    if (locked) return;
+    userEditedRef.current = true;
     rescanAbortRef.current?.abort();
-    saveProjectProfile(effectiveProjectId, {
+    setSaving(true);
+    setSaveFailed(false);
+    const saved = await saveTeamSetup({
       ...draft,
       projectId: effectiveProjectId,
       status: "ready",
       useGlobalDefaults: false,
     });
-    navigate({ name: "crew", tab: "team" });
+    if (!mounted.current) return;
+    setSaving(false);
+    if (saved) navigate({ name: "crew", tab: "team" });
+    else setSaveFailed(true);
   };
 
   return (
@@ -328,24 +368,26 @@ function CrewProjectSetupForm({
           <span>Team setup</span>
         </div>
         <div className="ch-header-actions">
-          <Button
-            tone="quiet"
-            small
-            onClick={() => navigate({ name: "crew", tab: "team" })}
+          <NativeButton
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={handleCancel}
           >
             Cancel
-          </Button>
+          </NativeButton>
         </div>
       </header>
 
       <div className="ch-body">
         <section
-          className="ch-proposal-banner"
+          className="ch-proposal-banner cr-proposal-banner"
           aria-label="Chief of Staff proposal"
         >
           <BotFace
             role="chief_of_staff"
-            state="thinking"
+            phaseSeed="chief"
+            state={probing ? "thinking" : "idle"}
             size={28}
             halo
             animated={animated}
@@ -355,64 +397,99 @@ function CrewProjectSetupForm({
             <span>
               {probing
                 ? `Scanning ${projectName} for repository stack, checks, and providers…`
-                : `Detected ${installedProviders.join(", ")} on this device. Review the suggested roles for ${projectName}.`}
+                : draft.status === "stale"
+                  ? "Review unavailable providers and models, or re-scan to replace this setup with a new proposal."
+                  : `Detected ${installedProviders.join(", ")} on this device. Review the suggested roles for ${projectName}.`}
             </span>
           </div>
           <div className="ch-banner-actions">
-            <Button
-              tone="secondary"
-              small
-              disabled={probing}
+            <NativeButton
+              variant="secondary"
+              size="sm"
+              disabled={locked}
               onClick={() => void handleRescan()}
             >
               {probing ? "Scanning…" : "Re-scan"}
-            </Button>
-            <Button tone="primary" small disabled={probing} onClick={handleSave}>
+            </NativeButton>
+            <NativeButton
+              variant="primary"
+              size="sm"
+              disabled={locked}
+              busy={saving}
+              onClick={() => void handleSave()}
+            >
               Save team setup
-            </Button>
+            </NativeButton>
           </div>
         </section>
 
-        <section className="ch-section-card" aria-label="Role mapping">
-          <div className="ch-section-head">
-            <h2>Team roles</h2>
-            <div className="ch-role-add">
-              <select
-                aria-label="New role type"
-                className="ch-role-type-add"
-                value={newRoleType}
-                onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
-              >
-                {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <Button tone="quiet" small onClick={() => handleAddRole(newRoleType)}>
-                + Add role
-              </Button>
+        {loading === "reading" && !probing && <p role="status">Reading team setup…</p>}
+        {loading === "failed" && (
+          <div className="ch-partial-error" role="alert">
+            <span>Couldn’t load team setup. Reload it before editing.</span>
+            <NativeButton
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setLoading("reading");
+                setReadAttempt((attempt) => attempt + 1);
+              }}
+            >
+              Retry
+            </NativeButton>
+          </div>
+        )}
+        {saveFailed && <p role="alert" className="field-error">Couldn’t save team setup. Review your changes and try again.</p>}
+
+        <fieldset className="ch-setup-fields" disabled={locked}>
+          <section
+            className="ch-section-card ch-setup-roles cr-setup-card"
+            aria-label="Role mapping"
+          >
+            <div className="ch-section-head">
+              <h2>Team roles</h2>
+              <div className="ch-role-add">
+                <NativeSelect
+                  ariaLabel="New role type"
+                  className="ch-role-type-add"
+                  options={CUSTOM_BOT_ROLE_OPTIONS}
+                  value={newRoleType}
+                  disabled={locked}
+                  onChange={(value) => setNewRoleType(value as CustomBotRole)}
+                />
+                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(newRoleType)}>
+                  + Add role
+                </NativeButton>
+              </div>
             </div>
-          </div>
-          <CrewSetupRoleTable
-            roles={draft.roles}
-            providerOptions={providerOptions}
-            byEngine={byEngine}
-            animated={animated}
-            liveModelsFor={liveModelsFor}
-            onProviderChange={handleProviderChange}
-            onUpdateRole={updateRole}
-            onRemoveRole={handleRemoveRole}
-          />
-        </section>
+            <CrewGoalSetup
+              draft={draft}
+              engines={engines}
+              disabled={locked}
+              onAdd={handleMissingRoles}
+              announcement={announcement}
+            />
+            <div className="ch-setup-table" ref={table}>
+              <CrewSetupRoleTable
+                roles={draft.roles}
+                providerOptions={providerOptions}
+                byEngine={byEngine}
+                animated={animated}
+                liveModelsFor={liveModelsFor}
+                onUpdateRole={updateRole}
+                onRemoveRole={handleRemoveRole}
+              />
+            </div>
+          </section>
 
-        <SetupRulesCard
-          draft={draft}
-          onWorkMode={setWorkMode}
-          onStepParallelBots={stepParallelBots}
-          onAddCheck={addCheck}
-          onRemoveCheck={removeCheck}
-        />
+          <SetupRulesCard
+            draft={draft}
+            onWorkMode={setWorkMode}
+            onStepParallelBots={stepParallelBots}
+            onAddCheck={addCheck}
+            onRemoveCheck={removeCheck}
+          />
+        </fieldset>
       </div>
     </div>
   );

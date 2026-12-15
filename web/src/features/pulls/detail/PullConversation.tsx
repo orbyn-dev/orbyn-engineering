@@ -1,5 +1,8 @@
+import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
+import { allows, canRequestChanges, hostName, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { ProviderNotice } from "./ProviderNotice";
 import { Check, CornerDownRight, Pencil, SmilePlus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import type { PullComment, PullThread } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
 import { pullChanged } from "../model/pullTopics";
@@ -7,6 +10,7 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
+import { DisclosureRow, StatusPill } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
 import { Markdown } from "../../content";
 import { pullsIn } from "../api";
@@ -34,7 +38,9 @@ function Comment({
   comment: PullComment;
   onChanged(): void;
 }) {
-  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const detail = useContext(PullHost);
+  const repoId = usePullRepo(), api = pullsIn(repoId, reviewHead(detail));
+  const editable = detail?.forge !== "forgejo" || !comment.id.startsWith("review:");
   const [draft, setDraft] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const pushToast = useUi((state) => state.pushToast);
@@ -59,7 +65,7 @@ function Comment({
         <strong>{comment.author ?? "Unknown"}</strong>
         {comment.created_at ? <time>{relativeTime(comment.created_at)}</time> : null}
         <span className="pull-comment-actions">
-          <IconButton
+          {editable && allows(detail, "react") ? <IconButton
             label="React"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
@@ -67,10 +73,10 @@ function Comment({
             }}
           >
             <SmilePlus size={14} aria-hidden />
-          </IconButton>
-          <IconButton label="Edit comment" onClick={() => setDraft(comment.body)}>
+          </IconButton> : null}
+          {editable && allows(detail, "edit_comment") ? <IconButton label="Edit comment" onClick={() => setDraft(comment.body)}>
             <Pencil size={14} aria-hidden />
-          </IconButton>
+          </IconButton> : null}
         </span>
       </header>
       {draft === null ? (
@@ -93,7 +99,7 @@ function Comment({
           x={menu.x}
           y={menu.y}
           label="Reactions"
-          items={REACTIONS.map(([content, emoji]) => ({ label: `${emoji} ${content}`, onSelect: () => react(content) }))}
+          items={(detail?.forge === "azure" ? REACTIONS.slice(0, 1) : REACTIONS).map(([content, emoji]) => ({ label: `${emoji} ${content}`, onSelect: () => react(content) }))}
           onClose={() => setMenu(null)}
         />
       ) : null}</Presence>
@@ -112,7 +118,8 @@ function Thread({
   thread: PullThread;
   onChanged(): void;
 }) {
-  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const detail = useContext(PullHost);
+  const repoId = usePullRepo(), api = pullsIn(repoId, reviewHead(detail));
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(!thread.resolved);
   const pushToast = useUi((state) => state.pushToast);
@@ -121,20 +128,27 @@ function Thread({
   };
   const first = thread.comments[0];
   return (
-    <details className="pull-thread" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
-        <span>
+    <DisclosureRow
+      className="pull-thread"
+      open={open}
+      onOpenChange={setOpen}
+      title={
+        <>
           {thread.path ?? "Conversation"}
           {thread.line ? `:${thread.line}` : ""}
-        </span>
-        {thread.resolved ? <small>Resolved</small> : null}
-      </summary>
+        </>
+      }
+      meta={thread.resolved ? <StatusPill tone="done" label="Resolved" /> : undefined}
+    >
       {thread.comments.map((comment) => (
         <Comment key={comment.id} projectId={projectId} number={number} comment={comment} onChanged={onChanged} />
       ))}
-      <textarea aria-label={`Reply on ${thread.path ?? "conversation"}`} placeholder="Reply" rows={2} value={reply} onChange={(event) => setReply(event.target.value)} />
+      {!allows(detail, "reply") && !allows(detail, "resolve") ? (
+        <ProviderNotice message={`Open the discussion in ${hostName(detail)} to reply or resolve this thread.`} />
+      ) : null}
+      {allows(detail, "reply") ? <textarea aria-label={`Reply on ${thread.path ?? "conversation"}`} placeholder="Reply" rows={2} value={reply} onChange={(event) => setReply(event.target.value)} /> : null}
       <div className="pull-form-actions">
-        <Button
+        {allows(detail, "reply") ? <Button
           small
           icon={<CornerDownRight size={14} aria-hidden />}
           disabled={!reply.trim() || !first}
@@ -146,39 +160,58 @@ function Thread({
           }}
         >
           Reply
-        </Button>
-        <Button
+        </Button> : null}
+        {allows(detail, "resolve") ? <Button
           small
           icon={<Check size={14} aria-hidden />}
           onClick={() => act(api.resolve(projectId, number, thread.id, !thread.resolved), "Couldn't change that.")}
         >
           {thread.resolved ? "Unresolve" : "Resolve"}
-        </Button>
+        </Button> : null}
       </div>
-    </details>
+    </DisclosureRow>
   );
 }
 
 /** Comments and line threads, with the review form at the end. */
-export function PullConversation({ projectId, number }: { projectId: string; number: number }) {
-  const repoId = usePullRepo(), api = pullsIn(repoId);
+export function PullConversation({ projectId, number, review }: { projectId: string; number: number; review?: ReviewRevision }) {
+  const detail = useContext(PullHost);
+  const repoId = usePullRepo(), api = pullsIn(repoId, reviewHead(detail));
   const conversation = useAsync(`pull-comments:${projectId}${repoPart(repoId)}:${number}`, (signal) =>
     api.conversation(projectId, number, signal),
     { refreshOn: pullChanged(projectId, number) },
   );
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
+  const localBody = useState("");
+  const [body, setBody] = review?.drafts?.conversation ?? localBody;
+  const localState = useSubmissionState();
+  const state = review?.drafts?.conversationState ?? localState;
+  const [draftHead, setDraftHead] = state.head;
+  const [incomplete, setIncomplete] = state.incomplete;
+  const head = review ? matchedReviewHead(detail, review.head) : reviewHead(detail);
+  const stale = !!draftHead && draftHead !== reviewHead(detail);
+  const clear = () => {
+    setBody("");
+    setDraftHead(undefined);
+    setIncomplete(false);
+  };
+  const [busy, setBusy] = state.busy;
   const pushToast = useUi((state) => state.pushToast);
   const comments = useMemo(() => conversation.data?.comments ?? [], [conversation.data]);
   const threads = conversation.data?.threads ?? [];
+  const canComment = allows(detail, "comment");
+  const canReview = allows(detail, "review");
   const send = async (event: string | null) => {
+    if (event === "request_changes" && !canRequestChanges(detail)) return;
+    if (busy || stale || incomplete || (event ? !canReview || !head : !canComment)) return;
     setBusy(true);
     try {
-      if (event) await api.review(projectId, number, event, body);
+      if (event) await api.review(projectId, number, event, body, review ? [] : undefined, undefined, head);
       else await api.comment(projectId, number, body);
-      setBody("");
+      clear();
       conversation.reload();
     } catch (failure) {
+      if ((event || scopedHost(detail)) && review?.reject(failure)) return;
+      if (toFailure(failure).code === "review_incomplete") setIncomplete(true);
       pushToast(`Couldn't send that. ${toFailure(failure).message}`);
     } finally {
       setBusy(false);
@@ -187,30 +220,51 @@ export function PullConversation({ projectId, number }: { projectId: string; num
   return (
     <section className="pull-section">
       <h3>Conversation</h3>
+      {scopedHost(detail) && conversation.error ? (
+        <ProviderNotice section="Conversation" error={conversation.error} retry={conversation.reload} />
+      ) : scopedHost(detail) && conversation.status === "ready" && !comments.length && !threads.length ? (
+        <p className="muted">No comments yet</p>
+      ) : null}
       {comments.map((comment) => (
         <Comment key={comment.id} projectId={projectId} number={number} comment={comment} onChanged={conversation.reload} />
       ))}
       {threads.map((thread) => (
         <Thread key={thread.id} projectId={projectId} number={number} thread={thread} onChanged={conversation.reload} />
       ))}
-      <textarea
-        aria-label="Leave a comment"
-        placeholder="Leave a comment"
-        rows={3}
-        value={body}
-        onChange={(event) => setBody(event.target.value)}
-      />
-      <div className="pull-form-actions">
-        <Button small disabled={busy || !body.trim()} onClick={() => void send(null)}>
-          Comment
-        </Button>
-        <Button small disabled={busy} onClick={() => void send("approve")}>
-          Approve
-        </Button>
-        <Button small disabled={busy || !body.trim()} onClick={() => void send("request_changes")}>
-          Request changes
-        </Button>
-      </div>
+      {canComment || canReview ? (
+        <>
+          <textarea
+            aria-label="Leave a comment"
+            placeholder="Leave a comment"
+            rows={3}
+            value={body}
+            disabled={busy}
+            readOnly={stale || incomplete}
+            onChange={(event) => {
+              setBody(event.target.value);
+              setDraftHead(event.target.value ? draftHead ?? reviewHead(detail) : undefined);
+            }}
+          />
+          {incomplete || stale ? (
+            <>
+              <ProviderNotice message={incomplete
+                ? "This review may already be on the host. Check the discussion before starting a new review."
+                : "A new commit arrived. Review the changes before starting a new review."} />
+              <Button small disabled={busy} onClick={clear}>Discard local review</Button>
+            </>
+          ) : (
+            <div className="pull-form-actions">
+              {canComment ? <Button small disabled={busy || !body.trim()} onClick={() => void send(null)}>Comment</Button> : null}
+              {canReview ? (
+                <>
+                  <Button small disabled={busy || !head} onClick={() => void send("approve")}>Approve</Button>
+                  {canRequestChanges(detail) && <Button small disabled={busy || !head || !body.trim()} onClick={() => void send("request_changes")}>Request changes</Button>}
+                </>
+              ) : null}
+            </div>
+          )}
+        </>
+      ) : !conversation.error ? <ProviderNotice message="Open the pull request to join the discussion." /> : null}
     </section>
   );
 }

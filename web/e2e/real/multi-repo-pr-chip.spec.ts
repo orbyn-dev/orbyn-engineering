@@ -386,10 +386,7 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     await expect(chip).toHaveText(`#${SHARED_PULL}`, { timeout: 30_000 });
 
     // An ordinary thread's row is the unnamed one: just the number and the title, no repository name.
-    if (await details.isVisible()) {
-      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-    }
+    await page.getByRole("group", { name: "Activity section" }).getByRole("button", { name: "Events", exact: true }).click();
     await expect(details).toHaveCount(0);
     await chip.click();
     const dialog = page.getByRole("dialog", { name: "Pull requests" });

@@ -18,7 +18,8 @@ test("a finished turn folds, groups its tools and shows command output", async (
   await expect(page).toHaveURL(/#\/threads\//);
   await settled(service, threadIdOf(page));
 
-  const fold = page.locator("button.work-summary").filter({ hasText: /^Ran 1 command and changed 2 files; 1 tool call failed; 1 tool call with outcome unknown ·/ });
+  const fold = page.locator("button.work-summary").filter({ hasText: /^Worked for / });
+  await expect(page.getByRole("region", { name: "Plan" })).toContainText("1 of 2 done");
   await expect(fold).toBeVisible();
   await expect(page.locator(".msg-assistant").getByText("done")).toBeVisible();
   await expect(page.getByText("I'll look around first.")).toBeHidden();
@@ -65,7 +66,7 @@ test("a finished turn folds, groups its tools and shows command output", async (
 test("a running turn shows its header and streams output; Stop folds it as stopped", async ({ page }) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:live]");
-  await expect(page.getByRole("status").filter({ hasText: /^Working for/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".live-work").getByRole("status").filter({ hasText: /^Running a command$/ })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: /^Ran 1 command/ }).or(page.locator("button.tcr").first()).first().click();
   await page.getByRole("button", { name: /Stop/ }).first().click();
   await expect(page.getByRole("button", { name: /^You stopped after/ })).toBeVisible({ timeout: 15_000 });
@@ -175,7 +176,7 @@ test("the four outcomes count apart, and each row says its own outcome", async (
  */
 const THEMES = [
   ["light", { theme: "light" }, "light", null, "rgb(255, 255, 255)"],
-  ["dark", { theme: "dark", darkPreset: null }, "dark", null, "rgb(10, 10, 10)"],
+  ["dark", { theme: "dark", darkPreset: null }, "dark", null, "rgb(0, 0, 0)"],
   ["dim", { theme: "dark", darkPreset: "dim" }, "dark", "dim", "rgb(22, 22, 22)"],
 ] as const;
 
@@ -256,7 +257,7 @@ test("a call the engine finished with no outcome reads as unknown, not as unansw
 test("a stopped turn calls a call it never answered unknown, not no result reported", async ({ page }) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:tool-stopped]");
-  await expect(page.getByRole("status").filter({ hasText: /^Working for/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".live-work").getByRole("status").filter({ hasText: /^Running a command$/ })).toBeVisible({ timeout: 15_000 });
   // The scene holds only once the call that stays open has started, and the scripted engine answers an
   // interrupt only while it holds: wait for that call's own row before stopping.
   await page.locator("button.tcr").first().click();
@@ -352,11 +353,13 @@ test("rich Markdown renders: table, math, diagram, links, image and details", as
   await page.getByRole("button", { name: "More notes" }).click();
   await expect(page.getByText("Hidden detail")).toBeVisible();
 
-  await page.getByRole("button", { name: "the readme" }).click();
-  await expect(page.locator(".file-source span[data-line]")).toContainText("# Repo");
-
   const threadLink = page.getByRole("link", { name: "another thread" });
   await expect(threadLink).toHaveAttribute("href", "#/threads/THREAD");
+
+  await page.getByRole("button", { name: "the readme" }).click();
+  const code = page.getByRole("region", { name: "Code workspace" });
+  await expect(code.getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true");
+  await expect(code.getByRole("textbox", { name: "README.md" })).toContainText("# Repo");
 });
 
 test("a proposed plan shows as a card and can be implemented or saved", async ({ page }) => {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import "./codemode.css";
 import type { EngineStatus } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
+import { ToggleSwitch } from "../../ui/native";
 import { getCodeMode, putCodeMode } from "./api";
 
 /**
@@ -82,15 +83,14 @@ export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
       <section className="setting-group">
         <div className="setting-list">
           <div className="setting-line">
-            <div className="setting-line-text">
-              <div className="setting-line-heading">
-                <span className="setting-line-title">Use Code Mode</span>
-              </div>
-              <span className="setting-line-desc">{description}</span>
-            </div>
-            <div className="setting-line-control">
-              <input type="checkbox" role="switch" aria-label="Use Code Mode" checked={on === true} disabled={offered !== true || busy || on === null} onChange={() => void flip()} />
-            </div>
+            <ToggleSwitch
+              className="cm-toggle"
+              label="Use Code Mode"
+              description={description}
+              checked={on === true}
+              disabled={offered !== true || busy || on === null}
+              onChange={() => void flip()}
+            />
           </div>
           <div className="setting-line">
             <div className="setting-line-text">

@@ -1,16 +1,17 @@
-import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Loader2, Play, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Play, RefreshCw } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { serviceUrl } from "../api";
 import type { ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
-import { dayStamp, tookWords, weekdayDate, weekdayStamp } from "../../../lib/format";
-import { scheduleLabel } from "../../../product/tasks/taskSchedule";
+import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
+import { cadence, nextFiring } from "./scheduleTime";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useConnection } from "../../../product/state/connection";
+import { ScheduleScope } from "./ScheduleScope";
+import { useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect, StatusPill, type StatusPillTone } from "../../../ui/native";
 import { tabKeys } from "../../../ui/tabKeys";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Empty, Loading } from "../../../product/ui/states";
@@ -43,8 +44,10 @@ const DELIVERY_STATES: Record<string, { label: string; meaning?: string; tone?: 
 
 const SENDER_LIMIT = 80;
 
-function Pill({ tone, title, children }: { tone?: "blue" | "bad"; title?: string; children: React.ReactNode }) {
-  return <span className={tone ? `set-pill ${tone}` : "set-pill"} title={title}>{children}</span>;
+function Pill({ tone, check, title, label }: { tone?: "blue" | "bad"; check?: boolean; title?: string; label: string }) {
+  const pillTone: StatusPillTone = tone === "blue" ? "working" : tone === "bad" ? "failed" : check ? "done" : "idle";
+  const pill = <StatusPill tone={pillTone} label={label} />;
+  return title ? <span title={title}>{pill}</span> : pill;
 }
 
 function RunRow({ run, now }: { run: TaskRun; now: number }) {
@@ -57,14 +60,11 @@ function RunRow({ run, now }: { run: TaskRun; now: number }) {
       <span role="cell">{weekdayStamp(run.started_at)}</span>
       <span role="cell" className="t3">{end !== null && Number.isFinite(started) ? tookWords(end - started) : "—"}</span>
       <span role="cell">
-        <Pill tone={outcome.tone}>
-          {outcome.icon === "spin" ? <Loader2 size={13} className="spin" aria-hidden /> : outcome.icon === "check" ? <Check size={13} aria-hidden /> : null}
-          {outcome.label}
-        </Pill>
+        <Pill tone={outcome.tone} check={outcome.icon === "check"} label={outcome.label} />
         {reason ? <> <span className="t3 set-run-reason">· {reason}</span></> : null}
       </span>
       <span role="cell">
-        {run.thread_id ? <Button small tone="quiet" onClick={() => navigate({ name: "thread", id: run.thread_id ?? "" })}>Open thread</Button> : null}
+        {run.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: run.thread_id ?? "" })}>Open thread</NativeButton> : null}
       </span>
     </div>
   );
@@ -76,7 +76,7 @@ function Runs({ task }: { task: ScheduledTask }) {
   if (runs.status === "error") {
     return (
       <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />Couldn't load runs.
-        <Button small className="set-back-end" icon={<RefreshCw size={13} aria-hidden />} onClick={runs.reload}>Retry</Button></p>
+        <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={runs.reload}>Retry</NativeButton></p>
     );
   }
   if (runs.data.length === 0) return <Empty title="No runs yet."><p>Runs appear here once the task has run.</p></Empty>;
@@ -107,10 +107,10 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
       <span role="cell">{dayStamp(delivery.received_at)}</span>
       <span role="cell">{delivery.from ? <span className="t3" title="As reported by the sender">{senderLine(delivery.from)}</span> : null}</span>
       <span role="cell">
-        <Pill tone={state.tone} title={state.meaning}>{accepted ? <Check size={13} aria-hidden /> : null}{accepted ? "202" : "200"} {state.label}</Pill>
+        <Pill tone={state.tone} check={accepted} title={state.meaning} label={`${accepted ? "202" : "200"} ${state.label}`} />
       </span>
       <span role="cell">
-        {delivery.thread_id ? <Button small tone="quiet" onClick={() => navigate({ name: "thread", id: delivery.thread_id ?? "" })}>Open thread</Button> : null}
+        {delivery.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: delivery.thread_id ?? "" })}>Open thread</NativeButton> : null}
       </span>
     </div>
   );
@@ -123,7 +123,7 @@ function Deliveries({ task }: { task: ScheduledTask }) {
   if (deliveries.status === "error") {
     return (
       <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />Couldn't load deliveries.
-        <Button small className="set-back-end" icon={<RefreshCw size={13} aria-hidden />} onClick={deliveries.reload}>Retry</Button></p>
+        <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={deliveries.reload}>Retry</NativeButton></p>
     );
   }
   if (deliveries.data.length === 0) {
@@ -145,16 +145,30 @@ function Deliveries({ task }: { task: ScheduledTask }) {
 /** Copy is offered only while the address is still in hand, which is the moment it is issued. */
 function CopyOnce({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const mounted = useRef(true);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(copiedTimer.current);
+    };
+  }, []);
   const copy = async () => {
+    clearTimeout(copiedTimer.current);
     try {
       await navigator.clipboard.writeText(text);
+      if (!mounted.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      copiedTimer.current = setTimeout(() => {
+        copiedTimer.current = undefined;
+        if (mounted.current) setCopied(false);
+      }, 1500);
     } catch {
-      setCopied(false);
+      if (mounted.current) setCopied(false);
     }
   };
-  return <Button small icon={copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />} onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>;
+  return <NativeButton size="sm" icon={copied ? <Check size={13} strokeWidth={1.5} aria-hidden /> : <Copy size={13} strokeWidth={1.5} aria-hidden />} onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</NativeButton>;
 }
 
 /** Whether the address takes requests, and the one moment its full text is shown. */
@@ -187,10 +201,10 @@ function WebhookAddressRow({ task, offline }: { task: ScheduledTask; offline: bo
             stored === null ? null : stored.configured ? (
               <>
                 <code className="set-path">Configured · {stored.path_prefix}…</code>
-                <Button small busy={busy} disabled={offline} onClick={issue}>Regenerate address</Button>
+                <NativeButton size="sm" busy={busy} disabled={offline} onClick={issue}>Regenerate address</NativeButton>
               </>
             ) : (
-              <Button small tone="primary" busy={busy} disabled={offline} onClick={issue}>Create address</Button>
+              <NativeButton size="sm" variant="primary" busy={busy} disabled={offline} onClick={issue}>Create address</NativeButton>
             )
           )}
         </SettingRow>
@@ -202,9 +216,38 @@ function WebhookAddressRow({ task, offline }: { task: ScheduledTask; offline: bo
 
 type Tab = "runs" | "deliveries";
 
+export type FieldNativeSelectProps = { id: string; "aria-describedby"?: string; "aria-invalid"?: boolean };
+
+/** Forwards Field accessibility attributes onto NativeSelect's trigger button. */
+export function FieldNativeSelect({
+  fieldProps,
+  ariaLabel,
+  value,
+  options,
+  onChange,
+}: {
+  fieldProps: FieldNativeSelectProps;
+  ariaLabel: string;
+  value: string;
+  options: readonly { value: string; label: string; disabled?: boolean }[];
+  onChange(value: string): void;
+}) {
+  const describedBy = fieldProps["aria-describedby"];
+  const invalid = fieldProps["aria-invalid"];
+  useLayoutEffect(() => {
+    const button = document.getElementById(fieldProps.id);
+    if (!button) return;
+    if (describedBy) button.setAttribute("aria-describedby", describedBy);
+    else button.removeAttribute("aria-describedby");
+    if (invalid) button.setAttribute("aria-invalid", "true");
+    else button.removeAttribute("aria-invalid");
+  }, [fieldProps.id, describedBy, invalid]);
+  return <NativeSelect id={fieldProps.id} ariaLabel={ariaLabel} value={value} options={options} onChange={onChange} />;
+}
+
 /** One task: its header, schedule, webhook address, and what ran and what arrived. */
 export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledTask; onBack(): void; onChanged(): void; onEdit(): void }) {
-  const offline = useConnection((state) => state.offline);
+  const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const [running, setRunning] = useState(false);
@@ -217,21 +260,23 @@ export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledT
     api.runTask(task.id).then(() => { onChanged(); setRunsVersion((version) => version + 1); }, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`)).finally(() => setRunning(false));
   };
   const project = projects?.find((entry) => entry.id === task.project_id)?.name;
-  const next = task.enabled && task.next_run_at ? weekdayDate(task.next_run_at) : "";
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>Scheduled tasks</Button>
+        <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Scheduled tasks</NativeButton>
         <h2 className="set-back-title">{task.name}</h2>
         <span className="set-back-end set-task-actions">
-          <Button small onClick={onEdit}>Edit</Button>
-          <Button small tone="primary" busy={running} disabled={offline} icon={<Play size={13} aria-hidden />} onClick={run}>Run now</Button>
+          <NativeButton size="sm" onClick={onEdit}>Edit</NativeButton>
+          <NativeButton size="sm" variant="primary" busy={running} disabled={offline} icon={<Play size={13} strokeWidth={1.5} aria-hidden />} onClick={run}>Run now</NativeButton>
         </span>
       </div>
       {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline. Run now is unavailable.</p> : null}
       <div className="set-facts">
-        <div><span>When</span><b>{scheduleLabel(task.schedule)}{next ? ` · next ${next}` : ""}</b></div>
-        {project ? <div><span>Project</span><b>{project}</b></div> : null}
+        <div><span>When</span><b>{cadence(task.schedule)}</b></div>
+        <div><span>Next run</span><b>{nextFiring(task)}</b></div>
+        <div><span>Project</span><b>{project || task.project_id}</b></div>
+        <div><span>Engine</span><b>{task.engine}</b></div>
+        <ScheduleScope threadId={task.thread_id} projectId={task.project_id} />
         <div><span>Prompt</span><b className="set-task-prompt">{task.prompt}</b></div>
       </div>
       {hook ? <WebhookAddressRow task={task} offline={offline} /> : null}

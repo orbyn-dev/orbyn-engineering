@@ -5,17 +5,20 @@ import { useLayoutWidth } from "../../../lib/useLayout";
 import { callOutcome, traceTool, type CallOutcome } from "../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../product/timeline/types";
 import { useNow } from "../../../lib/useNow";
+import { useRoute } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Collapsible } from "../../../ui/Collapsible";
 import { IconButton } from "../../../ui/controls";
+import { StatusPill } from "../../../ui/native";
 import { useOpenControl, useOpenState } from "../../../ui/openState";
+import { openActivityAt } from "../../panels";
 import { ToolbarPopover } from "../../pulls";
-import { HtmlRender } from "../HtmlRender";
-import { McpApp } from "../McpApp";
-import { SurfacedWorkflows, WorkflowCards } from "../WorkflowControls";
-import { useThreadOfTimeline, useTimelineRuns } from "../timelineThread";
-import { callKind, callLabel, callMs, callState, commandText, isDroppedOutputNotice, meaningfulArgs, plain, runLabel, runOutcomes, type CallKind, type CallRun, type CallState } from "../toolCalls";
+import { HtmlRender } from "../tools/HtmlRender";
+import { McpApp } from "../tools/McpApp";
+import { SurfacedWorkflows, WorkflowCards } from "../prompts/WorkflowControls";
+import { useThreadOfTimeline, useTimelineRuns } from "../timeline/timelineThread";
+import { callKind, callLabel, callMs, callState, commandText, isDroppedOutputNotice, meaningfulArgs, plain, runLabel, runOutcomes, type CallKind, type CallRun, type CallState } from "../tools/toolCalls";
 import { crewStartDiskLow } from "../../crew";
 import { Block } from "./blocks/Block";
 import { useRunRow } from "../../codemode";
@@ -192,6 +195,14 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
       </span>
     </>
   );
+  const runId = item.runId;
+  const route = useRoute();
+  const activity = (close?: () => void) => threadId && runId && !contextRuns && route.name === "thread" && route.id === threadId ? (
+    <button type="button" className="bt tool-inspect" onClick={() => {
+      close?.();
+      openActivityAt(threadId, runId, item.seq);
+    }}>View in Activity</button>
+  ) : null;
   const sheetTitle = kind === "command" ? (commandText(item) || full) : full;
   const rawOut = item.result ?? item.output;
   const sheetCopyValue =
@@ -199,15 +210,15 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
       ? plain(rawOut)
       : (command ?? (meaningfulArgs(item.args) || full));
   const sheetStatus = outcome === "failed" || state === "failed"
-    ? <span className="tc-sheet-status fail">Failed{failedExit(item)}</span>
+    ? <StatusPill tone="failed" label={`Failed${failedExit(item)}`} />
     : outcome === "no-result"
-      ? <span className="tc-sheet-status">No result</span>
+      ? <StatusPill tone="idle" label="No result" />
       : outcome === "unknown"
-        ? <span className="tc-sheet-status">Outcome unknown</span>
+        ? <StatusPill tone="waiting" label="Outcome unknown" />
         : state === "running"
-          ? <span className="tc-sheet-status">Running</span>
+          ? <StatusPill tone="working" label="Running" />
           : state === "stopped"
-            ? <span className="tc-sheet-status">Stopped</span>
+            ? <StatusPill tone="idle" label="Stopped" />
             : null;
   return (
     <>
@@ -244,6 +255,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
           summary={summary}
         >
           <Block item={item} running={running} state={callStateNow} ms={ms} cwd={cwd} live={live} />
+          {activity()}
         </Collapsible>
       )}
       {sheet ? (
@@ -275,6 +287,7 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
               </div>
               <div className="pulls-sheet-body tc-sheet-body">
                 <Block item={item} running={running} state={callStateNow} ms={ms} cwd={cwd} live={live} onNavigate={dismiss} />
+                {activity(dismiss)}
               </div>
             </>
           )}

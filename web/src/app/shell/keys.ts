@@ -1,3 +1,4 @@
+import { acceptsCommand, inCode } from "./navigation/surface";
 import { useEffect, useRef } from "react";
 import { api, setSlowRequestHandler } from "../../api/client";
 import { inDesktopApp, zoomKeyAction } from "../../api/shell";
@@ -83,7 +84,8 @@ export function useGlobalKeys(route: Route) {
   }, [reload]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const actionAllowed = () => actionShortcutAllowed(event, keyContext(route));
+      const code = inCode();
+      const actionAllowed = () => !code && actionShortcutAllowed(event, keyContext(route));
       if (event.key === "Escape" && !event.defaultPrevented) {
         if (actionAllowed()) {
           for (const rule of [...rules].reverse()) {
@@ -93,13 +95,13 @@ export function useGlobalKeys(route: Route) {
             }
           }
         }
-        if (route.name === "thread" && !document.querySelector("dialog[open]")) {
+        if (!code && route.name === "thread" && !document.querySelector("dialog[open]")) {
           const { panelOpen, closePanel } = useUi.getState();
           if (panelOpen === true) closePanel();
         }
         return;
       }
-      if (undoKey(event)) return;
+      if (!code && undoKey(event)) return;
       const zoom = inDesktopApp() ? zoomKeyAction(event) : null;
       if (zoom) {
         event.preventDefault();
@@ -113,6 +115,7 @@ export function useGlobalKeys(route: Route) {
         const context = keyContext(route);
         // The last rule wins, so the file overrides a default.
         for (const rule of [...rules].reverse()) {
+          if (!acceptsCommand(rule.command)) continue;
           const action = actionIdFromCommand(rule.command) !== null;
           if ((!modified && !action) || (action && !actionAllowed())) continue;
           if (rule.remove || !ruleMatches(rule.key, event, inDesktopApp()) || !whenHolds(rule.when, context)) continue;
@@ -125,6 +128,15 @@ export function useGlobalKeys(route: Route) {
       // Nothing took it, but the desktop window still must not close on it.
       if (inDesktopApp() && isReservedCloseEvent(event)) {
         event.preventDefault();
+        return;
+      }
+      if (!rules.some((rule) => rule.command === "ide.toggleMode") && matchesKey("mod+alt+e", event)) {
+        if (runShellCommand("ide.toggleMode", route)) event.preventDefault();
+        return;
+      }
+      if (code) return;
+      if (!rules.some((rule) => rule.command === "focus.toggle") && !keyContext(route).previewFocus && matchesKey("mod+alt+f", event)) {
+        if (runShellCommand("focus.toggle", route)) event.preventDefault();
         return;
       }
       const digit = /^Digit([1-9])$/.exec(event.code);

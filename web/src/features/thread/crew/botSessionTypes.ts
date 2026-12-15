@@ -1,6 +1,8 @@
 import type { Approval } from "../../../api/types";
 import type { BotSessionState } from "../../../generated/BotSessionState";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import type { FlowSubagentRow } from "../../../generated/FlowSubagentRow";
+import type { FlowSubagents } from "../../../generated/FlowSubagents";
 import type { ThreadPostRequest } from "../../../generated/ThreadPostRequest";
 
 export interface BotToolCallItem {
@@ -8,13 +10,6 @@ export interface BotToolCallItem {
   kind: "read" | "edit" | "run";
   label: string;
   running?: boolean;
-}
-
-export interface BotSubWorkerItem {
-  id: string;
-  label: string;
-  status: string;
-  depth: 1;
 }
 
 /**
@@ -26,6 +21,20 @@ export type DelegatedBotSummaryExt = DelegatedBotSummary;
 
 /** Additive direct-bot channel post payload with deterministic `target_bot_id` steering. */
 export type DirectBotPostRequest = ThreadPostRequest;
+
+export interface BotSessionPanelProps {
+  bot: DelegatedBotSummaryExt;
+  threadId?: string;
+  projectId: string;
+  worktree?: string | null;
+  ownedPaths?: readonly string[];
+  contextPercent?: number | null;
+  subagents?: FlowSubagents | null;
+  helpers?: readonly FlowSubagentRow[];
+  toolCalls?: readonly BotToolCallItem[];
+  onStop?: (botId: string) => void;
+  onViewDiff?: () => void;
+}
 
 export type BotTranscriptEntry =
   | {

@@ -2,11 +2,12 @@ import { Loader2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiFailure } from "../../api/client";
 import type { AccountApprovalView } from "../../generated/AccountApprovalView";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Card } from "./Card";
 import { DigitBoxes } from "./DigitBoxes";
 import { useAfter } from "./useCountdown";
+import { useVisibilityPoll } from "./useCountdown";
 
 const POLL_MS = 2000;
 /** Failed looks in a row before the screen stops saying it is waiting. */
@@ -37,20 +38,20 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
   const changed = useRef(onChanged);
   changed.current = onChanged;
 
-  useEffect(() => {
-    if (!open) return;
-    const look = setInterval(() => {
-      void accountApi
-        .pollApproval()
-        .then((next) => {
-          setFailures(0);
-          if (!next) return changed.current();
-          setShown(next);
-        })
-        .catch(() => setFailures((count) => count + 1));
-    }, POLL_MS);
-    return () => clearInterval(look);
-  }, [open]);
+  useVisibilityPoll(open, POLL_MS, (isActive) =>
+    accountApi
+      .pollApproval()
+      .then((next) => {
+        if (!isActive()) return;
+        setFailures(0);
+        if (!next) return changed.current();
+        setShown(next);
+      })
+      .catch(() => {
+        if (!isActive()) return;
+        setFailures((count) => count + 1);
+      }),
+  );
 
   const leave = async (to: "sign-in" | "home") => {
     setBusy(true);
@@ -96,7 +97,7 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
     return (
       <Card focus title="Approved" lead="A device you trust allowed this sign-in. Finishing up…" label="Sign in · approve this device">
         <p className="ac-wait" role="status">
-          <Loader2 size={12} className="spin" aria-hidden />
+          <Loader2 size={12} strokeWidth={1.5} className="spin" aria-hidden />
           Signing you in…
         </p>
       </Card>
@@ -106,8 +107,8 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
     return (
       <Card focus alert title="This request expired" lead="A request lasts 10 minutes. Open Orbyn on one of your trusted devices and try again. The digits change each time." label="Sign in · approve this device">
         <div className="ac-acts">
-          <Button tone="primary" disabled={busy} onClick={() => void leave("sign-in")}>Try again</Button>
-          <Button disabled={busy} onClick={() => void leave("home")}>Back to Account</Button>
+          <NativeButton variant="primary" disabled={busy} onClick={() => void leave("sign-in")}>Try again</NativeButton>
+          <NativeButton disabled={busy} onClick={() => void leave("home")}>Back to Account</NativeButton>
         </div>
       </Card>
     );
@@ -116,8 +117,8 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
     return (
       <Card focus alert title="Too many tries. This request is closed." lead="No one is signed in on this device. If this was you, try again, or sign in from a device you already trust." label="Sign in · approve this device">
         <div className="ac-acts">
-          <Button tone="primary" disabled={busy} onClick={() => void leave("sign-in")}>Try again</Button>
-          <Button disabled={busy} onClick={() => void leave("home")}>Back to Account</Button>
+          <NativeButton variant="primary" disabled={busy} onClick={() => void leave("sign-in")}>Try again</NativeButton>
+          <NativeButton disabled={busy} onClick={() => void leave("home")}>Back to Account</NativeButton>
         </div>
       </Card>
     );
@@ -132,7 +133,7 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
     return (
       <Card title="Couldn’t check this request." lead="This isn’t final: the request may still be waiting on your other device." label="Sign in · approve this device">
         <div className="ac-acts">
-          <Button disabled={busy} onClick={() => void leave("sign-in")}>Cancel</Button>
+          <NativeButton disabled={busy} onClick={() => void leave("sign-in")}>Cancel</NativeButton>
         </div>
       </Card>
     );
@@ -151,8 +152,8 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
           ) : null}
           <p className="ac-wait ac-center">This request expires after ten minutes.</p>
           <div className="ac-acts">
-            <Button type="submit" tone="primary" busy={busy} disabled={busy || typed.length !== 6}>Continue</Button>
-            <Button disabled={busy} onClick={() => void leave("sign-in")}>Cancel</Button>
+            <NativeButton type="submit" variant="primary" busy={busy} disabled={busy || typed.length !== 6}>Continue</NativeButton>
+            <NativeButton disabled={busy} onClick={() => void leave("sign-in")}>Cancel</NativeButton>
           </div>
         </form>
       </Card>
@@ -161,11 +162,11 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
   return (
     <Card focus={!focused.current} title="Approve this sign-in on another device" lead="We asked your other devices to approve this one. Open Orbyn on a device you trust and allow it. That device then shows six digits to type here." label="Sign in · approve this device">
       <p className="ac-wait">
-        {spinning ? <Loader2 size={12} className="spin" aria-hidden /> : null}
+        {spinning ? <Loader2 size={12} strokeWidth={1.5} className="spin" aria-hidden /> : null}
         <span role="status">Waiting for approval</span> · this request expires after ten minutes
       </p>
       <div className="ac-acts">
-        <Button disabled={busy} onClick={() => void leave("sign-in")}>Cancel</Button>
+        <NativeButton disabled={busy} onClick={() => void leave("sign-in")}>Cancel</NativeButton>
       </div>
     </Card>
   );
@@ -176,8 +177,8 @@ function ClosedCard({ busy = false, onLeave }: { busy?: boolean; onLeave(to: "si
   return (
     <Card focus alert title="Denied or cancelled." lead="A device you trust said no, or the request was cancelled. If this was you, try again, or sign in from a device you already trust." label="Sign in · approve this device">
       <div className="ac-acts">
-        <Button tone="primary" disabled={busy} onClick={() => onLeave("sign-in")}>Try again</Button>
-        <Button disabled={busy} onClick={() => onLeave("home")}>Back to Account</Button>
+        <NativeButton variant="primary" disabled={busy} onClick={() => onLeave("sign-in")}>Try again</NativeButton>
+        <NativeButton disabled={busy} onClick={() => onLeave("home")}>Back to Account</NativeButton>
       </div>
     </Card>
   );

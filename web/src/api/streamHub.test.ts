@@ -11,7 +11,7 @@ function standIn(options: { stream?: number; subscribe?: (body: Record<string, u
   let end: () => void = () => undefined;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string, init?: RequestInit) => {
+    async (input: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>;
         posts.push({ path: input, body });
@@ -32,7 +32,7 @@ function standIn(options: { stream?: number; subscribe?: (body: Record<string, u
         return new Response(body, { status: 200 });
       }
       throw new Error(`unexpected ${input}`);
-    }),
+    },
   );
   return { posts, gets: () => gets, push: (...frames: unknown[]) => push(...frames), end: () => end() };
 }
@@ -52,24 +52,34 @@ function sink(extra: Partial<HubSink> = {}) {
   return { value, got, statuses, closed, resyncs };
 }
 
+const noopFallback = () => () => undefined;
+
+function trackFallback() {
+  let starts = 0;
+  let stops = 0;
+  const start = () => {
+    starts += 1;
+    return () => {
+      stops += 1;
+    };
+  };
+  return { start, starts: () => starts, stops: () => stops };
+}
+
 const settle = async () => {
   for (let at = 0; at < 20; at++) await Promise.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 describe("the window's single event stream", () => {
   beforeEach(() => resetStreamHub());
-  afterEach(() => {
-    resetStreamHub();
-    vi.unstubAllGlobals();
-  });
+  afterEach(() => resetStreamHub());
 
   it("holds one stream for every follow and subscribes each by topic with its own last seq", async () => {
     const service = standIn();
     const a = sink({ lastSeq: () => 7 });
     const b = sink();
-    const stopA = followTopic("thread:t1", a.value, () => vi.fn());
-    const stopB = followTopic("shell", b.value, () => vi.fn());
+    const stopA = followTopic("thread:t1", a.value, noopFallback);
+    const stopB = followTopic("shell", b.value, noopFallback);
     await settle();
     expect(service.gets()).toBe(1);
     expect(openHubStreams()).toBe(1);
@@ -85,8 +95,8 @@ describe("the window's single event stream", () => {
     const service = standIn();
     const a = sink();
     const b = sink();
-    const stopA = followTopic("thread:t1", a.value, () => vi.fn());
-    const stopB = followTopic("thread:t2", b.value, () => vi.fn());
+    const stopA = followTopic("thread:t1", a.value, noopFallback);
+    const stopB = followTopic("thread:t2", b.value, noopFallback);
     await settle();
     service.push({ topic: "thread:t1", seq: 1, event: { n: 1 } });
     service.push({ topic: "thread:t2", seq: 1, event: { n: 9 } });
@@ -103,8 +113,8 @@ describe("the window's single event stream", () => {
     const service = standIn();
     const a = sink();
     const b = sink();
-    const stopA = followTopic("thread:t1", a.value, () => vi.fn());
-    const stopB = followTopic("thread:t2", b.value, () => vi.fn());
+    const stopA = followTopic("thread:t1", a.value, noopFallback);
+    const stopB = followTopic("thread:t2", b.value, noopFallback);
     await settle();
     stopA();
     await settle();
@@ -117,7 +127,7 @@ describe("the window's single event stream", () => {
   it("subscribes again from the start after a resync, and ends a follow the service closed", async () => {
     const service = standIn();
     const a = sink({ lastSeq: () => 40 });
-    const stop = followTopic("thread:t1", a.value, () => vi.fn());
+    const stop = followTopic("thread:t1", a.value, noopFallback);
     await settle();
     service.push({ topic: "thread:t1", control: "resync" });
     await settle();
@@ -135,7 +145,7 @@ describe("the window's single event stream", () => {
     try {
       const service = standIn();
       const a = sink({ lastSeq: () => 3 });
-      const stop = followTopic("thread:t1", a.value, () => vi.fn());
+      const stop = followTopic("thread:t1", a.value, noopFallback);
       await vi.advanceTimersByTimeAsync(0);
       service.end();
       await vi.advanceTimersByTimeAsync(0);
@@ -154,11 +164,11 @@ describe("the window's single event stream", () => {
     const first = sink({ lastSeq: () => 9 });
     const second = sink({ lastSeq: () => 4 });
     const third = sink();
-    const stopFirst = followTopic("thread:t1", first.value, () => vi.fn());
+    const stopFirst = followTopic("thread:t1", first.value, noopFallback);
     await settle();
-    const stopSecond = followTopic("thread:t1", second.value, () => vi.fn());
+    const stopSecond = followTopic("thread:t1", second.value, noopFallback);
     await settle();
-    const stopThird = followTopic("thread:t1", third.value, () => vi.fn());
+    const stopThird = followTopic("thread:t1", third.value, noopFallback);
     await settle();
     expect(service.posts.map((post) => [post.path.split("/").pop(), post.body["last_seq"]])).toEqual([
       ["subscribe", 9],
@@ -180,26 +190,25 @@ describe("the window's single event stream", () => {
 
   it("runs the follow's own old stream when the service has no shared one", async () => {
     standIn({ stream: 404 });
-    const stopLegacy = vi.fn();
-    const legacy = vi.fn(() => stopLegacy);
-    const stop = followTopic("shell", sink().value, legacy);
+    const legacy = trackFallback();
+    const stop = followTopic("shell", sink().value, legacy.start);
     await settle();
-    expect(legacy).toHaveBeenCalledTimes(1);
+    expect(legacy.starts()).toBe(1);
     expect(openHubStreams()).toBe(0);
     // Later follows skip the probe.
-    const second = vi.fn(() => vi.fn());
-    followTopic("environment", sink().value, second);
-    expect(second).toHaveBeenCalledTimes(1);
+    const second = trackFallback();
+    followTopic("environment", sink().value, second.start);
+    expect(second.starts()).toBe(1);
     stop();
-    expect(stopLegacy).toHaveBeenCalledTimes(1);
+    expect(legacy.stops()).toBe(1);
   });
 
   it("a follow stopped before the service answers never starts", async () => {
     standIn({ stream: 404 });
-    const legacy = vi.fn(() => vi.fn());
-    followTopic("shell", sink().value, legacy)();
+    const legacy = trackFallback();
+    followTopic("shell", sink().value, legacy.start)();
     await settle();
-    expect(legacy).not.toHaveBeenCalled();
+    expect(legacy.starts()).toBe(0);
   });
 
   it("ends every follow without retrying when the service refuses the stream (401), and a later follow tries once more", async () => {
@@ -208,13 +217,13 @@ describe("the window's single event stream", () => {
       const service = standIn({ stream: 401 });
       const a = sink();
       const b = sink();
-      followTopic("thread:t1", a.value, () => vi.fn());
-      followTopic("shell", b.value, () => vi.fn());
+      followTopic("thread:t1", a.value, noopFallback);
+      followTopic("shell", b.value, noopFallback);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(service.gets()).toBe(1);
       expect(a.closed).toEqual(["unauthorized"]);
       expect(b.closed).toEqual(["unauthorized"]);
-      followTopic("thread:t2", sink().value, () => vi.fn());
+      followTopic("thread:t2", sink().value, noopFallback);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(service.gets()).toBe(2);
     } finally {
@@ -226,15 +235,15 @@ describe("the window's single event stream", () => {
     vi.useFakeTimers();
     try {
       const service = standIn({ stream: 429 });
-      const legacy = vi.fn(() => vi.fn());
-      followTopic("thread:t1", sink().value, legacy);
+      const legacy = trackFallback();
+      followTopic("thread:t1", sink().value, legacy.start);
       await vi.advanceTimersByTimeAsync(0);
-      expect(legacy).toHaveBeenCalledTimes(1);
-      followTopic("shell", sink().value, legacy);
-      expect(legacy).toHaveBeenCalledTimes(2);
+      expect(legacy.starts()).toBe(1);
+      followTopic("shell", sink().value, legacy.start);
+      expect(legacy.starts()).toBe(2);
       expect(service.gets()).toBe(1);
       await vi.advanceTimersByTimeAsync(31_000);
-      followTopic("thread:t2", sink().value, legacy);
+      followTopic("thread:t2", sink().value, legacy.start);
       await vi.advanceTimersByTimeAsync(0);
       expect(service.gets()).toBe(2);
     } finally {
@@ -251,8 +260,8 @@ describe("the window's single event stream", () => {
     });
     const gone = sink();
     const kept = sink();
-    followTopic("thread:gone", gone.value, () => vi.fn());
-    followTopic("thread:kept", kept.value, () => vi.fn());
+    followTopic("thread:gone", gone.value, noopFallback);
+    followTopic("thread:kept", kept.value, noopFallback);
     await settle();
     expect(gone.closed).toEqual(["not_found"]);
     expect(kept.closed).toEqual([]);
@@ -274,7 +283,7 @@ describe("the window's single event stream", () => {
         },
       });
       const a = sink();
-      followTopic("thread:t1", a.value, () => vi.fn());
+      followTopic("thread:t1", a.value, noopFallback);
       await vi.advanceTimersByTimeAsync(0);
       expect(a.statuses).toContain("down");
       await vi.advanceTimersByTimeAsync(600);
@@ -290,7 +299,7 @@ describe("the window's single event stream", () => {
   it("tells the follow when the replay point is gone, before it subscribes again from 0", async () => {
     const service = standIn();
     const a = sink({ lastSeq: () => 40 });
-    followTopic("thread:t1", a.value, () => vi.fn());
+    followTopic("thread:t1", a.value, noopFallback);
     await settle();
     service.push({ topic: "thread:t1", control: "resync" });
     await settle();
@@ -303,8 +312,8 @@ describe("the window's single event stream", () => {
     const service = standIn({
       subscribe: (body) => (body["topic"] === "thread:t1" ? new Promise<Response>((resolve) => (release = resolve)) : new Response(null, { status: 204 })),
     });
-    const stop = followTopic("thread:t1", sink().value, () => vi.fn());
-    const stopOther = followTopic("thread:t2", sink().value, () => vi.fn());
+    const stop = followTopic("thread:t1", sink().value, noopFallback);
+    const stopOther = followTopic("thread:t2", sink().value, noopFallback);
     await settle();
     const calls = () => service.posts.map((post) => `${post.path.split("/").pop()} ${String(post.body["topic"])}`);
     expect(calls()).toEqual(["subscribe thread:t1"]);
@@ -321,7 +330,7 @@ describe("the window's single event stream", () => {
     vi.useFakeTimers();
     try {
       const service = standIn({ stream: 500 });
-      const stop = followTopic("thread:t1", sink().value, () => vi.fn());
+      const stop = followTopic("thread:t1", sink().value, noopFallback);
       await vi.advanceTimersByTimeAsync(0);
       expect(service.gets()).toBe(1);
       stop();
@@ -335,7 +344,7 @@ describe("the window's single event stream", () => {
   it("hands over the events that came before a closing frame in the same chunk", async () => {
     const service = standIn();
     const a = sink();
-    followTopic("thread:t1", a.value, () => vi.fn());
+    followTopic("thread:t1", a.value, noopFallback);
     await settle();
     service.push({ topic: "thread:t1", seq: 1, event: { n: 1 } }, { topic: "thread:t1", control: "closed", reason: "not_found" });
     await settle();
@@ -350,10 +359,10 @@ describe("the window's single event stream", () => {
         if (status === "live") throw new Error("handler broke");
       },
     });
-    followTopic("thread:t1", broken.value, () => vi.fn());
-    followTopic("thread:t2", sink().value, () => vi.fn());
+    followTopic("thread:t1", broken.value, noopFallback);
+    followTopic("thread:t2", sink().value, noopFallback);
     await settle();
-    followTopic("thread:t3", sink().value, () => vi.fn());
+    followTopic("thread:t3", sink().value, noopFallback);
     await settle();
     expect(service.posts.map((post) => post.body["topic"])).toEqual(["thread:t1", "thread:t2", "thread:t3"]);
   });
@@ -367,8 +376,8 @@ describe("the window's single event stream", () => {
     });
     const unavailable = sink();
     const sibling = sink();
-    const stopA = followTopic("vcs-branch:p1", unavailable.value, () => vi.fn());
-    const stopB = followTopic("thread:t1", sibling.value, () => vi.fn());
+    const stopA = followTopic("vcs-branch:p1", unavailable.value, noopFallback);
+    const stopB = followTopic("thread:t1", sibling.value, noopFallback);
     await settle();
 
     expect(unavailable.closed).toEqual(["unavailable"]);
@@ -394,8 +403,8 @@ describe("the window's single event stream", () => {
     });
     const vcs = sink();
     const thread = sink({ lastSeq: () => 12 });
-    const stopVcs = followTopic('vcs-status:[["p1","w1"]]', vcs.value, () => vi.fn());
-    const stopThread = followTopic("thread:t1", thread.value, () => vi.fn());
+    const stopVcs = followTopic('vcs-status:[["p1","w1"]]', vcs.value, noopFallback);
+    const stopThread = followTopic("thread:t1", thread.value, noopFallback);
     await settle();
 
     // Thread subscribed and went live immediately even while vcs-status is still pending.
@@ -427,7 +436,7 @@ describe("the window's single event stream", () => {
     const service = standIn();
     let seq = 5;
     const thread = sink({ lastSeq: () => seq });
-    const stop = followTopic("thread:t1", thread.value, () => vi.fn());
+    const stop = followTopic("thread:t1", thread.value, noopFallback);
     await settle();
     seq = 42;
     resubscribeTopic("thread:t1");

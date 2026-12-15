@@ -63,6 +63,17 @@ describe("the devices", () => {
     expect(screen.queryByRole("button", { name: /Rename/ })).toBeNull();
   });
 
+  it("explains how to add a device without authorizing an incoming request", async () => {
+    const user = await signedInPage();
+    await openDevices(user);
+    await user.click(screen.getByRole("button", { name: "Add device" }));
+    expect(screen.getByText(/Use dev@example.com/)).toBeVisible();
+    expect(screen.getByText(/Type the six digits only on that device/)).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Hide instructions" }));
+    expect(screen.getByRole("button", { name: "Add device" })).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("lists three of five on the Account page, two in a narrow window, and all five under Manage devices", async () => {
     setViewportWidth(1200);
     const user = await signedInPage(() => mock.setAccount({ devices: { five: true } }));
@@ -498,6 +509,21 @@ describe("the confirmation's nonce", () => {
     const { user, confirm } = await abandoned();
     await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
     await gaveUp();
+    vi.restoreAllMocks();
+  });
+
+  it("releases a late password confirmation without removing a device after exit", async () => {
+    const { user, confirm } = await toConfirm();
+    let answer!: (value: { nonce: string }) => void;
+    vi.spyOn(accountApi, "confirm").mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    const remove = vi.spyOn(accountApi, "removeDevice");
+    const cancel = vi.spyOn(accountApi, "cancelConfirmation").mockResolvedValue(undefined);
+    await user.type(within(confirm).getByLabelText("Password"), PASSWORD);
+    await user.click(within(confirm).getByRole("button", { name: "Confirm" }));
+    cleanup();
+    answer({ nonce: "test-late" });
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("test-late"));
+    expect(remove).not.toHaveBeenCalled();
     vi.restoreAllMocks();
   });
 

@@ -4,6 +4,7 @@
 
 mod acp;
 mod asks;
+mod background;
 mod control;
 mod cursor;
 mod muse;

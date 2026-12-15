@@ -58,7 +58,18 @@ export function useComposerDock(centred: boolean, enabled: boolean, durationMs: 
     const element = mover.current;
     const target = anchor.current;
     if (enabled && from && element && target && typeof element.animate === "function") {
-      current.current = glide(element, from, target.getBoundingClientRect(), durationMs);
+      const move = glide(element, from, target.getBoundingClientRect(), durationMs);
+      current.current = move;
+      if (!move) return;
+      const cancel = () => move.cancel();
+      window.addEventListener("resize", cancel, { once: true });
+      const clear = () => window.removeEventListener("resize", cancel);
+      void move.finished.then(clear, clear);
+      return () => {
+        clear();
+        cancel();
+        current.current = null;
+      };
     }
   }, [centred, enabled, durationMs]);
 

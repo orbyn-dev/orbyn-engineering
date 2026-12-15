@@ -6,7 +6,7 @@ import { openExplorer, openPanelTab, startProject, type Service } from "./servic
 
 /**
  * A checkout or commit made outside the app, in the project folder, reaches an open window without a reload: the title bar's
- * branch, the explorer's row and the Changes panel all follow it. The branch comes from the service's own `vcs-branch` stream
+ * branch, Code’s branch and the Changes panel all follow it. The branch comes from the service's own `vcs-branch` stream
  * (a real orbynd watching a real Git checkout), not from frames injected in the page. Not asserted: a detached HEAD, a
  * worktree other than the primary checkout, or a service with no shared stream.
  */
@@ -21,7 +21,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await service?.stop(); });
 
-test("an outside checkout and commit move the title bar, the explorer row and the Changes panel without a reload", async ({ page }) => {
+test("an outside checkout and commit move the title bar, Code and the Changes panel without a reload", async ({ page }) => {
   const before = git("rev-parse", "--abbrev-ref", "HEAD");
   const next = "live-branch-outside";
   const { id } = await service.api<{ id: string }>("POST", "/api/threads", {
@@ -31,10 +31,12 @@ test("an outside checkout and commit move the title bar, the explorer row and th
   await page.goto(`${service.page}#/threads/${id}`);
   const crumb = page.locator(".page-sub");
   await expect(crumb).toContainText(before, { timeout: 30_000 });
-  const tree = await openExplorer(page);
-  await expect(tree.getByRole("treeitem", { name: new RegExp(before) }).first()).toBeVisible();
   const panel = await openPanelTab(page, "Diff");
   await expect(panel.locator("[data-diff-file]")).toHaveCount(0);
+
+  await openExplorer(page, service.repo);
+  const status = page.locator(".code-status");
+  await expect(status).toContainText(before);
 
   // The window stays on this page from here: nothing below reloads or navigates.
   const url = page.url();
@@ -47,9 +49,10 @@ test("an outside checkout and commit move the title bar, the explorer row and th
   git("commit", "-qm", "Outside commit");
   writeFileSync(join(service.repo, "live.txt"), "one\ntwo\n");
 
+  await expect(status).toContainText(next, { timeout: 30_000 });
+  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Chat", exact: true }).click();
   await expect(crumb).toContainText(next, { timeout: 30_000 });
   await expect(crumb).not.toContainText(before);
-  await expect(tree.getByRole("treeitem", { name: new RegExp(next) }).first()).toBeVisible({ timeout: 30_000 });
   await expect(panel.locator("[data-diff-file='live.txt']")).toBeVisible({ timeout: 30_000 });
   expect(page.url()).toBe(url);
   expect(await page.evaluate(() => (window as unknown as { __liveBranch?: string }).__liveBranch)).toBe(marker);

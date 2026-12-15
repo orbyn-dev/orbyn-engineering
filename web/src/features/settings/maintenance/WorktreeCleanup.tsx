@@ -7,7 +7,7 @@ import type { ProjectScopeGroup } from "../../../generated/ProjectScopeGroup";
 import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import type { ScopedPreferenceRow } from "../../../generated/ScopedPreferenceRow";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
@@ -82,10 +82,16 @@ function RuleSelect({ label, current, disabled, set }: { label: string; current:
   const errorId = `${label.replace(/\W+/g, "-")}-days-error`;
   return <span className="cleanup-rule-control">
     <span className="set-inline-control">
-      <select aria-label={label} disabled={disabled} value={current === null ? "off" : "on"}
-        onChange={(event) => set(event.target.value === "on" ? daysWhenTurnedOn(current, draft) : null)}>
-        <option value="off">Off</option><option value="on">On</option>
-      </select>
+      <NativeSelect
+        ariaLabel={label}
+        disabled={disabled}
+        value={current === null ? "off" : "on"}
+        options={[
+          { value: "off", label: "Off" },
+          { value: "on", label: "On" },
+        ]}
+        onChange={(next) => set(next === "on" ? daysWhenTurnedOn(current, draft) : null)}
+      />
       {current !== null ? <span className="unit-field">
         <input type="number" min={0} max={3650} step={1} aria-label={`${label}: days`} disabled={disabled} value={draft}
           aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
@@ -100,10 +106,18 @@ function RuleSelect({ label, current, disabled, set }: { label: string; current:
 
 /** The mode of one project: Off, Custom or Inherit (Mixed while the checkouts of one project disagree). */
 function ModeSelect({ label, mode, mixed, disabled, set }: { label: string; mode: Mode; mixed?: boolean; disabled: boolean; set(next: Mode): void }) {
-  return <select aria-label={label} disabled={disabled} value={mixed ? "mixed" : mode} onChange={(event) => set(event.target.value as Mode)}>
-    {mixed ? <option value="mixed" disabled>Mixed</option> : null}
-    <option value="off">Off</option><option value="custom">Custom</option><option value="inherit">Inherit</option>
-  </select>;
+  return <NativeSelect
+    ariaLabel={label}
+    disabled={disabled}
+    value={mixed ? "mixed" : mode}
+    options={[
+      ...(mixed ? [{ value: "mixed", label: "Mixed", disabled: true }] : []),
+      { value: "off", label: "Off" },
+      { value: "custom", label: "Custom" },
+      { value: "inherit", label: "Inherit" },
+    ]}
+    onChange={(next) => set(next as Mode)}
+  />;
 }
 
 /** The three rule rows under a project: editable under Custom, the environment's values in muted text under Inherit, none under Off. */
@@ -222,7 +236,7 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
     updatePreferences({
       scope: target, membership_version: version, if_match: { [current.key]: current.revision }, edits: { [current.key]: edit } });
   const environmentValue = row.environment.value;
-  const retry = error ? <p role="alert" className="field-error">{error} <Button small disabled={disabled} onClick={read.reload}>Retry</Button></p> : null;
+  const retry = error ? <p role="alert" className="field-error">{error} <NativeButton size="sm" disabled={disabled} onClick={read.reload}>Retry</NativeButton></p> : null;
   if (all) return <ProjectsTable row={row} groups={snapshot.catalog.groups} rulesOf={rulesOf} from={from} disabled={disabled} retry={retry}
     write={(group, steps) => guard(async () => {
       for (const step of steps) {

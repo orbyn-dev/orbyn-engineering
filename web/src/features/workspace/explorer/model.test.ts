@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Project, Thread } from "../../../api/types";
 import type { ExplorerEntry } from "../../../generated/ExplorerEntry";

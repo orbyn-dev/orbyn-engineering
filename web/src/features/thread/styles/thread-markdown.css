@@ -1,0 +1,311 @@
+/* Markdown */
+.md {
+  font-size: var(--chat-size, var(--text-body));
+  overflow-wrap: anywhere;
+  line-height: 1.625;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md blockquote,
+.md pre,
+.md .md-table {
+  margin: 0.65rem 0;
+}
+.md h2,
+.md h3,
+.md h4,
+.md h5 {
+  margin: 1.25rem 0 0.5rem;
+  color: var(--color-text);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+.md h2 {
+  font-size: 18px;
+}
+.md h3 {
+  font-size: var(--text-title);
+}
+.md h4,
+.md h5 {
+  font-size: var(--text-body);
+}
+.md ul {
+  padding-inline-start: 1.25rem;
+  list-style-type: disc;
+}
+.md ol {
+  padding-inline-start: 1.25rem;
+  list-style-type: decimal;
+}
+/* GFM task list: the read-only box takes the marker's place. */
+.md li.md-task {
+  position: relative;
+  list-style: none;
+}
+.md li.md-task > input[type="checkbox"] {
+  position: absolute;
+  top: 0.25em;
+  inset-inline-start: -1.25rem;
+  margin: 0;
+  opacity: 0.85;
+  pointer-events: none;
+}
+.md li::marker {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.md li > :first-child {
+  margin-top: 0;
+}
+.md li > :last-child {
+  margin-bottom: 0;
+}
+.md :not(pre) > code {
+  padding: 0.1em 0.4em;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+.code-card {
+  margin: 0.65rem 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
+  background: color-mix(in srgb, var(--color-text) 3.5%, transparent);
+}
+.code-card:last-child {
+  margin-bottom: 0;
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  padding: 6px 6px 0 12px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.code-actions {
+  display: flex;
+  opacity: 0;
+  transition: opacity var(--m-fast) var(--m-io);
+}
+.code-card:hover .code-actions,
+.code-card:focus-within .code-actions {
+  opacity: 1;
+}
+.code-card pre {
+  margin: 0;
+  padding: 0.8rem 0.9rem;
+  color: var(--code-text);
+  font-size: 13px;
+  line-height: 1.375;
+}
+.code-card[data-wrap] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md blockquote {
+  padding-left: 12px;
+  border-left: 2px solid var(--color-borderStrong);
+  color: var(--color-muted);
+}
+.md blockquote > * {
+  margin: 0;
+}
+.md blockquote > * + * {
+  margin-top: 0.5rem;
+}
+.md kbd {
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-chip);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+}
+.md sup,
+.md sub {
+  font-size: 0.75em;
+  line-height: 0;
+}
+.md del {
+  text-decoration: line-through;
+}
+.md hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--color-divider);
+}
+.md-table {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.md th,
+.md td {
+  padding: 0.45rem 0.9rem 0.45rem 0;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.md th:last-child,
+.md td:last-child {
+  padding-right: 0;
+}
+.md th {
+  padding-block: 0.55rem;
+  border-bottom-color: var(--color-borderStrong);
+  color: var(--color-text);
+  font-weight: 600;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.md tbody tr:last-child td {
+  border-bottom: 0;
+}
+.md table :not(pre) > code {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+/* Reasoning, tools, other activity */
+.trace {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+.trace-summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-nav);
+  text-align: left;
+  cursor: pointer;
+}
+.trace-summary:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.trace-summary > svg {
+  flex: none;
+  color: var(--color-faint);
+}
+.trace-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-end {
+  margin-left: auto;
+}
+.work-fold {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+}
+.tool-output {
+  position: relative;
+  max-height: 320px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--color-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tool-empty {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+  font-style: normal;
+}
+.tool-inspect {
+  align-self: flex-start;
+  font-size: var(--text-caption);
+}
+.workflow-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 6px 22px;
+  min-width: 0;
+  font-size: var(--text-small);
+}
+.workflow-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.workflow-state {
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+}
+.workflow-state[data-state="failed"] {
+  color: var(--color-danger);
+}
+.workflow-path {
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+.workflow-error {
+  flex-basis: 100%;
+  color: var(--color-danger);
+  font-size: var(--text-caption);
+}
+.trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 6px 22px;
+  padding-left: 12px;
+  min-width: 0;
+}
+.trace-body h4 {
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.trace-body pre {
+  max-height: 320px;
+  padding: 8px 10px;
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+}
+.trace-prose {
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

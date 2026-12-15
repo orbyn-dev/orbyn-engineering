@@ -7,8 +7,10 @@ import { ApiFailure, api } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import * as semApi from "../../../api/sem";
+import * as editorModule from "../files/openInEditor";
 import { installMockFetch } from "../../../test-support";
-import { PanelHost } from "../PanelHost";
 import { GatePanel } from "./GatePanel";
 import { TaskGateBar } from "./TaskGateBar";
 import { notifyGateChanged, setGateApi } from "./gateClient";
@@ -91,8 +93,8 @@ beforeEach(() => {
   useUi.setState({
     panelOpen: false,
     panelTab: null,
-    panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate"],
-    panelTabsClosed: ["tools", "linked", "review", "devices", "library", "gate"],
+    panelTabOrder: ["diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices"],
+    panelTabsClosed: ["terminal", "review", "tools", "crew", "devices"],
   });
   window.location.hash = "";
 });
@@ -230,15 +232,14 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     await user.click(within(panel).getByRole("button", { name: "Commit anyway" }));
     expect(commitAnyway).toHaveBeenCalledWith(thread.id);
 
-    // TaskGateBar toggles the selected check log inline (t-gate-log) and opens the Gate panel.
+    // TaskGateBar toggles the selected check log inline (t-gate-log) and navigates to #/gate.
     const bar = screen.getByRole("region", { name: "Task gate" });
     expect(bar).toHaveAttribute("data-state", "selected");
     expect(bar).toHaveTextContent("exit code 1");
     await user.click(within(bar).getByRole("button", { name: "View log" }));
     expect(within(bar).getByLabelText("Selected check log")).toHaveTextContent("FAIL auth/redirect.test.ts");
     await user.click(within(bar).getByRole("button", { name: "Open gate" }));
-    expect(useUi.getState().panelOpen).toBe(true);
-    expect(useUi.getState().panelTab).toBe("gate");
+    expect(window.location.hash).toBe("#/gate");
   });
 
   it("x-gate-error: shows plain exit code, manual Retry with no automatic retry, Open Providers, and Commit anyway", async () => {
@@ -364,37 +365,6 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     expect(screen.queryByText("Retry rejected.")).toBeNull();
   });
 
-  it("PanelHost hides Review gate when no gate exists and opens GatePanel when gateApi returns one", async () => {
-    useUi.setState({ panelOpen: true, panelTab: null });
-    const view = render(
-      <PanelHost
-        thread={thread}
-        mode="docked"
-        closing={false}
-        moves={false}
-        content={{}}
-        maximized={false}
-        onToggleMaximize={() => {}}
-        onReturn={() => {}}
-      />,
-    );
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole("tab", { name: "Review gate" })).toBeNull();
-
-    setGateApi({ read: async () => runningGate });
-    act(() => notifyGateChanged());
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Open a tab" }));
-    const gateItem = await screen.findByRole("menuitem", { name: "Review gate" });
-    await user.click(gateItem);
-
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Review gate" })).toHaveAttribute("aria-selected", "true"));
-    expect(await screen.findByRole("region", { name: "Review gate" })).toHaveTextContent("Reviewing 2 files");
-    view.unmount();
-  });
-
   it("opens #/gate from GatePanel and TaskGateBar history actions", async () => {
     const user = userEvent.setup();
 
@@ -423,6 +393,65 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     window.location.hash = "#/threads/thread-gate-1";
     await user.click(within(panel).getByRole("button", { name: "Gate history" }));
     expect(window.location.hash).toBe("#/gate");
+  });
+
+  it("renders SemReviewCertificate in GatePanel for git projects and opens caller in editor on Jump to caller", async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({
+      threads: { [thread.id]: thread },
+      projects: {
+        data: [{ id: "p1", name: "app", path: "/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" }],
+        error: null,
+        loading: false,
+      },
+    });
+    vi.spyOn(semApi, "semCertify").mockResolvedValue({
+      available: true,
+      local_only: true,
+      version: "0.30.1",
+      range: "HEAD~1..HEAD",
+      summary: { file_count: 1, added: 0, modified: 1, deleted: 0, renamed: 0, moved: 0, reordered: 0, total: 1 },
+      changed_entities: [
+        {
+          entity_id: "e1",
+          change_type: "modified",
+          entity_type: "function",
+          entity_name: "validateNextUrl",
+          file_path: "web/src/auth/redirect.ts",
+          old_file_path: null,
+          old_entity_name: null,
+          start_line: 14,
+          end_line: 48,
+          old_start_line: 14,
+          old_end_line: 46,
+          structural_change: true,
+        },
+      ],
+      untouched_callers: [
+        {
+          entity_id: "c1",
+          entity_type: "function",
+          name: "resolveRedirect",
+          file_path: "web/src/login/CallbackPage.tsx",
+          start_line: 84,
+          end_line: 98,
+        },
+      ],
+      affected_tests: ["web/src/auth/redirect.test.ts"],
+      no_test_reaches: false,
+      limits: null,
+      fallback_reason: null,
+    });
+    const openSpy = vi.spyOn(editorModule, "openInEditor").mockResolvedValue(undefined);
+    setGateApi({ read: async () => passedGate });
+
+    render(<GatePanel threadId={thread.id} />);
+
+    const panel = await screen.findByRole("region", { name: "Review gate" });
+    const cert = await within(panel).findByRole("article", { name: "Review Certificate" });
+    expect(await within(cert).findByText("validateNextUrl")).toBeInTheDocument();
+    await user.click(within(cert).getByRole("button", { name: /Jump to caller/i }));
+    expect(openSpy).toHaveBeenCalledWith(thread.id, "web/src/login/CallbackPage.tsx", 84);
   });
 
   it("keeps gate.css strictly on design tokens without literal colors or the faint step token", () => {

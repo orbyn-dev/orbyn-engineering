@@ -1,10 +1,7 @@
 {
   "e2e/account.spec.ts": 44.9,
   "e2e/composer-width.spec.ts": 40.8,
-  "e2e/crew-autopilot.spec.ts": 33.5,
-  "e2e/crew-designs.spec.ts": 149.2,
   "e2e/crew-held.spec.ts": 45.5,
-  "e2e/crew-review.spec.ts": 30.8,
   "e2e/editor.spec.ts": 24.2,
   "e2e/explorer.spec.ts": 40,
   "e2e/media-policy.spec.ts": 0.6,

@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
+import { useFaceMotion } from "./useFaceMotion";
 import { motionPhase } from "./phase";
 import {
   DEFAULT_BOT_STATUS_LABEL,
@@ -26,6 +27,7 @@ export function BotStatusPill({
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
+  const root = useFaceMotion(isAnimated && resolvedAnimMode !== "off", state);
   const text = label ?? DEFAULT_BOT_STATUS_LABEL[state];
   const style = {
     "--bf-phase": String(motionPhase(`${role ?? "custom"}:${phaseSeed ?? text}`)),
@@ -33,6 +35,7 @@ export function BotStatusPill({
 
   return (
     <span
+      ref={root}
       className={className ? `bf-pill ${className}` : "bf-pill"}
       data-state={state}
       data-role={role}

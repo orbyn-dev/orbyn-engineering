@@ -23,7 +23,7 @@ export type BotShape =
   | "hex"
   | "cloud";
 
-export type BotSize = 16 | 24 | 28 | 40 | 56 | 64;
+export type BotSize = 16 | 24 | 28 | 32 | 40 | 48 | 56 | 64;
 
 export type BotAnimMode = "subtle" | "expressive" | "off";
 
@@ -89,7 +89,16 @@ export const ROLE_META: Record<Exclude<BotRole, "custom">, BotRoleMeta> = {
   },
 };
 
+export interface BotReaction {
+  id: string;
+  kind: "look-up" | "focus" | "success" | "send" | "receive";
+}
+
 export interface BotFaceProps {
+  /** Only supply a kind for a tool that the service still reports running. */
+  activity?: "read" | "edit" | "run";
+  /** A fresh, explicit event, never inferred from the initial state. */
+  reaction?: BotReaction;
   role: BotRole;
   state?: BotState;
   size?: BotSize;

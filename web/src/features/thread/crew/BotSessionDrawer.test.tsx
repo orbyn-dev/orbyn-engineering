@@ -1117,4 +1117,133 @@ describe("Interactive BotSessionPanel", () => {
       useModelStore.setState({ byEngine: prevByEngine });
     }
   });
+
+  it("renders ProviderLogo with data-provider='deepseek' when a bot is configured with DeepSeek", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-deepseek": {
+          ...state.getProjectProfile("proj-deepseek"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "DeepSeek",
+              model: "deepseek-reasoner",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    try {
+      const { container } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-deepseek"
+        />,
+      );
+
+      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
+      expect(stripLogo).toHaveAttribute("data-provider", "deepseek");
+      expect(stripLogo).toHaveAttribute("width", "14");
+      expect(stripLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("deepseek-reasoner");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
+      expect(detailLogo).toHaveAttribute("data-provider", "deepseek");
+      expect(container.querySelector(".crew-dmeta-model")).toHaveTextContent("deepseek-reasoner · DeepSeek");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+    }
+  });
+
+  it("renders Helpers (2) and Activity unavailable inside BotSessionPanel details", async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(
+      <BotSessionPanel
+        bot={ACTIVE_BOT}
+        threadId="thread-main"
+        projectId="proj-1"
+        subagents="reported"
+        helpers={[
+          {
+            title: "Inspect route guards",
+            engine: "claude",
+            state: "completed",
+            source: "native",
+            scope: "attempt",
+          },
+          {
+            title: "Run targeted unit tests",
+            engine: "codex",
+            state: "running",
+            source: "crew",
+            scope: "attempt",
+          },
+        ]}
+      />,
+    );
+
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+    expect(within(panel).getByText("Helpers (2)")).toBeInTheDocument();
+    expect(within(panel).getByText("Inspect route guards")).toBeInTheDocument();
+    expect(within(panel).getByText("Run targeted unit tests")).toBeInTheDocument();
+
+    rerender(
+      <BotSessionPanel
+        bot={ACTIVE_BOT}
+        threadId="thread-main"
+        projectId="proj-1"
+        subagents="not_reported"
+        helpers={[]}
+      />,
+    );
+
+    const details = container.querySelector(".crew-ddetails") as HTMLElement;
+    const unavail = within(details).getByRole("status");
+    expect(unavail).toHaveTextContent("Activity unavailable");
+    expect(within(details).queryByText(/0 helpers/i)).toBeNull();
+  });
+
+  it("reads bot.subagents and bot.helpers directly when structured helpers exist", async () => {
+    const user = userEvent.setup();
+    render(
+      <BotSessionPanel
+        bot={{
+          ...ACTIVE_BOT,
+          subagents: "reported",
+          helpers: [
+            {
+              title: "Verify Crew attribution helper",
+              engine: "claude",
+              state: "completed",
+              source: "crew",
+              scope: "attempt",
+            },
+          ],
+        }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+    expect(within(panel).getByText("Helpers (1)")).toBeInTheDocument();
+    expect(within(panel).getByText("Verify Crew attribution helper")).toBeInTheDocument();
+  });
 });

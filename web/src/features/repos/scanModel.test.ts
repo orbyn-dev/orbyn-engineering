@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { addReposLabel, canAddScanned, checkBranchName, cleanScan, cleanTaskFolder, defaultSelectedScanPaths, REFUSED_TEXT, SCAN_ENTRY_CAP } from "./scanModel";
 

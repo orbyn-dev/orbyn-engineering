@@ -1,12 +1,14 @@
 import { AlertCircle, Eye, FileEdit, Terminal } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
+import { formatHeartbeatStatus } from "../../../product/timeline/backgroundTasks";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
-import type { RunSpan, ToolItem } from "../../../product/timeline/types";
+import type { RunSpan, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { OpenStateScope } from "../../../ui/openState";
 import { Markdown } from "../../content";
-import { TimelineRow } from "../items";
-import { ThreadScope } from "../MessageActions";
-import { TimelineRuns, TimelineThread } from "../timelineThread";
+import { TimelineRow } from "../timeline/items";
+import { ChatSourceLinks } from "../messages/ChatSourceLinks";
+import { ThreadScope } from "../messages/MessageActions";
+import { TimelineRuns, TimelineThread } from "../timeline/timelineThread";
 import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
 
 export interface BotSessionTranscriptProps {
@@ -14,6 +16,7 @@ export interface BotSessionTranscriptProps {
   entries: readonly TimelineEntry[];
   runs?: Readonly<Record<string, RunSpan>>;
   runningTools: ToolItem[];
+  toolHeartbeat?: ToolHeartbeat | null;
   live: boolean;
   loading: boolean;
   fallbackToolCalls: readonly BotToolCallItem[];
@@ -45,7 +48,9 @@ function emptyLiveCopyOf(bot: DelegatedBotSummaryExt): string {
 function liveFooterCopyOf(
   bot: DelegatedBotSummaryExt,
   runningTools: readonly ToolItem[],
+  toolHeartbeat?: ToolHeartbeat | null,
 ): string {
+  if (toolHeartbeat) return formatHeartbeatStatus(toolHeartbeat);
   if (runningTools.length === 1) return `Running ${runningTools[0]!.name}…`;
   if (runningTools.length > 1) return `Running ${runningTools.length} tools…`;
   if (bot.state === "compacting") return "Compacting context…";
@@ -65,6 +70,7 @@ export function BotSessionTranscript({
   entries,
   runs,
   runningTools,
+  toolHeartbeat,
   live,
   loading,
   fallbackToolCalls,
@@ -129,6 +135,7 @@ export function BotSessionTranscript({
         )
       ) : (
         <TimelineThread.Provider value={workerThreadId}>
+          <ChatSourceLinks threadId={workerThreadId}>
           <TimelineRuns.Provider value={runs ?? null}>
           <ThreadScope.Provider value={workerThreadId}>
             <OpenStateScope.Provider value={`bot-panel:${workerThreadId ?? bot.bot_id}`}>
@@ -169,13 +176,14 @@ export function BotSessionTranscript({
               {live ? (
                 <div className="crew-chat-live" role="status" aria-live="polite">
                   <span className="crew-spin-sm" aria-hidden="true" />
-                  <span>{liveFooterCopyOf(bot, runningTools)}</span>
+                  <span>{liveFooterCopyOf(bot, runningTools, toolHeartbeat)}</span>
                 </div>
               ) : null}
             </div>
             </OpenStateScope.Provider>
           </ThreadScope.Provider>
           </TimelineRuns.Provider>
+          </ChatSourceLinks>
         </TimelineThread.Provider>
       )}
     </div>

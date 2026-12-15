@@ -25,6 +25,20 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("POST", "/api/projects/p/worktrees/w/file-actions")).toBe(true);
     expect(sendsPersonKey("post", "/api/approvals/a1/decide?x=1")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/console")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/session-plan")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/pulls/7/step-watch?repo_id=r2")).toBe(true);
+    expect(sendsPersonKey("DELETE", "/api/threads/t1/pulls/7/step-watch")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/pulls/7/step-watch/review")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/step-watches")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/step-watches/needs-you")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/projects/p1/step-watches")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/threads/t1/session-plan")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/threads/t1/session-plan/history")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/threads/t1/session-plan/continue")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/session-plan/continuations")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/projects/p1/session-plans")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/threads/t1/background-tasks/bg1/stop")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/background-tasks/bg1/stop")).toBe(false);
     expect(sendsPersonKey("PATCH", "/api/threads/t1")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/files/content")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate")).toBe(true);
@@ -116,6 +130,27 @@ describe("which requests carry the person key", () => {
     // The field-level routes are the only local rows in the list.
     const local = PERSON_ROUTES.filter(([method, pattern]) => table.protected.some(([m, p, kind]) => m === method && p === pattern && kind === "local"));
     expect(local.map(([method, pattern]) => `${method} ${pattern}`).sort()).toEqual(["POST /agui/threads/{id}", "POST /api/projects/{id}/pulls/{number}/checkout", "POST /api/threads/{id}/runs"]);
+  });
+});
+
+describe("Crew thread stop routes", () => {
+  it("sends the person key only on exact stop POSTs", async () => {
+    shell(vi.fn(async () => "shell-key"));
+    const cases = [
+      ["POST", "/api/crew/threads/t1/bots/b1/stop", "shell-key"],
+      ["POST", "/api/crew/threads/t1/stop-all", "shell-key"],
+      ["GET", "/api/crew/threads/t1/bots/b1/stop", null],
+      ["GET", "/api/crew/threads/t1/stop-all", null],
+      ["POST", "/api/crew/threads/t1/bots/stop", null],
+      ["POST", "/api/crew/threads/t1/bots/b1/stop/extra", null],
+      ["POST", "/api/crew/threads/t1/stop-all/extra", null],
+    ] as const;
+    for (const [method, path, expected] of cases) {
+      const sent = ok();
+      vi.stubGlobal("fetch", sent);
+      await request(method, path);
+      expect(sentHeaders(sent).get(PERSON_HEADER), `${method} ${path}`).toBe(expected);
+    }
   });
 });
 
@@ -400,6 +435,32 @@ describe("the profile writes of docs/execution-profiles-and-library.md", () => {
     expect(sendsPersonKey("PUT", "/api/threads/t1/profile")).toBe(true);
     expect(sendsPersonKey("POST", "/api/crew/profile/apply")).toBe(true);
     for (const [method, path] of [["GET", "/api/profiles"], ["GET", "/api/profiles/01j0"], ["POST", "/api/profiles/check"]] as const) expect(sendsPersonKey(method, path), path).toBe(false);
+  });
+});
+
+describe("Inspect artifact and private security review routes", () => {
+  it("send the key on all 7 Person routes and on no mismatched method or path", () => {
+    for (const [method, path] of [
+      ["POST", "/api/tools/inspect-artifact"],
+      ["POST", "/api/projects/p1/security-reviews/preview"],
+      ["GET", "/api/projects/p1/security-reviews"],
+      ["POST", "/api/projects/p1/security-reviews"],
+      ["GET", "/api/projects/p1/security-reviews/r1"],
+      ["DELETE", "/api/projects/p1/security-reviews/r1"],
+      ["PATCH", "/api/projects/p1/security-reviews/r1/findings/f1"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(true);
+    }
+    for (const [method, path] of [
+      ["GET", "/api/tools/inspect-artifact"],
+      ["POST", "/api/tools/inspect-artifact/extra"],
+      ["GET", "/api/projects/p1/security-reviews/preview/extra"],
+      ["PUT", "/api/projects/p1/security-reviews/r1"],
+      ["GET", "/api/projects/p1/security-reviews/r1/findings/f1"],
+      ["PATCH", "/api/projects/p1/security-reviews/r1/findings/f1/extra"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(false);
+    }
   });
 });
 

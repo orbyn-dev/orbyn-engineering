@@ -4,6 +4,7 @@
  * written in docs/attachments-transcripts.md; the mock lives in web/mock/earlier.ts and is installed only by the dev preview.
  */
 import { ApiFailure, request } from "../../../api/client";
+import { loadDevMock } from "../../../product/devMocks";
 import type { EarlierMessage } from "../../../generated/EarlierMessage";
 import type { EarlierPage } from "../../../generated/EarlierPage";
 
@@ -45,5 +46,7 @@ export function setEarlierApi(next: EarlierApi | null): void {
 }
 
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/earlier")) {
-  void import("../../../../mock/earlier").then((module) => setEarlierApi(module.createEarlierMock({ delayMs: 400 })));
+  void loadDevMock<{ createEarlierMock(options: { delayMs: number }): EarlierApi }>("earlier").then((module) => {
+    if (module) setEarlierApi(module.createEarlierMock({ delayMs: 400 }));
+  });
 }

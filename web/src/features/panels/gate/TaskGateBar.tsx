@@ -1,11 +1,11 @@
 import { Check, Loader2, RotateCw, X } from "lucide-react";
 import { useState } from "react";
 import { navigate } from "../../../product/state/route";
-import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
 import { gateApi, useThreadGate } from "./gateClient";
+import { checkLabels } from "./runEvidence";
 import "./gate.css";
 
 /**
@@ -23,9 +23,21 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
 
   if (!gate) return null;
 
-  const openPanel = () => useUi.getState().reopenPanelTab("gate");
+  const openPanel = () => navigate({ name: "gate" });
   const openReviewerSetup = () =>
     navigate({ name: "crew", tab: "setup", ...(projectId ? { repo: projectId } : {}) });
+
+  if (gate.kind === "evidence") {
+    return (
+      <section className="gate-bar" data-state={gate.evidence.status} aria-label="Task gate">
+        <div className="gate-bar-row">
+          <strong role="status">{checkLabels[gate.evidence.status]}</strong>
+          <span className="gate-bar-detail">Automated checks only</span>
+          <div className="gate-bar-actions"><Button small tone="quiet" onClick={openPanel}>Open gate</Button></div>
+        </div>
+      </section>
+    );
+  }
 
   if (gate.kind === "running") {
     const activeStep = gate.steps.find((step) => step.status === "running");
@@ -33,7 +45,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="running" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
-            <BotFace role="reviewer" state="working" size={16} animated={animated} />
+            <BotFace role="reviewer" phaseSeed="reviewer" state="working" size={16} animated={animated} />
             <Loader2 size={14} className="spin" aria-hidden />
             {gate.title}
           </span>
@@ -63,7 +75,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="passed" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
-            <BotFace role="reviewer" state="idle" size={16} animated={animated} />
+            <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={16} animated={animated} />
             <Check size={14} aria-hidden />
             {gate.title}
           </span>
@@ -94,7 +106,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     return (
       <section className="gate-bar" data-state="selected" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
-          <BotFace role="reviewer" state="idle" size={16} animated={animated} />
+          <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={16} animated={animated} />
           <span className="pill">{gate.statusLabel}</span>
           <span className="gate-bar-detail">{gate.countLabel}</span>
           {selected ? <span className="gate-bar-main">{selected.title}</span> : null}
@@ -129,7 +141,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     <section className="gate-bar" data-state="error" aria-label="Task gate">
       <div className="gate-bar-row" role="alert">
         <span className="gate-bar-main">
-          <BotFace role="reviewer" state="failed" size={16} animated={animated} />
+          <BotFace role="reviewer" phaseSeed="reviewer" state="failed" size={16} animated={animated} />
           <X size={14} aria-hidden />
           {gate.title}
         </span>

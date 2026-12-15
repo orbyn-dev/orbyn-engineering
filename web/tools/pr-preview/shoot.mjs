@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Buffer } from "node:buffer";
+import { URL } from "node:url";
 import { createRequire } from "node:module";
 
 export const THEMES = ["light", "dark", "dim"];
@@ -55,6 +56,19 @@ const nameOf = (step) => (step.exact ? new RegExp(`^${escape(step.name)}$`) : st
 
 async function route(page, spec) {
   await page.route(spec.route, async (request) => {
+    if (spec.threadMarks) {
+      const response = await request.fetch();
+      const data = await response.json();
+      const { id, ...marks } = spec.threadMarks;
+      const mark = (thread) => thread.id === id ? { ...thread, lifecycle: { ...thread.lifecycle, ...marks } } : thread;
+      return request.fulfill({ response, json: Array.isArray(data) ? data.map(mark) : mark(data) });
+    }
+    if (spec.events) {
+      const last = Number(request.request().headers()["last-event-id"] ?? 0);
+      const body = spec.events.filter((row) => row.seq > last).map((row) => `id: ${row.seq}\ndata: ${JSON.stringify(row)}\n\n`).join("");
+      return request.fulfill({ contentType: "text/event-stream", body });
+    }
+    if (spec.json !== undefined) return request.fulfill({ json: spec.json });
     if (spec.delay) await new Promise((resolve) => setTimeout(resolve, spec.delay));
     if (spec.status) return request.fulfill({ status: spec.status, contentType: "application/json", body: JSON.stringify({ code: spec.code ?? "bad_gateway", message: "The forge did not answer." }) });
     return request.continue();
@@ -97,6 +111,9 @@ async function run(page, step) {
       await (step.selector ? page.locator(step.selector, step.text ? { hasText: step.text } : {}) : page.getByRole(step.role, { name: nameOf(step), exact: step.exact })).first().hover();
       await page.waitForTimeout(700);
       return;
+    case "select":
+      await page.getByRole("combobox", { name: step.label, exact: true }).selectOption(step.value);
+      return;
     case "fill":
       await page.getByLabel(step.label, { exact: step.exact }).fill(step.value);
       return;
@@ -110,6 +127,36 @@ async function run(page, step) {
     case "route":
       await route(page, step);
       return;
+    case "moveFocus":
+      await locatorFor(page, step).press(step.key);
+      await page.locator(`${step.target}:focus-visible`).waitFor({ state: "visible" });
+      return;
+    case "readHistory":
+      await page.locator(".transcript").evaluate((log) => { log.scrollTop = 0; });
+      await page.getByRole("button", { name: "Jump to latest" }).waitFor({ state: "visible" });
+      return;
+    case "resizePanel": {
+      if (![320, 380, 440, 520, 720, 900].includes(step.width)) throw new Error("Unsupported panel width");
+      const panel = page.getByRole("complementary", { name: "Thread context" });
+      const handle = panel.getByRole("separator", { name: "Resize panel" });
+      await handle.waitFor({ state: "visible" });
+      const edge = await handle.boundingBox();
+      const bounds = await panel.boundingBox();
+      if (!edge || !bounds) throw new Error("Panel resize handle is unavailable");
+      const y = edge.y + edge.height / 2;
+      await page.mouse.move(edge.x + edge.width / 2, y);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(bounds.x + bounds.width - step.width, y, { steps: 4 });
+      } finally {
+        await page.mouse.up();
+      }
+      await page.waitForFunction(
+        (width) => Math.round(document.querySelector('aside[aria-label="Thread context"]')?.getBoundingClientRect().width ?? 0) === width,
+        step.width,
+      );
+      return;
+    }
     case "offline":
       await page.context().setOffline(true);
       await page.waitForTimeout(300);
@@ -118,13 +165,18 @@ async function run(page, step) {
       await locatorFor(page, step).click({ button: "right" });
       await page.waitForTimeout(400);
       return;
-    case "file":
+    case "file": {
+      // A private draft must name the mock service that opened this editor, including its assigned port.
+      const content = step.sessionDraft
+        ? JSON.stringify({ ...step.sessionDraft, origin: new URL(page.url()).origin })
+        : step.content ?? "";
       await page
         .locator(step.selector ?? 'input[data-transcript-file]')
         .first()
-        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer: Buffer.from(step.content ?? "") });
+        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer: Buffer.from(content) });
       await page.waitForTimeout(600);
       return;
+    }
     case "drag":
       await fileDrag(page, step, false);
       return;
@@ -143,6 +195,7 @@ async function draw({ browser, app, id, frame, theme, out }) {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     const prefs = { welcomeDone: true, foldersNotice: false, theme: theme === "light" ? "light" : "dark", darkPreset: theme === "dim" ? "dim" : null };
+    if (frame.sidebarWidth !== undefined) prefs.sidebarWidth = frame.sidebarWidth;
     await page.addInitScript((value) => {
       try {
         if (!sessionStorage.getItem("__seeded")) {

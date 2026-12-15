@@ -23,8 +23,10 @@ function holdFetch() {
   return { pending, fetchMock, inFlight: () => pending.filter((entry) => !entry.signal?.aborted) };
 }
 
-// Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+// Flush pending microtasks without waiting on a real timer.
+const tick = async () => {
+  for (let i = 0; i < 25; i += 1) await Promise.resolve();
+};
 
 /** Answers everything that starts, including what only starts once a slot frees up. */
 async function finishAll(pending: Pending[]) {

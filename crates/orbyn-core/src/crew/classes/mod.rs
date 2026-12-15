@@ -34,9 +34,10 @@ pub use classify::{PathClasses, classify, classify_paths};
 pub use file::{BUILT_IN, ClassFile, FILE_MAX, base_commit, is_linked_worktree, read_class_file};
 pub use glob::{Glob, path_problem};
 
+pub(super) use file::pinned_ref;
 #[cfg(test)]
 pub(super) use file::{
-    ENGINES_MAX, GLOBS_MAX, NAME_MAX, REASON_MAX, RULES_MAX, parse as parse_file, pinned_ref,
+    ENGINES_MAX, GLOBS_MAX, NAME_MAX, REASON_MAX, RULES_MAX, parse as parse_file,
 };
 
 use orbyn_contracts::{Brief, Thread};
@@ -53,15 +54,30 @@ impl Core {
         brief: &Brief,
         record: bool,
     ) -> (Option<String>, PathClasses) {
+        self.crew_path_classes_at(lead, brief, record, None).await
+    }
+
+    /// A goal checks the integrated tree (including new files) against the original trusted rules.
+    pub(super) async fn crew_path_classes_at(
+        &self,
+        lead: &Thread,
+        brief: &Brief,
+        record: bool,
+        subject: Option<(&str, &str)>,
+    ) -> (Option<String>, PathClasses) {
         let root = std::path::Path::new(&lead.cwd);
-        let base = base_commit(root).await;
+        let base = match subject {
+            Some((baseline, _)) => Some(baseline.to_owned()),
+            None => base_commit(root).await,
+        };
+        let tree = subject.map(|(_, head)| head).or(base.as_deref());
         let file = read_class_file(root, base.as_deref()).await;
         let patterns: Vec<String> = brief
             .files
             .iter()
             .map(|grant| grant.path.as_str().to_owned())
             .collect();
-        let mut classes = classify(root, base.as_deref(), file, &patterns).await;
+        let mut classes = classify(root, tree, file, &patterns).await;
         let stored = match pin::stored(&self.store, &lead.project_id) {
             Ok(pin) => pin,
             Err(error) => {
@@ -98,11 +114,11 @@ impl Core {
                     );
                 }
                 // The default branch's rules are matched against the task's own tree, so leases and symlinks list the same files.
-                let side = classify(root, base.as_deref(), file, &patterns).await;
+                let side = classify(root, tree, file, &patterns).await;
                 classes = classes.with_pinned(pin.name, pin.commit, side);
             }
             pin::Decision::Unreadable { pin, file } => {
-                let side = classify(root, base.as_deref(), file, &patterns).await;
+                let side = classify(root, tree, file, &patterns).await;
                 classes = classes.with_pinned(pin.name, pin.commit, side);
             }
             pin::Decision::Blocked {

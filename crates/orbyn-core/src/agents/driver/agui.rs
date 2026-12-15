@@ -55,6 +55,11 @@ impl EngineDriver for AguiDriver {
                 goal_control: false,
                 decline_feedback: false,
                 permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
+                background_tasks: false,
+                stop_task: false,
+                steer: false,
+                fork: false,
+                revert: false,
             },
         }
     }

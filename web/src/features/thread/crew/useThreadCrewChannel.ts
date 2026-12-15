@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { handoffWindow, type LiveHandoff } from "./liveHandoff";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelState } from "../../../generated/ThreadChannelState";
@@ -17,7 +18,9 @@ import {
 } from "../../crew";
 
 export interface ThreadCrewChannel {
+  handoff?: LiveHandoff;
   bots: DelegatedBotSummary[];
+  goal?: ThreadBotsResponse["goal"];
   channelState: ThreadChannelState;
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
@@ -47,11 +50,16 @@ export function useThreadCrewChannel(
 ): ThreadCrewChannel {
   const crewFlag = useCrewFlag();
   const enabled = enabledOverride ?? crewFlag;
+  const [handoff, setHandoff] = useState<LiveHandoff>();
+  const [goalSnapshot, setGoalSnapshot] = useState<ThreadBotsResponse>();
   const [bots, setBots] = useState<DelegatedBotSummary[]>([]);
   const [channelState, setChannelState] = useState<ThreadChannelState>("idle");
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const lastWaitingRef = useRef<string>("");
   const refreshAbortRef = useRef<AbortController | null>(null);
+  const appliedSeqRef = useRef<number>(0);
+  const hasSseSnapshotRef = useRef<boolean>(false);
+  const sseEpochRef = useRef<number>(0);
 
   const applyBots = useCallback((nextBots: DelegatedBotSummary[], nextState: ThreadChannelState) => {
     const nextWaiting = waitingIdsOf(nextBots);
@@ -69,43 +77,88 @@ export function useThreadCrewChannel(
     refreshAbortRef.current?.abort();
     const abort = new AbortController();
     refreshAbortRef.current = abort;
+    const startedEpoch = sseEpochRef.current;
+    const startedSeq = appliedSeqRef.current;
+    const startedSnapshot = hasSseSnapshotRef.current;
     void getThreadBots(threadId, abort.signal)
       .then((res) => {
-        if (!abort.signal.aborted) applyBots(res.bots, res.state);
+        if (abort.signal.aborted) return;
+        setGoalSnapshot(res);
+        if (
+          sseEpochRef.current !== startedEpoch
+          || appliedSeqRef.current > startedSeq
+          || (!startedSnapshot && hasSseSnapshotRef.current)
+        ) {
+          return;
+        }
+        applyBots(res.bots, res.state);
       })
       .catch(() => undefined);
   }, [enabled, threadId, applyBots]);
 
   useEffect(() => {
+    setHandoff(undefined);
     setSelectedBotId(null);
     lastWaitingRef.current = "";
+    appliedSeqRef.current = 0;
+    hasSseSnapshotRef.current = false;
+    sseEpochRef.current = 0;
     refreshAbortRef.current?.abort();
     refreshAbortRef.current = null;
+    setGoalSnapshot(undefined);
     setBots([]);
     setChannelState("idle");
     if (!enabled) {
       return;
     }
 
-    const abort = new AbortController();
-    void getThreadBots(threadId, abort.signal)
-      .then((res) => {
-        if (!abort.signal.aborted) applyBots(res.bots, res.state);
-      })
-      .catch(() => undefined);
-
+    refresh();
+    let timer: number | undefined;
+    const live = handoffWindow(threadId);
+    let active = true;
+    const reset = () => {
+      if (!active) return;
+      live.reset();
+      setHandoff(undefined);
+    };
     const stop = subscribeThreadChannel(threadId, {
-      onSnapshot: (event) => applyBots(event.bots, event.state),
-      onUpdate: (event) => applyBots(event.bots, event.state),
+      onReset: reset,
+      onError: reset,
+      onSnapshot: (event, seq) => {
+        if (!active || event.thread_id !== threadId) return;
+        appliedSeqRef.current = typeof seq === "number" ? seq : 0;
+        hasSseSnapshotRef.current = true;
+        sseEpochRef.current += 1;
+        live.snapshot(event);
+        setHandoff(undefined);
+        applyBots(event.bots, event.state);
+      },
+      onUpdate: (event, seq) => {
+        if (!active || event.thread_id !== threadId) return;
+        if (typeof seq === "number" && seq <= appliedSeqRef.current) return;
+        if (typeof seq === "number") appliedSeqRef.current = seq;
+        sseEpochRef.current += 1;
+        const pair = live.update(event);
+        if (pair) setHandoff(pair);
+        applyBots(event.bots, event.state);
+      },
+      onEvent: () => {
+        if (!active || timer !== undefined) return;
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          refresh();
+        }, 300);
+      },
     });
 
     return () => {
-      abort.abort();
+      active = false;
+      window.clearTimeout(timer);
       refreshAbortRef.current?.abort();
       refreshAbortRef.current = null;
       stop();
     };
-  }, [threadId, enabled, applyBots]);
+  }, [threadId, enabled, applyBots, refresh]);
 
   const postToChannel = useCallback(
     async (body: ThreadPostRequest): Promise<ThreadPostDecision> => {
@@ -138,6 +191,8 @@ export function useThreadCrewChannel(
 
   return {
     bots,
+    handoff: enabled && handoff?.threadId === threadId ? handoff : undefined,
+    goal: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.goal : null,
     channelState,
     selectedBotId,
     setSelectedBotId,

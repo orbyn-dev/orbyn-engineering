@@ -7,9 +7,16 @@ import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { PullLinkPreview } from "./PullLinkPreview";
 import { MarkdownThreadContext } from "./MarkdownMedia";
+import { FileTypeIcon } from "../icons/fileIcon";
 import { pullNumberOf } from "./pullLink";
 
 const HOVER_DELAY_MS = 350;
+
+/** A transcript supplies its own source navigation, including side chats and worker sessions. */
+export const MarkdownSourceContext = createContext<{
+  threadId: string | null;
+  open(threadId: string | null, path: string, line: number | null, raw: string, repoId?: string): void;
+} | null>(null);
 
 /** The project whose pull request links this prose can preview. */
 export const MarkdownProjectContext = createContext<string | null>(null);
@@ -40,17 +47,37 @@ export function ThreadLink({ id, children }: { id: string; children: ReactNode }
 const inRepository = (path: string) =>
   !(path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\"));
 
-export function FileLink({ path, line, children }: { path: string; line: number | null; children: ReactNode }) {
+export function FileLink({
+  path,
+  line,
+  raw = path,
+  inlineCode = false,
+  children,
+}: {
+  path: string;
+  line: number | null;
+  raw?: string;
+  inlineCode?: boolean;
+  children: ReactNode;
+}) {
+  const source = useContext(MarkdownSourceContext);
   const revealFile = useUi((state) => state.revealFile);
   // Drawn inside another repository's file, the link names that repository's path: the same path in the thread's own
   // checkout is a different file, so the tab it opens carries the repo_id the viewer was given.
   const repoId = useContext(MarkdownThreadContext)?.repoId;
   return (
-    <button type="button" className="md-file-link" title={line ? `${path}:${line}` : path} onClick={() => {
-      const route = parseRoute(window.location.hash);
-      const thread = route.name === "thread" ? useWorkspace.getState().threads[route.id] : null;
-      if (thread) revealFile(path, line, { threadId: thread.id, cwd: thread.cwd }, inRepository(path) ? repoId : undefined);
-    }}>
+    <button
+      type="button"
+      className={inlineCode ? "md-file-link md-file-link-code" : "md-file-link"}
+      title={line ? `${path}:${line}` : path}
+      onClick={() => {
+        if (source) return source.open(source.threadId, path, line, raw, inRepository(path) ? repoId : undefined);
+        const route = parseRoute(window.location.hash);
+        const thread = route.name === "thread" ? useWorkspace.getState().threads[route.id] : null;
+        if (thread) revealFile(path, line, { threadId: thread.id, cwd: thread.cwd }, inRepository(path) ? repoId : undefined);
+      }}
+    >
+      <FileTypeIcon path={path} size={inlineCode ? 12 : 13} className="md-file-icon" />
       {children}
     </button>
   );

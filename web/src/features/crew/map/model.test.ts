@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expectTypeOf, expect, it } from "vitest";
 import type { FlowFact } from "../../../generated/FlowFact";
 import type { FlowMessage } from "../../../generated/FlowMessage";
@@ -6,7 +7,7 @@ import type { FlowNodeTokens } from "../../../generated/FlowNodeTokens";
 import type { FlowEdge } from "../../../generated/FlowEdge";
 import type { FlowSendMessageBody } from "../../../generated/FlowSendMessageBody";
 import type { FlowSendMessageResult } from "../../../generated/FlowSendMessageResult";
-import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingLifecycleBadge, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, subagentsWord, swimLayout, treeLayout } from "./model";
+import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingLifecycleBadge, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, swimLayout, treeLayout } from "./model";
 
 describe("the node's words", () => {
   it("words a task's state, with Needs you the only amber, Failed red and the lead plain", () => {
@@ -37,11 +38,6 @@ describe("the node's words", () => {
     expect(engineProblem("codex", "broken")).toBe("codex: Broken");
     // For the two without a frame, the banner carries the same word as the chip.
     for (const status of ["sign_in_unconfirmed", "broken"] as const) expect(engineProblem("x", status)).toContain(engineStatusWord(status));
-  });
-
-  it("says an engine does not report its subagents, and says nothing else about the ones that do", () => {
-    expect(subagentsWord("not_reported")).toBe("Subagents not reported");
-    expect(subagentsWord("reported")).toBeNull();
   });
 
   it("words the lease, the model and the order", () => {

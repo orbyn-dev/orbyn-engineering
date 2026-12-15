@@ -143,6 +143,19 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
 /// session rules decide the rest.
 pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     let mut agent = agent.clone();
+    let mode_env = crate::agents::engines::known::mode_env(
+        agent.known.map_or(agent.id.as_str(), |known| known.id),
+        spec.mode,
+    );
+    if !mode_env.is_empty() {
+        crate::agents::agent_access::merge_env(
+            &mut agent.env,
+            mode_env
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+        );
+    }
     crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
     let mut options = Map::new();
     options.insert("agent".into(), agent.json()?);

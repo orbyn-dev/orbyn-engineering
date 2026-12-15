@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { SettingsPage } from "./SettingsPage";
@@ -26,15 +25,9 @@ function observeWidth(width: number) {
 
 describe("the phone settings chip row (pb-k55-chips)", () => {
   it("reveals the chip that keyboard focus reaches, not only the open page", async () => {
-    const user = userEvent.setup();
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const advanced = within(nav).getByRole("button", { name: "Advanced" });
-    expect(advanced).toHaveAttribute("aria-expanded", "false");
-    expect(within(nav).queryByRole("link", { name: "Archive" })).toBeNull();
-    await user.click(advanced);
-    expect(advanced).toHaveAttribute("aria-expanded", "true");
-    const last = within(nav).getByRole("link", { name: "Archive" });
+    const last = within(nav).getByRole("link", { name: "Account & usage" });
     vi.mocked(Element.prototype.scrollIntoView).mockClear();
     last.focus();
     // The browser scrolls a focused chip only when it is wholly outside the row; a chip the end of the row
@@ -43,15 +36,31 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
   });
 
-  it("auto-expands Advanced when rendered on an Advanced section", async () => {
-    render(<SettingsPage section="archive" onClose={() => undefined} />);
+  it("shows the six groups and the current group’s pages without mixing in history", async () => {
+    render(<SettingsPage section="chat" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("button", { name: "Advanced" })).toHaveAttribute("aria-expanded", "true");
-    expect(within(nav).getByRole("link", { name: "Archive" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
+      "General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage",
+    ]);
+    expect(within(nav).getByRole("link", { name: "Chat & Code" })).toHaveAttribute("aria-current", "page");
+    const details = screen.getByRole("navigation", { name: "Settings pages" });
+    expect(within(details).getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+    expect(within(details).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
+    expect(within(details).queryByRole("link", { name: "Worktrees" })).toBeNull();
+  });
+
+  it("opens Providers from Connections & access and keeps the Connections deep link", async () => {
+    render(<SettingsPage section="connections" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("link", { name: "Connections & access" })).toHaveAttribute("href", "#/settings/providers");
+    const pages = screen.getByRole("navigation", { name: "Settings pages" });
+    const connections = within(pages).getByRole("link", { name: "Connections" });
+    expect(connections).toHaveAttribute("href", "#/settings/connections");
+    expect(connections).toHaveAttribute("aria-current", "page");
   });
 
   it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {
-    const pages = readCss("styles/pages.css");
+    const pages = readCss("features/settings/styles/settings-extras.css");
     expect(pages).toContain("@media (max-width: 640px)");
     expect(pages).not.toMatch(/@media\s*\(max-width:\s*599px\)/);
 

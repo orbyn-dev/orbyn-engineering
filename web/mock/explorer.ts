@@ -93,14 +93,24 @@ export function createExplorerMock(getProjects: () => Project[], getThreads: () 
     const project = getProjects().find((one) => one.id === seg[2]);
     if (!project) return err(404, "not_found", "Project not found.");
     const all = worktreesOf(project);
+    for (const row of all.worktrees) {
+      if (row.read_only_reason !== "missing") row.checkout_revision = "mock-" + row.id;
+    }
     if (!seg[4]) return { status: 200, body: all };
     const worktree = all.worktrees.find((one) => one.id === seg[4]);
     if (!worktree) return err(404, "not_found", "That worktree isn't in this project.");
     if (worktree.read_only_reason === "missing") return err(404, "not_found", "That worktree's folder is gone.");
     const path = query.get("path") ?? "";
+    if (seg[5] === "files" && seg[6] === "content") {
+      const file = filesOf(project.id).find(([name]) => name === path);
+      if (!file || file[1] === "deleted") return err(404, "not_found", "File not found.");
+      const content = `// ${path}\n// ${worktree.branch ?? worktree.name}\nexport const answer = 42\n`;
+      return { status: 200, body: { path, content, size: content.length, revision: "mock", binary: false, truncated: false, read_only: worktree.read_only } };
+    }
     if (seg[5] === "tree") {
-      const entries = level(filesOf(project.id), path);
-      const body: ExplorerTree = { worktree_id: worktree.id, path, entries, ...count(project.id, path, entries.length), changes: "ready", read_only: worktree.read_only };
+      const filter = query.get("filter")?.toLowerCase();
+      const entries = level(filesOf(project.id), path).filter(entry => !filter || entry.name.toLowerCase().includes(filter));
+      const body: ExplorerTree = { worktree_id: worktree.id, path, entries, ...count(project.id, filter ? "" : path, entries.length), changes: "ready", read_only: worktree.read_only };
       return { status: 200, body };
     }
     if (seg[5] === "file") {

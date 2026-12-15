@@ -20,8 +20,7 @@ strip_credits: boolean,
 remove_agent_credits?: boolean, 
 /**
  * The head commit the person saw. The forge refuses the merge if the branch has moved on.
- * Only GitHub and GitLab (not a rebase) are fully guarded: the forge itself refuses a moved head.
- * For Azure, Forgejo, Bitbucket and a GitLab rebase the service reads the head just before the
- * merge and refuses a mismatch, which leaves a small window between that read and the merge.
+ * Azure and Forgejo via gt send this commit to the host. A GitLab rebase
+ * relies on a preflight read, leaving a race before the operation.
  */
 expected_head?: string, };

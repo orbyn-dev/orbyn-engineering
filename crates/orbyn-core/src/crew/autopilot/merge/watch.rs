@@ -62,7 +62,7 @@ impl<'a> Bisect<'a> {
     fn publish(&self) {
         #[cfg(test)]
         bisect_spy::record(&self.progress);
-        if let Ok(mut slot) = self.core.crew_bisect.lock() {
+        if let Ok(mut slot) = self.core.crew.bisect.lock() {
             *slot = Some(self.progress.clone());
         }
     }
@@ -113,7 +113,7 @@ struct BisectGuard<'a>(&'a Core);
 
 impl Drop for BisectGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.0.crew_bisect.lock() {
+        if let Ok(mut slot) = self.0.crew.bisect.lock() {
             *slot = None;
         }
     }
@@ -340,7 +340,7 @@ impl Core {
         target: &MergeTarget,
         now: i64,
     ) -> Result<WatchOutcome> {
-        let _one_at_a_time = self.crew_merges.lock().await;
+        let _one_at_a_time = self.crew.merges.lock().await;
         let (repo, branch) = (
             target.repo.to_string_lossy().into_owned(),
             target.branch.clone(),

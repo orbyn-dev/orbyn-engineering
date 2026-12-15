@@ -225,15 +225,39 @@ Files id saved before it is dropped. Choosing a Crew view opens or focuses the C
 
 ## Settings
 
-Settings is a page in the frame's main area, not a dialog. A 260px section list sits on
-the left: "Find a setting" search (it lists matching settings and reveals the chosen
-row), then General, Account (when the sign-in gate is on), Connections (`#2982`, read-only), Appearance, Chat, Diffs & pull requests and Keybindings, the Agents group (Providers, Tools and connectors, Threads, Scheduled tasks, Crew when `crew_preview` is on, Secrets), the Code group (Projects, Source control, Worktrees, Browser), then Maintenance, Labs, About and Archive.
-The open section shows a 22px title with a close button, an optional scope line ("Applying settings for"
-a project, or "Applies to this computer" in General), then rows: 52px, a label with a small
-description at the left, the control at the right, one hairline between rows. Toggles are 30x18
-switches; Theme is System, Light, Dark and Dim (Dim is the dark theme with the Dim preset);
-Layout is three cards (Console, Ledger, Reading) with a small plan of each. Escape or the
-close button returns to the page behind. The page is a labelled region, not a dialog.
+The [Settings frame](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html#eng2-settings)
+keeps Settings in the main area of the app. Its search field stays above six groups.
+At 640px and below, the same links form a scrolling strip.
+
+| Group | Pages in order |
+| --- | --- |
+| App & account | General, Account, Appearance, Keybindings, About |
+| Chat & history | Chat, Threads, Archive |
+| Projects & code review | Projects, Source control, Diffs & pull requests, Worktrees |
+| Agents & automation | Providers, Crew, Scheduled tasks |
+| Connections & access | Connections, Tools and connectors, Browser, Secrets |
+| Maintenance & experiments | Maintenance, Labs |
+
+Account requires the sign-in gate. Crew requires Crew Preview. Search uses the same
+gates and respects device and permission availability. An unavailable page opens
+General with a notice. Connections reports local status. Tools and connectors
+manages integrations.
+
+In [search and recovery](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html#eng2-settings-search),
+“PR”, “shortcut” and “bot” lead to Diffs & pull requests, Keybindings and Crew.
+A result shows its group and section. Selecting it closes the list and focuses
+the highlighted row without editing it. Existing section addresses, row links
+and the current project and checkout stay valid. Escape clears a search before
+closing Settings.
+
+The open page keeps its breadcrumb, title and applicable scope controls. A row
+places its label and description on the left and its control on the right, wrapping
+the control underneath when space runs out. Scoped preferences show the source
+reported by the service, even when an override matches the default. The layer
+button opens the full chain. **Use inherited value** removes a project override.
+A save reports progress and success on its own row. A failed edit can be retried
+against the original revision and membership. A conflict requires a reload.
+Controls with their own dialogs keep their confirmation and recovery flows.
 
 ## Planned with the Orbyn platform
 

@@ -1,0 +1,116 @@
+/* Local-only bundled Semantic VCS (sem) status card (Pass 606 · Settings → Advanced → Maintenance). */
+.sem-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 12px 13px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+}
+
+.sem-status-card:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.sem-status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sem-status-title {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sem-status-title b {
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sem-status-offline-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--color-green) 24%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--color-greenSoft);
+  color: var(--color-green);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sem-status-right {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.sem-status-ver {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  font-variant-ligatures: none;
+  white-space: nowrap;
+}
+
+.sem-status-muted-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  font-variant-ligatures: none;
+  white-space: nowrap;
+}
+
+.sem-status-verify {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 9px;
+  font-size: var(--text-caption);
+}
+
+.sem-status-sub {
+  margin: 0;
+  color: var(--color-textSoft);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+.sem-status-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-kbd);
+  font-variant-ligatures: none;
+}

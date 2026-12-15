@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { Info, TriangleAlert } from "lucide-react";
 import { ApiFailure } from "../../api/client";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { libraryApi } from "./api";
 import type { EnvSet } from "./contract";
 import { plain } from "./model";
@@ -58,8 +58,8 @@ export function ApplyEnvSetDialog({ set, threadId, onApplied, onClose }: {
       onClose={onClose}
       className="lib-dialog"
       footer={<>
-        <Button onClick={onClose} disabled={busy}>{done ? "Close" : "Cancel"}</Button>
-        {done ? null : <Button tone="primary" busy={busy} disabled={!canApply} onClick={() => void apply()}>Apply</Button>}
+        <NativeButton variant="secondary" onClick={onClose} disabled={busy}>{done ? "Close" : "Cancel"}</NativeButton>
+        {done ? null : <NativeButton variant="primary" busy={busy} disabled={!canApply} onClick={() => void apply()}>Apply</NativeButton>}
       </>}
     >
       <div className="lib-form">
@@ -74,12 +74,12 @@ export function ApplyEnvSetDialog({ set, threadId, onApplied, onClose }: {
           )}
         </div>
         <div className="lib-apply-banner" role="note">
-          <Info size={14} aria-hidden />
+          <Info size={14} strokeWidth={1.5} aria-hidden />
           <span>Applies to a new thread terminal until closed. Values stay off disk and are masked in output when matched.</span>
         </div>
         {missingKeys.length > 0 ? (
           <div className="lib-apply-banner warn" role="note" data-testid="apply-missing-keys">
-            <TriangleAlert size={14} aria-hidden />
+            <TriangleAlert size={14} strokeWidth={1.5} aria-hidden />
             <span>
               <strong>{missingKeys.length} {missingKeys.length === 1 ? "variable has" : "variables have"} no value here:</strong>{" "}
               <code>{missingKeys.map((key) => plain(key, 80)).join(", ")}</code>.{" "}

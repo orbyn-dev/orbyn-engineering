@@ -4,6 +4,7 @@ import { onShellChange } from "../../api/shell";
 import { parseRoute } from "../../product/state/route";
 import { useCommand } from "../../product/shell/shortcuts";
 import { useUi } from "../../product/state/ui";
+import { useIdeMode } from "../../features/ide";
 import { onShellEvent } from "./events";
 
 beforeEach(() => {
@@ -58,4 +59,23 @@ describe("onShellEvent", () => {
     onShellEvent({ type: "failed", message: "Could not open the link." });
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Could not open the link."]);
   });
+});
+
+it.each([false, true])("blocks parked Chat menu commands in Code (native=%s)", (native) => {
+  const { localMode, status } = useIdeMode.getState();
+  const handler = vi.fn(() => true);
+  const hook = renderHook(() => useCommand("thread.stop", handler));
+  try {
+    useIdeMode.setState({ localMode: "ide", status: native ? {
+      available: true, mode: "ide", dock: "docked", host: null, project_id: null,
+      worktree_path: null, active_file: null, reason: null,
+    } : null });
+    onShellEvent({ type: "command", command: "thread.stop" });
+    onShellEvent({ type: "command", command: "usage.open" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe("");
+  } finally {
+    hook.unmount();
+    useIdeMode.setState({ localMode, status });
+  }
 });

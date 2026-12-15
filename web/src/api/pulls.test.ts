@@ -36,6 +36,16 @@ describe("a refresh the person pressed", () => {
     return () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
   };
 
+  it("refreshes file marks and failed checks in the selected repository", async () => {
+    const seen = urls();
+    await pullsIn("second repo").files("p", 7, undefined, undefined, true);
+    await pullsIn("second repo").checks("p", 7, undefined, undefined, true);
+    expect(seen()).toEqual([
+      "/api/projects/p/pulls/7/files?refresh=1&repo_id=second%20repo",
+      "/api/projects/p/pulls/7/checks?refresh=1&repo_id=second%20repo",
+    ]);
+  });
+
   it("asks for a real read of the list, the detail and the forges", async () => {
     const seen = urls();
     await pullsApi.list("open", "", undefined, undefined, true);
@@ -183,4 +193,71 @@ describe("the thread pull request calls and repo_id", () => {
       "/api/threads/t/pulls/4/watch?repo_id=r%2F1",
     ]);
   });
+});
+
+it("includes the displayed head on scoped reviews and comments only", async () => {
+  const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  await pullsIn("r2", "seen").review("p", 7, "approve", "");
+  await pullsIn(undefined, "seen").comment("p", 7, "Looks good");
+  await pullsIn().comment("p", 7, "Legacy");
+  const sent = fetchMock.mock.calls as unknown as [string, RequestInit][];
+  expect(sent[0]![0]).toContain("/review?repo_id=r2");
+  expect(sent.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+    { event: "approve", body: "", comments: [], expected_head: "seen" },
+    { body: "Looks good", expected_head: "seen" },
+    { body: "Legacy" },
+  ]);
+});
+
+it("binds forced and subsequent checks to the displayed head without changing legacy URLs", async () => {
+  const fetchMock = vi.fn(async () => new Response("[]", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const repo = pullsIn("second repo");
+  await repo.checks("p", 7, undefined, undefined, true, "seen");
+  await repo.checks("p", 7, undefined, undefined, false, "seen");
+  await repo.checks("p", 7);
+  expect((fetchMock.mock.calls as unknown as [string][]).map(([url]) => url)).toEqual([
+    "/api/projects/p/pulls/7/checks?refresh=1&expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/checks?expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/checks?repo_id=second%20repo",
+  ]);
+});
+
+it("pins file reads and viewed writes in the selected repo and preserves legacy writes", async () => {
+  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response("[]", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const repo = pullsIn("second repo");
+  await repo.files("p", 7, undefined, undefined, true, "seen");
+  await repo.files("p", 7, undefined, undefined, false, "seen");
+  const scope = { expected_head: "seen", viewed_scope: "opaque" };
+  await repo.setViewed("p", 7, ["a.ts"], true, undefined, scope);
+  await pullsApi.setViewed("p", 7, ["a.ts"], false);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    "/api/projects/p/pulls/7/files?refresh=1&expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/files?expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/viewed?repo_id=second%20repo",
+    "/api/projects/p/pulls/7/viewed",
+  ]);
+  expect(fetchMock.mock.calls.slice(2).map(([, init]) => JSON.parse(init.body as string))).toEqual([
+    { paths: ["a.ts"], viewed: true, ...scope },
+    { paths: ["a.ts"], viewed: false },
+  ]);
+});
+
+it("reads and changes Azure Boards links only on the selected pull and repository", async () => {
+  const calls = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+  vi.stubGlobal("fetch", calls);
+  const selected = pullsIn("other repo");
+  const change = { id: 318, linked: true, head_sha: "head", scope: "selected" };
+  await selected.workItems("p 1", 42);
+  await selected.setWorkItem("p 1", 42, change);
+  await pullsIn().workItems("p 1", 42);
+  const path = "/api/projects/p%201/pulls/42/work-items";
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    [path + "?repo_id=other%20repo", "GET"],
+    [path + "?repo_id=other%20repo", "POST"],
+    [path, "GET"],
+  ]);
+  expect(JSON.parse(calls.mock.calls[1]![1].body as string)).toEqual(change);
 });

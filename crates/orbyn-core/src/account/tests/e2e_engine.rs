@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use orbyn_contracts::{
     AccountApprovalState, AccountSignInOutcome, EngineUsage, ProviderInstance, ThreadUsage,
@@ -142,24 +142,25 @@ fn device(dir: &TempDir, name: &str, url: &str) -> Core {
 /// Waits until `ready` holds, waking both workers as it goes: the Engine pushes no notice to a
 /// device, so a device learns of the other's change when its worker next runs.
 async fn settle(what: &str, cores: &[&Core], ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
+    crate::testing::poll_until_async(PATIENCE, || async {
         if ready() {
-            return;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
+        for core in cores {
+            core.account.sync_now().await.unwrap();
+        }
+        ready().then_some(())
+    })
+    .await
+    .unwrap_or_else(|| {
+        panic!(
             "{what}: not there after {PATIENCE:?}; status {:?}",
             cores
                 .iter()
                 .map(|core| core.account.status().state)
                 .collect::<Vec<_>>()
-        );
-        for core in cores {
-            core.account.sync_now().await.unwrap();
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+        )
+    });
 }
 
 async fn engine_url_if_ready() -> Option<String> {
@@ -188,14 +189,11 @@ async fn sign_up_first_device(core: &Core, email: &str, pw: &impl Fn() -> Passwo
         .start_sign_up(&invite, email, pw())
         .await
         .unwrap();
-    let deadline = Instant::now() + PATIENCE;
-    let code = loop {
-        if let Some(code) = email_code_in(&local_sh(&["codes", "10m"]), email) {
-            break code;
-        }
-        assert!(Instant::now() < deadline, "the worker logged no email code");
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
+    let code = crate::testing::poll_until(PATIENCE, || {
+        email_code_in(&local_sh(&["codes", "10m"]), email)
+    })
+    .await
+    .expect("the worker logged no email code");
     core.account.verify_email_code(&code).await.unwrap();
     assert_eq!(core.account.devices().await.unwrap().len(), 1);
 }
@@ -205,17 +203,11 @@ async fn approve_device(approver: &Core, joiner: &Core, email: &str, pw: &impl F
         joiner.account.sign_in(email, pw()).await.unwrap(),
         AccountSignInOutcome::AwaitingApproval
     );
-    let deadline = Instant::now() + PATIENCE;
-    let request = loop {
-        if let Some(request) = approver.account.approval_requests().await.unwrap().pop() {
-            break request;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "approver never saw joiner's request"
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    };
+    let request = crate::testing::poll_until_async(PATIENCE, || async {
+        approver.account.approval_requests().await.unwrap().pop()
+    })
+    .await
+    .expect("approver never saw joiner's request");
     let action = ConfirmFor::ApproveDevice(request.id.clone());
     let nonce = approver
         .account
@@ -237,18 +229,18 @@ async fn approve_device(approver: &Core, joiner: &Core, email: &str, pw: &impl F
             result
         },
         async {
-            let deadline = Instant::now() + PATIENCE;
-            loop {
+            crate::testing::poll_until_async(PATIENCE, || async {
                 let view = joiner.account.poll_approval().await.unwrap().unwrap();
                 if view.state == AccountApprovalState::EnterDigits {
-                    return Some(view);
+                    return Some(Some(view));
                 }
                 if approver_failed.load(std::sync::atomic::Ordering::SeqCst) {
-                    return None;
+                    return Some(None);
                 }
-                assert!(Instant::now() < deadline, "joiner was never allowed");
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
+                None
+            })
+            .await
+            .expect("joiner was never allowed")
         }
     );
     let approved = approved.unwrap_or_else(|error| panic!("approver could not approve: {error:?}"));
@@ -299,7 +291,11 @@ async fn two_devices_of_one_account_follow_each_other_and_merge_after_being_apar
     a.account.pause_sync().await.unwrap();
     b.account.pause_sync().await.unwrap();
     set(&a, KEY, json!("light"));
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    let t0 = crate::util::unix_now_ms();
+    let _ = crate::testing::poll_until(Duration::from_millis(50), || {
+        (crate::util::unix_now_ms() > t0).then_some(())
+    })
+    .await;
     set(&b, KEY, json!("system"));
     assert_eq!((waiting(&a), waiting(&b)), (1, 1));
     // Back online: B's edit reaches the account first; A then meets it with its own still queued.
@@ -471,8 +467,7 @@ async fn three_pcs_sync_encrypted_usage_snapshots_across_all_providers() {
     })
     .await;
 
-    let deadline = Instant::now() + PATIENCE;
-    loop {
+    crate::testing::poll_until_async(PATIENCE, || async {
         a.sync_usage_now().await.unwrap();
         b.sync_usage_now().await.unwrap();
         c.sync_usage_now().await.unwrap();
@@ -480,20 +475,22 @@ async fn three_pcs_sync_encrypted_usage_snapshots_across_all_providers() {
             && b.store.list_peer_usage_snapshots().unwrap().len() == 2
             && c.store.list_peer_usage_snapshots().unwrap().len() == 2
         {
-            break;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
+        a.account.sync_now().await.unwrap();
+        b.account.sync_now().await.unwrap();
+        c.account.sync_now().await.unwrap();
+        None
+    })
+    .await
+    .unwrap_or_else(|| {
+        panic!(
             "peer usage snapshots did not settle across all 3 PCs (a={}, b={}, c={})",
             a.store.list_peer_usage_snapshots().unwrap().len(),
             b.store.list_peer_usage_snapshots().unwrap().len(),
             c.store.list_peer_usage_snapshots().unwrap().len(),
-        );
-        a.account.sync_now().await.unwrap();
-        b.account.sync_now().await.unwrap();
-        c.account.sync_now().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+        )
+    });
 
     let settings = default_settings();
     let combined = a
@@ -505,7 +502,11 @@ async fn three_pcs_sync_encrypted_usage_snapshots_across_all_providers() {
     assert_eq!(combined.selected_device.as_deref(), Some("all"));
 
     let names: Vec<&str> = combined.engines.iter().map(|e| e.engine.as_str()).collect();
-    let mut expected_order: Vec<&str> = FIRST_CLASS_PROVIDERS.to_vec();
+    let mut expected_order: Vec<&str> = FIRST_CLASS_PROVIDERS
+        .iter()
+        .copied()
+        .filter(|id| *id != "gemini")
+        .collect();
     expected_order.push("acme-acp");
     assert_eq!(names, expected_order);
 
@@ -587,3 +588,5 @@ async fn three_pcs_sync_encrypted_usage_snapshots_across_all_providers() {
     c.account.sign_out(true).await.unwrap();
     assert!(a.store.list_peer_usage_snapshots().unwrap().is_empty());
 }
+
+mod compute;

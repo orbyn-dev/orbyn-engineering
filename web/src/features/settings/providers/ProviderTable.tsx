@@ -1,5 +1,6 @@
-import { Check, ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import { ApiFailure } from "../../../api/client";
 import { listProviders, queryPreferences, updatePreferences } from "../api";
 import type { ProviderEntry } from "../../../generated/ProviderEntry";
 import type { ProviderList } from "../../../generated/ProviderList";
@@ -8,8 +9,10 @@ import type { EngineStatus } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
-import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
+import { useWorkspace } from "../../../product/state/workspace";
+import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeButton, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
 import type { InstanceStore } from "./ProviderInstances";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
@@ -49,17 +52,17 @@ function useProvidersInUse() {
 
 /** The status cell: what the person has to do, else that the provider is ready. A listed engine that was not found says so through its label. */
 function Status({ engine, labelled, entry }: { engine: EngineStatus; labelled: boolean; entry?: ProviderEntry }) {
-  if (!engine.installed) return labelled ? null : <span className="set-pill warn">Not found</span>;
+  if (!engine.installed) return labelled ? null : <StatusPill tone="failed" label="Not found" />;
   // A failed start the service reported beats "Ready"; the label chip for it is not drawn a second time (see `Labels`).
   const startFailed = engine.start_issue?.kind === "failed" || entry?.labels.includes("start_failed");
-  if (startFailed) return <span className="set-pill warn">Start failed</span>;
+  if (startFailed) return <StatusPill tone="failed" label="Start failed" />;
   if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out")) {
-    return <span className="set-pill dot">Signed out</span>;
+    return <StatusPill tone="waiting" label="Signed out" />;
   }
   // Found but unable to start beats Ready and Update; its chip is not drawn a second time (see `Labels`).
-  if (entry?.labels.includes("cant_start")) return <span className="set-pill warn">{LABEL_TEXT.cant_start}</span>;
-  if (engine.latest && engine.version && engine.latest !== engine.version) return <span className="set-pill">Update {engine.latest}</span>;
-  return <span className="set-pill"><Check size={13} aria-hidden />Ready</span>;
+  if (entry?.labels.includes("cant_start")) return <StatusPill tone="failed" label={LABEL_TEXT.cant_start} />;
+  if (engine.latest && engine.version && engine.latest !== engine.version) return <StatusPill tone="waiting" label={`Update ${engine.latest}`} />;
+  return <StatusPill tone="done" label="Ready" />;
 }
 
 /** An instance is named `Provider · Name`: the provider leads the row, and the instance's own name opens the line under it. */
@@ -75,13 +78,19 @@ const subtitle = (engine: EngineStatus, note?: string | null) => {
   return [rowNames(engine).label, via ?? (engine.tier === "acp" ? null : who), note].filter(Boolean).join(" · ") || null;
 };
 
+function labelTone(label: VisibleProviderLabel): StatusPillTone {
+  if (label === "not_found" || label === "cant_start" || label === "start_failed") return "failed";
+  if (label === "signed_out") return "waiting";
+  return "idle";
+}
+
 /** The labels the service gives a provider: what Orbyn has not seen or cannot control. */
 function Labels({ entry, showsCantStart = false }: { entry: ProviderEntry | undefined; showsCantStart?: boolean }) {
   // Signed out, Start failed and Can’t start are the Status cell's words where it draws them, so they are not repeated as chips.
   // Unbuilt "planned" chips are omitted in shipping UI.
   return <>{entry?.labels
     .filter((label): label is VisibleProviderLabel => label !== "planned" && label !== "signed_out" && label !== "start_failed" && !(showsCantStart && label === "cant_start"))
-    .map((label) => <span key={label} className="set-pill dot">{LABEL_TEXT[label]}</span>)}</>;
+    .map((label) => <StatusPill key={label} tone={labelTone(label)} label={LABEL_TEXT[label]} />)}</>;
 }
 
 /** The grouped list, read again whenever the engines change. `null` until the service answers or when it cannot. */
@@ -102,6 +111,10 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   catalog?: ProviderList | null;
 }) {
   const inUse = useProvidersInUse();
+  const threads = useWorkspace((state) => state.threads);
+  const refreshEngines = useWorkspace((state) => state.refreshEngines);
+  const pushToast = useUi((state) => state.pushToast);
+  const [removing, setRemoving] = useState<EngineStatus | null>(null);
   const row = inUse.row;
   const all = inUse.scope?.catalog?.selection.kind === "all_projects";
   const head = (
@@ -125,23 +138,44 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     const accessibleName = engine.name;
     const instance = store.instances.find((candidate) => candidate.id === engine.id);
     const openable = hasProviderDetail(engine) && (entry?.openable ?? true);
+    const removableLocalAcp = instance?.driver === "_local_acp" && !openable;
+    const running = removableLocalAcp ? Object.values(threads).find((t) => t.engine === engine.id && t.active_run !== null) : undefined;
+    const runningReason = running ? `A thread is running on ${engine.name}: “${running.title}”. Stop it, then remove it.` : null;
     const signedOutCommand = engine.installed
       && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out"))
       ? engine.sign_in_command
       : null;
+    const preview = isPreviewProvider(engine);
+    const isDeepSeek = (engine.instance_of ?? engine.id) === "deepseek";
+    const installHint = !engine.installed && isDeepSeek
+      ? (engine.install_command ?? "npm i -g @deepseek-ai/dsh")
+      : null;
     const statusNode = <Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />;
     const labelsNode = <Labels entry={entry} showsCantStart={engine.installed} />;
+    const switchLabel = !engine.instance_of && engine.id === "claude" ? "Use Claude" : `Use ${accessibleName}`;
     const inUseSwitch = row ? (
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={!engine.instance_of && engine.id === "claude" ? "Use Claude" : `Use ${accessibleName}`}
-        aria-checked={row.mixed ? "mixed" : !inUse.off.includes(engine.id)}
-        ref={(element) => { if (element) element.indeterminate = row.mixed; }}
-        checked={!row.mixed && !inUse.off.includes(engine.id)}
-        disabled={inUse.blocked}
-        onChange={(event) => void inUse.set(engine.id, event.target.checked)}
-      />
+      row.mixed ? (
+        <button
+          type="button"
+          role="switch"
+          aria-label={switchLabel}
+          aria-checked="mixed"
+          disabled={inUse.blocked}
+          className="native-toggle-track"
+          data-checked="mixed"
+          onClick={() => void inUse.set(engine.id, true)}
+        >
+          <span className="native-toggle-thumb" aria-hidden="true" />
+        </button>
+      ) : (
+        <ToggleSwitch
+          checked={!inUse.off.includes(engine.id)}
+          onChange={(checked) => void inUse.set(engine.id, checked)}
+          label={switchLabel}
+          disabled={inUse.blocked}
+          className="setting-toggle-bare"
+        />
+      )
     ) : null;
     if (!engine.instance_of && engine.id === "claude") {
       return (
@@ -171,15 +205,36 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
           </span>
         </span>
         <span role="cell">
-          {openable
-            ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
-            : <span className="name">{title}</span>}
+          <span className="prov-name-row">
+            {openable
+              ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
+              : <span className="name">{title}</span>}
+            {preview ? <StatusPill tone="preview" label="Preview" /> : null}
+          </span>
           {note ? <span className="sub">{note}</span> : null}
+          {isDeepSeek ? <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span> : null}
+          {installHint ? <span className="sub mono">{installHint}</span> : null}
           {signedOutCommand ? <span className="sub mono">{signedOutCommand}</span> : null}
+          {runningReason ? <span className="sub">{runningReason}</span> : null}
         </span>
         <span role="cell" className="t3">{engine.version ?? ""}</span>
         <span role="cell" className="set-states">{statusNode}{labelsNode}</span>
-        <span role="cell">{instance ? <Button small aria-label={`Edit ${engine.name}`} onClick={(event) => { event.stopPropagation(); onEdit(engine.id); }}>Edit</Button> : null}</span>
+        <span role="cell" className={removableLocalAcp ? "row-actions" : undefined}>
+          {instance ? <NativeButton size="sm" aria-label={`Edit ${engine.name}`} onClick={(event) => { event.stopPropagation(); onEdit(engine.id); }}>Edit</NativeButton> : null}
+          {removableLocalAcp ? (
+            <NativeButton
+              size="sm"
+              variant="ghost"
+              className="set-remove"
+              aria-label={`Remove ${engine.name}`}
+              disabled={store.disabled || running !== undefined}
+              title={runningReason ?? undefined}
+              onClick={(event) => { event.stopPropagation(); setRemoving(engine); }}
+            >
+              Remove…
+            </NativeButton>
+          ) : null}
+        </span>
         <span role="cell" onClick={(event) => event.stopPropagation()}>{inUseSwitch}</span>
       </div>
     );
@@ -188,7 +243,14 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   const plainRow = (entry: ProviderEntry) => (
     <div key={entry.id} role="row" className="set-tr">
       <span role="cell"><span className="set-mark set-mark-logo" title={entry.name}><ProviderLogo provider={entry.id} size={16} decorative /></span></span>
-      <span role="cell"><span className="name">{entry.name}</span>{entry.note ? <span className="sub">{entry.note}</span> : null}</span>
+      <span role="cell">
+        <span className="prov-name-row">
+          <span className="name">{entry.name}</span>
+          {isPreviewProvider({ id: entry.id, name: entry.name }) ? <StatusPill tone="preview" label="Preview" /> : null}
+        </span>
+        {entry.id === "deepseek" ? <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span> : null}
+        {entry.note ? <span className="sub">{entry.note}</span> : null}
+      </span>
       <span role="cell" /><span role="cell" className="set-states"><Labels entry={entry} /></span><span role="cell" /><span role="cell" />
     </div>
   );
@@ -212,6 +274,9 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     }
     return rows;
   })();
+  const runningForRemoving = removing
+    ? Object.values(threads).find((t) => t.engine === removing.id && t.active_run !== null)
+    : undefined;
   return (
     <>
       <div className="set-tbl prov" role="table" aria-label="Providers">
@@ -224,7 +289,32 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
           </div>
         )) : engines.map((engine) => engineRow(engine))}
       </div>
-      {inUse.error ? <p className="field-error" role="alert">{inUse.error} <Button small onClick={inUse.reload}>Reload</Button></p> : null}
+      {inUse.error ? <p className="field-error" role="alert">{inUse.error} <NativeButton size="sm" onClick={inUse.reload}>Reload</NativeButton></p> : null}
+      {removing ? (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          confirmLabel="Remove"
+          tone="danger"
+          confirmDisabled={store.disabled || runningForRemoving !== undefined}
+          onClose={() => setRemoving(null)}
+          onConfirm={async () => {
+            if (runningForRemoving) {
+              throw new ApiFailure("engine_busy", `A thread is running on ${removing.name}: “${runningForRemoving.title}”. Stop it, then remove it.`, 0);
+            }
+            if (store.disabled) {
+              throw new ApiFailure("save_failed", "Provider instances cannot be changed right now.", 0);
+            }
+            const reason = await store.save(
+              store.raw.filter((value) => (value as { id?: string } | null)?.id !== removing.id),
+            );
+            if (reason) throw new ApiFailure("save_failed", reason, 0);
+            await refreshEngines();
+            pushToast(`${removing.name} removed`);
+          }}
+        >
+          <p>It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.</p>
+        </ConfirmDialog>
+      ) : null}
     </>
   );
 }
@@ -232,8 +322,8 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
 export function ProviderListActions({ onAdd, onRecheck, checking }: { onAdd(): void; onRecheck(): void; checking: boolean }) {
   return (
     <div className="set-tools">
-      <Button small onClick={onAdd}><Plus size={13} aria-hidden />Add provider</Button>
-      <Button small busy={checking} onClick={onRecheck}><RefreshCw size={13} aria-hidden />Check again</Button>
+      <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={onAdd}>Add provider</NativeButton>
+      <NativeButton size="sm" busy={checking} icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={onRecheck}>Check again</NativeButton>
     </div>
   );
 }

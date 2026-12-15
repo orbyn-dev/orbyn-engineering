@@ -1,6 +1,7 @@
 import { Info, Loader2 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Card, Failure, TextLink } from "./Card";
 import { emailCodeInput, inviteInput, isEmailCodeComplete, isInviteComplete, retryText } from "./codes";
@@ -172,7 +173,7 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
           </Field>
           {network ? <Failure>{NETWORK_TEXT}</Failure> : null}
           <div className="ac-acts">
-            <Button type="submit" tone="primary" busy={busy && spinning} disabled={busy || !isInviteComplete(invite)}>{network ? "Try again" : "Continue"}</Button>
+            <NativeButton type="submit" variant="primary" busy={busy && spinning} disabled={busy || !isInviteComplete(invite)}>{network ? "Try again" : "Continue"}</NativeButton>
           </div>
         </form>
         <div className="ac-lnks">
@@ -193,7 +194,7 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
             {(props) => <input {...props} type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} />}
           </Field>
           <div className="ac-acts">
-            <Button type="submit" tone="primary" disabled={!email.trim()}>Continue</Button>
+            <NativeButton type="submit" variant="primary" disabled={!email.trim()}>Continue</NativeButton>
           </div>
         </form>
       </Card>
@@ -204,10 +205,10 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
     return (
       <Card title="Checking this device" lead="Orbyn does a short check on this device before it sends your code." label="Create account">
         {heading("Password")}
-        <p className="ac-wait" role="status"><Loader2 size={12} className="spin" aria-hidden />Checking this device…</p>
+        <p className="ac-wait" role="status"><Loader2 size={12} strokeWidth={1.5} className="spin" aria-hidden />Checking this device…</p>
         <p className="ac-sub">This takes a moment.</p>
         <div className="ac-acts">
-          <Button onClick={() => checking.current?.abort()}>Cancel</Button>
+          <NativeButton onClick={() => checking.current?.abort()}>Cancel</NativeButton>
         </div>
       </Card>
     );
@@ -245,10 +246,10 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
             )}
           </Field>
           <div className="ac-acts">
-            <Button type="submit" tone="primary" busy={busy && spinning} disabled={busy || throttled || !password || !confirm || tooShort}>
+            <NativeButton type="submit" variant="primary" busy={busy && spinning} disabled={busy || throttled || !password || !confirm || tooShort}>
               {retry ? "Try again" : "Continue"}
-            </Button>
-            {failedCheck ? <Button onClick={() => setProblem(null)}>Cancel</Button> : null}
+            </NativeButton>
+            {failedCheck ? <NativeButton onClick={() => setProblem(null)}>Cancel</NativeButton> : null}
           </div>
         </form>
       </Card>
@@ -261,12 +262,12 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
     const old = wrong && oldCode;
     const retryResend = network && lastCall.current === "resend";
     const verifyButton = (
-      <Button key="verify" type={retryResend ? "button" : "submit"} onClick={retryResend ? resend : undefined} tone={old ? "secondary" : "primary"} busy={busy && spinning} disabled={busy || (!retryResend && !isEmailCodeComplete(code))}>{network ? "Try again" : "Verify"}</Button>
+      <NativeButton key="verify" type={retryResend ? "button" : "submit"} onClick={retryResend ? resend : undefined} variant={old ? "secondary" : "primary"} busy={busy && spinning} disabled={busy || (!retryResend && !isEmailCodeComplete(code))}>{network ? "Try again" : "Verify"}</NativeButton>
     );
     const resendButton = (
-      <Button key="resend" tone={old ? "primary" : "secondary"} onClick={resend} disabled={busy || resendWaiting}>
+      <NativeButton key="resend" variant={old ? "primary" : "secondary"} onClick={resend} disabled={busy || resendWaiting}>
         {resendWaiting ? `Send a new code in ${clock(resendLeft)}` : "Send a new code"}
-      </Button>
+      </NativeButton>
     );
     return (
       <Card title="Check your inbox" lead={`Enter the 8-character code we emailed to ${email.trim()}. It works for 30 minutes.`} label="Create account">
@@ -299,12 +300,12 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
       {heading("Done")}
       {connectNext ? (
         <div className="ac-note">
-          <Info size={14} aria-hidden />
+          <Info size={14} strokeWidth={1.5} aria-hidden />
           <div>Next, Orbyn asks how to connect this computer’s settings to your account. You can skip it and do it later in Account.</div>
         </div>
       ) : null}
       <div className="ac-acts">
-        <Button tone="primary" onClick={onFinished}>Continue</Button>
+        <NativeButton variant="primary" onClick={onFinished}>Continue</NativeButton>
       </div>
     </Card>
   );

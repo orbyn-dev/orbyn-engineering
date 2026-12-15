@@ -26,12 +26,13 @@ mod board;
 mod cells;
 pub(super) mod facts;
 mod gates;
+pub(in crate::crew) use orbyn_crew::flow::helpers;
 pub(super) mod map;
 mod messages;
 mod review_controls;
 mod run_page;
 mod run_verify;
-pub(in crate::crew) mod scrub;
+pub(in crate::crew) use orbyn_crew::flow::scrub;
 
 use std::collections::BTreeMap;
 

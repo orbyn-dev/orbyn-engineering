@@ -26,6 +26,7 @@ export const PROVIDER_MODELS: Record<string, readonly string[]> = {
   Codex: [],
   OpenCode: [],
   "Gemini CLI": [],
+  DeepSeek: [],
 };
 
 export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
@@ -150,6 +151,7 @@ export function normalizeProviderName(input: EngineProbeInput): string {
   if (key.includes("codex")) return "Codex";
   if (key.includes("opencode")) return "OpenCode";
   if (key.includes("gemini")) return "Gemini CLI";
+  if (key.includes("deepseek") || key === "dsh") return "DeepSeek";
   return typeof input === "string" ? input : input.name || input.id;
 }
 

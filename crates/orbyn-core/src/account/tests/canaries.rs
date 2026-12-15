@@ -446,7 +446,7 @@ async fn no_secret_of_the_real_adapter_reaches_a_log_an_error_a_debug_line_a_war
         *d.zones.status().borrow(),
     );
 
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    tokio::task::yield_now().await;
 
     // 1. Logs and span fields, error strings and Debug text.
     let logs = logged();

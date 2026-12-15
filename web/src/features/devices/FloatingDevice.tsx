@@ -1,4 +1,5 @@
-import { Button, IconButton } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useUi } from "../../product/state/ui";
@@ -101,7 +102,7 @@ function FloatWindow({ threadId }: { threadId: string }) {
             Dock
           </button>
           <IconButton label="Close floating device" onClick={() => setPrefs({ devices: { ...devices, float: null } })}>
-            <X size={14} aria-hidden />
+            <X size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
         </span>
       </div>
@@ -144,7 +145,7 @@ function FloatStage({ device }: { device: Device }) {
     return (
       <div className="dev-fail" role="status">
         <span>The live screen stopped. Try again.</span>
-        <Button small tone="quiet" onClick={retry}>Try again</Button>
+        <NativeButton size="sm" variant="ghost" onClick={retry}>Try again</NativeButton>
       </div>
     );
   }

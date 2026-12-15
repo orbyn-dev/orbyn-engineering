@@ -21,20 +21,10 @@ let service: Service;
 let threadId = "";
 let setId = "";
 
-/** The thread page, its side panel and the Library tab: the panel offers the tab once the summary answered. */
+/** Open Library through Tools, which requests its summary on demand. */
 async function openLibrary(page: Page) {
-  const probed = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/api/library");
   await page.goto(`${service.page}#/threads/${threadId}`);
-  const panel = await openPanelTab(page);
-  await probed;
-  const tab = panel.getByRole("tab", { name: "Library", exact: true });
-  if ((await tab.count()) === 0) {
-    await panel.getByRole("button", { name: "Open a tab", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Library" }).click();
-  }
-  await expect(tab).toBeVisible();
-  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
-  await expect(tab).toHaveAttribute("aria-selected", "true");
+  const panel = await openPanelTab(page, "Library");
   const library = panel.getByRole("region", { name: "Library" });
   await expect(library).toBeVisible({ timeout: 15_000 });
   await expect(library.getByRole("tablist", { name: "Library" })).toBeVisible();

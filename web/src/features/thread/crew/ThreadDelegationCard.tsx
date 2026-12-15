@@ -1,5 +1,8 @@
-import { Square } from "lucide-react";
-import { useState } from "react";
+import { ChevronRight, Square, Target } from "lucide-react";
+import { useId, useState } from "react";
+import type { Thread } from "../../../api/types";
+import { routeHref } from "../../../product/state/route";
+import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { BotFace, useCrewProfiles } from "../../crew";
 import {
@@ -7,91 +10,145 @@ import {
   botFaceRoleOf,
   botFaceStateOf,
   botPillToneOf,
-  botStatusLabelOf,
   isDelegatedBotLive,
+  botStatusLabelOf,
 } from "./botMapping";
+import { useConnectionKind } from "../../../product/state/connection";
+import { useUi } from "../../../product/state/ui";
+import { useStripHandoff } from "./useStripHandoff";
+import type { LiveHandoff } from "./liveHandoff";
+import { workerSummary } from "./delegation/workerSummary";
 import "./crewThread.css";
 
-/** Inline delegation card showing each active delegated bot row; clicking opens its Bot Session drawer. */
+export function CrewGoalLink({ thread, state }: { thread: Thread; state: string }) {
+  return (
+    <LinkButton
+      small
+      tone="quiet"
+      href={routeHref({ name: "crew", tab: "activity", repo: thread.project_id, goal: thread.id })}
+      icon={<Target size={14} aria-hidden />}
+    >
+      See parallel runs · {state === "plan_failed" ? "planning failed" : state}
+    </LinkButton>
+  );
+}
+
+/** One live disclosure. Expanded participants open their existing session in the side panel. */
 export function ThreadDelegationCard({
   bots,
   worktreeByBotId,
+  handoff,
+  selectedBotId,
   onSelectBot,
   onStopAll,
 }: {
   bots: readonly DelegatedBotSummary[];
+  handoff?: LiveHandoff;
+  selectedBotId?: string | null;
   worktreeByBotId?: Readonly<Record<string, string | null | undefined>>;
   onSelectBot: (botId: string) => void;
   onStopAll?: () => Promise<unknown> | void;
 }) {
-  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
   const [stoppingAll, setStoppingAll] = useState(false);
-  const delegated = bots.filter((bot) => bot.bot_id !== "chief");
-  if (delegated.length === 0) return null;
-  const hasLiveBots = delegated.some(isDelegatedBotLive);
+  const [stopFailed, setStopFailed] = useState(false);
+  const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const uiMotion = useUi((state) => state.botAnimations && state.botAnimMode !== "off");
+  const offline = useConnectionKind();
+  const animated = profileMotion && uiMotion && !offline;
+  const { workers, primary, label, waiting, live } = workerSummary(bots);
+  const { root, reaction } = useStripHandoff(bots, handoff, animated && expanded);
+  if (!primary) return null;
 
-  const handleStopAll = () => {
-    if (!onStopAll || stoppingAll) return;
+  const handleStopAll = async () => {
+    if (!onStopAll || stoppingAll || offline) return;
     setStoppingAll(true);
-    void Promise.resolve(onStopAll())
-      .catch(() => undefined)
-      .finally(() => setStoppingAll(false));
+    setStopFailed(false);
+    try {
+      await onStopAll();
+    } catch {
+      setStopFailed(true);
+    } finally {
+      setStoppingAll(false);
+    }
   };
-
+  const action = primary.active_tool_calls?.find((tool) => tool.running);
+  const headline = botFaceStateOf(primary) === "working"
+    ? primary.bot_name + " · " + (action?.label || botStatusLabelOf(primary))
+    : primary.bot_name;
   return (
     <div className="crew-delcard" role="region" aria-label="Delegated bots">
-      {onStopAll && hasLiveBots ? (
-        <div className="crew-delhead">
-          <span className="crew-delhead-title">Delegated bots</span>
-          <button
-            type="button"
-            className="crew-stop-all"
-            disabled={stoppingAll}
-            onClick={handleStopAll}
-          >
-            <Square size={11} aria-hidden="true" />
+      <div className="crew-delhead">
+        <button type="button" className="crew-disclosure" aria-expanded={expanded} aria-controls={id}
+          aria-label={headline + " · " + label} onClick={() => setExpanded(!expanded)}>
+          <BotFace role={botFaceRoleOf(primary.role, primary.bot_id)} state={botFaceStateOf(primary)}
+            size={28} halo phaseSeed={primary.bot_id} animated={animated && !expanded} activity={action?.kind} />
+          <span className="crew-delhead-title">{headline}</span>
+          <span className="crew-run-counts" role="status" aria-atomic="true">{label}</span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+        {waiting ? (
+          <button type="button" className="text-action" aria-label={"Review " + waiting.bot_name}
+            onClick={() => onSelectBot(waiting.bot_id)}>Review</button>
+        ) : null}
+        {onStopAll && live > 0 ? (
+          <button type="button" className="crew-stop-all" disabled={stoppingAll || !!offline}
+            title={"Stop all delegated bots (" + live + ")"} onClick={() => void handleStopAll()}>
+            <Square size={11} aria-hidden />
             <span>{stoppingAll ? "Stopping…" : "Stop all"}</span>
           </button>
-        </div>
-      ) : null}
-      {delegated.map((bot) => {
-        const role = botFaceRoleOf(bot.role, bot.bot_id);
-        const state = botFaceStateOf(bot);
-        const statusLabel = botStatusLabelOf(bot);
-        const tone = botPillToneOf(bot);
-        const pillClass =
-          tone === "err"
-            ? "crew-fpill crew-fpill-err crew-fpill-end"
-            : tone === "warn"
-              ? "crew-fpill crew-fpill-warn crew-fpill-end"
-              : tone === "idle"
-                ? "crew-fpill crew-fpill-idle crew-fpill-end"
-                : "crew-fpill crew-fpill-end";
-        const rawWorktree = worktreeByBotId?.[bot.bot_id] ?? bot.worktree ?? null;
-        const worktree =
-          rawWorktree && (/^(\/|[A-Za-z]:[\\/])/.test(rawWorktree))
-            ? (rawWorktree.split(/[\\/]/).filter(Boolean).pop() ?? rawWorktree)
-            : rawWorktree;
-        return (
-          <button
-            key={bot.bot_id}
-            type="button"
-            className="crew-delrow"
-            onClick={() => onSelectBot(bot.bot_id)}
-          >
-            <BotFace role={role} state={state} size={24} halo animated={animated} />
-            <span className="crew-delrow-name">{bot.bot_name}</span>
-            {bot.active_task_id ? (
-              <span className="crew-delrow-task">{bot.active_task_id}</span>
-            ) : null}
-            {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
-            <span className={pillClass}>
-              <i className={botDotClassOf(role, bot)} aria-hidden="true" />
-              {statusLabel}
-            </span>
-          </button>
-        );
-      })}
+        ) : null}
+      </div>
+      {stopFailed && live > 0 ? <p className="field-error" role="alert">Couldn’t stop all bots. Try Stop all again.</p> : null}
+      <div id={id} ref={root} hidden={!expanded}>
+        {expanded && workers.map((bot) => {
+          const gesture = reaction(bot.bot_id);
+          const selected = bot.bot_id === selectedBotId;
+          const active = bot.active_tool_calls?.find((tool) => tool.running);
+          const detail = botFaceStateOf(bot) === "working" ? active?.label : !isDelegatedBotLive(bot) ? bot.last_summary : null;
+          const role = botFaceRoleOf(bot.role, bot.bot_id);
+          const state = botFaceStateOf(bot);
+          const statusLabel = botStatusLabelOf(bot);
+          const tone = botPillToneOf(bot);
+          const pillClass =
+            tone === "err"
+              ? "crew-fpill crew-fpill-err crew-fpill-end"
+              : tone === "warn"
+                ? "crew-fpill crew-fpill-warn crew-fpill-end"
+                : tone === "idle"
+                  ? "crew-fpill crew-fpill-idle crew-fpill-end"
+                  : "crew-fpill crew-fpill-end";
+          const rawWorktree = worktreeByBotId?.[bot.bot_id] ?? bot.worktree ?? null;
+          const worktree =
+            rawWorktree && (/^(\/|[A-Za-z]:[\\/])/.test(rawWorktree))
+              ? (rawWorktree.split(/[\\/]/).filter(Boolean).pop() ?? rawWorktree)
+              : rawWorktree;
+          return (
+            <button
+              key={bot.bot_id}
+              type="button"
+              className="crew-delrow"
+              aria-current={selected || undefined}
+              aria-label={"Open " + bot.bot_name + " session · " + statusLabel}
+              aria-description={[detail, worktree].filter(Boolean).join(" · ") || undefined}
+              data-bot-strip-id={bot.bot_id}
+              onClick={() => onSelectBot(bot.bot_id)}
+            >
+              <BotFace role={role} state={state} size={28} halo phaseSeed={bot.bot_id}
+                reaction={gesture} activity={active?.kind}
+                animated={animated && (Boolean(gesture) || (selectedBotId ?? primary.bot_id) === bot.bot_id)} />
+              <span className="crew-delrow-name">{bot.bot_name}</span>
+              {detail && detail !== statusLabel ? <span className="crew-delrow-task">{detail}</span> : null}
+              {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
+              <span className={pillClass}>
+                <i className={botDotClassOf(role, bot)} aria-hidden="true" />
+                {statusLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

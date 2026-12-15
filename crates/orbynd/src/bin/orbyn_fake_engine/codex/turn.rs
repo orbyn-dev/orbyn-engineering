@@ -1,3 +1,5 @@
+mod goal;
+
 use serde_json::{Value, json};
 
 use super::{CodexState, SPENT_PRIMARY_RESET, SPENT_SECONDARY_RESET, USAGE_LIMIT_MESSAGE};
@@ -208,6 +210,7 @@ fn codex_background_end(state: &CodexState, lines: &mut impl Iterator<Item = Val
     if has(prompt, "bg-agent-finish") {
         // The agent's result reaches the parent, which answers in a turn of its own.
         let follow = CodexState {
+            cwd: state.cwd.clone(),
             prompt: String::new(),
             mcp_url: None,
             thread: state.thread.clone(),
@@ -304,6 +307,7 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
     // Words of an earlier turn on this thread that reach us after this prompt was sent.
     if has(prompt, "leftover-turn") {
         let earlier = CodexState {
+            cwd: state.cwd.clone(),
             prompt: String::new(),
             mcp_url: None,
             thread: state.thread.clone(),
@@ -543,6 +547,10 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
     // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
     // and answer with the report's reply. It runs only in the core's worker prompt.
     if let Some(reply) = crew_worker::run(prompt, state.mcp_url.as_deref()) {
+        answer = reply;
+    }
+
+    if let Some(reply) = goal::scripted_turn(state) {
         answer = reply;
     }
 

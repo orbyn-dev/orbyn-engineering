@@ -282,7 +282,7 @@ describe("one details chunk failing", () => {
 
   it("offers Merge on a row only when it is Ready to merge, and not while offline", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" }), entry(2, { review_state: "changes_requested" })], failed: [] });
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [], paused: [] });
+    vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, { mergeable: "mergeable" })], paused: [] });
     render(<PullsPage />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(screen.getAllByRole("button", { name: /^Merge #/ }).map((one) => one.getAttribute("aria-label"))).toEqual(["Merge #1"]);
@@ -290,7 +290,7 @@ describe("one details chunk failing", () => {
 
   it("pr-row-actions-hover: draws a row's actions as text buttons: Merge only on a Ready to merge row, then Close", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [], paused: [] });
+    vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, { mergeable: "mergeable" })], paused: [] });
     render(<PullsPage />);
     await settle();
     const actions = within(row()).getByRole("button", { name: "Merge #1" }).parentElement!;
@@ -346,7 +346,7 @@ describe("one details chunk failing", () => {
     render(<PullsPage />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(row()).toBeInTheDocument();
-    expect(document.querySelector(".pull-state-word")).toBeNull();
+    expect(document.querySelector(".pull-state-word")).toHaveTextContent("Checking merge status");
     expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
     await act(async () => {
       land({ details: [details(1, { mergeable: "conflicting" })], paused: [] });
@@ -356,12 +356,13 @@ describe("one details chunk failing", () => {
     expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
   });
 
-  it("leaves the state word alone when the details do not say whether it merges", async () => {
+  it("reports unavailable when the forge does not establish mergeability", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, {})], paused: [] });
     render(<PullsPage />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(document.querySelector(".pull-state-word")).toHaveTextContent("Ready to merge");
+    expect(document.querySelector(".pull-state-word")).toHaveTextContent("Status unavailable");
+    expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
   });
 });
 
@@ -374,7 +375,7 @@ describe("the phone row's checks line", () => {
     await settle();
   };
 
-  it("pr-phone-list, pr-list-narrow-580: carries the checks word, the neutral Changes requested label and the amber Review asked marker", async () => {
+  it("pr-phone-list, pr-list-narrow-580: carries the checks word, the neutral Changes requested label and the amber Review requested marker", async () => {
     setViewportWidth(390);
     vi.mocked(pullsApi.list).mockResolvedValue({
       pulls: [entry(1, { review_state: "changes_requested", checks: { total: 2, passing: 0, failing: 2, running: 0, failing_names: ["e2e", "lint"] } })],
@@ -384,7 +385,7 @@ describe("the phone row's checks line", () => {
     const text = line()!.textContent ?? "";
     expect(text).toContain("Failing \u00b7 e2e +1");
     expect(text).toContain("Changes requested");
-    expect(text).toContain("Review asked");
+    expect(text).toContain("Review requested");
     // Neutral for a change on someone else's pull request; amber only when it needs the person.
     expect(line()!.querySelector(".pull-phone-changes")?.getAttribute("data-tone")).toBeNull();
   });
@@ -396,10 +397,10 @@ describe("the phone row's checks line", () => {
     expect(line()!.querySelector(".pull-phone-changes")?.getAttribute("data-tone")).toBe("act");
   });
 
-  it("leaves the Review asked marker off when the review is not asked of the person", async () => {
+  it("leaves the Review requested marker off when the review is not asked of the person", async () => {
     setViewportWidth(390);
     await settleDetails({ viewer_review_state: "none", requested_reviewers: [{ kind: "user", name: "sam" }] });
-    expect(line()!.textContent ?? "").not.toContain("Review asked");
+    expect(line()!.textContent ?? "").not.toContain("Review requested");
   });
 
   it("pr-list-narrow-640: keeps Review requested in the Your review column at 640, where the row has no marker", async () => {
@@ -408,4 +409,25 @@ describe("the phone row's checks line", () => {
     expect(line()).toBeNull();
     expect(document.querySelector(".pull-yours-cell")).toHaveTextContent("Review requested");
   });
+});
+
+it("keeps a review request beside a failed check and only reads that check on expansion", async () => {
+  const checks = vi.spyOn(pullsApi, "checks").mockResolvedValue([
+    { state: "fail", name: "Web tests", description: "Preferences", workflow: "CI", url: "https://github.com/o/r/actions/runs/10" },
+    { state: "fail", name: "Lint", description: null, workflow: null, url: "javascript:alert(1)" },
+  ]);
+  const files = vi.spyOn(pullsApi, "files").mockResolvedValue([]);
+  vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, {
+    requested_reviewers: [{ name: "me", kind: "user" }], viewer_review_state: "none", approval_count: 2,
+  })], paused: [] });
+  render(<PullsPage />);
+  await settle();
+  expect(checks).not.toHaveBeenCalled();
+  expect(within(row()).getByText("Review requested")).toBeInTheDocument();
+  expect(within(row()).getByText("2 approvals")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View failed checks" }));
+  await settle();
+  expect(screen.getByRole("link", { name: "Open check" })).toHaveAttribute("href", "https://github.com/o/r/actions/runs/10");
+  expect(screen.getByText("Lint")).toBeInTheDocument();
+  expect(files).not.toHaveBeenCalled();
 });

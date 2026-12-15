@@ -6,10 +6,12 @@ import type { InstallOutcome } from "../../../generated/InstallOutcome";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button, LinkButton } from "../../../ui/controls";
+import { LinkButton } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { useEngineUpdates } from "./engineUpdates";
+import { GEMINI_HOMEBREW_COMMAND, GEMINI_LOGIN_NOTE } from "./providerDetailFamily";
 
 /** A finished update is announced for this long; a failed one stays until the next attempt. */
 const DONE_SHOWN_MS = 10 * 60 * 1000;
@@ -57,6 +59,15 @@ export function InstallBanner({ engine, view }: { engine: EngineStatus; view: In
   const [again, setAgain] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(copiedTimer.current);
+    };
+  }, []);
   const outcome = view.shown;
   if (!outcome) return null;
   if (outcome.ok) {
@@ -80,12 +91,23 @@ export function InstallBanner({ engine, view }: { engine: EngineStatus; view: In
     } catch (failure) { setError(toFailure(failure).message); } finally { setAgain(false); }
   };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(details(outcome)); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); }
+    clearTimeout(copiedTimer.current);
+    try {
+      await navigator.clipboard.writeText(details(outcome));
+      if (!mounted.current) return;
+      setCopied(true);
+      copiedTimer.current = setTimeout(() => {
+        copiedTimer.current = undefined;
+        if (mounted.current) setCopied(false);
+      }, 1500);
+    } catch {
+      if (mounted.current) setCopied(false);
+    }
   };
   return (
     <>
       <SettingsBanner tone="err" icon={<TriangleAlert size={16} aria-hidden />}
-        actions={<><Button small busy={again} onClick={() => void retry()}>Try again</Button><Button small onClick={() => void copy()}>{copied ? "Copied" : "Copy details"}</Button></>}>
+        actions={<><NativeButton size="sm" busy={again} onClick={() => void retry()}>Try again</NativeButton><NativeButton size="sm" onClick={() => void copy()}>{copied ? "Copied" : "Copy details"}</NativeButton></>}>
         Couldn’t {outcome.kind === "install" ? "install" : "update"} {engine.name}.{outcome.from_version ? ` It is still on ${outcome.from_version}.` : ""} {outcome.reason}
       </SettingsBanner>
       {error ? <p className="field-error" role="alert">{error}</p> : null}
@@ -114,6 +136,7 @@ export function InstallBody({ view }: { view: InstallView }) {
 export function VendorInstall({ engine, view, checking, onCheck }: { engine: EngineStatus; view: InstallView; checking: boolean; onCheck(): void }) {
   const page = view.vendorPage;
   const installCommand = engine.install_command ?? view.installCommand;
+  const isGemini = (engine.instance_of ?? engine.id) === "gemini";
   const offline = useConnection((state) => state.offline);
   const remote = useConnection((state) => state.remote);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
@@ -154,7 +177,12 @@ export function VendorInstall({ engine, view, checking, onCheck }: { engine: Eng
       <SettingRow title="Install"
         description={page
           ? `Install using ${engine.name}’s instructions (${page.domain}).`
-          : `Install using ${engine.name}’s own instructions.`}>
+          : `Install using ${engine.name}’s own instructions.`}
+        note={isGemini ? (
+          <>
+            Or with Homebrew: <code>{GEMINI_HOMEBREW_COMMAND}</code>. {GEMINI_LOGIN_NOTE}
+          </>
+        ) : undefined}>
         {page ? <LinkButton small href={page.url} target="_blank" rel="noreferrer noopener">Open {engine.name}’s instructions · {page.domain}</LinkButton> : null}
       </SettingRow>
       <SettingRow
@@ -163,9 +191,9 @@ export function VendorInstall({ engine, view, checking, onCheck }: { engine: Eng
         error={installError && !(view.shown && !view.shown.ok) ? installError : undefined}
       >
         {installCommand ? (
-          <Button
-            tone="primary"
-            small
+          <NativeButton
+            variant="primary"
+            size="sm"
             aria-label={`Install ${engine.name}`}
             title={installCommand}
             busy={busy}
@@ -173,9 +201,9 @@ export function VendorInstall({ engine, view, checking, onCheck }: { engine: Eng
             onClick={() => void install()}
           >
             {busy ? "Installing…" : `Install ${engine.name}`}
-          </Button>
+          </NativeButton>
         ) : null}
-        <Button small busy={checking} disabled={busy} onClick={onCheck}>Check again</Button>
+        <NativeButton size="sm" busy={checking} disabled={busy} onClick={onCheck}>Check again</NativeButton>
       </SettingRow>
     </>
   );

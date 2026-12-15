@@ -13,8 +13,8 @@ import { api } from "../api";
 import { useDraftCrewControls } from "./DraftCrewControls";
 import { DraftView } from "./index";
 
-function Harness({ projectId }: { projectId: string | null }) {
-  const controls = useDraftCrewControls(projectId, false);
+function Harness({ projectId, prompt }: { projectId: string | null; prompt?: string }) {
+  const controls = useDraftCrewControls(projectId, false, prompt);
   return (
     <div>
       <span data-testid="mode">{controls.mode}</span>
@@ -38,6 +38,29 @@ describe("DraftCrewControls", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("keeps a new project quiet until Team is requested, including via a direct mention", async () => {
+    const user = userEvent.setup();
+    const view = render(<Harness projectId="new" prompt="" />);
+    expect(screen.getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("status", { name: "Set up team" })).toBeNull();
+    view.rerender(<Harness projectId="new" prompt="@Builder check the changes" />);
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("status", { name: "Set up team" })).toBeVisible();
+    view.rerender(<Harness projectId="new" prompt="Plain request" />);
+    expect(screen.queryByRole("status", { name: "Set up team" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Team" }));
+    expect(screen.getByRole("status", { name: "Set up team" })).toBeVisible();
+  });
+
+  it.each(["ready", "stale"] as const)("uses the configured Team default for a %s project", (status) => {
+    useCrewProfiles.getState().saveProjectProfile("configured", {
+      status, defaultThreadMode: "team", staleReasons: status === "stale" ? ["Provider unavailable"] : [],
+    });
+    render(<Harness projectId="configured" prompt="" />);
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("blocked")).toHaveTextContent(String(status === "stale"));
   });
 
   it("renders Team | Solo toggle and Set up team banner for unconfigured/stale projects", async () => {

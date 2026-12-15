@@ -62,7 +62,7 @@ export interface DraftCrewControls {
  * Provides the Team | Solo mode toggle, inline "Set up team" prompt, SetupGate guard,
  * and Team/Solo channel routing for `DraftView` and `NewThreadDialog` when Crew Preview is active.
  */
-export function useDraftCrewControls(projectId: string | null, busy: boolean): DraftCrewControls {
+export function useDraftCrewControls(projectId: string | null, busy: boolean, prompt?: string): DraftCrewControls {
   const crewEnabled = useCrewFlag();
   const globalMode = useCrewProfiles((state) => state.global.defaultThreadMode);
   const globalRoles = useCrewProfiles((state) => state.global.roles);
@@ -83,13 +83,17 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): D
     return () => abort.abort();
   }, [crewEnabled, projectId, hydrateProject]);
 
-  const mode: CrewThreadMode = soloOnce
-    ? "solo"
-    : (modeOverride ?? storedProfile?.defaultThreadMode ?? globalMode);
   const profileStatus = storedProfile?.status ?? "unconfigured";
   const enabledBots = (storedProfile?.roles ?? globalRoles).filter(
     (entry) => entry.enabled && entry.role !== "chief",
   );
+
+  // A fresh draft starts solo until Team can actually route it. A direct bot
+  // mention still exposes setup, and an explicit mode choice always wins.
+  const implicitSolo = prompt !== undefined && profileStatus === "unconfigured"
+    && !hasBotMentionInText(prompt, enabledBots);
+  const mode: CrewThreadMode = soloOnce ? "solo"
+    : modeOverride ?? (implicitSolo ? "solo" : storedProfile?.defaultThreadMode ?? globalMode);
 
   const modeToggle: ReactNode =
     crewEnabled && projectId !== null ? (
@@ -125,7 +129,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): D
 
   const isBlockedFor = (text: string): boolean => {
     if (!crewEnabled || projectId === null || mode === "solo" || soloOnce) return false;
-    if (isGatedSetupStatus(profileStatus)) return true;
+    if (isGatedSetupStatus(profileStatus) || (profileStatus === "unconfigured" && modeOverride === "team")) return true;
     return profileStatus === "unconfigured" && hasBotMentionInText(text, enabledBots);
   };
 
@@ -154,7 +158,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): D
     if (isGatedSetupStatus(fresh.status)) {
       return blockedMessageFor(fresh.status, fresh.staleReasons);
     }
-    if (fresh.status === "unconfigured" && freshMention) {
+    if (fresh.status === "unconfigured" && (freshMention || modeOverride === "team")) {
       return blockedMessageFor("unconfigured");
     }
     if (freshMention && hasAttachments) {
@@ -166,7 +170,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): D
   const rememberForThread = (threadId: string) => {
     if (!crewEnabled || projectId === null) return;
     // Only carry an explicit Solo/Team toggle onto the opened thread; Run Solo once is spent on this initial turn.
-    if (modeOverride !== null && !soloOnce) {
+    if ((modeOverride !== null || implicitSolo) && !soloOnce) {
       rememberInitialThreadMode(threadId, mode);
     }
   };

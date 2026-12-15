@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -23,7 +23,7 @@ const storedValue = (key: string) => {
   return (read.body as ScopedPreferencesResult).rows[0]?.value;
 };
 /** The row that draws a title, so a message can be asserted against the row that should own it. */
-const rowOf = (title: string) => screen.getByText(title).closest(".setting-line") as HTMLElement;
+const rowOf = (title: string) => screen.getByText(title, { selector: ".setting-line-title" }).closest(".setting-line") as HTMLElement;
 
 beforeEach(() => {
   mock = installMockFetch();
@@ -64,7 +64,39 @@ describe("a failed preference save says so on the row that failed", () => {
     expect(storedValue("automatic_git_fetch_minutes")).toBe(5);
   });
 
-  it("moves the message when the next failed save is a different row", async () => {
+  it("keeps a failed draft and retries that edit only on request", async () => {
+    const user = userEvent.setup();
+    render(<PreferenceGroups groups={[{ title: "", rows: ROWS }]} />);
+    const field = await screen.findByRole("spinbutton", { name: "Git fetch interval" });
+    await user.clear(field);
+    await user.type(field, "9");
+    mock.fail("/api/settings/preferences", 1, 503, "unavailable", "Temporarily offline.", "PUT");
+    await user.tab();
+    const row = within(rowOf("Git fetch interval"));
+    expect(await row.findByRole("alert")).toHaveTextContent("Temporarily offline.");
+    expect(field).toHaveValue(9);
+    expect(storedValue("automatic_git_fetch_minutes")).toBe(5);
+    await user.click(row.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(row.getByRole("status")).toHaveTextContent("Saved"));
+    expect(storedValue("automatic_git_fetch_minutes")).toBe(9);
+    expect(sentEdits()).toHaveLength(2);
+    expect(sentEdits()[1]).toEqual(sentEdits()[0]);
+  });
+
+  it("offers a read after a revision conflict without replaying the write", async () => {
+    const user = userEvent.setup();
+    render(<PreferenceGroups groups={[{ title: "", rows: ROWS }]} />);
+    const toggle = await screen.findByRole("switch", { name: "Check providers for updates" });
+    mock.fail("/api/settings/preferences", 1, 409, "conflict", "Changed elsewhere.", "PUT");
+    await user.click(toggle);
+    const row = within(rowOf("Check providers for updates"));
+    await user.click(await row.findByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(sentEdits()).toHaveLength(1);
+    expect(storedValue("enable_provider_update_checks")).toBe(true);
+  });
+
+  it("keeps each failed draft when another row fails", async () => {
     const user = userEvent.setup();
     render(<PreferenceGroups groups={[{ title: "", rows: ROWS }]} />);
     const toggle = await screen.findByRole("switch", { name: "Check providers for updates" });
@@ -79,7 +111,19 @@ describe("a failed preference save says so on the row that failed", () => {
     await user.tab();
 
     expect(await within(rowOf("Git fetch interval")).findByRole("alert")).toHaveTextContent(GIT_FETCH_REFUSED);
-    expect(within(rowOf("Check providers for updates")).queryByRole("alert")).toBeNull();
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(within(rowOf("Check providers for updates")).getByRole("alert")).toHaveTextContent(DESKTOP_ONLY_REFUSED);
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+    expect(toggle).not.toBeChecked();
+    expect(field).toHaveValue(9);
+
+    await user.click(within(rowOf("Git fetch interval")).getByRole("button", { name: "Retry" }));
+    const retry = within(rowOf("Check providers for updates")).getByRole("button", { name: "Retry" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(storedValue("automatic_git_fetch_minutes")).toBe(9);
+    expect(storedValue("enable_provider_update_checks")).toBe(true);
+    expect(screen.getByRole("switch")).not.toBeChecked();
+    await user.click(retry);
+    await waitFor(() => expect(storedValue("enable_provider_update_checks")).toBe(false));
+    expect(sentEdits()[3]).toEqual(sentEdits()[0]);
   });
 });

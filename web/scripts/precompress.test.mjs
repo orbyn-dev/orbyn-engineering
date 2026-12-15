@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";

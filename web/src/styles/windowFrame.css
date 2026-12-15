@@ -22,7 +22,7 @@
   --titlebar-h: 44px;
   padding-top: var(--titlebar-h);
 }
-:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) > .main {
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .main {
   --titlebar-h: 0px;
   --bar-end-w: 0px;
   --bar-lead: 0px;

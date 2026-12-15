@@ -7,8 +7,8 @@ import type { ToolItem } from "../../product/timeline/types";
 import { forgetOpenState, OpenStateScope } from "../../ui/openState";
 import { codeRun } from "../../../mock/codemode";
 import { installMockFetch } from "../../test-support";
-import { TimelineRow } from "../thread/items";
-import { TimelineThread } from "../thread/timelineThread";
+import { TimelineRow } from "../thread/timeline/items";
+import { TimelineThread } from "../thread/timeline/timelineThread";
 import { resetCodeRuns } from "./useCodeRun";
 import type { CodeRunCall, CodeRunRecord } from "./types";
 
@@ -373,8 +373,11 @@ describe("a run id the model chose", () => {
     const row = await open();
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/code-runs/"))).toBe(true));
     expect(row).toHaveClass("s-run");
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(document.querySelector("button.tcr")).not.toBeNull();
   });
 

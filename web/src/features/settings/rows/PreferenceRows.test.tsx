@@ -34,7 +34,7 @@ describe("project preference inheritance", () => {
     const user = userEvent.setup();
     const first = render(<PreferenceGroups groups={groups} projectId={A} />);
     expect(await screen.findByRole("switch", { name: "Auto pull" })).not.toBeChecked();
-    await user.click(screen.getByRole("button", { name: "Reset Auto pull to default" }));
+    await user.click(screen.getByRole("button", { name: "Use inherited value for Auto pull" }));
     await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
     expect(preferenceWrites().map((write) => [write.scope.selection, write.edits])).toEqual([
       [expect.objectContaining({ kind: "checkout", project_id: A }), { auto_pull: { op: "inherit" } }],
@@ -47,19 +47,22 @@ describe("project preference inheritance", () => {
     render(<PreferenceGroups groups={groups} projectId={A} />);
     // The kept answer draws first; the fresh read then follows the global change.
     await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
-    expect(screen.queryByRole("button", { name: "Reset Auto pull to default" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use inherited value for Auto pull" })).toBeNull();
   });
 
   it("s-x-inherit: keeps an equal-valued explicit override resettable and explains all three layers", async () => {
     const user = userEvent.setup();
     render(<PreferenceGroups groups={groups} projectId={B} />);
     await screen.findByRole("switch");
-    expect(screen.getByRole("button", { name: "Reset Auto pull to default" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Reset Auto pull to default" })).toHaveAttribute("title", "Reset to inherited value");
+    expect(screen.getByRole("button", { name: "Use inherited value for Auto pull" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Use inherited value for Auto pull" })).toHaveAttribute("title", "Reset to inherited value");
+    expect(screen.getByText("Set for this project")).toBeVisible();
+    expect(screen.getByText("Use inherited value")).toBeVisible();
     const source = screen.getByRole("button", { name: "Set for this project" });
     source.focus(); await user.keyboard("{Enter}");
     const popup = await screen.findByRole("dialog", { name: "Auto pull" });
     expect(within(popup).getByText("Project").closest("li")).toHaveTextContent("On");
+    expect(within(popup).getByText("Environment · this device")).toBeVisible();
     expect(within(popup).getByText("Environment").closest("li")).toHaveTextContent("On");
     expect(within(popup).getByText("Default").closest("li")).toHaveTextContent("Off");
     expect(within(popup).queryByText("t3.json")).toBeNull();
@@ -73,10 +76,10 @@ describe("project preference inheritance", () => {
     render(<PreferenceGroups groups={groups} projectId={A} />);
     await screen.findByRole("switch");
     mock.fail("/api/settings/preferences", 1, 503, ...UNAVAILABLE, "PUT");
-    await user.click(screen.getByRole("button", { name: "Reset Auto pull to default" }));
+    await user.click(screen.getByRole("button", { name: "Use inherited value for Auto pull" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable.");
     expect(screen.getByRole("switch")).not.toBeChecked(); expect(stored(A)).toMatchObject({ value: false, source: "project" });
-    expect(screen.getByRole("button", { name: "Reset Auto pull to default" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Use inherited value for Auto pull" })).toBeEnabled();
   });
 
   it("does not fabricate inherited values when the global layer cannot be read", async () => {
@@ -87,7 +90,7 @@ describe("project preference inheritance", () => {
     expect(screen.queryByRole("button", { name: /Set for this project|From this device|Default/ })).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("switch")).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Reset Auto pull to default" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Use inherited value for Auto pull" })).toBeEnabled();
   });
 
   it("does not show an earlier project's pending save under the replacement project", async () => {
@@ -104,11 +107,13 @@ describe("project preference inheritance", () => {
     const view = render(<PreferenceGroups groups={groups} projectId={A} />);
     await user.click(await screen.findByRole("switch"));
     await waitFor(() => expect(preferenceWrites()).toHaveLength(1));
+    expect(screen.getByRole("status")).toHaveTextContent("Saving…");
     view.rerender(<PreferenceGroups groups={groups} projectId={B} />);
     expect(await screen.findByRole("switch")).not.toBeChecked();
     await act(async () => { release(); await held; });
     await waitFor(() => expect(stored(A).value).toBe(true));
     expect(screen.getByRole("switch")).not.toBeChecked();
+    expect(screen.queryByText("Saved")).toBeNull();
     expect(preferenceWrites()[0]?.scope.selection).toMatchObject({ kind: "checkout", project_id: A });
     expect(stored(B).value).toBe(false);
   });

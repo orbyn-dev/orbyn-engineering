@@ -1,0 +1,29 @@
+[package]
+name = "orbyn-issues"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[features]
+# Exposes the local fake HTTP server and `for_test` constructors across downstream crate tests.
+test-support = []
+
+[dependencies]
+orbyn-contracts = { path = "../orbyn-contracts" }
+orbyn-scm = { path = "../orbyn-scm" }
+orbyn-store = { path = "../orbyn-store" }
+orbyn-util = { path = "../orbyn-util" }
+async-trait.workspace = true
+base64 = "0.22"
+futures-util.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+orbyn-scm = { path = "../orbyn-scm", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

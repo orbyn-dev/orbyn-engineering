@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AutopilotHeld } from "../../../generated/AutopilotHeld";
 import type { AutopilotLogRow } from "../../../generated/AutopilotLogRow";
@@ -7,7 +8,7 @@ import type { BackgroundRun } from "../../../generated/BackgroundRun";
 import { heldRow } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
-import { A_MERGE, A_TASK, autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, rank, stopItems, tripwireItems, viewOf, watchItems, WORKER_MAY_RUN, workerStoppedTwiceItems } from "./assemble";
+import { A_MERGE, A_TASK, autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, projectInbox, rank, stopItems, tripwireItems, viewOf, watchItems, WORKER_MAY_RUN, workerStoppedTwiceItems } from "./assemble";
 import type { NeedsItem } from "./model";
 
 const NOW = Date.parse("2026-11-12T15:04:00");
@@ -500,4 +501,13 @@ describe("no row title or line is a raw id", () => {
       expect(row.from).not.toMatch(/(?:crew|task|worker)-[0-9a-f]{4,}/i);
     }
   });
+});
+
+it("scopes known decisions, includes service-wide requests and counts each ID once", () => {
+  const items = [
+    make("a", { project: "other" }), make("a", { project: "mine" }),
+    make("thread", { thread: "t" }), make("global", {}), make("global", {}),
+  ];
+  expect(projectInbox(items, "mine", () => "other").map((item) => item.id)).toEqual(["a", "global"]);
+  expect(projectInbox(items, "other", () => "other").map((item) => item.id)).toEqual(["a", "thread", "global"]);
 });

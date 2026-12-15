@@ -1,5 +1,6 @@
 import { canonicalFileTab } from "./fileTab";
-import { readJson } from "../../../lib/storage";
+import { recentPages } from "../../../lib/historyUrl";
+import { readJson, writeJson } from "../../../lib/storage";
 import {
   DEFAULT_SIDEBAR_WIDTH,
   LAYOUT_CHOICES,
@@ -61,7 +62,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   previewSearchEngine: state.previewSearchEngine,
   previewSearchAddress: state.previewSearchAddress,
   proactivePanels: state.proactivePanels,
-  recentUrls: state.recentUrls,
+  recentUrls: recentPages(state.recentUrls),
   linkTarget: state.linkTarget,
   autoFloatPreview: state.autoFloatPreview,
   diffFilesCollapsed: state.diffFilesCollapsed,
@@ -225,7 +226,15 @@ function cleanCrewNotificationTriggers(value: unknown): CrewNotificationTriggers
 /** Saved preferences may predate a field or carry a removed value. */
 export function savedPrefs(): Partial<Prefs> {
   const stored = readJson<unknown>(PREFS_KEY);
-  const saved = migratePrefs(isPlainObject(stored) ? (stored as Partial<Prefs>) : {});
+  const raw = isPlainObject(stored) ? (stored as Partial<Prefs>) : {};
+  if (raw.recentUrls !== undefined) {
+    const clean = recentPages(raw.recentUrls);
+    if (JSON.stringify(clean) !== JSON.stringify(raw.recentUrls)) {
+      raw.recentUrls = clean;
+      writeJson(PREFS_KEY, raw);
+    }
+  }
+  const saved = migratePrefs(raw);
   // The favourites list was removed; an old save still carries it.
   delete (saved as Record<string, unknown>).modelFavorites;
   delete (saved as Record<string, unknown>).detailsOpen;
@@ -276,6 +285,7 @@ export function savedPrefs(): Partial<Prefs> {
     workspaceLayout,
     leftBarView,
     explorerOpen,
+    sidebarWidth: saved.sidebarWidth === 224 && !saved.sidebarWidthCustom ? DEFAULT_SIDEBAR_WIDTH : saved.sidebarWidth ?? defaults.sidebarWidth,
     sidebarWidthCustom: saved.sidebarWidthCustom === true,
     crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
     botAnimations: saved.botAnimations !== false,

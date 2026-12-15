@@ -336,7 +336,11 @@ describe("the project menu's counts", () => {
 
     await user.keyboard("{Escape}");
     await openMenu(user);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(calls).toBe(1);
   });
 

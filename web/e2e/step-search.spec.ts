@@ -1,0 +1,44 @@
+import { expect, test } from "@playwright/test";
+
+test("eng2-step-search: at 375px Enter rechecks and focuses the saved step without starting work", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  await page.goto("/__mock/scenario/invoice-jump?to=/%23/threads/t-tools");
+  await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible();
+  const requests: string[] = [];
+  const checks: unknown[] = [];
+  const writes: string[] = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    requests.push(url.pathname + url.search);
+    if (req.method() !== "POST") return;
+    if (url.pathname === "/api/projects/p-app/session-plans/search") checks.push(req.postDataJSON());
+    else if (/\/(runs|session-plan|continue|crew\/tasks|channel\/post)$/.test(url.pathname)) writes.push(url.pathname);
+  });
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const enter = palette.getByRole("button", { name: "Search plan steps" });
+  await enter.click();
+  const field = palette.getByRole("combobox", { name: "Search plan steps" });
+  await expect(field).toBeFocused();
+  await field.press("Escape");
+  await expect(palette.getByRole("combobox", { name: "Search", exact: true })).toBeFocused();
+  await enter.click();
+  await field.fill("failed date");
+  const match = palette.getByRole("button", { name: /^Resolve two failed date edits · Open · Open session · orbyn-engineering-app · Check invoice dates · 1\/3$/ });
+  await expect(match).toHaveAttribute("data-active", "true");
+  await expect(match).toBeInViewport();
+  expect(await match.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await field.press("ArrowDown");
+  await field.press("Enter");
+  await expect(page).toHaveURL(/#\/threads\/t-done$/);
+  const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
+  const step = session.locator(".sp-step").filter({ hasText: "Resolve two failed date edits" });
+  await expect(step).toBeFocused();
+  await expect(step).toBeInViewport();
+  expect(await session.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  expect(checks).toMatchObject([{ query: "failed date" }, { query: "failed date", selection: { revision: 2, step_id: "dates" } }]);
+  expect(requests.some((url) => url.includes("failed") || url.includes("/search/messages"))).toBe(false);
+  expect(writes).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(session).toBeHidden();
+});

@@ -137,6 +137,33 @@ const row = (id: string, name: string, kind: string, engine: string | null, stat
 
 const brief = { purpose: "Use next when it points inside the app", files: ["auth/redirect.ts", "auth/redirect.test.ts"], budget_turns: 40, budget_minutes: 30 };
 
+function invoiceAssignment(): Sample {
+  const id = "task-invoice";
+  return {
+    row: row(id, "Check invoice dates", "implement", "claude", "failed", 1,
+      line({ brief: "done", route: "done", build: "done", checks: ["failed", { passed: 1, of: 2 }] }), "13:31"),
+    detail: {
+      brief: { ...brief, purpose: "Verify invoice dates against the CSV fixture", files: ["invoices.csv"] },
+      route: { engine: "claude", model: "Sonnet 5.5", tier: "builder" },
+      lanes: [], findings: [], gates: [], rounds: [{ n: 1, task: id, state: "failed" }],
+      merge: null, watch: null, you: null,
+    },
+  };
+}
+
+/** The service can return a partial order. Do not infer chronology from the array position. */
+function invoiceDecisions(): Sample {
+  const sample = invoiceAssignment();
+  sample.row.created_at = "2026-11-07T13:20:00Z";
+  sample.detail.gates = [
+    { stage: "review", decision: "pass", decided_by: "code", lane: "Docs", at: "2026-11-07T13:29:00Z" },
+    { stage: "checks", decision: "fail", decided_by: "person", at: "" },
+    { stage: "checks", decision: "pass", decided_by: "code", at: "2026-11-07T13:25:00Z" },
+    { stage: "review", decision: "fail", decided_by: "confirmed_finding", lane: "Correctness", at: "2026-11-07T13:29:00Z" },
+  ];
+  return sample;
+}
+
 function samples(): Sample[] {
   return [
     {
@@ -447,7 +474,9 @@ export function createFlowMock(lookupTaskState?: (scenario: string, id: string) 
     },
     handle(scenario: string, method: string, path: string, query: URLSearchParams, body?: unknown): MockResponse | null {
       if (!path.startsWith("/api/crew/flow/") || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
-      const baseAll = scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
+      const baseAll = scenario === "crew-invoice" ? [invoiceAssignment()]
+        : scenario === "crew-decisions" ? [invoiceDecisions()]
+        : scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
       if (method === "POST") {
         const addLaneId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/lanes$/.exec(path)?.[1];
         if (addLaneId) {

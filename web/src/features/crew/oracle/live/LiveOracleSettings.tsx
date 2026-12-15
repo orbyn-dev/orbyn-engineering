@@ -6,6 +6,7 @@ import type { OracleState } from "../../../../generated/OracleState";
 import { toFailure } from "../../../../lib/useAsync";
 import { navigate } from "../../../../product/state/route";
 import { ErrorState, Loading } from "../../../../product/ui/states";
+import { NativeSelect } from "../../../../ui/native";
 import { useNarrow } from "../../board/useWidth";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
@@ -221,19 +222,19 @@ function Body({
               <b>Author engine</b>
               <small>Auto picks another signed-in engine (different vendor when available), or pick one engine explicitly.</small>
             </div>
-            <select
-              aria-label="Author engine"
+            <NativeSelect
+              ariaLabel="Author engine"
               className="cx-sv"
+              options={[
+                { value: "", label: "Auto (distinct engine)" },
+                ...state.available_engines.map((engine) => ({
+                  value: engine.id,
+                  label: `${engine.name}${engine.signed_in ? "" : " (not signed in)"}`,
+                })),
+              ]}
               value={draft.engine_id}
-              onChange={(event) => setDraft({ ...draft, engine_id: event.target.value })}
-            >
-              <option value="">Auto (distinct engine)</option>
-              {state.available_engines.map((engine) => (
-                <option key={engine.id} value={engine.id}>
-                  {`${engine.name}${engine.signed_in ? "" : " (not signed in)"}`}
-                </option>
-              ))}
-            </select>
+              onChange={(value) => setDraft({ ...draft, engine_id: value })}
+            />
           </div>
         ) : null}
 
@@ -380,19 +381,15 @@ export function LiveOracleSettings({
             <span className="cx-cwpv">Preview</span>
           </h3>
           {projects.length > 1 ? (
-            <select
-              aria-label="Project"
-              className="cx-sv"
-              style={{ marginLeft: "auto" }}
-              value={project}
-              onChange={(event) => onPick(event.target.value)}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <div style={{ marginLeft: "auto" }}>
+              <NativeSelect
+                ariaLabel="Project"
+                className="cx-sv"
+                options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                value={project}
+                onChange={onPick}
+              />
+            </div>
           ) : (
             <span className="cx-t10sel" style={{ marginLeft: "auto" }}>
               <Ic n="folder" sm />

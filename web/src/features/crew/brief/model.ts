@@ -40,6 +40,7 @@ export interface CrewBriefStart {
   brief: string;
   evidence: CrewTaskEvidence | null;
   profile: string | null;
+  planStep?: CrewTaskFromBrief["plan_step"];
   seenRevision?: number | null;
   ackGrants?: ProfileGrant[];
 }
@@ -124,6 +125,7 @@ export function failureOf(failure: unknown): StartFailure {
 export function startBody(start: CrewBriefStart): CrewTaskFromBrief {
   return {
     project: start.project,
+    ...(start.planStep ? { plan_step: start.planStep } : {}),
     goal: start.goal,
     brief: start.brief,
     ...(start.evidence === null ? {} : { evidence: start.evidence }),

@@ -11,7 +11,7 @@ for (const width of [1280, 1920]) {
     await expect.poll(() => rows.count()).toBeGreaterThan(2);
     await expect(table.getByText("Signed out", { exact: true }).first()).toBeVisible();
     await expect(table.getByText("Ready", { exact: true }).first()).toBeVisible();
-    const pill = table.locator(".set-states .set-pill").first();
+    const pill = table.locator(".set-states .native-status-pill").first();
     await pill.evaluate((element) => { element.textContent = `Update ${"1234567890".repeat(5)}`; });
     await expect.poll(() => pill.evaluate((element) => element.scrollWidth <= element.clientWidth + 1 && element.scrollHeight <= element.clientHeight + 1)).toBe(true);
     const positions = await rows.evaluateAll((elements) => elements.map((row) => {

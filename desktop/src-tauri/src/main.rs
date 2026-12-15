@@ -3,6 +3,7 @@
 mod activity;
 mod app_update;
 mod browser;
+mod child_env;
 mod chrome;
 mod core_process;
 mod desktop_origin;
@@ -21,6 +22,8 @@ mod shell_state;
 mod snap_overlay;
 mod snapshot;
 mod system;
+#[cfg(test)]
+mod testing;
 mod window_actions;
 mod window_frame;
 
@@ -42,8 +45,6 @@ struct ServiceGeneration(AtomicU64);
 /// Whether a crashed service is started again by itself, which happens once.
 #[derive(Default)]
 struct Restarts(Mutex<restart_policy::RestartPolicy>);
-
-/// Links that arrived before the service could take them.
 struct WaitingLinks(Mutex<Vec<String>>);
 
 pub(crate) fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -67,18 +68,18 @@ pub(crate) fn reveal(app: &AppHandle) {
     }
 }
 
-/// Replaces the window's document. The page's own cleanup does not run for that: React never
-/// unmounts, so the Maximize button's overlay window is cleared here rather than from the page. The
-/// next document may draw no button where the last one drew, and an overlay left over that place
-/// would offer the Snap Layouts flyout and maximize on a click over nothing.
-fn navigate(window: &WebviewWindow, url: url::Url) {
+/// Clear the native maximize overlay before replacing a document without React cleanup.
+fn navigate(window: &WebviewWindow, url: url::Url) -> tauri::Result<()> {
     snap_overlay::clear(window);
-    let _ = window.navigate(url);
+    window.navigate(url)
 }
 
 fn show_restarting(app: &AppHandle) {
-    if let Some(window) = main_window(app) {
-        navigate(&window, desktop_origin::restarting());
+    activity::reset_idle(app);
+    if let Some(window) = main_window(app)
+        && !window_actions::quit::armed(app)
+    {
+        let _ = navigate(&window, desktop_origin::restarting());
     }
 }
 
@@ -124,10 +125,15 @@ pub(crate) fn show_service_log(app: &AppHandle) {
 }
 
 fn show_failure(app: &AppHandle, reason: &str, repeated: bool) {
+    activity::reset_idle(app);
     let Some(window) = main_window(app) else {
         return;
     };
-    navigate(&window, desktop_origin::failed(reason, repeated));
+    window_actions::quit::replace_document(app, &window, desktop_origin::failed(reason, repeated));
+}
+
+fn service_gen(app: &AppHandle) -> u64 {
+    app.state::<ServiceGeneration>().0.load(Ordering::SeqCst)
 }
 
 /// Replaces any running core, then supplies its address to the stable asset page.
@@ -143,20 +149,13 @@ fn launch_core(app: &AppHandle) {
         show_failure(app, &error, false);
         return;
     }
-    let state = app.state::<Core>();
-    let mut slot = state.0.lock().expect("core slot");
-    if let Some(previous) = slot.take() {
+    if let Some(previous) = app.state::<Core>().0.lock().expect("core slot").take() {
         previous.stop();
     }
     let watcher = app.clone();
     let messages = app.clone();
     let on_message = move |message: ServiceMessage| {
-        if messages
-            .state::<ServiceGeneration>()
-            .0
-            .load(Ordering::SeqCst)
-            != generation
-        {
+        if service_gen(&messages) != generation {
             return;
         }
         match message {
@@ -174,29 +173,19 @@ fn launch_core(app: &AppHandle) {
                 let app = messages.clone();
                 let dispatch = app.clone();
                 if let Err(error) = app.run_on_main_thread(move || {
-                    if dispatch
-                        .state::<ServiceGeneration>()
-                        .0
-                        .load(Ordering::SeqCst)
-                        != generation
-                    {
+                    if service_gen(&dispatch) != generation {
                         return;
                     }
                     if let Err(error) = open_preview_window(&dispatch, &thread_id, &tab_id) {
                         tell_core(
                             &dispatch,
-                            serde_json::json!({
-                                "type": "shell_failed", "message": error
-                            }),
+                            serde_json::json!({ "type": "shell_failed", "message": error }),
                         );
                     }
                 }) {
                     tell_core(
                         &app,
-                        serde_json::json!({
-                            "type": "shell_failed",
-                            "message": format!("Cannot open the preview window: {error}.")
-                        }),
+                        serde_json::json!({ "type": "shell_failed", "message": format!("Cannot open the preview window: {error}.") }),
                     );
                 }
             }
@@ -210,30 +199,19 @@ fn launch_core(app: &AppHandle) {
                 console_ms,
                 metrics,
                 probe,
-            } => {
-                // A request from a service this shell no longer runs is answered by nobody: the
-                // next service asks again for the work it still has.
-                if messages
-                    .state::<ServiceGeneration>()
-                    .0
-                    .load(Ordering::SeqCst)
-                    == generation
-                {
-                    browser::on_request(
-                        &messages,
-                        browser::Request {
-                            request_id,
-                            url,
-                            viewport,
-                            screenshot,
-                            allowed_ms,
-                            console_ms,
-                            metrics,
-                            probe,
-                        },
-                    );
-                }
-            }
+            } => browser::on_request(
+                &messages,
+                browser::Request {
+                    request_id,
+                    url,
+                    viewport,
+                    screenshot,
+                    allowed_ms,
+                    console_ms,
+                    metrics,
+                    probe,
+                },
+            ),
             ServiceMessage::ChooseProjectImage { request_id } => {
                 image_picker::choose(&messages, request_id)
             }
@@ -276,16 +254,12 @@ fn launch_core(app: &AppHandle) {
         {
             let state = watcher.state::<Core>();
             let mut state = state.0.lock().expect("core slot");
-            if watcher
-                .state::<ServiceGeneration>()
-                .0
-                .load(Ordering::SeqCst)
-                != generation + 1
-            {
+            if service_gen(&watcher) != generation + 1 {
                 return;
             }
             state.take();
         }
+        activity::reset_idle(&watcher);
         let decision = watcher
             .state::<Restarts>()
             .0
@@ -305,11 +279,26 @@ fn launch_core(app: &AppHandle) {
     match CoreProcess::start(app, on_message, on_exit) {
         Ok(core) => {
             let target = core.app_url();
-            app.state::<ServicePort>().set(target.port().unwrap_or(0));
-            *slot = Some(core);
-            drop(slot);
+            let superseded = {
+                let state = app.state::<Core>();
+                let mut slot = state.0.lock().expect("core slot");
+                if service_gen(app) != generation {
+                    Some(core)
+                } else {
+                    app.state::<ServicePort>().set(target.port().unwrap_or(0));
+                    *slot = Some(core);
+                    None
+                }
+            };
+            if let Some(core) = superseded {
+                return core.stop();
+            }
             if let Some(window) = main_window(app) {
-                navigate(&window, desktop_origin::application(&target));
+                window_actions::quit::replace_document(
+                    app,
+                    &window,
+                    desktop_origin::application(&target),
+                );
             }
             let waiting =
                 std::mem::take(&mut *app.state::<WaitingLinks>().0.lock().expect("link queue"));
@@ -318,10 +307,8 @@ fn launch_core(app: &AppHandle) {
             }
             system::report(app);
         }
-        Err(error) => {
-            drop(slot);
-            show_failure(app, &error, false);
-        }
+        Err(error) if service_gen(app) == generation => show_failure(app, &error, false),
+        Err(_) => {}
     }
 }
 
@@ -382,8 +369,7 @@ fn open_preview_window(app: &AppHandle, thread_id: &str, tab_id: &str) -> Result
     Ok(())
 }
 
-/// The startup document is the only caller of the three commands below. Each takes no
-/// argument from the page, and each checks the address its window shows now.
+/// Check the current document before handling any of the three startup-only commands.
 fn require_startup(window: &WebviewWindow) -> Result<(), String> {
     desktop_origin::require_startup(&window.url().map_err(|error| error.to_string())?)
 }
@@ -395,11 +381,12 @@ fn restart_core(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows the service log, for a start that failed.
 #[tauri::command]
-fn show_core_log(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+async fn show_core_log(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     require_startup(&window)?;
-    reveal_service_log(&app)
+    tauri::async_runtime::spawn_blocking(move || reveal_service_log(&app))
+        .await
+        .map_err(|error| format!("Cannot show the log: {error}."))?
 }
 
 /// Closes the app from the startup document, where there may be no service to ask.
@@ -416,10 +403,7 @@ pub(crate) fn tell_core(app: &AppHandle, message: serde_json::Value) {
     }
 }
 
-/// A link is for the service, which decides where it goes. Until the service runs it
-/// waits here, as when the link is what started the app. This runs on the main
-/// thread, so it never waits on a service that is still starting: the queue's lock,
-/// taken first, keeps the start from emptying the queue before the link is in it.
+/// Queue links before service startup, taking the queue lock first so launch cannot miss them.
 fn open_link(app: &AppHandle, url: String) {
     reveal(app);
     let waiting = app.state::<WaitingLinks>();
@@ -431,7 +415,6 @@ fn open_link(app: &AppHandle, url: String) {
     }
 }
 
-/// Builds the window here rather than from the config, for its navigation rules.
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let mut config = app
         .config()
@@ -444,6 +427,7 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let navigating = app.clone();
     let opening = app.clone();
     let builder = WebviewWindowBuilder::from_config(app, &config)?
+        .on_page_load(window_actions::quit::page_load)
         .on_navigation(move |url| links::on_navigation(&navigating, url))
         .on_new_window(move |url, _| {
             links::open_outside(&opening, &url);
@@ -453,6 +437,7 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let builder = match chrome::frame_for(std::env::consts::OS) {
         chrome::Frame::Unified { x, y } => builder
+            .transparent(true)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
             .traffic_light_position(tauri::LogicalPosition::new(x, y)),
@@ -466,11 +451,10 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         chrome::Frame::Unified { .. } | chrome::Frame::Native => builder,
     };
     let window = builder.build()?;
+    chrome::apply_window_effects(&window);
     // The Menu button runs its items through `window_frame::window_menu_run`; accelerators with a hidden menu are NOT observed.
     #[cfg(target_os = "windows")]
     let _ = window.hide_menu();
-    #[cfg(not(target_os = "macos"))]
-    sync_tray(app, current_theme(app));
     shell_state::load(app);
     let zoom = *app.state::<Zoom>().0.lock().expect("zoom");
     window.set_zoom(zoom)?;
@@ -535,7 +519,6 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The tray mark for a theme: the black file on a light one, the white file on a dark one.
 fn tray_mark(theme: tauri::Theme) -> tauri::image::Image<'static> {
     match theme {
         tauri::Theme::Dark => tauri::include_image!("icons/tray-template-white@2x.png"),
@@ -543,7 +526,6 @@ fn tray_mark(theme: tauri::Theme) -> tauri::image::Image<'static> {
     }
 }
 
-/// The main window's theme, which follows the system's; light until the window exists.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn current_theme(app: &AppHandle) -> tauri::Theme {
     app.get_webview_window("main")
@@ -551,7 +533,6 @@ fn current_theme(app: &AppHandle) -> tauri::Theme {
         .unwrap_or(tauri::Theme::Light)
 }
 
-/// Picks the black or white tray mark again for the current theme. macOS tints its template itself.
 #[cfg(not(target_os = "macos"))]
 fn sync_tray(app: &AppHandle, theme: tauri::Theme) {
     if let Some(tray) = app.tray_by_id(activity::TRAY) {
@@ -593,10 +574,8 @@ fn main() {
                     tauri_plugin_window_state::StateFlags::all()
                         - tauri_plugin_window_state::StateFlags::DECORATIONS,
                 )
-                // A page check's window is hidden and belongs to no one: the plugin would restore
-                // it, and a restore ends in `show()` and `set_focus()`, so it is left out entirely.
-                // Application windows keep their state.
-                .with_filter(|label| !browser::is_check_window(label))
+                // Persist only the main window so transient overlays, previews and check windows never grow window-state.json.
+                .with_filter(|label| label == "main")
                 .build(),
         )
         .manage(Core(Mutex::new(None)))
@@ -612,9 +591,10 @@ fn main() {
         .manage(Zoom::default())
         .manage(activity::KeepAwake::default())
         .manage(menu::QuitItem::default())
+        .manage(window_actions::quit::Guard::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -638,8 +618,7 @@ fn main() {
                     open_link(&handle, url.to_string());
                 }
             }
-            // The shell reports lock, battery and low-power state so the service can
-            // pause background refreshes; it starts before the service it tells.
+            // Report lock, battery and low-power state before the service starts.
             power::start(&handle);
             // Core schedules the app update check (startup, every six hours) and asks the
             // shell for it, so the setting and ORBYN_OFFLINE are honoured in one place.
@@ -675,18 +654,27 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             WindowEvent::ThemeChanged(theme) if window.label() == "main" => sync_tray(window.app_handle(), *theme),
             // A permission is granted in System Settings, away from this window.
-            WindowEvent::Focused(true) => system::report(window.app_handle()),
+            WindowEvent::Focused(true) if window.label() == "main" => {
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || system::report(&app));
+            }
             _ => {}
         })
         .build(tauri::generate_context!())
         .expect("build Tauri application");
 
     app.run(|app, event| match event {
+        RunEvent::ExitRequested {
+            code: None | Some(0),
+            api,
+            ..
+        } => window_actions::quit::intercept(app, api),
         RunEvent::Exit => {
             app_update::shutdown(app);
+            browser::shutdown();
             app.state::<activity::KeepAwake>().set(false);
             if let Some(core) = app.state::<Core>().0.lock().expect("core slot").take() {
-                core.stop();
+                core.stop_on_exit();
             }
         }
         #[cfg(target_os = "macos")]

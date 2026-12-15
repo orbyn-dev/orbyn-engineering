@@ -3,6 +3,10 @@ import type { ReviewLineComment } from "./ReviewLineComment";
 
 export type SubmitReview = { 
 /**
+ * Head commit reviewed. Required for Azure and Forgejo, optional for legacy GitHub and GitLab callers.
+ */
+expected_head?: string, 
+/**
  * `approve`, `request_changes` or `comment`.
  */
 event: string, body: string, 

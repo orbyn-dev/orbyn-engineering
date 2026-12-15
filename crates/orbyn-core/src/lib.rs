@@ -9,9 +9,9 @@ pub mod conversation;
 pub mod credentials;
 pub mod crew;
 pub mod devices;
-pub mod error;
+pub use orbyn_util::error;
 pub mod governance;
-pub mod host;
+pub use orbyn_host as host;
 pub mod issues;
 pub mod library;
 pub mod memory;
@@ -23,12 +23,16 @@ mod repos;
 pub use repos::in_repo;
 pub mod settings;
 pub mod source_control;
-pub mod store;
+pub use orbyn_store as store;
 pub mod tools;
-pub mod util;
+pub use orbyn_util::util;
+pub mod vcs;
 
 #[cfg(test)]
-mod testing;
+pub(crate) use orbyn_util::testing;
+
+#[cfg(test)]
+mod store_tests;
 
 pub use app::{Core, CoreConfig};
 pub use error::{CoreError, Result};

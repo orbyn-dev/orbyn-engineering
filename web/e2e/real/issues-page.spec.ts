@@ -73,7 +73,10 @@ test("the list shows the tracker's issues with counts, state tabs and the filter
   await expect(rows(page).first()).toContainText("Retry the queue");
   await expect(page.getByText("“queue”")).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "1 of 2 open issues" })).toBeVisible();
-  await page.locator(".iss-chips").getByRole("button", { name: "Clear filters" }).click();
+  const chips = page.locator(".iss-chips");
+  await expect(chips.getByRole("button", { name: "Clear filters" })).toHaveCount(0);
+  await chips.getByRole("button", { name: "Clear search" }).click();
+  await expect(search(page)).toHaveValue("");
   await expect(rows(page)).toHaveCount(2);
 
   // The label filter: the tracker's own label, one row, and the chip removes it.
@@ -101,8 +104,15 @@ test("the list shows the tracker's issues with counts, state tabs and the filter
   await search(page).press("Enter");
   await expect(page.getByText("No issue matches")).toBeVisible();
   await expect(page.getByText("Nothing in open issues matches “zebra”.")).toBeVisible();
-  // The no-match block and the filter chips each offer Clear filters; this is the block's own.
-  await page.locator(".iss-nomatch").getByRole("button", { name: "Clear filters" }).click();
+  // Clearing structured filters leaves the unmatched search intact until it is cleared separately.
+  await search(page).fill("zebra label:bug");
+  await search(page).press("Enter");
+  await expect(chips.getByRole("button", { name: "Remove label:bug" })).toBeVisible();
+  await chips.getByRole("button", { name: "Clear filters" }).click();
+  await expect(search(page)).toHaveValue("zebra");
+  await expect(page.locator(".iss-nomatch")).toContainText("Nothing in open issues matches “zebra”.");
+  await chips.getByRole("button", { name: "Clear search" }).click();
+  await expect(search(page)).toHaveValue("");
   await expect(rows(page)).toHaveCount(2);
 
   // Closed issues: the tracker date, the Closed word and the closed count.
@@ -142,10 +152,15 @@ test("one issue opens as a page with its body, comments and facts, and a thread 
   const box = dialog.getByLabel("First message");
   await expect(box).toHaveValue(/Work on #7 "Retry the queue" \(github o\/r, https:\/\/github\.com\/o\/r\/issues\/7\)\./);
   await expect(box).toHaveValue(/<<<ISSUE TEXT\nThe queue stalls when the worker restarts\.\nISSUE TEXT>>>/);
-  await expect(dialog.getByLabel("Project")).toHaveValue(projectId);
+  const projects = await service.api<{ id: string; name: string }[]>("GET", "/api/projects");
+  const project = projects.find((entry) => entry.id === projectId);
+  if (!project) throw new Error("The fixture project was not listed.");
+  await expect(dialog.getByRole("button", { name: "Project", exact: true })).toHaveText(project.name);
   const written = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/issues/start-thread");
   await dialog.getByRole("button", { name: "Start thread" }).click();
-  expect((await written).status()).toBe(200);
+  const started = await written;
+  expect(started.status()).toBe(200);
+  expect(started.request().postDataJSON()).toMatchObject({ project_id: projectId });
   await expect(page).toHaveURL(/#\/threads\//);
   const threadId = threadIdOf(page);
   await settled(service, threadId);

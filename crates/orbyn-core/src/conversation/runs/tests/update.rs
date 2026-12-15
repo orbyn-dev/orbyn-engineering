@@ -47,13 +47,11 @@ async fn an_updater_that_changed_nothing_is_a_failed_update() {
 
 #[cfg(unix)]
 async fn until_warm(core: &Core, thread: &str, wanted: bool) {
-    for _ in 0..2000 {
-        if core.engines.has_warm(thread) == wanted {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    panic!("warm stayed {}", !wanted);
+    crate::testing::poll_until(Duration::from_secs(4), || {
+        (core.engines.has_warm(thread) == wanted).then_some(())
+    })
+    .await
+    .unwrap_or_else(|| panic!("warm stayed {}", !wanted));
 }
 
 /// Warming is off by default; once on, an update start ends the waiting process so
@@ -72,7 +70,9 @@ async fn an_update_ends_the_process_kept_for_the_next_turn() {
     .await;
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
     assert!(!f.core.engines.has_warm(&f.thread), "off by default");
 
     f.core
@@ -88,6 +88,10 @@ async fn an_update_ends_the_process_kept_for_the_next_turn() {
     assert!(!f.core.engines.has_warm(&f.thread));
     // Nothing can be started while an update runs.
     assert!(f.core.engines.begin_warm().is_some());
+    let weak_engines = Arc::downgrade(&f.core.engines);
+    f.core.runs.shutdown().await;
+    drop(f);
+    assert_eq!(std::sync::Weak::strong_count(&weak_engines), 0);
 }
 
 /// The provider card's recommended-version action needs a signed recommendation.
@@ -132,16 +136,16 @@ async fn failed_update_keeps_its_output_and_clears_the_lock() {
 #[tokio::test]
 async fn hung_update_is_stopped_at_its_timeout_with_its_children() {
     let dir = TempDir::new();
-    let marker = dir.path().join("survived");
-    let script = format!("(sleep 1; touch '{}') & wait", marker.display());
-    let f = fixture_with(finished(), &script, Duration::from_millis(100)).await;
+    let pid_file = dir.path().join("pid");
+    let script = format!("{} wait", crate::testing::setsid_sleeper(&pid_file, false));
+    let f = fixture_with(finished(), &script, Duration::from_millis(250)).await;
     let timed_out = f.core.engines.update("script", "t").await;
     match timed_out {
         Err(CoreError::UpdateFailed(output)) => assert!(output.contains("in time")),
         other => panic!("{other:?}"),
     }
-    tokio::time::sleep(Duration::from_millis(1300)).await;
-    assert!(!marker.exists(), "the update's child outlived its timeout");
+    let pid = crate::testing::sleeper_pid(&pid_file).await;
+    crate::testing::assert_process_reaped(pid, "the update's timeout").await;
 }
 
 #[cfg(unix)]
@@ -150,13 +154,11 @@ async fn admission_is_refused_while_an_update_runs() {
     let f = fixture_with(finished(), "sleep 1", Duration::from_secs(30)).await;
     let engines = f.core.engines.clone();
     let updating = tokio::spawn(async move { engines.update("script", "t").await });
-    for _ in 0..500 {
+    crate::testing::poll_until_async(Duration::from_secs(4), || async {
         let statuses = f.core.engines.statuses(false).await.unwrap();
-        if statuses.iter().any(|status| status.updating) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+        statuses.iter().any(|status| status.updating).then_some(())
+    })
+    .await;
     assert!(matches!(
         f.core.runs.admit(&f.thread, "go", "t"),
         Err(CoreError::EngineBusy(_))
@@ -164,4 +166,5 @@ async fn admission_is_refused_while_an_update_runs() {
     assert_eq!(f.core.store.latest_seq(&f.thread).unwrap(), 0);
     assert!(updating.await.unwrap().is_ok());
     assert!(f.core.runs.admit(&f.thread, "go", "t").is_ok());
+    f.core.runs.shutdown().await;
 }

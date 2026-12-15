@@ -19,12 +19,20 @@ export type FamilyRead =
   | { status: "error"; family: null; reload(): void }
   | { status: "ready"; family: ThreadFamily; reload(): void };
 
+function countChildThreads(threads: Readonly<Record<string, Thread>>): number {
+  let count = 0;
+  for (const id in threads) {
+    if (threads[id]?.lifecycle?.parent_thread_id) count += 1;
+  }
+  return count;
+}
+
 /**
  * The thread's family. The read is made again when the app learns of a thread that has a parent, so a fork or a side
  * chat made here shows at once; the last answer stays on screen while it does.
  */
 export function useFamily(threadId: string): FamilyRead {
-  const stamp = useWorkspace((state) => Object.values(state.threads).filter((thread) => thread.lifecycle?.parent_thread_id).length);
+  const stamp = useWorkspace((state) => countChildThreads(state.threads));
   const read = useAsync(`family:${threadId}:${stamp}`, (signal) => readFamily(threadId, signal), { keep: true });
   if (read.status === "ready") return { status: "ready", family: read.data, reload: read.reload };
   // A failed re-read of a family already shown keeps the family.
@@ -35,5 +43,8 @@ export function useFamily(threadId: string): FamilyRead {
 /** True when the app already knows the thread has a parent or a child, before the family is read. */
 export function hasKnownRelatives(thread: Thread, threads: Readonly<Record<string, Thread>>): boolean {
   if (thread.lifecycle?.parent_thread_id) return true;
-  return Object.values(threads).some((other) => other.lifecycle?.parent_thread_id === thread.id);
+  for (const id in threads) {
+    if (threads[id]?.lifecycle?.parent_thread_id === thread.id) return true;
+  }
+  return false;
 }

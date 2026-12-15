@@ -69,20 +69,24 @@ test("confirmed blank PR text describes the range and publishes only to explicit
   await page.getByRole("button", { name: "Git", exact: true }).click();
   await page.getByRole("menuitem", { name: "Create pull request", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create pull request", exact: true });
-  await dialog.getByLabel("Base branch").selectOption("main");
+  await dialog.getByLabel("Base branch").click();
+  await page.getByRole("option", { name: "main", exact: true }).click();
   await expect(dialog.getByLabel("Pull request title")).toHaveValue(""); await expect(dialog.getByLabel("Description")).toHaveValue("");
   await dialog.getByRole("button", { name: "Create pull request", exact: true }).click();
   await expect(dialog.getByRole("link")).toHaveAttribute("href", "https://github.com/o/r/pull/100");
   const created = service.ghCalls().find((call) => call[1] === "create");
-  expect(created).toEqual(expect.arrayContaining(["--title", "feat(git): describe the change", "--body", "## Summary\n- Describe the actual diff\n\n## Testing\n- Not run", "--base", "main"]));
+  const body = "## Summary\n- Describe the actual diff\n\n## Testing\n- Not run" +
+    "\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
+  expect(created).toEqual(expect.arrayContaining(["--title", "feat(git): describe the change", "--body", body, "--base", "main"]));
   expect(git(cwd, "rev-parse", "HEAD")).toBe(head); expect(git(remotePath, "rev-parse", "feature")).toBe(head);
 });
 
 test("writing settings save and inherit through the real service at narrow width", async ({ page }, testInfo) => {
   await page.goto(await projectSettingsUrl(service, projectId, "source-control"));
-  const mode = page.getByLabel("Source control writing style");
-  await expect(mode).toHaveValue("repo_conventions");
-  await mode.selectOption("custom");
+  const mode = page.getByRole("button", { name: "Source control writing style" });
+  await expect(mode).toHaveText("Repository conventions");
+  await mode.click();
+  await page.getByRole("option", { name: "Custom instructions", exact: true }).click();
   const instructions = page.getByLabel("Custom source control writing instructions");
   await expect(instructions).toBeVisible();
   await instructions.fill("Keep summaries short and include issue IDs");
@@ -95,7 +99,7 @@ test("writing settings save and inherit through the real service at narrow width
   await expect(mode).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("writing-settings.png"), fullPage: true });
-  await page.getByRole("button", { name: "Reset Writing style to default" }).click();
-  await expect(mode).toHaveValue("repo_conventions");
+  await page.getByRole("button", { name: "Use inherited value for Writing style" }).click();
+  await expect(mode).toHaveText("Repository conventions");
   await expect(instructions).toHaveCount(0);
 });

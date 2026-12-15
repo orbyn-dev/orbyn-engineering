@@ -2,6 +2,7 @@
 //! before any process exists. The event loop is the single writer of a run's
 //! progress, and cleanup runs on every path out of it.
 
+pub(crate) mod link_scan;
 mod shape;
 
 use std::collections::{HashMap, HashSet};
@@ -48,8 +49,17 @@ const FORCE_GRACE: Duration = Duration::from_secs(1);
 /// How long a forced stop waits for a run to close before closing it itself.
 const FORCE_WAIT: Duration = Duration::from_secs(4);
 const FORCE_POLL: Duration = Duration::from_millis(20);
-/// A delegated run this quiet is stuck: twice the longest a tool may take.
+/// A delegated run this quiet with no tool call in flight is stuck: twice the
+/// longest an MCP tool may take.
 const SILENCE_LIMIT: Duration = Duration::from_secs(2 * 240);
+/// Longest a delegated run may keep an in-flight tool call open without
+/// returning a result (such as a native shell build or test suite) before it is
+/// treated as hung.
+const TOOL_SILENCE_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How often a delegated run emits a `tool.heartbeat` event while a tool call
+/// is in flight, so the timeline shows active progress without resetting
+/// `TOOL_SILENCE_LIMIT`.
+const TOOL_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 const EVENT_BUFFER: usize = 1024;
 /// How long a process started for a thread's next turn waits to be adopted.
 const WARM_IDLE: Duration = Duration::from_secs(5 * 60);
@@ -130,6 +140,7 @@ struct RunContext<'a> {
     route: &'a SkillRoute,
     /// The engine has the MCP server, and so `skill_search` and `skill_load`.
     skill_tools: bool,
+    coauthor_attribution: bool,
     files: &'a [PathBuf],
     handoff: Option<&'a str>,
     pub crew_coordinator: Option<&'a str>,
@@ -203,6 +214,23 @@ fn run_context(context: &RunContext<'_>) -> String {
         }
     }
     text.push_str(&skills_line(context));
+    if context.skill_tools {
+        text.push_str(
+            "When you create or open a pull request or issue, call orbyn_pull_link or \
+             orbyn_issue_link to link it to this thread (and orbyn_pull_watch or \
+             orbyn_issue_watch when waiting on CI, reviews, or replies).\n",
+        );
+    }
+    if !context.library_thread {
+        let guidance =
+            crate::source_control::attribution::run_context_guidance(context.coauthor_attribution);
+        if !guidance.is_empty() {
+            text.push_str(&guidance);
+            if !guidance.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+    }
     if !context.files.is_empty() {
         text.push_str("Attached files:\n");
         for file in context.files {
@@ -301,6 +329,9 @@ pub struct RunManager {
     /// Crew Preview: told when a run ends, so a worker's task can follow it. Set once the
     /// core exists, which is built after this manager.
     crew: OnceLock<Weak<crate::app::Core>>,
+    /// Spawned `crew_worker_run_ended` follow-up tasks, drained on shutdown so their
+    /// `Arc<Core>` handles do not outlive teardown.
+    crew_end_tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// Keeps runs off a thread while it is rewound; dropping it lets them in again.
@@ -367,6 +398,20 @@ impl RunManager {
         Ok(redactor.labelled(text))
     }
 
+    pub(super) fn coauthor_attribution_for(&self, project_id: &str) -> bool {
+        if let Some(core) = self.crew.get().and_then(Weak::upgrade) {
+            return core.orbyn_coauthor_attribution_enabled(Some(project_id));
+        }
+        crate::settings::preferences::stored_preference(
+            &self.store,
+            "orbyn_coauthor_attribution",
+            Some(project_id),
+        )
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
+    }
+
     pub(crate) fn new(services: RunServices) -> Self {
         let RunServices {
             store,
@@ -411,6 +456,7 @@ impl RunManager {
             notes_sent: Mutex::new(HashMap::new()),
             rewinding: Mutex::new(HashSet::new()),
             crew: OnceLock::new(),
+            crew_end_tasks: Mutex::new(Vec::new()),
         }
     }
 
@@ -438,7 +484,14 @@ impl RunManager {
         // No refusal can still arrive for a hand-over on this thread: it ended.
         core.crew_forget_live_steers(thread_id);
         let (thread_id, run_id) = (thread_id.to_owned(), run_id.to_owned());
-        tokio::spawn(async move { core.crew_worker_run_ended(thread_id, run_id).await });
+        let handle =
+            tokio::spawn(async move { core.crew_worker_run_ended(thread_id, run_id).await });
+        let mut tasks = self
+            .crew_end_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tasks.retain(|t| !t.is_finished());
+        tasks.push(handle);
     }
 }
 

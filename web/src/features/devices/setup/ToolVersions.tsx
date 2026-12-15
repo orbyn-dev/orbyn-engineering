@@ -2,7 +2,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { plain } from "../model";
 import { devicesPlannedApi, usePlannedApiVersion } from "../planned";
 import { ToolRow, ToolStepsView } from "./ToolRow";
@@ -33,16 +33,16 @@ export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void
           {versions && !versions.offline && compared ? <p className="dev-note">Checked when the Devices tab opens and once a day. Orbyn compares each tool with the version it was tested with.</p> : null}
         </div>
         {read.status === "error" ? null : (
-          <Button small tone="quiet" onClick={read.reloadNow} disabled={checking || planned}>{checking ? "Checking…" : versions?.checkedAt ? "Check again" : "Check now"}</Button>
+          <NativeButton size="sm" variant="ghost" onClick={read.reloadNow} disabled={checking || planned}>{checking ? "Checking…" : versions?.checkedAt ? "Check again" : "Check now"}</NativeButton>
         )}
       </div>
       {read.status === "error" ? (
         <div className="dev-fail" role="alert">
           <span>Could not check for updates. {plain(read.error.message, 200)}</span>
-          <Button small tone="quiet" onClick={read.reloadNow}>Try again</Button>
+          <NativeButton size="sm" variant="ghost" onClick={read.reloadNow}>Try again</NativeButton>
         </div>
       ) : null}
-      {checking ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} className="spin" aria-hidden /> : null} Checking…</p> : null}
+      {checking ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} strokeWidth={1.5} className="spin" aria-hidden /> : null} Checking…</p> : null}
       {planned ? (
         <p className="dev-planned-line" role="status"><span>Tool versions are not available on this service yet. Orbyn shows the versions it finds once the service has a check; it never downloads or installs a toolchain.</span></p>
       ) : null}
@@ -58,7 +58,7 @@ export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void
             {versions.tools.map((tool) => (
               <ToolRow key={tool.id} tool={tool}>
                 {compared && tool.steps ? (
-                  <Button small tone="quiet" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : "Show steps"}</Button>
+                  <NativeButton size="sm" variant="ghost" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : "Show steps"}</NativeButton>
                 ) : null}
               </ToolRow>
             ))}
@@ -68,7 +68,7 @@ export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void
         </>
       ) : null}
       <div className="dev-setup-foot">
-        <Button small tone="quiet" icon={<ArrowLeft size={14} aria-hidden />} onClick={onBack}>Back to devices</Button>
+        <NativeButton size="sm" variant="ghost" icon={<ArrowLeft size={14} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Back to devices</NativeButton>
       </div>
     </div>
   );

@@ -71,7 +71,11 @@ it("leaves the publish row out when GitHub is not signed in", async () => {
   const { dialog } = await openNew();
   // The row is absent while the status is unknown, and stays absent once the signed-out answer has been applied.
   await waitFor(() => expect(forges).toHaveBeenCalled());
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(within(dialog).queryByRole("checkbox", { name: publishBox })).toBeNull();
 });
 
@@ -85,7 +89,7 @@ it("offers private publishing only when GitHub is signed in, unchecked, and chan
   expect(within(dialog).getByRole("button", { name: "Create and publish…" })).toBeVisible();
 });
 
-it("opens Publish on the repository step, private and named, and writes nothing before Publish is pressed", async () => {
+it("opens Publish on the private repository step and requires a chosen GitHub destination before sending", async () => {
   const project: Project = {
     id: "p-new", name: "publish-me", path: "/Users/dev/orbyn/publish-me", trusted: true, is_git: true,
     managed: true, scratch: false, created_at: "2026-01-01T00:00:00.000Z",
@@ -94,6 +98,7 @@ it("opens Publish on the repository step, private and named, and writes nothing 
     id: project.id, name: project.name, path: project.path, is_git: true, trusted: true, branch: "main",
     branches: ["main"], has_remote: false, primary: true, clone: null,
   };
+  const primaryPublish = vi.spyOn(client, "publishProject").mockResolvedValue();
   const repos = createReposMock({ repositories: [repo] });
   setReposApi(repos);
   vi.spyOn(client, "createProject").mockResolvedValue(project);
@@ -104,12 +109,15 @@ it("opens Publish on the repository step, private and named, and writes nothing 
   await user.click(within(dialog).getByRole("button", { name: "Create and publish…" }));
   const publish = await screen.findByRole("dialog", { name: "Publish repository" });
   expect(within(publish).getByText("Step 2 of 3 · Repository")).toBeVisible();
-  expect(within(publish).getByRole("textbox", { name: "Repository" })).toHaveValue("orbyn-dev/publish-me");
+  expect(within(publish).getByRole("textbox", { name: "Repository" })).toHaveValue("");
+  expect(within(publish).getByRole("button", { name: "Publish" })).toBeDisabled();
+  await user.type(within(publish).getByRole("textbox", { name: "Repository" }), "ada/publish-me");
   expect(within(publish).getByRole("radio", { name: /Private/ })).toBeChecked();
   expect(repos.writes).toEqual([]);
   expect(onClose).not.toHaveBeenCalled();
   await user.click(within(publish).getByRole("button", { name: "Publish" }));
-  await waitFor(() => expect(repos.writes).toEqual(["publish:p-new:orbyn-dev/publish-me:private"]));
+  await waitFor(() => expect(primaryPublish).toHaveBeenCalledExactlyOnceWith("p-new", { forge: "github", name: "ada/publish-me", private: true }));
+  expect(repos.writes).toEqual([]);
 });
 
 it("keeps the created project when the icon write fails, and says so in the dialog", async () => {

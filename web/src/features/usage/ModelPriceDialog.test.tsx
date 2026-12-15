@@ -40,15 +40,19 @@ const open = (model = "claude-sonnet") =>
 
 it("reads the model's standard rates and offers every tier", async () => {
   serve(settings({ model_prices: [price()] }));
+  const user = userEvent.setup();
   open();
   expect(await screen.findByLabelText("Input")).toHaveValue(3);
   expect(screen.getByLabelText("Output")).toHaveValue(15);
   expect(screen.getByLabelText("Cached input")).toHaveValue(0.3);
   expect(screen.getByLabelText("Cache write")).toHaveValue(3.75);
-  expect(screen.getByLabelText("Tier")).toHaveValue("standard");
+  const tierTrigger = screen.getByRole("button", { name: "Tier" });
+  expect(tierTrigger).toHaveTextContent("Standard");
+  await user.click(tierTrigger);
   for (const tier of ["Standard", "Fast", "Priority", "Batch", "Flex", "Other"]) {
     expect(screen.getByRole("option", { name: tier })).toBeInTheDocument();
   }
+  await user.keyboard("{Escape}");
 });
 
 it("shows another tier's own rates and an empty form where it has none", async () => {
@@ -60,10 +64,12 @@ it("shows another tier's own rates and an empty form where it has none", async (
   await screen.findByLabelText("Input");
   await user.type(screen.getByLabelText("Input"), "9");
   expect(screen.getByLabelText("Input")).toHaveValue(39);
-  await user.selectOptions(screen.getByLabelText("Tier"), "fast");
+  await user.click(screen.getByRole("button", { name: "Tier" }));
+  await user.click(screen.getByRole("option", { name: "Fast" }));
   expect(screen.getByLabelText("Input")).toHaveValue(6);
   expect(screen.getByLabelText("Output")).toHaveValue(30);
-  await user.selectOptions(screen.getByLabelText("Tier"), "priority");
+  await user.click(screen.getByRole("button", { name: "Tier" }));
+  await user.click(screen.getByRole("option", { name: "Priority" }));
   expect(screen.getByLabelText("Input")).toHaveValue(null);
   expect(screen.getByLabelText("Cache write")).toHaveValue(null);
 });
@@ -99,7 +105,8 @@ it("keeps a non-standard rate under its tier, beside the standard one", async ()
   const user = userEvent.setup();
   open();
   await screen.findByLabelText("Input");
-  await user.selectOptions(screen.getByLabelText("Tier"), "fast");
+  await user.click(screen.getByRole("button", { name: "Tier" }));
+  await user.click(screen.getByRole("option", { name: "Fast" }));
   const rates: [label: string, value: string][] = [["Input", "6"], ["Output", "30"], ["Cached input", "0.6"], ["Cache write", "7.5"]];
   for (const [label, value] of rates) {
     await user.type(screen.getByLabelText(label), value);

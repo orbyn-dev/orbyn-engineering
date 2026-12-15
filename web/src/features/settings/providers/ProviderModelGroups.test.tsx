@@ -26,7 +26,11 @@ function saveCustom(...ids: string[]) {
   mock.handle("PUT", "/api/settings/preferences", { scope: {}, membership_version: read.catalog.version, if_match: { custom_models: read.rows[0]?.revision },
     edits: { custom_models: { op: "set", value: ids.map((id) => ({ engine: "claude", id, label: id })) } } });
 }
-const switches = () => screen.getAllByRole("switch").map((item) => item.getAttribute("aria-label")).filter((name) => name?.startsWith("Show "));
+const switchLabel = (item: HTMLElement) =>
+  item.getAttribute("aria-label")
+  ?? item.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim()
+  ?? "";
+const switches = () => screen.getAllByRole("switch").map(switchLabel).filter((name) => name.startsWith("Show "));
 const hiddenNow = () => useUi.getState().modelHidden;
 
 // Two vendors plus one model with none; the same vendor spelled two ways.
@@ -89,17 +93,17 @@ it("filters by every word in the label or id, says when nothing matches, and cle
 it("turns every model off, then on, with a mixed state between", async () => {
   const user = userEvent.setup();
   show(mixed, [key("local")]);
-  const all = screen.getByRole("checkbox", { name: "All models" }) as HTMLInputElement;
-  expect(all.indeterminate).toBe(true);
+  const all = screen.getByRole("checkbox", { name: "All models" });
+  expect(all).toHaveAttribute("aria-checked", "mixed");
   expect(all).not.toBeChecked();
   await user.click(all);
   expect(hiddenNow()).toEqual([]);
   await waitFor(() => expect(all).toBeChecked());
-  expect(all.indeterminate).toBe(false);
+  expect(all).toHaveAttribute("aria-checked", "true");
   await user.click(all);
   expect(hiddenNow().sort()).toEqual(["claude:gpt-5", "claude:gpt-5-mini", "claude:local", "claude:sonnet"]);
   expect(all).not.toBeChecked();
-  expect(all.indeterminate).toBe(false);
+  expect(all).toHaveAttribute("aria-checked", "false");
   // The Undo line speaks first; the empty-state line is for when no status is showing.
   expect(screen.queryByText(/^No models on\./)).toBeNull();
 });
@@ -122,8 +126,8 @@ it("changes only the models matching the search, and leaves other engines' keys 
   const user = userEvent.setup();
   show(mixed, ["codex:gpt-5", key("gpt-5-mini")]);
   await user.type(screen.getByRole("searchbox", { name: "Search models" }), "gpt");
-  const box = screen.getByRole("checkbox", { name: "All 2 matches" }) as HTMLInputElement;
-  expect(box.indeterminate).toBe(true);
+  const box = screen.getByRole("checkbox", { name: "All 2 matches" });
+  expect(box).toHaveAttribute("aria-checked", "mixed");
   await user.click(box);
   expect(hiddenNow()).toEqual(["codex:gpt-5"]);
   expect(screen.getByRole("status")).toHaveTextContent("Turned on 1 model");

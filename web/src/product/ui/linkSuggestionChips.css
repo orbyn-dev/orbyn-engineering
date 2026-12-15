@@ -1,0 +1,83 @@
+/* Suggestion chips under Pull requests and Issues rows in the Details card. */
+.link-sugg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 16px 6px 42px;
+}
+
+.link-sugg-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 24px;
+  border: 1px dashed var(--color-borderStrong);
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+
+.link-sugg-chip:hover {
+  border-color: var(--color-borderHover);
+  background: var(--color-rowHover);
+}
+
+.link-sugg-chip[data-busy] {
+  opacity: 0.6;
+}
+
+.link-sugg-accept {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 4px 0 9px;
+  border: 0;
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.link-sugg-accept > svg {
+  flex: none;
+  color: var(--color-muted);
+}
+
+.link-sugg-accept:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.link-sugg-accept:focus-visible,
+.link-sugg-dismiss:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.link-sugg-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.link-sugg-dismiss:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.link-sugg-accept:disabled,
+.link-sugg-dismiss:disabled {
+  cursor: default;
+}

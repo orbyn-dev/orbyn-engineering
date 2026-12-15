@@ -28,9 +28,9 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 /** A bar under capped content: the control on the left, a quiet note on the right. */
-export function MoreBar({ icon, label, note, pressed, onClick }: { icon: ReactNode; label: string; note: string; pressed?: boolean; onClick(): void }) {
+export function MoreBar({ icon, label, note, pressed, expanded, onClick }: { icon: ReactNode; label: string; note: string; pressed?: boolean; expanded?: boolean; onClick(): void }) {
   return (
-    <button type="button" className="mo" aria-pressed={pressed} onClick={onClick}>
+    <button type="button" className="mo" aria-expanded={expanded} aria-pressed={pressed} onClick={onClick}>
       {icon}
       {label}
       <span className="sp" />
