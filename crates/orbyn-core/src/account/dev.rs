@@ -592,6 +592,7 @@ impl AccountApi for DevAccount {
                 auto: canned.map(|answer| (Instant::now() + delay, answer)),
             });
             return Ok(SignInOutcome::AwaitingApproval(PendingApproval {
+                elapsed: Duration::ZERO,
                 request_id: "req-mine".to_owned(),
             }));
         }

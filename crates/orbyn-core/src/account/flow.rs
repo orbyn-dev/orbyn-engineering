@@ -177,10 +177,58 @@ impl AccountCenter {
         self.forget_confirmation();
     }
 
+    /// Only an enabled backend may resume. A live sign-in, including MFA, always wins.
+    async fn restore_on_startup(&self, backend: &Backend) {
+        if self.startup_checked.get().is_some() {
+            return;
+        }
+        let Ok(_gate) = self.cancelling.try_lock() else {
+            return;
+        };
+        if self.startup_checked.get().is_some() {
+            return;
+        }
+        match backend.account.restore_session().await {
+            Ok(Some(SignInOutcome::Signed(session))) => {
+                if self.established(session, true).await.is_err() {
+                    return;
+                }
+            }
+            Ok(Some(SignInOutcome::AwaitingApproval(pending))) => {
+                self.status.update(|s| s.state = SyncState::SigningIn);
+                self.await_approval(pending).await;
+            }
+            Err(DeviceError::Unauthorized | DeviceError::ApprovalExpired) => {
+                self.end_session(SignOutReason::SessionEnded).await;
+            }
+            Err(DeviceError::AccountGone) => self.end_session(SignOutReason::AccountGone).await,
+            Err(DeviceError::DeletionScheduled) => {
+                self.inner.lock().await.deletion_scheduled = true;
+                self.status.update(|status| {
+                    status.state = SyncState::Paused {
+                        reason: PauseReason::DeletionScheduled,
+                    };
+                });
+            }
+            Err(_) => return,
+            Ok(None | Some(SignInOutcome::SecondFactor)) => {}
+        }
+        let _ = self.startup_checked.set(());
+    }
+
     pub async fn view(&self, platform: &str) -> AccountView {
+        if let Ok(backend) = self.backend() {
+            self.restore_on_startup(backend).await;
+        }
         let backend = self.backend().ok();
-        let inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().await;
         let status = self.status.current();
+        // The sync worker already wiped the revoked keys. Drop its cached identity too.
+        if inner.session.is_some()
+            && matches!(status.state, SyncState::SignedOut { reason: Some(_) })
+        {
+            self.forget(&mut inner).await;
+        }
         let (kind, reason, offline_since, retry) = match &status.state {
             SyncState::SignedOut { reason } => (
                 AccountSyncKind::SignedOut,
@@ -328,6 +376,8 @@ impl AccountCenter {
     /// until a new one is sent.
     pub async fn verify_email_code(&self, code: &str) -> Result<()> {
         let backend = self.backend()?;
+        let _gate = self.cancelling.lock().await;
+        let _ = self.startup_checked.set(());
         let code = normalize_email_code(code)
             .ok_or_else(|| invalid("invalid_code", "That code isn't right."))?;
         // The try is reserved under the lock that enforces the limit, as a digits entry is
@@ -368,6 +418,7 @@ impl AccountCenter {
         let email = clean_email(email)?;
         // Not while a cancel is on its way: it must not meet the request this one starts.
         let _one_at_a_time = self.cancelling.lock().await;
+        let _ = self.startup_checked.set(());
         self.status.update(|s| s.state = SyncState::SigningIn);
         let outcome = backend.account.sign_in(&email, &password).await;
         match outcome {
@@ -376,11 +427,13 @@ impl AccountCenter {
                 Ok(AccountSignInOutcome::Signed)
             }
             Ok(SignInOutcome::SecondFactor) => {
-                self.inner.lock().await.second_factor = Some(0);
+                let mut inner = self.inner.lock().await;
+                inner.approval = None;
+                inner.second_factor = Some(0);
                 Ok(AccountSignInOutcome::SecondFactor)
             }
             Ok(SignInOutcome::AwaitingApproval(pending)) => {
-                self.await_approval(pending.request_id).await;
+                self.await_approval(pending).await;
                 Ok(AccountSignInOutcome::AwaitingApproval)
             }
             Err(error) => {
@@ -392,12 +445,14 @@ impl AccountCenter {
     }
 
     /// This computer's own request to sign in now waits for a trusted device.
-    async fn await_approval(&self, request_id: String) {
+    async fn await_approval(&self, pending: super::api::PendingApproval) {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.inner.lock().await.approval = Some(Approval {
-            request_id,
+        let mut inner = self.inner.lock().await;
+        inner.second_factor = None;
+        inner.approval = Some(Approval {
+            request_id: pending.request_id,
             serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            asked: Instant::now(),
+            asked: Instant::now() - pending.elapsed,
             allowed: false,
             tries_left: None,
             spent_tries: 0,
@@ -421,7 +476,7 @@ impl AccountCenter {
             Ok(SignInOutcome::AwaitingApproval(pending)) => {
                 // A new device is still sent to a trusted one; the page follows the view.
                 self.inner.lock().await.second_factor = None;
-                self.await_approval(pending.request_id).await;
+                self.await_approval(pending).await;
                 Ok(())
             }
             // The factor is asked once.
@@ -519,6 +574,7 @@ impl AccountCenter {
             let _ = backend.account.sign_out().await;
         }
         if signed_out {
+            backend.account.discard_pending().await;
             self.status
                 .update(|s| s.state = SyncState::SignedOut { reason: None });
         }
@@ -671,9 +727,19 @@ impl AccountCenter {
     }
 
     pub async fn resume_sync(&self) -> Result<()> {
+        let _gate = self.cancelling.lock().await;
         let backend = self.backend()?.clone();
         let mut inner = self.inner.lock().await;
-        if inner.paused && inner.session.is_some() {
+        if inner.paused
+            && let Some(session) = inner.session.clone()
+        {
+            drop(inner);
+            self.guard(backend.account.validate_session(&session).await)
+                .await?;
+            inner = self.inner.lock().await;
+            if !inner.paused || inner.session.as_ref() != Some(&session) {
+                return Err(CoreError::ReauthRequired);
+            }
             inner.paused = false;
             inner.sync = Some(self.start_settings_sync(backend.device, SyncTiming::default())?);
         }

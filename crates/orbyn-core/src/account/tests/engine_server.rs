@@ -41,6 +41,7 @@ struct Zone {
 #[derive(Default)]
 struct State {
     devices: Vec<Dev>,
+    deletion_scheduled: bool,
     /// Session token to device id.
     tokens: BTreeMap<String, String>,
     approval: Option<Value>,
@@ -240,6 +241,37 @@ impl Server {
         self.lock().approval.is_some()
     }
 
+    pub fn schedule_deletion(&self) {
+        self.lock().deletion_scheduled = true;
+    }
+
+    pub fn expire_device(&self, id: &str) {
+        self.lock()
+            .devices
+            .iter_mut()
+            .find(|d| d.id == id)
+            .unwrap()
+            .created_at = "2001-01-01T00:00:00Z".to_owned();
+    }
+
+    pub fn switch_session_device(&self, id: &str, replacement: &str) {
+        let mut state = self.lock();
+        for device in state.tokens.values_mut().filter(|d| d.as_str() == id) {
+            *device = replacement.to_owned();
+        }
+    }
+
+    pub fn trust_externally(&self, id: &str) {
+        let mut state = self.lock();
+        state
+            .devices
+            .iter_mut()
+            .find(|d| d.id == id)
+            .unwrap()
+            .trusted = true;
+        state.approval = None;
+    }
+
     pub fn is_trusted(&self, id: &str) -> bool {
         self.lock().devices.iter().any(|d| d.id == id && d.trusted)
     }
@@ -338,6 +370,7 @@ impl Server {
                     &json!({
                         "device": Self::device_json(dev, true), "approval": approval,
                         "totp_enabled": false, "totp_pending": false,
+                        "deletion_scheduled_at": state.deletion_scheduled.then(in_ten_minutes),
                     }),
                 )
             }
