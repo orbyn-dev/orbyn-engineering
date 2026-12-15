@@ -3,7 +3,8 @@
 //! the app. Links out go to the system browser.
 
 use std::sync::atomic::{AtomicU16, Ordering};
-use tauri::{AppHandle, Manager};
+use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
@@ -42,9 +43,27 @@ fn opens_outside(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "mailto")
 }
 
+/// Keep navigation and popup policy paired with the window that requested the link.
+pub fn route_links<'a>(
+    builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
+    app: &AppHandle,
+    label: &str,
+) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    let navigating = app.clone();
+    let opening = app.clone();
+    let navigating_label = label.to_owned();
+    let opening_label = label.to_owned();
+    builder
+        .on_navigation(move |url| on_navigation(&navigating, &navigating_label, url))
+        .on_new_window(move |url, _| {
+            open_outside(&opening, &opening_label, &url);
+            NewWindowResponse::Deny
+        })
+}
+
 /// Hands a link to the system. Any other scheme is dropped, since a page must not be
 /// able to start whatever program claims it.
-pub fn open_outside(app: &AppHandle, label: &str, url: &Url) {
+fn open_outside(app: &AppHandle, label: &str, url: &Url) {
     open_with(
         url,
         label,
@@ -74,7 +93,7 @@ fn open_with(url: &Url, label: &str, open: impl FnOnce(&Url) -> bool, failed: im
     }
 }
 
-pub fn on_navigation(app: &AppHandle, label: &str, url: &Url) -> bool {
+fn on_navigation(app: &AppHandle, label: &str, url: &Url) -> bool {
     let port = app.state::<ServicePort>().get();
     let inside = stays_inside(url, port);
     if !inside {
