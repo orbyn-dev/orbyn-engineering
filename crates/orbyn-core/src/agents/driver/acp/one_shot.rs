@@ -20,6 +20,10 @@ const ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(30);
 const ONE_SHOT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 const ONE_SHOT_MAX_BYTES: usize = 64 * 1024;
 
+pub(super) fn supports_text_generation(asks: bool, family: &str) -> bool {
+    asks && !matches!(family, "fx" | "kiro")
+}
+
 /// Runs a single bounded, tool-free ACP prompt inside a fresh empty temp folder and
 /// deletes/closes the temporary session when done. Any permission request is denied
 /// immediately so a one-shot call never reads, writes or executes tools.
@@ -216,4 +220,52 @@ pub(super) async fn run_one_shot(
     })
     .await
     .map_err(|_| CoreError::EngineUnavailable("The engine did not answer in time.".into()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::{CustomEngine, EngineTier};
+
+    use super::*;
+    use crate::agents::driver::claude::ClaudeDriver;
+    use crate::agents::driver::codex::CodexDriver;
+    use crate::agents::engines::known::known_engine;
+
+    #[test]
+    fn text_generation_support_matrix_across_providers() {
+        let claude = ClaudeDriver::new("claude".into(), Duration::from_secs(60));
+        assert!(claude.supports_one_shot());
+        assert!(claude.supports_writing());
+
+        let codex = CodexDriver::new("codex".into(), "workspace-write".into());
+        assert!(codex.supports_one_shot());
+        assert!(codex.supports_writing());
+
+        for id in ["antigravity", "opencode", "pi", "muse", "cursor"] {
+            let known = known_engine(id).unwrap_or_else(|| panic!("known engine {id}"));
+            let driver = AcpDriver::known(known.as_custom(), known);
+            assert!(driver.supports_one_shot(), "{id} should support one_shot");
+            assert!(driver.supports_writing(), "{id} should support writing");
+        }
+
+        let custom = AcpDriver::new(CustomEngine {
+            id: "registry-agent".into(),
+            name: "Registry Agent".into(),
+            tier: EngineTier::Acp,
+            target: "registry-agent".into(),
+            args: vec!["acp".into()],
+        });
+        assert!(custom.supports_one_shot());
+        assert!(custom.supports_writing());
+
+        for id in ["fx", "kiro"] {
+            let known = known_engine(id).unwrap_or_else(|| panic!("known engine {id}"));
+            let driver = AcpDriver::known(known.as_custom(), known);
+            assert!(
+                !driver.supports_one_shot(),
+                "{id} must not support one_shot"
+            );
+            assert!(!driver.supports_writing(), "{id} must not support writing");
+        }
+    }
 }

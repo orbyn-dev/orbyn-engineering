@@ -55,8 +55,7 @@ use sign_in::SignInSlot;
 pub use sign_in::known_sign_in;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-/// ACP's JSON-RPC code for a call the agent serves only after a sign-in. The message it
-/// carries is the agent's own and is never taken as the reason.
+/// ACP's JSON-RPC code for a call the agent serves only after a sign-in.
 const AUTH_REQUIRED: i64 = -32000;
 /// How many models one probe tries, and how long it may take over them.
 const MAX_PROBED_MODELS: usize = 24;
@@ -99,8 +98,7 @@ pub(crate) fn refusal(
     )))
 }
 
-/// The program to start for an ACP engine, and never one that is another CLI under the
-/// engine's name.
+/// The program to start for an ACP engine, never another CLI under its name.
 pub(crate) fn resolve_agent(
     target: &str,
     known: Option<&crate::agents::engines::known::KnownEngine>,
@@ -113,8 +111,7 @@ pub(crate) fn resolve_agent(
 }
 
 impl AcpDriver {
-    /// The program to start, and never one that is another CLI under this engine's name.
-    /// Every start of this engine goes through here, so none can run the wrong program.
+    /// The program to start, never another CLI under this engine's name.
     fn resolve(&self) -> Result<crate::host::process::ResolvedCommand> {
         resolve_agent(&self.engine.target, self.known)
     }
@@ -275,8 +272,7 @@ impl AcpDriver {
         })
     }
 
-    /// The engine's own arguments, its permission-mode arguments, and its effort flag when it
-    /// takes effort at launch and the level is one it knows.
+    /// The engine's own arguments, permission-mode arguments, and launch effort flag.
     fn launch_args(
         &self,
         mode: orbyn_contracts::PermissionMode,
@@ -434,20 +430,28 @@ impl EngineDriver for AcpDriver {
     }
 
     fn supports_one_shot(&self) -> bool {
-        self.asks
+        one_shot::supports_text_generation(self.asks, &self.family())
+    }
+
+    fn supports_writing(&self) -> bool {
+        one_shot::supports_text_generation(self.asks, &self.family())
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
         if !self.supports_one_shot() {
-            return Err(CoreError::Unsupported(
-                "This engine cannot answer a one-off request.".into(),
-            ));
+            return Err(CoreError::Unsupported("No one-shot support.".into()));
         }
         one_shot::run_one_shot(self, prompt, model).await
     }
 
-    /// ACP has no listing call, so this opens a session in a temp folder, reads
-    /// what the agent reports for it, and ends the process. No prompt is sent.
+    async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        if !self.supports_writing() {
+            return Err(CoreError::Unsupported("No writing support.".into()));
+        }
+        one_shot::run_one_shot(self, prompt, model).await
+    }
+
+    /// ACP has no listing call, so this opens a session in a temp folder and reads its models.
     async fn models(&self) -> Result<Option<ModelCatalog>> {
         match self.models_result().await {
             Ok(catalog) => {
@@ -560,11 +564,7 @@ pub(super) fn spawn_confined_for(
 #[cfg(test)]
 use handshake::agent_label_for;
 
-/// The MCP servers an `open` over the engine host carries. The host negotiates the
-/// transports the agent advertised, so this side cannot pick HTTP for an agent that
-/// supports it. The stdio bridge, which ACP requires every agent to support, is used
-/// whenever this build can start it; HTTP is the fallback for a build without the
-/// bridge, and the host skips it when the agent does not advertise HTTP.
+/// The MCP servers an `open` over the engine host carries (stdio bridge, else HTTP fallback).
 pub(crate) fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
     let Some(url) = url else {
         return json!([]);
@@ -577,8 +577,7 @@ pub(crate) fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> 
     json!([{"type":"http","name":MCP_SERVER_NAME,"url":url,"headers":[]}])
 }
 
-/// A `session/request_permission` as the approval gate sees it. The host puts the
-/// request's own parameters in the frame's `input`, with the tool call it names.
+/// A `session/request_permission` as the approval gate sees it.
 pub(crate) fn permission_action(input: &Value) -> crate::governance::approvals::ActionAsk {
     let (kind, target, summary) = permissions::classify(input);
     let paths = permissions::gate_paths(input, kind);

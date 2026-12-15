@@ -7,6 +7,7 @@ mod background;
 mod catalog;
 mod events;
 mod limits;
+mod one_shot;
 mod protocol;
 pub mod runtime;
 mod sandbox;
@@ -30,7 +31,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::pipes::{one_shot_at, spawn_engine_confined, track_worker_tree};
+use super::pipes::{spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
@@ -241,48 +242,16 @@ impl EngineDriver for CodexDriver {
         true
     }
 
+    fn supports_writing(&self) -> bool {
+        true
+    }
+
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        let prog = resolve_codex_executable(&self.program, self.data_dir.as_deref())?
-            .path
-            .to_string_lossy()
-            .into_owned();
-        let sh_args: Vec<String> = match self.shadow_home.as_deref() {
-            Some(sh) => {
-                materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
-                codex_home_launch_args(sh)
-                    .into_iter()
-                    .filter_map(|s| s.into_string().ok())
-                    .collect()
-            }
-            None => Vec::new(),
-        };
-        let mut args = vec![
-            "exec",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
-            "--color",
-            "never",
-            "-c",
-            "model_reasoning_effort=\"low\"",
-        ];
-        args.extend(sh_args.iter().map(String::as_str));
-        if let Some(model) = model {
-            args.extend(["--model", model]);
-        }
-        args.push("-");
-        let dir = super::ProbeDir::new()?;
-        let env_home = self
-            .shadow_home
-            .as_deref()
-            .map(|s| s.to_string_lossy().into_owned());
-        let env: Vec<(&str, &str)> = env_home
-            .as_deref()
-            .map(|h| ("CODEX_HOME", h))
-            .into_iter()
-            .collect();
-        one_shot_at(&prog, &args, prompt, dir.path(), &env).await
+        one_shot::run_one_shot(self, prompt, model).await
+    }
+
+    async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        one_shot::run_write_text(self, prompt, model).await
     }
 
     /// Asks a short-lived app-server. Codex answers from its own login, and this

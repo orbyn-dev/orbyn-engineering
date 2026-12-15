@@ -1,6 +1,4 @@
-//! One live host process: requests out, frames routed to the run they belong to, and the
-//! rules that end it (exit, closed stdout, stalls, malformed frames, an oversized frame,
-//! idle). It never restarts anything; it says why it ended and the pool decides.
+//! One live host process: requests out, frames routed to runs, and exit rules.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -63,20 +61,8 @@ fn map_ended_state(status: Option<&str>, exit_code: Option<i64>) -> &'static str
     match status {
         Some("stopped" | "cancelled" | "canceled" | "interrupted") => "stopped",
         Some("killed" | "failed" | "error") => "failed",
-        Some("completed" | "exited" | "finished" | "succeeded") => {
-            if exit_code.is_some_and(|code| code != 0) {
-                "failed"
-            } else {
-                "finished"
-            }
-        }
-        _ => {
-            if exit_code.is_some_and(|code| code != 0) {
-                "failed"
-            } else {
-                "finished"
-            }
-        }
+        _ if exit_code.is_some_and(|code| code != 0) => "failed",
+        _ => "finished",
     }
 }
 
@@ -336,7 +322,11 @@ impl Connection {
         stop: CancellationToken,
     ) -> Arc<Self> {
         let can_stop_task = ready.hello.capabilities.iter().any(|cap| cap == "stopTask");
-        let can_background_hold = ready.hello.capabilities.iter().any(|cap| cap == "backgroundHold");
+        let can_background_hold = ready
+            .hello
+            .capabilities
+            .iter()
+            .any(|cap| cap == "backgroundHold");
         let (auth_tx, _) = broadcast::channel(32);
         let shared = Arc::new(Shared {
             next_id: AtomicU64::new(2), // 1 was `init`.
@@ -374,8 +364,12 @@ impl Connection {
         self.started_at
     }
 
-    pub fn has_capability(&self, name: &str) -> bool { self.capabilities.iter().any(|have| have == name) }
-    pub fn subscribe_auth(&self) -> broadcast::Receiver<AuthFrame> { self.shared.auth_tx.subscribe() }
+    pub fn has_capability(&self, name: &str) -> bool {
+        self.capabilities.iter().any(|have| have == name)
+    }
+    pub fn subscribe_auth(&self) -> broadcast::Receiver<AuthFrame> {
+        self.shared.auth_tx.subscribe()
+    }
 
     /// An id for a `send`, taken before the request so its route exists before any frame can.
     pub fn next_id(&self) -> u64 {
@@ -664,7 +658,9 @@ fn dispatch(
             }
         }
         Incoming::Log { level, event } => record_log(&level, event.as_ref()),
-        Incoming::Auth(auth) => { let _ = shared.auth_tx.send(auth); }
+        Incoming::Auth(auth) => {
+            let _ = shared.auth_tx.send(auth);
+        }
         Incoming::Background { session_id, event } => {
             let mut deferred_emit: Option<(BackgroundEventSink, String, AgUiEvent, bool)> = None;
             {
@@ -1028,7 +1024,8 @@ mod tests {
             pending: Mutex::default(),
             book: Mutex::default(),
             malformed: AtomicU64::new(0),
-            can_stop_task: false, can_background_hold: false,
+            can_stop_task: false,
+            can_background_hold: false,
             auth_tx: broadcast::channel(8).0,
         };
         let (outbox, _rx) = mpsc::unbounded_channel();

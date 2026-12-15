@@ -216,11 +216,15 @@ export function handleSettingsRoutes(
         const projectLegacy = projectId === null ? globalLegacy : ctx.preferenceOverrides[projectId]?.text_generation_model ?? globalLegacy;
         // Only the engines that are on for the project, as the service lists them.
         const disabled = (ctx.preferenceOverrides[projectId ?? ""]?.disabled_engines ?? ctx.preferenceValues.disabled_engines ?? ctx.preferenceDefaults.disabled_engines) as string[];
-        const engines: TextGeneratorEngine[] = TEXT_GENERATOR_SAMPLES.filter((sample) => !disabled.includes(sample.engine)).map((sample) => {
+        const unsupportedTextGenerators = new Set(["fx", "kiro"]);
+        type MockTextGeneratorEngine = TextGeneratorEngine & { supports_one_shot: boolean; supports_writing: boolean };
+        const engines: MockTextGeneratorEngine[] = TEXT_GENERATOR_SAMPLES.filter((sample) => !disabled.includes(sample.engine)).map((sample) => {
           const global = resolveTextModel(sample.engine, sample.models, globalMap, globalLegacy);
+          const supported = !unsupportedTextGenerators.has(sample.engine);
           return {
             engine: sample.engine, name: sample.name, models: structuredClone(sample.models),
             chosen: global.chosen, resolved: global.resolved, reason: global.reason,
+            supports_one_shot: supported, supports_writing: supported,
             ...(projectId === null ? {} : {
               project: (() => {
                 const choice = resolveTextModel(sample.engine, sample.models, { ...globalMap, ...projectMap }, projectLegacy);

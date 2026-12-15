@@ -525,8 +525,10 @@ impl EngineDriver for HostDriver {
     }
 
     fn supports_writing(&self) -> bool {
-        matches!(self.pool.family.as_str(), "muse" | "opencode" | "pi")
-            || self.inner.supports_writing()
+        matches!(
+            self.pool.family.as_str(),
+            "cursor" | "muse" | "opencode" | "pi"
+        ) || self.inner.supports_writing()
     }
 
     fn supports_one_shot(&self) -> bool {
@@ -562,21 +564,33 @@ impl EngineDriver for HostDriver {
     }
 
     async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        if matches!(self.pool.family.as_str(), "muse" | "opencode") {
-            return muse_opencode::host_one_shot(self, prompt, model).await;
+        match self.pool.family.as_str() {
+            "cursor" => {
+                let dir = crate::agents::driver::ProbeDir::new()?;
+                crate::agents::driver::host::cursor::one_shot(
+                    &self.pool,
+                    prompt,
+                    model,
+                    Some(dir.path()),
+                    None,
+                    None,
+                )
+                .await
+            }
+            "muse" | "opencode" => muse_opencode::host_one_shot(self, prompt, model).await,
+            "pi" => {
+                crate::agents::driver::host::pi_one_shot::one_shot(
+                    &self.pool,
+                    &self.program,
+                    &self.args,
+                    prompt,
+                    model,
+                    None,
+                    None,
+                )
+                .await
+            }
+            _ => self.inner.write_text(prompt, model).await,
         }
-        if self.pool.family == "pi" {
-            return crate::agents::driver::host::pi_one_shot::one_shot(
-                &self.pool,
-                &self.program,
-                &self.args,
-                prompt,
-                model,
-                None,
-                None,
-            )
-            .await;
-        }
-        self.inner.write_text(prompt, model).await
     }
 }

@@ -1,7 +1,6 @@
 //! Thread creation, worktree options, and custom branch naming for [`Core`].
 
 use std::path::Path;
-use std::time::Duration;
 
 use orbyn_contracts::{PermissionMode, Thread, UpdateThread};
 
@@ -9,14 +8,10 @@ use crate::agents::driver::EngineDriver;
 use crate::error::{CoreError, Result};
 use crate::source_control::branch_names::{Naming, NamingMode};
 use crate::source_control::git;
-use crate::store::{AuditRecord, NewSetup, NewThread};
+use crate::store::{NewSetup, NewThread};
 use crate::util::new_id;
 
 use super::Core;
-
-/// How long a new worktree's custom branch name waits for the engine. Thread creation does
-/// not wait past it: the worktree's purpose is used as the complete name instead.
-const BRANCH_NAME_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A title a caller or person set, as opposed to the default the store fills in. Semantic
 /// branch naming uses it; a default title names nothing, so the purpose is the seed instead.
@@ -285,64 +280,28 @@ impl Core {
             .unwrap_or_default()
             .trim()
             .to_owned();
-        if instructions.is_empty() {
-            return Ok(None);
-        }
-        if !driver.supports_one_shot() {
+        if instructions.is_empty() || (!driver.supports_writing() && !driver.supports_one_shot()) {
             return Ok(None);
         }
         let message = real_title(request.branch_name_seed.as_deref())
             .or_else(|| real_title(request.title.as_deref()))
             .unwrap_or_else(|| purpose.to_owned());
-        let model = crate::agents::text_models::text_model_for(
-            &self.store,
-            &self.engines,
-            engine,
-            Some(project_id),
-            request.model.as_deref(),
-        )
-        .await
-        .ok()
-        .flatten()
-        .map(|choice| choice.model);
-        // The attempt is audited before it is tried, as the title call's is, so an engine
-        // that refuses the one-shot still leaves the row that says usage was asked for.
-        self.store.append_audit(&AuditRecord {
-            actor: "system:branch_name".into(),
-            action: "engine.one_shot".into(),
-            target: engine.to_owned(),
-            decision: None,
-            source: "system".into(),
-            thread_id: None,
-            run_id: None,
-            detail: serde_json::json!({
-                "purpose": "branch_name",
-                "model": model,
-                "project_id": project_id,
-            }),
-        })?;
-        let prompt =
-            crate::source_control::branch_names::generation_prompt(&instructions, &message);
-        let reply = match tokio::time::timeout(
-            BRANCH_NAME_TIMEOUT,
-            driver.one_shot(&prompt, model.as_deref()),
-        )
-        .await
+        match self
+            .request_custom_branch_name(
+                project_id,
+                engine,
+                None,
+                request.model.as_deref(),
+                &instructions,
+                &message,
+                "system:branch_name",
+                "system",
+            )
+            .await
         {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(error)) => {
+            Ok(name) => Ok(Some(name)),
+            Err(error) => {
                 tracing::warn!(%error, "the engine could not write a branch name");
-                return Ok(None);
-            }
-            Err(_) => {
-                tracing::warn!("the engine did not answer the branch-name prompt in time");
-                return Ok(None);
-            }
-        };
-        match crate::source_control::branch_names::generated_name(&reply) {
-            Some(name) => Ok(Some(name)),
-            None => {
-                tracing::warn!("the engine's branch name was not one valid ref");
                 Ok(None)
             }
         }

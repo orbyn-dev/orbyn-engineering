@@ -141,7 +141,9 @@ fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
 
 #[test]
 fn pi_options_validate_launch_arguments() {
+    let dir = crate::testing::TempDir::new();
     let mut spec = run_spec();
+    spec.run_dir = dir.path().to_path_buf();
     spec.mcp_url = None;
     let valid = vec!["--account".into(), "work".into(), "--offline".into()];
     let options = super::pi(&spec, "/people/bin/pi", &valid).unwrap();
