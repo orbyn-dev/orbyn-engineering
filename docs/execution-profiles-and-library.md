@@ -17,7 +17,7 @@ Owner rulings this file carries:
 - **Beta scope.** W8 and W9 are in the beta (the Beta cut in crew.md says so).
 - Environment-set **values are secrets**. They live in the OS keychain through `orbyn_core::credentials` and nowhere else
   (hard rule 1), and are redacted everywhere.
-- Every write route is a **Person** route ([classes.rs](../crates/orbynd/src/routes/classes.rs)).
+- Every write route is a **Person** route ([classes/mod.rs](../crates/orbynd/src/routes/classes/mod.rs)).
 
 ## Part 1: Execution profiles (W8)
 

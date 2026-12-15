@@ -101,7 +101,7 @@ An engine reads environment variables, so none may carry account material, in `o
   shell or the tests. The only account variables are `ORBYN_ENGINE_URL` (an address, not a secret) and the test
   switches `ORBYN_E2E_*`.
 - **Scrub before every spawn.** `child_env` is already the one place that decides what a spawned program inherits;
-  its module comment says "every spawn goes through this file" (`crates/orbyn-host/src/child_env.rs:1-4`).
+  its module comment says "every spawn goes through this file" (`crates/orbyn-host/src/child_env/mod.rs:1-4`).
   The plan (`child_env.rs:87`, `plan`) gets a fixed list of account names and the reserved prefixes
   `ORBYN_ACCOUNT_`, `ORBYN_DEVICE_` and `ORBYN_KEYSTORE_`, removed for every kind of child. The three entry points
   all go through it: `for_tool` (`child_env.rs:160`), `for_engine` (`:165`) and `for_terminal` (`:172`).

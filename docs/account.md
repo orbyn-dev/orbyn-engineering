@@ -158,7 +158,7 @@ only, and `web` gains no lifecycle rule.
 **Local store and outbox.** The SQLite database stays the source of truth for settings, as today. A forward-only
 migration adds the account's non-secret rows (profile id, Engine address, account id, device id, signed-in flag, sync
 cursors) and the outbox: one row per changed field with its zone, field name, new value and the wall-clock time the
-person made the edit. `set_preferences` ([preferences.rs:323](../crates/orbyn-core/src/settings/preferences.rs)) is the one write path for
+person made the edit. `set_preferences` ([preferences/core.rs:53](../crates/orbyn-core/src/settings/preferences/core.rs#L53)) is the one write path for
 preferences; it appends the outbox rows in the same transaction as the write (`change_settings`, `preferences.rs:349`),
 so a crash can lose neither. The edit time goes to the client's `tick_at`, so an edit queued while the app was closed
 keeps the time it was made.

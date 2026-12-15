@@ -8,7 +8,7 @@ library as the harness. It is free locally, with Pro for remote access and sync.
 core is Rust, the UI is React, and the desktop app is a thin Tauri 2 shell. Desktop
 bundles target macOS and Windows (`release.yml`), while `orbynd` and Rust tests also
 run on Linux with Landlock/`bwrap` worker confinement
-([`crates/orbyn-host/src/confine/linux.rs`](crates/orbyn-host/src/confine/linux.rs)).
+([`crates/orbyn-host/src/confine/linux/mod.rs`](crates/orbyn-host/src/confine/linux/mod.rs)).
 
 - **Documentation hub:** [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc) (public product-line docs: setup, architecture, contributor guides)
 - **UI designs:** [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) (open-source UI design frames and briefs)

@@ -537,7 +537,7 @@ Not verified: every route and field against a real service other than the H26 de
 
 **Service (built; its device tools ran against a real iOS simulator, parity H26, and nothing else has run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
-`crates/orbyn-core/src/agents/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
+`crates/orbyn-core/src/agents/runtime/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
 `crates/orbynd/src/routes/devices/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
 `POST /api/devices/{id}/start`, `POST /api/devices/{id}/restart`, `POST /api/devices/{id}/shutdown`, `GET /api/devices/tools`,
 `POST /api/devices/tools/agent-device/install`, `GET /api/devices/{id}/tools`, `PUT /api/devices/{id}/tools`,
@@ -609,7 +609,7 @@ answerer and is recorded `by: lead` in the audit; the thread's Auto or Full Acce
 `agent_access::write_shim` writes `<run>/bin/agent-device` (mode `0700`, in an owner-only folder) at the
 same time as the token file. `agent_access::env` puts that folder first on `PATH` and adds
 `ORBYN_AGENT_SHIM_DIR`; the token file path, service origin and thread stay the three variables above.
-The script is `crates/orbyn-core/src/agents/agent_device_shim.sh`, included with `include_str!`. The token
+The script is `crates/orbyn-core/src/agents/runtime/agent_device_shim.sh`, included with `include_str!`. The token
 is read from its file and sent with `curl --config -` on stdin, so it never appears in argv.
 
 The shim parses only the real CLI's `--device <name or id>` and `--device=<name or id>` flags; it does not parse
