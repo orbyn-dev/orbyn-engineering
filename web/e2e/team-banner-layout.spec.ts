@@ -58,3 +58,37 @@ for (const { width, enlarged } of [
     });
   });
 }
+
+for (const width of [320, 900, 1440]) {
+  test(`Crew setup keeps each role and switch reachable at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 });
+    await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({
+      welcomeDone: true, foldersNotice: false, projectFolders: true,
+    })));
+    await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/setup?project=p-app");
+    const table = page.locator(".ch-setup-table");
+    const add = page.getByRole("button", { name: "+ Add role", exact: true });
+    await expect(add).toBeEnabled();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const layout = async () => {
+      const overflow = await page.locator("main.main, .ch-body, .ch-setup-fields, .ch-setup-table, .ch-role-table tbody tr")
+        .evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.className || node.tagName));
+      expect(overflow).toEqual([]);
+      const controls = await table.locator(".native-toggle-track").evaluateAll((nodes) => nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        const parent = node.closest(".ch-setup-table")!.getBoundingClientRect();
+        return box.left >= parent.left && box.right <= parent.right && box.right <= innerWidth && box.width >= 20;
+      }));
+      expect(controls.length).toBeGreaterThan(1);
+      expect(controls.every(Boolean)).toBe(true);
+    };
+    await layout();
+    await add.click();
+    await layout();
+    const toggle = table.getByRole("switch").last();
+    const before = await toggle.isChecked();
+    await toggle.click();
+    expect(await toggle.isChecked()).toBe(!before);
+    await expect(table.getByRole("button", { name: /^Remove/ }).last()).toBeVisible();
+  });
+}
