@@ -7,12 +7,31 @@ import type { NeedsYouRef } from "../../../generated/NeedsYouRef";
 import { useConnection } from "../../../product/state/connection";
 import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
+import { resetPollCoordinator } from "../needsyou/poll/coordinator";
+import { useNeedsYou } from "../needsyou/useNeedsYou";
 import { isNeedsYouTriggerEnabled } from "./triggers";
 import { CREW_NOTIFY_FIRST_POLL_MS, CREW_NOTIFY_POLL_MS, CREW_NOTIFY_WINDOW_MS, useCrewNotifications } from "./useCrewNotifications";
 
 function Probe() {
   useCrewNotifications();
   return null;
+}
+
+function NeedsYouMount() {
+  useNeedsYou(null);
+  return null;
+}
+
+function ProbeWithNeedsYou({ showNeedsYou = true }: { showNeedsYou?: boolean }) {
+  useCrewNotifications();
+  return showNeedsYou ? <NeedsYouMount /> : null;
+}
+
+function setVisibility(state: DocumentVisibilityState): void {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
 }
 
 /** The system notification the hook makes: the title, the options and the click it installs. */
@@ -46,6 +65,8 @@ let mock: MockApi;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  resetPollCoordinator();
+  setVisibility("visible");
   mock = installMockFetch();
   sent = [];
   SentNotification.permission = "granted";
@@ -63,6 +84,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetPollCoordinator();
+  setVisibility("visible");
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -357,5 +380,60 @@ describe("Crew device notifications", () => {
     expect(notifyPosts()).toHaveLength(2);
     expect(sent).toHaveLength(2);
     expect(sent[1]?.options?.body).toBe("Follow-up question?");
+  });
+
+  it("skips redundant GET /api/crew/needs-you polls while useNeedsYou is active and resumes when useNeedsYou unmounts", async () => {
+    mock.reset("crew-notify-one");
+    const view = render(<ProbeWithNeedsYou showNeedsYou />);
+    await flush();
+
+    // Mount of useNeedsYou performed the single initial GET /api/crew/needs-you.
+    expect(needsYouReads()).toHaveLength(1);
+
+    // Advancing past CREW_NOTIFY_FIRST_POLL_MS does NOT fire a second GET from useCrewNotifications.
+    await advance(CREW_NOTIFY_FIRST_POLL_MS);
+    expect(needsYouReads()).toHaveLength(1);
+
+    // The shared snapshot from useNeedsYou still triggers the notification after the burst window.
+    await advance(CREW_NOTIFY_WINDOW_MS);
+    expect(needsYouReads()).toHaveLength(1);
+    expect(notifyPosts()).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.title).toBe("Asked you a question");
+
+    // Unmounting useNeedsYou alone hands polling back to useCrewNotifications on the next poll tick.
+    view.rerender(<ProbeWithNeedsYou showNeedsYou={false} />);
+    await flush();
+    await advance(CREW_NOTIFY_POLL_MS);
+    expect(needsYouReads()).toHaveLength(2);
+
+    view.unmount();
+  });
+
+  it("pauses polling while document is hidden, resumes once on visibilitychange, and cleans up on unmount", async () => {
+    mock.reset("crew-notify-one");
+    const view = render(<Probe />);
+    await flush();
+
+    // Hide before the first poll fires: advancing time while hidden triggers zero reads.
+    setVisibility("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await advance(CREW_NOTIFY_FIRST_POLL_MS + CREW_NOTIFY_POLL_MS * 2);
+    expect(needsYouReads()).toHaveLength(0);
+
+    // Returning to visible triggers one coalesced poll.
+    setVisibility("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(needsYouReads()).toHaveLength(1);
+
+    // Unmounting removes timers and visibilitychange listeners so no further reads occur.
+    view.unmount();
+    setVisibility("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    setVisibility("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await advance(CREW_NOTIFY_POLL_MS * 2);
+    expect(needsYouReads()).toHaveLength(1);
   });
 });

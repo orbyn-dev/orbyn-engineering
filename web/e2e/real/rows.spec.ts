@@ -189,9 +189,12 @@ test("/compact comes from the menu and the context meter", async ({ page }) => {
   await box(page).pressSequentially("/com");
   await expect(page.getByRole("option", { name: /compact/ })).toBeVisible();
   await box(page).fill("");
-  await page.getByRole("button", { name: /^Context 60% used.*Compact the conversation$/ }).click();
-  await expect(page.locator(".msg-user").getByText("/compact")).toBeVisible();
+  const request = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().endsWith(`/api/threads/${id}/runs`));
+  await page.getByRole("button", { name: "Context 2% used, 20 of 1k tokens. Compact the conversation" }).click();
+  expect(((await request).postDataJSON() as { prompt: string }).prompt).toBe("/compact");
   await settled(service, id);
+  await expect(page.getByRole("separator", { name: /^Conversation compacted/ })).toBeVisible();
+  await expect(page.locator(".msg-user").getByText("/compact")).toHaveCount(0);
 });
 
 test("$ lists the library's skills, and they join the / menu by setting", async ({ page }) => {

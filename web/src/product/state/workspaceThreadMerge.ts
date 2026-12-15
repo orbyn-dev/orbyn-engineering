@@ -13,6 +13,37 @@ export function sameData(a: unknown, b: unknown): boolean {
   return true;
 }
 
+let threadClock = 0;
+const threadVersions = new Map<string, number>();
+
+/** Claims the newest generation for a single-thread read (`refreshThread`). */
+export function claimThread(id: string): () => boolean {
+  const version = ++threadClock;
+  threadVersions.set(id, version);
+  return () => threadVersions.get(id) === version;
+}
+
+/** Bumps a thread's generation on direct writes (`putThread`, `dropThread`) so older in-flight polls cannot overwrite it. */
+export function touchThread(id: string): void {
+  threadVersions.set(id, ++threadClock);
+}
+
+/** Captures the clock before a list poll (`refreshThreads`, `refreshPolledThreads`) starts. */
+export function beginThreadPoll(): number {
+  return ++threadClock;
+}
+
+/** Filters a polled list to threads not superseded by a newer per-thread read/write, and advances their recorded version. */
+export function acceptPolledThreads(list: readonly Thread[], startedAt: number): Thread[] {
+  const fresh: Thread[] = [];
+  for (const thread of list) {
+    if ((threadVersions.get(thread.id) ?? 0) > startedAt) continue;
+    threadVersions.set(thread.id, startedAt);
+    fresh.push(thread);
+  }
+  return fresh;
+}
+
 /** Merges polled threads, keeping the objects whose content did not change, so their rows keep their props. */
 export function reuseThreads(base: Record<string, Thread>, list: readonly Thread[]) {
   let next: Record<string, Thread> | null = null;

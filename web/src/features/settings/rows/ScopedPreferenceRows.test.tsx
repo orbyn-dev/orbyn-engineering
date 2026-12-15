@@ -23,7 +23,7 @@ const storedValue = (key: string) => {
   return (read.body as ScopedPreferencesResult).rows[0]?.value;
 };
 /** The row that draws a title, so a message can be asserted against the row that should own it. */
-const rowOf = (title: string) => screen.getByText(title).closest(".setting-line") as HTMLElement;
+const rowOf = (title: string) => screen.getByText(title, { selector: ".setting-line-title" }).closest(".setting-line") as HTMLElement;
 
 beforeEach(() => {
   mock = installMockFetch();

@@ -195,7 +195,9 @@ test("two keys: hidden_count 2, then the collapsed header says 2 hidden", async 
 
   const card = await blockCard(page, command);
   await expect(card.locator(".cb-hidden")).toHaveText("2 values hidden", { timeout: 20_000 });
-  await card.getByRole("button", { name: "Collapse", exact: true }).click();
+  // The side panel keeps Collapse in More at narrow widths.
+  await card.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Collapse", exact: true }).click();
   await expect(card.locator(".cb-hidden")).toHaveCount(0);
   const mark = card.locator(".cb-hidden-meta");
   await expect(mark).toHaveAttribute("aria-label", "2 values hidden");

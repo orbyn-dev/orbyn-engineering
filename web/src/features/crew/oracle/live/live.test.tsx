@@ -36,7 +36,8 @@ describe("Independent oracle live settings and report (#2745)", () => {
 
     await user.click(screen.getByRole("switch", { name: "Off" }));
     await user.click(screen.getByRole("radio", { name: "Second distinct engine" }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Author engine" }), "codex");
+    await user.click(screen.getByRole("button", { name: "Author engine" }));
+    await user.click(screen.getByRole("option", { name: /^Codex/ }));
     await user.click(screen.getByRole("switch", { name: "Block merge when gating enabled" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
 

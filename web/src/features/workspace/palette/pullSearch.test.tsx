@@ -69,7 +69,7 @@ describe("while the pull request list is read, and when it cannot be (palette-pr
     expect(await screen.findByText("Looking for pull requests…")).toBeVisible();
     expect(screen.getByText("Pull requests")).toBeVisible();
     expect(screen.queryByText("No results")).toBeNull();
-    expect(screen.getAllByRole("button", { name: /New thread/ })[0]).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /New chat/ })[0]).toBeVisible();
   });
 
   it("says what failed and that the rest works, with Retry that reads the list once more", async () => {
@@ -80,7 +80,7 @@ describe("while the pull request list is read, and when it cannot be (palette-pr
     await user.type(await screen.findByRole("combobox"), "ne");
     const line = await screen.findByText("Couldn’t read pull requests. Threads and commands still work.");
     expect(line).toBeVisible();
-    expect(screen.getAllByRole("button", { name: /New thread/ })[0]).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /New chat/ })[0]).toBeVisible();
     const before = mock.length;
     fail = false;
     await user.click(screen.getByRole("button", { name: "Retry" }));

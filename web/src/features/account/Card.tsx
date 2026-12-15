@@ -26,7 +26,7 @@ export function Card({ title, lead, wide, children, label, alert, focus }: { tit
 export function Failure({ children }: { children: ReactNode }) {
   return (
     <p className="ac-err" role="alert">
-      <AlertCircle size={14} aria-hidden />
+      <AlertCircle size={14} strokeWidth={1.5} aria-hidden />
       <span>{children}</span>
     </p>
   );
@@ -45,7 +45,7 @@ export function TextLink({ onClick, children, disabled }: { onClick(): void; chi
 export function BackLink({ onClick }: { onClick(): void }) {
   return (
     <button type="button" className="ac-back" onClick={onClick}>
-      <ChevronLeft size={14} aria-hidden />
+      <ChevronLeft size={14} strokeWidth={1.5} aria-hidden />
       Account
     </button>
   );

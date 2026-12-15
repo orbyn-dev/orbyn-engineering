@@ -13,6 +13,7 @@ import type { AutopilotHeldList } from "../../../../generated/AutopilotHeldList"
 import { crewApi } from "./api";
 import type { ApprovalRow, HeldInfo } from "./model";
 import { afterKeyboardRelease, isPersonsClick, useDesktopApp, type Gesture } from "./presence";
+import { fetchHeld, invalidateHeldCache, startVisibilityPoll } from "../../needsyou/poll/coordinator";
 
 /** How often the open list is read again while the window is shown: a hold appears, expires or is answered elsewhere. */
 export const HELD_REFRESH_MS = 15_000;
@@ -118,7 +119,10 @@ export interface HoldControl {
 type Outcome = "done" | "closed" | "failed";
 
 export function useHeldCommands(onAnswered: () => void) {
-  const read = useAsync<AutopilotHeldList>("crew-held", (signal) => crewApi.held(signal));
+  const read = useAsync<AutopilotHeldList>(
+    "crew-held",
+    (signal, context) => fetchHeld(signal, { force: context.force }),
+  );
   const { reload, refreshQuietly } = read;
   const desktop = useDesktopApp();
   const remote = useConnection((state) => state.remote);
@@ -135,12 +139,7 @@ export function useHeldCommands(onAnswered: () => void) {
     answered.current = onAnswered;
   });
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void refreshQuietly();
-    }, HELD_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [refreshQuietly]);
+  useEffect(() => startVisibilityPoll(HELD_REFRESH_MS, () => refreshQuietly()), [refreshQuietly]);
 
   const list = read.data;
   const at = useMemo(() => Date.now(), [list]); // eslint-disable-line react-hooks/exhaustive-deps -- the list is the moment it was read
@@ -155,11 +154,13 @@ export function useHeldCommands(onAnswered: () => void) {
       // 410: its time ran out or its task ended; 404: the service forgot it (a restart); 409: someone decided it first.
       if (failure.status === 410 || failure.status === 404) {
         setClosed((now) => ({ ...now, [id]: "expired" }));
+        invalidateHeldCache();
         void reload();
         return "closed";
       }
       if (failure.status === 409) {
         setClosed((now) => ({ ...now, [id]: "decided" }));
+        invalidateHeldCache();
         void reload();
         return "closed";
       }
@@ -175,6 +176,7 @@ export function useHeldCommands(onAnswered: () => void) {
       setError(null);
       try {
         await (how === "deny" ? crewApi.denyHeld(id) : crewApi.dismissHeld(id));
+        invalidateHeldCache();
         if (how === "deny") setDecidedAt((now) => ({ ...now, [id]: clock(Date.now()) }));
         await reload();
         answered.current();
@@ -220,6 +222,7 @@ export function useHeldCommands(onAnswered: () => void) {
         setBusy(id);
         try {
           await crewApi.approveOnce(id, nonce);
+          invalidateHeldCache();
           setDecidedAt((now) => ({ ...now, [id]: clock(Date.now()) }));
           await reload();
           answered.current();
@@ -231,12 +234,14 @@ export function useHeldCommands(onAnswered: () => void) {
           // The always-denied list refused it now: the service already closed the hold as denied, and nothing ran.
           if (failure.code === "policy_denied") {
             setClosed((now) => ({ ...now, [id]: "decided" }));
+            invalidateHeldCache();
             void reload();
             return;
           }
           if (failure.code === NETWORK_ERROR) {
             // The request may have landed and only the answer been lost: read the list before saying anything about it.
-            const fresh = await crewApi.held().then((list) => list, () => null);
+            invalidateHeldCache();
+            const fresh = await fetchHeld(undefined, { force: true }).then((list) => list, () => null);
             const now = fresh?.items.find((one) => one.id === id)?.state;
             if (!fresh || !now) {
               setError({ id, message: "Couldn’t tell whether it was approved. Check the approval log before trying again." });
@@ -247,6 +252,7 @@ export function useHeldCommands(onAnswered: () => void) {
                 setDecidedAt((state) => ({ ...state, [id]: clock(Date.now()) }));
                 answered.current();
               } else setClosed((state) => ({ ...state, [id]: now === "expired" ? "expired" : "decided" }));
+              invalidateHeldCache();
               void reload();
               return;
             }

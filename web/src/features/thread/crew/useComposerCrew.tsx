@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
+  FuturesAction,
   postThreadChannel,
   useCrewFlag,
   useCrewProfiles,
@@ -292,17 +293,22 @@ export function useComposerCrew(
     && profileStatus !== "ready";
 
   const modeToggle: ReactNode = crewEnabled ? (
-    <ThreadModeToggle
-      mode={mode}
-      disabled={busy}
-      onChange={(next) => {
-        activeThreadModes.set(thread.id, { mode: next, soloOnce: false });
-        setModeOverride(next);
-        setSoloOnce(false);
-        rememberInitialThreadMode(thread.id, next);
-        notifyModeListeners(thread.id);
-      }}
-    />
+    <>
+      <ThreadModeToggle
+        mode={mode}
+        disabled={busy}
+        onChange={(next) => {
+          activeThreadModes.set(thread.id, { mode: next, soloOnce: false });
+          setModeOverride(next);
+          setSoloOnce(false);
+          rememberInitialThreadMode(thread.id, next);
+          notifyModeListeners(thread.id);
+        }}
+      />
+      {mode === "team" && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at && (
+        <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} />
+      )}
+    </>
   ) : null;
 
   const setupBanner: ReactNode = showSetupBanner ? (
@@ -325,7 +331,6 @@ export function useComposerCrew(
       <div className="crew-reply-bar" role="status" aria-label={`Replying to ${replyTarget.botName}`}>
         <span className="crew-reply-bar-copy">
           Replying to <strong>{replyTarget.botName}</strong>
-          <span className="crew-rtask">{replyTarget.taskId}</span>
         </span>
         <button
           type="button"
@@ -462,6 +467,7 @@ export function useComposerCrew(
     mode,
     mentionBots,
     modeToggle,
+    teamReady: crewEnabled && mode === "team" && profileStatus === "ready" && !replyTarget,
     setupBanner,
     replyBanner,
     routeChannelPost,

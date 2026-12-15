@@ -50,6 +50,7 @@ export function DraftModelControls({
       <EffortTrigger
         model={resolved}
         effort={effort}
+        extras={extras}
         access={access}
         onOpen={(element) => traits.openAt(element, false)}
       />

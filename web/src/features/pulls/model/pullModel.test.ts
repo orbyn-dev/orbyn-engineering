@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { PullListEntry } from "../../../api/types";
 import {
@@ -191,6 +192,7 @@ describe("the pull request page", () => {
     [{ review_state: "changes_requested" }, "mergeable", false, "changes"],
     [{ review_state: "review_required" }, "mergeable", true, "review"],
     [{ review_state: "approved", checks_state: "pass" }, "mergeable", false, "approved"],
+    [{ review_state: "approved", checks_state: "pass" }, "blocked", false, "open"],
     [{ checks_state: "pending" }, "mergeable", false, "running"],
   ] as const)("opens %j in the %s state", (over, mergeable, asked, state) => {
     expect(pageState(pull(over as Partial<PullListEntry["pull"]>), mergeable, asked)).toBe(state);
@@ -202,12 +204,22 @@ describe("the pull request page", () => {
     [{ draft: true }, "mergeable", false, false, "Mark it ready for review to merge."],
     [{}, "mergeable", true, false, "Merge needs a connection."],
     [{}, "conflicting", false, false, "Resolve the conflict to merge."],
+    [{ review_state: "approved", checks_state: "pass" }, "blocked", false, false, "Merge is blocked by an open dependency."],
     [{ checks_state: "fail" }, "mergeable", false, false, "Merge is blocked by a failing check."],
     [{ checks_state: "pending" }, "mergeable", false, false, "Checks are still running."],
     [{ review_state: "review_required" }, "mergeable", false, false, "Merge needs an approval."],
     [{ review_state: "approved" }, "mergeable", false, true, "No conflicts"],
   ] as const)("gates Merge for %j: enabled %s, saying %s", (over, mergeable, offline, enabled, hint) => {
     expect(mergeGate(pull(over as Partial<PullListEntry["pull"]>), mergeable, { offline, auto: false, forge: "GitHub" })).toMatchObject({ enabled, hint });
+  });
+
+  it.each(["unknown", null])("requires a verified Forgejo dependency list for %s", (mergeable) => {
+    const approved = pull({ checks_state: "pass", review_state: "approved" });
+    const options = { offline: false, auto: false };
+    expect(mergeGate(approved, mergeable, { ...options, forge: "Forgejo" })).toEqual({
+      enabled: false, hint: "Couldn’t verify dependencies. Refresh the pull request.",
+    });
+    expect(mergeGate(approved, mergeable, { ...options, forge: "GitHub" }).enabled).toBe(true);
   });
 
   it("lets Merge wait for checks once auto-merge is chosen", () => {
@@ -239,6 +251,7 @@ describe("who a review waits on", () => {
   it("says only what the service says about conflicts", () => {
     expect(conflictWords("conflicting")).toBe("Yes");
     expect(conflictWords("mergeable")).toBe("None");
+    expect(conflictWords("blocked")).toBe("\u2014");
     expect(conflictWords("unknown")).toBe("\u2014");
     expect(conflictWords(null)).toBe("\u2014");
   });

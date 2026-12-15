@@ -1,16 +1,17 @@
-import { ArrowUp, Archive, Paperclip, SlidersHorizontal, Square } from "lucide-react";
+import { ArrowUp, Archive, ListPlus, Paperclip, SlidersHorizontal, Square } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import type { EngineStatus, ModelInfo, PermissionMode, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
-import { ContextMeter } from "./ComposerExtras";
-import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./ComposerTraits";
-import { ModelPickerTrigger } from "./ModelPicker";
+import { ContextMeter } from "./view/ComposerExtras";
+import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
+import { ModelPickerTrigger } from "./models/ModelPicker";
 
 /** The row under the field: attach, stash, model, effort, access and send or stop. */
 export function ComposerBar({
   bar,
+  followUp,
   filePicker,
   thread,
   engine,
@@ -39,6 +40,7 @@ export function ComposerBar({
   snapshotButton,
   modeToggle,
 }: {
+  followUp: "Decline and reply" | "Steer" | "Queue";
   bar: RefObject<HTMLDivElement | null>;
   filePicker: RefObject<HTMLInputElement | null>;
   thread: Thread;
@@ -122,6 +124,7 @@ export function ComposerBar({
       <EffortTrigger
         model={model}
         effort={thread.effort ?? null}
+        extras={thread.options}
         access={unmanaged ? null : access}
         accessLabel={accessView.label}
         disabled={busy}
@@ -143,27 +146,31 @@ export function ComposerBar({
         </button>
       ) : null}
       </span>
-      {busy && !draft.trim() ? (
+      {busy ? (
         <button
           type="button"
           className="send-btn stop-btn"
           aria-label="Stop"
-          disabled={stopping}
+          title={stopping ? "Stopping run…" : "Stop this run"}
+          aria-busy={stopping || undefined}
+          disabled={stopping || serviceDown}
           onClick={() => void stop()}
         >
           <Square size={12} fill="currentColor" aria-hidden />
         </button>
-      ) : (
+      ) : null}
+      {!busy || draft.trim() || canSend ? (
         <button
           type="submit"
-          className="send-btn"
-          aria-label={serviceDown ? "Send, unavailable" : busy ? "Queue" : "Send"}
+          className={busy ? "send-btn queue-btn" : "send-btn"}
+          title={busy ? followUp : "Send"}
+          aria-label={serviceDown ? "Send, unavailable" : busy ? followUp : "Send"}
           aria-busy={sending || undefined}
           disabled={!canSend}
         >
-          <ArrowUp size={16} aria-hidden />
+          {busy && followUp === "Queue" ? <ListPlus size={17} aria-hidden /> : <ArrowUp size={16} aria-hidden />}
         </button>
-      )}
+      ) : null}
     </div>
   );
 }

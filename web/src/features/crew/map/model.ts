@@ -10,7 +10,6 @@ import type { FlowEngineStatus } from "../../../generated/FlowEngineStatus";
 import type { FlowLane } from "../../../generated/FlowLane";
 import type { FlowNode } from "../../../generated/FlowNode";
 import type { FlowQuiet } from "../../../generated/FlowQuiet";
-import type { FlowSubagents } from "../../../generated/FlowSubagents";
 
 export type Tone = "neutral" | "info" | "warn" | "err" | "ok";
 
@@ -93,9 +92,6 @@ export function engineProblem(engine: string, status: FlowEngineStatus): string 
     case "broken": return `${engine}: ${engineStatusWord(status)}`;
   }
 }
-
-/** Only an engine that says so shows its subagents; the others say they are not reported (never drawn as an empty tree). */
-export const subagentsWord = (subagents: FlowSubagents): string | null => (subagents === "not_reported" ? "Subagents not reported" : null);
 
 /** How a message arrived. No delivery row, or recipients that disagree, is no word at all: never guessed. */
 export function deliveryWord(delivery: FlowDeliveryMode | null | undefined): string | null {

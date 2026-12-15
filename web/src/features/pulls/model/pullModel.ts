@@ -298,6 +298,11 @@ export function mergeGate(
   if (pull.draft) return { enabled: false, hint: "Mark it ready for review to merge." };
   if (options.offline) return { enabled: false, hint: "Merge needs a connection." };
   if (mergeable === "conflicting") return { enabled: false, hint: "Resolve the conflict to merge." };
+  if (mergeable === "blocked") return { enabled: false, hint: "Merge is blocked by an open dependency." };
+  if (options.forge === "Forgejo" && mergeable !== "mergeable") {
+    if (mergeable === "checking") return { enabled: false, hint: "Checking dependencies…" };
+    return { enabled: false, hint: "Couldn’t verify dependencies. Refresh the pull request." };
+  }
   const checks = checksOf(pull.checks_state);
   if (checks === "fail") return { enabled: false, hint: "Merge is blocked by a failing check." };
   if (checks === "pending" && !options.auto) return { enabled: false, hint: "Checks are still running.", tip: "Checks are still running." };
@@ -365,5 +370,8 @@ export function emptyColumns(
   };
 }
 
-/** Whether the service says the person can change this pull request's base branch. It reports no such permission yet, so this is false until it does (a `can_change_base` flag on the detail). */
-export const baseChangeAllowed = (detail: object): boolean => (detail as { can_change_base?: unknown }).can_change_base === true;
+/** Legacy services expose a flag, newer connections list the supported actions. */
+export const baseChangeAllowed = (detail: object): boolean => {
+  const host = detail as { capabilities?: string[]; can_change_base?: unknown };
+  return host.capabilities?.includes("base") ?? host.can_change_base === true;
+};

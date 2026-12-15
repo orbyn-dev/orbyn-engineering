@@ -1,8 +1,8 @@
 import type { RefObject } from "react";
-import type { SkillSummary } from "../../generated/SkillSummary";
+import { SkillDraftAction } from "./SkillDraftAction";
 import { routeHref } from "../../product/state/route";
 import { NarrowBack } from "../../product/ui/states";
-import { Button } from "../../ui/controls";
+import { StatusPill } from "../../ui/native";
 import { AVAILABLE, EvidenceIds, lessonsWord, moment } from "../crew";
 import type { AddedSkill } from "./crewSkills";
 
@@ -13,29 +13,24 @@ import type { AddedSkill } from "./crewSkills";
 export function PersonalSkillView({
   skill,
   heading,
-  onStartThread,
+  projectId,
 }: {
   skill: AddedSkill;
   heading: RefObject<HTMLHeadingElement | null>;
-  onStartThread(skill: SkillSummary): void;
+  projectId?: string;
 }) {
-  const summary: SkillSummary = { name: skill.name, category: "", description: skill.description, enabled: true };
   const approvedMoment = skill.approvedAt ? moment(skill.approvedAt) : "";
   const addedLine = approvedMoment ? `Added by you · ${approvedMoment}` : "Added by you.";
 
   return (
     <section className="skills-page" aria-label="Skill">
       <header className="skills-heading">
-        <NarrowBack to={{ name: "skills" }} />
+        <NarrowBack to={{ name: "skills", projectId }} />
         <h1 ref={heading} tabIndex={-1} data-page-title>
           {skill.name}
         </h1>
         <span className="skills-subtitle">{`Personal · Added from ${lessonsWord(skill.lessons)} · All your projects`}</span>
-        <div className="skills-actions">
-          <Button tone="primary" onClick={() => onStartThread(summary)}>
-            Use in a new thread
-          </Button>
-        </div>
+        <SkillDraftAction name={skill.name} projectId={projectId} />
       </header>
       <div className="skills-detail skills-detail-one">
         {skill.description ? (
@@ -75,7 +70,7 @@ export function PersonalSkillView({
             <div className="skills-file">
               <div className="skills-file-head">
                 <span className="skills-file-name">SKILL.md</span>
-                <span className="skills-status skills-file-ro">Read-only</span>
+                <StatusPill tone="idle" label="Read-only" />
               </div>
               <pre className="skills-file-body">
                 <code>{skill.skillText}</code>

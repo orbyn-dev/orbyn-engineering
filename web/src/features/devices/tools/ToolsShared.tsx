@@ -1,4 +1,4 @@
-import { Pill } from "../../../ui/controls";
+import { StatusPill, ToggleSwitch } from "../../../ui/native";
 import type { DeviceToolChange, DeviceToolsState, PushOutcome, ToolControl } from "../toolsApi";
 
 /** Every pane gets the one read, the one busy guard and whether this page may send a Person write at all. */
@@ -21,32 +21,29 @@ export const hasControl = (state: DeviceToolsState, control: ToolControl): boole
 export function NotVerified() {
   return (
     <div className="dt-verify">
-      <Pill>Not verified</Pill>
+      <StatusPill tone="idle" label="Not verified" />
       <span>Not seen on a real device yet</span>
     </div>
   );
 }
 
-export function Switch({ label, on, disabled, title, onChange }: {
+export function Switch({ label, description, on, disabled, className, onChange }: {
   label: string;
+  description?: string;
   on: boolean;
   disabled?: boolean;
-  title?: string;
+  className?: string;
   onChange(on: boolean): void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      className="dev-switch"
+    <ToggleSwitch
+      checked={on}
+      onChange={onChange}
+      label={label}
+      description={description}
       disabled={disabled}
-      title={title}
-      onClick={() => onChange(!on)}
-    >
-      <span className="dev-switch-knob" aria-hidden />
-    </button>
+      className={className}
+    />
   );
 }
 

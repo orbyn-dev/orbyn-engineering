@@ -232,3 +232,13 @@ export function formatTokens(value: number): string {
   }
   return String(Math.round(value));
 }
+
+export function shortSha(sha: string, length = 10): string {
+  return sha.length > length ? sha.slice(0, length) : sha;
+}
+
+export const plural = (count: number, one: string, many = `${one}s`): string =>
+  `${count} ${count === 1 ? one : many}`;
+
+export const pluralWord = (count: number, one: string, many = `${one}s`): string =>
+  (count === 1 ? one : many);

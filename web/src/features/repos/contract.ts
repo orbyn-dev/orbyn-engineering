@@ -32,6 +32,7 @@ export type { AddThreadRepo } from "../../generated/AddThreadRepo";
 export type { StartRepoChoice } from "../../generated/StartRepoChoice";
 export type { StartThreadInput } from "../../generated/StartThreadInput";
 export type { TaskFolder } from "../../generated/TaskFolder";
+import type { PublishLinkedRepository } from "../../generated/PublishLinkedRepository";
 import type { RepoRow } from "../../generated/RepoRow";
 import type { ReposView } from "../../generated/ReposView";
 import type { RepoScan } from "../../generated/RepoScan";
@@ -39,12 +40,12 @@ import type { StartThreadInput } from "../../generated/StartThreadInput";
 import type { TaskFolder } from "../../generated/TaskFolder";
 import type { ThreadRepo } from "../../generated/ThreadRepo";
 
-/** What a publish sends. The service answers the updated `RepoRow`. The host (GitHub) is not a field: the page's provider step only chooses where to publish. */
-export interface PublishInput {
-  /** `owner/name` on the host. */
-  name: string;
-  visibility: "private" | "public";
-}
+/** Explicit destinations never default a linked repository to another forge. */
+export type HostedPublish = { name: string; private: boolean; host_url: string } & (
+  | { forge: "azure"; project: string }
+  | { forge: "forgejo"; owner: string }
+);
+export type PublishInput = HostedPublish & PublishLinkedRepository;
 
 /**
  * One Git action on ONE repository of a thread; no action spans repositories. Each is `POST .../git/action`, whose body (`GitAction`)

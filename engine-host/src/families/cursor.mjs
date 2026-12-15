@@ -9,6 +9,9 @@
 // sends a `permission` or `question` frame. Nothing here has run against the real SDK.
 
 import { createCatalogReader, createLimitsReader } from "./cursorReaders.mjs";
+import { parseCompactCommand } from "./shared.mjs";
+
+export { parseCompactCommand };
 
 const CLOSE_GRACE_MS = 3000;
 const MAX_CAUSE_DEPTH = 8;
@@ -77,16 +80,6 @@ function addUsage(total, usage) {
 
 function protocolError(name, message, kind) {
   return Object.assign(new Error(message), { name, kind });
-}
-
-/** `/compact` and `/compact <instructions>` trigger `agent.summarize()`. */
-export function parseCompactCommand(value) {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  const match = /^\/compact(?:\s+([\s\S]*))?$/i.exec(trimmed);
-  if (!match) return null;
-  const instructions = match[1]?.trim() ?? "";
-  return instructions === "" ? {} : { customInstructions: instructions };
 }
 
 export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = globalThis.fetch }) {

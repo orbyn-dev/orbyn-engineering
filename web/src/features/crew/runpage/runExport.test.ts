@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi, afterEach } from "vitest";
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import { emptyTaskArtifacts, taskArtifacts } from "../flow/live/fixture";

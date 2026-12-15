@@ -116,6 +116,11 @@ export interface BotResultItem extends ItemBase {
   summary: string | null;
   error: string | null;
   fallbackMessageId: string | null;
+  /** Core-owned review state is separate from completion of the bot turn and its raw summary. */
+  reviewRequired?: boolean;
+  reviewerBotId?: string | null;
+  reviewWarning?: string | null;
+  reviewDecision?: string | null;
 }
 
 export type ThreadItem =
@@ -152,6 +157,8 @@ export interface SubagentActivity {
   id: string;
   /** Parent tool call id linking this activity to a tool row, when reported. */
   parentToolCallId?: string | null;
+  /** Child agent thread id when the engine reports one. */
+  agentThreadId?: string | null;
   tool: string | null;
   status: string | null;
   agentPath: string | null;
@@ -195,6 +202,8 @@ export interface ToolHeartbeat {
 }
 
 export interface ThreadLog {
+  /** Run boundaries and skill receipts. Stable across unrelated streaming deltas. */
+  skillEvents?: readonly WireThreadEvent[];
   /** Every accepted event, ascending by seq. */
   events: readonly WireThreadEvent[];
   seen: ReadonlySet<number>;

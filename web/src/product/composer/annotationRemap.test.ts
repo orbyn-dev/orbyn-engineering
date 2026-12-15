@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { remapAnnotation, remapReviewChips } from "./annotationRemap";
 import type { ComposerChip } from "./composerContext";

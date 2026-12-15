@@ -1,9 +1,10 @@
-import { Check, Ellipsis } from "lucide-react";
+import { Ellipsis } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ForgeStatus } from "../../../generated/ForgeStatus";
 import { Button } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
+import { StatusPill } from "../../../ui/native";
 import "./hostRows.css";
 
 /** One host of Settings › Source control: on, with its status and a More menu; or off, quieter, with Turn on. */
@@ -17,6 +18,12 @@ export function HostRow({ forge, off, busy, offline, onTurn, onRescan }: {
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const setup = forge.id === "azure" || forge.id === "forgejo";
+  const hint = off || forge.problem ? null
+    : forge.id === "azure" && !forge.installed ? "Install Azure CLI and run az extension add --name azure-devops."
+    : forge.id === "forgejo" && !forge.installed ? "Install gt 2 or later, or tea for basic access."
+    : forge.id === "forgejo" && forge.program === "tea" ? "Install gt 2 or later for code review."
+    : null;
   const sub = forge.problem ?? forge.accounts.join(", ");
   return (
     <div role="row" className="set-tr set-host" data-off={off || undefined}>
@@ -24,12 +31,13 @@ export function HostRow({ forge, off, busy, offline, onTurn, onRescan }: {
       <span role="cell">
         <span className="name">{forge.name}</span>
         {sub ? <><br /><span className="sub">{sub}</span></> : null}
+        {hint ? <><br /><span className="sub">{hint}</span></> : null}
       </span>
       <span role="cell">
         {off ? <span className="set-off"><i aria-hidden />Off</span>
-          : forge.problem && !forge.signed_in ? <span className="set-pill warn">Can’t reach {forge.name}</span>
-          : forge.signed_in ? <span className="set-pill"><Check size={13} aria-hidden />Signed in</span>
-          : <span className="set-pill">{forge.installed ? "Not signed in" : "Not installed"}</span>}
+          : forge.problem && !forge.signed_in ? <StatusPill tone="waiting" label={setup ? "Setup required" : "Can’t reach " + forge.name} />
+          : forge.signed_in ? <StatusPill tone="done" label="Signed in" />
+          : <StatusPill tone="idle" label={forge.installed ? "Not signed in" : "Not installed"} />}
       </span>
       <span role="cell" className="set-host-actions">
         {off ? (

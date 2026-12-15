@@ -16,7 +16,7 @@ const asked = () => wire().filter((call) => call.path === capabilities());
 beforeEach(() => {
   vi.useFakeTimers();
   mock = installMockFetch();
-  engine = (mock.handle("GET", "/api/engines").body as EngineStatus[]).find((entry) => entry.id === "gemini-acp")!;
+  engine = (mock.handle("GET", "/api/engines").body as EngineStatus[]).find((entry) => entry.id === "gemini")!;
 });
 afterEach(() => vi.useRealTimers());
 

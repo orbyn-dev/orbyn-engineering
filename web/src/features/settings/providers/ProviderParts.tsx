@@ -6,8 +6,9 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useModelStore } from "../../../product/state/modelStore";
-import { Button, CopyCommand } from "../../../ui/controls";
+import { CopyCommand } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { useEngineUpdates, UpdateProgressLine } from "./engineUpdates";
@@ -44,9 +45,9 @@ export function UpdateAction({ engine }: { engine: EngineStatus }) {
         </p>
       ) : null}
       {action ? (
-        <Button small onClick={() => setConfirming(true)}>
+        <NativeButton size="sm" onClick={() => setConfirming(true)}>
           {action.label}
-        </Button>
+        </NativeButton>
       ) : null}
       {advisory?.recommended_version && !recommended ? (
         <p className="muted">
@@ -155,9 +156,9 @@ export function FeedbackAction({ engine }: { engine: EngineStatus }) {
   return (
     <>
       <SettingRow title="Send feedback" description="About this provider in Orbyn">
-        <Button small aria-label="Send feedback" onClick={() => { setError(null); setOpen(true); }}>
+        <NativeButton size="sm" aria-label="Send feedback" onClick={() => { setError(null); setOpen(true); }}>
           Open
-        </Button>
+        </NativeButton>
       </SettingRow>
       {receipt ? (
         <p className="banner" role="status">Feedback sent to OpenAI through Codex. Report {receipt}.</p>
@@ -194,15 +195,11 @@ export function FeedbackAction({ engine }: { engine: EngineStatus }) {
               onChange={(event) => setReason(event.target.value)}
             />
           </div>
-          <label className="check">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={includeLogs}
-              onChange={(event) => setIncludeLogs(event.target.checked)}
-            />
-            Include Codex logs
-          </label>
+          <ToggleSwitch
+            checked={includeLogs}
+            onChange={setIncludeLogs}
+            label="Include Codex logs"
+          />
           {includeLogs ? <p className="muted">Codex logs can include prompts, file paths and command output.</p> : null}
           {error ? <p className="banner banner-warn" role="alert">{error}</p> : null}
         </ConfirmDialog>

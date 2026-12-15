@@ -106,6 +106,10 @@ test("dragging reorders, pins and settles with an action badge", async ({ page }
 
   const id = ids[pinned] ?? "";
   await dragTo(page, row(page, pinned), top + 8);
+  // Starting the drag inserts the drop boundaries above the Recent heading.
+  const pin = await page.locator(".drag-boundary[data-drop-section=pinned]").boundingBox();
+  if (!pin) throw new Error("Missing pinned drop boundary");
+  await page.mouse.move(pin.x + 60, pin.y + pin.height / 2, { steps: 4 });
   await expect(row(page, pinned).getByRole("status")).toHaveText("Pin");
   await page.mouse.up();
   await expect.poll(async () => (await thread(id)).lifecycle.pinned_at).not.toBeNull();
@@ -155,9 +159,9 @@ test("multi-select settles in bulk, and press-drag settles a range", async ({ pa
 });
 
 test("usage reads the real report and limits", async ({ page }) => {
-  const workspace = page.getByRole("button", { name: "Workspace" });
-  if ((await workspace.getAttribute("aria-expanded")) !== "true") await workspace.click();
-  await page.getByRole("link", { name: "Usage" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: "Account & usage" }).click();
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Usage" }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("radio", { name: "30 days" })).toBeChecked();
   await usage.getByRole("radio", { name: "7 days" }).click();
@@ -299,16 +303,30 @@ test("every settings section loads from the real service", async ({ page }) => {
   });
   await page.goto(`${service.page}#/settings/general`);
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  for (const name of ["Chat", "Diffs & pull requests", "Keybindings", "Scheduled tasks", "Source control", "Worktrees", "Maintenance", "Labs", "About", "Archive"]) {
-    await nav.getByRole("link", { name, exact: true }).click();
-    await expect(page.locator(".settings-head")).toContainText(name);
-    await expect(page.getByText(/^Loading/)).toHaveCount(0, { timeout: 10_000 });
+  const pages = page.getByRole("navigation", { name: "Settings pages" });
+  for (const [group, sections] of [
+    ["General", ["Keybindings", "About"]],
+    ["Projects", ["Source control", "Worktrees"]],
+    ["Crew & automation", ["Schedule defaults"]],
+    ["Account & usage", ["Maintenance", "Labs"]],
+    ["Chat & Code", ["Diffs & pull requests", "Chat"]],
+  ] as const) {
+    await nav.getByRole("link", { name: group, exact: true }).click();
+    for (const name of sections) {
+      await pages.getByRole("link", { name, exact: true }).click();
+      await expect(page.locator(".settings-head")).toContainText(name);
+      await expect(page.getByText(/^Loading/)).toHaveCount(0, { timeout: 10_000 });
+    }
   }
-  await nav.getByRole("link", { name: "Chat", exact: true }).click();
-  await page.getByRole("combobox", { name: "Default access mode" }).selectOption("auto");
-  await expect
-    .poll(async () => (await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences")).find((p) => p.key === "default_permission_mode")?.value)
-    .toBe("auto");
-  await page.getByRole("combobox", { name: "Default access mode" }).selectOption("supervised");
+  const mode = page.getByRole("button", { name: "Default access mode", exact: true });
+  for (const [label, value] of [["Auto", "auto"], ["Supervised", "supervised"]] as const) {
+    await mode.click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+    await expect
+      .poll(async () => (await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences")).find((p) => p.key === "default_permission_mode")?.value)
+      .toBe(value);
+  }
+  await pages.getByRole("link", { name: "Archive" }).click();
+  await expect(page.getByRole("heading", { name: "Archived chats" })).toBeVisible();
   expect(failures).toEqual([]);
 });

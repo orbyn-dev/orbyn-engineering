@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { Thread } from "../../../api/types";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";

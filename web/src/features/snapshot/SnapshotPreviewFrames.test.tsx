@@ -191,6 +191,7 @@ describe("the toast and chip frames at both widths", () => {
 
   it.each(["snapshot-draft", "snapshot-narrow"])("%s draws the draft chip with its source line", async (frame) => {
     draw(frame);
+    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
@@ -225,6 +226,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
 
   it("snapshot-captured draws the thread toast and the draft chip with its source line", async () => {
     draw("snapshot-captured");
+    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await expectPage("Captured Safari · it is a draft in Fix login redirect. Nothing is sent until you send it.");
     await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
@@ -233,6 +235,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
 
   it("snapshot-no-thread draws the new-thread composer toast and the draft chip", async () => {
     draw("snapshot-no-thread");
+    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await expectPage("Captured Safari · no thread is open, so it is a draft in the new-thread composer. Nothing is sent.");
     await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
@@ -242,6 +245,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
   it("snapshot-details opens the details dialog from the chip with every row label and the captured line", async () => {
     const user = userEvent.setup();
     draw("snapshot-details");
+    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }, { timeout: 2000 }));
     const dialog = await screen.findByRole("dialog", { name: "Snap Shot details" });
     for (const label of ["App name", "Window title", "App id", "Size and time"]) expect(within(dialog).getByText(label)).toBeVisible();
@@ -265,6 +269,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
     it("snapshot-details draws the Accessibility text heading, the full text, the untrusted-text warning and Remove text", async () => {
       const user = userEvent.setup();
       draw("snapshot-details");
+      await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
       const dialog = await openDetails(user);
       expect(within(dialog).getByText("Accessibility text", { selector: "b" })).toBeVisible();
       const block = dialog.querySelector("pre");
@@ -276,6 +281,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
     it("snapshot-details Remove text drops the block and keeps the chip and the image details", async () => {
       const user = userEvent.setup();
       draw("snapshot-details");
+      await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
       const dialog = await openDetails(user);
       await user.click(within(dialog).getByRole("button", { name: "Remove text" }));
       expect(within(dialog).queryByText("Accessibility text")).toBeNull();
@@ -295,6 +301,7 @@ describe("the capturing, captured, no-thread and details frames", () => {
     it("snapshot-draft carries no text, so its details dialog draws no Accessibility block", async () => {
       const user = userEvent.setup();
       draw("snapshot-draft");
+      await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
       const dialog = await openDetails(user);
       expect(within(dialog).getByText("App name")).toBeVisible();
       expect(within(dialog).queryByText("Accessibility text")).toBeNull();

@@ -185,8 +185,19 @@ impl RunManager {
         token: &mut Option<String>,
         stops: &Stops,
     ) -> EngineOutcome {
+        // Keep the first attempt's binding across the sole session-loss retry.
+        let mut first_plan = None;
         let first = self
-            .attempt(thread, scope, message.clone(), run_dir, token, stops, false)
+            .attempt(
+                thread,
+                scope,
+                message.clone(),
+                run_dir,
+                token,
+                stops,
+                false,
+                &mut first_plan,
+            )
             .await;
         if first != EngineOutcome::SessionLost {
             return first;
@@ -201,8 +212,17 @@ impl RunManager {
         if let Err(error) = self.recover_session(thread, &scope.run_id) {
             return EngineOutcome::Failed(error.public_message());
         }
-        self.attempt(thread, scope, message, run_dir, token, stops, true)
-            .await
+        self.attempt(
+            thread,
+            scope,
+            message,
+            run_dir,
+            token,
+            stops,
+            true,
+            &mut first_plan,
+        )
+        .await
     }
 
     pub(super) fn reset_session_with_handoff(

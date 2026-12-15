@@ -2,37 +2,45 @@
 //! attachment, refuses a non-image, an unknown or already sent attachment, and an over-limit
 //! value; the body is capped at 64 KiB.
 
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts::AgUiEvent;
+use orbyn_core::CoreConfig;
 use orbyn_core::store::{NewProject, NewThread};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 const TOKEN: &str = "token";
 const KEY: &str = "person-key";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     thread: String,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str) -> Served {
-    let folder = TempDir::new(&format!("orbynd-snapshot-{name}"));
-    let dir = folder.path().to_owned();
-    let work = dir.join("work");
+    let inner = fixture::serve_configured(
+        &format!("orbynd-snapshot-{name}"),
+        false,
+        fixture::person_access(KEY),
+        TOKEN,
+        |dir, config| {
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+            config.engines.lookup_latest = false;
+        },
+    );
+    let work = inner.dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let project = core
+    let project = inner
+        .core
         .store
         .add_project(NewProject {
             path: &work.to_string_lossy(),
@@ -42,8 +50,9 @@ async fn serve(name: &str) -> Served {
             scratch: false,
         })
         .unwrap();
-    core.store.trust_project(&project.id, "user").unwrap();
-    let thread = core
+    inner.core.store.trust_project(&project.id, "user").unwrap();
+    let thread = inner
+        .core
         .store
         .create_thread(NewThread {
             project_id: project.id,
@@ -58,20 +67,9 @@ async fn serve(name: &str) -> Served {
             scratch: false,
         })
         .unwrap();
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new(TOKEN, vec![], None).with_person_key(Some(KEY))),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
     Served {
-        port,
-        core,
+        inner,
         thread: thread.id,
-        _served: served,
     }
 }
 
@@ -81,19 +79,15 @@ impl Served {
     }
 
     async fn put_as(&self, id: &str, body: Value, person: bool) -> (u16, Value) {
-        let mut request = reqwest::Client::new()
-            .put(format!(
-                "http://127.0.0.1:{}/api/attachments/{id}/source",
-                self.port
-            ))
-            .bearer_auth(TOKEN)
-            .json(&body);
-        if person {
-            request = request.header("x-orbyn-person", KEY);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        (status, response.json().await.unwrap_or(Value::Null))
+        self.inner
+            .call_as(
+                "PUT",
+                &format!("/api/attachments/{id}/source"),
+                Some(body),
+                Some(TOKEN),
+                person.then_some(KEY),
+            )
+            .await
     }
 
     async fn attachments(&self) -> Value {

@@ -5,50 +5,15 @@
 
 use std::path::Path;
 
-use crate::governance::approvals::resolve_existing;
-
-/// The local API's service token file.
-const SERVICE_FILE: &str = "service.json";
-/// This device's Crew run-proof signing key.
-const CREW_SIGNING_KEY: &str = "crew-signing.key";
-const ACCOUNT_PREFIX: &str = "account-";
-const ACCOUNT_SUFFIXES: [&str; 2] = [".store", ".sealed"];
+pub use crate::util::primitives::run_types::is_protected;
+use crate::util::primitives::run_types::{
+    PROTECTED_SERVICE_FILE, fold_path, is_protected_name, resolve_existing,
+};
 
 #[cfg(windows)]
 const SEPARATORS: [char; 2] = ['/', '\\'];
 #[cfg(not(windows))]
 const SEPARATORS: [char; 1] = ['/'];
-
-/// Case folding for the platforms whose filesystems and paths are case-insensitive.
-fn folded(text: &str) -> String {
-    #[cfg(any(target_os = "macos", windows))]
-    {
-        text.to_lowercase()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        text.to_owned()
-    }
-}
-
-fn same_path(left: &Path, right: &Path) -> bool {
-    #[cfg(any(target_os = "macos", windows))]
-    {
-        folded(&left.to_string_lossy()) == folded(&right.to_string_lossy())
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        left == right
-    }
-}
-
-fn protected_name(name: &str) -> bool {
-    let name = folded(name);
-    name == SERVICE_FILE
-        || name == CREW_SIGNING_KEY
-        || (name.starts_with(ACCOUNT_PREFIX)
-            && ACCOUNT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
-}
 
 fn without_trailing_separator(path: &str) -> &str {
     #[cfg(windows)]
@@ -59,27 +24,6 @@ fn without_trailing_separator(path: &str) -> &str {
     {
         path.trim_end_matches('/')
     }
-}
-
-/// True when `path` is one of `data_dir`'s protected files.
-///
-/// Both sides are resolved like a write scope: `.` and `..` are folded, and the
-/// longest existing prefix has its links followed. A path that does not exist
-/// yet is judged by its resolved parent and its file name. A protected file is
-/// a direct child of the data folder, so a file with the same name deeper in the
-/// workspace is not protected.
-pub fn is_protected(data_dir: &Path, path: &Path) -> bool {
-    let (Some(path), Some(data_dir)) = (resolve_existing(path), resolve_existing(data_dir)) else {
-        return false;
-    };
-    let Some(parent) = path.parent() else {
-        return false;
-    };
-    same_path(parent, &data_dir)
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(protected_name)
 }
 
 /// True when `text` appears to name one of `data_dir`'s protected files.
@@ -93,10 +37,10 @@ pub fn names_protected(data_dir: &Path, text: &str) -> bool {
         return false;
     }
     let data_dir = resolve_existing(data_dir).unwrap_or_else(|| data_dir.to_path_buf());
-    let text = folded(text);
-    let data_dir = folded(data_dir.to_string_lossy().as_ref());
+    let text = fold_path(text);
+    let data_dir = fold_path(data_dir.to_string_lossy().as_ref());
     names_protected_file(&data_dir, &text)
-        || (text.contains(SERVICE_FILE) && text.contains(&data_dir))
+        || (text.contains(PROTECTED_SERVICE_FILE) && text.contains(&data_dir))
         || names_bare_account_file(&text)
 }
 
@@ -117,7 +61,7 @@ fn names_protected_file(data_dir: &str, text: &str) -> bool {
                 .get(name_at..)
                 .map(name_before_boundary)
                 .unwrap_or_default();
-            if protected_name(name) {
+            if is_protected_name(name) {
                 return true;
             }
             from = name_at;

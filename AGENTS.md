@@ -40,6 +40,12 @@ Product UI/UX Designer before it is built; never invent it. Public files may lin
 
 ## Checks
 
+Run architecture guardrails and affected suites before opening or merging a pull request:
+
+```bash
+python3 scripts/check_rust_arch.py && python3 scripts/structure_audit.py --check scripts/structure-baseline.json && node web/scripts/arch-check.mjs
+```
+
 `engine-host` is a separate npm package: `cd engine-host && npm ci && npm test` runs
 its tests, which neither command below reaches.
 
@@ -55,6 +61,14 @@ cd web && npm run check && npm test
 both commands above never build or test it: run `cargo test` in `desktop/src-tauri` too
 when you change the shell ([desktop/README.md](desktop/README.md#testing)).
 
+Pull requests automatically run `Title`, `Commit trailers`, `PR AI usage`,
+`Arch guardrails`, `Real-spec smoke` (informational), and `Contributor licence agreement`.
+[Manual CI](CONTRIBUTING.md#manual-ci) defaults to the full multi-OS suite. Check
+for an equivalent run first. Use `mode=affected` only for bounded, low-risk
+changes. Use `mode=diagnose-web` to investigate Web and E2E failures on a
+broader branch. Verify the revision and jobs that ran. Diagnostic results
+never replace full verification.
+
 ## Delivery
 
 [CONTRIBUTING.md](CONTRIBUTING.md) holds the detail. Standing orders:
@@ -65,7 +79,7 @@ when you change the shell ([desktop/README.md](desktop/README.md#testing)).
 - Each checkout and worktree builds into its own `target/`; never share one
   `CARGO_TARGET_DIR` ([why](CONTRIBUTING.md#keep-cargo-artifacts-private-to-each-worktree)).
 - Merge by merge commit, never squash, after running local checks (no status check is
-  required on `main` while the main CI workflows are disabled on GitHub). Never weaken a
+  required on `main`; full `CI` runs only on manual `workflow_dispatch`). Never weaken a
   check or merge red ([protected main](CONTRIBUTING.md#protected-main)).
 - Commit `web/src/generated` in the same commit as every contract change.
 - No agent or tool attribution in commits, titles or branch names. AI use goes only

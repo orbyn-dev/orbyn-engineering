@@ -7,6 +7,7 @@ import type { UpdateTrack as UpdateTrackValue } from "../../../generated/UpdateT
 import { toFailure } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { StatusPill } from "../../../ui/native";
 import { api } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 
@@ -144,8 +145,8 @@ export function UpdateTrack({
                 <b>{TRACK_LABEL[track]}</b>
                 <small>{TRACK_DESC[track]}</small>
               </div>
-              {showCurrentPill ? <span className="set-pill good dot">Current</span> : null}
-              {showRunningPill ? <span className="set-pill dot">Running</span> : null}
+              {showCurrentPill ? <StatusPill tone="done" label="Current" /> : null}
+              {showRunningPill ? <StatusPill tone="working" label="Running" /> : null}
             </div>
           );
         })}

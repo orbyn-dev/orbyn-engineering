@@ -6,11 +6,20 @@
 //! which is why the service runs on a runtime of its own: a task left on the test's runtime
 //! outlives the test body that dropped this guard, and the folder goes with it.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use axum::Router;
+use orbyn_core::{Core, CoreConfig};
+use serde_json::Value;
+
+use super::router;
+use super::tests::registered;
+use crate::http::AppState;
+use crate::http::access::Access;
 
 /// How many times a removal is retried before the guard reports the folder as left
 /// behind. A handle that is about to let go is caught; one held longer is reported.
@@ -140,5 +149,203 @@ impl Drop for Server {
             let _ = thread.join();
         }
         // The folder drops here, after the runtime took the store with it.
+    }
+}
+
+/// A running route-test service on a free loopback port, with its `Core`, temp directory,
+/// registered route table, and bearer token.
+pub(super) struct Served {
+    pub(super) port: u16,
+    pub(super) core: Arc<Core>,
+    pub(super) dir: PathBuf,
+    pub(super) routes: BTreeSet<(String, String)>,
+    pub(super) token: String,
+    _served: Server,
+}
+
+/// Default test access: bearer token `"token"` with the development person override enabled.
+pub(super) fn default_access() -> Access {
+    Access::new("token", vec![], None).with_dev_person_override(true)
+}
+
+/// Access requiring an explicit `x-orbyn-person` header matching `key`.
+pub(super) fn person_access(key: &str) -> Access {
+    Access::new("token", vec![], None).with_person_key(Some(key))
+}
+
+/// Starts a test service from an existing [`AppState`] and [`TempDir`].
+pub(super) fn serve_with_state(
+    state: AppState,
+    folder: TempDir,
+    token: impl Into<String>,
+) -> Served {
+    let dir = folder.path().to_owned();
+    let core = state.core.clone();
+    let app = router(state);
+    let routes = registered(&app);
+    let served = Server::start(app, folder);
+    let port = served.port();
+    Served {
+        port,
+        core,
+        dir,
+        routes,
+        token: token.into(),
+        _served: served,
+    }
+}
+
+/// Starts a test service from an already-opened [`Core`] and [`TempDir`].
+pub(super) fn serve_with_core(
+    core: Arc<Core>,
+    folder: TempDir,
+    access: Access,
+    remote: bool,
+    token: impl Into<String>,
+) -> Served {
+    serve_with_state(
+        AppState {
+            core,
+            access: Arc::new(access),
+            remote,
+            ui_dir: None,
+            images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
+        },
+        folder,
+        token,
+    )
+}
+
+/// Starts a test service with a caller-configured [`CoreConfig`].
+pub(super) fn serve_configured(
+    name: &str,
+    remote: bool,
+    access: Access,
+    token: impl Into<String>,
+    configure: impl FnOnce(&Path, &mut CoreConfig),
+) -> Served {
+    let folder = TempDir::new(name);
+    let dir = folder.path().to_owned();
+    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
+    configure(&dir, &mut config);
+    let core = Arc::new(Core::open(config).unwrap());
+    serve_with_core(core, folder, access, remote, token)
+}
+
+/// Starts a test service with default access and the given `remote` flag.
+pub(super) fn serve(name: &str, remote: bool) -> Served {
+    serve_configured(name, remote, default_access(), "token", |_, _| {})
+}
+
+/// Starts a Crew test service (`crew_preview = preview`, `crew_confine_workers = false`)
+/// with custom [`Access`].
+pub(super) fn serve_crew_with(name: &str, preview: bool, remote: bool, access: Access) -> Served {
+    serve_configured(name, remote, access, "token", |_, config| {
+        config.crew_preview = preview;
+        config.crew_confine_workers = false;
+    })
+}
+
+/// Starts a Crew test service (`crew_preview = preview`, `crew_confine_workers = false`)
+/// with default access.
+pub(super) fn serve_crew(name: &str, preview: bool, remote: bool) -> Served {
+    serve_crew_with(name, preview, remote, default_access())
+}
+
+impl Served {
+    pub(super) fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(super) async fn call_raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+        person_key: Option<&str>,
+        nonce: Option<&str>,
+    ) -> (u16, Value, String) {
+        let mut request = reqwest::Client::new().request(method.parse().unwrap(), self.url(path));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        if let Some(key) = person_key {
+            request = request.header("x-orbyn-person", key);
+        }
+        if let Some(nonce) = nonce {
+            request = request.header("x-orbyn-confirm", nonce);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap();
+        let parsed = serde_json::from_str(&text).unwrap_or(Value::Null);
+        (status, parsed, text)
+    }
+
+    pub(super) async fn call_as(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+        person_key: Option<&str>,
+    ) -> (u16, Value) {
+        let (status, parsed, _) = self
+            .call_raw(method, path, body, token, person_key, None)
+            .await;
+        (status, parsed)
+    }
+
+    pub(super) async fn call_with_nonce(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        nonce: Option<&str>,
+    ) -> (u16, Value) {
+        let (status, parsed, _) = self
+            .call_raw(method, path, body, Some(&self.token), None, nonce)
+            .await;
+        (status, parsed)
+    }
+
+    pub(super) async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        self.call_as(method, path, body, Some(&self.token), None)
+            .await
+    }
+
+    pub(super) async fn get(&self, path: &str) -> (u16, Value) {
+        self.call("GET", path, None).await
+    }
+
+    pub(super) async fn post(&self, path: &str) -> (u16, Value) {
+        self.call("POST", path, None).await
+    }
+
+    pub(super) async fn post_json(&self, path: &str, body: Value) -> (u16, Value) {
+        self.call("POST", path, Some(body)).await
+    }
+
+    pub(super) async fn post_person(&self, path: &str, person_key: Option<&str>) -> (u16, Value) {
+        self.call_as("POST", path, None, Some(&self.token), person_key)
+            .await
+    }
+
+    pub(super) async fn post_json_person(
+        &self,
+        path: &str,
+        body: Value,
+        person_key: Option<&str>,
+    ) -> (u16, Value) {
+        self.call_as("POST", path, Some(body), Some(&self.token), person_key)
+            .await
     }
 }

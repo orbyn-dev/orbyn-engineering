@@ -1,21 +1,24 @@
 // DEVELOPMENT ONLY. The screens a pull request can name in its "Frames built" line, and how the mock app is driven to each one.
-//
+import { workspaceFrames } from "./workspace.mjs";
 // An id is the name of a screen (the design's frame id where the screen has one). Each entry says where to go and what to do there:
 //   route     the hash route to open ("#/pulls")
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted
-//   pre       network behaviour set up before the page opens: { route, delay } holds a request for `delay` ms, { route, status } answers it
+//   pre       network behaviour set up before the page opens: { route, delay } holds a request for `delay` ms, { route, status } fails it, { route, json } supplies fixture data
 //   steps     what to do once it has loaded, in order:
 //               { do: "click", role, name, prefix?, exact?, within? }   a button, tab, checkbox ... by its accessible name (`within`: only inside the region of that name)
 //               { do: "hover", role, name, prefix? }  or  { do: "hover", selector, text? }   rest the pointer there (a CSS selector, and the text it must hold)
 //               { do: "fill", label, value, exact? }          a field by its label (exact when another label contains it)
+//               { do: "select", label, value }            choose a native select option by value
 //               { do: "press", key }
 //               { do: "route", route, delay | status }        network behaviour from here on
+//               { do: "moveFocus", selector, key, target }   press a key on a control and require visible focus on the destination
+//               { do: "readHistory" }                        return to the first message and wait for Jump to latest
 //               { do: "resizePanel", width }                 drag the panel separator to a supported design width
 //               { do: "offline" }                             the device loses its network
 //               { do: "wait", ms }                            let time pass here, for a state that arrives after a step
+//   sidebarWidth  saved sidebar width in px
 //   width     the window width in px when the screen is drawn narrow (default 1400)
 //   wait      ms to wait after load, for states that show only after a delay (default 1500)
-// Only data and a few verbs: nothing here imports the app. Add a screen by adding an entry, and its id to docs/match-kit.md.
 
 /** Settings › Crew › Autopilot by area, for the mock's first repository. */
 const AREAS = "#/settings/crew/areas?repo=p-app";
@@ -113,7 +116,244 @@ const engineThread = { title: TRANSCRIPT_TITLE, engine: "codex", model: "opus", 
 /** A transcript over the cap, so the page refuses it before sending; 3.4 MiB as the frame shows. */
 const TOO_LARGE = "x".repeat(Math.ceil(3.4 * 1024 * 1024));
 
+const sessionFrame = (steps = [], scenario = "invoice-plan") => ({
+  route: "#/threads/t-done", scenario, steps: [click("button", "Session", { exact: true }), ...steps],
+});
+const invoiceActivity = (steps = []) => ({
+  route: "#/threads/t-done", scenario: "invoice-plan", steps: [...openTabs(["Activity"]), ...steps],
+});
+
+// Use the same dev-only thread and pending input at either size, including two sessions with the same name.
+const fixtureTime = "2026-12-13T00:00:00Z";
+const terminalLayout = (width) => ({
+  route: "#/threads/t-done",
+  width: 1600,
+  pre: [
+    {
+      route: "**/api/threads/t-done/terminals",
+      json: ["Export tests", "CSV fixture", "Preview", "Export tests", "Logs", "Build", "Docs"].map((title, i) => ({
+        id: `tm${i}`, thread_id: "t-done", title, group: `g${i}`, direction: null, alive: true,
+        exit_code: null, clients: 1, script: null, created_at: fixtureTime,
+      })),
+    },
+    {
+      route: "**/api/threads/t-done/terminal-attention",
+      json: { items: [{
+        v: 1, op: "waiting", id: "a1", terminal_id: "tm1", terminal_title: "CSV fixture",
+        engine: "claude", kind: "yes_no", since: fixtureTime, excerpt: ["Continue? (y/N)"],
+      }] },
+    },
+  ],
+  steps: [
+    { do: "press", key: "Control+j" },
+    resizePanel(width),
+    { do: "moveFocus", selector: '.term-head [role="tab"]', key: "ArrowRight", target: '.term-head [aria-label="Export tests"][aria-selected="true"]' },
+  ],
+});
+const sidebarLayout = (sidebarWidth) => ({
+  route: "#/threads/t-done",
+  sidebarWidth,
+  pre: ["**/api/threads?project_id=p-app", "**/api/threads/t-done"].map((route) => ({
+    route, threadMarks: { id: "t-done", pinned_at: fixtureTime, woke_at: fixtureTime },
+  })),
+  steps: [{
+    do: "moveFocus", selector: '.thread-row:has(.row-pin) .row-woke', key: "Tab", target: ".thread-row:has(.row-woke) .row-pin",
+  }],
+});
+const queueLayout = (width) => ({
+  route: "#/threads/t-tools-live",
+  width,
+  pre: [{
+    route: "**/api/threads/t-tools-live/queue",
+    json: ["Check June 30", "Compare row totals", "Verify the download link"].map((prompt, i) => ({
+      prompt, thread_id: "t-tools-live", id: `q${i}`, attachment_ids: [], held: false, created_at: fixtureTime,
+    })),
+  }],
+  steps: [
+    { do: "fill", label: "Message Tool calls, running", value: "Keep the date range inclusive." },
+    { do: "press", key: "Control+f" },
+    { do: "fill", label: "Find in thread", value: "test" },
+  ],
+});
+// The default thread has only one long response. A short first answer keeps Cite in
+// view while later messages give both window widths enough history to scroll.
+const readingEvents = [
+  ["Does the last day count?", "The export includes both dates."],
+  ["Which file verifies that?", "The final row of invoices.csv is dated June 30. The test checks that it appears in the download."],
+  [
+    "Can you check the other invoices?",
+    Array.from({ length: 24 }, (_, i) => `Invoice ${i + 1} matches the exported total.`).join("\n\n"),
+  ],
+].flatMap((pair, turn) => {
+  const runId = `r-reading-${turn + 1}`;
+  return [
+    { type: "RUN_STARTED", threadId: "t-done", runId },
+    ...pair.flatMap((delta, index) => {
+      const messageId = `m${turn * 2 + index + 1}`;
+      return [
+        { type: "TEXT_MESSAGE_START", messageId, role: index ? "assistant" : "user" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId, delta },
+        { type: "TEXT_MESSAGE_END", messageId },
+      ];
+    }),
+    { type: "RUN_FINISHED", threadId: "t-done", runId, outcome: { type: "success" } },
+  ].map((event) => ({ thread_id: "t-done", run_id: runId, ts: fixtureTime, event }));
+}).map((row, i) => ({ ...row, seq: i + 1 }));
+const teamLayout = (width) => ({
+  route: "#/threads/t-done",
+  scenario: "crew",
+  width,
+  steps: [
+    { do: "fill", label: "Message Explain how the event log resumes", value: "Keep the invoice date range inclusive." },
+    { do: "readHistory" },
+  ],
+});
+const readingLayout = (width) => ({
+  route: "#/threads/t-done",
+  width,
+  pre: [{ route: "**/api/threads/t-done/events*", events: readingEvents }],
+  steps: [
+    { do: "readHistory" },
+    { do: "moveFocus", selector: '.msg-assistant [aria-label="Copy message"]', key: "Tab", target: '.msg-assistant [aria-label="Cite in your message"]' },
+  ],
+});
+
+// Pass 613. These are real routes, ordinary Watch stays separate from the observation controls.
+const stepWatchFrame = (state, route = "#/threads/t-done", steps = []) => ({
+  route, scenario: `crew-step-watch-${state}`,
+  steps: [...(route.startsWith("#/threads/") ? [click("button", "Pull requests", { exact: true })] : []), ...steps],
+});
+const watchInbox = "#/crew/inbox";
+const watchActivity = "#/crew/activity?project=p-app";
+const chooseWatch = click("button", "Watch this step", { exact: true });
+const reviewWatch = click("button", "Review fix with Crew", { exact: true });
+const chooseCsv = { do: "select", label: "Plan step", value: "verify" };
+
 export const FRAMES = {
+  ...workspaceFrames,
+  "crew-step-watch-setup": stepWatchFrame("setup", undefined, [chooseWatch, chooseCsv]),
+  "crew-step-watch-checks-only": stepWatchFrame("checks-only", undefined, [chooseWatch]),
+  "crew-step-watch-error": stepWatchFrame("error", undefined, [chooseWatch, chooseCsv, chooseWatch]),
+  "crew-step-watch-conflict": stepWatchFrame("conflict"),
+  "crew-step-watch-waiting": stepWatchFrame("waiting"),
+  "crew-step-watch-pending": stepWatchFrame("pending"),
+  "crew-step-watch-paused": stepWatchFrame("paused"),
+  "crew-step-watch-failed": stepWatchFrame("failed", watchInbox),
+  "crew-step-watch-secondary": stepWatchFrame("secondary", watchInbox),
+  "crew-step-watch-blocked": stepWatchFrame("blocked", watchInbox, [reviewWatch]),
+  "crew-step-watch-assigned": stepWatchFrame("assigned", watchInbox, [reviewWatch]),
+  "crew-step-watch-handoff": stepWatchFrame("handoff", watchInbox, [reviewWatch]),
+  "crew-step-watch-recovered": stepWatchFrame("recovered", watchActivity),
+  "crew-step-watch-stale": stepWatchFrame("stale"),
+  "crew-step-watch-limited": stepWatchFrame("limited"),
+  "crew-step-watch-offline": stepWatchFrame("offline"),
+  "crew-step-watch-degraded": stepWatchFrame("degraded"),
+  "crew-step-watch-revoked": stepWatchFrame("revoked", watchActivity),
+  "crew-step-watch-superseded": stepWatchFrame("superseded", watchActivity),
+  "crew-step-watch-closed": stepWatchFrame("closed", watchActivity),
+  "crew-step-watch-stopped": stepWatchFrame("stopped", watchActivity),
+  "crew-step-watch-activity": stepWatchFrame("activity", watchActivity),
+  "crew-step-watch-narrow": { ...stepWatchFrame("narrow", watchInbox), width: 320 },
+  "eng2-save-memory": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
+    { do: "moveFocus", selector: '.msg-user [aria-label="Save as memory"]', key: "Enter", target: '.mem-dialog [data-dialog-focus]' },
+  ] },
+  "eng2-turn-skills": { route: "#/threads/t-done", scenario: "invoice-skills", steps: [
+    { do: "moveFocus", selector: ".turn-skills > summary", text: "Skills loaded · 1", key: "Enter", target: ".turn-skills[open] > summary" },
+  ] },
+  "eng2-plan-receipt": {
+    ...invoiceActivity([
+      { do: "fill", label: "Search activity", value: "Plan revision" },
+      ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
+    ]),
+    scenario: "invoice-receipt",
+  },
+  "eng2-skill-loaded": invoiceActivity([
+    { do: "fill", label: "Search activity", value: "invoice-export" },
+    // From search, follow the selected radio and Clear filter to the receipt's native summary.
+    ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
+  ]),
+  "eng2-run-gate": { route: "#/threads/t-invoice-fixture", scenario: "crew-invoice",
+    steps: [click("button", "Open gate", { exact: true })] },
+  "eng2-activity": invoiceActivity(),
+  "eng2-activity-outcome": {
+    ...invoiceActivity([click("button", "Read · invoices.csv × 3", { exact: true })]), scenario: "invoice-outcome",
+  },
+  "eng2-activity-failure": invoiceActivity([click("radio", "Failures", { exact: true })]),
+  "eng2-session": sessionFrame([], "invoice-session"),
+  "eng2-session-narrow": { ...sessionFrame(), width: 375, steps: [click("button", "Thread menu", { exact: true }), click("menuitem", "Session", { exact: true })] },
+  "eng2-plan-attach": sessionFrame([
+    click("button", "Attach plan", { exact: true }),
+    { do: "fill", label: "Title", exact: true, value: "Improve invoice exports" },
+    { do: "fill", label: "Markdown", exact: true, value: "Check invoice dates and verify the exported CSV." },
+    { do: "fill", label: "Constraints", exact: true, value: "Keep the current CSV column order." },
+    click("button", "Add step", { exact: true }),
+    { do: "fill", label: "Step 1", exact: true, value: "Check invoice dates" },
+  ], "invoice-session"),
+  "eng2-plan-active": sessionFrame(),
+  "eng2-plan-dependencies": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    click("button", "Prerequisites for step 3", { exact: true }),
+    click("checkbox", "Resolve two failed date edits", { exact: true }),
+    { do: "hover", selector: ".sp-prerequisites .sp-note", text: "Waiting for Resolve two failed date edits" },
+  ]),
+  "eng2-plan-draft": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    { do: "file", selector: 'input[aria-label="Local draft file"]', name: "session-plan-draft.json", sessionDraft: {
+      format: "orbyn-session-plan-draft", version: 1, projectId: "p-app", threadId: "t-done", revision: 1,
+      plan: { id: "plan-t-done-1", title: "Improve invoice exports", markdown: "Check invoice dates and verify the exported CSV.",
+        constraints: "Keep the current CSV column order.", steps: [
+          { id: "columns", title: "Check column order", completed: false },
+          { id: "dates", title: "Check invoice dates", completed: false },
+        ] },
+    } },
+  ]),
+  "eng2-plan-continue": sessionFrame([click("button", "Continue in new session…", { exact: true })]),
+  "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
+  "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
+  "eng2-plan-compare": sessionFrame([click("button", "Compare revisions", { exact: true })]),
+  "eng2-step-search": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    click("button", "Search plan steps", { exact: true }),
+    { do: "fill", label: "Search plan steps", value: "failed date", exact: true },
+    { do: "hover", role: "button", name: "Resolve two failed date edits", prefix: true },
+  ] },
+  "eng2-quick-jump": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    { do: "fill", label: "Search", value: "invoice", exact: true },
+  ] },
+  "eng2-project-overview": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
+    { do: "contextmenu", selector: ".folder-toggle", text: "orbyn-engineering-app" },
+    click("menuitem", "Project overview", { exact: true }),
+  ] },
+  "eng2-run-decisions": { route: "#/crew/activity?project=p-app", scenario: "crew-decisions",
+    steps: [click("button", "Diagram this run", { exact: true }), click("button", "Show evidence for decision 3", { exact: true })] },
+  "eng2-run-diagram": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
+    steps: [click("button", "Diagram this run", { exact: true })] },
+  "eng2-crew-activity": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
+    pre: [{ route: "**/api/crew/threads/t-approval/bots", status: 503 }] },
+  "layout-terminal-narrow": terminalLayout(440),
+  "layout-terminal-wide": terminalLayout(900),
+  "layout-sidebar-narrow": sidebarLayout(180),
+  "layout-sidebar-wide": sidebarLayout(320),
+  "layout-queue-narrow": queueLayout(320),
+  "layout-queue-wide": queueLayout(736),
+  "layout-reading-narrow": readingLayout(320),
+  "layout-reading-wide": readingLayout(736),
+  "layout-team-narrow": teamLayout(320),
+  "layout-team-wide": teamLayout(1440),
+  ...Object.fromEntries([["narrow", 320], ["wide", 1440]].flatMap(([size, width]) =>
+    ["start", "stages", "timeline"].map((view) => [`crew-goal-${view}-${size}`, {
+      route: view === "start" ? "#/threads/t-tools" : "#/crew/activity?project=p-app&goal=t-done",
+      scenario: "crew-goals",
+      width,
+      steps: view === "start" ? [
+        { do: "fill", label: "Message Tool call states", value: "/" },
+        click("option", "crew-goal"),
+        { do: "fill", label: "Objective", value: "Improve invoice exports" },
+        { do: "fill", label: "Acceptance checks", value: "Pass CSV and date tests" },
+      ] : view === "timeline" ? [click("radio", "Timeline")] : [],
+    }]),
+  )),
   // Representative offline case from the cross-surface recovery matrix.
   "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
   "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },
@@ -188,13 +428,12 @@ export const FRAMES = {
   "snapshot-setup-windows": { route: "#/preview/snapshot?frame=snapshot-setup-windows" },
   "snapshot-setup-narrow": { route: "#/preview/snapshot?frame=snapshot-setup-narrow", width: 640 },
   "snapshot-narrow": { route: "#/preview/snapshot?frame=snapshot-narrow", width: 640 },
+  // Keep the published frame ID. The current shell exposes chat width rather than a layout picker.
   "shell-ledger": {
     route: "#/threads/t-done",
     steps: [
       click("link", "Settings", { exact: true }),
-      click("link", "Appearance", { exact: true }),
-      click("radio", "Ledger", { prefix: true }),
-      click("link", "Chat", { exact: true }),
+      click("link", "Chat & Code", { exact: true }),
       click("radio", "Full", { exact: true }),
       { do: "press", key: "Escape" },
     ],

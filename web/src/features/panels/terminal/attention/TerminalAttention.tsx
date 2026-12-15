@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../../ui/controls";
+import { useDocumentVisible } from "../perf/visibility";
 import { AnswerActions, AnswerError } from "./AnswerControls";
 import { useAttention, type AttentionEntry } from "./store";
 import { clearedLine, engineName, itemTitle, whyLine } from "./text";
@@ -60,7 +61,8 @@ export function TerminalAttention({ threadId, onOpen }: { threadId: string; onOp
   const dismiss = useAttention((state) => state.dismiss);
   const mine = [...entries.values()].filter((entry) => entry.threadId === threadId && !entry.dismissed).sort((a, b) => a.toldAt - b.toldAt || a.seq - b.seq);
   const waiting = mine.filter((entry) => entry.cleared === null);
-  const now = useNow(waiting.length > 0);
+  const visible = useDocumentVisible();
+  const now = useNow(waiting.length > 0 && visible);
   if (mine.length === 0) return null;
   const done = mine.filter((entry) => entry.cleared !== null);
   const open = (entry: AttentionEntry) => onOpen({ threadId: entry.threadId, terminalId: entry.terminalId });

@@ -34,8 +34,9 @@ const PAGES = [
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {
-  await page.goto(`/__mock/scenario/${scenario}`, { waitUntil: "domcontentloaded" });
-  await page.goto(`/${route}`, { waitUntil: "domcontentloaded" });
+  // Enter the intended deep link on first boot, before the root route can restore another page.
+  const to = encodeURIComponent(`/${route}`);
+  await page.goto(`/__mock/scenario/${scenario}?to=${to}`, { waitUntil: "domcontentloaded" });
 }
 
 /** The page's own frame, and the boxes the three rules decide, as the browser painted them. */
@@ -321,4 +322,35 @@ test(`the review coverage facts box stacks its keys above their values at ${NARR
   // The same page in a window with room for the design's key column: beside again, so the rule is a width rule, not a permanent one.
   await page.setViewportSize({ width: WIDE, height: 900 });
   await expect.poll(() => factsShape(page), { message: "every key beside its value at the wide width" }).toBe("beside");
+});
+
+test("keyboard navigation reaches Crew activity, Inbox and the team", async ({ page }) => {
+  await openCrew(page, "#/crew/team", "crew");
+  const nav = page.getByRole("navigation", { name: "Workspace" });
+  await nav.getByRole("link", { name: "Team", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(nav.getByRole("link", { name: "Activity", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/crew\/activity\?project=p-app$/);
+  await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+  await nav.getByRole("link", { name: /^Inbox/ }).press("Enter");
+  await expect(page).toHaveURL(/#\/crew\/inbox\?project=p-app$/);
+  await expect(page.getByRole("list", { name: "Needs you" })).toBeVisible();
+  await nav.getByRole("link", { name: "Crew", exact: true }).press("Enter");
+  await expect(page).toHaveURL(/#\/crew\/team\?project=p-app$/);
+  await expect(page.getByRole("list", { name: "Crew team" })).toBeVisible();
+});
+
+test("changes Settings -> Crew thread mode with the keyboard and the setting sticks", async ({ page }) => {
+  await openCrew(page, "#/settings/crew", "crew");
+  await expect(page.getByRole("heading", { name: "Default team template" })).toBeVisible();
+  const modeTabs = page.getByRole("tablist", { name: "Default mode for new threads" });
+  const team = modeTabs.getByRole("tab", { name: "Chief of Staff (Team)" });
+  const solo = modeTabs.getByRole("tab", { name: "Solo" });
+  await expect(team).toHaveAttribute("aria-selected", "true");
+  await team.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(solo).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.getByRole("tablist", { name: "Default mode for new threads" }).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
 });

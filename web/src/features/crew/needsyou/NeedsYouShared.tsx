@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { useRepo } from "../autopilot/approvals/AutonomyAreas";
 import { useCrewFlag } from "../flow/live/useCrewFlag";
 import { refreshNeedsYou, useNeedsYou, type NeedsState } from "./useNeedsYou";
@@ -9,6 +9,8 @@ export { refreshNeedsYou };
 interface Shared {
   project: string | null;
   state: NeedsState;
+  requestId?: string;
+  setRequestId(id?: string): void;
 }
 const Context = createContext<Shared | null>(null);
 
@@ -27,7 +29,9 @@ function Live({ children }: { children: ReactNode }) {
   const repo = useRepo();
   const project = repo === "loading" || repo === null ? null : repo.id;
   const state = useNeedsYou(project);
-  return <Context.Provider value={{ project, state }}>{children}</Context.Provider>;
+  // The shell remounts the screen on every address change. Keep the pending focus target above it.
+  const [requestId, setRequestId] = useState<string>();
+  return <Context.Provider value={{ project, state, requestId, setRequestId }}>{children}</Context.Provider>;
 }
 
 /** The window's shared read, or null where none is mounted (the caller then reads for itself). */

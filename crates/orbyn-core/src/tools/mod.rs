@@ -1,9 +1,11 @@
 //! MCP, skills and workflow scripts.
 
 pub mod claude_skills;
+pub mod inspect_artifact;
 pub mod local_skills;
 pub mod mcp;
 pub mod pi_skills;
+pub mod security_review;
 pub mod skills;
 pub mod workflow_scripts;
 

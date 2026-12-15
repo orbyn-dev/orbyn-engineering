@@ -124,11 +124,14 @@ const safeStorage: PersistStorage<PersistedCrewProfiles> = {
   },
 };
 
+// Read-only surfaces can use cached settings offline. An editable setup draft needs a fresh read.
+type ProfileRead = "allow-cache" | "require-fresh";
+
 export interface CrewProfileStoreState {
   global: CrewGlobalDefaults;
   projects: Record<string, ProjectCrewProfile>;
-  hydrateGlobal(signal?: AbortSignal): Promise<void>;
-  hydrateProject(projectId: string, signal?: AbortSignal): Promise<ProjectCrewProfile>;
+  hydrateGlobal(signal?: AbortSignal, read?: ProfileRead): Promise<void>;
+  hydrateProject(projectId: string, signal?: AbortSignal, read?: ProfileRead): Promise<ProjectCrewProfile>;
   setGlobal(patch: Partial<CrewGlobalDefaults>): void;
   updateGlobalRole(id: string, patch: Partial<CrewRoleConfig>): void;
   addGlobalRole(role?: CustomBotRole): void;
@@ -183,7 +186,7 @@ function enqueueGlobalWrite(task: () => Promise<void>): void {
   globalWriteChain = globalWriteChain.then(task, task).catch(() => undefined);
 }
 
-function enqueueProjectWrite(projectId: string, task: () => Promise<void>): void {
+function enqueueProjectWrite(projectId: string, task: () => Promise<void>): Promise<void> {
   const prev = projectWriteChains.get(projectId) ?? Promise.resolve();
   const next = prev.then(task, task).catch(() => undefined);
   projectWriteChains.set(projectId, next);
@@ -192,6 +195,7 @@ function enqueueProjectWrite(projectId: string, task: () => Promise<void>): void
       projectWriteChains.delete(projectId);
     }
   });
+  return next;
 }
 
 function syncGlobal(
@@ -218,11 +222,12 @@ function syncProject(
   profile: ProjectCrewProfile,
   global: CrewGlobalDefaults,
   reconcile: (next: ProjectCrewProfile) => void,
-): void {
+  allowRetry = true,
+): Promise<void> {
   const seq = nextProjectSeq(profile.projectId);
   reportWrite(profile.projectId, { state: "saving" });
   const payload = toWireProjectProfile(profile, global);
-  enqueueProjectWrite(profile.projectId, async () => {
+  return enqueueProjectWrite(profile.projectId, async () => {
     if (!isLatestProjectSeq(profile.projectId, seq)) return;
     try {
       const wire = await putProjectCrewProfile(profile.projectId, payload);
@@ -232,10 +237,22 @@ function syncProject(
       }
     } catch {
       if (isLatestProjectSeq(profile.projectId, seq)) {
-        reportWrite(profile.projectId, { state: "failed", retry: () => syncProject(profile, global, reconcile) });
+        reportWrite(profile.projectId, allowRetry ? { state: "failed", retry: () => syncProject(profile, global, reconcile) } : null);
       }
     }
   });
+}
+
+/** Setup keeps a private draft until the service accepts it. Retry from the edited form. */
+export async function saveTeamSetup(profile: ProjectCrewProfile): Promise<boolean> {
+  let saved = false;
+  await syncProject(profile, useCrewProfiles.getState().global, (next) => {
+    useCrewProfiles.setState((state) => ({
+      projects: { ...state.projects, [profile.projectId]: next },
+    }));
+    saved = true;
+  }, false);
+  return saved;
 }
 
 /** Deletes the server's stored profile so a reset survives a reload instead of saving defaults back. */
@@ -279,42 +296,53 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
       projects: {},
 
-      async hydrateGlobal(signal) {
+      async hydrateGlobal(signal, read = "allow-cache") {
         const beforeWait = globalSeq;
         await globalWriteChain;
-        if (signal?.aborted || beforeWait !== globalSeq) return;
+        if (signal?.aborted) return;
+        if (beforeWait !== globalSeq) {
+          if (read === "require-fresh") throw new Error("Crew settings changed while loading.");
+          return;
+        }
         const seq = ++globalSeq;
         try {
           const wire = await getCrewSettings(signal);
-          if (signal?.aborted || seq !== globalSeq) return;
+          if (signal?.aborted) return;
+          if (seq !== globalSeq) {
+            if (read === "require-fresh") throw new Error("Crew settings changed while loading.");
+            return;
+          }
           // A fresh read supersedes the previous write. Never offer to replay an old
           // whole-profile edit or deletion against newly loaded settings.
           reportWrite(null, null);
           const next = fromWireGlobalSettings(wire, get().global);
           set({ global: next });
           syncUiBotAnimations(next.botAnimations);
-        } catch {
-          // Offline or isolated test environment; keep persisted local defaults.
+        } catch (error) {
+          if (read === "require-fresh") throw error;
         }
       },
 
-      async hydrateProject(projectId, signal) {
+      async hydrateProject(projectId, signal, read = "allow-cache") {
+        const fallback = () => {
+          if (read === "require-fresh") throw new Error("Could not read the latest project profile.");
+          return get().getProjectProfile(projectId);
+        };
         const beforeWait = projectSeq.get(projectId);
         await (projectWriteChains.get(projectId) ?? Promise.resolve());
-        if (signal?.aborted || beforeWait !== projectSeq.get(projectId)) return get().getProjectProfile(projectId);
+        if (signal?.aborted || beforeWait !== projectSeq.get(projectId)) return fallback();
         const seq = nextProjectSeq(projectId);
         try {
           const wire = await getProjectCrewProfile(projectId, signal);
-          if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) {
-            return get().getProjectProfile(projectId);
-          }
+          if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) return fallback();
           reportWrite(projectId, null);
           const next = fromWireProjectProfile(wire, get().global, get().projects[projectId], false);
           set((state) => ({
             projects: { ...state.projects, [projectId]: next },
           }));
           return next;
-        } catch {
+        } catch (error) {
+          if (read === "require-fresh") throw error;
           return get().getProjectProfile(projectId);
         }
       },

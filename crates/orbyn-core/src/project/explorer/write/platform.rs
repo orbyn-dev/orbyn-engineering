@@ -26,7 +26,14 @@ fn result(code: libc::c_int) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-pub(super) fn create_file(at: &Location) -> io::Result<()> {
+pub(super) fn create_handle(at: &Location) -> io::Result<std::fs::File> {
+    // Staged edits may contain private data. Never expose bytes under the
+    // new-file defaults, even briefly, before restoring the destination mode.
+    create_with_mode(at, 0o600)
+}
+
+#[cfg(unix)]
+fn create_with_mode(at: &Location, mode: libc::c_uint) -> io::Result<std::fs::File> {
     use std::os::fd::{AsRawFd, FromRawFd};
     let name = name(at)?;
     // SAFETY: the parent descriptor and NUL-terminated name live through openat.
@@ -36,15 +43,14 @@ pub(super) fn create_file(at: &Location) -> io::Result<()> {
             at.parent().as_raw_fd(),
             name.as_ptr(),
             libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o666,
+            mode,
         )
     };
     if fd == -1 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: successful openat returned a new owned descriptor, transferred once.
-    drop(unsafe { std::fs::File::from_raw_fd(fd) });
-    Ok(())
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
 }
 
 #[cfg(unix)]
@@ -112,14 +118,39 @@ pub(in crate::project::explorer) fn unsupported(error: io::Error) -> io::Error {
 }
 
 #[cfg(windows)]
+pub(super) fn create_handle(at: &Location) -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&at.path)
+}
+
 pub(super) fn create_file(at: &Location) -> io::Result<()> {
-    drop(
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&at.path)?,
-    );
-    Ok(())
+    #[cfg(unix)]
+    let file = create_with_mode(at, 0o666);
+    #[cfg(windows)]
+    let file = create_handle(at);
+    file.map(drop)
+}
+
+#[cfg(unix)]
+pub(super) fn replace(from: &Location, to: &Location) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let (source, dest) = (name(from)?, name(to)?);
+    // SAFETY: both checked parent descriptors and both C strings outlive renameat.
+    result(unsafe {
+        libc::renameat(
+            from.parent().as_raw_fd(),
+            source.as_ptr(),
+            to.parent().as_raw_fd(),
+            dest.as_ptr(),
+        )
+    })
+}
+
+#[cfg(windows)]
+pub(super) fn replace(from: &Location, to: &Location) -> io::Result<()> {
+    std::fs::rename(&from.path, &to.path)
 }
 
 #[cfg(windows)]
@@ -154,4 +185,20 @@ pub(super) fn move_entry(from: &Location, to: &Location) -> io::Result<()> {
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub(super) fn move_entry(_: &Location, _: &Location) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn save_handle_is_private_before_its_first_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::testing::TempDir::new();
+    let parent = std::fs::File::open(dir.path()).unwrap();
+    let temp = Location {
+        path: dir.path().join(".orbyn-save-test"),
+        parents: vec![(dir.path().to_path_buf(), parent)],
+    };
+    let handle = create_handle(&temp).unwrap();
+    let metadata = handle.metadata().unwrap();
+    assert_eq!(metadata.len(), 0);
+    assert_eq!(metadata.permissions().mode() & 0o077, 0);
 }

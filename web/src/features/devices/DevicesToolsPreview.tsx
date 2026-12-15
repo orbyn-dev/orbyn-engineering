@@ -1,18 +1,20 @@
-import { Circle, Loader2, RefreshCw, Shield, Smartphone, X } from "lucide-react";
+import { Circle, RefreshCw, Shield, Smartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { canSendPersonKey } from "../../api/personKey";
-import { IconButton, Pill } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
+import { StatusPill } from "../../ui/native";
+import { loadDevMock } from "../../product/devMocks";
 import { useUi } from "../../product/state/ui";
 import { DevicesPanel } from "./DevicesPanel";
 import { setDevicesApi } from "./api";
-import type { Device } from "./contract";
+import type { Device, DevicesApi } from "./contract";
 import { stateLabel } from "./model";
-import { setDevicesPlannedApi } from "./planned";
-import { agentApi, setAgentApi, type AgentDeviceDecision, type AgentDeviceGrant, type AgentDeviceRequest } from "./agentApi";
+import { setDevicesPlannedApi, type DevicesPlannedApi } from "./planned";
+import { agentApi, setAgentApi, type AgentApi, type AgentDeviceDecision, type AgentDeviceGrant, type AgentDeviceRequest } from "./agentApi";
 import { AgentDeviceChip, AgentPermissionCard } from "./agent/AgentDevice";
 import { useAgentAccess } from "./agent/useAgentAccess";
 import { DeviceToolsDrawer, DeviceToolsPlatforms, type ToolTab } from "./tools/DeviceTools";
-import { setDeviceToolsApi, type DeviceElements } from "./toolsApi";
+import { setDeviceToolsApi, type DeviceElements, type DeviceToolsApi } from "./toolsApi";
 import "./DevicesToolsPreview.css";
 
 /** The preview frames this file owns. `DevicesPreview` adds them to its frame list in one line. */
@@ -125,6 +127,24 @@ function agentSeed(named: string, device: Device): Seed {
   return { access: false, request: null, grant: null };
 }
 
+interface DeviceToolsApiMock extends DeviceToolsApi, ElementsMock {
+  failNextRead(code: string): void;
+}
+
+interface DevicesToolsMockModule {
+  stateFixture(state: "booted", platform?: "ios" | "android"): Device;
+  createDevicesMock(options: { devices: Device[] }): DevicesApi;
+  createDeviceToolsApiMock(options: { platform: "ios" | "android" }): DeviceToolsApiMock;
+  deviceElementsFixture(): DeviceElements;
+  createDevicesPlannedMock(): DevicesPlannedApi;
+  createAgentDeviceApiMock(options: {
+    access: boolean;
+    request: AgentDeviceRequest | null;
+    requests?: AgentDeviceRequest[];
+    grant: AgentDeviceGrant | null;
+  }): AgentApi;
+}
+
 /**
  * The dev-only frames for H26 and H27. It installs the device and Planned mocks and draws the real panel with the
  * drawer, or the thread's permission states. Nothing here is imported in a production build: the whole module sits
@@ -137,8 +157,8 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
   useEffect(() => {
     let live = true;
     setReady(false);
-    void import("../../../mock/devices").then((m) => {
-      if (!live) return;
+    void loadDevMock<DevicesToolsMockModule>("devices").then((m) => {
+      if (!live || !m) return;
       // The elements frames are Android only (iOS is the plain device-tools-accessibility frame); the person presses
       // Read again, so each frame seeds the answer that press will get and never reads by itself.
       const android = frame === "device-tools-push-android" || frame.startsWith("device-tools-accessibility-");
@@ -192,9 +212,9 @@ function PlatformsFrame() {
       <div className="dvp-panel dtp-platform-panel">
         <div className="dev">
           <div className="dev-head">
-            <div className="dev-head-title"><b>Device</b><Pill>Planned</Pill></div>
+            <div className="dev-head-title"><b>Device</b><StatusPill tone="preview" label="Planned" /></div>
             <div className="dev-head-actions">
-              <IconButton label="Refresh devices" onClick={() => {}} disabled><RefreshCw size={14} aria-hidden /></IconButton>
+              <IconButton label="Refresh devices" onClick={() => {}} disabled><RefreshCw size={14} strokeWidth={1.5} aria-hidden /></IconButton>
             </div>
           </div>
           <DeviceToolsPlatforms />
@@ -260,8 +280,8 @@ function AgentThread({ frame: named, device }: { frame: string; device: Device }
         <b>Fix login redirect</b>
         <span className="dtp-branch">fix/login</span>
         {grant && (frame === "device-agent-permission-granted" || permissionFrame) ? <AgentDeviceChip grant={grant} onOpen={() => {}} /> : null}
-        {status === "waiting" ? <span className="dtp-status dtp-wait"><span className="dtp-dot" aria-hidden />Waiting for you</span> : null}
-        {status === "running" ? <span className="dtp-status"><Loader2 size={12} className="spin" aria-hidden />Running</span> : null}
+        {status === "waiting" ? <StatusPill tone="waiting" label="Waiting for you" /> : null}
+        {status === "running" ? <StatusPill tone="working" label="Running" /> : null}
       </header>
       <div className="dtp-body">
         <p className="dtp-you">{permissionFrame || frame === "device-agent-permission-lead" || frame === "device-agent-permission-granted" ? "Open the sign-in screen on the iPhone simulator and check that the keyboard does not cover the button." : "Open the sign-in screen on the iPhone simulator."}</p>

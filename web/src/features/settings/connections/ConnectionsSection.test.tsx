@@ -28,6 +28,11 @@ const TEST_CAPABILITIES: EngineCapabilities = {
   goal_control: false,
   decline_feedback: false,
   permission_modes: ["supervised"],
+  background_tasks: false,
+  stop_task: false,
+  steer: false,
+  fork: false,
+  revert: false,
 };
 
 const makeEngine = (patch: Partial<EngineStatus>): EngineStatus => ({
@@ -80,7 +85,9 @@ describe("Settings › Connections routing and search", () => {
     expect(await screen.findByRole("link", { name: "Connections" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeInTheDocument();
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     expect(auditA11y(container)).toEqual([]);
   });

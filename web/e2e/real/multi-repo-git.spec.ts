@@ -231,7 +231,7 @@ test("the branch dialog reads, creates and switches in the chosen repository", a
     return response.request().method() === "GET" && url.pathname === `/api/threads/${threadId}/branches` && url.searchParams.get("repo_id") === secondRepoId;
   });
   await repositoryChip(dialog, primaryName).click();
-  await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName, exact: true }).click();
+  await dialog.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName, exact: true }).click();
   expect((await secondRead).ok()).toBe(true);
   await expect(repositoryChip(dialog, secondName)).toBeVisible();
   await expect(dialog.getByRole("list", { name: "Branches" }).getByRole("button", { name: SECOND_BRANCH, exact: true })).toBeVisible();

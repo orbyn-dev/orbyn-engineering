@@ -33,6 +33,7 @@ import {
   useCrewProfiles,
   useCrewProfileWrites,
 } from "./crewProfileStore";
+import { normalizeProviderName } from "./crewProfileModel";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -995,5 +996,64 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     useCrewProfiles.getState().applySetupGate("proj-prop", ["Codex signed out"]);
     expect(useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("stale");
     expect(useCrewProfiles.getState().projects["proj-prop"]?.staleReasons).toEqual(["Codex signed out"]);
+  });
+
+  it("normalizes DeepSeek provider names, maps wire aliases, and resolves ACP config:reasoning_effort options", () => {
+    expect(PROVIDER_MODELS).toHaveProperty("DeepSeek");
+    expect(normalizeProviderName("deepseek")).toBe("DeepSeek");
+    expect(normalizeProviderName("DeepSeek Harness")).toBe("DeepSeek");
+    expect(normalizeProviderName("dsh")).toBe("DeepSeek");
+    expect(normalizeProviderName({ id: "deepseek", name: "DeepSeek", installed: true } as Parameters<typeof normalizeProviderName>[0])).toBe("DeepSeek");
+
+    expect(toWireProvider("DeepSeek")).toBe("deepseek");
+    expect(toWireProvider("DeepSeek Harness")).toBe("deepseek");
+    expect(toWireProvider("dsh")).toBe("deepseek");
+    expect(fromWireProvider("deepseek")).toBe("DeepSeek");
+
+    // Fallback effort list when no authoritative catalog is loaded
+    expect(effortOptionsForModel("DeepSeek").map((o) => o.value)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+      "Max",
+    ]);
+
+    const deepseekCatalog: EngineModels = {
+      engine: "deepseek",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-13T00:00:00Z",
+      models: [
+        {
+          id: "deepseek-reasoner",
+          label: "DeepSeek Reasoner",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [],
+        },
+      ],
+      options: [
+        {
+          id: "config:reasoning_effort",
+          label: "Reasoning effort",
+          values: [
+            { id: "low", label: "Low", default: false },
+            { id: "medium", label: "Medium", default: true },
+            { id: "high", label: "High", default: false },
+            { id: "max", label: "Max", default: false },
+          ],
+        },
+      ],
+    };
+
+    expect(
+      effortOptionsForModel("DeepSeek", "deepseek-reasoner", undefined, deepseekCatalog).map((o) => o.value),
+    ).toEqual(["Default", "Low", "Medium", "High", "Max"]);
+    expect(defaultEffortForModel("DeepSeek", "deepseek-reasoner", "Extra high", deepseekCatalog)).toBe("Medium");
+    expect(defaultEffortForModel("DeepSeek", "deepseek-reasoner", "High", deepseekCatalog)).toBe("High");
   });
 });

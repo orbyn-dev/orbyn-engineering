@@ -71,7 +71,7 @@ test("a thread starts in another's worktree", async ({ page }) => {
   const first = await newThread("Worktree owner", "shared-place");
   await openDraft(page);
   await row(page, "Worktree owner").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "New thread in this worktree" }).click();
+  await page.getByRole("menuitem", { name: "New chat in this worktree" }).click();
   await expect(page.getByRole("button", { name: "This worktree" })).toBeVisible();
   await send(page, "[scene:usage] same place");
   await expect(page).toHaveURL(/#\/threads\//);
@@ -136,10 +136,12 @@ test("the open thread follows its lifecycle without leaving its route", async ({
   await expect(item).toHaveAttribute("data-section", "active");
   await service.api("POST", `/api/threads/${selected.id}/runs`, { prompt: "[hang]" });
   await expect.poll(async () => (await current()).active_run?.state).toBe("running");
-  await expect(item).toHaveAttribute("data-section", "working");
+  await expect(item.getByRole("link", { name: "Selected lifecycle Working" })).toBeVisible();
+  await expect(item).toHaveCount(1);
   await expect(page).toHaveURL((url) => url.hash === route);
   await service.api("POST", `/api/threads/${selected.id}/force-stop`, {});
   await expect.poll(async () => (await current()).active_run).toBeNull();
+  await expect(item.getByRole("link", { name: /Working/ })).toHaveCount(0);
   await expect(item).toHaveAttribute("data-section", "active");
   await expect(page).toHaveURL((url) => url.hash === route);
   await service.api("PATCH", `/api/threads/${selected.id}`, { settled: true });
@@ -156,10 +158,12 @@ test("the project folder menu and pen button start a thread", async ({ page }) =
   await folder.locator(".folder-toggle").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Copy path" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Project settings" })).toBeVisible();
-  await page.getByRole("menuitem", { name: "New thread" }).click();
+  await page.getByRole("menuitem", { name: "New chat" }).click();
   await expect(page).toHaveURL(/#\/new\//);
   await page.goto(`${service.page}#/pulls`);
+  await expect(folder).toHaveCount(0);
+  await page.getByRole("link", { name: "Back to Chat" }).click();
   await folder.hover();
-  await folder.getByRole("link", { name: /^New thread in / }).click();
+  await folder.getByRole("link", { name: /^New chat in / }).click();
   await expect(page).toHaveURL(/#\/new\//);
 });

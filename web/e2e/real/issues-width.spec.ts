@@ -11,7 +11,7 @@ import { startProject, type Service } from "./service";
  * JS-chosen pieces are the wide ones: the tracker and Sort controls and the `/` hint are drawn, Filters is a popover (not the
  * modal sheet, and without the Tracker group), the page bar keeps its Updated line, and the detail keeps its own back link.
  * The CSS `@media (max-width: 760px)` rule in `issues.css` is a viewport query, so it already applies: the rows use the
- * one-column grid, the column head, labels and assignees are hidden, and the detail's two columns stack with 16 px padding.
+ * stacked grid, with labels and assignees below the title and state. The detail columns stack with 16 px padding.
  * Neither view may scroll sideways.
  *
  * The update case posts `{ tracker, scope, key, title }` straight to the service. The stand-in logs each call's arguments
@@ -47,7 +47,7 @@ test.describe("at 700 px", () => {
     await page.setViewportSize(SMALL);
   });
 
-  test("the list uses the one-column row grid with the wide toolbar, and Filters is a popover", async ({ page }) => {
+  test("the list stacks row metadata with the wide toolbar, and Filters is a popover", async ({ page }) => {
     await page.goto(`${service.page}#/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(rows(page)).toHaveCount(2);
@@ -59,27 +59,37 @@ test.describe("at 700 px", () => {
     await expect(page.getByRole("button", { name: /^Sort:/ })).toBeVisible();
     await expect(page.locator(".iss-search kbd")).toBeVisible();
     await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
-    // The 760 px rule applies at 700: head, labels and assignees hidden; title over state with the age at the end.
+    // The 760 px rule applies at 700: the header disappears and metadata moves below the title and state.
     await expect(page.locator(".iss-head")).toBeHidden();
     const first = rows(page).first();
     await expect(first.locator(".iss-open")).toHaveText("Retry the queue");
     await expect(first.locator(".iss-sub")).toContainText("#7 · GitHub · opened by grace");
-    await expect(first.locator(".iss-labels")).toBeHidden();
-    await expect(first.locator(".iss-people")).toBeHidden();
+    const label = first.locator(".iss-labels .iss-label");
+    const assignee = first.locator(".iss-people .iss-avatar");
+    await expect(label).toBeVisible();
+    await expect(label).toHaveText("bug");
+    await expect(assignee).toBeVisible();
+    await expect(assignee).toHaveAttribute("title", "me");
     await expect(first.locator(".iss-state")).toBeVisible();
     await expect(first.locator(".iss-age")).toBeVisible();
-    expect(await first.evaluate((element) => getComputedStyle(element).gridTemplateAreas)).toBe('"title age" "state age"');
+    expect(await first.evaluate((element) => getComputedStyle(element).gridTemplateAreas)).toBe('"title age" "state age" "labels labels" "people people"');
+    const labelBox = await label.boundingBox();
+    const avatarBox = await assignee.boundingBox();
+    expect(avatarBox!.y).toBeGreaterThanOrEqual(labelBox!.y + labelBox!.height);
     const box = await first.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(SMALL.width);
     await noHorizontalOverflow(page, "html");
     await noHorizontalOverflow(page, ".main");
-    // Filters is the popover of the wide layout: a dialog that is not modal, with State and Labels and no Tracker group.
+    // Filters is the popover of the wide layout: a dialog that is not modal, with Labels and Assignee. State stays in the toolbar.
+    const states = page.locator(".iss-toolbar").getByRole("group", { name: "State" });
+    await expect(states.getByRole("button", { name: "Open · 2" })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Filters", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "Filters" });
     await expect(panel).toBeVisible();
     await expect(panel).not.toHaveAttribute("aria-modal", "true");
-    await expect(panel.getByRole("group", { name: "State" })).toBeVisible();
+    await expect(panel.getByRole("group", { name: "State" })).toHaveCount(0);
+    await expect(panel.getByRole("group", { name: "Assignee" })).toBeVisible();
     await expect(panel.getByRole("group", { name: "Labels" })).toBeVisible();
     await expect(panel.getByRole("group", { name: "Tracker" })).toHaveCount(0);
     await noHorizontalOverflow(page, "html");

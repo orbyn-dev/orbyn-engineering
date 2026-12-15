@@ -8,6 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use orbyn_contracts as wire;
 use orbyn_contracts::{FlowDeliveryMode, FlowEngineStatus, FlowQuiet, FlowRole, FlowSubagents};
 
+use super::helpers::{
+    HELPERS_MAX, NativeSubagentTracker, flow_node_tokens, project_crew_outcomes,
+    project_linked_subagents, strip_private_paths,
+};
 use super::scrub::Scrub;
 use crate::agents::provider_facts::{ProviderFacts, Unavailable};
 use crate::app::Core;
@@ -42,7 +46,7 @@ const SUBAGENT_FAMILIES: [&str; 2] = ["claude", "codex"];
 /// ACP, AG-UI, terminal, and other engines wait for the next turn.
 const STEERABLE_NATIVE_FAMILIES: [&str; 2] = ["claude", "codex"];
 
-pub(super) fn reports_subagents(tier: orbyn_contracts::EngineTier, family: &str) -> bool {
+pub(in crate::crew) fn reports_subagents(tier: orbyn_contracts::EngineTier, family: &str) -> bool {
     tier == orbyn_contracts::EngineTier::Native && SUBAGENT_FAMILIES.contains(&family)
 }
 
@@ -90,28 +94,6 @@ fn status_of(facts: &ProviderFacts) -> FlowEngineStatus {
             FlowEngineStatus::Broken
         }
     }
-}
-
-fn flow_node_tokens(c: crate::store::CumulativeTokens) -> Option<wire::FlowNodeTokens> {
-    if c.tokens_in.is_none()
-        && c.tokens_out.is_none()
-        && c.tokens_cached.is_none()
-        && c.tokens_total.is_none()
-    {
-        return None;
-    }
-    let input = c.tokens_in.unwrap_or(0);
-    let output = c.tokens_out.unwrap_or(0);
-    let total = c.tokens_total.or_else(|| {
-        (c.tokens_in.is_some() || c.tokens_out.is_some()).then(|| input.saturating_add(output))
-    });
-    Some(wire::FlowNodeTokens {
-        input,
-        output,
-        cached: c.tokens_cached,
-        total,
-        unit: "tokens".to_owned(),
-    })
 }
 
 impl Core {
@@ -216,6 +198,23 @@ impl Core {
             }
         }
         let tokens = self.store.threads_cumulative_tokens(&token_threads)?;
+        let latest_runs = self.store.threads_latest_runs(&threads)?;
+        let reported_thread_runs: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|(_, run, _, route)| {
+                let engine = route.as_ref().map_or("none", |r| r.engine.as_str());
+                if !statuses.get(engine).is_some_and(|(_, native, _)| *native) {
+                    return None;
+                }
+                let wid = run.worker_thread_id.as_ref()?;
+                let run_id = latest_runs.get(wid)?;
+                Some((wid.clone(), run_id.clone()))
+            })
+            .collect();
+        let native_events = self
+            .store
+            .run_subagent_activity_events(&reported_thread_runs)?;
+        let crew_outcomes = self.store.thread_crew_helper_outcomes(&threads)?;
         let now = crate::util::unix_now();
 
         let lead = rows.iter().find_map(|(_, _, brief, _)| {
@@ -291,19 +290,46 @@ impl Core {
             let subagent_rows = if subagents == FlowSubagents::Reported {
                 run.worker_thread_id
                     .as_deref()
-                    .and_then(|t| subagents_by_parent.get(t))
-                    .map(|sub_rows| {
-                        sub_rows
-                            .iter()
-                            .map(|sub| wire::FlowSubagentRow {
-                                title: scrub.text(&sub.title, 160),
-                                engine: scrub.text(&sub.engine, 60),
-                                state: sub.state.clone(),
-                                tokens: flow_node_tokens(
-                                    tokens.get(&sub.thread_id).copied().unwrap_or_default(),
-                                ),
-                            })
-                            .collect()
+                    .map(|wid| {
+                        let latest_run_id = latest_runs.get(wid).map(String::as_str);
+                        let mut tracker = NativeSubagentTracker::default();
+                        if let Some(raw_events) = native_events.get(wid) {
+                            for raw in raw_events {
+                                tracker.observe_json(raw);
+                            }
+                        }
+                        let mut seen_ids: BTreeSet<String> =
+                            tracker.agent_thread_ids().map(str::to_owned).collect();
+                        let scrub_title = |raw: &str| scrub.text(&strip_private_paths(raw), 160);
+                        let scrub_engine = |raw: &str| scrub.text(&strip_private_paths(raw), 60);
+                        let mut combined = tracker.to_rows(&engine, &scrub_title, &scrub_engine);
+                        if let Some(outcomes) = crew_outcomes.get(wid) {
+                            combined.extend(project_crew_outcomes(
+                                outcomes,
+                                &[],
+                                latest_run_id,
+                                &mut seen_ids,
+                                &scrub_title,
+                                &scrub_engine,
+                                &engine,
+                            ));
+                        }
+                        if let Some(sub_rows) = subagents_by_parent.get(wid) {
+                            combined.extend(project_linked_subagents(
+                                sub_rows,
+                                latest_run_id,
+                                &tokens,
+                                &mut seen_ids,
+                                &scrub_title,
+                                &scrub_engine,
+                                &|title| {
+                                    crate::crew::channel_api::parse_crew_subagent_bot_id(title)
+                                        .is_some()
+                                },
+                            ));
+                        }
+                        combined.truncate(HELPERS_MAX);
+                        combined
                     })
                     .unwrap_or_default()
             } else {

@@ -50,7 +50,11 @@ describe("Float pages agents open", () => {
   it("is off by default: nothing floats and the service is not asked", async () => {
     tabs = [tab()];
     render(<PreviewFloat threadId="t" />);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByRole("complementary", { name: "Floating page" })).toBeNull();
     expect(reads).toBe(0);
   });
@@ -73,7 +77,11 @@ describe("Float pages agents open", () => {
     tabs = [tab({ opened_by: "person" })];
     render(<PreviewFloat threadId="t" />);
     await waitFor(() => expect(reads).toBeGreaterThan(0));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByRole("complementary", { name: "Floating page" })).toBeNull();
   });
 
@@ -82,7 +90,11 @@ describe("Float pages agents open", () => {
     tabs = [tab()];
     render(<PreviewFloat threadId="t" />);
     await waitFor(() => expect(reads).toBeGreaterThan(0));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByRole("complementary", { name: "Floating page" })).toBeNull();
     expect(useUi.getState().previewFloat).toBeNull();
   });

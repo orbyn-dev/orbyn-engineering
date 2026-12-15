@@ -193,3 +193,232 @@ async fn list_issues_sorts_combined_issues_descending_by_updated_or_created() {
     let created_keys: Vec<&str> = created.issues.iter().map(|i| i.key.as_str()).collect();
     assert_eq!(created_keys, ["fj-1", "gl-2", "fj-2", "gl-1"]);
 }
+
+struct CreateBodyFake {
+    bodies: Mutex<Vec<String>>,
+}
+
+impl CreateBodyFake {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            bodies: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+#[async_trait]
+impl IssueSource for CreateBodyFake {
+    async fn list(&self, _scope: &str, _query: &IssueQuery) -> Result<ScopeList> {
+        Ok(ScopeList {
+            issues: Vec::new(),
+            counts: None,
+            next: None,
+        })
+    }
+
+    async fn get(&self, _scope: &str, _key: &str) -> Result<IssueDetail> {
+        Err(CoreError::NotFound("issue".into()))
+    }
+
+    fn can_write(&self) -> bool {
+        true
+    }
+
+    async fn create(&self, scope: &str, new: &NewIssue<'_>) -> Result<IssueDetail> {
+        self.bodies.lock().unwrap().push(new.body.to_owned());
+        Ok(IssueDetail {
+            summary: IssueSummary {
+                tracker: TrackerKind::Gitlab,
+                scope: scope.to_owned(),
+                key: "1".into(),
+                display_key: "#1".into(),
+                title: new.title.to_owned(),
+                url: "https://example.test/1".into(),
+                author: None,
+                state: orbyn_contracts::IssueState {
+                    category: IssueStateCategory::Open,
+                    name: "Open".into(),
+                    close_reason: None,
+                },
+                created_at: "2026-11-01T00:00:00Z".into(),
+                updated_at: "2026-11-01T00:00:00Z".into(),
+                closed_at: None,
+                assignees: Vec::new(),
+                labels: Vec::new(),
+                comment_count: 0,
+            },
+            body: new.body.to_owned(),
+            comments: Vec::new(),
+            activity: Vec::new(),
+            linked_pull_requests: Vec::new(),
+            linked_threads: Vec::new(),
+            reactions: None,
+            states: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn create_issue_attribution_respects_explicit_bound_and_remote_project_preferences() {
+    use crate::source_control::attribution::{BODY_ATTRIBUTION, PREF_ORBYN_COAUTHOR_ATTRIBUTION};
+    use crate::store::NewProject;
+    use crate::testing::run_git;
+    use serde_json::json;
+
+    let dir = crate::testing::TempDir::new();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.claude_program = dir.path().join("no-claude").to_string_lossy().into_owned();
+    config.engines.codex_program = dir.path().join("no-codex").to_string_lossy().into_owned();
+    config.engines.known_engine_ids = Some(Vec::new());
+    let core = Arc::new(Core::open(config).expect("the test core opens"));
+    core.issues.set_credentials(Credentials::new(
+        Arc::new(crate::credentials::MemoryBackend::default()),
+        "test",
+    ));
+    let fake = CreateBodyFake::new();
+    core.issues.set_source(TrackerKind::Gitlab, fake.clone());
+    core.connect_issue_tracker(
+        TrackerKind::Gitlab,
+        ConnectTracker {
+            host: Some("https://gitlab.example.test".into()),
+            scope: Some("grp/proj".into()),
+            token: Some("glpat-test".into()),
+        },
+    )
+    .await
+    .unwrap();
+
+    let repo_a = dir.path().join("repo-a");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    run_git(&repo_a, &["init", "-q", "-b", "main"]);
+    run_git(
+        &repo_a,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.example.test/grp/proj.git",
+        ],
+    );
+    let proj_a = core
+        .store
+        .add_project(NewProject {
+            path: repo_a.to_str().unwrap(),
+            name: "repo-a",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+
+    // Global default is enabled -> attribution appended.
+    let created = core
+        .create_issue(CreateIssue {
+            tracker: TrackerKind::Gitlab,
+            scope: "grp/proj".into(),
+            title: "Default on".into(),
+            body: Some("Details".into()),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            template: None,
+            project_id: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.body, format!("Details\n\n{BODY_ATTRIBUTION}"));
+
+    // Disable on proj_a: matched by git remote when project_id is None.
+    core.set_preferences(
+        Some(&proj_a.id),
+        &BTreeMap::from([(PREF_ORBYN_COAUTHOR_ATTRIBUTION.into(), json!(false))]),
+    )
+    .unwrap();
+    let remote_off = core
+        .create_issue(CreateIssue {
+            tracker: TrackerKind::Gitlab,
+            scope: "grp/proj".into(),
+            title: "Remote off".into(),
+            body: Some("Details".into()),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            template: None,
+            project_id: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(remote_off.body, "Details");
+
+    // Second project with the same remote makes remote lookup ambiguous -> falls back to global (true).
+    let repo_b = dir.path().join("repo-b");
+    std::fs::create_dir_all(&repo_b).unwrap();
+    run_git(&repo_b, &["init", "-q", "-b", "main"]);
+    run_git(
+        &repo_b,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.example.test/grp/proj.git",
+        ],
+    );
+    let _proj_b = core
+        .store
+        .add_project(NewProject {
+            path: repo_b.to_str().unwrap(),
+            name: "repo-b",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let ambiguous = core
+        .create_issue(CreateIssue {
+            tracker: TrackerKind::Gitlab,
+            scope: "grp/proj".into(),
+            title: "Ambiguous remote".into(),
+            body: Some("Details".into()),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            template: None,
+            project_id: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(ambiguous.body, format!("Details\n\n{BODY_ATTRIBUTION}"));
+
+    // Explicit project_id still selects proj_a (false).
+    let explicit_off = core
+        .create_issue(CreateIssue {
+            tracker: TrackerKind::Gitlab,
+            scope: "grp/proj".into(),
+            title: "Explicit off".into(),
+            body: Some("Details".into()),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            template: None,
+            project_id: Some(proj_a.id.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(explicit_off.body, "Details");
+
+    // Binding proj_a resolves ambiguity in favor of the bound project.
+    core.store
+        .set_project_issue_tracker(&proj_a.id, "gitlab", "grp/proj", "2026-11-01T00:00:00Z")
+        .unwrap();
+    let bound_off = core
+        .create_issue(CreateIssue {
+            tracker: TrackerKind::Gitlab,
+            scope: "grp/proj".into(),
+            title: "Bound off".into(),
+            body: Some("Details".into()),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            template: None,
+            project_id: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(bound_off.body, "Details");
+}

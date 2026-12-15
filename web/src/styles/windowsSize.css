@@ -32,13 +32,6 @@
   width: 18px;
   height: 18px;
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .lbsw {
-  height: 34px;
-}
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .lbsw .lbt {
-  height: 30px;
-  font-size: var(--text-nav);
-}
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .folder-toggle {
   height: 33px;
   font-size: 14px;

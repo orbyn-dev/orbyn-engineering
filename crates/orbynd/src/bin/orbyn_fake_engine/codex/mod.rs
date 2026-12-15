@@ -14,6 +14,7 @@ pub(super) const SPENT_SECONDARY_RESET: i64 = 1_800_003_600;
 pub(super) const USAGE_LIMIT_MESSAGE: &str = "You have hit your usage limit.";
 
 struct CodexState {
+    cwd: Option<std::path::PathBuf>,
     prompt: String,
 
     mcp_url: Option<String>,
@@ -32,6 +33,7 @@ pub(crate) fn codex() {
     let mut lines = stdin_lines();
 
     let mut state = CodexState {
+        cwd: None,
         prompt: String::new(),
 
         mcp_url: None,
@@ -110,6 +112,7 @@ pub(crate) fn codex() {
                     state.thread = thread.to_owned();
                 }
 
+                state.cwd = params["cwd"].as_str().map(Into::into);
                 state.loaded = true;
 
                 // Real Codex takes the server as a dotted key, which leaves a user's own

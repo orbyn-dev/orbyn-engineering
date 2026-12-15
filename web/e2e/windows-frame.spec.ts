@@ -61,7 +61,7 @@ test("a chosen sidebar width is kept, and the arrow keys start from the width on
   await expect.poll(async () => (await boxOf(page, ".sidebar")).width).toBe(268);
 });
 
-for (const [name, width, prefs] of [["sidebar hidden", 1280, { sidebarCollapsed: true }], ["small window", 800, {}], ["reading layout", 1280, { workspaceLayout: "reading" }]] as const) {
+for (const [name, width, prefs] of [["sidebar hidden", 1280, { sidebarCollapsed: true }], ["small window", 800, {}], ["reading layout", 1280, { workspaceLayout: "reading", sidebarCollapsed: true }]] as const) {
   test(`the page starts below the bar at its own left edge (${name})`, async ({ page }) => {
     await openOnWindows(page, "#/issues", width, prefs);
     expect((await boxOf(page, ".main")).y).toBe(40);

@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useOpenState } from "../../../../ui/openState";
-import { LINES_SHOWN } from "../../toolCalls";
+import { LINES_SHOWN } from "../../tools/toolCalls";
 import { MoreBar } from "./BlockParts";
 
 export function SourceLines({ lines, total, expandable, id }: { lines: { n: number | null; text: string }[]; total: number; expandable: boolean; id: string }) {
@@ -21,6 +21,7 @@ export function SourceLines({ lines, total, expandable, id }: { lines: { n: numb
       {expandable && total > LINES_SHOWN ? (
         <MoreBar
           icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
+          expanded={all}
           label={all ? "Show less" : `Show all ${total} lines`}
           note={all ? `${total} lines · scrolls here` : `Fades after ${LINES_SHOWN} lines`}
           onClick={() => setAll(!all)}

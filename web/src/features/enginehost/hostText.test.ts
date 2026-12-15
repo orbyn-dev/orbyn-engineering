@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { HostRow } from "./contract";
 import { bannerLine, capabilityLine, chipFor, CHIPS, listLine, restartLine, stateLine } from "./hostText";

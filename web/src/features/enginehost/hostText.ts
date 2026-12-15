@@ -1,3 +1,4 @@
+import { plural } from "../../lib/format";
 import type { HostRow, HostState } from "./contract";
 
 export interface Chip {
@@ -41,7 +42,6 @@ function ago(iso: string | null | undefined, now: number): string {
   return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
 }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 /** `Restart 3 of 5 · next try in 4 s`: the try, and when the next one is. */

@@ -1,0 +1,64 @@
+.project-start {
+  width: min(100%, 760px);
+  margin-inline: auto;
+  gap: 12px;
+  min-height: 100%;
+  height: auto;
+}
+.project-start > .logo { margin-bottom: 10px; color: var(--color-text); }
+.project-start h1 { font-size: clamp(22px, 4vw, 28px); letter-spacing: -0.025em; line-height: 1.2; }
+.project-start > p { font-size: var(--text-body); line-height: 1.6; }
+.project-start .no-projects-actions { margin-top: 12px; }
+.start-secondary { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; color: var(--color-muted); }
+.start-notice, .start-recent { width: min(100%, 540px); text-align: start; }
+.start-notice { padding-top: 14px; border-top: 1px solid var(--color-divider); }
+.start-recent { display: grid; gap: 2px; margin-block: 12px; }
+.start-recent button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  border-radius: 8px;
+  min-width: 0;
+}
+.start-recent button:hover { background: var(--color-rowHover); }
+.start-recent :is(strong, span) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.start-recent span { color: var(--color-muted); font-size: var(--text-small); direction: rtl; }
+.trust.project-trust {
+  position: static;
+  min-height: 100%;
+  background: transparent;
+  padding-block: calc(var(--titlebar-h) + 16px) 28px;
+}
+.project-trust .trust-card, .service-sign-in .standalone-card {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  min-width: 0;
+  gap: 16px;
+}
+.project-trust .trust-card p, .service-sign-in .standalone-lede { line-height: 1.6; }
+.project-trust .trust-actions { flex-wrap: wrap; }
+.project-trust .trust-card { max-width: 520px; overflow-wrap: anywhere; }
+.service-sign-in .brand { display: flex; align-items: center; gap: 8px; }
+.hero-picker.filter-popup { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+.hero-picker .picker-project { display: grid; min-width: 0; gap: 2px; }
+.hero-picker .picker-path { color: var(--color-muted); font-size: var(--text-meta); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+@media (max-width: 520px) {
+  .project-start .no-projects-actions { display: grid; width: min(100%, 300px); }
+  .project-start .no-projects-actions button { justify-content: center; }
+  .start-secondary { gap: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .project-start, .project-trust .trust-card, .service-sign-in .standalone-card {
+    animation: first-entry 180ms ease-out;
+  }
+}
+@keyframes first-entry {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}

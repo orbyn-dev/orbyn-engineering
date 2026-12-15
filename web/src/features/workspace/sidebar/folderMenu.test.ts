@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { closeProjectOverview, useOverviewProject } from "../overview/overviewState";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";
 import { setTranscriptPicker } from "../../../product/state/transcriptImport";
@@ -20,9 +22,9 @@ const context = { projectGroupingOverrides: {}, projectGrouping: "separate" as c
 
 beforeEach(() => setTranscriptPicker(null));
 
-it("lists Import transcript… after New thread and before the rest of the folder menu", () => {
+it("lists Import transcript… after New chat and before the rest of the folder menu", () => {
   const labels = folderMenuItems(folder, context).map((item) => item.label);
-  expect(labels.slice(0, 4)).toEqual(["New thread", "Import transcript…", "Copy path", "Project settings"]);
+  expect(labels.slice(0, 4)).toEqual(["New chat", "Import transcript…", "Copy path", "Project settings"]);
 });
 
 it("opens the transcript picker for the folder's project", () => {
@@ -31,4 +33,13 @@ it("opens the transcript picker for the folder's project", () => {
   const item = folderMenuItems(folder, context).find((entry) => entry.label === "Import transcript…");
   item?.onSelect?.();
   expect(pick).toHaveBeenCalledWith(project);
+});
+
+it("offers a separate overview for each project in a grouped folder", () => {
+  const second = { ...project, id: "other", path: "/other" };
+  const items = folderMenuItems({ ...folder, projects: [project, second] }, context);
+  const overview = items.find((entry) => entry.label === "Project overview");
+  overview?.children?.[1]?.onSelect?.();
+  expect(useOverviewProject.getState()).toBe("other");
+  closeProjectOverview();
 });

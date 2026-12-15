@@ -22,12 +22,12 @@ afterEach(() => {
 });
 
 describe("Workspace in the left rail", () => {
-  it("renders Skills inside the Workspace disclosure and omits the standalone Review gate link", () => {
+  it("renders Reviews inside the Work disclosure and omits the standalone Review gate link", () => {
     const view = render(<SidebarNav route={{ name: "home" }} ledger={false} />);
 
-    expect(screen.queryByRole("link", { name: /Skills/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
-    expect(screen.getByRole("link", { name: /Skills/ })).toHaveAttribute("href", "#/skills");
+    expect(screen.queryByRole("link", { name: /^Reviews/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("href", "#/pulls");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
 
     view.rerender(<SidebarNav route={{ name: "gate" }} ledger={false} />);

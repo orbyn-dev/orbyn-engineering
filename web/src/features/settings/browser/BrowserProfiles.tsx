@@ -6,6 +6,7 @@ import { useUi } from "../../../product/state/ui";
 import { Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { StatusPill } from "../../../ui/native";
 import { clearBrowserProfile, createBrowserProfile, deleteBrowserProfile, listBrowserProfiles, renameBrowserProfile } from "../api";
 import { SettingRowIds } from "../rows/SettingRow";
 import "./browserProfiles.css";
@@ -177,7 +178,7 @@ export function BrowserProfilesSection() {
             return (
               <div role="row" className="set-tr bp-row" key={profile.id}>
                 <span role="cell" className="bp-name"><b title={profile.name}>{shown}</b></span>
-                <span role="cell">{profile.in_use ? <span className="set-pill warn dot">Open in a tab</span> : <span className="t3">Not open</span>}</span>
+                <span role="cell">{profile.in_use ? <StatusPill tone="waiting" label="Open in a tab" /> : <span className="t3">Not open</span>}</span>
                 <span role="cell" className="bp-acts">
                   <Button small tone="quiet" aria-label={`Rename ${shown}…`} onClick={() => setStep({ kind: "rename", profile })}>Rename…</Button>
                   <Button small tone="quiet" aria-label={`Clear ${shown}…`} onClick={() => setStep({ kind: "clear", profile })}>Clear…</Button>

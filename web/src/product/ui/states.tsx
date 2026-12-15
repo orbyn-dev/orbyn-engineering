@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowLeft } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { ApiFailure } from "../../api/client";
 import { NETWORK_ERROR } from "../../api/client";
 import { routeHref, type Route } from "../state/route";
@@ -21,13 +21,16 @@ export function Loading({ label, rows = 4 }: { label: string; rows?: number }) {
   );
 }
 
-/** The splash while the app opens: the mark alone, drawn only if the wait outlasts 400 ms and gone with the real screen. */
+/** Continue the first paint clock when React replaces the static launch surface. */
+const bootDocument = typeof document !== "undefined" && Boolean(document.querySelector("#root > .first-paint"));
 export function Splash({ label }: { label: string }) {
-  const slow = useWaited(true);
+  const [elapsed] = useState(() => bootDocument ? performance.now() : 0);
+  const slow = useWaited(true, Math.max(0, 400 - elapsed));
+  const showStage = useWaited(true, Math.max(0, 2000 - elapsed));
   return (
-    <main className="logo-splash">
-      <span className="sr-only" role="status">{label}</span>
-      {slow ? <Logo size={64} /> : null}
+    <main className="logo-splash" data-restored={elapsed >= 400 || undefined}>
+      <span className={showStage || elapsed >= 2000 ? "launch-stage" : "sr-only"} role="status">{label}</span>
+      {slow || elapsed >= 400 ? <Logo size={64} /> : null}
     </main>
   );
 }

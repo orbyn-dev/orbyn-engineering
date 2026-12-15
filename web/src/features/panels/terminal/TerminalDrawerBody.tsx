@@ -1,11 +1,12 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Sparkles, Square, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
 import { elapsed } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useNow } from "../../../lib/useNow";
+import { useDocumentVisible } from "./perf/visibility";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
@@ -16,15 +17,18 @@ import { useWaitingTerminals } from "./attention/store";
 import { EndDialog } from "./EndDialog";
 import { useClearAllBlocks } from "./useClearAllBlocks";
 import { TerminalPanel } from "./TerminalPanel";
+import { TerminalTabTrack } from "./TerminalTabTrack";
 import { TerminalSearch } from "./TerminalSearch";
-import { controlsOf, terminalKey, watchTerminal } from "./terminalControls";
+import { controlsOf, fitAllTerminals, terminalKey, watchTerminal } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
 import { addTerminalChip } from "./terminalChip";
+import { formatTerminalCwd } from "./terminalCwd";
 import type { ProjectScript } from "../../../generated/ProjectScript";
 import { runProjectAction } from "../../../product/composer/runProjectAction";
 import { ProjectActionIcon } from "../../../product/ui/ProjectActionIcon";
 
 export { TerminalBar, runningCount } from "./TerminalBar";
+export { formatTerminalCwd } from "./terminalCwd";
 
 const MAIN = "main";
 /** Panes one tab holds; each is a shell of its own. */
@@ -37,19 +41,12 @@ export function groupTerminals(terminals: readonly TerminalInfo[]): TerminalInfo
   return [...groups.values()];
 }
 
-/** What a terminal's tab marks: a spinner while a script runs, a check or a red cross once it has ended. */
-function Marker({ terminal }: { terminal: TerminalInfo }) {
-  if (terminal.id === MAIN) return null;
-  if (terminal.alive) return terminal.script ? <i className="spin" aria-label="Working" /> : null;
-  if (terminal.exit_code === 0) return <Check size={12} aria-label="Finished" />;
-  return <X size={12} className="term-failed" aria-label="Failed" />;
-}
-
 /** Terminal tabs, each a group of splits, and the project's scripts. */
 export function TerminalDrawerBody({
   threadId,
   maximized = false,
   embedded = false,
+  paneHeight,
   selection,
   onToggleMaximize = () => undefined,
   onClose,
@@ -57,26 +54,30 @@ export function TerminalDrawerBody({
   threadId: string;
   maximized?: boolean;
   embedded?: boolean;
+  paneHeight?: number;
   /** The side panel keeps the group when the person checks another tool. */
   selection?: RefObject<{ threadId: string; group: string } | null>;
   onToggleMaximize?(): void;
   /** Hides the drawer; what runs keeps running. */
   onClose(): void;
 }) {
-  const terminals = useAsync(`terminals:${threadId}`, (signal) =>
-    listTerminals(threadId, signal),
-  );
-  const scripts = useAsync(`scripts:${threadId}`, (signal) =>
-    listThreadScripts(threadId, signal),
-  );
+  const terminals = useAsync(`terminals:${threadId}`, (signal) => listTerminals(threadId, signal));
+  const scripts = useAsync(`scripts:${threadId}`, (signal) => listThreadScripts(threadId, signal));
   const [active, setActive] = useState(() => selection?.current?.threadId === threadId ? selection.current.group : MAIN);
   // A terminal opened here takes focus when it loads; one that was already there does not.
   const [focusId, setFocusId] = useState<string | null>(null);
   const [mainHidden, setMainHidden] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [watching, setWatching] = useState(false);
+  const [commandBarOpen, setCommandBarOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
+  const [statusSlot, setStatusSlot] = useState<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (paneHeight === undefined) return;
+    const id = requestAnimationFrame(() => fitAllTerminals());
+    return () => cancelAnimationFrame(id);
+  }, [paneHeight]);
   /** The panes a confirmation is about to end: one for a pane or a one-pane tab, every pane for a split tab. */
   const [ending, setEnding] = useState<TerminalInfo[] | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -104,7 +105,11 @@ export function TerminalDrawerBody({
   const clearAll = useClearAllBlocks({ threadId, fail, pushToast });
 
   useEffect(() => {
-    if (active !== MAIN && terminals.status === "ready" && !terminals.refreshing && !shown) setActive(MAIN);
+    if (active !== MAIN && terminals.status === "ready" && !terminals.refreshing && !shown) {
+      // After a close, the focus-return effect has moved to the surviving tab.
+      // Show its output too, even if Main is outside the scrolled strip.
+      setActive(root.current?.querySelector<HTMLElement>(".ptab:focus-within")?.dataset.group ?? MAIN);
+    }
   }, [active, shown, terminals.status, terminals.refreshing]);
 
   const open = async (body: Record<string, string>) => {
@@ -280,7 +285,8 @@ export function TerminalDrawerBody({
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; group: TerminalInfo[] } | null>(null);
   const currentTerminal = shown?.[0] && shown[0].id !== MAIN ? shown[0] : null;
   const running = currentTerminal !== null && currentTerminal.alive && currentTerminal.script !== null;
-  const now = useNow(running);
+  const visible = useDocumentVisible();
+  const now = useNow(running && visible);
   const keyOf = (terminal: TerminalInfo) => terminalKey(threadId, terminal.id === MAIN ? undefined : terminal.id);
   const keysOf = (group: TerminalInfo[]) => (group.length > 0 ? group.map(keyOf) : [terminalKey(threadId, undefined)]);
   const outputOf = (terminal: TerminalInfo) => controlsOf(keyOf(terminal))?.output() ?? "";
@@ -321,7 +327,10 @@ export function TerminalDrawerBody({
       { label: "Copy all output", disabled: !there, onSelect: () => copyAll(group) },
       // The thread's own shell keeps blocks but the service does not list it as a terminal, so its tab's group is empty: clear `main`.
       ...clearAll.itemsFor(group.length === 0 ? [{ id: MAIN } as TerminalInfo] : group),
-      { label: "Watch only", selected: watching, onSelect: () => setWatching(!watching) },
+      { label: "Watch only", checkbox: true, selected: watching, onSelect: () => setWatching(!watching) },
+      ...(embedded ? [
+        { label: "Collapse terminal", icon: <ChevronDown size={14} aria-hidden />, onSelect: onClose },
+      ] : []),
       ...(first && first.id !== MAIN && group.some((pane) => pane.alive)
         ? [{ label: "End process", icon: <Square size={14} aria-hidden />, destructive: true, separatorBefore: true, onSelect: () => endTab(group) }]
         : []),
@@ -376,49 +385,29 @@ export function TerminalDrawerBody({
         aria-label={hideSingleMainTab ? "Terminal actions" : "Terminals"}
         data-single={hideSingleMainTab ? "true" : undefined}
       >
-        {mainHidden || hideSingleMainTab ? null : (
-          <div className="ptab" data-group={MAIN} data-selected={current === MAIN || undefined} onContextMenu={(event) => onTabMenu(event, mainGroup)} onKeyDown={(event) => onTabKey(event, mainGroup)}>
-            <button type="button" role="tab" aria-label="Terminal" aria-selected={current === MAIN} onClick={() => setActive(MAIN)}>
-              <SquareTerminal size={14} aria-hidden />
-              <span className="ptl">Terminal</span>
-            </button>
-            <button type="button" className="ptx" aria-label="Close Terminal" onClick={hideMain}>
-              <X size={11} aria-hidden />
-            </button>
-          </div>
-        )}
-        {tabs.map((group) => {
-          const first = group[0];
-          if (!first) return null;
-          const selected = first.group === current;
-          const title = `${first.title}${group.length > 1 ? ` (${group.length})` : ""}`;
-          const asking = group.some((terminal) => waiting.has(terminal.id));
-          return (
-            <div key={first.group} className="ptab" data-group={first.group} data-selected={selected || undefined} onContextMenu={(event) => onTabMenu(event, group)} onKeyDown={(event) => onTabKey(event, group)}>
-              <button type="button" role="tab" aria-label={asking ? `${title}, waiting for you` : title} aria-selected={selected} onClick={() => setActive(first.group)}>
-                <SquareTerminal size={14} aria-hidden />
-                <span className="ptl">
-                  {asking ? <span className="status-dot tone-warn ptab-attn" aria-hidden /> : null}
-                  <Marker terminal={first} />
-                  {title}
-                </span>
-              </button>
-              <button type="button" className="ptx" aria-label={`Close ${first.title}`} onClick={() => endTab(group)}>
-                <X size={11} aria-hidden />
-              </button>
-            </div>
-          );
-        })}
-        <IconButton className="padd" label="New terminal" onClick={() => void open({})}>
-          <Plus size={14} aria-hidden />
-        </IconButton>
+        <TerminalTabTrack
+          groups={tabs}
+          showMain={!mainHidden && !hideSingleMainTab}
+          mainGroup={mainGroup}
+          current={current}
+          waiting={waiting}
+          select={setActive}
+          hideMain={hideMain}
+          endTab={endTab}
+          onTabMenu={onTabMenu}
+          onTabKey={onTabKey}
+        />
+        {hideSingleMainTab ? <span className="term-head-label">Terminal</span> : null}
+        <IconButton className="padd" label="New terminal" onClick={() => void open({})}><Plus size={14} aria-hidden /></IconButton>
         <span className="terminal-tabs-gap" />
-        <IconButton label="Watch only" pressed={watching} onClick={() => setWatching(!watching)}>
-          <Eye size={14} aria-hidden />
-        </IconButton>
-        <IconButton label="Open engine console" onClick={() => void openConsole()}>
-          <SquareTerminal size={14} aria-hidden />
-        </IconButton>
+        <span ref={setStatusSlot} className="term-head-status" />
+        {embedded ? null : (
+          <>
+            <IconButton label="Clear terminal" onClick={() => keysOf(shown ?? mainGroup).forEach((key) => controlsOf(key)?.clear())}><Trash2 size={14} aria-hidden /></IconButton>
+            <IconButton label="Watch only" pressed={watching} onClick={() => setWatching(!watching)}><Eye size={14} aria-hidden /></IconButton>
+          </>
+        )}
+        <IconButton label="Open engine console" onClick={() => void openConsole()}><SquareTerminal size={14} aria-hidden /></IconButton>
         {scriptList.length > 0 ? (
           <IconButton
             label="Run a script"
@@ -432,32 +421,28 @@ export function TerminalDrawerBody({
             <Play size={14} aria-hidden />
           </IconButton>
         ) : null}
-        <IconButton label="Split pane" disabled={!canSplit("horizontal")} onClick={() => void split("horizontal")}>
-          <Columns2 size={14} aria-hidden />
-        </IconButton>
-        {hideSingleMainTab ? (
-          <IconButton
-            label="Terminal menu"
-            aria-haspopup="menu"
-            aria-expanded={tabMenu !== null}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setTabMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 4, group: mainGroup });
-            }}
-          >
-            <SlidersHorizontal size={14} aria-hidden />
-          </IconButton>
-        ) : null}
-        {embedded ? null : (
+        {embedded ? (
           <>
-            <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>
-              {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-            </IconButton>
-            <IconButton label="Collapse terminal" onClick={onClose}>
-              <ChevronDown size={14} aria-hidden />
+            <IconButton label={commandBarOpen ? "Hide command bar" : "Toggle command bar"} pressed={commandBarOpen} onClick={() => setCommandBarOpen((open) => !open)}><Sparkles size={14} aria-hidden /></IconButton>
+            <IconButton
+              label="Terminal menu"
+              aria-haspopup="menu"
+              aria-expanded={tabMenu !== null}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setTabMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 4, group: shown ?? mainGroup });
+              }}
+            >
+              <SlidersHorizontal size={14} aria-hidden />
             </IconButton>
           </>
+        ) : (
+          <>
+            <IconButton label="Split pane" disabled={!canSplit("horizontal")} onClick={() => void split("horizontal")}><Columns2 size={14} aria-hidden /></IconButton>
+            <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>{maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}</IconButton>
+          </>
         )}
+        <IconButton label="Collapse terminal" onClick={onClose}><ChevronDown size={14} aria-hidden /></IconButton>
       </div>
       <SilenceStrip threadId={threadId} terminalIds={shown?.map((terminal) => terminal.id) ?? []} />
       {searching && !empty ? <TerminalSearch keyOf={searchKey} focusSignal={searchFocus} onClose={() => setSearching(false)} /> : null}
@@ -478,17 +463,26 @@ export function TerminalDrawerBody({
           {shown ? (
             shown.map((terminal) => (
               <div key={`${terminal.id}:${terminal.created_at}`} className="term-view">
-                {shown.length > 1 ? (
-                  <div className="term-view-title">
-                    {terminal.alive && terminal.script ? <i className="spin" aria-label="Working" /> : null}
-                    <span>{terminal.id === MAIN ? "Terminal" : terminal.title}</span>
-                    {terminal.id === MAIN ? null : (
-                      <IconButton className="term-view-close" label={`Close pane ${terminal.title}`} onClick={() => end(terminal)}>
-                        <X size={11} aria-hidden />
-                      </IconButton>
-                    )}
-                  </div>
-                ) : null}
+                {shown.length > 1 ? (() => {
+                  const title = terminal.id === MAIN ? "Terminal" : terminal.title;
+                  const cwdLabel = formatTerminalCwd(terminal.cwd);
+                  return (
+                    <div className="term-view-title">
+                      {terminal.alive && terminal.script ? <i className="spin" aria-label="Working" /> : null}
+                      <span className="term-view-name" title={title}>{title}</span>
+                      {cwdLabel ? (
+                        <span className="term-view-cwd" title={terminal.cwd}>
+                          {cwdLabel}
+                        </span>
+                      ) : null}
+                      {terminal.id === MAIN ? null : (
+                        <IconButton className="term-view-close" label={`Close pane ${terminal.title}`} onClick={() => end(terminal)}>
+                          <X size={11} aria-hidden />
+                        </IconButton>
+                      )}
+                    </div>
+                  );
+                })() : null}
                 {/* Reads the service's blocks (docs/command-blocks.md); a shell that emits no marks leaves the terminal alone. A click writes a line into the shell, never a newline. */}
                 <CommandBlocks
                   threadId={threadId}
@@ -502,6 +496,9 @@ export function TerminalDrawerBody({
                   threadId={threadId}
                   observe={watching}
                   autoFocus={terminal.id === focusId}
+                  embedded={embedded}
+                  showInput={!embedded || commandBarOpen}
+                  statusSlot={shown.length > 1 ? null : statusSlot}
                   {...(terminal.id === MAIN ? {} : { terminalId: terminal.id })}
                 />
               </div>
@@ -521,10 +518,10 @@ export function TerminalDrawerBody({
                   interrupt={watching ? undefined : () => controlsOf(terminalKey(threadId, undefined))?.interrupt()}
                 />
               ) : null}
-              <TerminalPanel threadId={threadId} observe={watching} />
+              <TerminalPanel threadId={threadId} observe={watching} embedded={embedded} showInput={!embedded || commandBarOpen} statusSlot={statusSlot} />
             </div>
           ) : (
-            <TerminalPanel threadId={threadId} observe={watching} />
+            <TerminalPanel threadId={threadId} observe={watching} embedded={embedded} showInput={!embedded || commandBarOpen} statusSlot={statusSlot} />
           )}
         </div>
       )}

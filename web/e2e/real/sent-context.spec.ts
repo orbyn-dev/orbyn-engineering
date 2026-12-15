@@ -17,7 +17,7 @@ test("sent files and typed paths stay as chips that still open", async ({ page }
   // file input on the page is not the composer's Attach files control. Attach through the draft
   // composer's own input, by its label, so the spec follows the path a person's paperclip uses.
   await page
-    .getByRole("region", { name: "New thread" })
+    .getByRole("region", { name: "New chat" })
     .locator('input[type="file"][aria-label="Attach files"]')
     .setInputFiles({
       name: "notes.txt",
@@ -36,13 +36,13 @@ test("sent files and typed paths stay as chips that still open", async ({ page }
   await expect(chips.getByRole("button", { name: "Show README.md" })).toBeVisible();
 
   await chips.getByRole("button", { name: "Open notes.txt" }).click();
-  const preview = page.getByRole("dialog", { name: "notes.txt" });
-  await expect(preview.getByText("sent context")).toBeVisible();
-  await preview.getByRole("button", { name: "Close" }).click();
+  const preview = page.getByRole("tabpanel", { name: "notes.txt" });
+  await expect(preview.getByRole("textbox", { name: "Read notes.txt" })).toHaveValue("sent context\n");
+  await page.getByRole("button", { name: "Close notes.txt" }).click();
   await expect(preview).toBeHidden();
 
   await chips.getByRole("button", { name: "Show README.md" }).click();
-  const viewer = page.locator(".files-viewer");
-  await expect(viewer.locator("code")).toHaveText("README.md");
-  await expect(viewer.getByRole("heading", { name: "Repo" })).toBeVisible();
+  const code = page.getByRole("region", { name: "Code workspace" });
+  await expect(code.getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true");
+  await expect(code.getByRole("textbox", { name: "README.md" })).toContainText("# Repo");
 });

@@ -86,6 +86,10 @@
   margin: 4px 8px;
   overflow-x: auto;
 }
+.office-tabs button:hover:not([aria-selected="true"]) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
 .office-tabs button[aria-selected="true"] {
   background: var(--color-hover);
   color: var(--color-text);
@@ -126,6 +130,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-meta);
   line-height: 1.5;
 }
@@ -158,6 +163,11 @@
   cursor: pointer;
   border: 0;
   background: transparent;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.file-comment-source span > button:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
 }
 .file-comment-source span > button:focus-visible { outline: 2px solid var(--color-focus); }
 .file-comment-hint { padding: 6px 12px; font-size: 12px; color: var(--color-muted); }
@@ -171,7 +181,7 @@
 .file-comment-list p { white-space: pre-wrap; }
 .file-comment-list li[data-stale] { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .file-comment-stale { display: flex; align-items: center; gap: 6px; color: var(--color-muted); font-size: var(--text-meta); }
-.file-comment-was { color: var(--color-muted); font-family: var(--font-mono); font-size: var(--text-meta); }
+.file-comment-was { color: var(--color-muted); font-family: var(--font-mono); font-variant-ligatures: none; font-size: var(--text-meta); }
 .context-chips .review-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .review-chip-excerpt { max-height: 35vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-actions {
@@ -195,23 +205,24 @@
   height: 24px;
 }
 
+/* Give search its own row so even the first match is clear of the controls. */
 .thread-find {
-  position: absolute;
-  z-index: 8;
-  top: var(--topbar-h);
-  right: 16px;
+  align-self: flex-end;
+  flex: none;
+  margin: 4px 16px;
+  max-width: calc(100% - 32px);
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 6px 8px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-raised);
-  box-shadow:
-    0 10px 30px var(--color-shadow),
-    0 0 0 1px var(--color-borderStrong);
+  box-shadow: 0 10px 30px var(--color-shadow);
 }
 .thread-find input {
   width: 180px;
+  min-width: 0;
   min-height: 0;
   height: 28px;
   padding: 0 8px;
@@ -221,8 +232,13 @@
   font-size: var(--text-small);
   outline: none !important;
 }
+.thread-find input:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--color-focus);
+}
 .thread-find-count {
+  flex: none;
   min-width: 36px;
+  font-variant-numeric: tabular-nums;
   color: var(--color-muted);
   font-size: var(--text-meta);
   text-align: right;

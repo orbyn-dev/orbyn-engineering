@@ -222,7 +222,7 @@ Not run against a real Codex turn: every behaviour above comes from replayed T3 
 ## ACP family
 
 Family `acp` (`src/families/acp.mjs`) speaks the Agent Client Protocol, newline JSON-RPC 2.0 on stdio, to one agent
-process per open session. Capabilities: `steer` and `models`. The Rust side maps every engine the native ACP driver serves through this family by default when `ORBYN_ENGINE_HOST` is set (`ORBYN_ENGINE_HOST_ACP=0` or `=false` opts out, matching Claude's default-on behavior); with the flag off those engines keep the
+process per open session. Capabilities: `steer`, `models` and `listSessions`. The Rust side maps every engine the native ACP driver serves through this family by default when `ORBYN_ENGINE_HOST` is set (`ORBYN_ENGINE_HOST_ACP=0` or `=false` opts out, matching Claude's default-on behavior); with the flag off those engines keep the
 Rust driver. The per-agent quirks and Kiro's launch/session knowledge
 are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., commit
 `9168ca73d02003557725430b515b44e1551544af`): `provider-acp-registry`'s droid/omp/kimi flavours and
@@ -240,6 +240,7 @@ are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., c
   - `kiro`: the V3 launch and config ids below, with the autopilot rule.
   - `mistral-vibe`: the `thinking` category's levels belong only to the session's current model.
   - `glm`: bare model ids are their names; `_meta.supportsReasoningEffort: false` keeps a model without efforts.
+  - `deepseek`: `dsh --profile acp` default launch args, `configIds` (`model`, `reasoning_effort`), `defaultModelSentinel` (`"default"`), and `effortAliases` (`none`, `minimal`, `xhigh`, `max`). Leaves `DEEPSEEK_API_KEY` untouched in the child environment.
 - **Options.** `open.options.agent = {command, args, env, id}`: the core resolves the agent and its binary; the host
   never downloads, installs or resolves a registry and never fetches the network. When `id` is `kiro` and `args` is empty,
   the host passes `["acp", "--agent-engine=v3", "--auth-method=cli"]`; any explicit args are used unchanged.
@@ -252,14 +253,16 @@ are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., c
   so the host never lets Kiro auto-approve tools. If Kiro offers no supervised value the session fails `kind: "unsupported"`.
   `confinement.argvPrefix` and `confinement.env` apply exactly as they do to Muse; a malformed prefix is `invalid_request`.
 - **Initialize.** `initialize` sends protocol version 2 with `clientInfo.name` "Orbyn" and `clientCapabilities` advertising
-  **only** form elicitation: no `fs` and no `terminal`. The agent keeps its own file and shell tools under the core's
+  **only** form elicitation: no `fs` and no `terminal`. If that `initialize` fails with a JSON-RPC error, the host retries
+  once with plain ACP v1 (`{protocolVersion: 1, clientInfo, clientCapabilities: {}}`). The agent keeps its own file and shell tools under the core's
   confinement; an `fs/*` or `terminal/*` request is answered with JSON-RPC method-not-found (-32601) and a `log` frame
   naming the method only, never its payload. This is deliberately unlike T3, which advertises and implements both.
   `authenticate` runs only when session setup fails as auth-required (-32000) and `options.authMethodId` is an advertised
   method; otherwise `open` fails `kind: "auth"`. A prompt that fails with -32000 is the engine's failure, not a sign-in
   (Kiro's unknown model does this), and stays `kind: "engine"` with Kiro's message.
-- **Session setup.** `create` uses `session/new`; `resume` uses `session/load` and fails `kind: "unsupported"` when the
-  agent does not advertise `loadSession`; `fork` uses `session/fork` only when the agent advertises it. A Kiro fork starts
+- **Session setup.** `create` uses `session/new`; `resume` uses `session/load` when `loadSession` is true or
+  `session/resume` when `sessionCapabilities.resume` is offered (mapping JSON-RPC `-32002` to `session_lost`), and fails
+  `kind: "unsupported"` when neither is advertised; `fork` uses `session/fork` only when the agent advertises it. A Kiro fork starts
   a provisional `session/new`, then forks the source session with `_meta.kiro.messageId` from the optional family-shaped
   `options.atTurn` (or `options.forkAtTurn`), so the host can fork at a turn rather than only the session head. `open`
   returns `{engineSessionId}` and the host sends no `session` frame (ACP names the session at setup).
@@ -290,7 +293,9 @@ are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., c
   `/compact` is answered by its advertised `_kiro/session/compact` extension instead of a prompt. `steer` sends
   `session/cancel` and then a new `session/prompt` carrying the steering text; the run stays open and ends on the
   replacement prompt's reply. Kiro steers natively through `_session/steer` (`{outcome:"queued"}`, no cancel). `cancel`
-  sends `session/cancel` and ends the run cancelled. `closeSession` cancels an open run, sends `session/close` when
+  sends `session/cancel` and ends the run cancelled. `listSessions` calls `session/list` (on an open `sessionId` or a
+  throwaway `agent`, returning `{sessions, nextCursor?}`) when `sessionCapabilities.list` is advertised, and fails
+  `kind: "unsupported"` otherwise. `closeSession` cancels an open run, sends `session/close` when
   advertised, and stops the process. A second `send` while a run is open is `invalid_request`: the core queues its own
   messages.
 - **Models.** `models` returns `{models: [{id, name, isDefault, efforts: [{id, label, description?, isDefault?}],
@@ -301,7 +306,7 @@ are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., c
   takes `agent`, `cwd` and optional `confinement`, starts a throwaway agent, reads `session/new`, and stops it.
 - **Not supported by this family** (no capability): `fork` as a request (a Kiro turn fork is the `open` `fork` operation),
   `stopTask`, `background`, `rollback`, `readHistory`, a `usage` request, `probe`, and ACP `session/resume` for agents
-  without `loadSession`. Kiro's cloud-config call and `[STEERING ...]` note are filtered out (`src/families/kiroFilters.mjs`); its native session list/delete is not ported.
+  advertising neither `loadSession` nor `sessionCapabilities.resume`. Kiro's cloud-config call and `[STEERING ...]` note are filtered out (`src/families/kiroFilters.mjs`); its native session list/delete is not ported.
 
 ## Claude family
 
@@ -389,7 +394,7 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   `open` only (a fork runs no extension). The core never sends the run's token: the endpoint, token included, sits in an owner-only file in the
   run's folder and the extension reads it, so the token is in no argument, no environment and no frame (tested). Pi reads the file after the check, so a
   swap in that gap is not caught by the host; the run folder's owner-only permissions are the boundary. The core writes the file and sends these
-  options on `open` (`crates/orbyn-core/src/agents/driver/host/pi_extension.rs`); it sends nothing on the host-wide `models` request, which has no run
+  options on `open` (`crates/orbyn-core/src/agents/driver/host/pi/extension.rs`); it sends nothing on the host-wide `models` request, which has no run
   and no endpoint (the extension adds tools, not models).
 - **Frames.** `delta.update` is Pi's own event untouched, except that `agent_end` carries only its `type` (its `messages` repeat the conversation
   and could pass the frame limit). A run ends with exactly one `runDone` after Pi's `agent_settled` and an idle probe; `result.usage` is the sum over
@@ -461,7 +466,7 @@ One shape everywhere an error crosses the wire:
 ## Host status (core to UI)
 
 Not a host frame: this is what the core's `GET /api/engine-host` route returns (Local read), one entry per family. The contract is
-`crates/orbyn-contracts/src/engine_host.rs` with the generated `EngineHost*.ts` in `web/src/generated` (HostDriver slices 1 and 2: #941, merged; slice 3 is this change). The host sends none of these fields; the core builds them from the host's `hello`, its own restart
+`crates/orbyn-contracts/src/providers/engine_host.rs` with the generated `EngineHost*.ts` in `web/src/generated` (HostDriver slices 1 and 2: #941, merged; slice 3 is this change). The host sends none of these fields; the core builds them from the host's `hello`, its own restart
 bookkeeping and its own checks. No entry carries an environment, arguments, a key, a path, a token or a stack.
 
 **Slice 1 (the contract above).** `EngineHostStatus`:

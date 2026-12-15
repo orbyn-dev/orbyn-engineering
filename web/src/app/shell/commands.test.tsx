@@ -9,7 +9,7 @@ import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
-import { useReadingNav } from "../readingNav";
+import { useFocusView } from "../focusView";
 import { editing, openThread, runShellCommand } from "./commands";
 
 const lifecycle = (patch: Partial<NonNullable<Thread["lifecycle"]>> = {}) => ({
@@ -95,7 +95,6 @@ beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
   useSidebarDrawer.setState({ open: false });
-  useReadingNav.setState({ open: false });
   useDrawnOrder.setState({ ids: null });
   useWorkspace.setState({
     threads: {},
@@ -191,12 +190,11 @@ describe("the sidebar command", () => {
     expect(useSidebarDrawer.getState().open).toBe(true);
   });
 
-  it("turns the sidebar page into the composer on a phone's home screen", () => {
+  it("opens navigation over the phone composer", () => {
     setViewportWidth(390);
     useWorkspace.setState({ projects: { data: [project], error: null, loading: false } });
     expect(runShellCommand("sidebar.toggle", route("#/"))).toBe(true);
-    expect(parseRoute(window.location.hash)).toMatchObject({ name: "new", projectId: null });
-    expect(useSidebarDrawer.getState().open).toBe(false);
+    expect(useSidebarDrawer.getState().open).toBe(true);
   });
 
   it("leaves the empty-home sheet closed before there are any projects", () => {
@@ -214,11 +212,22 @@ describe("the sidebar command", () => {
     expect(useUi.getState().panelOpen).toBe(false);
   });
 
-  it("opens the reading sidebar in the Reading layout", () => {
+  it("restores the sidebar without changing its saved state after Focus view", () => {
+    setViewportWidth(1100);
+    useUi.setState({ sidebarCollapsed: false });
+    const page = route("#/threads/t1");
+    expect(runShellCommand("focus.toggle", page)).toBe(true);
+    expect(useFocusView.getState().active).toBe(true);
+    expect(runShellCommand("sidebar.toggle", page)).toBe(true);
+    expect(useFocusView.getState().active).toBe(false);
+    expect(useUi.getState().sidebarCollapsed).toBe(false);
+  });
+
+  it("uses the same sidebar control for a saved reading layout", () => {
     setViewportWidth(1000);
-    useUi.setState({ workspaceLayout: "reading" });
+    useUi.setState({ workspaceLayout: "reading", sidebarCollapsed: false });
     expect(runShellCommand("sidebar.toggle", route("#/threads/t1"))).toBe(true);
-    expect(useReadingNav.getState().open).toBe(true);
+    expect(useUi.getState().sidebarCollapsed).toBe(true);
   });
 
   it("collapses the docked sidebar in the console layout", () => {

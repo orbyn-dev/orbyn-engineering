@@ -38,12 +38,12 @@ export const startLabel = (count: number) => (count === 1 ? "Start in 1 reposito
 /** The name of a new folder (`create`): letters, digits, dash, underscore and dot, no leading dot or dash, no `..`, no separator and no drive prefix. */
 export const isFolderName = (text: string) => /^[A-Za-z0-9_][\w.-]*$/.test(text) && !text.includes("..");
 
-/** The hosts a repository can be published to. Only a ready one can be picked; the rest say Setup Required. The page's own list: the service takes no provider, so the step only shows where it goes. */
+/** Supported destinations. Primary-only providers are explained in the linked repository picker. */
 export const PUBLISH_PROVIDERS = [
   { id: "github", name: "GitHub", line: "Uses the gh sign-in on this computer", ready: true },
   { id: "gitlab", name: "GitLab", line: "GitLab.com or your own server", ready: false },
-  { id: "azure", name: "Azure DevOps", line: "Repos in an organisation", ready: false },
-  { id: "forgejo", name: "Forgejo", line: "Your own Forgejo or Codeberg", ready: false },
+  { id: "azure", name: "Azure DevOps", line: "Repos in an organisation", ready: true },
+  { id: "forgejo", name: "Forgejo", line: "Your own Forgejo or Codeberg", ready: true },
 ] as const;
 
 /** `owner/name` for a publish, both parts a plain host name. */

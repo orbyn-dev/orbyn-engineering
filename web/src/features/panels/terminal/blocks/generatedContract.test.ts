@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expectTypeOf, it } from "vitest";
 import type { BlockLimits as WireBlockLimits } from "../../../../generated/BlockLimits";
 import type { BlockList as WireBlockList } from "../../../../generated/BlockList";

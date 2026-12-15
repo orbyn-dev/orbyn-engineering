@@ -69,6 +69,7 @@ export function PreferenceInheritance({ row, view, global, members, overrides, m
   const chains = members ? members.length ? members : [{ project_id: null, name: null, view: global }] : [{ project_id: "project", name: null, view }];
   const popup = (
     <div ref={panel} id={id} className="setting-inheritance-popup" role="dialog" aria-label={row.title} tabIndex={-1}>
+      <p>Environment · this device</p>
       {chains.map((chain) => <section key={chain.project_id ?? "environment"}>
         {chains.length > 1 ? <p>{chain.name}</p> : null}
         <ol>
@@ -81,8 +82,9 @@ export function PreferenceInheritance({ row, view, global, members, overrides, m
         </ol>
       </section>)}
       {overrides?.length ? <div className="setting-overrides">
+        <p>{row.title} · {overrides.length} {overrides.length === 1 ? "override" : "overrides"}</p>
         <div><span>Overridden by</span>
-          <Button small tone="quiet" disabled={disabled} onClick={() => onResetOverrides?.(overrides.map((entry) => entry.project_id))}>
+          <Button small tone="quiet" disabled={disabled} onClick={() => { popover.dismiss("select"); onResetOverrides?.(overrides.map((entry) => entry.project_id)); }}>
             Reset {overrides.length === 1 ? "it" : "all"}
           </Button>
         </div>

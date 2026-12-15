@@ -806,18 +806,17 @@ mod tests {
 
     #[test]
     fn the_oldest_render_folder_is_the_one_evicted() {
-        let dir = std::env::temp_dir().join(format!("orbyn-renders-{}", new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = crate::testing::TempDir::new();
+        let dir = tmp.path();
         for name in ["a", "b", "c"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
         }
         std::fs::write(dir.join("stray.txt"), "not a render").unwrap();
-        evict_renders(&dir, 2);
+        evict_renders(dir, 2);
         // "a" was made first, and the name breaks a tie when the clock is coarse.
         assert!(!dir.join("a").exists());
         assert!(dir.join("b").exists());
         assert!(dir.join("c").exists());
         assert!(dir.join("stray.txt").exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

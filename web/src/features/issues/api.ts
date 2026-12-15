@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { IssuesApi, TrackerKind, TrackerRow } from "./contract";
 import { createLiveIssuesApi } from "./http";
 import { useAsync } from "../../lib/useAsync";
+import { loadDevMock } from "../../product/devMocks";
 
 /**
  * The app's client is the live one (http.ts): it asks `GET /api/issues/trackers` and, on a 404 (the Issues flag is off, or the
@@ -18,7 +19,9 @@ const listeners = new Set<() => void>();
 // Dev only: `#/preview/issues` installs the mock so the screens can be seen before the routes exist. In a
 // production build the flag is false, this branch is dead code and the mock is never emitted.
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/issues")) {
-  void import("../../../mock/issues").then((module) => setIssuesApi(module.createIssuesMock({ delayMs: 400 })));
+  void loadDevMock<{ createIssuesMock(options: { delayMs: number }): IssuesApi }>("issues").then((module) => {
+    if (module) setIssuesApi(module.createIssuesMock({ delayMs: 400 }));
+  });
 }
 
 export const issuesApi = (): IssuesApi => current;

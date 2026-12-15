@@ -132,11 +132,11 @@ export function createReposMock(init: {
       return added;
     },
     publish: async (_project, repoId, input: PublishInput) => {
-      writes.push(`publish:${repoId}:${input.name}:${input.visibility}`);
+      writes.push(`publish:${repoId}:${input.name}:${input.private ? "private" : "public"}`);
       await wait();
       take("publish");
       if (!find(repoId).trusted) throw new ApiFailure("repo_untrusted", "Trust this repository before publishing it.", 409);
-      // The service today: 422 unsupported after the trust check.
+      // Simulate an older service that cannot accept the provider.
       if ((init.publish ?? "unsupported") === "unsupported") throw new ApiFailure("unsupported", "Publishing a repository arrives in a later update.", 422);
       return replace({ ...find(repoId), has_remote: true });
     },

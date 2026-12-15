@@ -1,3 +1,4 @@
+import { selectNative } from "../support/nativeSelect";
 import { expect, test, type Page } from "@playwright/test";
 import { send, settled, startProject, threadIdOf, type Service } from "./service";
 
@@ -71,19 +72,18 @@ test("the model picker moves a thread to another engine between turns", async ({
   await expect.poll(async () => (await thread(id)).engine).not.toBe(before);
 });
 
-test("the header toggles the details card, terminal and surfaces", async ({ page }) => {
+test("the thread menu reopens Details after closing the Activity panel", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
   await make("Header");
   await page.goto(service.page);
   await row(page, "Header").click();
   const details = page.getByRole("group", { name: "Thread details" });
-  // Thread menu -> Details opens and toggles the Details tab inside the Thread context panel.
+  // Details is a section of Activity. The panel owns the close action.
   await expect(details).toBeHidden();
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(details).toBeVisible();
-  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
+  await page.getByRole("complementary", { name: "Thread context" }).getByRole("button", { name: "Close side panel" }).click();
   await expect(details).toBeHidden();
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
@@ -121,7 +121,7 @@ test("number badges show while the jump key is held, and a digit opens that row"
   await expect(page).toHaveURL(/#\/threads\//);
 });
 
-test("new threads keep their project; the shelf pages; hover shows the card; labs change rows", async ({ page }) => {
+test("new threads keep their project; the shelf pages; hover shows the card; preferences change rows", async ({ page }) => {
   for (const at of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     const made = await make(`Shelf ${at}`);
     await service.api("PATCH", `/api/threads/${made.id}`, { settled: true });
@@ -146,8 +146,8 @@ test("new threads keep their project; the shelf pages; hover shows the card; lab
 
   await page.goto(`${service.page}#/settings/threads`);
   await page.getByRole("switch", { name: "Group threads by project" }).check();
-  await page.goto(`${service.page}#/settings/labs`);
-  await page.getByRole("switch", { name: "Multiline rows" }).check();
+  await page.goto(`${service.page}#/settings/appearance`);
+  await page.getByRole("switch", { name: "Wrap long chat titles" }).check();
   await page.keyboard.press("Escape");
   await expect(page.locator(".sidebar-scroll").getByText("my-repo").first()).toBeVisible();
   await expect(page.locator("[data-multiline]").first()).toBeAttached();
@@ -162,12 +162,12 @@ test("new threads keep their project; the shelf pages; hover shows the card; lab
 });
 
 test("scheduled tasks: create, pause, run and delete through the form", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/tasks`);
-  await page.getByRole("button", { name: /New/ }).first().click();
+  await page.goto(`${service.page}#/tasks`);
+  await page.getByRole("button", { name: "New task" }).first().click();
   const form = page.getByRole("dialog", { name: "New scheduled task" });
   await form.getByLabel("Name").fill("Nightly");
   await form.getByLabel("What should the agent do?").fill("check things");
-  await form.getByLabel("Schedule").selectOption("fixed_time");
+  await selectNative(page, "Schedule", "At a time");
   await form.getByLabel("Time").fill("07:30");
   await form.getByLabel("Mon").check();
   await form.getByRole("button", { name: /Create|Save|Add/ }).click();
@@ -219,7 +219,7 @@ test("project defaults, scripts and the worktree settings save", async ({ page }
 
 test("appearance: presets, editor, typography, contrast and settings search", async ({ page }) => {
   await page.goto(`${service.page}#/settings/appearance`);
-  await page.getByRole("combobox", { name: "Dark theme" }).selectOption("dusk");
+  await selectNative(page, "Dark theme", "Dusk");
   const color = (name: string) => page.evaluate((token) => document.documentElement.style.getPropertyValue(token), name);
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
   await page.getByRole("spinbutton", { name: "Chat size" }).fill("16");
@@ -243,10 +243,9 @@ test("appearance: presets, editor, typography, contrast and settings search", as
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
   await page.getByRole("searchbox", { name: "Search settings" }).fill("Code font");
   const results = page.getByLabel("Search results", { exact: true });
-  await expect(results.getByRole("link")).toHaveCount(1);
-  await expect(results.getByRole("link")).toHaveAccessibleName("Code font · Appearance");
+  await expect(results.getByRole("link", { name: "Code font · Appearance", exact: true })).toHaveCount(1);
   await results.getByRole("link", { name: "Code font · Appearance", exact: true }).click();
   await expect(page.locator("#appearance-code-font")).toBeFocused();
   await page.getByRole("searchbox", { name: "Search settings" }).fill("");
-  await page.getByRole("combobox", { name: "Dark theme" }).selectOption("");
+  await selectNative(page, "Dark theme", "Orbyn Dark");
 });

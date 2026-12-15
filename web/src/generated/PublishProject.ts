@@ -2,6 +2,18 @@
 
 export type PublishProject = { name?: string, private: boolean, 
 /**
- * `github`, the default, or `gitlab`.
+ * `github` (default), `gitlab`, `azure` or `forgejo`.
  */
-forge?: string, };
+forge?: string, 
+/**
+ * Azure organization URL or the exact HTTPS base of a signed-in Forgejo instance.
+ */
+host_url?: string, 
+/**
+ * Existing Azure DevOps project name or ID. Its visibility is never changed.
+ */
+project?: string, 
+/**
+ * The active Forgejo account whose personal namespace will own the repository.
+ */
+owner?: string, };

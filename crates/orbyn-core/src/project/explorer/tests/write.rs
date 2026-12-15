@@ -652,7 +652,7 @@ fn no_engine_agent_or_crew_code_calls_the_file_action() {
         [
             "orbyn-core/src/project/explorer/tests/write.rs",
             "orbyn-core/src/project/explorer/write.rs",
-            "orbynd/src/routes/explorer.rs",
+            "orbynd/src/routes/scm/explorer.rs",
         ]
     );
 }

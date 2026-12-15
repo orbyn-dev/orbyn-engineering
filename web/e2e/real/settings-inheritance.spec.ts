@@ -100,12 +100,15 @@ test("project settings explain inheritance and reset only their own override", a
     await page.goto(settingsUrl("worktrees"));
     const dialog = page.locator(".settings-body");
     const submodules = dialog.locator(".setting-line").filter({ has: page.getByText("Submodules", { exact: true }) });
-    await expect(submodules.getByRole("combobox")).toHaveValue("none");
-    await submodules.getByRole("combobox").selectOption("top-level");
+    const submodulesSelect = submodules.locator('button[aria-haspopup="listbox"]');
+    await expect(submodulesSelect).toHaveText("Skip");
+    await submodulesSelect.click();
+    await page.getByRole("option", { name: "Top level only", exact: true }).click();
+    await expect(submodulesSelect).toHaveText("Top level only");
     await expect(submodules.getByRole("button", { name: "Use inherited value for Submodules", exact: true })).toBeEnabled();
     expect((await api<Pref[]>("GET", `/api/preferences?project_id=${a.id}`)).find((entry) => entry.key === "worktree_submodules")?.value).toBe("top-level");
     await submodules.getByRole("button", { name: "Use inherited value for Submodules", exact: true }).click();
-    await expect(submodules.getByRole("combobox")).toHaveValue("none");
+    await expect(submodulesSelect).toHaveText("Skip");
     await page.goto(settingsUrl("source-control"));
     const title = "Automatically pull";
     const row = dialog.locator(".setting-line").filter({ has: page.getByText(title, { exact: true }) });
@@ -154,7 +157,7 @@ test("project settings explain inheritance and reset only their own override", a
         body: JSON.stringify({ code: "unavailable", message: "Reset unavailable. Try again." }) });
     });
     await reset.click();
-    await expect(dialog.getByRole("alert")).toHaveText(/Reset unavailable/);
+    await expect(row.getByRole("alert")).toHaveText(/Reset unavailable/);
     await expect(row.getByRole("switch")).not.toBeChecked();
     await expect(reset).toBeEnabled();
     await page.unroute(projectPreferences);

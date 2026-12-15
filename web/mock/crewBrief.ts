@@ -19,13 +19,23 @@ export interface CrewBriefMock {
 
 const DEFAULT: CrewTaskFromBriefDone = { task_id: "task-mock-1", card: null };
 
-export function createCrewBriefMock(): CrewBriefMock {
+export function createCrewBriefMock(
+  assign?: (request: CrewTaskFromBrief, answer: CrewTaskFromBriefDone) => MockResponse | null,
+): CrewBriefMock {
   let answer: CrewTaskFromBriefDone = { ...DEFAULT };
+  let nextId = 1;
   let lastBody: CrewTaskFromBrief | null = null;
   const mock: CrewBriefMock = {
     handle(method, path, body) {
       if (method !== "POST" || path !== "/api/crew/tasks") return null;
       lastBody = body as CrewTaskFromBrief;
+      if (lastBody?.plan_step) {
+        const problem = assign?.(lastBody, answer);
+        if (problem) return problem;
+        const result = { ...answer };
+        answer = { task_id: `task-mock-${++nextId}`, card: null };
+        return { status: 200, body: result };
+      }
       return { status: 200, body: { ...answer } };
     },
     setAnswer(next) {
@@ -33,6 +43,7 @@ export function createCrewBriefMock(): CrewBriefMock {
     },
     reset() {
       answer = { ...DEFAULT };
+      nextId = 1;
       lastBody = null;
     },
     get lastBody() {

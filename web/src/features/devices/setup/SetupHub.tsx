@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { devicesApi, useApiVersion } from "../api";
 import type { Device, DeviceToolRow, Platform, PlatformStatus } from "../contract";
 import { plain } from "../model";
@@ -208,7 +208,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           </ul>
           <AccessSummary onChange={() => setStep(3)} />
           <div className="dev-setup-actions">
-            <Button onClick={() => onOpen(deviceToOpen?.id ?? null)}>{deviceToOpen ? `Open ${plain(deviceToOpen.name, 40)}` : "Open Devices"}</Button>
+            <NativeButton onClick={() => onOpen(deviceToOpen?.id ?? null)}>{deviceToOpen ? `Open ${plain(deviceToOpen.name, 40)}` : "Open Devices"}</NativeButton>
           </div>
         </section>
       </div>
@@ -224,13 +224,13 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           <p className="dev-note">Devices run on the computer that runs Orbyn’s service, {mac ? "this Mac" : "this computer"}. You can add the other platform later.</p>
           <div className="dev-platform-cards" role="radiogroup" aria-label="Platform">
             <button type="button" role="radio" aria-checked={platform === "ios"} className="dev-platform" disabled={!ios} onClick={() => setPlatform("ios")}>
-              <Apple size={20} aria-hidden />
+              <Apple size={20} strokeWidth={1.5} aria-hidden />
               <span className="dev-platform-name">iOS Simulator</span>
               <span className="dev-platform-desc">iPhone and iPad simulators from Xcode. Needs a Mac.</span>
               <span className="dev-platform-state">{ios ? (platform === "ios" ? "Available on this Mac" : "Available") : "Needs a Mac with Xcode. This computer runs Windows."}</span>
             </button>
             <button type="button" role="radio" aria-checked={platform === "android"} className="dev-platform" onClick={() => setPlatform("android")}>
-              <Smartphone size={20} aria-hidden />
+              <Smartphone size={20} strokeWidth={1.5} aria-hidden />
               <span className="dev-platform-name">Android Emulator</span>
               <span className="dev-platform-desc">Pixel and other virtual devices from the Android SDK.</span>
               <span className="dev-platform-state">Available</span>
@@ -238,7 +238,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           </div>
           {!ios && platform === "ios" ? <p className="dev-note">iOS needs a Mac with Xcode. Android stays available on this computer.</p> : null}
           <div className="dev-setup-actions">
-            <Button disabled={platform === null || (platform === "ios" && !ios)} onClick={() => setStep(2)}>Continue</Button>
+            <NativeButton variant="primary" disabled={platform === null || (platform === "ios" && !ios)} onClick={() => setStep(2)}>Continue</NativeButton>
           </div>
         </section>
       ) : null}
@@ -250,10 +250,10 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
               <h3 className="dev-setup-title">Tools for the {platform === "ios" ? "iOS Simulator" : "Android Emulator"}</h3>
               <p className="dev-note">Orbyn checks what is installed. Required tools must be ready before a device can start.</p>
             </div>
-            <Button small tone="quiet" onClick={() => void checkAgain()} disabled={checking || installing}>{checking ? "Checking…" : "Check again"}</Button>
+            <NativeButton size="sm" variant="ghost" onClick={() => void checkAgain()} disabled={checking || installing}>{checking ? "Checking…" : "Check again"}</NativeButton>
           </div>
           {platformMessage ? <p className="dev-setup-message">{platformMessage}</p> : null}
-          {loading ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} className="spin" aria-hidden /> : null} Checking the tools…</p> : null}
+          {loading ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} strokeWidth={1.5} className="spin" aria-hidden /> : null} Checking the tools…</p> : null}
           {planned ? (
             <p className="dev-planned-line" role="status"><span>Tool checks and setup are not available on this service yet. Orbyn installs no toolchain; a missing tool is fixed with the vendor’s own installer.</span></p>
           ) : null}
@@ -278,12 +278,12 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
                       ) : undefined}
                     >
                       {!isAgent && tool.state !== "ready" && tool.steps ? (
-                        <Button small tone="quiet" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : openLabel(tool)}</Button>
+                        <NativeButton size="sm" variant="ghost" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : openLabel(tool)}</NativeButton>
                       ) : null}
                       {isAgent && tool.state !== "ready" && tool.state !== "failed" ? (
-                        <Button small busy={installing} disabled={installing} onClick={() => void installAgent()}>
+                        <NativeButton size="sm" busy={installing} disabled={installing} onClick={() => void installAgent()}>
                           {installing ? "Installing…" : installFailed ? "Try again" : "Install"}
-                        </Button>
+                        </NativeButton>
                       ) : null}
                     </ToolRow>
                   );
@@ -294,8 +294,8 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
             </>
           ) : null}
           <div className="dev-setup-actions">
-            <Button tone="quiet" icon={<ArrowLeft size={14} aria-hidden />} onClick={() => setStep(1)}>Back</Button>
-            <Button disabled={!canContinue} onClick={() => setStep(3)}>Continue</Button>
+            <NativeButton variant="ghost" icon={<ArrowLeft size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setStep(1)}>Back</NativeButton>
+            <NativeButton variant="primary" disabled={!canContinue} onClick={() => setStep(3)}>Continue</NativeButton>
           </div>
         </section>
       ) : null}
@@ -312,13 +312,13 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
             </div>
           </div>
           <div className="dev-setup-actions">
-            <Button tone="quiet" icon={<ArrowLeft size={14} aria-hidden />} onClick={() => setStep(2)}>Back</Button>
-            <Button onClick={() => setStep("done")} icon={<Check size={14} aria-hidden />}>Finish</Button>
+            <NativeButton variant="ghost" icon={<ArrowLeft size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setStep(2)}>Back</NativeButton>
+            <NativeButton variant="primary" onClick={() => setStep("done")} icon={<Check size={14} strokeWidth={1.5} aria-hidden />}>Finish</NativeButton>
           </div>
         </section>
       ) : null}
       <div className="dev-setup-foot">
-        <Button small tone="quiet" onClick={onClose}>Back to devices</Button>
+        <NativeButton size="sm" variant="ghost" onClick={onClose}>Back to devices</NativeButton>
       </div>
     </div>
   );
@@ -333,7 +333,7 @@ function AccessSummary({ onChange }: { onChange(): void }) {
     <div className="dev-access-summary">
       <b>Agent access</b>
       <span className="dev-note">{line}</span>
-      <Button small tone="quiet" onClick={onChange}>Change</Button>
+      <NativeButton size="sm" variant="ghost" onClick={onChange}>Change</NativeButton>
     </div>
   );
 }
@@ -347,7 +347,7 @@ function Stepper({ step, onStep }: { step: Step; onStep(next: 1 | 2 | 3): void }
         return (
           <li key={at} className="dev-step" data-current={current || undefined} data-done={done || undefined}>
             <button type="button" className="dev-step-button" aria-current={current ? "step" : undefined} disabled={step === "done" || at > step} onClick={() => onStep(at)}>
-              <span className="dev-step-no">{done ? <Check size={12} aria-hidden /> : at}</span>
+              <span className="dev-step-no">{done ? <Check size={12} strokeWidth={1.5} aria-hidden /> : at}</span>
               <span>{label}</span>
             </button>
           </li>

@@ -1,6 +1,7 @@
 import { settingsLabel } from "../settingsSearch";
 import { isMacClient } from "../../../lib/platform";
 import { useUi } from "../../../product/state/ui";
+import { NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { PreferenceGroups } from "../rows/PreferenceRows";
@@ -40,17 +41,27 @@ export function ChatSection() {
           />
         </SettingRow>
         <SettingRow title={settingsLabel("chat-send-shortcut")} description="What sends a message">
-          <select aria-label="Send shortcut" value={sendShortcut} onChange={(event) => setPrefs({ sendShortcut: event.target.value as "enter" | "mod-enter-multiline" | "mod-enter" })}>
-            <option value="enter">Enter</option>
-            <option value="mod-enter-multiline">{MOD} Enter when the message has several lines</option>
-            <option value="mod-enter">{MOD} Enter</option>
-          </select>
+          <NativeSelect
+            ariaLabel="Send shortcut"
+            value={sendShortcut}
+            options={[
+              { value: "enter", label: "Enter" },
+              { value: "mod-enter-multiline", label: `${MOD} Enter when the message has several lines` },
+              { value: "mod-enter", label: `${MOD} Enter` },
+            ]}
+            onChange={(next) => setPrefs({ sendShortcut: next as "enter" | "mod-enter-multiline" | "mod-enter" })}
+          />
         </SettingRow>
         <SettingRow title={settingsLabel("chat-while-a-turn-runs-enter")} description="Steer sends it into the turn that is running.">
-          <select aria-label="While a turn runs, Enter" value={followUpBehavior} onChange={(event) => setPrefs({ followUpBehavior: event.target.value as "queue" | "steer" })}>
-            <option value="queue">Queues the message</option>
-            <option value="steer">Steers the running turn</option>
-          </select>
+          <NativeSelect
+            ariaLabel="While a turn runs, Enter"
+            value={followUpBehavior}
+            options={[
+              { value: "queue", label: "Queues the message" },
+              { value: "steer", label: "Steers the running turn" },
+            ]}
+            onChange={(next) => setPrefs({ followUpBehavior: next as "queue" | "steer" })}
+          />
         </SettingRow>
         <Toggle title={settingsLabel("chat-math-rendering")} on={math} set={(on) => setPrefs({ mathRendering: on })} />
       </SettingGroup>

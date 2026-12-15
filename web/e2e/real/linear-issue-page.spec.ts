@@ -405,7 +405,7 @@ test("New issue creates one issue with a label and an assignee, and opens it", a
   const mutations = withOperation(from, "OrbynIssueCreate");
   expect(mutations).toHaveLength(1);
   expect(mutations[0]?.variables).toEqual({
-    input: { teamId: TEAM_ID, title, description: "Steps: sleep the machine.\n\nThen wake it.", labelIds: ["label-ui"], assigneeId: ANN },
+    input: { teamId: TEAM_ID, title, description: "Steps: sleep the machine.\n\nThen wake it.\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)", labelIds: ["label-ui"], assigneeId: ANN },
   });
   expect(linear.state.issues).toHaveLength(count + 1);
   expect(stored(made.key)).toMatchObject({ title, labels: ["ui"], assignee: ANN });

@@ -1,14 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FIVE, openPanel, openTabs, resize, slots } from "./support/workspacePanel";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/__mock/scenario/default");
 });
 
 for (const [width, height] of [
-  [1440, 900],
-  [1024, 768],
-  [390, 844],
-  [320, 740],
+  [1440, 900], [1024, 768], [390, 844], [320, 740],
 ]) {
   test(`no page overflow at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width: width!, height: height! });
@@ -39,19 +37,24 @@ test("a dropped stream shows reconnecting and loses nothing", async ({ page }) =
   const box = page.getByRole("textbox", { name: /^Message/ });
   await box.fill("stream please");
   await box.press("Enter");
-  await expect(page.getByText(/^Work(ed|ing) for/)).toBeVisible();
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  // Fail only this live thread’s first two retries so the outage outlasts the 1.5 s banner grace period.
+  await page.route(new URL("/api/threads/t-empty/events", page.url()).href, (route) =>
+    route.fulfill({ status: 503 }), { times: 2 });
   await page.evaluate(() => fetch("/__mock/drop-streams"));
-  // A stream that cannot reconnect is the service not answering: the header says Paused and the composer carries the banner.
-  await expect(page.getByRole("status").filter({ hasText: "Can’t reach the Orbyn service" })).toBeVisible();
-  await expect(page.locator(".thread-state")).toHaveText("Completed", { timeout: 10_000 });
-  await expect(page.locator(".msg-assistant")).toContainText("Stop the run with Cancel, or wait for it to finish.");
+  const banner = page.getByRole("status").filter({ hasText: "Can’t reach the Orbyn service" });
+  await expect(banner).toBeVisible();
+  await expect(stop).toBeHidden({ timeout: 16_000 });
+  await expect(banner).toBeHidden();
+  await expect(page.getByRole("log", { name: "Thread messages" })).toContainText("Stop the run with Cancel, or wait for it to finish.");
 });
 
 test("the terminal connects and sizes itself without WebGL", async ({ page }) => {
   await page.goto("/#/threads/t-done");
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
-  await expect(page.locator(".terminal-panel .pill")).toHaveText("Connected");
+  await expect(page.getByRole("toolbar", { name: "Terminal actions" })).toContainText("Connected");
   await expect(page.locator(".xterm-rows")).toContainText("resized to");
   expect(await page.locator(".xterm canvas").count()).toBe(0);
 });
@@ -59,19 +62,24 @@ test("the terminal connects and sizes itself without WebGL", async ({ page }) =>
 test("narrow layout is one surface with a way back", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("link", { name: /Explain how the event log/ }).click();
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeHidden();
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByRole("tab", { name: "Activity", exact: true })).toHaveAttribute("aria-selected", "true");
+  const context = page.getByRole("complementary", { name: "Thread context" });
+  await expect(context.getByRole("button", { name: "Details", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(context.getByRole("group", { name: "Thread details" })).toBeVisible();
+  await openTabs(page, ["Changes"]);
   await expect(page.getByRole("tablist", { name: "Panel tabs" })).toBeVisible();
   await page.getByRole("button", { name: "Back to thread" }).click();
-  await page.getByRole("link", { name: "Back to threads" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();
 });
 
 test("Escape closes a dialog and returns focus to its opener", async ({ page }) => {
-  await page.goto("/#/settings/providers");
+  await page.goto("/#/threads/t-done");
   const open = page.getByRole("button", { name: /^Updates available/ });
   await open.click();
   const dialog = page.getByRole("dialog", { name: "Update everything" });
@@ -79,6 +87,8 @@ test("Escape closes a dialog and returns focus to its opener", async ({ page }) 
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(open).toBeFocused();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region", { name: "Settings" })).toBeHidden();
 });
@@ -86,7 +96,7 @@ test("Escape closes a dialog and returns focus to its opener", async ({ page }) 
 test("keyboard focus is visible and reduced motion stops animation", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#/threads/t-approval");
-  await expect(page.locator(".thread-state")).toContainText("Approval");
+  await expect(page.getByRole("article", { name: "Run the core test suite" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement as Element).outlineStyle);
@@ -95,30 +105,31 @@ test("keyboard focus is visible and reduced motion stops animation", async ({ pa
   expect(Number.parseFloat(duration)).toBeLessThan(0.01);
 });
 
-test("first run opens the welcome steps and leaves them for the Welcome page, with nothing to set up", async ({ page }) => {
+test("first run offers folders and cloning without a setup gate", async ({ page }) => {
   await page.goto("/__mock/scenario/first-run");
-  // The welcome steps open first and are never a gate: one click leaves them for the Welcome page.
-  await page.getByRole("button", { name: "Skip for now" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering", level: 1 })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Projects" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a project", level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open folder" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clone repository" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Import history" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();
   await expect(page.getByText(/set up/i)).toHaveCount(0);
 });
 
 test("unavailable skills get a quiet line, never a blocking screen", async ({ page }) => {
   await page.goto("/__mock/scenario/no-skills");
-  await page.getByRole("button", { name: "Skip for now" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a project", level: 1 })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Skills aren't available right now" })).toBeVisible();
   // The empty home no longer offers a project-less start; its draft is still the scratch route.
   await page.evaluate(() => (location.hash = "#/new/scratch"));
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 });
 
-test("the Skills page opens from the sidebar, filters by the library's categories and returns focus to the opened card", async ({ page }) => {
-  const workspace = page.getByRole("button", { name: "Workspace" });
-  if ((await workspace.getAttribute("aria-expanded")) !== "true") await workspace.click();
-  await page.getByRole("link", { name: /^Skills/ }).click();
+test("the Skills page opens from a project, filters by the library's categories and returns focus to the opened card", async ({ page }) => {
+  await page.goto("/#/threads/t-done");
+  await page.getByRole("button", { name: /^Filter threads by project/ }).click();
+  await page.getByRole("searchbox", { name: "Search projects" }).fill("orbyn-engineering-app");
+  await page.getByRole("button", { name: "Skills", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Skills", exact: true })).toBeVisible();
   const filters = page.getByRole("group", { name: "Filter skills" });
   await expect(filters.getByRole("button").first()).toHaveText("All");
@@ -126,17 +137,17 @@ test("the Skills page opens from the sidebar, filters by the library's categorie
   await expect(page.getByRole("button", { name: /orbyn-ui-design/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /architect/ })).toHaveCount(0);
   // A search that finds nothing in the selected category says which, and Clear search keeps the category.
-  await page.getByRole("textbox", { name: "Search skills" }).fill("migrations");
+  await page.getByRole("searchbox", { name: "Search skills" }).fill("migrations");
   await expect(page.getByRole("region", { name: "Skills" }).getByRole("status")).toContainText("No skills match “migrations” in Product design");
-  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.getByRole("region", { name: "Skills" }).getByRole("status").getByRole("button", { name: "Clear search" }).click();
   await expect(filters.getByRole("button", { name: "Product design" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: /orbyn-ui-design/ })).toBeVisible();
   await filters.getByRole("button", { name: "All" }).click();
-  await page.getByRole("textbox", { name: "Search skills" }).fill("migrations");
+  await page.getByRole("searchbox", { name: "Search skills" }).fill("migrations");
   await expect(page.getByRole("region", { name: "Skills" }).getByRole("status")).toContainText("No skills match “migrations”");
-  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.getByRole("region", { name: "Skills" }).getByRole("status").getByRole("button", { name: "Clear search" }).click();
   await page.getByRole("button", { name: /architect/ }).click();
-  await expect(page).toHaveURL(/#\/skills\/architect$/);
+  await expect(page).toHaveURL(/#\/skills\/architect\?project=.+$/);
   await page.goBack();
   await expect(page.getByRole("button", { name: /architect/ })).toBeFocused();
 });
@@ -156,7 +167,7 @@ const send = async (page: Page, text: string) => {
   await box.press("Enter");
 };
 
-test("the composer travels with upstream's easing and holds the send until it lands", async ({ page }) => {
+test("the composer caps travel at 200 ms and holds the send until it lands", async ({ page }) => {
   await openHero(page, 240);
   const start = page.locator(".composer-box").boundingBox();
   const startBox = await start;
@@ -173,7 +184,7 @@ test("the composer travels with upstream's easing and holds the send until it la
     const keyframes = (animation.effect as KeyframeEffect).getKeyframes();
     return { duration: effect?.duration, easing: effect?.easing, from: keyframes[0]?.transform, properties: Object.keys(keyframes[0] ?? {}) };
   });
-  expect(timing?.duration).toBe(240);
+  expect(timing?.duration).toBe(200);
   expect(timing?.easing).toBe("cubic-bezier(0.4, 0, 0.2, 1)");
   expect(timing?.from).toContain("translate3d(0px,");
   expect(timing?.properties).not.toContain("width");
@@ -185,7 +196,7 @@ test("the composer travels with upstream's easing and holds the send until it la
   expect(end!.y).toBeGreaterThan(startBox!.y + 100);
 });
 
-test("the default zero duration and reduced motion skip the transition", async ({ page }) => {
+test("zero duration and reduced motion skip the transition", async ({ page }) => {
   await openHero(page, 0);
   await send(page, "instant");
   expect(await page.evaluate(() => document.getAnimations().some((a) => a.id === "composer-dock"))).toBe(false);
@@ -198,7 +209,7 @@ test("the default zero duration and reduced motion skip the transition", async (
   await expect(page.locator(".msg-user").getByText("still", { exact: true })).toBeVisible();
 });
 
-test("status dots are static and the spinner is the only loop, 900 ms linear", async ({ page }) => {
+test("status dots stay static while the spinner loops at 900 ms linear", async ({ page }) => {
   await page.goto("/#/threads/t-approval");
   const dot = page.locator(".sidebar .status-dot").first();
   await expect(dot).toBeVisible();
@@ -216,9 +227,10 @@ test("status dots are static and the spinner is the only loop, 900 ms linear", a
 
 const contextMotion = (page: Page) =>
   page.evaluate(() => {
-    const t = document.getAnimations().find((a) => a instanceof CSSTransition && (a.effect as KeyframeEffect).target?.matches(".context"));
-    const timing = t?.effect?.getComputedTiming();
-    return t ? { property: (t as CSSTransition).transitionProperty, duration: timing?.duration, easing: timing?.easing } : null;
+    return document.getAnimations()
+      .filter((a): a is CSSTransition => a instanceof CSSTransition && !!(a.effect as KeyframeEffect).target?.matches(".context"))
+      .map((a) => ({ property: a.transitionProperty, duration: a.effect?.getComputedTiming().duration, easing: a.effect?.getComputedTiming().easing }))
+      .sort((a, b) => a.property.localeCompare(b.property));
   });
 
 test("the side panel does not move when the page loads with it open", async ({ page }) => {
@@ -227,10 +239,10 @@ test("the side panel does not move when the page loads with it open", async ({ p
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   await expect(page.getByRole("complementary", { name: "Thread context" })).toBeVisible();
-  expect(await contextMotion(page)).toBeNull();
+  expect(await contextMotion(page)).toEqual([]);
 });
 
-test("the side panel slides in over 300 ms ease-out and out over 210 ms ease-in-out", async ({ page }) => {
+test("the side panel fades and slides with separate entry and exit timings", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: false })));
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
@@ -239,15 +251,21 @@ test("the side panel slides in over 300 ms ease-out and out over 210 ms ease-in-
   await expect(panel).toBeHidden();
   await page.getByRole("button", { name: "Show side panel" }).click();
   await expect(panel).toBeVisible();
-  expect(await contextMotion(page)).toEqual({ property: "translate", duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
-  // Closing while the slide-in still runs reverses it, and the browser then shortens the reversed
-  // transition (204 ms instead of 210 ms on a slow runner). Let the opening settle first.
+  const spring = "cubic-bezier(0.2, 0.9, 0.25, 1)";
+  expect(await contextMotion(page)).toEqual([
+    { property: "opacity", duration: 200, easing: spring },
+    { property: "translate", duration: 300, easing: spring },
+  ]);
+  // Let the opening settle so a reversed transition does not shorten the close.
   await page.evaluate(() => Promise.all(document.getAnimations()
     .filter((a) => a instanceof CSSTransition && (a.effect as KeyframeEffect).target?.matches(".context"))
     .map((a) => a.finished)));
-  expect(await contextMotion(page)).toBeNull();
+  expect(await contextMotion(page)).toEqual([]);
   await page.getByRole("button", { name: "Close side panel" }).click();
-  expect(await contextMotion(page)).toEqual({ property: "translate", duration: 210, easing: "cubic-bezier(0.4, 0, 0.2, 1)" });
+  expect(await contextMotion(page)).toEqual([
+    { property: "opacity", duration: 140, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+    { property: "translate", duration: 210, easing: spring },
+  ]);
   await expect(panel).toBeHidden();
 });
 
@@ -274,7 +292,6 @@ test("settings float over the workspace and close back to it", async ({ page }) 
   await expect(page).toHaveURL(/threads\/t-done/);
   // Closing returns focus to what opened it.
   await expect(opener).toBeFocused();
-  // Escape closes from anywhere on the page, not only from inside it.
   await opener.click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await page.locator(".settings-side").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -286,9 +303,13 @@ test("settings float over the workspace and close back to it", async ({ page }) 
 test("the sidebar rail resizes and remembers", async ({ page }) => {
   await page.goto("/#/threads/t-done");
   const rail = page.getByRole("separator", { name: "Resize sidebar" });
-  const box = await rail.boundingBox();
-  await page.mouse.move(box!.x + 8, 300);
+  const indicator = rail.locator(".native-pane-splitter-line");
+  await expect(indicator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await rail.hover();
   await page.mouse.down();
+  await page.mouse.move(500, 300); // Beyond the width clamp, hover cannot light the rail.
+  await expect(indicator).toHaveCSS("opacity", "0.6");
+  await expect(page.locator(".sidebar")).toHaveCSS("width", "420px");
   await page.mouse.move(300, 300);
   await page.mouse.up();
   await expect.poll(async () => (await page.locator(".sidebar").boundingBox())?.width).toBe(300);
@@ -302,29 +323,29 @@ test("code blocks get a language header and highlighted tokens", async ({ page }
   await expect(page.locator(".code-card code span[style]").first()).toBeAttached();
 });
 
-test("the draft docks its composer at the bottom with the heading above it", async ({ page }) => {
+test("the draft centres its heading and composer together", async ({ page }) => {
   for (const width of [1280, 1728]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/#/new");
     const heading = await page.locator(".hero-title").boundingBox();
     const composer = await page.locator(".composer-box").boundingBox();
     expect((heading?.y ?? 0) + (heading?.height ?? 0)).toBeLessThan(composer?.y ?? 0);
-    expect(900 - ((composer?.y ?? 0) + (composer?.height ?? 0))).toBeLessThan(80);
+    expect(Math.abs((heading!.y + composer!.y + composer!.height) / 2 - 450)).toBeLessThan(80);
   }
 });
 
-test("usage opens from the sidebar as a page", async ({ page }) => {
+test("usage opens through Settings search even when Account is unavailable", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#/threads/t-done");
-  const workspace = page.getByRole("button", { name: "Workspace" });
-  if ((await workspace.getAttribute("aria-expanded")) !== "true") await workspace.click();
-  await page.getByRole("link", { name: "Usage" }).click();
+  await expect(page.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search settings" }).fill("usage");
+  await page.getByRole("link", { name: "Usage", exact: true }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
   await usage.getByRole("tab", { name: "Usage" }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(usage.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "true");
-  // Claude Code reads Not reported and a signed-out Codex says so: no bar, no figure.
   await expect(usage.getByText("Subscription window")).toBeVisible();
   await expect(usage.getByText("Codex is signed out. Sign in with the CLI, then check again.")).toBeVisible();
   await expect(usage.getByRole("meter")).toHaveCount(0);
@@ -345,7 +366,7 @@ test("the draft keeps its text and files through a project switch and adding a f
   const search = page.getByRole("textbox", { name: "Search projects" });
   await search.fill("market");
   await search.press("Enter");
-  await expect(page.locator(".hero-project")).toHaveText("marketing-site");
+  await expect(page.locator(".hero-project")).toHaveAccessibleName("marketing-site");
   await expect(message).toHaveValue("Keep this");
 
   await page.locator(".hero-project").click();
@@ -354,34 +375,37 @@ test("the draft keeps its text and files through a project switch and adding a f
   await palette.getByLabel("Folder path").fill("/Users/dev/code/fresh-folder");
   await palette.getByLabel("Folder path").press("Enter");
   await page.getByRole("button", { name: "Trust folder" }).click();
-  await expect(page.locator(".hero-project")).toHaveText("fresh-folder");
+  await expect(page.locator(".hero-project")).toHaveAccessibleName("fresh-folder");
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("Keep this");
   await expect(page.getByRole("list", { name: "Attachments" })).toContainText("notes.txt");
 });
 
-test("New thread in opens a draft in the chosen project", async ({ page }) => {
+test("New chat in opens a draft in the chosen project", async ({ page }) => {
   await page.goto("/#/new");
   await expect(page.locator(".hero-project")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByRole("button", { name: "New thread in..." }).click();
+  await palette.getByRole("button", { name: "New chat in..." }).click();
   await palette.getByRole("button", { name: "marketing-site" }).click();
-  await expect(page.locator(".hero-project")).toHaveText("marketing-site");
+  await expect(page.locator(".hero-project")).toHaveAccessibleName("marketing-site");
 });
 
-test("a project with no threads opens its empty screen, and New thread opens the composer for it", async ({ page }) => {
+test("a trusted empty project opens its composer without creating a chat", async ({ page }) => {
   // The mock's one project without threads is not trusted yet; trust it here.
   await page.route("**/api/projects", async (route) => {
     const response = await route.fetch();
     const projects = (await response.json()) as { id: string; trusted: boolean }[];
     await route.fulfill({ response, json: projects.map((project) => (project.id === "p-new" ? { ...project, trusted: true } : project)) });
   });
+  const created: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/threads") created.push(request.url());
+  });
   await page.goto("/#/projects/p-new");
-  await expect(page.getByRole("heading", { name: "No threads yet" })).toBeVisible();
-  await expect(page.locator(".empty-project .logo")).toHaveAttribute("data-logo", "48");
-  await page.getByRole("button", { name: "New thread" }).click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  expect(created).toEqual([]);
   await expect(page).toHaveURL(/#\/new\/p-new$/);
-  await expect(page.locator(".hero-project")).toHaveText("vendor-sdk-with-a-rather-long-repository-name-for-layout");
+  await expect(page.locator(".hero-project")).toHaveAccessibleName("vendor-sdk-with-a-rather-long-repository-name-for-layout");
 });
 
 test("a project with threads goes straight to the composer, and the empty text never flashes", async ({ page }) => {
@@ -397,7 +421,8 @@ test("a project with threads goes straight to the composer, and the empty text n
 
 test("the pull requests page lists and filters", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  await page.getByRole("link", { name: "Pull requests" }).click();
+  await page.getByRole("button", { name: "Work", exact: true }).click();
+  await page.getByRole("link", { name: /^Reviews/ }).click();
   await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Add approval timeouts/ })).toBeVisible();
   await page.getByLabel("Search pull requests").fill("label:nothing ");
@@ -413,113 +438,45 @@ test("the pull requests page lists and filters", async ({ page }) => {
   await expect(page.getByText("No pull requests", { exact: true })).toBeVisible();
 });
 
-test("Reading folds the sidebar away on a wide window, but a narrow home is still the thread list", async ({ page }) => {
-  const reading = () =>
-    page.addInitScript(() => {
-      localStorage.setItem("orbyn.prefs.migrated", "1");
-      localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ workspaceLayout: "reading" }));
-    });
-  await reading();
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/#/");
-  // The mock scenario already loaded the app at this address, so the init script needs a fresh load.
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-workspace", "reading");
-  const nav = page.getByRole("navigation", { name: "Workspace" });
-  await expect(nav).toBeVisible();
-  await expect(nav.getByRole("link", { name: "New thread", exact: true })).toBeVisible();
-
+test("Focus view restores the chat rail and a narrow drawer returns focus on Escape", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 760 });
   await page.goto("/#/threads/t-done");
-  await expect(page.locator(".sidebar")).toBeHidden();
-  await expect(page.locator(".sidebar")).toHaveAttribute("inert", "");
-  await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
+  const nav = page.getByRole("navigation", { name: "Workspace" });
+  const focus = page.getByRole("button", { name: "Focus view" });
+  await expect(nav).toBeVisible();
+  await focus.click();
+  await expect(focus).toHaveAttribute("aria-pressed", "true");
+  await expect(nav).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Alt+f");
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
+  await expect(nav).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
   const toggle = page.getByRole("button", { name: "Show sidebar" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
-  await expect(page.locator(".sidebar")).toBeVisible();
-  await page.locator(".sidebar a").first().focus();
-  await page.getByRole("button", { name: "Hide sidebar" }).click();
-  await expect(page.locator(".sidebar")).toBeHidden();
-  await expect(page.locator(".sidebar")).toHaveAttribute("inert", "");
-  await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeFocused();
+  await expect(nav).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(nav).toBeHidden();
+  await expect(toggle).toBeFocused();
 });
 
-async function openPanel(page: import("@playwright/test").Page) {
-  await page.setViewportSize({ width: 1500, height: 900 });
-  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
-  await page.getByRole("button", { name: "Show side panel" }).click();
-  // The panel has no tab yet, so its strip is the + alone.
-  await expect(page.getByRole("button", { name: "Open a tab" })).toBeVisible();
-  // The panel slides in; wait until its left edge stops moving.
-  await expect
-    .poll(() =>
-      page.locator(".context").evaluate(
-        (panel) =>
-          new Promise<boolean>((resolve) => {
-            const x = panel.getBoundingClientRect().x;
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve(panel.getBoundingClientRect().x === x)));
-          }),
-      ),
-    )
-    .toBe(true);
-}
-/** Sets the panel's width, past the 320px the resizer allows, to see the strip at the widths the designs draw. */
-const resize = async (page: import("@playwright/test").Page, width: number) => {
-  await page.locator(".context").evaluate((panel, w) => {
-    (panel as HTMLElement).style.minWidth = "0";
-    (panel as HTMLElement).style.width = `${w}px`;
-  }, width);
-  // The strip refits on the next resize observation; wait for the layout to stop changing.
-  await expect.poll(async () => {
-    const first = JSON.stringify(await slots(page));
-    await page.waitForTimeout(150);
-    return first === JSON.stringify(await slots(page));
-  }).toBe(true);
-};
-/** The left edge and width of each visible tab slot, plus the "..." and "+" buttons, by name. */
-const slots = (page: import("@playwright/test").Page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-more, .ctx-strip .ctx-add")].map((slot) => {
-      const box = (slot.closest<HTMLElement>(".ctx-tab") ?? slot).getBoundingClientRect();
-      // From the strip's own left edge, so the panel sliding in or being resized doesn't count as a move.
-      const left = slot.closest(".ctx-strip")!.getBoundingClientRect().x;
-      return { name: slot.getAttribute("aria-label"), x: Math.round(box.x - left), w: Math.round(box.width), h: Math.round(box.height) };
-    }),
-  );
-
-/** The side panel starts with no tab: opens these from the + launcher, the way a person does. */
-async function openTabs(page: import("@playwright/test").Page, names: string[]) {
-  for (const name of names) {
-    await page.getByRole("button", { name: "Open a tab" }).click();
-    await page.getByRole("menuitem", { name }).click();
-    await expect(page.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
-  }
-}
-const FIVE = ["Changes", "Browser", "Activity", "Side chat", "Tools"];
-
-test("the side panel starts with no tab, offers three choices, and the + opens a tab from the launcher", async ({ page }) => {
+test("the side panel starts with no tab, offers four choices, and the + opens a tab from the launcher", async ({ page }) => {
   await openPanel(page);
   await expect(page.locator(".ctx-tabs").getByRole("tab")).toHaveCount(0);
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
+  await expect(page.locator(".panel-empty").getByRole("button")).toHaveText(["Changes", "Terminal", "Browser", "Activity"]);
   await expect(page.getByRole("button", { name: "Tab menu" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open a tab" }).click();
-  // The launcher's shipped entries, in order: primary tabs + Open file… first, then secondary
-  // tabs and Devices (PanelHost.tsx, strip/tabs.ts, strip/launcher.tsx).
+  // The launcher lists primary tabs and Open file first, then secondary tabs and Devices.
   // Shortcuts, hints and pills follow each name, so match the name at the start of the row.
   await expect(page.getByRole("menuitem")).toHaveText([
     /^Changes/,
     /^Open file/,
-    /^Memory/,
-    /^Details/,
     /^Terminal/,
     /^Browser/,
     /^Review/,
     /^Activity/,
-    /^Side chat/,
     /^Tools/,
-    /^Linked threads/,
     /^Devices/,
   ]);
   await page.getByRole("menuitem", { name: "Browser" }).click();
@@ -532,7 +489,7 @@ test("the side panel starts with no tab, offers three choices, and the + opens a
   await openTabs(page, ["Tools"]);
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await page.locator(".panel-empty").getByRole("button", { name: "Changes" }).click();
   await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
 });
@@ -580,11 +537,11 @@ test("the tab menu closes the others or all of them, announces it, and Close all
   await page.getByRole("button", { name: "Tab menu" }).click();
   await expect(page.getByRole("menuitem")).toHaveText([/^Close tab/, "Maximise panel"]);
   await page.getByRole("menuitem", { name: /^Close tab/ }).click();
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await openTabs(page, ["Browser", "Tools"]);
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeFocused();
   await expect(page.locator(".context [role=status]").last()).toHaveText("All tabs closed. Nothing is open.");
 });
@@ -594,7 +551,7 @@ test("each thread remembers its own tabs, and closing the panel does not forget 
   await openTabs(page, ["Changes", "Tools"]);
   await page.getByRole("tab", { name: "Tools" }).click();
   await page.evaluate(() => { window.location.hash = "#/threads/t-failed"; });
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await openTabs(page, ["Activity"]);
   await page.evaluate(() => { window.location.hash = "#/threads/t-done"; });
   await expect(page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab")).toHaveCount(2);
@@ -612,9 +569,9 @@ test("the panel's tabs are labelled slots that never move when another tab opens
   await openTabs(page, FIVE);
   await resize(page, 640);
   const row = page.getByRole("tablist", { name: "Panel tabs" });
-  await expect(row.getByRole("tab")).toHaveText(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
+  await expect(row.getByRole("tab")).toHaveText(["Changes", "Browser", "Review", "Activity", "Tools"]);
   const names = await row.getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
-  expect(names).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
+  expect(names).toEqual(["Changes", "Browser", "Review", "Activity", "Tools"]);
   await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeVisible();
   // Built-in tabs omit the sub-header title bar.
@@ -624,8 +581,8 @@ test("the panel's tabs are labelled slots that never move when another tab opens
   await expect(last).toHaveAttribute("aria-selected", "true");
   await last.focus();
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tab", { name: "Side chat" })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Activity" })).toBeFocused();
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
@@ -640,10 +597,12 @@ for (const width of [380, 320]) {
     const before = await slots(page);
     expect(before.length).toBeGreaterThan(2);
     for (const slot of before) {
-      if (["More tabs", "Open a tab"].includes(slot.name!)) expect([slot.w, slot.h]).toEqual([26, 26]);
+      if (slot.name === "More tabs") expect([slot.w, slot.h]).toEqual([44, 28]);
+      else if (slot.name === "Open a tab") expect([slot.w, slot.h]).toEqual([26, 26]);
       else {
-        expect(slot.w).toBeGreaterThanOrEqual(78);
-        expect([36, 37]).toContain(slot.h);
+        expect(slot.w).toBeGreaterThanOrEqual(90);
+        expect(slot.h).toBeGreaterThanOrEqual(26);
+        expect(slot.h).toBeLessThanOrEqual(38);
       }
     }
     const geometry = (list: typeof before) => list.map(({ name, x, w }) => ({ name, x, w }));
@@ -657,7 +616,7 @@ for (const width of [380, 320]) {
   });
 }
 
-test("80px min-width labelled tabs overflow at 320px into the ... menu, and all five fit when wide", async ({ page }) => {
+test("90px min-width labelled tabs overflow at 320px into the ... menu, and all five fit when wide", async ({ page }) => {
   await openPanel(page);
   await openTabs(page, FIVE);
   await resize(page, 320);
@@ -670,34 +629,40 @@ test("80px min-width labelled tabs overflow at 320px into the ... menu, and all 
   await expect(page.getByRole("button", { name: "Close side panel" })).toBeVisible();
   await resize(page, 640);
   const all = await page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
-  expect(all).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
+  expect(all).toEqual(["Changes", "Browser", "Review", "Activity", "Tools"]);
   await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
 });
 
-test("a tab picked from the ... menu takes the last visible slot, and the open tab always shows", async ({ page }) => {
-  await openPanel(page);
-  await resize(page, 640);
-  await openTabs(page, FIVE);
-  await page.getByRole("tab", { name: "Changes" }).click();
-  await resize(page, 360);
-  const before = await slots(page);
-  const visible = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!)).map((slot) => slot.name);
-  expect(visible).toEqual(["Changes", "Browser"]);
-  await page.getByRole("button", { name: "More tabs" }).click();
-  const menu = page.getByRole("menu", { name: "More tabs" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Activity", "Side chat", "Tools"]);
-  await menu.getByRole("menuitem", { name: "Side chat" }).click();
-  await expect(page.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
-  const after = await slots(page);
-  expect(after.map((slot) => slot.name)).toEqual(["Changes", "Side chat", "More tabs", "Open a tab"]);
-  // Only the last visible slot changed hands; every slot sits where it did.
-  expect(after.map((slot) => slot.x)).toEqual(before.map((slot) => slot.x));
-  // Escape closes the menu and gives focus back to the "..." button.
-  await page.getByRole("button", { name: "More tabs" }).click();
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "More tabs" })).toBeFocused();
-});
+for (const width of [380, 320]) {
+  test(`at ${width}px a tab picked from More tabs takes the last visible slot, and the open tab always shows`, async ({ page }) => {
+    await openPanel(page);
+    await resize(page, 640);
+    await openTabs(page, FIVE);
+    await page.getByRole("tab", { name: "Changes" }).click();
+    await resize(page, width);
+    const before = await slots(page);
+    const visible = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!)).map((slot) => slot.name);
+    expect(visible).toEqual(width === 380 ? ["Changes", "Browser"] : ["Changes"]);
+    await page.getByRole("button", { name: "More tabs" }).click();
+    const menu = page.getByRole("menu", { name: "More tabs" });
+    await expect(menu.getByRole("menuitem")).toHaveText(
+      width === 380 ? ["Review", "Activity", "Tools"] : ["Browser", "Review", "Activity", "Tools"],
+    );
+    await menu.getByRole("menuitem", { name: "Activity" }).click();
+    await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+    const after = await slots(page);
+    expect(after.map((slot) => slot.name)).toEqual(
+      width === 380 ? ["Changes", "Activity", "More tabs", "Open a tab"] : ["Activity", "More tabs", "Open a tab"],
+    );
+    // Only the last visible slot changed hands; every slot sits where it did.
+    expect(after.map((slot) => slot.x)).toEqual(before.map((slot) => slot.x));
+    // Escape closes the menu and gives focus back to the "..." button.
+    await page.getByRole("button", { name: "More tabs" }).click();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "More tabs" })).toBeFocused();
+  });
+}
 
 test("built-in tabs omit the sub-header title bar, and the tab menu closes the tab", async ({ page }) => {
   await openPanel(page);
@@ -709,5 +674,5 @@ test("built-in tabs omit the sub-header title bar, and the tab menu closes the t
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: /^Close tab/ }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Activity" })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Review" })).toBeFocused();
 });

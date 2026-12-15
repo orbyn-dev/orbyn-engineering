@@ -8,6 +8,11 @@ on:
     types: [opened, edited, synchronize, reopened]
 permissions:
   contents: read
+
+concurrency:
+  group: pr-commit-trailers-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   trailers:
     name: Commit trailers

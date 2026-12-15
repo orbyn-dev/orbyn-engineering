@@ -65,3 +65,40 @@
 .set-models-group:not(:last-child) > .setting-line:last-child {
   border-bottom: 0;
 }
+.native-checkbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: pointer;
+}
+.native-checkbox-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-borderStrong);
+  background: var(--color-surface);
+  color: var(--color-onAccent);
+}
+.native-checkbox-btn[aria-checked="true"] .native-checkbox-box,
+.native-checkbox-btn[aria-checked="mixed"] .native-checkbox-box {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.native-checkbox-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.native-checkbox-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

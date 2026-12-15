@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyAttention, emptyAttention, parseAttention, useAttention, waitingTerminalIds, type AttentionState } from "./store";
 

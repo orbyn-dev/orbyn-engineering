@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,5 +60,18 @@ describe("third-party notices in the build", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Licence notices missing from the build");
     expect(result.stderr).toContain("mermaid LICENSE");
+  });
+
+  it("includes bundled local helpers with pinned tag, commit SHA, license, and excluded crates", () => {
+    const directory = build();
+    const result = run(directory);
+    expect(result.status).toBe(0);
+    const written = readFileSync(join(directory, "THIRD_PARTY_NOTICES.md"), "utf8");
+    expect(written).toContain("## Bundled local helpers");
+    expect(written).toContain("sem");
+    expect(written).toContain("v0.30.1");
+    expect(written).toContain("036dde8e9cbeb2e9a835a87558f9ec306415a9bf");
+    expect(written).toContain("MIT OR Apache-2.0");
+    expect(written).toMatch(/excluded.*sem-cloud-client/);
   });
 });

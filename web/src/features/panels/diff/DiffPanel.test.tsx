@@ -1,42 +1,40 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "../../../api/client";
-import { ApiFailure } from "../../../api/client";
-import { pullsApi } from "../../../api/pulls";
-import type { FileDiff } from "../../../api/types";
+import { afterEach, expect, it, vi } from "vitest";
+import type { FileContent, FileDiff } from "../../../api/types";
+import type { JjStatus } from "../../../generated/JjStatus";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { DiffBookmark } from "./diffBookmark";
 import { DiffPanel } from "./DiffPanel";
+import {
+  MANY,
+  REDIRECT,
+  TEST,
+  apiError,
+  createFakeDiffServer,
+  type DiffRequest,
+  type FakeDiffServer,
+  type HandlerResult,
+} from "./support/fakeDiffServer";
 
-const GIT_HEADER = "diff --git a/auth/redirect.ts b/auth/redirect.ts\nindex 1111111..2222222 100644\n--- a/auth/redirect.ts\n+++ b/auth/redirect.ts\n";
-const HUNK = "@@ -14,3 +14,4 @@ after(req)\n export function after(req) {\n-  return \"/home\"\n+  const next = req.query.next\n+  return inside(next) ? next : \"/\"\n }\n";
-const REDIRECT: FileDiff = { path: "auth/redirect.ts", status: "modified", additions: 2, deletions: 1, patch: GIT_HEADER + HUNK };
-const TEST: FileDiff = { path: "auth/redirect.test.ts", status: "modified", additions: 2, deletions: 2, patch: "@@ -1,2 +1,2 @@\n-old test\n+new test\n same\n" };
-const BRANCHES = [
-  { name: "main", current: false, remote: false },
-  { name: "develop", current: false, remote: false },
-  { name: "fix/login", current: true, remote: false },
-];
+let activeServer: FakeDiffServer | null = null;
 
 /** A panel as the service would fill it: one checkout in Git, nothing linked, no Jujutsu. */
-function setup(files: FileDiff[] | (() => Promise<FileDiff[]>) = [REDIRECT, TEST], options: { width?: number; active?: boolean } = {}) {
-  const diff = vi.spyOn(api, "diff").mockImplementation(async () => (typeof files === "function" ? files() : files));
-  vi.spyOn(api, "checkpoints").mockResolvedValue([]);
-  vi.spyOn(api, "commits").mockResolvedValue([]);
-  vi.spyOn(api, "jjStatus").mockResolvedValue(null);
-  vi.spyOn(api, "branches").mockResolvedValue(BRANCHES);
-  vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
-  useWorkspace.setState({ threads: { t: { id: "t", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
-  if (options.width) {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const width = this.classList.contains("x2-pbody") ? options.width! : 0;
-      return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) };
-    });
-  }
-  return diff;
+function setup(
+  files: FileDiff[] | ((req: DiffRequest) => HandlerResult<FileDiff[]>) = [REDIRECT, TEST],
+  options: { width?: number } = {},
+) {
+  const server = createFakeDiffServer();
+  activeServer = server;
+  if (typeof files === "function") server.onDiff(files);
+  else server.setDiff(files);
+  useWorkspace.setState({
+    threads: { t: { id: "t", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never },
+  });
+  if (options.width) server.stubPanelWidth(options.width);
+  return server;
 }
 
 const rowsOf = () => [...screen.getByRole("group", { name: "Changed files" }).querySelectorAll<HTMLElement>("button.fli")];
@@ -46,11 +44,9 @@ const open = async () => {
   await screen.findByRole("button", { name: "Scope: Working tree" });
 };
 
-beforeEach(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 afterEach(() => {
-  vi.restoreAllMocks();
+  activeServer?.restore();
+  activeServer = null;
   useComposerChips.setState({ chips: {}, sent: {} });
 });
 
@@ -133,8 +129,7 @@ it("changes-scope-menu: the scope menu names the six scopes and a pick reads tha
 // changes-turn-picker
 it("changes-turn-picker: choosing Turn opens the drawn turn list: newest first, the current one checked, with time, totals and files; a pick changes the scope in place", async () => {
   const user = userEvent.setup();
-  const diff = setup();
-  vi.spyOn(api, "checkpoints").mockResolvedValue([
+  const server = setup().setCheckpoints([
     { run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" },
     { run_id: "r2", start: "s2", end: "e2", created_at: "2026-11-12T14:31:00" },
   ]);
@@ -150,9 +145,9 @@ it("changes-turn-picker: choosing Turn opens the drawn turn list: newest first, 
   expect(rows[1]).not.toHaveAttribute("aria-current");
   await waitFor(() => expect(rows[0]).toHaveTextContent("14:31 · +4 −3 · 2 files"));
   expect(screen.getByRole("button", { name: "Compare turn 1 to turn 2" })).toBeInTheDocument();
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), "turn&run=r2"));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "turn&run=r2" })));
   await user.click(within(picker).getByRole("menuitem", { name: /^Turn 1/ }));
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), "turn&run=r1"));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "turn&run=r1" })));
   expect(screen.queryByRole("menu", { name: "Turn" })).toBeNull();
   expect(screen.getByRole("button", { name: "Scope: Turn" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Compare start to turn 1" })).toBeInTheDocument();
@@ -165,10 +160,11 @@ it("changes-turn-picker: choosing Turn opens the drawn turn list: newest first, 
 // changes-commit-picker
 it("changes-commit-picker: choosing Commit opens the drawn commit list with hash, subject, author and time; a pick changes the scope in place", async () => {
   const user = userEvent.setup();
-  const diff = setup();
-  vi.spyOn(api, "commits").mockResolvedValue([
-    { sha: "a3f9c21".padEnd(40, "0"), author: "Jo Smith", date: new Date().toISOString(), subject: "Use next for the redirect" },
-    { sha: "7be0d44".padEnd(40, "0"), author: "Mia Kay", date: new Date(Date.now() - 86_400_000 * 20).toISOString(), subject: "Add tests for inside()" },
+  const firstSha = "a3f9c21".padEnd(40, "0");
+  const secondSha = "7be0d44".padEnd(40, "0");
+  const server = setup().setCommits([
+    { sha: firstSha, author: "Jo Smith", date: new Date().toISOString(), subject: "Use next for the redirect" },
+    { sha: secondSha, author: "Mia Kay", date: new Date(Date.now() - 86_400_000 * 20).toISOString(), subject: "Add tests for inside()" },
   ]);
   await open();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
@@ -182,17 +178,16 @@ it("changes-commit-picker: choosing Commit opens the drawn commit list with hash
   expect(rows[0]).toHaveTextContent("a3f9c21Use next for the redirectJS");
   expect(rows[1]).toHaveTextContent("7be0d44Add tests for inside()MK");
   expect(screen.getByRole("button", { name: "Compare a3f9c21^ to a3f9c21" })).toBeInTheDocument();
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), `commit&sha=${"a3f9c21".padEnd(40, "0")}`));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: `commit&sha=${firstSha}` })));
   await user.click(rows[1]!);
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), `commit&sha=${"7be0d44".padEnd(40, "0")}`));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: `commit&sha=${secondSha}` })));
   expect(screen.queryByRole("menu", { name: "Commit" })).toBeNull();
   expect(screen.getByRole("button", { name: "Compare 7be0d44^ to 7be0d44" })).toBeInTheDocument();
 });
 
 it("the Commit scope lists the commits, and a commit's comments show only on that commit", async () => {
   const user = userEvent.setup();
-  setup();
-  vi.spyOn(api, "commits").mockResolvedValue([{ sha: "a".repeat(40), author: "", date: "", subject: "First" }]);
+  setup().setCommits([{ sha: "a".repeat(40), author: "", date: "", subject: "First" }]);
   useComposerChips.getState().add("t", { id: "c", kind: "review", path: "auth/redirect.ts", line: 16, comment: "Here", excerpt: "x", sourceRevision: "diff:worktree", sourceCwd: "/repo" });
   await open();
   expect(await screen.findByRole("note", { name: "Review comment auth/redirect.ts:16" })).toBeInTheDocument();
@@ -203,8 +198,7 @@ it("the Commit scope lists the commits, and a commit's comments show only on tha
 });
 
 it("shows a Jujutsu checkout's change above the header", async () => {
-  setup();
-  vi.spyOn(api, "jjStatus").mockResolvedValue({ change_id: "kkmpptxz", commit_id: "a1b2c3", bookmarks: ["main"], description: "Fix it", conflict: false } as never);
+  setup().setJjStatus({ change_id: "kkmpptxz", commit_id: "a1b2c3", bookmarks: ["main"], description: "Fix it", conflict: false } as unknown as JjStatus);
   await open();
   expect(await screen.findByRole("note", { name: "Jujutsu change" })).toHaveTextContent("kkmpptxz");
 });
@@ -254,34 +248,34 @@ it("Ignore whitespace drops pairs that differ only in spacing", async () => {
 // changes-compare-menu
 it("changes-compare-menu: the pair is the base and the branch, and its menu picks the base of the Branch scope", async () => {
   const user = userEvent.setup();
-  const diff = setup();
+  const server = setup();
   await open();
   const pair = await screen.findByRole("button", { name: "Compare main to fix/login" });
   // The Working tree takes no base, so the pair is context only.
   expect(pair).toHaveAttribute("aria-disabled", "true");
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Branch" }));
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), "branch&base=main"));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
   await user.click(screen.getByRole("button", { name: "Compare main to fix/login" }));
   const menu = await screen.findByRole("menu", { name: "Compare" });
   expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["main", "develop", "fix/loginthis branch"]);
   expect([...menu.querySelectorAll(".menu-heading")].map((heading) => heading.textContent)).toEqual(["Base", "Compare with"]);
   expect(within(menu).getByRole("menuitem", { name: /^main/ })).toHaveAttribute("aria-current", "true");
   await user.click(within(menu).getByRole("menuitem", { name: "develop" }));
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), "branch&base=develop"));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=develop" })));
   expect(screen.getByRole("button", { name: "Compare develop to fix/login" })).toBeInTheDocument();
 });
 
 // changes-empty
 it("changes-empty: an empty Working tree says so in one line and offers the Branch scope", async () => {
   const user = userEvent.setup();
-  const diff = setup([]);
+  const server = setup([]);
   await open();
   expect(await screen.findByText("No changes in Working tree.")).toBeInTheDocument();
   expect(screen.getByText("Everything is committed.")).toBeInTheDocument();
   expect(screen.getByText(/^\+0/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show Branch changes" }));
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), "branch&base=main"));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
   expect(screen.getByRole("button", { name: "Scope: Branch" })).toBeInTheDocument();
 });
 
@@ -289,10 +283,7 @@ it("changes-empty: an empty Working tree says so in one line and offers the Bran
 it("changes-error: a failed read keeps the header, shows one error row with the reason in its tooltip and no old diff, and Try again reads again", async () => {
   const user = userEvent.setup();
   let fail = false;
-  const diff = setup(async () => {
-    if (fail) throw new ApiFailure("git_failed", "fatal: bad object", 500);
-    return [REDIRECT];
-  });
+  const server = setup(() => (fail ? apiError("git_failed", "fatal: bad object", 500) : [REDIRECT]));
   await open();
   await screen.findByRole("group", { name: "Patch" });
   fail = true;
@@ -305,13 +296,11 @@ it("changes-error: a failed read keeps the header, shows one error row with the 
   fail = false;
   await user.click(within(row).getByRole("button", { name: "Try again" }));
   await screen.findByRole("group", { name: "Patch" });
-  expect(diff.mock.calls.length).toBeGreaterThanOrEqual(3);
+  expect(server.diffCalls.length).toBeGreaterThanOrEqual(3);
 });
 
 it("shows a quiet Untrusted folder state without a red error banner or Try again when diff fails with folder_untrusted", async () => {
-  setup(async () => {
-    throw new ApiFailure("folder_untrusted", "Trust this folder before running an engine in it.", 403);
-  });
+  setup(() => apiError("folder_untrusted", "Trust this folder before running an engine in it.", 403));
   await open();
   expect(await screen.findByText("Untrusted folder")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -325,16 +314,15 @@ it("changes-loading: the header is usable at once and placeholder rows come only
   setup(() => new Promise<FileDiff[]>(() => undefined));
   await open();
   expect(screen.getByRole("status")).toHaveTextContent("Loading changes");
-  expect(document.querySelectorAll(".x2sk")).toHaveLength(0);
+  expect(document.querySelectorAll(".diff-placeholder")).toHaveLength(0);
   expect(screen.getByRole("button", { name: "View options" })).toBeEnabled();
-  await waitFor(() => expect(document.querySelectorAll(".x2sk")).toHaveLength(7), { timeout: 2000 });
+  await waitFor(() => expect(document.querySelectorAll(".diff-placeholder")).toHaveLength(7), { timeout: 2000 });
 });
 
 // changes-binary
 it("changes-binary: a binary file says it changed, with Open, and no sizes are made up", async () => {
   const user = userEvent.setup();
   setup([{ path: "assets/logo.png", status: "modified", additions: 0, deletions: 0, patch: "diff --git a/assets/logo.png b/assets/logo.png\nindex 1..2 100644\nBinary files a/assets/logo.png and b/assets/logo.png differ\n" }]);
-  vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "assets/logo.png", repository_path: "assets/logo.png" });
   await open();
   expect(await screen.findByText("Binary file changed.")).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Patch" })).toBeNull();
@@ -360,9 +348,7 @@ it("changes-rename: a rename names the new and the old path with its similarity,
 // changes-conflict
 it("changes-conflict: a conflict is listed first with a !, counted in the header and sent to the editor from one banner", async () => {
   const user = userEvent.setup();
-  setup([REDIRECT, { path: "auth/session.ts", status: "conflicted", additions: 0, deletions: 0, patch: "@@ -1,3 +1,3 @@\n <<<<<<< HEAD\n+  return \"/\"\n=======\n-  return \"/home\"\n>>>>>>> main\n" }]);
-  const opened = vi.spyOn(api, "openInEditor").mockResolvedValue(undefined);
-  vi.spyOn(api, "editors").mockResolvedValue([{ id: "code", name: "VS Code", launchable: true } as never]);
+  const server = setup([REDIRECT, { path: "auth/session.ts", status: "conflicted", additions: 0, deletions: 0, patch: "@@ -1,3 +1,3 @@\n <<<<<<< HEAD\n+  return \"/\"\n=======\n-  return \"/home\"\n>>>>>>> main\n" }]);
   await open();
   expect(await screen.findByText("1 conflict")).toBeInTheDocument();
   const rows = rowsOf();
@@ -370,7 +356,7 @@ it("changes-conflict: a conflict is listed first with a !, counted in the header
   expect(within(rows[0]!).getByLabelText("Conflicted")).toHaveClass("xg-bang");
   expect(screen.getByText(/Merge conflict in 1 file\. Resolve them in the editor, then refresh\./)).toBeInTheDocument();
   await user.click(screen.getAllByRole("button", { name: "Open in editor" })[0]!);
-  await waitFor(() => expect(opened).toHaveBeenCalledWith("t", expect.objectContaining({ path: "." })));
+  await waitFor(() => expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "." })));
 });
 
 // changes-huge
@@ -430,9 +416,8 @@ it("a match in another file opens that file", async () => {
 // changes-markdown-rendered
 it("changes-markdown-rendered: a Markdown file offers Rendered and Source, remembered, and says comments are off while rendered", async () => {
   const user = userEvent.setup();
-  setup([{ path: "docs/login.md", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n # Login\n+Sign in.\n" }]);
-  vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "docs/login.md", repository_path: "docs/login.md" });
-  const read = vi.spyOn(await import("../api"), "readThreadFile").mockResolvedValue({ content: "# Login\n\nSign in.\n", binary: false, truncated: false, size: 3, revision: "r" } as never);
+  const server = setup([{ path: "docs/login.md", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n # Login\n+Sign in.\n" }])
+    .onFile(() => ({ content: "# Login\n\nSign in.\n", binary: false, truncated: false, size: 3, revision: "r" }) as unknown as FileContent);
   await open();
   const toggle = screen.getByRole("radiogroup", { name: "View" });
   expect(within(toggle).getByRole("radio", { name: "Source" })).toBeChecked();
@@ -441,13 +426,13 @@ it("changes-markdown-rendered: a Markdown file offers Rendered and Source, remem
   expect(await screen.findByRole("heading", { name: "Login" })).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Patch" })).toBeNull();
   expect(screen.getByRole("radiogroup", { name: "View" })).toHaveAttribute("title", "Switch to Source to comment on lines");
-  expect(read).toHaveBeenCalled();
+  expect(server.fileReadCalls.length).toBeGreaterThanOrEqual(1);
 });
 
 it("a Markdown file of a Commit scope has no Rendered, since the checkout is not that commit", async () => {
   const user = userEvent.setup();
-  setup([{ path: "docs/login.md", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n # Login\n+Sign in.\n" }]);
-  vi.spyOn(api, "commits").mockResolvedValue([{ sha: "a".repeat(40), author: "", date: "", subject: "First" }]);
+  setup([{ path: "docs/login.md", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n # Login\n+Sign in.\n" }])
+    .setCommits([{ sha: "a".repeat(40), author: "", date: "", subject: "First" }]);
   await open();
   expect(screen.getByRole("radiogroup", { name: "View" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
@@ -607,18 +592,16 @@ it("offers Create pull request in the foot, and not outside a Git repository", a
 });
 
 it("hides Create pull request where the header's Git menu hides, outside a Git repository", async () => {
-  setup();
-  vi.spyOn(api, "branches").mockRejectedValue(new Error("not a git repository"));
+  const server = setup().setBranches(apiError("not_git", "not a git repository", 400));
   await open();
-  await waitFor(() => expect(api.branches).toHaveBeenCalled());
+  await waitFor(() => expect(server.branchesCalls.length).toBeGreaterThanOrEqual(1));
   expect(screen.queryByRole("button", { name: "Create pull request" })).toBeNull();
   // With no branches to name, the pair is not drawn either.
   expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
 });
 
 it("offers Create pull request from the branch once the working tree is clean after a commit", async () => {
-  setup(undefined);
-  vi.spyOn(api, "diff").mockImplementation(async (_thread, _signal, scope) => (String(scope).startsWith("branch") ? [REDIRECT] : []));
+  setup((req) => (req.scope === "branch" ? [REDIRECT] : []));
   await open();
   expect(await screen.findByText("No changes in Working tree.")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Create pull request" })).toBeInTheDocument();
@@ -635,7 +618,6 @@ it("keeps Create pull request when Hide test files filters a test-only change ou
 it("revealing a file opens it in the view", async () => {
   window.history.replaceState(null, "", "#/threads/t");
   setup();
-  vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "auth/redirect.test.ts", repository_path: "auth/redirect.test.ts" });
   await open();
   act(() => useUi.getState().revealDiff("auth/redirect.test.ts", { threadId: "t", cwd: "/repo" }));
   await waitFor(() => expect(screen.getByRole("button", { name: /^Modified auth\/redirect\.test\.ts/ })).toHaveAttribute("aria-current", "true"));
@@ -663,25 +645,19 @@ it("changes-file-menu: the ⋯ on a file's header offers an internal tab, extern
 
 it("a file's ⋯ menu copies the path and opens the file in the editor", async () => {
   const user = userEvent.setup();
-  setup();
-  const write = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: write } });
-  vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "auth/redirect.ts", repository_path: "auth/redirect.ts" });
-  vi.spyOn(api, "editors").mockResolvedValue([{ id: "code", name: "VS Code", launchable: true } as never]);
-  const opened = vi.spyOn(api, "openInEditor").mockResolvedValue(undefined);
+  const server = setup();
+  const copied: string[] = [];
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: async (text: string) => { copied.push(text); } } });
   await open();
   await user.click(screen.getByRole("button", { name: "Actions for auth/redirect.ts" }));
   await user.click(await screen.findByRole("menuitem", { name: "Copy path" }));
-  expect(write).toHaveBeenCalledWith("auth/redirect.ts");
+  expect(copied).toEqual(["auth/redirect.ts"]);
   await user.click(screen.getByRole("button", { name: "Actions for auth/redirect.ts" }));
   await user.click(await screen.findByRole("menuitem", { name: "Open in editor" }));
-  await waitFor(() => expect(opened).toHaveBeenCalledWith("t", expect.objectContaining({ path: "auth/redirect.ts" })));
+  await waitFor(() => expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "auth/redirect.ts" })));
 });
 
 // changes-more-files
-const MANY = (count: number): FileDiff[] =>
-  Array.from({ length: count }, (_, at) => ({ path: `src/f-${String(at).padStart(3, "0")}.ts`, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n-a\n+b${at}\n` }));
-
 it("keeps a manually opened file when returning with Collapse all files on", async () => {
   setup();
   useUi.getState().setPrefs({ diffFilesCollapsed: true });
@@ -740,7 +716,6 @@ it("changes-more-files: a long list shows 50 files, says how many are not shown 
 it("a file revealed past the first 50 opens in the list", async () => {
   window.history.replaceState(null, "", "#/threads/t");
   setup(MANY(62));
-  vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "src/f-058.ts", repository_path: "src/f-058.ts" });
   await open();
   await screen.findByRole("group", { name: "Changed files" });
   act(() => useUi.getState().revealDiff("src/f-058.ts", { threadId: "t", cwd: "/repo" }));
@@ -763,13 +738,13 @@ it("a find match past the first 50 opens that file in the list", async () => {
 
 it("an empty scope says so and links to the nearest scope", async () => {
   const user = userEvent.setup();
-  const diff = setup([]);
+  const server = setup([]);
   await open();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Commit" }));
   expect(await screen.findByText("No changes in Commit.")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show Branch changes" }));
-  await waitFor(() => expect(diff).toHaveBeenCalledWith("t", expect.any(AbortSignal), "branch&base=main"));
+  await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
 });
 
 it.each(["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.lock", "dist/app.min.js", "web/styles.min.css"])(
@@ -888,9 +863,7 @@ it("comments are reachable by keyboard: the arrows carry focus to a line's butto
 // E19: a turn's change list is read-only per file; the only restore is the whole-turn one, and it asks first.
 it("a turn shows its files without a per-file restore, and the whole-turn restore changes nothing until confirmed", async () => {
   const user = userEvent.setup();
-  setup();
-  vi.spyOn(api, "checkpoints").mockResolvedValue([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
-  const restore = vi.spyOn(api, "restoreWorkspace").mockResolvedValue(undefined);
+  const server = setup().setCheckpoints([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
   await open();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Turn" }));
@@ -900,15 +873,14 @@ it("a turn shows its files without a per-file restore, and the whole-turn restor
   expect(restoreButtons).toEqual(["Restore files to before this response"]);
   await user.click(screen.getByRole("button", { name: "Restore files to before this response" }));
   expect(await screen.findByRole("dialog", { name: "Restore files?" })).toBeInTheDocument();
-  expect(restore).not.toHaveBeenCalled();
+  expect(server.restoreCalls).toHaveLength(0);
 });
 
 // multi-repository thread: files grouped by repository, and nothing changes for any other thread
 it("groups the files by repository only when the service reports repositories for the thread, reading each repository's diff with its own repo_id", async () => {
-  const diff = setup();
   const feed: FileDiff = { path: "calendar/feed.ts", status: "modified", additions: 3, deletions: 0, patch: "@@ -1,1 +1,4 @@\n same\n+a\n+b\n+c\n" };
   // The service answers one repository's files per read: the primary (the project's id) with no repo_id, the other with its own.
-  diff.mockImplementation(async (_thread, _signal, _scope, repoId) => (repoId === "p" ? [feed] : [REDIRECT, TEST]));
+  const server = setup((req) => (req.repoId === "p" ? [feed] : [REDIRECT, TEST]));
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "e", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
   const { createReposMock } = await import("../../../../mock/repos");
   const { setReposApi } = await import("../../repos");
@@ -921,15 +893,15 @@ it("groups the files by repository only when the service reports repositories fo
     await waitFor(() => expect(rowsOf()).toHaveLength(3));
     expect(screen.getByRole("heading", { name: /orbyn-engineering/ })).toBeVisible();
     expect(screen.getByRole("heading", { name: /orbyn-planner/ })).toBeVisible();
-    expect(diff.mock.calls.some((call) => call[3] === "p")).toBe(true);
-    expect(diff.mock.calls.some((call) => call[3] === "e")).toBe(false);
+    expect(server.diffCalls.some((call) => call.repoId === "p")).toBe(true);
+    expect(server.diffCalls.some((call) => call.repoId === "e")).toBe(false);
   } finally {
     setReposApi(null);
   }
 });
 
 it("does not read an untrusted repository's diff, and lists the rest", async () => {
-  const diff = setup();
+  const server = setup();
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "e", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
   const { createReposMock } = await import("../../../../mock/repos");
   const { setReposApi } = await import("../../repos");
@@ -941,7 +913,7 @@ it("does not read an untrusted repository's diff, and lists the rest", async () 
     await open();
     expect(await screen.findByRole("heading", { name: /orbyn-engineering/ })).toBeVisible();
     expect(rowsOf()).toHaveLength(2);
-    expect(diff.mock.calls.some((call) => call[3] === "p")).toBe(false);
+    expect(server.diffCalls.some((call) => call.repoId === "p")).toBe(false);
   } finally {
     setReposApi(null);
   }
@@ -956,8 +928,7 @@ it("keeps one flat list for a thread the service reports no repositories for", a
 
 it("tells two README.md files in different repositories apart: one is open, its header names the repository, and picking the other opens that one", async () => {
   const readme = (line: string): FileDiff => ({ path: "README.md", status: "modified", additions: 1, deletions: 0, patch: `@@ -1,1 +1,2 @@\n same\n+${line}\n` });
-  const diff = setup();
-  diff.mockImplementation(async (_thread, _signal, _scope, repoId) => [readme(repoId === "p" ? "planner line" : "engineering line")]);
+  setup((req) => [readme(req.repoId === "p" ? "planner line" : "engineering line")]);
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "e", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
   const { createReposMock } = await import("../../../../mock/repos");
   const { setReposApi } = await import("../../repos");
@@ -994,8 +965,7 @@ it("clamps the commit picker width to fit inside a 390px viewport", async () => 
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
   try {
     const user = userEvent.setup();
-    setup(undefined, { width: 390 });
-    vi.spyOn(api, "commits").mockResolvedValue([
+    setup(undefined, { width: 390 }).setCommits([
       { sha: "a3f9c21".padEnd(40, "0"), author: "Jo Smith", date: new Date().toISOString(), subject: "Use next for the redirect" },
     ]);
     await open();
@@ -1006,4 +976,84 @@ it("clamps the commit picker width to fit inside a 390px viewport", async () => 
   } finally {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
   }
+});
+
+it("switches between Line and Semantic diff modes, handles Line diff fallback, and jumps to line or switches back to Line mode", async () => {
+  const user = userEvent.setup();
+  const server = setup()
+    .setSemDiff({
+      available: true,
+      local_only: true,
+      version: "0.4.2",
+      range: null,
+      staged: false,
+      summary: { file_count: 1, added: 0, modified: 1, deleted: 0, renamed: 0, moved: 0, reordered: 0, total: 1 },
+      changes: [
+        {
+          entity_id: "e1",
+          change_type: "modified",
+          entity_type: "function",
+          entity_name: "after",
+          file_path: "auth/redirect.ts",
+          old_file_path: null,
+          old_entity_name: null,
+          start_line: 14,
+          end_line: 18,
+          old_start_line: 14,
+          old_end_line: 17,
+          structural_change: true,
+        },
+      ],
+      fallback_reason: null,
+    })
+    .setSemImpact({
+      available: true,
+      local_only: true,
+      version: "0.4.2",
+      target: "after",
+      tests_only: false,
+      affected_entities: [
+        { entity_id: "c1", entity_type: "function", name: "callWithoutLine", file_path: "auth/redirect.test.ts", start_line: null, end_line: null },
+      ],
+      affected_tests: [],
+      affected_files: ["auth/redirect.test.ts"],
+      fallback_reason: null,
+    });
+  useWorkspace.setState({
+    threads: {
+      t: { id: "t", project_id: "p1", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never,
+    },
+  });
+
+  await open();
+  await user.click(screen.getByRole("button", { name: "Semantic" }));
+  expect(await screen.findByText("after")).toBeInTheDocument();
+
+  // Jumping with a line number opens the file in the editor at that line.
+  await user.click(screen.getByRole("button", { name: /Jump to after at L14/ }));
+  await waitFor(() =>
+    expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "auth/redirect.ts", line: 14 })),
+  );
+
+  // Jumping to a caller with line == null switches back to Line mode and selects that file.
+  await user.click(screen.getByRole("button", { name: "Callers" }));
+  await user.click(await screen.findByRole("button", { name: /auth\/redirect\.test\.ts/ }));
+  expect(await screen.findByRole("group", { name: "Changed files" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Patch" })).toHaveTextContent("new test");
+
+  // Switching to Semantic when sem is unavailable offers Line diff fallback.
+  server.queueSemDiff({
+    available: false,
+    local_only: true,
+    version: null,
+    range: null,
+    staged: false,
+    summary: { file_count: 0, added: 0, modified: 0, deleted: 0, renamed: 0, moved: 0, reordered: 0, total: 0 },
+    changes: [],
+    fallback_reason: "sem binary not found",
+  });
+  await user.click(screen.getByRole("button", { name: "Semantic" }));
+  const note = await screen.findByRole("note", { name: /Graceful fallback/ });
+  await user.click(within(note).getByRole("button", { name: "Line diff" }));
+  expect(await screen.findByRole("group", { name: "Changed files" })).toBeInTheDocument();
 });

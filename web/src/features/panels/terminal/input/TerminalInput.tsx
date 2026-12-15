@@ -236,7 +236,12 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     const meta = event.metaKey || event.ctrlKey;
-    if (meta && event.key === "/") {
+    const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+    const clearMod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (clearMod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      controlsOf(keyOf)?.clear();
+    } else if (meta && event.key === "/") {
       event.preventDefault();
       setMode(MODES[(MODES.findIndex((entry) => entry.mode === mode) + 1) % MODES.length]?.mode ?? "suggest");
     } else if (event.ctrlKey && event.key.toLowerCase() === "r") {
@@ -308,11 +313,11 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           >
             {`Prompt to ${engine.name}`}
           </button>
-        ) : (
+        ) : route.target === "engine" || route.target === "blocked" ? (
           <span className="term-input-chip" data-target={route.target}>
-            {route.target === "engine" ? `Prompt to ${engine.name}` : route.target === "blocked" ? "Not sent" : "Shell"}
+            {route.target === "engine" ? `Prompt to ${engine.name}` : "Not sent"}
           </span>
-        )}
+        ) : null}
         <button type="button" className="text-action term-input-history" onClick={() => setSearching("shell")}>
           <History size={14} aria-hidden /> History
         </button>
@@ -432,7 +437,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           </button>
         ) : null}
         <span className="term-input-hints">
-          {route.target === "engine" ? "Enter sends" : "Enter runs"} · Shift+Enter new line · Tab complete · Ctrl+R history · Ctrl+/ mode
+          {route.target === "engine" ? "↵ Send" : "↵ Run"} · {typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘K Clear" : "Ctrl+K Clear"}
         </span>
       </p>
     </div>
