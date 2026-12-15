@@ -4,7 +4,7 @@ import type { AccountView } from "../../generated/AccountView";
 import { navigate } from "../../product/state/route";
 import type { AccountDevice } from "../../generated/AccountDevice";
 import { accountApi } from "./api";
-import { ComputeStatus } from "./ComputeStatus";
+import { ComputeStatus } from "./compute/ComputeStatus";
 import { DeviceRows, DevicesNote } from "./DeviceRows";
 import { pauseInfo } from "./pauseCopy";
 import { deviceSyncedAt, isSyncing, syncRowText } from "./syncCopy";

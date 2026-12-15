@@ -1,12 +1,12 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import type { AccountCompute } from "../../generated/AccountCompute";
-import type { AccountView } from "../../generated/AccountView";
-import { installMockFetch } from "../../test-support";
-import { accountApi } from "./api";
-import { announceAccountChange } from "./changes";
-import { SignedInPage } from "./SignedInPage";
+import type { AccountCompute } from "../../../generated/AccountCompute";
+import type { AccountView } from "../../../generated/AccountView";
+import { installMockFetch } from "../../../test-support";
+import { accountApi } from "../api";
+import { announceAccountChange } from "../changes";
+import { SignedInPage } from "../SignedInPage";
 
 const snapshot: AccountCompute = {
   active_nodes: 3, total_nodes: 17, ready_nodes: 4, queued_jobs: 7, running_shards: 18, paused: false,

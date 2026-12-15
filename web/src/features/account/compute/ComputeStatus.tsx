@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { AccountCompute } from "../../generated/AccountCompute";
-import { useRefreshOn } from "../../lib/dataRefresh";
-import { NativeButton } from "../../ui/native";
-import { accountApi } from "./api";
-import { Failure } from "./Card";
-import { onAccountChange } from "./changes";
+import type { AccountCompute } from "../../../generated/AccountCompute";
+import { useRefreshOn } from "../../../lib/dataRefresh";
+import { NativeButton } from "../../../ui/native";
+import { accountApi } from "../api";
+import { Failure } from "../Card";
+import { onAccountChange } from "../changes";
 
 type Snapshot = "idle" | "loading" | "error" | AccountCompute;
 
