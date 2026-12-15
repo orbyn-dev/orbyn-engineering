@@ -2,11 +2,10 @@
 //! repository records.
 
 pub mod attribution;
-pub mod branch_names;
+pub use orbyn_scm::branch_names;
 pub mod forge;
-pub mod git;
-mod hunk_staging;
-pub mod jj;
+pub use orbyn_scm::git;
+pub use orbyn_scm::jj;
 pub mod pull_guides;
 pub mod repository;
 pub mod scm;

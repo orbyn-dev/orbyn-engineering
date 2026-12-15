@@ -7,7 +7,7 @@ mod style;
 use std::path::Path;
 
 use orbyn_contracts::{GitAction, ModelSelection, Thread};
-use serde::Deserialize;
+use orbyn_scm::commit_text::{commit_reply, pull_reply};
 use serde_json::json;
 
 use crate::app::Core;
@@ -22,89 +22,8 @@ pub(crate) fn validate_style(value: &serde_json::Value) -> Result<()> {
     style::parse(value).map(|_| ())
 }
 
-const REPLY_BYTES: usize = 32 * 1024;
-
 fn invalid(message: &str) -> CoreError {
     CoreError::Invalid(message.into())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CommitText {
-    subject: String,
-    body: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PullText {
-    title: String,
-    body: String,
-}
-
-fn subject(value: &str) -> Result<()> {
-    if value.trim().is_empty() || value.chars().count() > 72 || value.chars().any(char::is_control)
-    {
-        return Err(invalid(
-            "The engine returned an invalid subject. Enter text manually.",
-        ));
-    }
-    Ok(())
-}
-
-/// The JSON inside a reply. Claude often wraps it in one Markdown fence, with
-/// or without a `json` tag. Only a fence around the whole reply is unwrapped;
-/// text around it, or a second block, leaves what JSON parsing then refuses. A
-/// fence inside a JSON string, such as a code block in a description, stays.
-fn unfenced(reply: &str) -> &str {
-    let trimmed = reply.trim();
-    let Some(rest) = trimmed.strip_prefix("```") else {
-        return trimmed;
-    };
-    let Some((tag, body)) = rest.split_once('\n') else {
-        return trimmed;
-    };
-    let tag = tag.trim();
-    if !(tag.is_empty() || tag.eq_ignore_ascii_case("json")) {
-        return trimmed;
-    }
-    let Some(body) = body.trim_end().strip_suffix("```") else {
-        return trimmed;
-    };
-    body.trim()
-}
-
-fn commit_reply(reply: &str) -> Result<String> {
-    if reply.len() > REPLY_BYTES {
-        return Err(invalid("The engine returned too much text."));
-    }
-    let text: CommitText = serde_json::from_str(unfenced(reply))
-        .map_err(|_| invalid("The engine returned invalid commit text. Enter text manually."))?;
-    subject(&text.subject)?;
-    if text.body.contains('\0') {
-        return Err(invalid("The engine returned invalid commit text."));
-    }
-    Ok(if text.body.trim().is_empty() {
-        text.subject
-    } else {
-        format!("{}\n\n{}", text.subject, text.body)
-    })
-}
-
-fn pull_reply(reply: &str) -> Result<PullText> {
-    if reply.len() > REPLY_BYTES {
-        return Err(invalid("The engine returned too much text."));
-    }
-    let text: PullText = serde_json::from_str(unfenced(reply)).map_err(|_| {
-        invalid("The engine returned invalid pull request text. Enter text manually.")
-    })?;
-    subject(&text.title)?;
-    if text.body.trim().is_empty() || text.body.contains('\0') {
-        return Err(invalid(
-            "The engine returned an empty or invalid description.",
-        ));
-    }
-    Ok(text)
 }
 
 pub(crate) struct PreparedWriting {
