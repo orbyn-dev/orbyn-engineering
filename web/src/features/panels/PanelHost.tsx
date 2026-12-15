@@ -12,7 +12,7 @@ import { EditorTitleExtras } from "./editor/EditorTitleExtras";
 import { SaveChangesDialog } from "./editor/SaveChangesDialog";
 import { isDirty, saveSession, sessionOfTab, useEditorSessions, type EditorSession } from "./editor/editorSessions";
 import { useFileTabMenu, withFileItems } from "./editor/useFileTabMenu";
-import { useFileTabNames } from "../workspace";
+import { threadPathOf, useExplorer, useFileTabNames } from "../workspace";
 import { useWorkspace } from "../../product/state/workspace";
 import { api } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
@@ -81,9 +81,27 @@ export function PanelHost({
   const phone = useLayoutWidth() === "phone";
   const crewPreview = useCrewPreview();
   const devicesShown = devices.state === "ready" && devices.enabled, waiting = useAgentWaiting(devicesShown);
+  const explorerTab = order.some((id) => {
+    const file = isFileTab(id) ? parseFileTab(id) : null;
+    return file?.kind === "explorer" && file.projectId === thread.project_id;
+  });
+  const checkout = useExplorer((state) => explorerTab ? state.worktrees[thread.project_id] : undefined);
+  useLayoutEffect(() => {
+    if (explorerTab && !checkout) void useExplorer.getState().loadWorktrees(thread.project_id, { thread: thread.id });
+  }, [explorerTab, checkout, thread.id, thread.project_id]);
   const rowIds = useMemo(
-    () => order.filter((id) => isDynamicTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "crew" || crewPreview))),
-    [order, closedTabs, devicesShown, crewPreview],
+    () => order.filter((id) => {
+      const file = isFileTab(id) ? parseFileTab(id) : null;
+      if (file?.kind === "worktree") return false;
+      if (file?.kind === "explorer") {
+        if (file.projectId !== thread.project_id || file.repoId || !checkout?.data || checkout.loading
+          || checkout.error || checkout.data.project_id !== thread.project_id) return false;
+        const row = checkout.data.worktrees.find((entry) => entry.id === file.worktreeId);
+        return !!row && row.read_only_reason !== "missing" && threadPathOf(row.path, thread.cwd, file.path) !== null;
+      }
+      return isDynamicTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "crew" || crewPreview));
+    }),
+    [order, closedTabs, devicesShown, crewPreview, checkout, thread.project_id, thread.cwd],
   );
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);

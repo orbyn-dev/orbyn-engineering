@@ -1,30 +1,23 @@
 import { X } from "lucide-react";
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
-import { fileName, isFileTab, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
+import { isFileTab, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useFileTabNames } from "../workspace";
-import { EditorTitleExtras } from "./editor/EditorTitleExtras";
 import { FileTab } from "./files/FileTab";
 import { PanelResizer } from "./PanelHost";
 import { PANEL_DEFAULT } from "./strip/panelWidth";
 import { PanelTabBar } from "./strip/PanelTabBar";
 import { tabOf } from "./strip/tabs";
 
-/** The title line of the open file: its name and the worktree it is in. */
+/** The tab already names the file. Keep only the owning project and checkout here. */
 function Title({ tab }: { tab: FileTabId }) {
   const target = parseFileTab(tab);
   const placed = target && (target.kind === "explorer" || target.kind === "worktree") ? target : null;
   const names = useFileTabNames(placed ? placed.projectId : "", placed ? placed.worktreeId : "", null);
   const subtitle = !names.worktree ? null : names.project ? `${names.project} · ${names.worktree}` : names.worktree;
-  return (
-    <div className="ctx-title">
-      <b>{target?.kind === "explorer" ? fileName(target.path) : tabOf(tab).label}</b>
-      {subtitle ? <span className="ctx-sub">{subtitle}</span> : null}
-      <EditorTitleExtras threadId={null} tabId={tab} onSave={() => undefined} />
-    </div>
-  );
+  return subtitle ? <div className="ctx-title"><span className="ctx-sub">{subtitle}</span></div> : null;
 }
 
 /**
@@ -34,10 +27,9 @@ function Title({ tab }: { tab: FileTabId }) {
  */
 const fileDomId = (id: string) => `f${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}`;
 
-export function FilePanelAside() {
+export function FilePanelAside({ files }: { files: FileTabId[] }) {
   const ideIntegrated = useUi((state) => state.ideIntegrated);
   const open = useUi((state) => state.panelOpen);
-  const order = useUi((state) => state.panelTabOrder);
   const chosen = useUi((state) => state.panelTab);
   const width = useUi((state) => state.panelWidth);
   const closePanel = useUi((state) => state.closePanel);
@@ -45,7 +37,6 @@ export function FilePanelAside() {
   const openFileTab = useUi((state) => state.openFileTab);
   const layout = useLayoutWidth();
   const list = useRef<HTMLDivElement>(null);
-  const files = order.filter(isFileTab);
   // The chosen surface may be one of a thread's the panel cannot show here; the first file stands in.
   const tab = files.find((id) => id === chosen) ?? files[0] ?? null;
   const shown = !ideIntegrated && open && tab !== null;
@@ -142,9 +133,10 @@ export function FilePanelAside() {
 export function WithFilePanel({ children }: { children: ReactNode }) {
   const ideIntegrated = useUi((state) => state.ideIntegrated);
   const open = useUi((state) => state.panelOpen);
-  const hasFileTab = useUi((state) => state.panelTabOrder.some(isFileTab));
+  const order = useUi((state) => state.panelTabOrder);
+  const files = order.filter(isFileTab);
   const layout = useLayoutWidth();
-  const shown = !ideIntegrated && open && hasFileTab;
+  const shown = !ideIntegrated && open && files.length > 0;
   if (!shown) return <>{children}</>;
   const sheet = !ideIntegrated && layout === "phone";
   return (
@@ -152,7 +144,7 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
       <div className="thread-main" hidden={sheet}>
         {children}
       </div>
-      <FilePanelAside />
+      <FilePanelAside files={files} />
     </div>
   );
 }

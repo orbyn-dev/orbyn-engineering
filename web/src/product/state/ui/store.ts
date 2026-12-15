@@ -7,6 +7,7 @@ import {
   RIGHT_TAB_IDS,
   defaultOrder,
   isDynamicTab,
+  isFileTab,
   withTab,
   type ContextTab,
   type PaletteStart,
@@ -360,7 +361,17 @@ export const useUi = create<UiState>((set, get) => {
       const state = get();
       if (state.layoutKey !== DRAFT_LAYOUT) return;
       const { [DRAFT_LAYOUT]: _draft, ...others } = state.layouts;
-      set({ layouts: others, layoutKey: threadId });
+      // The draft can hold previews for several checkouts. Never turn one of those or a legacy
+      // ownerless path into an editable tab on the newly created thread.
+      const hasFiles = state.panelTabOrder.some(isFileTab);
+      set({
+        layouts: hasFiles ? withLayout(others, DRAFT_LAYOUT, currentLayout(state)) : others,
+        layoutKey: threadId,
+        ...(hasFiles ? {
+          panelTabOrder: state.panelTabOrder.filter((id) => !isFileTab(id)),
+          panelTab: isFileTab(state.panelTab) ? null : state.panelTab,
+        } : {}),
+      });
       savePrefs();
     },
     ideIntegrated: false,

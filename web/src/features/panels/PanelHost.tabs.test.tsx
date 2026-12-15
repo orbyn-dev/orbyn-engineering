@@ -1376,3 +1376,12 @@ describe("WithFilePanel unified PanelTabBar", () => {
     expect(useUi.getState().panelOpen).toBe(false);
   });
 });
+
+it("keeps a restored explorer preview from another project out of active Chat", () => {
+  const other = fileTabId({ kind: "explorer", projectId: "foreign", worktreeId: "main", path: "foreign.ts" });
+  useUi.setState({ panelTabOrder: [other, "diff"], panelTab: other });
+  panel();
+  expect(screen.queryByRole("tab", { name: "foreign.ts" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+  expect(useUi.getState().panelTabOrder).toContain(other);
+});

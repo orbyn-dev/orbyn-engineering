@@ -5,7 +5,7 @@ export type Selection = { project: string; repo?: string; worktree?: string; rev
 export type SavedTab = { path: string; point?: Point; text?: string; base?: string };
 type SavedView = { active: string | null; second: string | null; tabs: SavedTab[]; terminal: boolean; tool: Tool | null; width: number };
 type View = Omit<SavedView, "tabs"> & { docs: Document[] };
-const MAX_TABS = 16;
+const MAX_TABS = 20;
 const MAX_DRAFT = 128 * 1024;
 const MAX_TOTAL = 512 * 1024;
 
@@ -53,11 +53,20 @@ export function safeDraft(path: string, text: string) {
 export const unavailableDraft = (doc: Document) => !doc.file.revision && doc.recoveryBase !== undefined;
 export const hasEdits = (doc: Document) => doc.text !== doc.file.content || unavailableDraft(doc);
 
-export function saveView(id: string, view: View, positions: Map<string, Point>) {
+export function saveView(id: string, view: View, positions: Map<string, Point>, pending: readonly SavedTab[] = []) {
   let remaining = MAX_TOTAL;
   const tabs: SavedTab[] = [];
   let complete = true;
-  const documents = [...view.docs].sort((a, b) => Number(hasEdits(b)) - Number(hasEdits(a)));
+  // Re-saving a live edit during background restoration must not erase the unread drafts.
+  // Pending entries have already passed previousView's path, text and revision checks.
+  const documents = [...view.docs].sort((a, b) => Number(hasEdits(b)) - Number(hasEdits(a))
+    || Number(b.file.path === view.active) - Number(a.file.path === view.active));
+  for (const tab of pending) {
+    if (tab.text === undefined || protectedPath(tab.path) || !safeDraft(tab.path, tab.text)) continue;
+    if (tabs.length >= MAX_TABS || tab.text.length > remaining) { complete = false; continue; }
+    tabs.push(tab);
+    remaining -= tab.text.length;
+  }
   for (const doc of documents) {
     const { file, text, recoveryBase } = doc;
     const edited = hasEdits(doc);
@@ -75,6 +84,13 @@ export function saveView(id: string, view: View, positions: Map<string, Point>) 
     }
     tabs.push(tab);
   }
+  for (const tab of pending) {
+    if (tabs.length >= MAX_TABS) break;
+    if (tab.text === undefined && !protectedPath(tab.path)) tabs.push(tab);
+  }
+  // Prioritise the active and dirty tabs for admission only. Preserve the strip order on disk.
+  const order = new Map([...view.docs.map(doc => doc.file.path), ...pending.map(tab => tab.path)].map((path, index) => [path, index]));
+  tabs.sort((a, b) => order.get(a.path)! - order.get(b.path)!);
   const open = (path: string | null) => tabs.some(tab => tab.path === path) ? path : null;
   const snapshot: SavedView = { tabs, active: open(view.active), second: open(view.second),
     tool: view.tool, terminal: view.terminal, width: view.width };

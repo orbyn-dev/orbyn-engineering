@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
-import { isFileTab, useUi } from "../../product/state/ui";
+import { useExplorer } from "../../features/workspace";
+import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
+import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { redirect, routeHref, type Route } from "../../product/state/route";
@@ -46,21 +48,46 @@ const LazyFilePanelAside = lazy(() =>
   import("../../features/panels/FilePanel").then((module) => ({ default: module.FilePanelAside })),
 );
 
-function FilePanelGate({ children }: { children: ReactNode }) {
+export function FilePanelGate({ children, projectId }: { children: ReactNode; projectId?: string }) {
+  const [draft, setDraft] = useState<PreviewScope | null>(null);
+  const scope = projectId ? { projectId, reuse: null } : draft;
   const ideIntegrated = useUi((state) => state.ideIntegrated);
   const open = useUi((state) => state.panelOpen);
-  const hasFileTab = useUi((state) => state.panelTabOrder.some(isFileTab));
+  const order = useUi((state) => state.panelTabOrder);
+  const owner = open && !ideIntegrated && scope && order.some((id) => {
+    const target = isFileTab(id) ? parseFileTab(id) : null;
+    return target?.kind === "explorer" && !target.repoId && target.projectId === scope.projectId;
+  }) ? scope.projectId : null;
+  const kept = useExplorer((state) => owner ? state.worktrees[owner] : undefined);
+  // Never mount a saved tab from a previous visit until the current checkout list confirms it.
+  const visit = useMemo(() => ({ owner }), [owner]);
+  const [verified, setVerified] = useState<typeof visit>();
+  useEffect(() => {
+    if (!owner) return;
+    let active = true;
+    const explorer = useExplorer.getState();
+    const refresh = () => explorer.loadWorktrees(owner, { thread: null, refresh: true });
+    // A fast A → B → A can share the first A request. Drain it before verifying this visit.
+    const inFlight = explorer.worktrees[owner]?.loading;
+    void refresh().then(async () => {
+      if (active && inFlight) await refresh();
+      if (active) setVerified(visit);
+    });
+    return () => { active = false; };
+  }, [owner, visit]);
+  const files = visit === verified && scope && owner && !kept?.loading && !kept?.error && kept?.data?.project_id === owner
+    ? previewFiles(order, scope, kept.data.worktrees) : [];
   const layout = useLayoutWidth();
-  const shown = !ideIntegrated && open && hasFileTab;
+  const shown = files.length > 0;
   const sheet = shown && layout === "phone";
   return (
     <div className={shown ? "thread-layout" : undefined} style={shown ? undefined : { display: "contents" }}>
       <div className={shown ? "thread-main" : undefined} style={shown ? undefined : { display: "contents" }} hidden={sheet}>
-        {children}
+        <DraftPreviewScope.Provider value={setDraft}>{children}</DraftPreviewScope.Provider>
       </div>
       {shown ? (
         <Suspense fallback={null}>
-          <LazyFilePanelAside />
+          <LazyFilePanelAside files={files} />
         </Suspense>
       ) : null}
     </div>
@@ -120,9 +147,9 @@ export function RouteView({
     </ScreenBoundary>
   );
   if (route.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
-  if (route.name === "pulls") return <FilePanelGate><QueueScope key="pulls">{page}</QueueScope></FilePanelGate>;
+  if (route.name === "pulls") return <QueueScope key="pulls">{page}</QueueScope>;
   return route.name === "home" || route.name === "new" || route.name === "project" ? (
-    <FilePanelGate>{page}</FilePanelGate>
+    <FilePanelGate key={routeHref(route)} {...(route.name === "project" ? { projectId: route.projectId } : {})}>{page}</FilePanelGate>
   ) : (
     page
   );
