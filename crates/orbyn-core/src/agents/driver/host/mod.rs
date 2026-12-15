@@ -19,6 +19,7 @@ mod acp;
 pub mod cursor;
 mod delta;
 mod driver;
+mod muse_opencode;
 mod options;
 mod outcome;
 mod pi;

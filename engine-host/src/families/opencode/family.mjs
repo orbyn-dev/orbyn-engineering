@@ -2,11 +2,9 @@ import { randomBytes } from "node:crypto";
 import { parseCompactCommand, withTimeout } from "../shared.mjs";
 import {
   ASK_EVERYTHING,
-  CONNECT_TIMEOUT_MS,
   HISTORY_BUDGET_BYTES,
   HISTORY_MAX_PAGES,
   HISTORY_PAGE,
-  INFO_TIMEOUT_MS,
   MAX_HOLD_MS,
   MODELS_TIMEOUT_MS,
   SDK_VERSION,
@@ -16,20 +14,40 @@ import {
   contextUsed,
   fieldAnswer,
   hostError,
+  mergeDisableBackgroundCompactionEnv,
   modelEntry,
+  serverCapabilities,
   spawnServer,
   tokensOf,
 } from "./server.mjs";
 import { createOpenCodeEvents } from "./events.mjs";
+import { connectServerStream, probeExternalServer } from "./external.mjs";
+import { readUsageLimits } from "./limits.mjs";
+import { buildSessionPermissions, listCommands, listSkills, registerSessionMcp, removeSessionMcp } from "./mcpSkills.mjs";
+import { runOneShot } from "./textGen.mjs";
 
-export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WAKE_GRACE_MS, maxHoldMs = MAX_HOLD_MS }) {
+export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WAKE_GRACE_MS, maxHoldMs = MAX_HOLD_MS, fetchImpl = globalThis.fetch }) {
   return {
     name: "opencode",
     sdk: { name: "@opencode/client", version: SDK_VERSION },
-    capabilities: ["steer", "fork", "models", "usage", "readHistory", "stopTask", "background", "backgroundReport", "backgroundHold"],
+    capabilities: [
+      "steer",
+      "fork",
+      "models",
+      "usage",
+      "limits",
+      "skills",
+      "commands",
+      "oneShot",
+      "readHistory",
+      "stopTask",
+      "background",
+      "backgroundReport",
+      "backgroundHold",
+    ],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
-      const servers = new Map(); // confinement key -> Promise<server>
+      const servers = new Map(); // server key -> Promise<server>
       const pending = new Map(); // requestId -> {kind: "permission" | "question", sessionId, engineSessionId, ...}
       let sdkPromise;
       const sdk = () => (sdkPromise ??= loadSdk());
@@ -43,6 +61,8 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         maxHoldMs,
       });
 
+      const connectStream = (server, opts) => connectServerStream(server, { sdk, onEvent, lose, ...opts });
+
       const startServer = async (key, confinement, options, cwd) => {
         const prefix = confinement?.argvPrefix;
         if (prefix !== undefined && !(Array.isArray(prefix) && prefix.every((p) => typeof p === "string" && p.length > 0))) {
@@ -53,7 +73,11 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         const env = {};
         for (const [k, v] of Object.entries(base)) if (typeof v === "string" && k !== "OPENCODE_SERVER_PASSWORD" && k !== "OPENCODE_PASSWORD") env[k] = v;
         env.OPENCODE_PASSWORD = password;
-        ctx.log({ type: "envAdded", keys: ["OPENCODE_PASSWORD"] });
+        const addedKeys = ["OPENCODE_PASSWORD"];
+        if (options.disableBackgroundCompaction && mergeDisableBackgroundCompactionEnv(env)) {
+          addedKeys.push("OPENCODE_CONFIG_CONTENT");
+        }
+        ctx.log({ type: "envAdded", keys: addedKeys });
         const [command, ...args] = [...(prefix ?? []), options.opencodePath ?? "opencode", "serve", "--hostname=127.0.0.1", "--port=0"];
         let handle;
         try {
@@ -62,28 +86,26 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
           if (cause?.code === "ENOENT") throw hostError("OpenCodeNotFound", "OpenCode is not installed or not on PATH.", "engine", cause);
           throw clientError(cause);
         }
-        const server = { key, handle, sessions: new Map(), tree: new Map(), shells: new Map(), links: new Map(), toolInputs: new Map(), busy: 0, abort: new AbortController(), closing: false, stopped: false };
+        const server = {
+          key,
+          external: false,
+          url: handle.url,
+          password,
+          handle,
+          sessions: new Map(),
+          tree: new Map(),
+          shells: new Map(),
+          links: new Map(),
+          toolInputs: new Map(),
+          listeners: new Set(),
+          busy: 0,
+          abort: new AbortController(),
+          closing: false,
+          stopped: false,
+        };
         try {
-          const { OpenCode } = await sdk();
-          server.client = OpenCode.make({ baseUrl: handle.url, headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` } });
-          // Subscribe before any work: the stream is volatile, and server.connected proves it is live.
-          let connected;
-          const ready = new Promise((resolve) => (connected = resolve));
-          const stream = server.client.event.subscribe({}, { signal: server.abort.signal });
-          void (async () => {
-            try {
-              for await (const event of stream) {
-                if (event?.type === "server.connected") connected();
-                onEvent(server, event);
-              }
-              lose(server, new Error("The OpenCode event stream ended."));
-            } catch (cause) {
-              lose(server, cause);
-            }
-          })();
           void Promise.resolve(handle.exited).then(() => lose(server, new Error("The OpenCode process exited.")));
-          await withTimeout(ready, CONNECT_TIMEOUT_MS, () => hostError("OpenCodeNotReady", "Timed out waiting for the OpenCode event stream.", "network"));
-          await withTimeout(server.client.server.info(), INFO_TIMEOUT_MS, () => hostError("OpenCodeNotReady", "Timed out waiting for the OpenCode server.", "network"));
+          await connectStream(server, { baseUrl: handle.url, password });
         } catch (cause) {
           stopServer(server);
           throw clientError(cause);
@@ -91,24 +113,114 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         return server;
       };
 
-      const serverFor = (confinement, options, cwd) => {
-        if (options.serverUrl !== undefined) {
-          throw hostError("UnsupportedServer", "Attaching to a running OpenCode server is not supported.", "unsupported");
+      const attachExternalServer = async (key, options) => {
+        const serverUrl = String(options.serverUrl ?? "").trim();
+        const serverPassword = typeof options.serverPassword === "string" ? options.serverPassword : "";
+        const probed = await probeExternalServer(serverUrl, serverPassword, { fetchImpl });
+        if (probed === "unauthorized") {
+          throw hostError("UnauthorizedError", "The OpenCode server rejected the server password.", "auth");
         }
-        const key = JSON.stringify([confinement?.argvPrefix, confinement?.env, confinement?.cwd, options.opencodePath]);
+        if (!probed) {
+          throw hostError("OpenCodeNotReady", "The server did not identify itself as OpenCode.", "engine");
+        }
+        const baseUrl = serverUrl.replace(/\/+$/, "");
+        const server = {
+          key,
+          external: true,
+          url: baseUrl,
+          password: serverPassword,
+          version: probed.version,
+          generation: probed.generation,
+          capabilities: serverCapabilities(probed.version, probed.generation),
+          handle: { url: baseUrl, exited: new Promise(() => {}), stop() {} },
+          sessions: new Map(),
+          tree: new Map(),
+          shells: new Map(),
+          links: new Map(),
+          toolInputs: new Map(),
+          listeners: new Set(),
+          busy: 0,
+          abort: new AbortController(),
+          closing: false,
+          stopped: false,
+        };
+        try {
+          await connectStream(server, { baseUrl, password: serverPassword, generation: probed.generation });
+        } catch (cause) {
+          stopServer(server);
+          throw clientError(cause);
+        }
+        return server;
+      };
+
+      const serverKeyFor = (confinement, options) =>
+        options.serverUrl !== undefined
+          ? JSON.stringify(["external", String(options.serverUrl).trim(), options.serverPassword ?? ""])
+          : JSON.stringify([confinement?.argvPrefix, confinement?.env, confinement?.cwd, options.opencodePath, Boolean(options.disableBackgroundCompaction)]);
+
+      const serverFor = (confinement, options = {}, cwd) => {
+        if (options.serverUrl !== undefined && confinement?.argvPrefix !== undefined) {
+          throw hostError("UnsupportedServer", "Attaching to a running OpenCode server cannot carry a confinement prefix.", "unsupported");
+        }
+        const key = serverKeyFor(confinement, options);
         let promise = servers.get(key);
         if (!promise) {
-          promise = startServer(key, confinement, options, cwd);
+          promise = options.serverUrl !== undefined ? attachExternalServer(key, options) : startServer(key, confinement, options, cwd);
           servers.set(key, promise);
           promise.catch(() => servers.delete(key));
         }
         return promise;
       };
 
-      const forkEngineSession = async (server, engineSessionId, before) => {
+      const withServer = async (request, fn) => {
+        if (request.sessionId !== undefined) {
+          const session = sessionOf(request.sessionId);
+          if (!session.server) throw hostError("OpenCodeServerLost", "OpenCode stopped. Open the session again.", "session_lost");
+          session.server.busy++;
+          try {
+            return await fn(session.server);
+          } catch (cause) {
+            throw clientError(cause);
+          } finally {
+            session.server.busy--;
+          }
+        }
+        const options = {
+          ...(request.options ?? {}),
+          ...(request.opencodePath !== undefined ? { opencodePath: request.opencodePath } : {}),
+          ...(request.serverUrl !== undefined ? { serverUrl: request.serverUrl } : {}),
+          ...(request.serverPassword !== undefined ? { serverPassword: request.serverPassword } : {}),
+        };
+        const own = request.confinement !== undefined || options.opencodePath !== undefined || options.serverUrl !== undefined;
+        let server;
+        let temporary = false;
+        if (own) {
+          const key = serverKeyFor(request.confinement, options);
+          temporary = !servers.has(key) && options.serverUrl === undefined;
+          server = await serverFor(request.confinement, options, request.cwd);
+        } else {
+          const live = [...servers.values()][0];
+          temporary = live === undefined;
+          server = await (live ?? serverFor(undefined, options, request.cwd));
+        }
+        server.busy++;
+        try {
+          return await fn(server);
+        } catch (cause) {
+          throw clientError(cause);
+        } finally {
+          server.busy--;
+          if (temporary && !server.external && server.sessions.size === 0 && server.busy === 0) {
+            servers.delete(server.key);
+            stopServer(server);
+          }
+        }
+      };
+
+      const forkEngineSession = async (server, engineSessionId, before, permissions = ASK_EVERYTHING) => {
         const info = await server.client.session.fork({ sessionID: engineSessionId, ...(before ? { before } : {}) });
         // A fork inherits nothing the core decided: ask for everything again.
-        await server.client.session.update({ sessionID: info.id, permissions: ASK_EVERYTHING });
+        await server.client.session.update({ sessionID: info.id, permissions });
         return info.id;
       };
 
@@ -127,16 +239,32 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
               const server = await serverFor(confinement, options, cwd);
               server.busy++;
               let engineSessionId;
+              let mcpRegistered = [];
               try {
+                const mcpInput = options.mcpServers ?? (typeof options.mcpUrl === "string" && options.mcpUrl.trim().length > 0
+                  ? [{
+                      name: typeof options.mcpServerName === "string" && options.mcpServerName.trim() ? options.mcpServerName.trim() : "orbyn",
+                      type: "remote",
+                      url: options.mcpUrl.trim(),
+                      ...(options.mcpHeaders ? { headers: options.mcpHeaders } : {}),
+                    }]
+                  : undefined);
+                const { registered, names } = await registerSessionMcp(server.client, sessionId, cwd, mcpInput, ctx);
+                mcpRegistered = registered;
+                const permissions = buildSessionPermissions({
+                  basePermissions: options.permissions,
+                  mcpNames: names,
+                  disabledSkills: options.disabledSkills,
+                });
                 if (request.operation === "resume") {
                   engineSessionId = request.engineSessionId;
                   await server.client.session.get({ sessionID: engineSessionId });
                 } else if (request.operation === "fork") {
-                  engineSessionId = await forkEngineSession(server, request.engineSessionId, options.before);
+                  engineSessionId = await forkEngineSession(server, request.engineSessionId, options.before, permissions);
                 } else {
                   const info = await server.client.session.create({
                     location: { directory: cwd },
-                    permissions: options.permissions ?? ASK_EVERYTHING,
+                    permissions,
                     ...(options.model ? { model: options.model } : {}),
                     ...(options.agent ? { agent: options.agent } : {}),
                     ...(options.title ? { title: options.title } : {}),
@@ -144,14 +272,20 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
                   engineSessionId = info.id;
                 }
               } catch (cause) {
+                if (mcpRegistered.length > 0) await removeSessionMcp(server.client, mcpRegistered, ctx);
                 throw clientError(cause);
               } finally {
                 server.busy--;
               }
-              const session = { id: sessionId, cwd, options, server, engineSessionId, run: null, tasks: new Map(), lastStep: undefined };
+              const session = { id: sessionId, cwd, options, server, engineSessionId, mcpRegistered, run: null, tasks: new Map(), lastStep: undefined };
               sessions.set(sessionId, session);
               server.sessions.set(engineSessionId, session);
-              return { engineSessionId };
+              return {
+                engineSessionId,
+                supportsNativeGoals: server.capabilities?.supportsNativeGoals ?? false,
+                supportsDisableBackgroundCompaction: server.capabilities?.supportsDisableBackgroundCompaction ?? false,
+                ...(server.version ? { serverVersion: server.version } : {}),
+              };
             }
             case "send": {
               const session = sessionOf(request.sessionId);
@@ -207,7 +341,6 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
               if (!session?.server) return { cancelled: false };
               const run = session.run;
               if (run.held) {
-                // Idle parent, subagents still working: stop them all, then end the run now.
                 const ids = [session.engineSessionId, ...[...session.server.tree.values()].filter((n) => n.root === session && n.running).map((n) => n.id)];
                 await Promise.allSettled(ids.map((sessionID) => session.server.client.session.interrupt({ sessionID })));
                 finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
@@ -321,40 +454,39 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
               finalizeCloseSession(session);
               return null;
             }
-            case "models": {
-              const options = { ...(request.opencodePath !== undefined ? { opencodePath: request.opencodePath } : {}) };
-              const own = request.confinement !== undefined || request.opencodePath !== undefined;
-              let server;
-              let temporary = false;
-              if (own) {
-                const key = JSON.stringify([request.confinement?.argvPrefix, request.confinement?.env, request.confinement?.cwd, request.opencodePath]);
-                temporary = !servers.has(key);
-                server = await serverFor(request.confinement, options, request.cwd);
-              } else {
-                const live = [...servers.values()][0];
-                temporary = live === undefined;
-                server = await (live ?? serverFor(undefined, options, request.cwd));
-              }
-              server.busy++;
-              try {
+            case "models":
+              return withServer(request, async (server) => {
                 const input = request.cwd ? { location: { directory: request.cwd } } : {};
                 const [list, fallback] = await Promise.all([
                   withTimeout(server.client.model.list(input), MODELS_TIMEOUT_MS, () => hostError("OpenCodeTimeout", "Timed out reading OpenCode's models.", "network")),
-                  // The default is a nicety: its failure never hides the list.
                   withTimeout(Promise.resolve().then(() => server.client.model.default(input)), MODELS_TIMEOUT_MS, () => new Error("timeout")).catch(() => null),
                 ]);
                 const chosen = fallback?.data;
                 return list.data.map((m) => modelEntry(m, chosen != null && chosen.id === m.id && chosen.providerID === m.providerID));
-              } catch (cause) {
-                throw clientError(cause);
-              } finally {
-                server.busy--;
-                if (temporary && server.sessions.size === 0 && server.busy === 0) {
-                  servers.delete(server.key);
-                  stopServer(server);
-                }
-              }
-            }
+              });
+            case "skills":
+              return withServer(request, (server) => listSkills(server.client, request.cwd ?? request.directory));
+            case "commands":
+              return withServer(request, (server) => listCommands(server.client, request.cwd ?? request.directory));
+            case "limits":
+              return withServer(request, (server) =>
+                readUsageLimits({ baseUrl: server.url, password: server.password, directory: request.cwd ?? request.directory, fetchImpl }),
+              );
+            case "oneShot":
+              return withServer(request, (server) =>
+                runOneShot({
+                  client: server.client,
+                  subscribe: (fn) => {
+                    server.listeners.add(fn);
+                    return () => server.listeners.delete(fn);
+                  },
+                  cwd: request.cwd,
+                  prompt: request.prompt ?? request.text,
+                  model: request.model ?? request.options?.model,
+                  title: request.title,
+                  timeoutMs: request.timeoutMs,
+                }),
+              );
             case "usage": {
               const session = sessionOf(request.sessionId);
               if (!session.server) throw hostError("OpenCodeServerLost", "OpenCode stopped. Open the session again.", "session_lost");
@@ -363,7 +495,6 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
                 const info = await client.session.get({ sessionID: session.engineSessionId });
                 let lastStep = session.lastStep;
                 if (!lastStep) {
-                  // A resumed session has seen no step yet: the newest assistant message carries the last one.
                   const page = await client.message.list({ sessionID: session.engineSessionId, order: "desc", limit: 1, type: "assistant" }).catch(() => null);
                   if (page?.data?.[0]?.tokens) lastStep = tokensOf(page.data[0].tokens);
                 }
@@ -436,6 +567,12 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
           }
         },
         async close() {
+          for (const session of [...sessions.values()]) {
+            if (session.mcpRegistered?.length && session.server?.client) {
+              const toRemove = session.mcpRegistered.splice(0);
+              await removeSessionMcp(session.server.client, toRemove, ctx);
+            }
+          }
           for (const promise of servers.values()) {
             const server = await promise.catch(() => null);
             if (server) stopServer(server);

@@ -1,29 +1,39 @@
 import { realpath } from "node:fs/promises";
-import { parseCompactCommand, resolveWindowsLaunch as museLaunch, withTimeout } from "../shared.mjs";
+import { parseCompactCommand, withTimeout } from "../shared.mjs";
 import {
-  ASK_MODE,
-  ASK_PROFILE,
   CANCEL_GRACE_MS,
+  ONE_SHOT_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   SDK_VERSION,
   START_TIMEOUT_MS,
   WAKE_GRACE_MS,
+  buildMuseMcpConfig,
+  buildMuseTurnInput,
   hostError,
+  museApprovalMode,
   museError,
   museLimits,
   museModels,
-  notFound,
-  owned,
-  programMissing,
+  musePermissionProfile,
   verbatimPath,
 } from "./helpers.mjs";
 import { createMuseEvents } from "./events.mjs";
+import { startMuseProcess } from "./lifecycle.mjs";
+import { runMuseOneShot } from "./textGen.mjs";
 
-export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, wakeGraceMs = WAKE_GRACE_MS }) {
+export function museFamily({
+  loadSdk,
+  startTimeoutMs = START_TIMEOUT_MS,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  oneShotTimeoutMs = ONE_SHOT_TIMEOUT_MS,
+  wakeGraceMs = WAKE_GRACE_MS,
+  onProcessSpawn,
+  onProcessExit,
+}) {
   return {
     name: "muse",
     sdk: { name: "@muse-code/sdk", version: SDK_VERSION },
-    capabilities: ["steer", "models", "usage"],
+    capabilities: ["steer", "models", "usage", "oneShot"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
       const pending = new Map(); // requestId -> {session, kind, native}
@@ -61,55 +71,6 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
       };
       const runOf = (id) => [...sessions.values()].find((s) => s.run?.sendId === id);
 
-      const startProcess = async (request, spawn) => {
-        const { cwd, options = {}, confinement } = request;
-        const prefix = confinement?.argvPrefix;
-        if (prefix !== undefined && !(Array.isArray(prefix) && prefix.length > 0 && prefix.every((p) => typeof p === "string" && p.length > 0))) {
-          throw hostError("InvalidConfinement", "confinement.argvPrefix must be a list of non-empty strings.", "invalid_request");
-        }
-        const fromCore = confinement?.env !== undefined;
-        const env = {};
-        for (const [k, v] of Object.entries(fromCore ? confinement.env : process.env)) {
-          if (typeof v !== "string") continue;
-          if (!fromCore && k.toUpperCase() === "META_API_KEY") continue; // the core, not this host, supplies credentials
-          env[k] = v;
-        }
-        if (env.MUSE_NO_AUTO_UPDATE === undefined) {
-          env.MUSE_NO_AUTO_UPDATE = "1";
-          ctx.log({ type: "envAdded", keys: ["MUSE_NO_AUTO_UPDATE"] });
-        }
-        const serve = ["serve", "--trust-workspace", ...(options.disableSandbox === true ? ["--disable-sandbox"] : [])];
-        // Under a confinement prefix the prefix is the program; the Windows launcher applies to a bare muse.
-        const launch = prefix === undefined ? museLaunch(options.musePath ?? "muse", env) : { command: options.musePath ?? "muse", args: [] };
-        const [command, ...args] = [...(prefix ?? []), launch.command, ...launch.args, ...serve];
-        const handshake = spawn({
-          command,
-          args,
-          cwd: confinement?.cwd ?? cwd,
-          env,
-          shutdownTimeoutMs: 10_000,
-          onStderr: (chunk) => process.stderr.write(chunk),
-        });
-        try {
-          const host = await withTimeout(
-            handshake.initialize({ clientInfo: { name: "orbyn", title: "Orbyn", version: "1" }, capabilities: { requestedCapabilities: [] } }),
-            startTimeoutMs,
-            () => hostError("MuseNotReady", "Timed out waiting for Muse Code to start.", "network"),
-          );
-          if (host.initializeResult?.schema?.version !== 1) throw hostError("MuseProtocol", "Muse Code speaks a protocol this app does not know. Update Muse Code.", "engine");
-          return host;
-        } catch (cause) {
-          await Promise.resolve(handshake.close()).catch(() => {});
-          const explicit = options.musePath !== undefined;
-          const binary = options.musePath ?? "muse";
-          const spawnGone = cause?.failure?.kind === "spawnFailed" && cause.failure.error?.code === "ENOENT";
-          if (!owned.has(cause) && prefix === undefined && (spawnGone || cause?.code === "EPIPE") && (spawnGone || (await programMissing(binary, env)))) {
-            throw notFound(binary, explicit);
-          }
-          throw museError(cause);
-        }
-      };
-
       return {
         async handle(request) {
           switch (request.type) {
@@ -119,9 +80,25 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               if (operation === "fork") throw hostError("UnsupportedFork", "Muse Code cannot fork a session yet.", "unsupported");
               if (options.serverUrl !== undefined) throw hostError("UnsupportedServer", "Attaching to a running Muse server is not supported.", "unsupported");
               if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
-              const { spawnMspConnection } = await sdk();
-              const host = await startProcess(request, spawnMspConnection);
-              const session = { id: sessionId, cwd, options, host, engineSessionId: undefined, run: null, workflows: new Map(), closing: false, broken: false };
+              const requestedMcpConfig = buildMuseMcpConfig(options);
+              const sdkModule = await sdk();
+              let session;
+              const host = await startMuseProcess({
+                sdkModule,
+                request,
+                ctx,
+                readOnly: false,
+                startTimeoutMs,
+                onProcessSpawn: (pid) => {
+                  ctx.log({ type: "museSpawned", sessionId, pid });
+                  onProcessSpawn?.(pid);
+                },
+                onProcessExit: (exit) => {
+                  onProcessExit?.(exit);
+                  if (session) lose(session, new Error(`Muse exited (${exit?.code ?? exit?.signal}).`));
+                },
+              });
+              session = { id: sessionId, cwd, options, host, engineSessionId: undefined, run: null, workflows: new Map(), closing: false, broken: false };
               host.connection.onNotification((n) => onNotification(session, n));
               host.connection.onProtocolError((e) => ctx.log({ type: "protocolError", message: String(e?.message) }));
               host.connection.onServerRequest(async (r) => {
@@ -133,19 +110,29 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               try {
                 const workspaceRoot = await realpath(cwd).catch(() => cwd);
                 session.root = workspaceRoot;
+                const granted = Array.isArray(host.initializeResult?.grantedCapabilities) ? host.initializeResult.grantedCapabilities : [];
+                const config = requestedMcpConfig && granted.includes("sessionMcp") ? requestedMcpConfig : undefined;
+                if (requestedMcpConfig && !config) ctx.log({ type: "mcpCapabilityMissing", sessionId });
+                const approvalMode = museApprovalMode(options.mode);
+                const permissionProfile = musePermissionProfile(options.mode);
                 if (operation === "resume") {
                   session.engineSessionId = request.engineSessionId;
-                  const result = await call(session, "session/resume", { excludeItems: true, permissionProfile: ASK_PROFILE });
+                  const result = await call(session, "session/resume", {
+                    excludeItems: true,
+                    ...(config ? { config } : {}),
+                    permissionProfile,
+                  });
                   if (result.session?.sessionId !== session.engineSessionId) throw hostError("MuseSession", "Muse returned a different session.", "engine");
-                  await call(session, "session/setApprovalMode", { mode: ASK_MODE });
+                  await call(session, "session/setApprovalMode", { mode: approvalMode });
                 } else {
                   session.engineSessionId = host.connection.mintCommandId();
                   const result = await call(session, "session/start", {
                     workspaceRoot,
+                    ...(config ? { config } : {}),
                     ...(options.model ? { modelId: options.model } : {}),
                     providerId: "meta",
-                    approvalMode: ASK_MODE,
-                    permissionProfile: ASK_PROFILE,
+                    approvalMode,
+                    permissionProfile,
                   });
                   if (result.session?.sessionId !== session.engineSessionId) throw hostError("MuseSession", "Muse returned a different session.", "engine");
                 }
@@ -165,10 +152,11 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               const text = typeof message === "string" ? message : message?.text;
               if (typeof text !== "string") throw hostError("InvalidMessage", "message must be text.", "invalid_request");
               const compact = parseCompactCommand(text);
-              if (Array.isArray(message?.attachments) && message.attachments.length > 0) {
-                if (compact) throw hostError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
-                throw hostError("UnsupportedAttachment", "Attachments are not supported for Muse yet.", "unsupported");
+              const attachments = typeof message === "object" && message !== null ? message.attachments : undefined;
+              if (compact !== null && Array.isArray(attachments) && attachments.length > 0) {
+                throw hostError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
               }
+              const input = compact === null ? await buildMuseTurnInput(text, attachments) : undefined;
               const run = { sendId: request.id, open: false, buffer: [], early: [], done: false, admitted: false, turnId: undefined, held: false, compact: compact !== null };
               session.run = run;
               if (compact !== null) {
@@ -195,7 +183,17 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               const effort = request.options?.effort ?? session.options.effort;
               let accepted;
               try {
-                accepted = await call(session, "turn/start", { input: [{ type: "text", text }], workspaceRoots: [process.platform === "win32" ? verbatimPath(session.root) : session.root], ifBusy: "queue", ...(effort ? { reasoningEffort: effort } : {}) }, { maxAttempts: 3 });
+                accepted = await call(
+                  session,
+                  "turn/start",
+                  {
+                    input,
+                    workspaceRoots: [process.platform === "win32" ? verbatimPath(session.root) : session.root],
+                    ifBusy: "queue",
+                    ...(effort ? { reasoningEffort: effort } : {}),
+                  },
+                  { maxAttempts: 3 },
+                );
               } catch (cause) {
                 if (session.run === run) session.run = null;
                 throw museError(cause);
@@ -290,9 +288,18 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               return null;
             }
             case "models": {
-              // A throwaway `muse serve` with no session: it lists the catalog and is closed.
-              const { spawnMspConnection } = await sdk();
-              const host = await startProcess({ cwd: request.cwd ?? process.cwd(), options: { musePath: request.musePath }, confinement: request.confinement }, spawnMspConnection);
+              // A throwaway read-only `muse serve` with no session: lists the catalog and is closed.
+              const sdkModule = await sdk();
+              const host = await startMuseProcess({
+                sdkModule,
+                request: { cwd: request.cwd ?? process.cwd(), options: { musePath: request.musePath }, confinement: request.confinement },
+                ctx,
+                readOnly: true,
+                sessionLogging: false,
+                startTimeoutMs,
+                onProcessSpawn,
+                onProcessExit,
+              });
               try {
                 const catalog = await withTimeout(host.connection.request("model/list", {}), requestTimeoutMs, () => hostError("MuseTimeout", "Muse model/list timed out; its process was stopped.", "network"));
                 return museModels(catalog);
@@ -301,6 +308,17 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               } finally {
                 await Promise.resolve(host.close()).catch(() => {});
               }
+            }
+            case "oneShot": {
+              return runMuseOneShot({
+                sdkModule: await sdk(),
+                request,
+                ctx,
+                startTimeoutMs,
+                oneShotTimeoutMs,
+                onProcessSpawn,
+                onProcessExit,
+              });
             }
             case "usage": {
               // Limits are the latest account-wide report (none until Muse sends one); tokens are the named session's last run.

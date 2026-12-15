@@ -210,7 +210,7 @@ fn tiers_come_from_history_and_are_priced_only_by_their_own_rate() {
     tiers.insert("standard".to_owned(), million(1));
     tiers.insert("fast".to_owned(), million(2));
     tiers.insert("priority".to_owned(), million(3));
-    let usage = model_usage("m".into(), tiers, BTreeMap::new(), &settings);
+    let usage = model_usage("claude", "m".into(), tiers, BTreeMap::new(), &settings);
     assert_eq!(usage.estimated_cost, Some(13.0));
     let split = usage.cost_split.unwrap();
     assert_eq!((split.input, split.output), (13.0, 0.0));

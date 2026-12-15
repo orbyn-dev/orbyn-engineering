@@ -14,6 +14,7 @@ use crate::error::{CoreError, Result};
 mod catalog;
 mod claude;
 mod engine_driver;
+pub(in crate::agents::driver::host) use catalog::refused;
 use catalog::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,9 +55,9 @@ pub type RouterTokenLookup =
 
 pub struct HostDriver {
     pub(super) inner: Arc<dyn EngineDriver>,
-    pub(super) pool: Arc<Pool>,
+    pub(in crate::agents::driver::host) pool: Arc<Pool>,
     /// The person's own program (`claude`), which the SDK drives.
-    pub(super) program: String,
+    pub(in crate::agents::driver::host) program: String,
     /// The launch arguments the person configured for `program`; only Pi sends them.
     pub(super) args: Vec<String>,
     /// The ACP agent this driver starts; `None` for every other family.

@@ -79,6 +79,9 @@ impl HistoryEnv {
                 .base(self.xdg_data_home.as_deref(), ".local/share")
                 .map(|root| root.join("muse").join("sessions")),
             Engine::Pi => self.pi_root(),
+            Engine::Opencode => self
+                .base(self.xdg_data_home.as_deref(), ".local/share")
+                .map(|root| root.join("opencode")),
         }
     }
 
@@ -197,12 +200,13 @@ mod tests {
         path
     }
 
-    fn engines() -> [(&'static str, Engine); 4] {
+    fn engines() -> [(&'static str, Engine); 5] {
         [
             ("Claude", Engine::Claude),
             ("Codex", Engine::Codex),
             ("Muse", Engine::Muse),
             ("Pi", Engine::Pi),
+            ("Opencode", Engine::Opencode),
         ]
     }
 
