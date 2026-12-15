@@ -115,6 +115,10 @@
   color: var(--color-green);
 }
 
+.menubar-glyph[data-kind="failed"] {
+  color: var(--color-danger);
+}
+
 .menubar-dot {
   display: inline-block;
   width: 5.5px;

@@ -1,4 +1,4 @@
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { LimitsOverview } from "../../api/types";
@@ -44,18 +44,25 @@ const CHECKING_USAGE: PlanUsageView = {
   tone: "normal",
 };
 
-function ThreadStatusGlyph({ kind }: { kind: PopoverThreadItem["kind"] }) {
-  if (kind === "needs") {
+function ThreadStatusGlyph({ item }: { item: PopoverThreadItem }) {
+  if (item.kind === "needs") {
     return (
       <span className="menubar-glyph" data-kind="needs">
         <span className="menubar-dot" aria-label="Needs you" />
       </span>
     );
   }
-  if (kind === "running") {
+  if (item.kind === "running") {
     return (
       <span className="menubar-glyph" data-kind="running">
         <Loader2 size={12} strokeWidth={2} className="spin" aria-label="Running" />
+      </span>
+    );
+  }
+  if (item.thread.last_run_state === "failed" || item.stateSummary === "Failed") {
+    return (
+      <span className="menubar-glyph" data-kind="failed">
+        <X size={12} strokeWidth={2} aria-label="Failed" />
       </span>
     );
   }
@@ -86,7 +93,7 @@ function MenubarThreadSection({
           className="menubar-row"
           onClick={() => onSelect(item.thread.id)}
         >
-          <ThreadStatusGlyph kind={item.kind} />
+          <ThreadStatusGlyph item={item} />
           <span className="menubar-row-body">
             <span className="menubar-row-title">{item.thread.title}</span>
             <span className="menubar-row-meta">{item.projectName} · {item.stateSummary}</span>

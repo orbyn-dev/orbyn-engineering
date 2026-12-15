@@ -101,6 +101,21 @@ export function ClaudeCollapsibleRow({
         </span>
         <span role="cell">
           <span className="prov-claude-head">
+            {openable ? (
+              <button
+                type="button"
+                className="set-row-open name"
+                aria-label="Claude"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpen(engine.id);
+                }}
+              >
+                Claude
+              </button>
+            ) : (
+              <span className="name">Claude</span>
+            )}
             <button
               type="button"
               className="prov-claude-toggle"
@@ -118,21 +133,6 @@ export function ClaudeCollapsibleRow({
                 aria-hidden
               />
             </button>
-            {openable ? (
-              <button
-                type="button"
-                className="set-row-open name"
-                aria-label="Claude"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpen(engine.id);
-                }}
-              >
-                Claude
-              </button>
-            ) : (
-              <span className="name">Claude</span>
-            )}
             <StatusPill tone="idle" label={claudePath === "cli" ? "CLI" : "SDK"} className="prov-mode-badge" />
           </span>
           {note ? <span className="sub">{note}</span> : null}

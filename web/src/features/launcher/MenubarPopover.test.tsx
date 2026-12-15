@@ -89,7 +89,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
       t3: makeThread("t3", "Crew: usage report", "p2", minsAgo(3), "running"),
       t4: makeThread("t4", "Usage cost filters", "p1", minsAgo(60), null, "completed"),
       t5: makeThread("t5", "Second finished", "p1", minsAgo(70), null, "completed"),
-      t6: makeThread("t6", "Third finished", "p2", minsAgo(80), null, "completed"),
+      t6: makeThread("t6", "Third finished", "p2", minsAgo(80), null, "failed"),
       t7: makeThread("t7", "Fourth finished capped", "p2", minsAgo(90), null, "completed"),
     },
     approvals: { data: [makeApproval("t1")], error: null, loading: false },
@@ -139,6 +139,8 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
   expect(within(dialog).getByText("orbyn-engineering · Running")).toBeVisible();
   expect(within(dialog).getByText("orbyn-planner · Running")).toBeVisible();
   expect(within(dialog).getByText("Usage cost filters")).toBeVisible();
+  expect(within(dialog).getByLabelText("Failed").closest(".menubar-glyph")).toHaveAttribute("data-kind", "failed");
+  expect(within(dialog).getAllByLabelText("Finished")[0]?.closest(".menubar-glyph")).toHaveAttribute("data-kind", "finished");
   expect(within(dialog).queryByText("Fourth finished capped")).toBeNull();
   expect(within(dialog).queryByRole("button", { name: /Approve/i })).toBeNull();
   expect(within(dialog).queryByRole("button", { name: /Answer/i })).toBeNull();
