@@ -1,0 +1,12 @@
+.ch-pv-list { container: activity / inline-size; }
+.ch-pv-list .ch-pv-row { align-items: start; }
+.ch-pv-list .bf-root { flex: none; aspect-ratio: 1; align-self: start; }
+.ch-pv-list .ch-pv-main { gap: 4px; overflow-wrap: anywhere; }
+.ch-pv-list .ch-pv-actions { min-width: 0; max-width: 18rem; justify-content: flex-end; }
+.ch-pv-list .ch-pv-error > span { flex: 1 1 14rem; min-width: 0; }
+.ch-pv-list .ch-pv-row-btn { min-width: 0; overflow-wrap: anywhere; text-align: start; }
+@container activity (max-width: 660px) {
+  .ch-pv-list .ch-pv-row { grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; }
+  .ch-pv-list .ch-pv-actions { grid-column: 2; justify-content: flex-start; max-width: 100%; }
+  .ch-pv-list .ch-pv-actions:empty { display: none; }
+}

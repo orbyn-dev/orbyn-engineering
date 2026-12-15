@@ -174,6 +174,7 @@ impl Core {
     /// first, so the check does not depend on someone having opened the picker.
     pub async fn check_turn(&self, thread_id: &str, changes: &ModelSelection) -> Result<()> {
         let thread = self.store.thread(thread_id)?;
+        crate::conversation::runs::check_person_thread(&thread)?;
         let wanted = merged(&of_thread(&thread), changes);
         if is_empty(&wanted) {
             return Ok(());

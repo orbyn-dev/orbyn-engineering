@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { send, settled, startProject, type Service } from "./service";
 
 /**
@@ -31,7 +31,7 @@ async function threadWithTurn(page: Page, engine: string) {
 const installed = new WeakSet<Page>();
 
 /** Comes back to the thread as if it sat idle for `after`; the page's time then keeps running. */
-async function returnLater(page: Page, after: number) {
+async function returnLater(page: Page, id: string, after: number) {
   const time = Date.now() + after;
   if (installed.has(page)) {
     await page.clock.setSystemTime(time);
@@ -40,12 +40,22 @@ async function returnLater(page: Page, after: number) {
     installed.add(page);
   }
   await page.clock.resume();
-  // The offer waits for the thread's commands, so every check below waits for them too.
-  const commands = page.waitForResponse((response) => /\/api\/threads\/[^/]+\/commands$/.test(new URL(response.url()).pathname));
+  // A warm Claude visit has neither an offer nor a context meter to populate.
+  // On later visits the offer (Claude) or the usage meter (Codex) reads commands.
+  const path = `/api/threads/${id}/commands`;
+  let reads = 0;
+  const count = (request: Request) => { if (new URL(request.url()).pathname === path) reads++; };
+  page.on("request", count);
+  const commands = after > CACHE_MS
+    ? page.waitForResponse(response => new URL(response.url()).pathname === path)
+    : null;
   await page.reload();
-  expect((await commands).ok()).toBe(true);
+  if (commands) expect((await commands).ok()).toBe(true);
   expect(await page.evaluate(() => Date.now())).toBeGreaterThanOrEqual(time);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
+  await expect(page.locator(".msg-assistant").last()).toBeVisible();
+  page.off("request", count);
+  if (!commands) expect(reads).toBe(0);
 }
 
 test("an idle Claude thread offers compact on return after the cache window, and it runs /compact", async ({ page }) => {
@@ -53,17 +63,16 @@ test("an idle Claude thread offers compact on return after the cache window, and
   // Still warm on this visit and on a return inside the window.
   await expect(page.locator(".msg-assistant").last()).toBeVisible();
   await expect(offer(page)).toHaveCount(0);
-  await returnLater(page, CACHE_MS - 60_000);
-  await expect(page.locator(".msg-assistant").last()).toBeVisible();
+  await returnLater(page, id, CACHE_MS - 60_000);
   await expect(offer(page)).toHaveCount(0);
 
   // Past the window, the offer waits for the compact command and can be dismissed for the visit.
-  await returnLater(page, CACHE_MS + 60_000);
+  await returnLater(page, id, CACHE_MS + 60_000);
   await expect(offer(page)).toBeVisible();
   await page.getByRole("button", { name: "Dismiss compact offer" }).click();
   await expect(offer(page)).toHaveCount(0);
 
-  await returnLater(page, CACHE_MS + 60_000);
+  await returnLater(page, id, CACHE_MS + 60_000);
   await expect(offer(page)).toBeVisible();
   const request = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().endsWith(`/api/threads/${id}/runs`));
   await offer(page).getByRole("button", { name: "Compact", exact: true }).click();
@@ -75,8 +84,7 @@ test("an idle Claude thread offers compact on return after the cache window, and
 });
 
 test("another engine's thread is not offered compact after the same wait", async ({ page }) => {
-  await threadWithTurn(page, "codex");
-  await returnLater(page, CACHE_MS + 60_000);
-  await expect(page.locator(".msg-assistant").last()).toBeVisible();
+  const id = await threadWithTurn(page, "codex");
+  await returnLater(page, id, CACHE_MS + 60_000);
   await expect(offer(page)).toHaveCount(0);
 });

@@ -175,10 +175,10 @@ test.describe("tree keys", () => {
 });
 
 test.describe("quick jump", () => {
-  const dialog = (page: Page) => page.getByRole("dialog", { name: "Command palette" });
+  const dialog = (page: Page) => page.getByRole("dialog", { name: "Search chats" });
   const field = (page: Page) => dialog(page).getByRole("combobox", { name: "Search" });
   const open = async (page: Page) => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByRole("button", { name: "Search chats", exact: true }).click();
     await expect(dialog(page)).toBeVisible();
     await expect(field(page)).toBeFocused();
   };
@@ -353,4 +353,21 @@ test.describe("jump-number hints", () => {
     await expect(hinted(page)).toHaveCount(0);
     await page.keyboard.up("ControlOrMeta");
   });
+});
+
+test("keeps Search chats on the collapsed rail and returns from Archive to the original chat", async ({ page }) => {
+  const workspace = page.getByRole("navigation", { name: "Workspace" });
+  await expect(workspace).toHaveCSS("width", "260px");
+  await workspace.getByRole("link", { name: "Archived chats" }).click();
+  await expect(page).toHaveURL(/#\/archive$/);
+  await workspace.getByRole("link", { name: "Back to Chat" }).click();
+  await expect(page).toHaveURL(/#\/threads\/t-done$/);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
+  await expect(shortcuts).toHaveCSS("width", "48px");
+  const search = shortcuts.getByRole("button", { name: "Search chats" });
+  await search.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
 });

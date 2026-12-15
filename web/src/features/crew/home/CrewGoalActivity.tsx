@@ -59,8 +59,8 @@ export function CrewGoalActivity({
 }
 
 function LiveGoal({ threadId }: { threadId: string }) {
-  const read = useAsync("crew-goal:" + threadId, async (signal) => {
-    const channel = await getThreadBots(threadId, signal);
+  const read = useAsync("crew-goal:" + threadId, async (signal, { force, background }) => {
+    const channel = await getThreadBots(threadId, signal, force || background);
     if (channel.thread_id !== threadId) throw new ApiFailure("channel_mismatch", "Couldn’t verify this goal’s thread.", 0);
     return channel.goal ?? null;
   });

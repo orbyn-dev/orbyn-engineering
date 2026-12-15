@@ -10,8 +10,6 @@ export const NO_CHIPS: ComposerChip[] = [];
 export const effortButton = () => document.querySelector<HTMLElement>("[data-effort-trigger]");
 export const LOCAL_COMMANDS: Suggestion[] = [
   { value: "usage-limits", detail: "Show usage limits" },
-  { value: "side", detail: "Ask in a side chat" },
-  { value: "btw", detail: "Ask in a side chat" },
 ];
 /** Below this the footer's controls fold into one menu. */
 export const NARROW_BAR = 440;
@@ -32,3 +30,12 @@ export function sizeComposerField(element: HTMLTextAreaElement, hasText: boolean
     element.style.height = "";
   }
 }
+
+/** Preserve the service identifier for selection. Give the model the visible leading space. */
+export function toolbarModel(label: string): string {
+  if (/^default$/i.test(label)) return "Default model";
+  const qualified = /^([^/ ]+)\/(.+)$/.exec(label);
+  return qualified ? `${qualified[2]} · ${qualified[1]}` : label;
+}
+
+export const toolbarEffort = (level: string) => /^default$/i.test(level) ? "Default effort" : level;

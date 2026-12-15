@@ -1,3 +1,4 @@
+import { isHistoricalRecord } from "../crew/AskChief";
 import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { SavedMessageActions } from "../plan-review/PlanCorrectionAction";
@@ -32,6 +33,7 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engines = useWorkspace((state) => state.engines.data);
   const engineName = (thread && engineById(engines, thread.engine)?.name) || "The engine";
+  const readOnly = isHistoricalRecord(thread);
   const busy = thread ? thread.active_run !== null : true;
 
   const copy = () => {
@@ -67,7 +69,7 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
 
   return (
     <div className="msg-actions">
-      {role === "user" && runId ? (
+      {!readOnly && role === "user" && runId ? (
         <IconButton label="Edit from here" disabled={busy} onClick={() => setRewinding(true)}>
           <Pencil size={14} aria-hidden />
         </IconButton>
@@ -75,7 +77,7 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
       <IconButton label="Copy message" onClick={copy}>
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
-      {role === "assistant" && threadId ? (
+      {!readOnly && role === "assistant" && threadId ? (
         <IconButton
           label="Cite in your message"
           onMouseDown={(event) => event.preventDefault()}
@@ -84,17 +86,17 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
           <Quote size={14} aria-hidden />
         </IconButton>
       ) : null}
-      {role === "assistant" && runId ? (
+      {!readOnly && role === "assistant" && runId ? (
         <IconButton label="Fork from this response" onClick={() => void fork()}>
           <GitBranch size={14} aria-hidden />
         </IconButton>
       ) : null}
-      {role === "assistant" && runId ? (
+      {!readOnly && role === "assistant" && runId ? (
         <IconButton label="Restore files to before this response" disabled={busy} onClick={() => setRestoring(true)}>
           <Undo2 size={14} aria-hidden />
         </IconButton>
       ) : null}
-      {done && scoped === null && text.trim() &&
+      {!readOnly && done && scoped === null && text.trim() &&
         <SavedMessageActions text={text} role={role} />}
       {restoring && threadId && runId ? <RestoreFilesDialog threadId={threadId} runId={runId} onClose={() => setRestoring(false)} /> : null}
       {rewinding ? (

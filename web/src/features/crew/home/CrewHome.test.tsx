@@ -149,7 +149,7 @@ describe("CrewHome", () => {
     for (const card of cards) {
       expect(card.querySelector("details")).toBeNull();
       expect(within(card).getByRole("button", { name: "Edit" })).toBeVisible();
-      expect(within(card).getByRole("button", { name: "New chat" })).toBeVisible();
+      expect(within(card).queryByRole("button", { name: "New chat" }) !== null).toBe(card === cards[0]);
       expect(card.querySelector(".native-status-pill")).toHaveAttribute("data-tone", "idle");
     }
     expect(within(cards[0]!).getByText("Claude SDK · Default")).toBeVisible();
@@ -285,8 +285,8 @@ describe("CrewHome", () => {
     const user = userEvent.setup();
     render(<CrewHome />);
 
-    const builderCard = screen.getByRole("listitem", { name: "Builder" });
-    await user.click(within(builderCard).getByRole("button", { name: "New chat" }));
+    expect(within(screen.getByRole("listitem", { name: "Builder" })).queryByRole("button", { name: "New chat" })).toBeNull();
+    await user.click(within(screen.getByRole("listitem", { name: "Chief of Staff" })).getByRole("button", { name: "New chat" }));
     expect(window.location.hash).toBe("#/new/p-app");
   });
 

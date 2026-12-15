@@ -56,10 +56,10 @@ it("draws shortcuts as key caps and names the command a shortcut clashes with", 
     conflicts: [{ key: "mod+backspace", when: null, commands: ["thread.archive", "Delete"] }],
   });
   render(<KeybindingsSection />);
-  expect(await screen.findByText("Command palette")).toBeVisible();
+  expect(await screen.findByText("Search chats")).toBeVisible();
   expect(screen.getByText(/Archive thread and Delete both use/)).toBeVisible();
   await userEvent.type(screen.getByRole("textbox", { name: "Filter keybindings" }), "archive");
-  expect(screen.queryByText("Command palette")).toBeNull();
+  expect(screen.queryByText("Search chats")).toBeNull();
 });
 
 it("s-x-licences: opens the licence lists from About and narrows them by package name", async () => {

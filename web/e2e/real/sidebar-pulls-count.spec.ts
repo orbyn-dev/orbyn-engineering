@@ -32,7 +32,7 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1500, height: 1000 }
 
 test("the row shows the number of open pull requests waiting on the person, and drops it when nothing waits", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
-  await expect(page.locator(".pull-rows > li").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("option").first()).toBeVisible({ timeout: 30_000 });
   const count = row(page).locator(".nav-count");
   // A bare number in the muted ink at the end of the row.
   await expect(count).toHaveText("2", { timeout: 30_000 });
@@ -50,13 +50,13 @@ test("the row shows the number of open pull requests waiting on the person, and 
   // The service reuses a row's details until the forge says it was updated, so each edit moves its update time too.
   service.ghEdit(1, { reviewers: [], updatedAt: "2026-10-02T00:00:00Z" });
   service.ghEdit(2, { reviewDecision: "", updatedAt: "2026-10-02T00:00:00Z" });
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh reviews", exact: true }).click();
   await expect(count).toHaveCount(0, { timeout: 30_000 });
   await expect(row(page)).toHaveAccessibleName("Reviews");
 
   // One asks again, and the number comes back as 1 (the singular).
   service.ghEdit(3, { reviewers: ["me"], updatedAt: "2026-10-03T00:00:00Z" });
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh reviews", exact: true }).click();
   await expect(count).toHaveText("1", { timeout: 30_000 });
   await expect(row(page)).toHaveAccessibleName("Reviews 1 pull request waits for you");
 });

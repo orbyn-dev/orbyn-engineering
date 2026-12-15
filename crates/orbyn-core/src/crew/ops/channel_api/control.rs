@@ -2,14 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CrewThreadMode, ProjectCrewProfileState, ThreadBotsResponse, ThreadChannelState,
-    ThreadPostDecision, ThreadPostRequest, ThreadRouteTarget,
+    CrewThreadMode, ProjectCrewProfileState, ThreadBotsResponse, ThreadPostDecision,
+    ThreadPostRequest,
 };
 
 use super::require_non_empty_id;
 use crate::app::Core;
 use crate::crew::bot_drain::HelperModelOverride;
-use crate::crew::channel_router::{bot_matches_identifier, is_continue_command};
+use crate::crew::channel_router::bot_matches_identifier;
 use crate::crew::goal::CrewGoalStore;
 use crate::error::{CoreError, Result};
 
@@ -155,6 +155,20 @@ impl Core {
         require_non_empty_id("thread_id", thread_id)?;
         require_non_empty_id("project_id", &request.project_id)?;
         let project = self.store.project(&request.project_id)?;
+        // A setup probe can precede thread creation. A real thread must
+        // belong to this project and must accept human turns.
+        match self.store.thread(thread_id) {
+            Ok(thread) => {
+                crate::conversation::runs::check_person_thread(&thread)?;
+                if thread.project_id != request.project_id {
+                    return Err(CoreError::Invalid(
+                        "Choose the thread's own project.".into(),
+                    ));
+                }
+            }
+            Err(CoreError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
         self.runs.ensure_crew_bound(self);
         let persisted = self.persisted_channel_bots(thread_id);
         self.crew
@@ -198,49 +212,10 @@ impl Core {
             }
         }
 
-        if let Some(target) = request
-            .target_bot_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            && !request.text.trim().is_empty()
-            && !request.run_solo_once
-            && effective_mode == CrewThreadMode::Team
-            && profile.state == ProjectCrewProfileState::Ready
-            && !is_continue_command(&request.text)
-            && profile.roster.iter().any(|b| {
-                b.enabled
-                    && !b.id.eq_ignore_ascii_case("chief")
-                    && bot_matches_identifier(b, target)
-            })
-            && let Some(bot_id) = self.try_steer_channel_bot(thread_id, target, &request.text)?
-        {
-            let current = self.crew.channels.thread_bots(thread_id);
-            let route_target = match request
-                .reply_to_task_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                Some(task_id) => ThreadRouteTarget::ReplyToTask {
-                    task_id: task_id.to_owned(),
-                    bot_id,
-                },
-                None => ThreadRouteTarget::DirectBot { bot_id },
-            };
-            return Ok(ThreadPostDecision {
-                thread_id: thread_id.to_owned(),
-                state: current.state,
-                target: route_target,
-                llm_routing_calls: 0,
-                stale_reasons: Vec::new(),
-                delegated_bots: current.bots,
-            });
-        }
         let decision = self
             .crew
             .channels
-            .post(thread_id, request, &profile, &global)?;
+            .post_person(thread_id, request, &profile, &global)?;
         let recorded_mode = if request.run_solo_once {
             CrewThreadMode::Solo
         } else {
@@ -248,17 +223,6 @@ impl Core {
         };
         if let Err(error) = self.store.set_crew_thread_mode(thread_id, recorded_mode) {
             tracing::warn!(%error, "could not persist the Crew thread mode");
-        }
-        if matches!(
-            decision.state,
-            ThreadChannelState::Dispatched
-                | ThreadChannelState::Reviewing
-                | ThreadChannelState::Verifying
-        ) && !matches!(
-            decision.target,
-            ThreadRouteTarget::CoSDirect | ThreadRouteTarget::SetupGate
-        ) {
-            self.kick_channel_drain(request.project_id.clone());
         }
         Ok(decision)
     }

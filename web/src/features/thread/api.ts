@@ -91,3 +91,5 @@ export function listTerminals(threadId: string, signal?: AbortSignal) {
 export { ApiFailure, api, attachmentBlob } from "../../api/client";
 export { pullsApi } from "../../api/pulls";
 export { inDesktopApp } from "../../api/shell";
+
+export { readChatHint } from "../../api/endpoints/chatHints";

@@ -4,6 +4,24 @@ mod checks;
 mod queue;
 mod steer;
 
+/// A saved specialist or side transcript can be inspected, but messages
+/// must enter through the coordinator. Internal launches have their own actor.
+pub(crate) fn check_person_thread(thread: &Thread) -> Result<()> {
+    if matches!(
+        thread
+            .lifecycle
+            .as_ref()
+            .and_then(|l| l.relation.as_deref()),
+        Some("subagent" | "crew" | "side")
+    ) {
+        return Err(CoreError::Invalid(
+            "This conversation is read-only. Message the Chief of Staff in the parent thread."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 impl RunManager {
     /// Admits a run and starts it. The `202` reply and the first events can
     /// reach a client in either order; both are consistent with the log.
@@ -98,6 +116,9 @@ impl RunManager {
         check_prompt(prompt)?;
         self.refuse_background_lead(thread_id)?;
         let thread = self.store.thread(thread_id)?;
+        if matches!(actor, "user" | "person:crew_goal") {
+            check_person_thread(&thread)?;
+        }
         self.check_goal_action(&thread, prompt)?;
         self.check_compact(&thread, prompt, attachments, false)?;
         self.check_never_asks(&thread, once_without_approvals)?;

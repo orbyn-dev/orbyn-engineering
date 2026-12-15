@@ -428,3 +428,15 @@ describe("panel tab row", () => {
     expect(parseFileTab(`file:${encodeURIComponent(JSON.stringify(["a", "att-1", "name"]))}`)).toBeNull();
   });
 });
+
+it("leaves draft previews and ownerless file paths behind when starting a thread", () => {
+  const old = fileTabId({ kind: "thread", path: "index.ts" });
+  const preview = fileTabId({ kind: "explorer", projectId: "a", worktreeId: "w", path: "index.ts" });
+  useUi.setState({ panelTabOrder: ["diff", old, preview], panelTab: preview });
+  ui().adoptDraftLayout("b-thread");
+  expect(ui().panelTabOrder).toEqual(["diff"]);
+  expect(ui().panelTab).toBeNull();
+  ui().setLayoutKey(DRAFT_LAYOUT);
+  expect(ui().panelTabOrder).toEqual(["diff", old, preview]);
+  expect(ui().panelTab).toBe(preview);
+});

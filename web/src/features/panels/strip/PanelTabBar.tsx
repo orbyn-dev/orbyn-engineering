@@ -1,6 +1,7 @@
 import { ChevronDown, Plus, X, type LucideIcon } from "lucide-react";
 import { memo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { RightTab } from "../../../product/state/ui";
+import { panelMenuRect } from "../usePanelShortcuts";
 import { slotShift, type TabDrag } from "./tabDrag";
 
 export interface PanelTabMeta {
@@ -95,8 +96,8 @@ function normalizeProps(props: PanelTabBarProps) {
     onClose: props.onCloseTab,
     onKeyDown: props.onTabKey,
     onContextMenu: onTabContextMenu ? (id: RightTab, event: ReactMouseEvent<HTMLElement>) => { event.preventDefault(); onTabContextMenu(id, event.clientX, event.clientY); } : undefined,
-    onToggleMore: onToggleMore ? (event: ReactMouseEvent<HTMLButtonElement>) => onToggleMore(event.currentTarget.getBoundingClientRect()) : undefined,
-    onTogglePlus: onTogglePlus ? (event: ReactMouseEvent<HTMLButtonElement>) => onTogglePlus(event.currentTarget.getBoundingClientRect()) : undefined,
+    onToggleMore: onToggleMore ? (event: ReactMouseEvent<HTMLButtonElement>) => onToggleMore(panelMenuRect(event.currentTarget)) : undefined,
+    onTogglePlus: onTogglePlus ? (event: ReactMouseEvent<HTMLButtonElement>) => onTogglePlus(panelMenuRect(event.currentTarget)) : undefined,
     endControls: props.endControls,
   };
 }

@@ -23,8 +23,8 @@ function readDefaults(views: PreferenceView[]): Defaults {
 
 /** A default read and an explicit choice each belong to one physical draft project. */
 export function useDraftModelDefaults(projectId: string | null, engines: EngineStatus[] | null,
-  remembered: Choice | null) {
-  const [loaded, setLoaded] = useState<{ scope: string | null; defaults: Defaults | null; error: string | null } | null>(null);
+  remembered: Choice | null, chief?: Choice | null) {
+  const [loaded, setLoaded] = useState<{ revision: number; scope: string | null; defaults: Defaults | null; error: string | null } | null>(null);
   const [picked, setPicked] = useState<{ scope: string | null; choice: Choice } | null>(null);
   const [attempt, setAttempt] = useState(0);
   // Settings stays open over a mounted draft, so a saved default must be read again.
@@ -33,17 +33,17 @@ export function useDraftModelDefaults(projectId: string | null, engines: EngineS
     const controller = new AbortController();
     setLoaded(null);
     readPreferences(projectId, controller.signal).then((views) => {
-      if (!controller.signal.aborted) setLoaded({ scope: projectId, defaults: readDefaults(views), error: null });
+      if (!controller.signal.aborted) setLoaded({ revision, scope: projectId, defaults: readDefaults(views), error: null });
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setLoaded({ scope: projectId, defaults: null,
+      if (!controller.signal.aborted) setLoaded({ revision, scope: projectId, defaults: null,
         error: error instanceof Error && !("code" in error) ? error.message : toFailure(error).message });
     });
     return () => controller.abort();
   }, [projectId, attempt, revision]);
-  const current = loaded?.scope === projectId ? loaded : null;
+  const current = loaded?.scope === projectId && loaded.revision === revision ? loaded : null;
   const defaults = current?.defaults;
-  const explicit = picked?.scope === projectId ? picked.choice : null;
-  const installed = (engines ?? []).filter((engine) => engine.installed && !defaults?.disabled.includes(engine.id));
+  const explicit = chief ?? (picked?.scope === projectId ? picked.choice : null);
+  const installed = (engines ?? []).filter((engine) => engine.installed && (!chief || engine.auth !== "logged_out") && !defaults?.disabled.includes(engine.id));
   // A configured provider is deliberate. Its disappearance must not select another provider.
   const wanted = explicit?.engine ?? (defaults?.engine || remembered?.engine || null);
   const deliberate = explicit !== null || !!defaults?.engine;
@@ -58,7 +58,7 @@ export function useDraftModelDefaults(projectId: string | null, engines: EngineS
   return {
     installed, engine, model, effort, explicit: explicit !== null,
     loading: current === null,
-    error: current?.error ?? (current && deliberate && !engine ? "The selected default provider is unavailable for this project. Choose another model." : null),
+    error: current?.error ?? (current && deliberate && !engine ? chief ? "Chief of Staff is unavailable. Check the provider in Crew settings." : "The selected default provider is unavailable for this project. Choose another model." : null),
     choose: (choice: Choice) => setPicked({ scope: projectId, choice }),
     reload: () => setAttempt((value) => value + 1),
   };

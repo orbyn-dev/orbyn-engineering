@@ -34,6 +34,7 @@ export function ToolsRow({ thread, onOpen }: { thread: Thread; onOpen?(): void }
     <DRow
       icon={<Plug size={16} aria-hidden />}
       label="Tools"
+      reserveSub
       loading={tools.status === "loading"}
       onClick={open}
       ariaLabel="Tools"

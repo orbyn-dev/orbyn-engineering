@@ -98,7 +98,7 @@ impl Core {
             instructions.as_deref(),
         );
         let thread = self
-            .create_thread(CreateThread {
+            .create_job_thread(CreateThread {
                 project_id: Some(project_id.to_owned()),
                 engine: request.engine.clone(),
                 model: self.guide_model(project_id, &request.model)?,
@@ -138,7 +138,9 @@ impl Core {
         let thread = self
             .create_thread(CreateThread {
                 project_id: Some(project_id.to_owned()),
-                engine: request.engine.clone(),
+                engine: self
+                    .configured_chief_provider(project_id)?
+                    .unwrap_or_else(|| request.engine.clone()),
                 model: request
                     .model
                     .clone()

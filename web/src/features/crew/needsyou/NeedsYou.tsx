@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { DecisionTitle } from "./decisions/DecisionTitle";
 import { StepWatchCard } from "../stepWatch/StepWatchCard";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
@@ -75,8 +76,8 @@ function InlineQuestionReply({ item, handlers }: { item: NeedsItem; handlers: Ne
           className="ny-reply-field"
           value={reply}
           onChange={(event) => setReply(event.target.value)}
-          placeholder="Write a reply…"
-          aria-label={`Reply to ${who}`}
+          placeholder="Answer through Chief of Staff…"
+          aria-label={`Answer Chief of Staff about ${who}’s question`}
           disabled={blocked}
           {...(!handlers.answer ? unavailable : disabledReason ? { title: disabledReason, "aria-description": disabledReason } : {})}
         />
@@ -128,11 +129,12 @@ export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; h
     <li className="ny-item" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <BotFace role={botRole} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
       <div className="ny-tt">
-        <b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b>
+        <DecisionTitle item={item}><b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b></DecisionTitle>
         <div className="ny-m">
           <span className="ny-status-pill" data-tone={statusKey}>{PLAIN_STATUS[statusKey].label}</span>
           {item.kind === "review" && item.risk ? <span className="ny-tag" data-tone={item.risk === "high" || item.overdue ? "amber" : item.risk === "low" ? "lo" : undefined}>Risk · {RISK_WORD[item.risk]}</span> : null}
           {item.kind === "review" && item.undo ? <span className="ny-tag" data-tone="lo">{UNDO_WORD[item.undo]}</span> : null}
+          {item.projectName ? <span>{item.projectName}</span> : null}
           <span>{fromText}</span>
         </div>
         {item.cost ? <div className="ny-cost">{item.cost}</div> : null}
@@ -165,7 +167,8 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
         <span className="ny-k">{kind}</span>
         <span className="ny-status-pill" data-tone={statusKey}>{PLAIN_STATUS[statusKey].label}</span>
       </div>
-      <span className="ny-t">{item.title}</span>
+      <DecisionTitle item={item}><span className="ny-t">{item.title}</span></DecisionTitle>
+      {item.projectName ? <span className="ny-e">{item.projectName}</span> : null}
       {/* A task that could not start is named by its title, and its reason is the line below: the engine does not take the name's place. */}
       {item.kind === "could_not_start" ? null : <span className="ny-e">{fromText}</span>}
       {item.cost ? <span className="ny-ln">{item.cost}</span> : null}
@@ -227,8 +230,9 @@ export function kindChips(view: NeedsView, total: number): Chip<NeedsKind | "all
 }
 
 /** The inbox's list, as rows or, in a narrow panel, as cards. */
-export function NeedsList({ items, requestId, narrow, handlers, label = "Needs you", errors = [], onRetry }: {
+export function NeedsList({ items, unscopedAt, requestId, narrow, handlers, label = "Needs you", errors = [], onRetry }: {
   items: NeedsItem[];
+  unscopedAt?: number;
   requestId?: string;
   narrow?: boolean;
   handlers: NeedsActions;
@@ -267,12 +271,12 @@ export function NeedsList({ items, requestId, narrow, handlers, label = "Needs y
   return narrow ? (
     <ol ref={list} onFocusCapture={rememberFocus} className="ny-cards" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
-      {items.map((item) => <NeedsCard key={item.id} item={item} handlers={handlers} />)}
+      {items.map((item, index) => <Fragment key={item.id}>{index === unscopedAt ? <li role="presentation" className="ny-note">No project assigned</li> : null}<NeedsCard item={item} handlers={handlers} /></Fragment>)}
     </ol>
   ) : (
     <ol ref={list} onFocusCapture={rememberFocus} className="ny-list" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
-      {items.map((item, index) => <NeedsRow key={item.id} item={item} rank={index + 1} handlers={handlers} />)}
+      {items.map((item, index) => <Fragment key={item.id}>{index === unscopedAt ? <li role="presentation" className="ny-note">No project assigned</li> : null}<NeedsRow item={item} rank={index + 1} handlers={handlers} /></Fragment>)}
     </ol>
   );
 }

@@ -143,7 +143,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
     change({ ticked: joinable.filter((row) => picked.has(row.id)).map((row) => row.id) });
   };
   const selectNone = () => change({ ticked: [] });
-  const crewBlocked = Boolean(crew?.crewEnabled && messageText.trim() !== "" && crew.isBlockedFor(messageText.trim()));
+  const crewBlocked = Boolean(crew?.crewEnabled && crew.isBlockedFor(messageText.trim()));
   return (
     <>
     <ActionDialog title={<>New thread in {plain(projectName)} <StatusPill tone="preview" label="Beta" /></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad || crewBlocked} className="repos-new-thread"
@@ -157,7 +157,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
         setBranchServerError(null);
         const message = messageText.trim();
         const routeViaCrew = Boolean(crew?.crewEnabled && message !== "");
-        if (routeViaCrew && crew) {
+        if (crew?.crewEnabled) {
           const preBlock = await crew.preflightCheck(message, false);
           if (preBlock) throw new ApiFailure("setup_gate", preBlock, 409);
         }
@@ -227,7 +227,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
         {(field) => <textarea {...field} rows={3} value={messageText} onChange={(event) => setMessageText(event.target.value)} />}
       </Field>
       {crew?.setupBanner}
-      {crew?.modeToggle ? <Row label="Mode">{crew.modeToggle}</Row> : null}
+      {crew?.modeToggle ? <Row label="Chief of Staff">{crew.modeToggle}</Row> : null}
       <Row label="Engine">{engineControl}</Row>
       <Row label="Permission">{permissionControl}</Row>
       {note ? <p className="field-hint" role="note">{note}</p> : null}

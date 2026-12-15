@@ -218,7 +218,7 @@ describe("Code", () => {
     await open();
     expect(screen.getByRole("textbox", { name: "a.ts" })).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "New file" })).toBeDisabled();
-    api.diff.mockResolvedValueOnce([]).mockResolvedValueOnce([{ path: "a.ts", status: "modified" }]);
+    api.diff.mockResolvedValueOnce([]).mockResolvedValueOnce([{ path: "a.ts", status: "modified", patch: "+a", additions: 1, deletions: 0 }]);
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
     expect(await screen.findByRole("button", { name: "Stage a.ts" })).toBeDisabled();
   });
@@ -268,4 +268,39 @@ it("does not save the previous editor behind a diff on either platform", async (
   expect(api.save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Close diff" }));
   expect(await screen.findByRole("textbox", { name: "a.ts" })).toHaveValue("hidden edit");
+});
+
+it.each([
+  { case: "project list", payload: [{ id: "p", name: "Atlas", path: "/missing" }] },
+  { case: "missing patch", payload: [{ path: "a.ts", status: "added", additions: 1, deletions: 0 }] },
+  { case: "bad path", payload: [{ path: "../outside", status: "added", additions: 1, deletions: 0, patch: "" }] },
+  { case: "missing list", payload: null },
+])("keeps a $case response inside Source Control and retries without losing edits", async ({ payload }) => {
+  await open();
+  const editor = screen.getByRole("textbox", { name: "a.ts" });
+  fireEvent.change(editor, { target: { value: "unsaved" } });
+  api.diff.mockResolvedValueOnce([]).mockResolvedValueOnce(payload);
+  fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t read changes");
+  expect(screen.queryByText("Working tree clean")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Stage / })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Working tree clean")).toBeVisible();
+  expect(editor).toHaveValue("unsaved");
+  expect(api.stage).not.toHaveBeenCalled();
+});
+
+it("keeps conflict rows unique and stages only the indicated literal path", async () => {
+  await open();
+  const file = { path: "both.ts", status: "modified", additions: 0, deletions: 0, patch: "diff --cc both.ts" };
+  api.diff.mockResolvedValueOnce([]).mockResolvedValueOnce([file, { ...file, patch: "duplicate" }]);
+  fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+  const stage = await screen.findByRole("button", { name: "Stage both.ts" });
+  expect(screen.getByTitle("conflicted")).toHaveTextContent("Conflict");
+  api.stage.mockRejectedValueOnce(new Error("Index is locked"));
+  fireEvent.click(stage);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Index is locked");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Working tree clean")).toBeVisible();
+  expect(api.stage).toHaveBeenCalledExactlyOnceWith({ path: "both.ts", staged: true });
 });

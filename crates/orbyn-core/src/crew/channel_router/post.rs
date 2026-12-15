@@ -12,6 +12,18 @@ use super::mentions::{
 use super::state::{is_builder_writer, summary_from_config};
 
 impl ThreadChannelService {
+    /// The person always speaks to the parent. Mentions and old drawer hints
+    /// are part of their request, never permission to enqueue or resume a bot.
+    pub(crate) fn post_person(
+        &self,
+        thread_id: &str,
+        request: &ThreadPostRequest,
+        profile: &ProjectCrewProfile,
+        global: &CrewGlobalSettings,
+    ) -> Result<ThreadPostDecision> {
+        self.route(thread_id, request, profile, global, false)
+    }
+
     /// Routes a posted message through Region B, enforcing `NoSilentModelSwap`, `SetupGate`,
     /// `DeterministicFirst`, and `NoSidebarSpam`.
     pub fn post(
@@ -20,6 +32,17 @@ impl ThreadChannelService {
         request: &ThreadPostRequest,
         profile: &ProjectCrewProfile,
         global: &CrewGlobalSettings,
+    ) -> Result<ThreadPostDecision> {
+        self.route(thread_id, request, profile, global, true)
+    }
+
+    fn route(
+        &self,
+        thread_id: &str,
+        request: &ThreadPostRequest,
+        profile: &ProjectCrewProfile,
+        global: &CrewGlobalSettings,
+        allow_dispatch: bool,
     ) -> Result<ThreadPostDecision> {
         if thread_id.trim().is_empty() {
             return Err(CoreError::Invalid("thread_id must not be empty".into()));
@@ -42,7 +65,9 @@ impl ThreadChannelService {
 
         // Solo mode bypasses Crew setup gate and routes directly to CoSDirect.
         // Never overwrite an active Dispatched/Reviewing/Verifying flow.
-        if effective_mode == CrewThreadMode::Solo {
+        if effective_mode == CrewThreadMode::Solo
+            || (!allow_dispatch && profile.state == ProjectCrewProfileState::Ready)
+        {
             let (state, bots) = {
                 let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
                 let rec = threads.entry(thread_id.to_owned()).or_default();

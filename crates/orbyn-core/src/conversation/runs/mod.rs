@@ -496,6 +496,7 @@ impl RunManager {
 }
 
 mod admission;
+pub(crate) use admission::check_person_thread;
 mod checkpoints;
 mod confine;
 mod execute;

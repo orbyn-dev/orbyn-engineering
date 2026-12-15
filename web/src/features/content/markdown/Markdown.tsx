@@ -8,9 +8,10 @@ import { Collapsible } from "../../../ui/Collapsible";
 import { CodeBlock } from "../code/CodeBlock";
 import { MarkdownMedia, MarkdownThreadContext } from "./MarkdownMedia";
 import { ExternalLink, FileLink, MarkdownProjectContext, MarkdownSourceContext, ThreadLink } from "./MarkdownLink";
-import { inlineText, parseBlocks, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
+import { inlineText, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
 import { fileLinkTarget, inlineCodeFileTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
+import { createBlockParser } from "./stream/streamBlocks";
 import { Tex } from "./Tex";
 
 /**
@@ -325,7 +326,8 @@ const MarkdownBlock = memo(
 );
 
 export function Markdown({ text, projectId = null, remoteImages = "render", repoId }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string }) {
-  const blocks = useMemo(() => parseBlocks(text.split(/\r\n|\n|\r/)), [text]);
+  const [parse] = useState(createBlockParser);
+  const blocks = useMemo(() => parse(text), [parse, text]);
   const route = useRoute();
   const source = useContext(MarkdownSourceContext);
   const threadId = source ? source.threadId : route.name === "thread" ? route.id : null;

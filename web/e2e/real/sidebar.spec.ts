@@ -193,7 +193,8 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
   await expect(claudeOption).toHaveCount(1);
   await claudeOption.click();
   await expect.poll(async () => (await thread(id) as unknown as { model: string | null }).model).not.toBeNull();
-  await expect(page.getByRole("button", { name: label, exact: true })).toBeVisible();
+  await expect(trigger).toBeVisible();
+  await expect(trigger).toHaveAccessibleName(label === "Default" ? "Default model" : label);
 
   const effort = page.getByRole("button", { name: /^Effort:/ });
   if (await effort.isVisible()) {

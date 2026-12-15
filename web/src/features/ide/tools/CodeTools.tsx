@@ -218,19 +218,49 @@ export function SearchTool({ session, locked, reveal }: Props) {
   </>;
 }
 
+/** The changes endpoint may be missing on an older service. Reject unrelated JSON before
+ * it reaches either the list, the patch editor, or a path-based write. */
+function checkoutChanges(rows: unknown): FileDiff[] {
+  if (!Array.isArray(rows)) throw new Error("Expected a list of changes.");
+  const files = new Map<string, FileDiff>();
+  for (const file of rows) {
+    if (!file || typeof file.path !== "string" || !file.path || file.path.includes("\0")
+      || file.path.split("/").some((part: string) => part === ".." || part === "." || !part)
+      || typeof file.status !== "string" || !file.status.trim() || typeof file.patch !== "string"
+      || !Number.isSafeInteger(file.additions) || file.additions < 0
+      || !Number.isSafeInteger(file.deletions) || file.deletions < 0) {
+      throw new Error("The checkout returned an invalid change.");
+    }
+    // Git may describe one unresolved path as both unmerged and modified.
+    const conflict = /^(?:diff --cc |diff --combined |\* Unmerged path )/m.test(file.patch);
+    if (conflict) files.set(file.path, { ...file, status: "conflicted" });
+    else if (!files.has(file.path)) files.set(file.path, file);
+  }
+  return Array.from(files.values());
+}
+
+function changeLabel(file: FileDiff, worktree: boolean) {
+  if (file.status === "conflicted") return "Conflict";
+  if (/^(?:Binary files .* differ|GIT binary patch)/m.test(file.patch)) return "Binary";
+  // The checkout API represents new, unindexed paths as working-tree additions.
+  if (file.status === "untracked" || (worktree && file.status === "added")) return "Untracked";
+  return file.status[0]!.toUpperCase() + file.status.slice(1);
+}
+
 export function GitTool({ session, locked, reveal, refreshCheckout }: Props) {
   const version = useStore(session.store, s => s.version);
   const [changes, setChanges] = useState<FileDiff[][] | null>(null);
+  const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     setError(""); setChanges(null);
     void Promise.all([session.api.diff("staged", abort.signal), session.api.diff("worktree", abort.signal)])
-      .then(groups => { if (!abort.signal.aborted) setChanges(groups); })
-      .catch(failure => { if (!abort.signal.aborted) setError(errorText(failure)); });
+      .then(groups => { if (!abort.signal.aborted) setChanges(groups.map(checkoutChanges)); })
+      .catch(failure => { if (!abort.signal.aborted) setError("Couldn’t read changes. " + errorText(failure)); });
     return () => abort.abort();
-  }, [session, version]);
+  }, [session, version, retry]);
   async function stage(file: FileDiff, staged: boolean) {
     setBusy(true);
     try { await session.api.stage({ path: file.path, staged }); session.refresh(); }
@@ -239,14 +269,14 @@ export function GitTool({ session, locked, reveal, refreshCheckout }: Props) {
   }
   return <>
     <div className="code-heading"><h3>Source Control</h3><IconButton label="Refresh changes" onClick={refreshCheckout ?? session.refresh}><RotateCw size={14} /></IconButton></div>
-    {error && <p role="alert">{error}</p>}
+    {error && <div role="alert"><p>{error}</p><Button small disabled={busy} onClick={() => setRetry(count => count + 1)}>Retry</Button></div>}
     {!changes && !error && <p role="status">Reading changes…</p>}
     {changes?.every(group => !group.length) && <p>Working tree clean</p>}
     {changes?.map((group, index) => group.length > 0 && <div key={index}>
       <h3>{index ? "Changes" : "Staged"} · {group.length}</h3>
       {group.map(file => <div className="code-match" key={file.path}>
         <button type="button" className="code-row" title={file.path} onClick={() => { session.store.setState({ diff: file }); reveal(); }}>
-          <span>{file.path}</span><small>{file.status[0]?.toUpperCase()}</small>
+          <span>{file.path}</span><small title={file.status}>{changeLabel(file, index === 1)}</small>
         </button>
         <IconButton label={(index ? "Stage " : "Unstage ") + file.path} disabled={locked || busy} onClick={() => void stage(file, !!index)}>
           {index ? <Plus size={15} /> : <Minus size={15} />}

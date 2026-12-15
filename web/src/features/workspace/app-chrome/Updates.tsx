@@ -245,20 +245,20 @@ export function UpdatePill() {
   return (
     <>
       {failed ? (
-        <button type="button" className="update-pill" data-failed title="Update failed — open Update everything" onClick={() => setOpen(true)}>
+        <button type="button" className="nav-row" data-failed aria-label="Update failed" title="Update failed — open Update everything" onClick={() => setOpen(true)}>
           <AlertCircle size={14} aria-hidden />
-          <span>Update failed</span>
+          <span className="nav-row-label">Update failed</span>
         </button>
       ) : run?.running ? (
-        <button type="button" className="update-pill" data-running title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
+        <button type="button" className="nav-row" data-running aria-label={`Updating ${done + 1}/${steps.length}`} title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
           <Loader2 size={14} className="spin" aria-hidden />
-          <span>Updating {done + 1}/{steps.length}</span>
+          <span className="nav-row-label">Updating {done + 1}/{steps.length}</span>
         </button>
       ) : (
-        <button type="button" className="update-pill" aria-label={spoken} title={`Update everything — ${label}`} onClick={() => setOpen(true)}>
+        <button type="button" className="nav-row" aria-label={spoken} title={`Update everything — ${label}`} onClick={() => setOpen(true)}>
           <Logo size={16} />
-          <span className={sources.length > 1 ? "update-sources" : undefined}>{label}</span>
-          {sources.length > 1 ? <span className="update-count" aria-hidden>Update everything · {total}</span> : null}
+          <span className="nav-row-label">{total ? "Updates" : label}</span>
+          {total ? <span className="nav-count" aria-hidden>{total}</span> : null}
         </button>
       )}
       {open ? <UpdateEverythingDialog onClose={() => setOpen(false)} /> : null}

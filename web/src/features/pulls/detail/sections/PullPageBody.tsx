@@ -136,7 +136,7 @@ export function PullPageBody({
               {bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>}
               {description}
             </div>
-            {page && !repoId ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
+            {page && !repoId && runTask ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
             {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
             <ChangeBreakdownCard projectId={projectId} number={number} />
             {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? reloadDetailNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}
