@@ -333,7 +333,9 @@ provider keys, join tokens and any secret (D5).
 - **CI job.** `.github/workflows/account-e2e.yml` runs it with `ORBYN_E2E_REQUIRE_ENGINE=1` on an `ubuntu-24.04` runner: it
   checks out the public `orbyn-dev/orbyn-engine` at the manifest revision for Compute and the legacy revision for pending devices, runs
   `scripts/local.sh setup` and `up` (Docker only, no secrets), then
-  the pending-device tests on the legacy fixture and `cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine::compute -- --ignored` on the current one. It runs only on a pull request that
+  the pending-device tests on the legacy fixture with `-- --skip account::tests::e2e_engine::compute` and
+  `cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine::compute` on the current one.
+  It runs only on a pull request that
   changes `crates/orbyn-core/src/account/**`, that manifest (the pin) or the workflow, and by hand. The workflow
   is disabled on GitHub at the moment (#2186), so none of those triggers fires; this describes it once it is
   enabled again. It is not a required

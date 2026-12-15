@@ -3,9 +3,10 @@ use super::*;
 use orbyn_device_client as dc;
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires the current Engine fixture, separate from the legacy pending-device stack"]
 async fn compute_enrollment_and_signed_settings_exchange() {
-    let url = engine_url_if_ready().await.expect("current Engine fixture");
+    let Some(url) = engine_url_if_ready().await else {
+        return;
+    };
     assert!(dc::is_loopback_literal(&url));
     let email = format!("e2e-{}@example.com", hex());
     let secret = format!("{}-{}-{}", hex(), hex(), hex());
@@ -66,18 +67,16 @@ async fn compute_enrollment_and_signed_settings_exchange() {
         .finish_approval(&mut state, joined.unwrap(), Some(digits.expose()))
         .await
         .unwrap();
-    tokio::time::timeout(PATIENCE, async {
-        loop {
-            engineering.account.sync_now().await.unwrap();
-            compute.sync_all(&mut state).await.unwrap();
-            if let Some(record) = state.record(dc::ZONE_SETTINGS, dc::PERSON_RECORD_ID) {
-                assert_eq!(record.0[KEY].value, json!("dark"));
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+    let state = tokio::sync::Mutex::new(state);
+    let value = crate::testing::poll_until_async(PATIENCE, || async {
+        engineering.account.sync_now().await.unwrap();
+        let mut state = state.lock().await;
+        compute.sync_all(&mut state).await.unwrap();
+        let record = state.record(dc::ZONE_SETTINGS, dc::PERSON_RECORD_ID)?;
+        Some(record.0[KEY].value.clone())
     })
     .await
     .expect("verified Compute peer did not receive settings");
+    assert_eq!(value, json!("dark"));
     engineering.account.pause_sync().await.unwrap();
 }

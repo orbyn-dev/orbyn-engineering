@@ -72,9 +72,9 @@ jobs:
           ORBYN_E2E_ENGINE_REPO: ${{ github.workspace }}/orbyn-engine
         run: |
           if [[ "${{ matrix.fixture }}" == legacy ]]; then
-            cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine
+            cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine -- --skip account::tests::e2e_engine::compute
           else
-            cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine::compute -- --ignored
+            cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine::compute
           fi
       # The server log only: the worker log holds the throwaway email codes.
       - name: Engine server log
