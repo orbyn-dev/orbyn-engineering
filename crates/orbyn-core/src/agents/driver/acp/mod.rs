@@ -31,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 use super::EngineOutcome;
 use super::pipes::{resolve_engine, spawn_engine_confined, spawn_engine_with, track_worker_tree};
 use super::rpc::RpcClient;
-use super::worker_identity::{with_identity, worker_env};
+use super::worker_identity::worker_env;
 use super::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME, ModelCatalog,
     ProbeDir, RunHandle, RunSpec,
@@ -44,9 +44,9 @@ pub(crate) use antigravity::{
     attach_security_warning, host_wire_mode as antigravity_host_wire_mode,
 };
 pub(crate) use events::UpdateMapper;
-#[cfg(test)]
-use handshake::agent_label_for;
 use handshake::{StartFailure, StartNotes, note_start_failure, open_raw};
+#[cfg(test)]
+use handshake::{servers_for, servers_for_family};
 use models::{delete_probe_session, parse_models, parse_session_options, probe_model_options};
 use run::{ProtocolRunContext, run_protocol};
 #[cfg(test)]
@@ -74,6 +74,8 @@ const KIRO_AUTOPILOT_OFF: &str = "off";
 pub struct AcpDriver {
     engine: CustomEngine,
     env: &'static [(&'static str, &'static str)],
+    launch_env: Vec<(String, String)>,
+    secret_source: Option<crate::agents::driver::host::SecretSource>,
     /// False for an agent that cannot ask before it edits.
     asks: bool,
     modes: Vec<orbyn_contracts::PermissionMode>,
@@ -134,6 +136,8 @@ impl AcpDriver {
         Self {
             engine,
             env: &[],
+            launch_env: Vec::new(),
+            secret_source: None,
             asks: true,
             modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
             known: None,
@@ -149,6 +153,8 @@ impl AcpDriver {
         Self {
             engine,
             env: known.env,
+            launch_env: Vec::new(),
+            secret_source: None,
             asks: known.asks,
             // An engine that cannot ask before it acts has one mode: no approvals. Supervised and Auto edits
             // would tell a person they have approvals Orbyn cannot enforce (rule 8).
@@ -161,6 +167,48 @@ impl AcpDriver {
             advertises_auto: AtomicBool::new(false),
         }
     }
+
+    pub(crate) fn with_launch_env(mut self, env: Vec<(String, String)>) -> Self {
+        self.launch_env = env;
+        self
+    }
+
+    pub(crate) fn with_secret_source(
+        mut self,
+        source: crate::agents::driver::host::SecretSource,
+    ) -> Self {
+        self.secret_source = Some(source);
+        self
+    }
+
+    pub(super) fn base_env(&self) -> Vec<(String, String)> {
+        let mut owned: Vec<(String, String)> = self
+            .env
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        if !self.launch_env.is_empty() {
+            crate::agents::agent_access::merge_env(&mut owned, self.launch_env.clone());
+        }
+        owned
+    }
+
+    async fn session_op(&self, op: sessions::Operation<'_>) -> Result<sessions::Output> {
+        let owned = self.base_env();
+        let env: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        sessions::perform(
+            self.resolve()?,
+            &self.engine,
+            &env,
+            &self.family(),
+            self.secret_source.as_ref(),
+            op,
+        )
+        .await
+    }
 }
 
 impl AcpDriver {
@@ -169,8 +217,21 @@ impl AcpDriver {
         let args: Vec<OsString> = self.engine.args.iter().map(OsString::from).collect();
         let dir = ProbeDir::new().map_err(StartFailure::core)?;
         let family = self.family();
-        let process = spawn_confined_for(&family, &command, &args, dir.path(), self.env, None)
-            .map_err(StartFailure::core)?;
+        let owned = self.base_env();
+        let env: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let process = spawn_confined_for(
+            &family,
+            &command,
+            &args,
+            dir.path(),
+            &env,
+            None,
+            self.secret_source.as_ref(),
+        )
+        .map_err(StartFailure::core)?;
         let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, true);
         let (id, session, init) =
             open_raw(&rpc, dir.path(), None, dir.path(), &self.sign_in_slot()).await?;
@@ -280,15 +341,7 @@ impl EngineDriver for AcpDriver {
     async fn native_session_capabilities(
         &self,
     ) -> Result<Option<orbyn_contracts::AcpSessionCapabilities>> {
-        match sessions::perform(
-            self.resolve()?,
-            &self.engine,
-            self.env,
-            &self.family(),
-            sessions::Operation::Capabilities,
-        )
-        .await?
-        {
+        match self.session_op(sessions::Operation::Capabilities).await? {
             sessions::Output::Capabilities(caps) => Ok(Some(caps)),
             _ => unreachable!("capability operation returns capabilities"),
         }
@@ -299,14 +352,9 @@ impl EngineDriver for AcpDriver {
         cwd: &std::path::Path,
         cursor: Option<&str>,
     ) -> Result<orbyn_contracts::AcpNativeSessionPage> {
-        match sessions::perform(
-            self.resolve()?,
-            &self.engine,
-            self.env,
-            &self.family(),
-            sessions::Operation::List { cwd, cursor },
-        )
-        .await?
+        match self
+            .session_op(sessions::Operation::List { cwd, cursor })
+            .await?
         {
             sessions::Output::Page(page) => Ok(page),
             _ => unreachable!("list operation returns a page"),
@@ -318,17 +366,12 @@ impl EngineDriver for AcpDriver {
         cwd: &std::path::Path,
         session_id: &str,
     ) -> Result<super::NativeSessionReplay> {
-        match sessions::perform(
-            self.resolve()?,
-            &self.engine,
-            self.env,
-            &self.family(),
-            sessions::Operation::Load {
+        match self
+            .session_op(sessions::Operation::Load {
                 cwd,
                 id: session_id,
-            },
-        )
-        .await?
+            })
+            .await?
         {
             sessions::Output::Replay(replay) => Ok(replay),
             _ => unreachable!("load operation returns replay"),
@@ -336,14 +379,9 @@ impl EngineDriver for AcpDriver {
     }
 
     async fn delete_native_session(&self, _cwd: &std::path::Path, session_id: &str) -> Result<()> {
-        match sessions::perform(
-            self.resolve()?,
-            &self.engine,
-            self.env,
-            &self.family(),
-            sessions::Operation::Delete { id: session_id },
-        )
-        .await?
+        match self
+            .session_op(sessions::Operation::Delete { id: session_id })
+            .await?
         {
             sessions::Output::Deleted => Ok(()),
             _ => unreachable!("delete operation returns acknowledgement"),
@@ -420,10 +458,10 @@ impl EngineDriver for AcpDriver {
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, &self.engine.id, spec.model.as_deref())
         });
-        let mut owned: Vec<(String, String)> = with_identity(self.env, &identity)
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect();
+        let mut owned = self.base_env();
+        if !identity.is_empty() {
+            crate::agents::agent_access::merge_env(&mut owned, identity);
+        }
         if let Some(known) = self.known {
             let mode_env = crate::agents::engines::known::mode_env(known.id, spec.mode);
             if !mode_env.is_empty() {
@@ -450,6 +488,7 @@ impl EngineDriver for AcpDriver {
             &spec.cwd,
             &env,
             spec.confine.as_ref(),
+            self.secret_source.as_ref(),
         )
         .map_err(|error| {
             let failure = StartFailure::core(error);
@@ -488,9 +527,10 @@ pub(super) fn spawn_confined_for(
     cwd: &std::path::Path,
     env: &[(&str, &str)],
     confine: Option<&crate::host::confine::Confinement>,
+    secret_source: Option<&crate::agents::driver::host::SecretSource>,
 ) -> Result<super::pipes::EngineProcess> {
     if antigravity::is_antigravity(family) {
-        antigravity::spawn_confined(command, args, cwd, env, confine)
+        antigravity::spawn_confined_with_secret(command, args, cwd, env, confine, secret_source)
     } else if confine.is_some() {
         spawn_engine_confined(command, args, cwd, env, confine)
     } else {
@@ -498,24 +538,8 @@ pub(super) fn spawn_confined_for(
     }
 }
 
-fn mcp_servers(init: &Value, url: Option<&str>, run_dir: &std::path::Path) -> Value {
-    mcp_servers_for("", init, url, run_dir)
-}
-
-fn mcp_servers_for(
-    family: &str,
-    init: &Value,
-    url: Option<&str>,
-    run_dir: &std::path::Path,
-) -> Value {
-    servers_for_family(
-        family,
-        init,
-        url,
-        run_dir,
-        crate::agents::acp_mcp_bridge::bridge_program,
-    )
-}
+#[cfg(test)]
+use handshake::agent_label_for;
 
 /// The MCP servers an `open` over the engine host carries. The host negotiates the
 /// transports the agent advertised, so this side cannot pick HTTP for an agent that
@@ -547,50 +571,6 @@ pub(crate) fn permission_action(input: &Value) -> crate::governance::approvals::
         summary,
         detail,
         paths,
-    }
-}
-
-#[cfg(test)]
-fn servers_for(
-    init: &Value,
-    url: Option<&str>,
-    run_dir: &std::path::Path,
-    bridge: impl FnOnce() -> Option<std::path::PathBuf>,
-) -> Value {
-    servers_for_family("", init, url, run_dir, bridge)
-}
-
-/// HTTP when the agent says it supports it (or Antigravity, which accepts unadvertised HTTP).
-/// Otherwise stdio, which ACP requires of every agent, through the sibling `orbyn` bridge;
-/// none when that program is absent or the endpoint cannot be left in `run_dir`. The bridge
-/// is given that file's path, never the endpoint, so the token is in no process's arguments or environment.
-fn servers_for_family(
-    family: &str,
-    init: &Value,
-    url: Option<&str>,
-    run_dir: &std::path::Path,
-    bridge: impl FnOnce() -> Option<std::path::PathBuf>,
-) -> Value {
-    let Some(url) = url else {
-        return json!([]);
-    };
-    let http = antigravity::is_antigravity(family)
-        || init
-            .pointer("/agentCapabilities/mcpCapabilities/http")
-            .and_then(Value::as_bool)
-            == Some(true);
-    if http {
-        return json!([{"type":"http","name":MCP_SERVER_NAME,"url":url,"headers":[]}]);
-    }
-    let Some(program) = bridge() else {
-        return json!([]);
-    };
-    match crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url) {
-        Ok(file) => json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]),
-        Err(error) => {
-            tracing::warn!(%error, "the MCP endpoint could not be left for the stdio bridge");
-            json!([])
-        }
     }
 }
 

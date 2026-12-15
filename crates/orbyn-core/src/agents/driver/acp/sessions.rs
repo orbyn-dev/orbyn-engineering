@@ -13,6 +13,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::time::Instant;
 
 use super::{UpdateMapper, spawn_confined_for};
+use crate::agents::driver::host::SecretSource;
 use crate::agents::driver::{EngineEvent, NativeSessionReplay, ProbeDir};
 use crate::error::{CoreError, Result};
 use crate::host::process::{ManagedChild, ResolvedCommand};
@@ -351,9 +352,10 @@ impl Connection {
         env: &[(&str, &str)],
         family: &str,
         dir: &Path,
+        secret: Option<&SecretSource>,
     ) -> Result<Self> {
         let args: Vec<OsString> = engine.args.iter().map(OsString::from).collect();
-        let process = spawn_confined_for(family, command, &args, dir, env, None)?;
+        let process = spawn_confined_for(family, command, &args, dir, env, None, secret)?;
         Ok(Self {
             child: process.child,
             stdin: process.stdin,
@@ -502,35 +504,32 @@ pub(super) async fn perform(
     engine: &CustomEngine,
     env: &[(&str, &str)],
     family: &str,
+    secret: Option<&SecretSource>,
     op: Operation<'_>,
 ) -> Result<Output> {
     match &op {
-        Operation::List { cwd, cursor } => {
+        Operation::List { cwd, cursor }
             if !cwd.is_absolute()
                 || !bounded(&cwd.to_string_lossy(), 4096)
-                || cursor.is_some_and(|c| !bounded(c, 2048))
-            {
-                return Err(CoreError::Invalid("Invalid ACP session query.".into()));
-            }
+                || cursor.is_some_and(|c| !bounded(c, 2048)) =>
+        {
+            return Err(CoreError::Invalid("Invalid ACP session query.".into()));
         }
-        Operation::Load { cwd, id } => {
+        Operation::Load { cwd, id }
             if !cwd.is_absolute()
                 || !bounded(&cwd.to_string_lossy(), 4096)
                 || id.is_empty()
-                || !bounded(id, 1024)
-            {
-                return Err(CoreError::Invalid("Invalid ACP session identity.".into()));
-            }
+                || !bounded(id, 1024) =>
+        {
+            return Err(CoreError::Invalid("Invalid ACP session identity.".into()));
         }
-        Operation::Delete { id } => {
-            if id.is_empty() || !bounded(id, 1024) {
-                return Err(CoreError::Invalid("Invalid ACP session identity.".into()));
-            }
+        Operation::Delete { id } if id.is_empty() || !bounded(id, 1024) => {
+            return Err(CoreError::Invalid("Invalid ACP session identity.".into()));
         }
-        Operation::Capabilities => {}
+        _ => {}
     }
     let dir = ProbeDir::new()?;
-    let mut connection = Connection::start(&command, engine, env, family, dir.path())?;
+    let mut connection = Connection::start(&command, engine, env, family, dir.path(), secret)?;
     let result = async {
         let v2 = v2_enabled();
         let init = connection.call("initialize", offer(v2), None, None).await;

@@ -126,6 +126,90 @@ describe("AntigravityCard", () => {
     expect(statusCalls).toBe(2);
   });
 
+  it("keeps polling across consecutive waiting ticks until succeeded and stops", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let statusCalls = 0;
+    const onRefresh = vi.fn();
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("/api/engines/antigravity/status")) {
+        statusCalls += 1;
+        // Call 1: initial load ("waiting"), Calls 2-3: poll ticks ("waiting"), Call 4: poll tick ("succeeded")
+        const done = statusCalls >= 4;
+        return new Response(
+          JSON.stringify({
+            instance_id: "antigravity",
+            auth_method: "oauth-personal",
+            signed_in: done,
+            gcp_project: null,
+            gcp_location: null,
+            gemini_key_saved: false,
+            vertex_key_saved: false,
+            auth_flow: { phase: done ? "succeeded" : "waiting", authorization_url: null, message: null },
+            runtime: { installed: false, source: "none", version: null, path: null, managed_installed: false, managed_version: null },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return baseFetch(input, init);
+    });
+
+    render(<AntigravityCard instanceId="antigravity" onRefresh={onRefresh} />);
+    await waitFor(() => expect(statusCalls).toBe(1));
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    await waitFor(() => expect(statusCalls).toBe(2));
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    await waitFor(() => expect(statusCalls).toBe(3));
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    await waitFor(() => expect(statusCalls).toBe(4));
+    expect(screen.getByText("Signed in")).toBeVisible();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4500);
+    });
+    expect(statusCalls).toBe(4);
+  });
+
+  it("passes custom instance_id on runtime install and remove", async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ method: string; url: string }> = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push({ method, url });
+      return baseFetch(input, init);
+    });
+
+    render(<AntigravityCard instanceId="antigravity-work" />);
+    expect(await screen.findByText("Not installed")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Install managed Antigravity runtime" }));
+    expect(await screen.findByText("Managed runtime", { selector: ".native-status-pill-label" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Remove managed runtime" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove managed Antigravity runtime?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.getByText("Not installed")).toBeVisible());
+
+    expect(calls).toContainEqual({ method: "POST", url: "/api/engines/antigravity/runtime/install?instance_id=antigravity-work" });
+    expect(calls).toContainEqual({ method: "DELETE", url: "/api/engines/antigravity/runtime?instance_id=antigravity-work" });
+  });
+
   it("supports Gemini Enterprise, Gemini API key, and Vertex AI / Agent Platform config", async () => {
     const user = userEvent.setup();
     render(<AntigravityCard instanceId="antigravity" />);

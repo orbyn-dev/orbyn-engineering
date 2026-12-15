@@ -254,7 +254,6 @@ pub(crate) fn prepare_profile_at(
     }
     let settings = config.settings_json()?;
     crate::util::write_private_atomic(&dirs.settings_path, settings.as_bytes())?;
-    link_user_gemini_config(&dirs.profile);
     Ok(AntigravityProfile {
         gemini_home: dirs.profile.clone(),
         acp_dir: dirs.acp_dir.clone(),
@@ -440,73 +439,4 @@ pub fn build_acp_args(gemini_home: &Path, log_file: Option<&Path>) -> Vec<String
         args.push(log.to_string_lossy().into_owned());
     }
     args
-}
-
-/// Best-effort links user skills/rules/MCP config from `~/.gemini` into the isolated profile.
-fn link_user_gemini_config(profile_dir: &Path) {
-    let Some(home) = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-    else {
-        return;
-    };
-    let user_gemini = home.join(".gemini");
-    if !user_gemini.is_dir() {
-        return;
-    }
-    let dir_links = [
-        ("skills", false),
-        ("config/skills", false),
-        ("config/rules", false),
-    ];
-    for (rel, _) in dir_links {
-        link_entry(&profile_dir.join(rel), &user_gemini.join(rel), true);
-    }
-    #[cfg(unix)]
-    for rel in [
-        "AGENTS.md",
-        "GEMINI.md",
-        "config/skills.json",
-        "config/mcp_config.json",
-    ] {
-        link_entry(&profile_dir.join(rel), &user_gemini.join(rel), false);
-    }
-}
-
-fn link_entry(link: &Path, target: &Path, is_dir: bool) {
-    let exists = if is_dir {
-        target.is_dir()
-    } else {
-        target.is_file()
-    };
-    if !exists {
-        if link
-            .symlink_metadata()
-            .is_ok_and(|m| m.file_type().is_symlink())
-        {
-            let _ = std::fs::remove_file(link);
-        }
-        return;
-    }
-    if let Ok(existing) = std::fs::read_link(link)
-        && existing == target
-    {
-        return;
-    }
-    if let Some(parent) = link.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    #[cfg(unix)]
-    {
-        if link.symlink_metadata().is_ok() {
-            return;
-        }
-        let _ = std::os::unix::fs::symlink(target, link);
-    }
-    #[cfg(windows)]
-    {
-        if !is_dir && !link.exists() {
-            let _ = std::fs::copy(target, link);
-        }
-    }
 }

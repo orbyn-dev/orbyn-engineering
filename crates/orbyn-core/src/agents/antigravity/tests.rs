@@ -6,16 +6,15 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use super::auth::{
-    ANTIGRAVITY_AUTH_STDOUT_PREFIX, ConfigureAntigravityAuth, OAuthRedirectKind,
-    extract_authorization_url_line, is_logout_prompt, parse_antigravity_authorization_url,
-    parse_login_response,
+    ANTIGRAVITY_AUTH_STDOUT_PREFIX, AuthFlowPhase, AuthFlowSnapshot, ConfigureAntigravityAuth,
+    OAuthRedirectKind, extract_authorization_url_line, is_logout_prompt,
+    parse_antigravity_authorization_url, parse_login_response,
 };
 use super::profile::{
     AntigravityAuthConfig, AntigravityAuthMethod, DEFAULT_INSTANCE_ID, DEFAULT_SSH_CONNECTION,
     REMOVED_ENV_KEYS, build_acp_args, build_spawn_env, prepare_profile, resolve_ca_bundle_for,
     resolve_instance_dirs,
 };
-use super::runtime::{activate_staged_release, remove_managed, resolve_managed};
 use super::{AntigravityManager, prepare_engine_launch};
 use crate::credentials::{Credentials, DEV_SERVICE, Failure, SecretBackend};
 use crate::store::Store;
@@ -397,55 +396,178 @@ fn oauth_url_validation_accepts_google_and_rejects_evil_urls() {
 }
 
 #[test]
-fn managed_runtime_activation_resolution_removal_and_driver_wiring() {
+fn prepare_engine_launch_omits_api_keys_and_invalid_key_leaves_opt_in_unset() {
     let dir = TempDir::new();
-    let store = Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap());
-    let creds = Credentials::new(Arc::new(MemoryKeychain::default()), DEV_SERVICE);
-    let managed_dir = super::runtime::managed_root_dir(dir.path());
-    let versions_dir = managed_dir.join("versions");
-    let staging = dir.path().join("staging");
-    std::fs::create_dir_all(&versions_dir).unwrap();
-    std::fs::create_dir_all(&staging).unwrap();
+    let (mgr, store, creds) = test_manager(&dir);
 
-    let exe_name = super::runtime::cli_executable_name();
-    let body = b"#!/bin/sh\necho 1.5.22\n";
-    std::fs::write(staging.join(exe_name), body).unwrap();
-    let release_id = "a".repeat(64);
-    let activated = activate_staged_release(
-        &managed_dir,
-        &versions_dir,
-        &staging,
-        &release_id,
-        "1.5.22",
-        exe_name,
-        body.len() as u64,
+    // Failed key save (whitespace) must never persist opt-in `"1"`.
+    assert!(
+        mgr.configure_auth(
+            "bad-gem",
+            &ConfigureAntigravityAuth {
+                method: AntigravityAuthMethod::GeminiApiKey,
+                api_key: Some("bad key with space".into()),
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(
+        store
+            .setting("engine_credentials.antigravity-gemini")
+            .unwrap(),
+        None
+    );
+    assert!(
+        mgr.configure_auth(
+            "bad-vtx",
+            &ConfigureAntigravityAuth {
+                method: AntigravityAuthMethod::AgentPlatform,
+                gcp_project: "proj".into(),
+                gcp_location: "us-central1".into(),
+                api_key: Some("   ".into()),
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(
+        store
+            .setting("engine_credentials.antigravity-vertex")
+            .unwrap(),
+        None
+    );
+
+    // Valid Gemini API key: `prepare_engine_launch` returns non-secret env only + secret_auth_method.
+    let gemini_secret = "AIzaMemGeminiSecret123";
+    mgr.configure_auth(
+        "gem-inst",
+        &ConfigureAntigravityAuth {
+            method: AntigravityAuthMethod::GeminiApiKey,
+            api_key: Some(gemini_secret.into()),
+            ..Default::default()
+        },
     )
     .unwrap();
-    assert_eq!(activated.version.as_deref(), Some("1.5.22"));
-    assert_eq!(
-        resolve_managed(dir.path())
-            .unwrap()
-            .unwrap()
-            .executable_path,
-        activated.executable_path
-    );
-
     let mut engine = orbyn_contracts::CustomEngine {
-        id: "antigravity".into(),
+        id: "gem-inst".into(),
         name: "Antigravity".into(),
         tier: orbyn_contracts::EngineTier::Acp,
-        target: "nonexistent-agy-binary".into(),
+        target: "agy".into(),
         args: vec!["acp".into()],
     };
-    let env = prepare_engine_launch(dir.path(), &store, &creds, &mut engine).unwrap();
+    let launch = prepare_engine_launch(dir.path(), &store, &mut engine).unwrap();
     assert_eq!(
-        engine.target,
-        activated.executable_path.to_string_lossy().into_owned()
+        launch.secret_auth_method,
+        Some(AntigravityAuthMethod::GeminiApiKey)
     );
-    assert!(engine.args.contains(&"--gemini-dir".to_owned()));
-    assert!(engine.args.contains(&"antigravity-acp".to_owned()));
-    assert!(env.iter().any(|(k, _)| k == "GEMINI_HOME"));
+    assert!(launch.env.iter().any(|(k, _)| k == "GEMINI_HOME"));
+    assert!(
+        !launch
+            .env
+            .iter()
+            .any(|(k, v)| k == "GEMINI_API_KEY" || k == "GOOGLE_API_KEY" || v == gemini_secret)
+    );
+    let spawned =
+        super::auth::take_spawn_secret(&store, &creds, AntigravityAuthMethod::GeminiApiKey)
+            .unwrap()
+            .unwrap();
+    assert_eq!(spawned.expose(), gemini_secret);
 
-    remove_managed(dir.path()).unwrap();
-    assert!(resolve_managed(dir.path()).unwrap().is_none());
+    // Valid Agent Platform key: also omitted from `launch.env`.
+    let vertex_secret = "AIzaMemVertexSecret456";
+    mgr.configure_auth(
+        "vtx-inst",
+        &ConfigureAntigravityAuth {
+            method: AntigravityAuthMethod::AgentPlatform,
+            gcp_project: "p".into(),
+            gcp_location: "us-central1".into(),
+            api_key: Some(vertex_secret.into()),
+        },
+    )
+    .unwrap();
+    let mut vtx_engine = orbyn_contracts::CustomEngine {
+        id: "vtx-inst".into(),
+        name: "Antigravity".into(),
+        tier: orbyn_contracts::EngineTier::Acp,
+        target: "agy".into(),
+        args: vec!["acp".into()],
+    };
+    let vtx_launch = prepare_engine_launch(dir.path(), &store, &mut vtx_engine).unwrap();
+    assert_eq!(
+        vtx_launch.secret_auth_method,
+        Some(AntigravityAuthMethod::AgentPlatform)
+    );
+    assert!(
+        !vtx_launch
+            .env
+            .iter()
+            .any(|(k, v)| k == "GEMINI_API_KEY" || k == "GOOGLE_API_KEY" || v == vertex_secret)
+    );
+}
+
+#[test]
+fn configure_auth_clears_stale_starting_flow_snapshot() {
+    let dir = TempDir::new();
+    let (mgr, _, _) = test_manager(&dir);
+
+    mgr.set_flow_snapshot(
+        "flow-inst",
+        AuthFlowSnapshot {
+            phase: AuthFlowPhase::Starting,
+            authorization_url: Some("https://accounts.google.com/o/oauth2/auth".into()),
+            message: Some("Starting Google sign-in.".into()),
+        },
+    );
+    assert_eq!(mgr.auth_status("flow-inst").phase, AuthFlowPhase::Starting);
+
+    let status = mgr
+        .configure_auth(
+            "flow-inst",
+            &ConfigureAntigravityAuth {
+                method: AntigravityAuthMethod::OauthPersonal,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(status.phase, AuthFlowPhase::Idle);
+    assert_eq!(status.authorization_url, None);
+    assert_eq!(status.message, None);
+}
+
+#[test]
+fn isolated_profile_never_creates_symlinks_from_home_gemini() {
+    let dir = TempDir::new();
+    let dirs = resolve_instance_dirs(dir.path(), "iso-1");
+    let _profile =
+        prepare_profile(dir.path(), "iso-1", &AntigravityAuthConfig::personal()).unwrap();
+
+    let profile_entries: Vec<String> = std::fs::read_dir(&dirs.profile)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(profile_entries, vec!["antigravity-acp"]);
+
+    let acp_entries: Vec<String> = std::fs::read_dir(&dirs.acp_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(acp_entries, vec!["settings.json"]);
+
+    for forbidden in [
+        "skills",
+        "config",
+        "AGENTS.md",
+        "GEMINI.md",
+        "config/skills.json",
+        "config/mcp_config.json",
+    ] {
+        let p = dirs.profile.join(forbidden);
+        assert!(
+            std::fs::symlink_metadata(&p).is_err(),
+            "unexpected entry {forbidden}"
+        );
+    }
+    assert!(!super::profile::is_symlink(&dirs.profile));
+    assert!(!super::profile::is_symlink(&dirs.acp_dir));
+    assert!(!super::profile::is_symlink(&dirs.settings_path));
 }

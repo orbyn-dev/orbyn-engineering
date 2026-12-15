@@ -256,12 +256,12 @@ pub fn save_instance_auth_config(
         let engine = input.method.credential_engine().ok_or_else(|| {
             CoreError::Invalid(format!("{} does not use an API key.", input.method.label()))
         })?;
-        store
-            .set_setting(&opt_in_setting_key(engine), "1")
-            .map_err(|err| CoreError::Internal(format!("save credential opt-in: {err}")))?;
         credentials
             .save(engine, true, api_key)
             .map_err(|err| CoreError::Invalid(err.to_string()))?;
+        store
+            .set_setting(&opt_in_setting_key(engine), "1")
+            .map_err(|err| CoreError::Internal(format!("save credential opt-in: {err}")))?;
     }
     let has_key = input
         .method

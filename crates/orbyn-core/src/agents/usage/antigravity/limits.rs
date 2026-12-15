@@ -250,7 +250,7 @@ pub(crate) fn managed_agy_path(data_dir: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn is_agy_cli(path: &Path) -> bool {
+pub(super) fn is_agy_cli(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
@@ -259,7 +259,7 @@ fn is_agy_cli(path: &Path) -> bool {
         .strip_suffix(".exe")
         .or_else(|| lower.strip_suffix(".cmd"))
         .unwrap_or(&lower);
-    stem == "agy"
+    stem == "agy" || stem == "antigravity"
 }
 
 fn resolve_agy_executable(driver_path: Option<PathBuf>, data_dir: &Path) -> Result<PathBuf> {
@@ -445,28 +445,27 @@ async fn probe_antigravity_limits(
 
     let profile = profile_acp_dir(data_dir, engine_id);
     for attempt in 0..2 {
-        let token_name = active_token_name(&profile);
-        if token_name == Some(UNIFIED_TOKEN) && !profile.join(UNIFIED_TOKEN).is_file() {
+        let Some(token_name) = active_token_name(&profile) else {
+            return Err(CoreError::Unsupported(SIGN_IN_MESSAGE.into()));
+        };
+        if token_name == UNIFIED_TOKEN && !profile.join(UNIFIED_TOKEN).is_file() {
             return Err(CoreError::Unsupported(SIGN_IN_MESSAGE.into()));
         }
         let guard = UsageHomeGuard::create()?;
-        let mut copied_fp = None;
-        if let Some(name) = token_name {
-            let cli_dir = guard.0.join(".gemini").join("antigravity-cli");
-            std::fs::create_dir_all(&cli_dir)?;
-            let dst = cli_dir.join(name);
-            std::fs::copy(profile.join(name), &dst)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&cli_dir, std::fs::Permissions::from_mode(0o700));
-                std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o600))?;
-            }
-            if name == UNIFIED_TOKEN {
-                std::fs::write(cli_dir.join(UNIFIED_MARKER), b"")?;
-            }
-            copied_fp = file_fingerprint(&dst);
+        let cli_dir = guard.0.join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&cli_dir)?;
+        let dst = cli_dir.join(token_name);
+        std::fs::copy(profile.join(token_name), &dst)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&cli_dir, std::fs::Permissions::from_mode(0o700));
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o600))?;
         }
+        if token_name == UNIFIED_TOKEN {
+            std::fs::write(cli_dir.join(UNIFIED_MARKER), b"")?;
+        }
+        let copied_fp = file_fingerprint(&dst);
         let args = [
             OsString::from("--log-file"),
             guard.0.join("usage.log").into_os_string(),
@@ -477,14 +476,14 @@ async fn probe_antigravity_limits(
             &executable,
             &args,
             &guard.0,
-            token_name.map(|_| guard.0.as_path()),
+            Some(guard.0.as_path()),
             PROBE_TIMEOUT,
         )
         .await
         .map_err(|_| CoreError::EngineUnavailable(FAILED_MESSAGE.into()))?;
 
-        let changed = active_token_name(&profile) != token_name
-            || token_name.is_some_and(|n| file_fingerprint(&profile.join(n)) != copied_fp);
+        let changed = active_token_name(&profile) != Some(token_name)
+            || file_fingerprint(&profile.join(token_name)) != copied_fp;
         if changed {
             if attempt == 0 {
                 continue;

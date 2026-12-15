@@ -219,3 +219,78 @@ fn all_drivers_skips_duplicate_acp_registry_gemini_when_built_in_is_installed() 
     assert!(ids_without_builtin.contains(&"acp-gemini".to_owned()));
     assert!(ids_without_builtin.contains(&"acp-gemini-cli".to_owned()));
 }
+
+#[tokio::test]
+async fn antigravity_custom_driver_uses_engine_manager_credentials_and_bypasses_host_with_secret() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let store = Arc::new(Store::open(&data.join("store.sqlite3"), "test").unwrap());
+    let creds = crate::credentials::Credentials::new(
+        Arc::new(crate::credentials::MemoryBackend::default()),
+        crate::credentials::DEV_SERVICE,
+    );
+    crate::agents::antigravity::auth::save_instance_auth_config(
+        &data,
+        &store,
+        &creds,
+        "antigravity",
+        &crate::agents::antigravity::auth::ConfigureAntigravityAuth {
+            method: crate::agents::antigravity::profile::AntigravityAuthMethod::GeminiApiKey,
+            api_key: Some("AIzaTestMemoryKey777".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let mut config = EngineConfig::default();
+    config.lookup_latest = false;
+    config.cache_dir = Some(data.join("model-cache"));
+    config.engine_host = Some(crate::agents::driver::host::HostConfig {
+        program: std::path::PathBuf::from("nonexistent-engine-host"),
+        claude: true,
+        cursor: true,
+        acp: true,
+        pi: true,
+        timings: crate::agents::driver::host::Timings::default(),
+    });
+    let engines = EngineManager::new(
+        store,
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        config,
+    )
+    .with_credentials(creds);
+
+    let known = known_engine("antigravity").expect("antigravity in KNOWN_ENGINES");
+    let node = crate::host::process::resolve("node").expect("node required");
+    let peer = dir.path().join("fake-agy.js");
+    std::fs::write(
+        &peer,
+        "if (process.env.GEMINI_API_KEY !== 'AIzaTestMemoryKey777') process.exit(42);\n\
+         require('readline').createInterface({input:process.stdin}).on('line',l=>{\n\
+           const m=JSON.parse(l);\n\
+           const w=r=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:r})+'\\n');\n\
+           if(m.method==='initialize') w({protocolVersion:2,agentCapabilities:{},agentInfo:{name:'antigravity-acp',version:'1.5.22'}});\n\
+           else if(m.method==='session/new') w({sessionId:'s1',models:{availableModels:[{modelId:'gemini-2.5-pro',name:'Gemini 2.5 Pro'}]}});\n\
+           else w({});\n\
+         });\n",
+    )
+    .unwrap();
+    let driver = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
+                tier: EngineTier::Acp,
+                target: node.program.to_string_lossy().into_owned(),
+                args: vec![peer.to_string_lossy().into_owned()],
+            },
+            known.id,
+        )
+        .unwrap();
+    assert_eq!(driver.family(), "antigravity");
+    // Proves `hub.wrap_acp` (with `nonexistent-engine-host`) was bypassed AND `GEMINI_API_KEY` from `MemoryBackend` reached child spawn.
+    let catalog = driver.models().await.unwrap().unwrap();
+    assert!(catalog.models.iter().any(|m| m.id == "gemini-2.5-pro"));
+}

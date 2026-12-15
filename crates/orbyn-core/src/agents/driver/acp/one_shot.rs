@@ -10,8 +10,7 @@ use super::models::{delete_probe_session, enforce_kiro_autopilot, select_model};
 use super::permissions;
 use super::run::about_session;
 use super::sessions;
-use super::{AcpDriver, METHOD_NOT_FOUND};
-use crate::agents::driver::pipes::spawn_engine_with;
+use super::{AcpDriver, METHOD_NOT_FOUND, spawn_confined_for};
 use crate::agents::driver::rpc::{Inbound, RpcCallError, RpcClient};
 use crate::agents::driver::{EngineDriver, EngineEvent, ProbeDir};
 use crate::error::{CoreError, Result};
@@ -32,10 +31,23 @@ pub(super) async fn run_one_shot(
     let command = driver.resolve()?;
     let args = driver.launch_args(PermissionMode::Supervised, None);
     let dir = ProbeDir::new()?;
-    let _process = spawn_engine_with(&command, &args, dir.path(), driver.env)?;
+    let owned = driver.base_env();
+    let env: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let family = driver.family();
+    let _process = spawn_confined_for(
+        &family,
+        &command,
+        &args,
+        dir.path(),
+        &env,
+        None,
+        driver.secret_source.as_ref(),
+    )?;
     let (rpc, mut inbound) = RpcClient::start(_process.stdin, _process.stdout, true);
     let slot = driver.sign_in_slot();
-    let family = driver.family();
     tokio::time::timeout(ONE_SHOT_TIMEOUT, async move {
         let (session_id, session, init) = open_raw(&rpc, dir.path(), None, dir.path(), &slot)
             .await

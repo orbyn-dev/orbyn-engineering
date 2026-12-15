@@ -426,7 +426,7 @@ export function handleWorkspaceRoutes(
               managed_version: "0.9.0",
             },
           };
-          return { status: 200, body: structuredClone(ctx.antigravity) };
+          return { status: 200, body: { ...structuredClone(ctx.antigravity), instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
         }
         return null;
       case "DELETE /api/engines":
@@ -435,7 +435,7 @@ export function handleWorkspaceRoutes(
             ...ctx.antigravity,
             runtime: { installed: false, source: "none", version: null, path: null, managed_installed: false, managed_version: null },
           };
-          return { status: 200, body: structuredClone(ctx.antigravity) };
+          return { status: 200, body: { ...structuredClone(ctx.antigravity), instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
         }
         return null;
     default:

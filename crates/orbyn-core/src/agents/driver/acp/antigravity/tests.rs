@@ -373,3 +373,39 @@ fn rpc_errors_and_security_warning_classification() {
     attach_security_warning(&mut host_detail);
     assert_eq!(host_detail["security_warning"], extracted);
 }
+
+#[tokio::test]
+async fn spawn_confined_with_secret_injects_key_at_spawn_only() {
+    let dir = TempDir::new();
+    let node = crate::host::process::resolve("node").expect("node required");
+    let args = vec![
+        OsString::from("-e"),
+        OsString::from("process.stdout.write(JSON.stringify(process.env)+'\\n')"),
+    ];
+    let source: crate::agents::driver::host::SecretSource = std::sync::Arc::new(|| {
+        Some(crate::credentials::SpawnSecret::from_value(
+            "GEMINI_API_KEY",
+            "sk-spawn-only-999".to_owned(),
+        ))
+    });
+    let EngineProcess {
+        child: _child,
+        mut stdout,
+        ..
+    } = super::spawn_confined_with_secret(
+        &node,
+        &args,
+        dir.path(),
+        &[("GEMINI_HOME", "/tmp/isolated-home")],
+        None,
+        Some(&source),
+    )
+    .unwrap();
+    let mut buf = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut stdout, &mut buf)
+        .await
+        .unwrap();
+    let child_env: Value = serde_json::from_str(buf.trim()).unwrap();
+    assert_eq!(child_env["GEMINI_API_KEY"], "sk-spawn-only-999");
+    assert_eq!(child_env["GEMINI_HOME"], "/tmp/isolated-home");
+}

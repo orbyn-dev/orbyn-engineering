@@ -27,26 +27,58 @@ impl EngineManager {
         if known.is_some_and(|known| known.id == "pi") {
             pi_args::check(&engine.args)?;
         }
-        let antigravity_env = if known.is_some_and(|known| known.id == "antigravity")
+        let antigravity_launch = if known.is_some_and(|known| known.id == "antigravity")
             && let Some(data_dir) = self.config.cache_dir.as_deref().and_then(|d| d.parent())
         {
-            let credentials =
-                crate::credentials::Credentials::system(crate::credentials::default_service());
-            crate::agents::antigravity::prepare_engine_launch(
+            Some(crate::agents::antigravity::prepare_engine_launch(
                 data_dir,
                 &self.store,
-                &credentials,
                 &mut engine,
-            )?
+            )?)
         } else {
-            Vec::new()
+            None
+        };
+        let (launch_env, secret_auth_method) = match antigravity_launch {
+            Some(launch) => (launch.env, launch.secret_auth_method),
+            None => (Vec::new(), None),
+        };
+        let creds = self.credentials();
+        let secret_method = match secret_auth_method {
+            Some(method)
+                if crate::agents::antigravity::auth::take_spawn_secret(
+                    &self.store,
+                    &creds,
+                    method,
+                )?
+                .is_some() =>
+            {
+                Some(method)
+            }
+            _ => None,
         };
         let tier = engine.tier;
         let rust: Arc<dyn EngineDriver> = match tier {
-            EngineTier::Acp => Arc::new(match known {
-                Some(known) => AcpDriver::known(engine.clone(), known),
-                None => AcpDriver::new(engine.clone()),
-            }),
+            EngineTier::Acp => {
+                let mut acp = match known {
+                    Some(known) => AcpDriver::known(engine.clone(), known),
+                    None => AcpDriver::new(engine.clone()),
+                };
+                if !launch_env.is_empty() {
+                    acp = acp.with_launch_env(launch_env.clone());
+                }
+                if let Some(method) = secret_method {
+                    let store = self.store.clone();
+                    let creds = creds.clone();
+                    let source: crate::agents::driver::host::SecretSource = Arc::new(move || {
+                        crate::agents::antigravity::auth::take_spawn_secret(&store, &creds, method)
+                            .ok()
+                            .flatten()
+                    });
+                    acp = acp.with_secret_source(source);
+                    return Ok(Arc::new(acp));
+                }
+                Arc::new(acp)
+            }
             EngineTier::Agui => Arc::new(AguiDriver::new(engine.clone(), self.http.clone())),
             EngineTier::Terminal => {
                 Arc::new(TerminalDriver::new(engine.clone(), self.terminals.clone()))
@@ -57,7 +89,7 @@ impl EngineManager {
                 ));
             }
         };
-        Ok(self.hosted_with_env(rust, &engine, known, antigravity_env))
+        Ok(self.hosted_with_env(rust, &engine, known, launch_env))
     }
 
     /// Every engine the native ACP driver serves goes through the ACP host when its flag

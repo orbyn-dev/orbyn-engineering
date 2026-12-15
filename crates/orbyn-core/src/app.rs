@@ -158,16 +158,20 @@ impl Core {
             .user_agent(concat!("orbyn/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| CoreError::Internal(error.to_string()))?;
+        let credentials = Self::system_credentials();
         let mut engine_config = config.engines.clone();
         engine_config.cache_dir = Some(config.data_dir.join("model-cache"));
         engine_config.cursor_auth_dir = Some(config.data_dir.join("cursor-auth"));
         engine_config.approval_timeout = config.approval_timeout;
-        let engines = Arc::new(EngineManager::new(
-            store.clone(),
-            terminals.clone(),
-            http.clone(),
-            engine_config,
-        ));
+        let engines = Arc::new(
+            EngineManager::new(
+                store.clone(),
+                terminals.clone(),
+                http.clone(),
+                engine_config,
+            )
+            .with_credentials(credentials.clone()),
+        );
         let workspace = Arc::new(Workspace::new(
             store.clone(),
             config.data_dir.clone(),
@@ -241,7 +245,6 @@ impl Core {
         )
         .0;
         account.set_environment_theme_tx(environment_theme_tx.clone());
-        let credentials = Self::system_credentials();
         let antigravity = Arc::new(crate::agents::antigravity::AntigravityManager::new(
             config.data_dir.clone(),
             store.clone(),

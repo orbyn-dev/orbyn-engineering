@@ -48,11 +48,18 @@ impl std::fmt::Debug for PreparedAntigravityLaunch {
     }
 }
 
+/// Prepared non-secret launch metadata for `EngineManager::custom_driver_for`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AntigravityLaunch {
+    pub env: Vec<(String, String)>,
+    pub secret_auth_method: Option<AntigravityAuthMethod>,
+}
+
 /// Owns per-instance Antigravity profiles, Option B auth, and managed runtime installation.
 pub struct AntigravityManager {
     data_dir: PathBuf,
     store: Arc<Store>,
-    credentials: Credentials,
+    credentials: Mutex<Credentials>,
     http: reqwest::Client,
     flows: Mutex<HashMap<String, AuthFlowSnapshot>>,
 }
@@ -75,10 +82,25 @@ impl AntigravityManager {
         Self {
             data_dir,
             store,
-            credentials,
+            credentials: Mutex::new(credentials),
             http,
             flows: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn set_credentials(&self, credentials: Credentials) {
+        *self
+            .credentials
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = credentials;
+    }
+
+    fn credentials(&self) -> Credentials {
+        self.credentials
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -96,7 +118,7 @@ impl AntigravityManager {
         auth::inspect_auth_state(
             &self.data_dir,
             &self.store,
-            &self.credentials,
+            &self.credentials(),
             instance_id,
             &flow,
         )
@@ -110,10 +132,18 @@ impl AntigravityManager {
         auth::save_instance_auth_config(
             &self.data_dir,
             &self.store,
-            &self.credentials,
+            &self.credentials(),
             instance_id,
             input,
         )?;
+        self.set_flow_snapshot(
+            instance_id,
+            AuthFlowSnapshot {
+                phase: AuthFlowPhase::Idle,
+                authorization_url: None,
+                message: None,
+            },
+        );
         Ok(self.auth_status(instance_id))
     }
 
@@ -141,7 +171,12 @@ impl AntigravityManager {
         if let Ok(exe) = runtime::resolve_executable(Some(&self.data_dir), custom_path).await {
             let _ = auth::acp_logout(&exe.executable_path, &profile, config.auth_method).await;
         }
-        auth::clear_local_credentials(&self.data_dir, &self.store, &self.credentials, instance_id)?;
+        auth::clear_local_credentials(
+            &self.data_dir,
+            &self.store,
+            &self.credentials(),
+            instance_id,
+        )?;
         self.set_flow_snapshot(
             instance_id,
             AuthFlowSnapshot {
@@ -169,7 +204,7 @@ impl AntigravityManager {
     pub fn prepare_launch(&self, instance_id: &str) -> Result<PreparedAntigravityLaunch> {
         let config = auth::load_instance_auth_config(&self.store, instance_id);
         let profile = profile::prepare_profile(&self.data_dir, instance_id, &config)?;
-        let secret = auth::take_spawn_secret(&self.store, &self.credentials, config.auth_method)?;
+        let secret = auth::take_spawn_secret(&self.store, &self.credentials(), config.auth_method)?;
         let base_env: Vec<(String, String)> = std::env::vars().collect();
         let env =
             profile::build_spawn_env(&profile, &base_env, config.auth_method, secret.as_ref());
@@ -199,14 +234,13 @@ fn effective_instance_id(instance_id: &str) -> &str {
     }
 }
 
-/// Wires Antigravity managed binary fallback, isolated `GEMINI_HOME` args, and spawn env
-/// (including keychain API key injection) for `EngineManager::custom_driver_for`.
+/// Wires Antigravity managed binary fallback, isolated `GEMINI_HOME` args, and non-secret spawn
+/// env for `EngineManager::custom_driver_for`. Never reads or returns API keys.
 pub(crate) fn prepare_engine_launch(
     data_dir: &Path,
     store: &Store,
-    credentials: &Credentials,
     engine: &mut CustomEngine,
-) -> Result<Vec<(String, String)>> {
+) -> Result<AntigravityLaunch> {
     let managed_active = runtime::managed_root_dir(data_dir).join("active.json");
     let resolved_path = crate::host::process::resolve(&engine.target);
     let use_managed = match resolved_path {
@@ -236,7 +270,6 @@ pub(crate) fn prepare_engine_launch(
         engine.args.push(profile::ACP_APP_DATA_DIR.into());
     }
 
-    let secret = auth::take_spawn_secret(store, credentials, config.auth_method)?;
     let mut env = vec![
         (
             "GEMINI_HOME".to_owned(),
@@ -263,17 +296,13 @@ pub(crate) fn prepare_engine_launch(
             ca.to_string_lossy().into_owned(),
         ));
     }
-    if let Some(secret) = secret {
-        let allowed = matches!(
-            (config.auth_method, secret.env),
-            (AntigravityAuthMethod::GeminiApiKey, "GEMINI_API_KEY")
-                | (AntigravityAuthMethod::AgentPlatform, "GOOGLE_API_KEY")
-        );
-        if allowed {
-            env.push((secret.env.to_owned(), secret.expose().to_owned()));
-        }
-    }
-    Ok(env)
+    Ok(AntigravityLaunch {
+        env,
+        secret_auth_method: config
+            .auth_method
+            .credential_engine()
+            .map(|_| config.auth_method),
+    })
 }
 
 pub(super) fn acp_initialize_request() -> serde_json::Value {

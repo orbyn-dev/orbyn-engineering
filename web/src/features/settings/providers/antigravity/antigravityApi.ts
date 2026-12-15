@@ -88,10 +88,10 @@ export function logoutAntigravity(body: { instance_id?: string }): Promise<Antig
   return request<AntigravityStatus>("POST", `${BASE}/auth/logout`, body);
 }
 
-export function installAntigravityRuntime(): Promise<AntigravityStatus> {
-  return request<AntigravityStatus>("POST", `${BASE}/runtime/install`, {});
+export function installAntigravityRuntime(instanceId?: string): Promise<AntigravityStatus> {
+  return request<AntigravityStatus>("POST", withInstance(`${BASE}/runtime/install`, instanceId), {});
 }
 
-export function removeAntigravityRuntime(): Promise<AntigravityStatus> {
-  return request<AntigravityStatus>("DELETE", `${BASE}/runtime`);
+export function removeAntigravityRuntime(instanceId?: string): Promise<AntigravityStatus> {
+  return request<AntigravityStatus>("DELETE", withInstance(`${BASE}/runtime`, instanceId));
 }

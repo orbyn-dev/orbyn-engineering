@@ -1,14 +1,18 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde_json::json;
 use sha2::{Digest, Sha512};
 
+use super::prepare_engine_launch;
 use super::runtime::{
-    AssetFormat, cli_target, extract_single_regular_file, is_compatible_version, parse_cli_release,
-    parse_cli_version, validate_initialize_response, verify_sha512_bytes, verify_sha512_file,
+    AssetFormat, activate_staged_release, cli_target, extract_single_regular_file,
+    is_compatible_version, parse_cli_release, parse_cli_version, remove_managed, resolve_managed,
+    validate_initialize_response, verify_sha512_bytes, verify_sha512_file,
 };
+use crate::store::Store;
 use crate::testing::TempDir;
 
 #[test]
@@ -153,4 +157,58 @@ fn single_regular_file_tar_gz_extraction_and_acp_initialize_validation() {
     assert_eq!(parse_cli_version("agy_acp_server_1.5.1\n"), Some((1, 5, 1)));
     assert!(is_compatible_version("1.5.1"));
     assert!(!is_compatible_version("1.5.0"));
+}
+
+#[test]
+fn managed_runtime_activation_resolution_removal_and_driver_wiring() {
+    let dir = TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap());
+    let managed_dir = super::runtime::managed_root_dir(dir.path());
+    let versions_dir = managed_dir.join("versions");
+    let staging = dir.path().join("staging");
+    std::fs::create_dir_all(&versions_dir).unwrap();
+    std::fs::create_dir_all(&staging).unwrap();
+
+    let exe_name = super::runtime::cli_executable_name();
+    let body = b"#!/bin/sh\necho 1.5.22\n";
+    std::fs::write(staging.join(exe_name), body).unwrap();
+    let release_id = "a".repeat(64);
+    let activated = activate_staged_release(
+        &managed_dir,
+        &versions_dir,
+        &staging,
+        &release_id,
+        "1.5.22",
+        exe_name,
+        body.len() as u64,
+    )
+    .unwrap();
+    assert_eq!(activated.version.as_deref(), Some("1.5.22"));
+    assert_eq!(
+        resolve_managed(dir.path())
+            .unwrap()
+            .unwrap()
+            .executable_path,
+        activated.executable_path
+    );
+
+    let mut engine = orbyn_contracts::CustomEngine {
+        id: "antigravity".into(),
+        name: "Antigravity".into(),
+        tier: orbyn_contracts::EngineTier::Acp,
+        target: "nonexistent-agy-binary".into(),
+        args: vec!["acp".into()],
+    };
+    let launch = prepare_engine_launch(dir.path(), &store, &mut engine).unwrap();
+    assert_eq!(
+        engine.target,
+        activated.executable_path.to_string_lossy().into_owned()
+    );
+    assert!(engine.args.contains(&"--gemini-dir".to_owned()));
+    assert!(engine.args.contains(&"antigravity-acp".to_owned()));
+    assert!(launch.env.iter().any(|(k, _)| k == "GEMINI_HOME"));
+    assert_eq!(launch.secret_auth_method, None);
+
+    remove_managed(dir.path()).unwrap();
+    assert!(resolve_managed(dir.path()).unwrap().is_none());
 }

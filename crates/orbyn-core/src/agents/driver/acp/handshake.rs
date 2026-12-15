@@ -8,7 +8,7 @@ use super::models::{enforce_kiro_autopilot, require_offered, select_effort, sele
 use super::replay::{RestoreFailure, resume_without_replay};
 use super::sessions;
 use super::sign_in::{SignInSlot, known_sign_in};
-use super::{AUTH_REQUIRED, CALL_TIMEOUT, CONFIG_PREFIX, mcp_servers, mcp_servers_for};
+use super::{AUTH_REQUIRED, CALL_TIMEOUT, CONFIG_PREFIX, MCP_SERVER_NAME, antigravity};
 use crate::agents::driver::RunSpec;
 use crate::agents::driver::rpc::{Inbound, RpcCallError, RpcClient};
 use crate::agents::engines::start_issue::{clear_start_issue, note_start_issue};
@@ -392,6 +392,69 @@ async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure>
                     StartFailure::agent(error, "the agent did not answer its handshake")
                 })?;
             sessions::accept_version(init, v2).map_err(StartFailure::core)
+        }
+    }
+}
+
+pub(super) fn mcp_servers(init: &Value, url: Option<&str>, run_dir: &Path) -> Value {
+    mcp_servers_for("", init, url, run_dir)
+}
+
+pub(super) fn mcp_servers_for(
+    family: &str,
+    init: &Value,
+    url: Option<&str>,
+    run_dir: &Path,
+) -> Value {
+    servers_for_family(
+        family,
+        init,
+        url,
+        run_dir,
+        crate::agents::acp_mcp_bridge::bridge_program,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn servers_for(
+    init: &Value,
+    url: Option<&str>,
+    run_dir: &Path,
+    bridge: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Value {
+    servers_for_family("", init, url, run_dir, bridge)
+}
+
+/// HTTP when the agent says it supports it (or Antigravity, which accepts unadvertised HTTP).
+/// Otherwise stdio, which ACP requires of every agent, through the sibling `orbyn` bridge;
+/// none when that program is absent or the endpoint cannot be left in `run_dir`. The bridge
+/// is given that file's path, never the endpoint, so the token is in no process's arguments or environment.
+pub(super) fn servers_for_family(
+    family: &str,
+    init: &Value,
+    url: Option<&str>,
+    run_dir: &Path,
+    bridge: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Value {
+    let Some(url) = url else {
+        return json!([]);
+    };
+    let http = antigravity::is_antigravity(family)
+        || init
+            .pointer("/agentCapabilities/mcpCapabilities/http")
+            .and_then(Value::as_bool)
+            == Some(true);
+    if http {
+        return json!([{"type":"http","name":MCP_SERVER_NAME,"url":url,"headers":[]}]);
+    }
+    let Some(program) = bridge() else {
+        return json!([]);
+    };
+    match crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url) {
+        Ok(file) => json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]),
+        Err(error) => {
+            tracing::warn!(%error, "the MCP endpoint could not be left for the stdio bridge");
+            json!([])
         }
     }
 }

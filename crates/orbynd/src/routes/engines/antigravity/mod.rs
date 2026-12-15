@@ -501,11 +501,13 @@ async fn auth_logout(
 async fn runtime_install(
     State(state): State<AppState>,
     Extension(sessions): Extension<Arc<AntigravitySessions>>,
+    Query(query): Query<InstanceQuery>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<impl IntoResponse> {
     let body: AntigravityInstanceBody = optional_body(&headers, &body)?;
-    let instance_id = normalize_instance_id(body.instance_id.as_deref());
+    let instance_id =
+        normalize_instance_id(query.instance_id.as_deref().or(body.instance_id.as_deref()));
     let antigravity = state.core.antigravity.clone();
     to_the_end(async move { antigravity.install_managed().await.map(|_| ()) }).await?;
     state.core.engines.invalidate().await;
@@ -515,11 +517,13 @@ async fn runtime_install(
 async fn runtime_remove(
     State(state): State<AppState>,
     Extension(sessions): Extension<Arc<AntigravitySessions>>,
+    Query(query): Query<InstanceQuery>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<impl IntoResponse> {
     let body: AntigravityInstanceBody = optional_body(&headers, &body)?;
-    let instance_id = normalize_instance_id(body.instance_id.as_deref());
+    let instance_id =
+        normalize_instance_id(query.instance_id.as_deref().or(body.instance_id.as_deref()));
     let antigravity = state.core.antigravity.clone();
     tokio::task::spawn_blocking(move || antigravity.remove_managed())
         .await

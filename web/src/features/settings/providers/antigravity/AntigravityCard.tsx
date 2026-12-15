@@ -102,29 +102,47 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
 
   const phase = status?.auth_flow.phase ?? "idle";
   const flowActive = ACTIVE_PHASES.has(phase);
+  const signedIn = status?.signed_in ?? false;
 
   useEffect(() => {
-    if (!flowActive) return;
+    if (!flowActive || signedIn) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+    let timerId: number | undefined;
+
+    const scheduleNext = () => {
+      if (controller.signal.aborted || !mountedRef.current) return;
+      timerId = window.setTimeout(() => void tick(), POLL_MS);
+    };
+
+    const tick = async () => {
+      if (controller.signal.aborted || !mountedRef.current) return;
+      let keepPolling = true;
       try {
         const next = await getAntigravityStatus(instanceId, controller.signal);
         if (controller.signal.aborted || !mountedRef.current) return;
-        const becameSignedIn = !status?.signed_in && next.signed_in;
+        const settled = !ACTIVE_PHASES.has(next.auth_flow.phase) || next.signed_in;
+        keepPolling = !settled;
         applyStatus(next, false);
-        if (becameSignedIn || next.auth_flow.phase === "succeeded") {
+        if (next.signed_in || next.auth_flow.phase === "succeeded") {
           setCodeOrUrl("");
           onRefresh?.();
         }
-      } catch {
+      } catch (failure) {
+        if (failure instanceof DOMException && failure.name === "AbortError") return;
         // Keep polling while flow is active unless cancelled or unmounted.
       }
-    }, POLL_MS);
+      if (keepPolling) {
+        scheduleNext();
+      }
+    };
+
+    scheduleNext();
+
     return () => {
       controller.abort();
-      window.clearTimeout(timer);
+      if (timerId !== undefined) window.clearTimeout(timerId);
     };
-  }, [applyStatus, flowActive, instanceId, onRefresh, status?.signed_in]);
+  }, [applyStatus, flowActive, instanceId, onRefresh, signedIn]);
 
   const runAction = async (tag: string, work: () => Promise<void>) => {
     if (busy !== null) return;
@@ -217,10 +235,16 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
   });
 
   const handleInstallRuntime = () => runAction("install", async () => {
-    const next = await installAntigravityRuntime();
+    const next = await installAntigravityRuntime(instanceId);
     applyStatus(next);
     onRefresh?.();
   });
+
+  const handleRemoveRuntime = async () => {
+    const next = await removeAntigravityRuntime(instanceId);
+    applyStatus(next);
+    onRefresh?.();
+  };
 
   if (loadError && !status) {
     return (
@@ -414,11 +438,7 @@ export function AntigravityCard({ instanceId, onRefresh }: { instanceId?: string
           tone="danger"
           cancelFocus
           onClose={() => setConfirmRemoveRuntime(false)}
-          onConfirm={async () => {
-            const next = await removeAntigravityRuntime();
-            applyStatus(next);
-            onRefresh?.();
-          }}
+          onConfirm={handleRemoveRuntime}
         >
           <p>Deletes the Orbyn-managed Antigravity runtime. Any binary on your PATH stays untouched.</p>
         </ConfirmDialog>

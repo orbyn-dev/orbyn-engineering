@@ -108,12 +108,24 @@ pub(crate) fn resolved_env(
     env
 }
 
+#[cfg(test)]
 pub(in crate::agents::driver::acp) fn spawn_confined(
     command: &ResolvedCommand,
     args: &[OsString],
     cwd: &Path,
     env: &[(&str, &str)],
     confine: Option<&Confinement>,
+) -> Result<EngineProcess> {
+    spawn_confined_with_secret(command, args, cwd, env, confine, None)
+}
+
+pub(in crate::agents::driver::acp) fn spawn_confined_with_secret(
+    command: &ResolvedCommand,
+    args: &[OsString],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    confine: Option<&Confinement>,
+    secret_source: Option<&crate::agents::driver::host::SecretSource>,
 ) -> Result<EngineProcess> {
     let mut wrapped;
     let command = match confine {
@@ -134,8 +146,13 @@ pub(in crate::agents::driver::acp) fn spawn_confined(
     if let Some(c) = confine {
         c.scrub_env(builder.as_std_mut());
     }
+    let _secret = secret_source.and_then(|source| source());
+    if let Some(secret) = _secret.as_ref() {
+        builder.env(secret.env, secret.expose());
+    }
     let mut child = ManagedChild::spawn(builder)
         .map_err(|e| CoreError::EngineUnavailable(format!("Could not start engine: {e}")))?;
+    drop(_secret);
     let h = child.child_mut();
     let missing = || CoreError::Internal("child stdio was not piped".into());
     let (stdin, stdout, mut stderr) = (

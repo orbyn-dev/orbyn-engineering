@@ -438,9 +438,15 @@ async fn managed_runtime_status_and_delete_endpoint() {
     assert_eq!(status["runtime"]["installed"], json!(true));
 
     let (code, reply, _) = app
-        .call("DELETE", &format!("{BASE}/runtime"), None, true)
+        .call(
+            "DELETE",
+            &format!("{BASE}/runtime?instance_id=work-agy"),
+            None,
+            true,
+        )
         .await;
     assert_eq!(code, 200);
+    assert_eq!(reply["instance_id"], json!("work-agy"));
     assert_eq!(reply["runtime"]["managed_installed"], json!(false));
     assert_eq!(reply["runtime"]["managed_version"], json!(null));
     assert!(resolve_managed(&data_dir).unwrap().is_none());

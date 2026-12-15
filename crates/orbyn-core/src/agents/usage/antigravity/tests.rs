@@ -209,17 +209,52 @@ async fn antigravity_limits_classifies_sign_in_and_old_cli() {
 
     write_fake_agy(
         &data,
-        "if [ \"$1\" = \"--version\" ]; then exit 1; fi\necho 'Error: unexpected argument \"usage\"' >&2; exit 1",
-    );
-    let err = core.engine_limits("antigravity", true).await.unwrap_err();
-    assert!(matches!(err, CoreError::Unsupported(ref msg) if msg.contains("1.5.22")));
-
-    write_fake_agy(
-        &data,
         "if [ \"$1\" = \"--version\" ]; then echo \"agy 1.5.21\"; exit 0; fi\nexit 9",
     );
     let err = core.engine_limits("antigravity", true).await.unwrap_err();
     assert!(matches!(err, CoreError::Unsupported(ref msg) if msg.contains("1.5.22")));
+
+    let acp_dir = data
+        .join("providers")
+        .join("antigravity")
+        .join(crate::util::sha256_hex(b"antigravity"))
+        .join("antigravity-acp");
+    std::fs::create_dir_all(&acp_dir).unwrap();
+    std::fs::write(acp_dir.join("antigravity-oauth-token"), "tok-secret").unwrap();
+    write_fake_agy(
+        &data,
+        "if [ \"$1\" = \"--version\" ]; then exit 1; fi\necho 'Error: unexpected argument \"usage\"' >&2; exit 1",
+    );
+    let err = core.engine_limits("antigravity", true).await.unwrap_err();
+    assert!(matches!(err, CoreError::Unsupported(ref msg) if msg.contains("1.5.22")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_limits_returns_sign_in_without_spawning_usage_when_token_absent() {
+    let dir = TempDir::new();
+    let core = antigravity_core(&dir);
+    let data = dir.path().join("data");
+    let usage_marker = dir.path().join("usage_spawned");
+    let body = format!(
+        r#"if [ "$1" = "--version" ]; then echo "agy 1.5.22"; exit 0; fi
+touch "{}"
+exit 99"#,
+        usage_marker.display()
+    );
+    write_fake_agy(&data, &body);
+
+    let err = core.engine_limits("antigravity", true).await.unwrap_err();
+    assert!(matches!(
+        err,
+        CoreError::Unsupported(ref msg) if msg == "Sign in with Google to see Antigravity limits."
+    ));
+    assert!(
+        !usage_marker.exists(),
+        "agy usage must not be spawned when no token exists in the isolated profile"
+    );
+    assert!(super::limits::is_agy_cli(Path::new("/tmp/antigravity")));
+    assert!(super::limits::is_agy_cli(Path::new("/tmp/agy")));
 }
 
 #[test]
