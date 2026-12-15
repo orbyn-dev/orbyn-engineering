@@ -1,5 +1,5 @@
 import { Check, CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -306,7 +306,7 @@ export function PanelHost({
       ...(orderChanged(order) ? [reset] : []),
     ];
   }, [rowIds, tab, phone, devices, keymap.data?.rules, gitless, crewPreview, order, reopenTab, resetTabs]);
-  const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" ? onToggleMaximize : null);
+  const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" && !closing ? onToggleMaximize : null, !closing);
   // A file with unsaved changes asks before its tab goes, one file at a time: Save, Don't save or Cancel. Closing several asks for each.
   const [pending, setPending] = useState<{
     ids: RightTab[]; then(): void; discard: Map<string, string>; scope: string;
@@ -428,14 +428,15 @@ export function PanelHost({
       {mode === "overlay" && !maximized ? <button type="button" className="context-scrim" tabIndex={-1} aria-label="Dismiss side panel" data-closing={closing || undefined} onClick={onReturn} /> : null}
       <aside
         className="context"
+        inert={closing}
         aria-label="Thread context"
         data-closing={closing || undefined}
         data-moves={moves || undefined}
         data-maximized={maximized || undefined}
         data-mode={mode}
-        style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}
+        style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}
       >
-      {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer />}
+      {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer key={mode} />}
       {mode === "sheet" ? (
         <header className="drawer-head">
           <Button small onClick={onReturn}>

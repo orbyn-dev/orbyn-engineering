@@ -272,6 +272,7 @@ export function Menu({
 }) {
   // Taken as the menu opens, before it takes focus.
   const [focusReturn] = useState(() => captureFocusReturn());
+  const [opener] = useState(() => document.activeElement);
   const moved = useRef(false);
   const dismiss = (cause: CloseCause, target?: EventTarget | null) => {
     if (closing || moved.current) return;
@@ -294,6 +295,29 @@ export function Menu({
       (cause, target) => latest.current(cause, target),
     );
   }, [closing]);
+
+  // Coordinates come from a single click. If a split pane moves that point,
+  // dismiss the whole chain rather than leave a stale submenu above another row.
+  useLayoutEffect(() => {
+    if (closing) return;
+    const viewport = window.visualViewport;
+    const dismissMovedMenu = () => latest.current("escape");
+    window.addEventListener("resize", dismissMovedMenu);
+    viewport?.addEventListener("resize", dismissMovedMenu);
+    const initial = opener?.getBoundingClientRect();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (!initial || !opener) return;
+      const rect = opener.getBoundingClientRect();
+      if (!opener.isConnected || rect.left !== initial.left || rect.top !== initial.top ||
+          rect.width !== initial.width || rect.height !== initial.height) dismissMovedMenu();
+    });
+    for (let node = opener; node && node !== document.body; node = node.parentElement) observer?.observe(node);
+    return () => {
+      window.removeEventListener("resize", dismissMovedMenu);
+      viewport?.removeEventListener("resize", dismissMovedMenu);
+      observer?.disconnect();
+    };
+  }, [closing, opener]);
 
   // Closed from outside (the trigger toggling it): the same as Escape, unless focus moved on already.
   useLayoutEffect(() => {

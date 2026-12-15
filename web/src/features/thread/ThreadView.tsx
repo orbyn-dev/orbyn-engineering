@@ -162,14 +162,15 @@ export function ThreadView({ id }: { id: string }) {
   // the header is visible, without taking it from a control the person chose outside the panel.
   const focusToggleOnClose = useRef(false);
   useEffect(() => {
-    if (effectivePanelOpen) { focusToggleOnClose.current = overlays; return; }
+    if (effectivePanelOpen) { focusToggleOnClose.current = true; return; }
     if (!focusToggleOnClose.current) return;
     focusToggleOnClose.current = false;
     const active = document.activeElement;
     if (!phone && active && active !== document.body && !active.closest(".context, .context-scrim")) return;
     document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
   }, [effectivePanelOpen, phone, overlays]);
-  const panelPresent = useLingering(effectivePanelOpen, motion.exitMs);
+  // Leave one frame of slack after the dock reaches zero. A reversal reuses the same pane.
+  const panelPresent = useLingering(effectivePanelOpen, motion.enabled ? motion.exitMs : 0);
   // A panel that is already open when the thread appears stays still; later opens and closes slide.
   const panelMoves = useSettledAfter(thread ? id : null);
 
@@ -332,11 +333,7 @@ export function ThreadView({ id }: { id: string }) {
             linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
           }}
           onToggleMaximize={() => setMaximized(!maximized)}
-          onReturn={() => {
-            focusToggleOnClose.current = phone || overlays || maximized;
-            setMaximized(false);
-            closePanel();
-          }}
+          onReturn={closePanel}
         />
       ) : null}
     </div>

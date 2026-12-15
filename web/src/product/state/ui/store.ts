@@ -245,7 +245,7 @@ export const useUi = create<UiState>((set, get) => {
       const state = get();
       set(
         state.panelOpen === true && state.panelTab === tab
-          ? { panelOpen: false }
+          ? { panelOpen: false, panelMaximized: false }
           : {
               ...focusTabFields(state, tab),
               terminalOpen: false,
@@ -319,20 +319,21 @@ export const useUi = create<UiState>((set, get) => {
       savePrefs();
     },
     closePanel() {
-      set({ panelOpen: false });
+      set({ panelOpen: false, panelMaximized: false });
       savePrefs();
     },
     desktopPanelOpen: null,
     setPanelNarrow(narrow) {
       const { desktopPanelOpen, panelOpen } = get();
       if (narrow && desktopPanelOpen === null) {
-        set({ desktopPanelOpen: panelOpen, panelOpen: false });
+        set({ desktopPanelOpen: panelOpen, panelOpen: false, panelMaximized: false });
       } else if (!narrow && desktopPanelOpen !== null) {
         set({ panelOpen: desktopPanelOpen, desktopPanelOpen: null });
       }
     },
     setPanelOpen(open) {
-      set({ panelOpen: open });
+      if (!open) return get().closePanel();
+      set({ panelOpen: true });
       savePrefs();
     },
     setPanelAnimationMs(ms) {
