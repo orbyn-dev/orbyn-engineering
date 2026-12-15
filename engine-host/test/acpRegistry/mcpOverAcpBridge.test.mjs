@@ -115,6 +115,10 @@ test("mcpOverAcpBridge: message, notification, SSE parsing, and -32603 on inner 
 test("mcpOverAcpBridge: per-connection init mutex serializes until protocolVersion negotiated", async () => {
   const order = [];
   let releaseInit;
+  let markInitStarted;
+  const initStarted = new Promise((resolve) => {
+    markInitStarted = resolve;
+  });
   const initGate = new Promise((resolve) => {
     releaseInit = resolve;
   });
@@ -125,6 +129,7 @@ test("mcpOverAcpBridge: per-connection init mutex serializes until protocolVersi
       const body = JSON.parse(init.body);
       order.push(`start:${body.method}`);
       if (body.method === "initialize") {
+        markInitStarted();
         await initGate;
         order.push("end:initialize");
         return jsonResponse(
@@ -140,7 +145,8 @@ test("mcpOverAcpBridge: per-connection init mutex serializes until protocolVersi
   const { connectionId } = await bridge.connect({ serverId: "s" });
   const p1 = bridge.message({ connectionId, method: "initialize" });
   const p2 = bridge.message({ connectionId, method: "tools/list" });
-  await new Promise((r) => setTimeout(r, 15));
+  await initStarted;
+  await Promise.resolve();
   assert.deepEqual(order, ["start:initialize"]);
   releaseInit();
   await Promise.all([p1, p2]);
