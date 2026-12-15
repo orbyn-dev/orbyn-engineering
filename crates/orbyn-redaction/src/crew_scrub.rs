@@ -225,6 +225,12 @@ impl CrewNeedlesSource for Store {
     }
 }
 
+impl<T: CrewNeedlesSource + ?Sized> CrewNeedlesSource for Arc<T> {
+    fn store(&self) -> &Store {
+        (**self).store()
+    }
+}
+
 /// What a Flow or gate-history screen may read of a stored text: redacted, the answer key's text
 /// withheld, the person's own redaction patterns applied, and cut to a length. A text that still
 /// holds the key is replaced, never shown (H1, H2).
