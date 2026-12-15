@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { chiefChat } from "./threadDecisions";
 import { api } from "../../../../api/client";
 import type { Thread } from "../../../../generated/Thread";
 import { useNow } from "../../../../lib/useNow";
@@ -49,7 +50,7 @@ function Pause({ thread }: { thread: Thread }) {
 export function PausedThreads({ project }: { project: string | null }) {
   const threads = useWorkspace((s) => s.threads);
   const paused = useMemo(() => Object.values(threads).filter((thread) => thread.lifecycle?.limit &&
-    thread.lifecycle.relation !== "subagent" && !thread.active_run && !thread.lifecycle.archived_at && !thread.lifecycle.settled_at &&
+    chiefChat(thread) === thread.id && !thread.active_run && !thread.lifecycle.archived_at && !thread.lifecycle.settled_at &&
     (!project || thread.project_id === project)), [project, threads]);
   if (!paused.length) return null;
   return <section aria-label="Paused" className="ny-paused"><h3 className="ny-note">Paused</h3>

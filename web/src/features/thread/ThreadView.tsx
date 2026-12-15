@@ -20,7 +20,7 @@ import { CrewSummaryCard } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
-import { openSideChat } from "./view/sideChat";
+import { AskChief, isHistoricalRecord } from "./crew/AskChief";
 import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
 import { Transcript } from "./Transcript";
@@ -131,7 +131,9 @@ export function ThreadView({ id }: { id: string }) {
     [projects, thread?.project_id],
   );
 
+  const record = isHistoricalRecord(thread);
   const hero =
+    !record &&
     !docked &&
     !hasContent &&
     crewChannel.bots.length === 0 &&
@@ -213,7 +215,6 @@ export function ThreadView({ id }: { id: string }) {
   const showStarterPrompts =
     hero &&
     !hasDraft &&
-    thread.lifecycle?.relation !== "subagent" &&
     !thread.lifecycle?.archived_at;
 
   return (
@@ -293,12 +294,16 @@ export function ThreadView({ id }: { id: string }) {
                 {hero ? <DraftHero project={project} onSuggestion={showStarterPrompts ? handleStarterPrompt : undefined} /> : null}
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
-                  {thread.lifecycle?.relation === "subagent" ? (
+                  {record ? (
+                    <>
+                    {thread.lifecycle?.parent_thread_id && <AskChief threadId={thread.lifecycle.parent_thread_id} sourceId={thread.id} label={thread.title} />}
+
                     <QuestionCard
                       threadId={thread.id}
                       waiting={thread.active_run?.state === "awaiting_approval"}
                       worker={{ bar: <SubagentBar thread={thread} /> }}
                     />
+                    </>
                   ) : thread.lifecycle?.archived_at ? (
                     <ArchivedBanner thread={thread} />
                   ) : (
@@ -330,7 +335,7 @@ export function ThreadView({ id }: { id: string }) {
           renderBotTab={botPanelTabs.renderBotTab}
           activitySections={{
             details: <DetailsPanel thread={thread} project={project} />,
-            linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
+            linked: <FamilyPanel thread={thread} />,
           }}
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={closePanel}

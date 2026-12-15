@@ -17,6 +17,7 @@ import { failureIsRefusal, failureWantsResend, isCrewWakePrompt } from "../promp
 import { isClaudeEngine } from "../../../product/engines/claudePath";
 import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { MessageItem, ThreadItem } from "../../../product/timeline/types";
+import { isHistoricalRecord } from "../crew/AskChief";
 import { useComposerCrew } from "../crew/useComposerCrew";
 
 const dismissed = new Set<string>();
@@ -278,10 +279,6 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       .routeChannelPost(text.trim(), false)
       .then((outcome) => {
         if (outcome === "blocked") return;
-        if (outcome === "dispatched") {
-          void refreshThread(thread.id);
-          return;
-        }
         return startDirect();
       })
       .finally(() => {
@@ -293,7 +290,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
     <div className="thread-error">
       <CircleAlert size={14} aria-hidden />
       <span>{failure.text}</span>
-      {prompt && !resend && !refusal ? (
+      {!isHistoricalRecord(thread) && prompt && !resend && !refusal ? (
         <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>
           Retry
         </Button>
@@ -328,7 +325,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
     },
   );
   const prompt = items?.findLast((item) => item.seq < seq && isRetryableUserPrompt(item));
-  if (!prompt || prompt.kind !== "message") return null;
+  if (isHistoricalRecord(thread) || !prompt || prompt.kind !== "message") return null;
   const send = () => {
     if (pending.current) return;
     const text = prompt.text;
@@ -350,10 +347,6 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
       .routeChannelPost(text.trim(), false)
       .then((outcome) => {
         if (outcome === "blocked") return;
-        if (outcome === "dispatched") {
-          void refreshThread(threadId);
-          return;
-        }
         return startDirect();
       })
       .finally(() => {

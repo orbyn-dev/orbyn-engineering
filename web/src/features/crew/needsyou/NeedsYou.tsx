@@ -76,8 +76,8 @@ function InlineQuestionReply({ item, handlers }: { item: NeedsItem; handlers: Ne
           className="ny-reply-field"
           value={reply}
           onChange={(event) => setReply(event.target.value)}
-          placeholder="Write a reply…"
-          aria-label={`Reply to ${who}`}
+          placeholder="Answer through Chief of Staff…"
+          aria-label={`Answer Chief of Staff about ${who}’s question`}
           disabled={blocked}
           {...(!handlers.answer ? unavailable : disabledReason ? { title: disabledReason, "aria-description": disabledReason } : {})}
         />

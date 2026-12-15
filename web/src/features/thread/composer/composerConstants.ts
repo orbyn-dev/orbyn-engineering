@@ -10,8 +10,6 @@ export const NO_CHIPS: ComposerChip[] = [];
 export const effortButton = () => document.querySelector<HTMLElement>("[data-effort-trigger]");
 export const LOCAL_COMMANDS: Suggestion[] = [
   { value: "usage-limits", detail: "Show usage limits" },
-  { value: "side", detail: "Ask in a side chat" },
-  { value: "btw", detail: "Ask in a side chat" },
 ];
 /** Below this the footer's controls fold into one menu. */
 export const NARROW_BAR = 440;

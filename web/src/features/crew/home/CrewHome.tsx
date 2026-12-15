@@ -141,6 +141,8 @@ function CrewHomeContent({
 
   const handleOpenSession = (role: CrewRoleConfig, threadId?: string) => {
     if (!threadId) {
+      if (role.role !== "chief") return;
+      useBotSessionFocus.getState().clear();
       navigate({ name: "new", projectId: selectedProjectId });
       return;
     }

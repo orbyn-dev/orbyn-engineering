@@ -2,6 +2,12 @@ import type { Approval } from "../../../../generated/Approval";
 import type { Thread } from "../../../../generated/Thread";
 import type { NeedsItem } from "../model";
 
+/** Worker and historic side conversations can only be opened through their parent. */
+export function chiefChat(thread: Thread) {
+  return ["crew", "subagent", "side"].includes(thread.lifecycle?.relation ?? "")
+    ? thread.lifecycle?.parent_thread_id : thread.id;
+}
+
 /** Chat owns the decision controls. The Inbox link is read-only and never grants permission. */
 export function threadDecisions(threads: Record<string, Thread>, approvals: Approval[]): NeedsItem[] {
   const pending = new Map<string, Approval[]>();
@@ -15,7 +21,7 @@ export function threadDecisions(threads: Record<string, Thread>, approvals: Appr
   for (const thread of Object.values(threads)) {
     const run = thread.active_run;
     if (!run || run.state !== "awaiting_approval" || thread.lifecycle?.archived_at) continue;
-    const lead = thread.lifecycle?.relation === "subagent" ? thread.lifecycle.parent_thread_id : thread.id;
+    const lead = chiefChat(thread);
     if (!lead) continue;
     for (const approval of pending.get(run.id) ?? [null]) {
       rows.push({

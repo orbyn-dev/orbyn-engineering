@@ -8,14 +8,11 @@ export { ModelPickerTrigger } from "./composer/models/ModelPicker";
 export { SessionPlanDialog } from "./session-plan/SessionPlanDialog";
 export { ThreadView } from "./ThreadView";
 export { TranscriptImportHost } from "./transcriptFile/TranscriptImportHost";
-export { SetupTeamBanner } from "./crew/SetupTeamBanner";
-export { ThreadModeToggle } from "./crew/ThreadModeToggle";
 export {
   CREW_THREAD_MODES_STORAGE_KEY,
   clearInitialThreadModes,
   forgetInitialThreadMode,
   getRememberedThreadMode,
-  hasBotMentionInText,
   rememberInitialThreadMode,
   type ChannelRouteOutcome,
 } from "./crew/useComposerCrew";

@@ -15,6 +15,11 @@ it("opens the original chat for an active request and ignores past approvals", (
   expect(threadDecisions({ t: chat }, [])).toMatchObject([{ id: "chat-input:r", kind: "questions" }]);
 });
 
+it.each(["crew", "subagent", "side"])("opens %s input requests on the parent chat", (relation) => {
+  const worker = { ...chat, lifecycle: { relation, parent_thread_id: "parent" } } as Thread;
+  expect(threadDecisions({ t: worker }, [])).toMatchObject([{ thread: "parent" }]);
+});
+
 it("separates a reset from a future pause and never counts either as a decision", () => {
   const paused = (id: string, at: number) => ({ ...chat, id, title: id, active_run: null,
     lifecycle: { limit: { resets_at: new Date(at).toISOString() } } }) as unknown as Thread;

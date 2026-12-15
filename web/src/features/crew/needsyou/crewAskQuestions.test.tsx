@@ -67,7 +67,7 @@ describe("crew_ask worker question inbox row", () => {
     expect(row).toHaveTextContent("Tighten the redirect allow-list");
     expect(row).toHaveTextContent("Which redirect allow-list should the callback accept?");
 
-    const input = within(row).getByRole("textbox", { name: /Reply to Builder/i });
+    const input = within(row).getByRole("textbox", { name: /Answer Chief of Staff about Builder/i });
     const submit = within(row).getByRole("button", { name: "Submit" });
     expect(input).toHaveValue("");
     expect(submit).toBeDisabled();
@@ -81,7 +81,7 @@ describe("crew_ask worker question inbox row", () => {
 
   it("submits the reply to POST /api/crew/needs-you/answer and clears the row on success", async () => {
     const { user, row } = await openCrewAsk();
-    const input = within(row).getByRole("textbox", { name: /Reply to Builder/i });
+    const input = within(row).getByRole("textbox", { name: /Answer Chief of Staff about Builder/i });
     const submit = within(row).getByRole("button", { name: "Submit" });
 
     await user.type(input, "  Only same-origin paths.  ");
@@ -100,7 +100,7 @@ describe("crew_ask worker question inbox row", () => {
     const { user, row } = await openCrewAsk();
     mock.fail("/api/crew/needs-you/answer", 1, 400, "invalid_input", "Your reply contains something that looks like a secret.", "POST");
 
-    const input = within(row).getByRole("textbox", { name: /Reply to Builder/i });
+    const input = within(row).getByRole("textbox", { name: /Answer Chief of Staff about Builder/i });
     const submit = within(row).getByRole("button", { name: "Submit" });
 
     await user.type(input, "Use safe fallback");
@@ -124,7 +124,7 @@ describe("crew_ask worker question inbox row", () => {
     expect(row).not.toHaveTextContent("worker-3cda9f10");
     expect(row).toHaveTextContent("Which redirect allow-list should the callback accept?");
 
-    const input = within(row).getByRole("textbox", { name: /Reply to Builder/i });
+    const input = within(row).getByRole("textbox", { name: /Answer Chief of Staff about Builder/i });
     const submit = within(row).getByRole("button", { name: "Submit" });
     await user.type(input, "Allow /callback only");
     await user.click(submit);
@@ -136,7 +136,7 @@ describe("crew_ask worker question inbox row", () => {
   it("disables inline reply input and Submit when viewing remotely", async () => {
     useConnection.setState({ remote: true });
     const { row } = await openCrewAsk();
-    const input = within(row).getByRole("textbox", { name: /Reply to Builder/i });
+    const input = within(row).getByRole("textbox", { name: /Answer Chief of Staff about Builder/i });
     const submit = within(row).getByRole("button", { name: "Submit" });
     expect(input).toBeDisabled();
     expect(submit).toBeDisabled();
@@ -145,7 +145,7 @@ describe("crew_ask worker question inbox row", () => {
 
 it("keeps a reply while disconnected and sends nothing until reconnect", async () => {
   const { user, row } = await openCrewAsk();
-  const input = within(row).getByRole("textbox", { name: /Reply to Builder/i });
+  const input = within(row).getByRole("textbox", { name: /Answer Chief of Staff about Builder/i });
   const submit = within(row).getByRole("button", { name: "Submit" });
   await user.type(input, "Keep this draft.");
   try {
