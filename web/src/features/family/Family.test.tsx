@@ -200,7 +200,9 @@ describe("panel tab", () => {
   it("shows quiet bars while loading", () => {
     vi.spyOn(client, "request").mockReturnValue(new Promise(() => undefined) as never);
     render(<FamilyPanel thread={root} onStart={() => undefined} />);
-    expect(screen.getByLabelText("Loading linked threads")).toHaveAttribute("aria-busy", "true");
+    const loading = screen.getByLabelText("Loading linked threads");
+    expect(loading).toHaveAttribute("aria-busy", "true");
+    expect(loading.querySelectorAll(".fam-skel-row")).toHaveLength(3);
   });
 
   it("says the thread is fine on a failed read and Retry reads again", async () => {

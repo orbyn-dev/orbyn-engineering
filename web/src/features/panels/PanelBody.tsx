@@ -4,7 +4,7 @@ import { isFileTab, parseBotTab, type RightTab } from "../../product/state/ui";
 import { CrewPanelTab } from "../crew";
 import { DevicesPanel } from "../devices";
 import { ToolsTab } from "../tools";
-import { ActivityDestination } from "./activity/ActivityPanel";
+import { ActivityDestination, type ActivitySections } from "./activity/ActivityPanel";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import type { DiffBookmark } from "./diff/diffBookmark";
 import { DiffPanel } from "./diff/DiffPanel";
@@ -17,12 +17,14 @@ export const PanelBody = memo(function PanelBody({
   tab,
   thread,
   renderBotTab,
+  activitySections,
   repoName,
   onCloseTab,
 }: {
   tab: RightTab;
   thread: Thread;
   renderBotTab?: (botId: string) => ReactNode;
+  activitySections?: ActivitySections;
   /** The repository's name for a tab of another repository's file. */
   repoName?: string;
   onCloseTab?(tab: RightTab): void;
@@ -36,7 +38,7 @@ export const PanelBody = memo(function PanelBody({
   if (tab === "diff") return <DiffPanel key={thread.id} threadId={thread.id} bookmark={bookmark} />;
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;
   if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded selection={terminal} onClose={() => onCloseTab?.("terminal")} />;
-  if (tab === "activity") return <ActivityDestination key={thread.id} threadId={thread.id} />;
+  if (tab === "activity") return <ActivityDestination key={thread.id} threadId={thread.id} sections={activitySections} />;
   if (tab === "tools") return <ToolsTab key={thread.id} threadId={thread.id} engine={thread.engine} />;
   if (tab === "devices") return <DevicesPanel key={thread.id} threadId={thread.id} />;
   if (tab === "crew") return <CrewPanelTab key={thread.id} />;

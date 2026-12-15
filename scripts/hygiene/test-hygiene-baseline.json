@@ -96,7 +96,6 @@
     "engine-host/test/support/harness.mjs": 1,
     "web/e2e/crew-held.spec.ts": 1,
     "web/e2e/real/chat-pin-throttled.spec.ts": 1,
-    "web/e2e/real/details.spec.ts": 2,
     "web/e2e/real/device-start-restart.spec.ts": 1,
     "web/e2e/real/device-tool-versions.spec.ts": 2,
     "web/e2e/real/explorer-drag-move.spec.ts": 2,

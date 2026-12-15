@@ -17,7 +17,10 @@ import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { CrewSummaryCard } from "../crew";
-import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
+import { FamilyPanel } from "../family";
+import { DetailsPanel } from "./details/DetailsPanel";
+import { openSideChat } from "./view/sideChat";
+import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
 import { Transcript } from "./Transcript";
 import { ServiceDownBanner } from "./banners/ConnectionStatus";
@@ -75,7 +78,6 @@ export function ThreadView({ id }: { id: string }) {
   const setPanelOpen = useUi((state) => state.setPanelOpen);
   const panelTab = useUi((state) => state.panelTab);
   const openPanelTab = useUi((state) => state.openPanelTab);
-  const togglePanel = useUi((state) => state.togglePanel);
   const chatWidth = useUi((state) => state.chatWidth);
   const layout = useLayoutWidth();
   const phone = layout === "phone";
@@ -229,7 +231,7 @@ export function ThreadView({ id }: { id: string }) {
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => togglePanel("activity")}
+          onToggleDetails={() => openActivityDetails(thread.id)}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
           bots={crewChannel.bots}
         />
@@ -323,6 +325,10 @@ export function ThreadView({ id }: { id: string }) {
           maximized={maximized}
           botTabMeta={botPanelTabs.botTabMeta}
           renderBotTab={botPanelTabs.renderBotTab}
+          activitySections={{
+            details: <DetailsPanel thread={thread} project={project} />,
+            linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
+          }}
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={() => {
             focusToggleOnClose.current = phone || overlays || maximized;

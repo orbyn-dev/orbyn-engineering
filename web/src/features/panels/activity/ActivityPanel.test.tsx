@@ -10,7 +10,8 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { TimelineEntry, ToolItem } from "../../../product/timeline/types";
-import { ActivityPanel } from "./ActivityPanel";
+import { ActivityDestination, ActivityPanel } from "./ActivityPanel";
+import { openActivityAt, openActivityDetails } from "./activityTarget";
 
 const at = (seq: number, label: string, ts: string): TimelineEntry => ({ seq, ts, label, detail: null, tone: "neutral" });
 const load = (timeline: TimelineEntry[]) =>
@@ -194,6 +195,24 @@ function trustedSkillThread() {
   });
   return thread;
 }
+
+it("opens Details in Activity and returns to Events for a targeted run", async () => {
+  trustedSkillThread();
+  render(<ActivityDestination threadId="t" sections={{
+    details: <div role="group" aria-label="Thread details" />,
+    linked: <div>Family tree</div>,
+  }} />);
+  const sections = within(screen.getByRole("group", { name: "Activity section" }));
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+  act(() => openActivityDetails("t"));
+  expect(screen.getByRole("group", { name: "Thread details" })).toBeVisible();
+  await userEvent.click(sections.getByRole("button", { name: "Linked threads" }));
+  expect(sections.getByRole("button", { name: "Linked threads" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("group", { name: "Thread details" })).toBeNull();
+  expect(screen.getByText("Family tree")).toBeVisible();
+  act(() => openActivityAt("t", "run-1"));
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+});
 
 it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision and served bytes digest", async () => {
   const user = userEvent.setup();
