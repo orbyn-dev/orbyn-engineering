@@ -70,6 +70,8 @@ mod gate;
 #[path = "account/governance.rs"]
 mod governance;
 mod ide;
+#[path = "engines/instance_secrets.rs"]
+mod instance_secrets;
 #[path = "engines/interactions.rs"]
 mod interactions;
 #[path = "scm/issues.rs"]
@@ -305,6 +307,7 @@ pub fn router(state: AppState) -> Router {
         .merge(settings::routes())
         .merge(secrets::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
+        .merge(instance_secrets::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())
         .merge(workspace::routes())

@@ -21,6 +21,7 @@ import type {
   EngineModels,
   EngineStatus,
   EngineTools,
+  InstanceSecretStatus,
   KeybindingsView,
   LimitsOverview,
   NativeSessionCount,
@@ -118,6 +119,16 @@ export const engineEndpoints = {
   addCustomEngine: (body: CustomEngine) =>
     request<EngineStatus>("POST", "/api/engines/custom", body),
   removeCustomEngine: (id: string) => request<void>("DELETE", `/api/engines/custom/${q(id)}`),
+
+  /** Stored secret key names for one provider instance (never returns values). */
+  instanceSecretKeys: (id: string, signal?: AbortSignal) =>
+    request<InstanceSecretStatus>("GET", `/api/settings/provider-instances/${q(id)}/secrets`, undefined, signal),
+  /** Stores or updates one write-only secret in the OS keychain for a provider instance. */
+  saveInstanceSecret: (id: string, key: string, value: string) =>
+    request<InstanceSecretStatus>("PUT", `/api/settings/provider-instances/${q(id)}/secrets/${q(key)}`, { value }),
+  /** Removes one secret from the OS keychain for a provider instance. */
+  removeInstanceSecret: (id: string, key: string) =>
+    request<InstanceSecretStatus>("DELETE", `/api/settings/provider-instances/${q(id)}/secrets/${q(key)}`),
 
   gateHistory: (signal?: AbortSignal) =>
     request<GateHistorySummary>("GET", "/api/gate/history", undefined, signal),

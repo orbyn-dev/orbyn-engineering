@@ -69,6 +69,7 @@ export type { EngineFeedbackReceipt } from "../generated/EngineFeedbackReceipt";
 export type { EngineFeedbackRequest } from "../generated/EngineFeedbackRequest";
 export type { EngineModels } from "../generated/EngineModels";
 export type EngineStatus = EngineStatusWire & { install_command?: string | null };
+export type InstanceSecretStatus = { available: boolean; keys: string[] };
 export type ProviderEntry = ProviderEntryWire & { install_command?: string | null };
 export type ProviderList = { providers: Array<ProviderEntry>; install_commands?: Record<string, string> };
 export type EngineInstalls = EngineInstallsWire & { install_command?: string | null };

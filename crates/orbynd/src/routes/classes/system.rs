@@ -68,6 +68,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "PUT",
+        "/api/settings/provider-instances/{id}/secrets/{key}",
+        "saves or replaces a provider instance secret env var in the keychain",
+    ),
+    (
+        "DELETE",
+        "/api/settings/provider-instances/{id}/secrets/{key}",
+        "removes a provider instance secret env var from the keychain",
+    ),
+    (
+        "PUT",
         "/api/settings/preferences",
         "changes scoped preferences",
     ),
