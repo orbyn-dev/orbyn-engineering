@@ -65,7 +65,8 @@
   grid-template-rows: minmax(0, 1fr);
 }
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) .main {
-  grid-area: 1 / 1;
+  /* Only the row changes here. A collapsed desktop rail still owns column one. */
+  grid-row: 1;
 }
 /* The bar's right end (environment pill, waiting count) takes the corner; the page header's actions stop short of it. */
 .shell:has(> .titlebar[data-bar="float"]) :is(.topbar, .settings-head, .skills-heading) {

@@ -364,3 +364,32 @@ test("compact Reviews keeps its filter when returning from a single detail", asy
   await expect(search).toHaveValue("approval");
   await expect(row).toBeFocused();
 });
+
+test("collapsed shortcuts keep their full column beside an unsaved editor", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true, projectFolders: true })));
+  await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, route => route.fulfill({
+    json: [{ path: "src/second.ts", patch: "@@ -0,0 +1 @@\n+first\n", status: "added", additions: 1, deletions: 0 }],
+  }));
+  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  const panel = page.getByRole("complementary", { name: "Thread context" });
+  await panel.getByRole("button", { name: "Open a tab" }).click();
+  await page.getByRole("menuitem", { name: /^Changes/ }).click();
+  await panel.getByRole("button", { name: "Actions for src/second.ts" }).click();
+  await page.getByRole("menuitem", { name: "Open in tab" }).click();
+  const editor = panel.getByRole("textbox", { name: "Edit src/second.ts" });
+  await editor.fill("pending edit");
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
+  await expect(shortcuts).toHaveCSS("width", "48px");
+  const main = await page.locator("#main").boundingBox();
+  expect(main!.x).toBe(48);
+  expect(main!.width).toBe(1552);
+  for (const row of await shortcuts.locator(".nav-row").all()) await row.click({ trial: true });
+  const search = shortcuts.getByRole("button", { name: "Search chats" });
+  await search.click();
+  await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
+  await expect(editor).toHaveValue("pending edit");
+});
