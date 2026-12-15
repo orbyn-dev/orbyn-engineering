@@ -152,7 +152,7 @@ it("runs a workflow in one click after the service has rendered the exact comman
   const dialog = await screen.findByRole("dialog");
   const run = within(dialog).getByRole("button", { name: "Run" });
   await waitFor(() => expect(within(dialog).getByTestId("rendered")).toHaveTextContent("npm test -- 'auth'"));
-  await user.selectOptions(within(dialog).getByLabelText("Package"), "web");
+  await user.click(within(dialog).getByRole("button", { name: "Package" })); await user.click(screen.getByRole("option", { name: "web" }));
   expect(run).toBeDisabled();
   await waitFor(() => expect(within(dialog).getByTestId("rendered")).toHaveTextContent("npm test -- 'web'"));
   await user.dblClick(run);

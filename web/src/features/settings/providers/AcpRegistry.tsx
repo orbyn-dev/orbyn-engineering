@@ -8,9 +8,9 @@ import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Empty, Loading } from "../../../product/ui/states";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { useEngineUpdates } from "./engineUpdates";
 import { BackBar } from "./ProviderViews";
 import "../engineHost/engineHost.css";
@@ -62,7 +62,7 @@ export function AcpRegistryView({ onBack }: { onBack(): void }) {
   return (
     <>
       <BackBar title="ACP registry" onBack={onBack}>
-        <Button small icon={<RefreshCw size={13} aria-hidden />} busy={found.refreshing && found.status === "ready"} onClick={found.reload}>Refresh</Button>
+        <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} busy={found.refreshing && found.status === "ready"} onClick={found.reload}>Refresh</NativeButton>
       </BackBar>
       <label className="set-find">
         <Search size={13} aria-hidden />
@@ -74,7 +74,7 @@ export function AcpRegistryView({ onBack }: { onBack(): void }) {
       {found.status === "loading" ? <Loading label="Loading the registry" rows={4} /> : found.status === "error" && !found.data ? (
         offline ? null : (
           <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />Couldn't load the registry. The server answered with an error.
-            <Button small className="set-back-end" icon={<RefreshCw size={13} aria-hidden />} onClick={found.reload}>Retry</Button></p>
+            <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={found.reload}>Retry</NativeButton></p>
         )
       ) : rows.length === 0 ? (
         needle ? <Empty title={`No agent matches “${text.trim()}”`}><p>Check the spelling or clear the search.</p></Empty> : <Empty title="The registry is empty" />
@@ -91,12 +91,12 @@ export function AcpRegistryView({ onBack }: { onBack(): void }) {
                   <span className="name">{entry.name}</span><br />
                   <span className="sub">{entry.engine ? `Installed${version ? ` · ${version}` : ""}` : how ? how.line : entry.description}</span>
                 </span>
-                <span role="cell"><span className="set-pill">{entry.engine ? "Installed" : how ? how.pill : "Not available"}</span></span>
+                <span role="cell"><StatusPill tone={entry.engine ? "done" : "idle"} label={entry.engine ? "Installed" : how ? how.pill : "Not available"} /></span>
                 <span role="cell" className="row-actions">
                   {entry.engine ? (
-                    <Button small tone="quiet" aria-label={`Remove ${entry.name}`} onClick={() => setRemoving(entry)}>Remove…</Button>
+                    <NativeButton size="sm" variant="ghost" aria-label={`Remove ${entry.name}`} onClick={() => setRemoving(entry)}>Remove…</NativeButton>
                   ) : entry.installable.length > 0 ? (
-                    <Button small aria-label={`Install ${entry.name}`} busy={busy} disabled={busy} onClick={() => void install(entry)}>{busy ? "Installing…" : "Install"}</Button>
+                    <NativeButton size="sm" aria-label={`Install ${entry.name}`} busy={busy} disabled={busy} onClick={() => void install(entry)}>{busy ? "Installing…" : "Install"}</NativeButton>
                   ) : <span className="t3">Can't be installed here</span>}
                 </span>
               </div>

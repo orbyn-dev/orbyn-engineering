@@ -9,7 +9,7 @@ import { readJson, writeJson } from "../../lib/storage";
 import { under } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { PageBar } from "../../product/ui/PageBar";
@@ -190,7 +190,7 @@ export function UsagePage() {
             }}
           >
             {envLabel}
-            <ChevronDown size={14} aria-hidden />
+            <ChevronDown size={14} strokeWidth={1.5} aria-hidden />
           </button>
           <Segment
             label="Usage period"
@@ -208,7 +208,7 @@ export function UsagePage() {
             }}
           >
             {only ? nameOf(only) : "All providers"}
-            <ChevronDown size={14} aria-hidden />
+            <ChevronDown size={14} strokeWidth={1.5} aria-hidden />
           </button>
           <Segment
             label="Usage metric"
@@ -231,7 +231,7 @@ export function UsagePage() {
             <div className="usage-body">
               <p className="usage-note" role="status">
                 Limits didn{"\u2019"}t answer in time.{" "}
-                <Button small onClick={limits.reload}>Try again</Button>
+                <NativeButton size="sm" variant="secondary" onClick={limits.reload}>Try again</NativeButton>
               </p>
             </div>
           ) : limitsChecking && engines?.some((engine) => engine.id === "codex" && engine.installed) ? (
@@ -274,9 +274,9 @@ export function UsagePage() {
                   <div className="usage-body">
                     <p className="usage-note" role="status">
                       That computer is no longer available.{" "}
-                      <Button small onClick={() => setDevice("all")}>
+                      <NativeButton size="sm" variant="secondary" onClick={() => setDevice("all")}>
                         Show all computers
-                      </Button>
+                      </NativeButton>
                     </p>
                   </div>
                 ) : null}

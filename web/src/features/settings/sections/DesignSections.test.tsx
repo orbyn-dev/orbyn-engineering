@@ -94,7 +94,7 @@ it("s-about: lists the five About rows the design draws, and the orbyn.dev link,
   render(<AboutSection />);
   expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();
   expect(screen.queryByText(/^Platform /)).toBeNull();
-  expect(screen.getByText("Check for updates automatically")).toBeVisible();
+  expect(screen.getByText("Check for updates automatically", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Agent CLIs")).toBeVisible();
   expect(screen.getByText("Open-source licences")).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();

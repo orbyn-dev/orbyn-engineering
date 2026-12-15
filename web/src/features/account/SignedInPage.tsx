@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import type { AccountView } from "../../generated/AccountView";
 import { navigate } from "../../product/state/route";
 import type { AccountDevice } from "../../generated/AccountDevice";
@@ -70,22 +70,22 @@ export function SignedInPage({
           {pause?.off && !stale ? <small>{pause.off}</small> : null}
         </div>
         {view.connect !== "connected" ? (
-          <Button small disabled={stale} onClick={onConnect}>Connect settings</Button>
+          <NativeButton size="sm" disabled={stale} onClick={onConnect}>Connect settings</NativeButton>
         ) : pausedAny || (isSyncing(sync) && !stale) ? null : offline ? (
-          <Button small disabled>Waiting for a connection</Button>
+          <NativeButton size="sm" disabled>Waiting for a connection</NativeButton>
         ) : (
-          <Button small disabled={busy || stale} onClick={() => void act(() => accountApi.syncNow())}>Sync now</Button>
+          <NativeButton size="sm" disabled={busy || stale} onClick={() => void act(() => accountApi.syncNow())}>Sync now</NativeButton>
         )}
         {view.connect !== "connected" ? null : pause ? (
           pause.action.kind === "resume" ? (
-            <Button small disabled={busy || stale || !pause.action.enabled} onClick={() => void act(() => accountApi.resumeSync())}>Resume sync</Button>
+            <NativeButton size="sm" disabled={busy || stale || !pause.action.enabled} onClick={() => void act(() => accountApi.resumeSync())}>Resume sync</NativeButton>
           ) : pause.action.kind === "keybindings" ? (
-            <Button small disabled={stale} onClick={() => navigate({ name: "settings", section: "keybindings" })}>Open keybindings</Button>
+            <NativeButton size="sm" disabled={stale} onClick={() => navigate({ name: "settings", section: "keybindings" })}>Open keybindings</NativeButton>
           ) : pause.action.kind === "retry" ? (
-            <Button small disabled={busy || stale} onClick={() => void act(() => accountApi.syncNow())}>Try again</Button>
+            <NativeButton size="sm" disabled={busy || stale} onClick={() => void act(() => accountApi.syncNow())}>Try again</NativeButton>
           ) : null
         ) : offline ? null : (
-          <Button small disabled={busy || stale} onClick={() => void act(() => accountApi.pauseSync())}>Pause</Button>
+          <NativeButton size="sm" disabled={busy || stale} onClick={() => void act(() => accountApi.pauseSync())}>Pause</NativeButton>
         )}
       </div>
       <div className="ac-row">
@@ -112,14 +112,14 @@ export function SignedInPage({
           <b>Sign out</b>
           <small>Signs out on this computer only.</small>
         </div>
-        <Button small onClick={onSignOut} disabled={stale}>Sign out</Button>
+        <NativeButton size="sm" onClick={onSignOut} disabled={stale}>Sign out</NativeButton>
       </div>
       <div className="ac-row">
         <div>
           <b>Sign out everywhere</b>
           <small>{view.deletion_scheduled ? "Off while your account is waiting to be deleted." : "Ends every session of your account, this one too. Asks for your password."}</small>
         </div>
-        <Button small onClick={onSignOutEverywhere} disabled={stale}>Sign out everywhere…</Button>
+        <NativeButton size="sm" onClick={onSignOutEverywhere} disabled={stale}>Sign out everywhere…</NativeButton>
       </div>
     </>
   );

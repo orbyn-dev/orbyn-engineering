@@ -1,7 +1,7 @@
 import { Copy, Lock, Pencil, Terminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
-import { Button, Pill } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { ConfirmDialog } from "../../ui/Dialog";
 import { libraryApi, type LibraryData } from "./api";
 import { ApplyEnvSetDialog } from "./ApplyEnvSetDialog";
@@ -33,7 +33,7 @@ function ParamTable({ params }: { params: readonly Param[] }) {
 }
 
 const Source = ({ repo }: { repo: boolean }) => (
-  <p className="lib-source">{repo ? <>From this repository’s <code>.orbyn/</code> <Pill>Read-only</Pill> Orbyn reads it and does not write it.</> : "Only on this computer. Not in the repository."}</p>
+  <p className="lib-source">{repo ? <>From this repository’s <code>.orbyn/</code> <StatusPill tone="idle" label="Read-only" /> Orbyn reads it and does not write it.</> : "Only on this computer. Not in the repository."}</p>
 );
 
 /** Frame `workflow-detail` & `workflow-readonly`: the command (as text, with `{{name}}` marked), parameter table, env sets and actions. */
@@ -68,10 +68,10 @@ export function WorkflowPage({ workflow, repo, sets, hasThread, onUse, onEdit, o
   const lockReason = readOnlyReason ?? detected.reason ?? "This workflow is read-only. Duplicate to Personal to edit it.";
   return (
     <div className="lib-page">
-      <h3 className="lib-h">{plain(workflow.name, 60)}{from ? <Pill>{from}</Pill> : null}{locked ? <Pill>Read-only</Pill> : null}</h3>
+      <h3 className="lib-h">{plain(workflow.name, 60)}{from ? <StatusPill tone="idle" label={from} /> : null}{locked ? <StatusPill tone="idle" label="Read-only" /> : null}</h3>
       {locked ? (
         <div className="lib-readonly-note" role="note">
-          <Lock size={14} aria-hidden />
+          <Lock size={14} strokeWidth={1.5} aria-hidden />
           <span>{lockReason}</span>
         </div>
       ) : null}
@@ -98,15 +98,15 @@ export function WorkflowPage({ workflow, repo, sets, hasThread, onUse, onEdit, o
       <Source repo={repo} />
       {"needs_ack" in workflow && workflow.needs_ack ? <p className="field-hint" role="note">This command came from outside this device. Its next run asks you to confirm first.</p> : null}
       <div className="lib-actions">
-        {repo ? <Button tone="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</Button> : (
+        {repo ? <NativeButton variant="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</NativeButton> : (
           <>
-            <Button tone="primary" disabled={!hasThread} title={hasThread ? undefined : "Open a thread to run it in its checkout."} onClick={() => onUse("run")}>Run…</Button>
-            <Button disabled={!hasThread} onClick={() => onUse("terminal")}>Insert into the terminal line</Button>
-            <Button onClick={() => onUse("composer")}>Insert into the composer</Button>
-            <Button icon={<Copy size={14} aria-hidden />} onClick={() => onUse("copy")}>Copy the command</Button>
-            {locked && onDuplicate ? <Button busy={busyDuplicate} onClick={onDuplicate}>Duplicate to edit</Button> : null}
-            <Button tone="quiet" icon={<Pencil size={14} aria-hidden />} disabled={locked} title={locked ? lockReason : undefined} onClick={locked ? undefined : onEdit}>Edit</Button>
-            <Button tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={locked} title={locked ? lockReason : undefined} onClick={locked ? undefined : onDelete}>Delete</Button>
+            <NativeButton variant="primary" disabled={!hasThread} title={hasThread ? undefined : "Open a thread to run it in its checkout."} onClick={() => onUse("run")}>Run…</NativeButton>
+            <NativeButton variant="secondary" disabled={!hasThread} onClick={() => onUse("terminal")}>Insert into the terminal line</NativeButton>
+            <NativeButton variant="secondary" onClick={() => onUse("composer")}>Insert into the composer</NativeButton>
+            <NativeButton variant="secondary" icon={<Copy size={14} strokeWidth={1.5} aria-hidden />} onClick={() => onUse("copy")}>Copy the command</NativeButton>
+            {locked && onDuplicate ? <NativeButton variant="secondary" busy={busyDuplicate} onClick={onDuplicate}>Duplicate to edit</NativeButton> : null}
+            <NativeButton variant="ghost" icon={<Pencil size={14} strokeWidth={1.5} aria-hidden />} disabled={locked} title={locked ? lockReason : undefined} onClick={locked ? undefined : onEdit}>Edit</NativeButton>
+            <NativeButton variant="ghost" icon={<Trash2 size={14} strokeWidth={1.5} aria-hidden />} disabled={locked} title={locked ? lockReason : undefined} onClick={locked ? undefined : onDelete}>Delete</NativeButton>
           </>
         )}
       </div>
@@ -129,19 +129,19 @@ export function PromptPage({ prompt, repo, onUse, onEdit, onDelete, onCopy, busy
   const from = "source" in prompt ? sourceLabel(prompt.source) : null;
   return (
     <div className="lib-page">
-      <h3 className="lib-h">{plain(prompt.name, 60)}{from ? <Pill>{from}</Pill> : null}</h3>
+      <h3 className="lib-h">{plain(prompt.name, 60)}{from ? <StatusPill tone="idle" label={from} /> : null}</h3>
       {prompt.description ? <p className="field-hint">{plain(prompt.description, 200)}</p> : null}
       <div className="field"><span className="lib-label">Prompt</span><pre className="lib-pre lib-prose" data-testid="body">{shown.text}{shown.cut ? "…" : ""}</pre></div>
       <div className="field"><span className="lib-label">Parameters</span><ParamTable params={prompt.params} /></div>
       <p className="field-hint">A prompt is plain text sent to the engine, not run as a command.</p>
       <Source repo={repo} />
       <div className="lib-actions">
-        {repo ? <Button tone="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</Button> : (
+        {repo ? <NativeButton variant="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</NativeButton> : (
           <>
-            <Button tone="primary" onClick={() => onUse("composer")}>Insert into the composer</Button>
-            <Button icon={<Copy size={14} aria-hidden />} onClick={() => onUse("copy")}>Copy the text</Button>
-            <Button tone="quiet" icon={<Pencil size={14} aria-hidden />} onClick={onEdit}>Edit</Button>
-            <Button tone="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={onDelete}>Delete</Button>
+            <NativeButton variant="primary" onClick={() => onUse("composer")}>Insert into the composer</NativeButton>
+            <NativeButton variant="secondary" icon={<Copy size={14} strokeWidth={1.5} aria-hidden />} onClick={() => onUse("copy")}>Copy the text</NativeButton>
+            <NativeButton variant="ghost" icon={<Pencil size={14} strokeWidth={1.5} aria-hidden />} onClick={onEdit}>Edit</NativeButton>
+            <NativeButton variant="ghost" icon={<Trash2 size={14} strokeWidth={1.5} aria-hidden />} onClick={onDelete}>Delete</NativeButton>
           </>
         )}
       </div>
@@ -201,7 +201,7 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
 
   return (
     <div className="lib-page">
-      <h3 className="lib-h">{plain(set.name, 60)}{stored && set.status === "planned" ? <Pill>Names only</Pill> : null}</h3>
+      <h3 className="lib-h">{plain(set.name, 60)}{stored && set.status === "planned" ? <StatusPill tone="idle" label="Names only" /> : null}</h3>
       {set.description ? <p className="field-hint">{plain(set.description, 200)}</p> : null}
       <div className="field">
         <span className="lib-label">Variables · {names.length}</span>
@@ -212,8 +212,8 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
               {repo ? <span className="field-hint">Name only</span> : key.present ? <span className="lib-masked" aria-label="A value is set">{MASK}</span> : <span className="field-hint">No value on this computer</span>}
               {!repo && stored && set.status === "stored" ? (
                 <span className="lib-key-actions">
-                  <Button small tone="quiet" disabled={adding !== null || removing !== null} onClick={() => setAdding(key.name)}>{key.present ? "Replace value" : "Add value"}</Button>
-                  {key.present ? <Button small tone="quiet" busy={removing === key.name} disabled={removing !== null} onClick={() => void remove(key.name)}>Remove value</Button> : null}
+                  <NativeButton size="sm" variant="ghost" disabled={adding !== null || removing !== null} onClick={() => setAdding(key.name)}>{key.present ? "Replace value" : "Add value"}</NativeButton>
+                  {key.present ? <NativeButton size="sm" variant="ghost" busy={removing === key.name} disabled={removing !== null} onClick={() => void remove(key.name)}>Remove value</NativeButton> : null}
                 </span>
               ) : null}
             </li>
@@ -226,13 +226,13 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
       <p className="field-hint">Secret values stay on this computer, never shown again, and are masked in workflow output when matched.</p>
       <Source repo={repo} />
       <div className="lib-actions">
-        {repo ? <Button tone="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</Button> : (
+        {repo ? <NativeButton variant="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</NativeButton> : (
           <>
             {stored && set.status === "stored" && threadId ? (
-              <Button tone="primary" icon={<Terminal size={14} aria-hidden />} disabled={!canOpenApply} title={applyReason} onClick={() => setApplying(true)}>Apply to a terminal…</Button>
+              <NativeButton variant="primary" icon={<Terminal size={14} strokeWidth={1.5} aria-hidden />} disabled={!canOpenApply} title={applyReason} onClick={() => setApplying(true)}>Apply to a terminal…</NativeButton>
             ) : null}
-            <Button tone="quiet" icon={<Pencil size={14} aria-hidden />} onClick={onEdit}>Edit names</Button>
-            <Button tone="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={onDelete}>Delete</Button>
+            <NativeButton variant="ghost" icon={<Pencil size={14} strokeWidth={1.5} aria-hidden />} onClick={onEdit}>Edit names</NativeButton>
+            <NativeButton variant="ghost" icon={<Trash2 size={14} strokeWidth={1.5} aria-hidden />} onClick={onDelete}>Delete</NativeButton>
           </>
         )}
       </div>

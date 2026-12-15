@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { loadDevMock } from "../../product/devMocks";
-import { Button, Pill } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { setDevicesApi } from "./api";
 import type { Device, DevicesApi, PlatformStatus } from "./contract";
 import { DeviceView } from "./DeviceView";
@@ -134,7 +134,7 @@ function Thread({ kind, screenshot }: { kind: ThreadKind; screenshot?: string })
         <div className="dlv-tools">
           <Tool name="device_list" result="2 devices · iPhone 16 running, Pixel 8 shut down" />
           <Tool name="device_open" result="iPhone 16 · iOS 18.2 · 3.1 s" />
-          <Tool name="device_screenshot" result="1170 × 2532 · added to the thread" action={<Button small tone="quiet" onClick={() => setViewer(true)}>Open</Button>} />
+          <Tool name="device_screenshot" result="1170 × 2532 · added to the thread" action={<NativeButton size="sm" variant="ghost" onClick={() => setViewer(true)}>Open</NativeButton>} />
           <Tool name="device_close" result="Released the device. It keeps running." />
         </div>
         <figure className="dlv-shot">
@@ -146,7 +146,7 @@ function Thread({ kind, screenshot }: { kind: ThreadKind; screenshot?: string })
           <div className="dlv-viewer" role="dialog" aria-label="Screenshot">
             <div className="dlv-viewer-card">
               <img src={shot} alt="Screenshot of iPhone 16 at full size" />
-              <div className="dlv-viewer-actions"><Button small tone="quiet" onClick={() => setViewer(false)}>Close</Button></div>
+              <div className="dlv-viewer-actions"><NativeButton size="sm" variant="ghost" onClick={() => setViewer(false)}>Close</NativeButton></div>
             </div>
           </div>
         ) : null}
@@ -207,7 +207,7 @@ export function DevicesLivePreview({ frame }: { frame: string }) {
       {config.thread ? <Thread kind={config.thread} screenshot={config.shot} /> : null}
       <div className="dvp-panel">
         <div className="dev">
-          <div className="dev-head"><div className="dev-head-title"><b>Devices</b><Pill>Planned</Pill></div></div>
+          <div className="dev-head"><div className="dev-head-title"><b>Devices</b><StatusPill tone="preview" label="Planned" /></div></div>
           {config.list ? <DeviceList devices={config.devices} /> : null}
           <DeviceView
             key={config.device.id}

@@ -89,7 +89,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
       t3: makeThread("t3", "Crew: usage report", "p2", minsAgo(3), "running"),
       t4: makeThread("t4", "Usage cost filters", "p1", minsAgo(60), null, "completed"),
       t5: makeThread("t5", "Second finished", "p1", minsAgo(70), null, "completed"),
-      t6: makeThread("t6", "Third finished", "p2", minsAgo(80), null, "completed"),
+      t6: makeThread("t6", "Third finished", "p2", minsAgo(80), null, "failed"),
       t7: makeThread("t7", "Fourth finished capped", "p2", minsAgo(90), null, "completed"),
     },
     approvals: { data: [makeApproval("t1")], error: null, loading: false },
@@ -111,6 +111,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
 
   const onFocusThread = vi.fn();
   const onOpenOrbyn = vi.fn();
+  const onOpenQuickLauncher = vi.fn();
   const onNewThread = vi.fn();
   const onQuit = vi.fn();
   const user = userEvent.setup();
@@ -123,13 +124,14 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
       now={NOW}
       onFocusThread={onFocusThread}
       onOpenOrbyn={onOpenOrbyn}
+      onOpenQuickLauncher={onOpenQuickLauncher}
       onNewThread={onNewThread}
       onQuit={onQuit}
     />,
   );
 
   const dialog = screen.getByRole("dialog", { name: "Orbyn menu" });
-  expect(within(dialog).getByText("2 running · 1 needs you")).toBeVisible();
+  expect(within(dialog).getByText("2 running · 1 needs you").closest("[data-tone]")).toHaveAttribute("data-tone", "waiting");
   expect(within(dialog).getByText("Needs you")).toBeVisible();
   expect(within(dialog).getByText("Running")).toBeVisible();
   expect(within(dialog).getByText("Finished")).toBeVisible();
@@ -137,13 +139,19 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
   expect(within(dialog).getByText("orbyn-engineering · Running")).toBeVisible();
   expect(within(dialog).getByText("orbyn-planner · Running")).toBeVisible();
   expect(within(dialog).getByText("Usage cost filters")).toBeVisible();
+  expect(within(dialog).getByLabelText("Failed").closest(".menubar-glyph")).toHaveAttribute("data-kind", "failed");
+  expect(within(dialog).getAllByLabelText("Finished")[0]?.closest(".menubar-glyph")).toHaveAttribute("data-kind", "finished");
   expect(within(dialog).queryByText("Fourth finished capped")).toBeNull();
   expect(within(dialog).queryByRole("button", { name: /Approve/i })).toBeNull();
   expect(within(dialog).queryByRole("button", { name: /Answer/i })).toBeNull();
 
   await waitFor(() => expect(within(dialog).getByText("Pro · 38% of weekly limit")).toBeVisible());
 
-  expect(within(dialog).queryByRole("button", { name: /Open quick launcher/ })).toBeNull();
+  const quickJump = within(dialog).getByRole("button", { name: /Quick jump/ });
+  expect(quickJump).toHaveTextContent("⌘K");
+  await user.click(quickJump);
+  expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1);
+
   await user.click(within(dialog).getByRole("button", { name: /Project icon picker/ }));
   expect(onFocusThread).toHaveBeenCalledWith("t1");
 
@@ -172,17 +180,24 @@ it("menubar-popover-empty: shows muted empty line, Free / local engines when loc
   );
 
   const dialog = screen.getByRole("dialog", { name: "Orbyn menu" });
-  expect(within(dialog).getByText("Nothing is running")).toBeVisible();
+  expect(within(dialog).getByText("Nothing is running").closest("[data-tone]")).toHaveAttribute("data-tone", "idle");
   expect(within(dialog).getByText("No thread is running or waiting for you.")).toBeVisible();
   expect(within(dialog).getByText("Finished")).toBeVisible();
   expect(within(dialog).getByText("Usage cost filters")).toBeVisible();
   await waitFor(() => expect(within(dialog).getByText("Free / local engines")).toBeVisible());
   expect(within(dialog).getByText("Ctrl+O")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+N")).toBeVisible();
+  expect(within(dialog).getByText("Ctrl+K")).toBeVisible();
+  expect(within(dialog).getByText("Ctrl+,")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+Q")).toBeVisible();
 });
 
-it("quick-launcher-shortcut-failed (popover): adds Open quick launcher row displaying no shortcut when unregistered", async () => {
+it("quick-launcher-shortcut-failed (popover): shows Quick jump with no shortcut when unregistered and working pill when running", async () => {
+  useWorkspace.setState({
+    threads: {
+      t2: makeThread("t2", "Fix login redirect", "p1", minsAgo(14), "running"),
+    },
+  });
   const onOpenQuickLauncher = vi.fn();
   const user = userEvent.setup();
 
@@ -197,7 +212,8 @@ it("quick-launcher-shortcut-failed (popover): adds Open quick launcher row displ
   );
 
   const dialog = screen.getByRole("dialog", { name: "Orbyn menu" });
-  const row = within(dialog).getByRole("button", { name: /Open quick launcher/ });
+  expect(within(dialog).getByText("1 running").closest("[data-tone]")).toHaveAttribute("data-tone", "working");
+  const row = within(dialog).getByRole("button", { name: /Quick jump/ });
   expect(row).toHaveTextContent("no shortcut");
   await user.click(row);
   expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1);
@@ -283,20 +299,20 @@ it("renders Plan usage progress meter, reset label, warn/danger tones, and hides
   });
 
   const { rerender } = render(
-    <MenubarPopover platform="macos" shortcutRegistered={true} loadLimits={async () => makeLimits(95)} now={NOW} />,
+    <MenubarPopover platform="macos" shortcutRegistered={true} loadLimits={async () => makeLimits(85)} now={NOW} />,
   );
 
   const warnBar = await screen.findByRole("progressbar", { name: "Plan usage" });
-  expect(warnBar).toHaveAttribute("aria-valuenow", "95");
+  expect(warnBar).toHaveAttribute("aria-valuenow", "85");
   expect(warnBar).toHaveAttribute("aria-valuemin", "0");
   expect(warnBar).toHaveAttribute("aria-valuemax", "100");
   expect(warnBar).toHaveAttribute("data-tone", "warn");
   expect(screen.getByText("Pro")).toBeVisible();
   expect(screen.getByText("Resets Thu 09:00")).toBeVisible();
 
-  rerender(<MenubarPopover platform="macos" shortcutRegistered={true} usageText="Pro · 100% of weekly limit" now={NOW} />);
+  rerender(<MenubarPopover platform="macos" shortcutRegistered={true} usageText="Pro · 95% of weekly limit" now={NOW} />);
   const dangerBar = screen.getByRole("progressbar", { name: "Plan usage" });
-  expect(dangerBar).toHaveAttribute("aria-valuenow", "100");
+  expect(dangerBar).toHaveAttribute("aria-valuenow", "95");
   expect(dangerBar).toHaveAttribute("data-tone", "danger");
 
   rerender(<MenubarPopover platform="macos" shortcutRegistered={true} usageText="Free / local engines" now={NOW} />);

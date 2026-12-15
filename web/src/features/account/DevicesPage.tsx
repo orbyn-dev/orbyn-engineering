@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { AccountDevice } from "../../generated/AccountDevice";
 import type { AccountView } from "../../generated/AccountView";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Failure } from "./Card";
 import { ApprovalRequests } from "./ApprovalRequests";
@@ -33,7 +33,7 @@ export function DevicesPage({ view }: { view: AccountView }) {
         <div className="ac-loadfail" role="alert">
           <Failure>Couldn’t load your devices.</Failure>
           <small>Orbyn didn’t answer.</small>
-          <Button small onClick={devices.reload}>Try again</Button>
+          <NativeButton size="sm" onClick={devices.reload}>Try again</NativeButton>
         </div>
       ) : null}
       {removed ? <p className="ac-done" role="status" tabIndex={-1} ref={notice}><b>{removed} was removed.</b> It was signed out and stopped syncing.</p> : null}
@@ -60,8 +60,8 @@ export function DevicesPage({ view }: { view: AccountView }) {
           onClose={() => setAsking(null)}
           footer={
             <>
-              <Button onClick={() => setAsking(null)}>Cancel</Button>
-              <Button tone="danger" onClick={() => { setConfirming(asking); setAsking(null); }}>Remove device</Button>
+              <NativeButton onClick={() => setAsking(null)}>Cancel</NativeButton>
+              <NativeButton variant="danger" onClick={() => { setConfirming(asking); setAsking(null); }}>Remove device</NativeButton>
             </>
           }
         >

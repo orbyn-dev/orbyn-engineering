@@ -34,13 +34,14 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 11px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--color-chip);
   color: var(--color-text);
   font-size: var(--text-nav);
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-out);
 }
 .usage-picker:hover {
   background: var(--color-selected);
@@ -120,21 +121,34 @@
 .usage-tiles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+.usage-tiles > .usage-stat {
+  padding: 12px 16px;
+}
+.usage-tiles > .usage-stat:first-child {
+  padding-left: 0;
+}
+.usage-tiles > .usage-stat + .usage-stat {
+  border-left: 1px solid var(--color-border);
 }
 .usage-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
+  gap: 12px 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
 }
 .usage-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--color-chip);
+  padding: 0;
+  background: transparent;
 }
 .usage-stat span {
   color: var(--color-muted);
@@ -346,7 +360,7 @@
 .usage-table .text-action {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
+  min-height: var(--hit);
   margin-block: -3px;
 }
 
@@ -407,14 +421,15 @@
   min-width: 120px;
   height: 6px;
   overflow: hidden;
-  border-radius: var(--radius-xs);
-  background: var(--color-selected);
+  border-radius: var(--radius-pill);
+  background: var(--color-sunken);
 }
 .limit-bar i {
   display: block;
   height: 100%;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   background: var(--color-textSoft);
+  transition: width var(--m-fast) var(--m-out);
 }
 .limit-pct {
   min-width: 70px;
@@ -429,54 +444,30 @@
   gap: 8px;
   white-space: nowrap;
 }
+.usage-link-btn {
+  text-decoration: none;
+}
 .limit-at {
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.limit-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: max-content;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  background: var(--color-chip);
-  color: var(--color-textSoft);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.limit-status i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
 .limit-prow {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 10px 0;
   border-top: 1px solid var(--color-divider);
   font-size: var(--text-body);
 }
+.limit-prow > .provider-logo {
+  color: var(--color-textSoft);
+  justify-self: center;
+}
 .limit-pend {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.limit-tile {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-sm);
-  background: var(--color-selected);
-  color: var(--color-text);
-  font-size: var(--text-caption);
-  font-weight: 500;
 }
 @media (max-width: 700px) {
   .limit-win {
@@ -583,27 +574,17 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
-.usage-device-pill {
+.usage-device-name-wrap {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  margin-left: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--color-chip);
-  color: var(--color-chipText);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .usage-device-engines {
   display: inline-flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
-}
-.usage-device-engines .usage-device-pill {
-  margin-left: 0;
 }
 .usage-device-share {
   display: inline-flex;
@@ -649,7 +630,9 @@
   color: var(--color-muted);
   font-family: inherit;
   font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-out), color var(--m-fast) var(--m-out);
 }
 .usage-provider-chip:hover {
   background: var(--color-selected);

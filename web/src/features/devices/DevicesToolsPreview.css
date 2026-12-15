@@ -20,10 +20,7 @@
 }
 .dtp-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 10px 14px; border-bottom: 1px solid var(--color-border); }
 .dtp-head b { font-size: var(--text-body); font-weight: 600; }
-.dtp-branch { color: var(--color-muted); font-size: var(--text-meta); }
-.dtp-status { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--color-muted); font-size: var(--text-meta); }
-.dtp-wait { color: var(--color-warn); }
-.dtp-dot { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--color-warn); }
+.dtp-branch { color: var(--color-muted); font-size: var(--text-meta); margin-right: auto; }
 .dtp-body { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 14px; }
 .dtp-you { align-self: flex-start; margin: 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-message); font-size: var(--text-thread); line-height: 1.5; }
 .dtp-steps { display: flex; flex-direction: column; gap: 8px; }

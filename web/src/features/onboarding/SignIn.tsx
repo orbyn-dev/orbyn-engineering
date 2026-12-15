@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 
 const isLoopback = (host: string) =>
   host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".localhost");
@@ -55,9 +56,9 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
             />
           )}
         </Field>
-        <Button type="submit" tone="primary" busy={busy} disabled={!key.trim()}>
+        <NativeButton type="submit" variant="primary" busy={busy} disabled={!key.trim()}>
           Sign in
-        </Button>
+        </NativeButton>
       </form>
     </main>
   );

@@ -23,8 +23,8 @@ it("s-diffs: Diff view, Ignore whitespace changes and Merge method draw as the d
   expect(within(view).getByRole("radio", { name: "Unified" })).toBeChecked();
   expect(within(view).getByRole("radio", { name: "Split" })).toBeVisible();
   expect(screen.getByRole("switch", { name: "Ignore whitespace changes" })).not.toBeChecked();
-  const merge = await screen.findByRole("combobox", { name: "Merge method" });
-  await waitFor(() => expect(merge).toHaveDisplayValue("Squash"));
+  const merge = await screen.findByRole("button", { name: "Merge method" });
+  await waitFor(() => expect(merge).toHaveTextContent("Squash"));
   // Word-level highlights, Pull request title and body, and Delete the branch after merge are Planned in the design: the app has none of them.
   expect(screen.queryByText("Word-level highlights")).toBeNull();
   expect(screen.queryByText("Pull request title and body")).toBeNull();
@@ -38,7 +38,7 @@ it("s-x-diffs-more: the pull request link choice, credit stripping and the revie
   expect(within(links).getByRole("radio", { name: "In the app" })).toBeVisible();
   expect(within(links).getByRole("radio", { name: "On the host" })).toBeVisible();
   expect(screen.getByText("In the Pull requests page, or on the host")).toBeVisible();
-  expect(await screen.findByText("Remove agent credits on merge")).toBeVisible();
+  expect(await screen.findByText("Remove agent credits on merge", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Strips agent credit lines from the merged commit message")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Review guides" })).toBeVisible();
   expect(screen.getByText("An agent writes a walkthrough for each pull request")).toBeVisible();
@@ -49,22 +49,27 @@ it("s-x-diffs-more: the pull request link choice, credit stripping and the revie
 });
 
 it("s-x-chat-steer: While a turn runs, Enter offers Queues the message and Steers the running turn", async () => {
+  const user = userEvent.setup();
   render(<ChatSection />);
-  const select = screen.getByRole("combobox", { name: "While a turn runs, Enter" });
+  const select = screen.getByRole("button", { name: "While a turn runs, Enter" });
   expect(screen.getByText("Steer sends it into the turn that is running.")).toBeVisible();
-  expect(within(select).getByRole("option", { name: "Queues the message" })).toBeInTheDocument();
-  expect(within(select).getByRole("option", { name: "Steers the running turn" })).toBeInTheDocument();
-  await userEvent.setup().selectOptions(select, "Steers the running turn");
+  await user.click(select);
+  expect(screen.getByRole("option", { name: "Queues the message" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Steers the running turn" })).toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "Steers the running turn" }));
   expect(useUi.getState().followUpBehavior).toBe("steer");
 });
 
 it("s-x-chat-shortcut: Send shortcut offers Enter, Enter with several lines, and the modifier Enter", async () => {
+  const user = userEvent.setup();
   render(<ChatSection />);
-  const select = screen.getByRole("combobox", { name: "Send shortcut" });
-  expect(within(select).getByRole("option", { name: "Enter" })).toBeInTheDocument();
-  expect(within(select).getByRole("option", { name: /Enter when the message has several lines$/ })).toBeInTheDocument();
-  expect(within(select).getAllByRole("option")).toHaveLength(3);
-  await userEvent.setup().selectOptions(select, within(select).getAllByRole("option")[2]!);
+  const select = screen.getByRole("button", { name: "Send shortcut" });
+  await user.click(select);
+  expect(screen.getByRole("option", { name: "Enter" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: /Enter when the message has several lines$/ })).toBeInTheDocument();
+  const options = within(screen.getByRole("listbox")).getAllByRole("option");
+  expect(options).toHaveLength(3);
+  await user.click(options[2]!);
   expect(useUi.getState().sendShortcut).toBe("mod-enter");
 });
 
@@ -87,8 +92,8 @@ it("s-x-chat-display: reading and composer rows carry the design's labels and no
 
 it("s-x-appearance-display: Light and Dark theme, Contrast, Font smoothing, Effort display, Panel animations and the Theme editor row", async () => {
   render(<AppearanceSection />);
-  expect(screen.getByRole("combobox", { name: "Light theme" })).toHaveDisplayValue("Orbyn Light");
-  expect(screen.getByRole("combobox", { name: "Dark theme" })).toHaveDisplayValue("Orbyn Dark");
+  expect(screen.getByRole("button", { name: "Light theme" })).toHaveTextContent("Orbyn Light");
+  expect(screen.getByRole("button", { name: "Dark theme" })).toHaveTextContent("Orbyn Dark");
   const contrast = screen.getByRole("radiogroup", { name: "Contrast" });
   expect(within(contrast).getByRole("radio", { name: "Standard" })).toBeVisible();
   expect(within(contrast).getByRole("radio", { name: "Higher" })).toBeVisible();
@@ -129,13 +134,18 @@ it("s-x-appearance-sizes: each size says its range and default, has a px field a
 });
 
 it("s-x-appearance-env: the environment group says it is published to every viewer and offers Default theme, Environment icon and Environment identification", async () => {
+  const user = userEvent.setup();
   render(<AppearanceSection />);
   expect(screen.getByText("Published to every viewer of this computer")).toBeVisible();
-  const theme = await screen.findByRole("combobox", { name: "Default theme" });
-  expect(within(theme).getByRole("option", { name: "Dark" })).toBeInTheDocument();
+  const theme = await screen.findByRole("button", { name: "Default theme" });
+  await user.click(theme);
+  expect(screen.getByRole("option", { name: "Dark" })).toBeInTheDocument();
+  await user.click(theme);
   expect(screen.getByText("The theme a viewer starts with")).toBeVisible();
-  const icon = screen.getByRole("combobox", { name: "Environment icon" });
-  expect(within(icon).getByRole("option", { name: "Laptop" })).toBeInTheDocument();
+  const icon = screen.getByRole("button", { name: "Environment icon" });
+  await user.click(icon);
+  expect(screen.getByRole("option", { name: "Laptop" })).toBeInTheDocument();
+  await user.click(icon);
   expect(screen.getByText("Shown next to this computer’s name")).toBeVisible();
   expect(screen.getByText("Anyone who opens this computer’s threads from another device sees this theme and icon.")).toBeVisible();
   const identification = screen.getByRole("radiogroup", { name: "Environment identification" });
@@ -189,8 +199,8 @@ it("s-x-general-background: the interval fields, provider-update check, keep-awa
   expect(screen.getByRole("spinbutton", { name: "Provider health interval" })).toBeVisible();
   expect(screen.getByText("Minutes between provider status checks.")).toBeVisible();
   expect(screen.getAllByText("minutes").length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByText("Check providers for updates")).toBeVisible();
-  expect(screen.getByText("Keep the computer awake during runs")).toBeVisible();
+  expect(screen.getByText("Check providers for updates", { selector: ".setting-line-title" })).toBeVisible();
+  expect(screen.getByText("Keep the computer awake during runs", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Stop the computer sleeping while a task runs. The screen can still sleep.")).toBeVisible();
   expect(screen.getByText("Base directory")).toBeVisible();
   expect(screen.getByText("Default folder where new projects are created.")).toBeVisible();

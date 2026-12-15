@@ -1,4 +1,4 @@
-import { Plus, Search, WifiOff } from "lucide-react";
+import { Plus, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import type { CreateMemoryInput } from "../../generated/CreateMemoryInput";
 import type { MemoryEntry } from "../../generated/MemoryEntry";
@@ -11,7 +11,7 @@ import { routeHref } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
 import { useVisibleProjects } from "../../product/state/workspace";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
-import { Button, Pill } from "../../ui/controls";
+import { NativeButton, NativeSelect, SearchPill, StatusPill } from "../../ui/native";
 import { Segmented } from "../../ui/Segmented";
 import { AddMemoryDialog, type ProjectOption } from "./AddMemoryDialog";
 import {
@@ -124,7 +124,7 @@ export function MemoryView({
       <div className="mem-main">
         {offline ? (
           <div className="mem-banner mem-banner-offline" role="status">
-            <WifiOff size={15} aria-hidden />
+            <WifiOff size={15} strokeWidth={1.5} aria-hidden />
             <div>
               <strong>Working offline</strong>
               <p>Memory is stored on this device and works without a connection.</p>
@@ -141,14 +141,14 @@ export function MemoryView({
             {data ? <span className="mem-count">{countLabel}</span> : null}
           </div>
           {emptyList ? null : (
-            <Button
-              tone="primary"
-              small
-              icon={<Plus size={15} aria-hidden />}
+            <NativeButton
+              variant="primary"
+              size="sm"
+              icon={<Plus size={15} strokeWidth={1.5} aria-hidden />}
               onClick={() => onOpenAdd(true)}
             >
               Add memory
-            </Button>
+            </NativeButton>
           )}
         </header>
 
@@ -160,29 +160,21 @@ export function MemoryView({
             onChange={onScopeChange}
           />
           {scope === "project" && projects.length > 1 ? (
-            <select
-              className="input mem-project-select"
-              aria-label="Filter project"
+            <NativeSelect
+              className="mem-project-select"
+              ariaLabel="Filter project"
               value={selectedProjectId ?? ""}
-              onChange={(event) => onProjectChange(event.target.value)}
-            >
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          ) : null}
-          <div className="mem-search-wrap">
-            <Search size={14} aria-hidden />
-            <input
-              type="search"
-              aria-label="Search memory"
-              placeholder="Search memory"
-              value={search}
-              onChange={(event) => onSearchChange(event.target.value)}
+              onChange={onProjectChange}
+              options={projects.map((project) => ({ value: project.id, label: project.name }))}
             />
-          </div>
+          ) : null}
+          <SearchPill
+            className="mem-search-wrap"
+            ariaLabel="Search memory"
+            placeholder="Search memory"
+            value={search}
+            onChange={onSearchChange}
+          />
         </div>
 
         {actionError ? (
@@ -201,7 +193,7 @@ export function MemoryView({
               <section className="mem-needs-you" aria-labelledby="mem-needs-you-heading">
                 <div className="mem-section-head">
                   <h2 id="mem-needs-you-heading">Needs you</h2>
-                  <Pill tone="warn">{pendingEntries.length}</Pill>
+                  <StatusPill tone="waiting" label={String(pendingEntries.length)} />
                 </div>
                 <ul className="mem-pending-list" aria-label="Pending memory suggestions">
                   {pendingEntries.map((entry) => (
@@ -222,21 +214,22 @@ export function MemoryView({
                         </span>
                       </button>
                       <div className="mem-pending-actions">
-                        <Button
-                          small
+                        <NativeButton
+                          size="sm"
+                          variant="secondary"
                           disabled={busyId === entry.id}
                           onClick={() => void runPendingAction(entry, onDiscard)}
                         >
                           Discard
-                        </Button>
-                        <Button
-                          small
-                          tone="primary"
+                        </NativeButton>
+                        <NativeButton
+                          size="sm"
+                          variant="primary"
                           busy={busyId === entry.id}
                           onClick={() => void runPendingAction(entry, onApprove)}
                         >
                           Save
-                        </Button>
+                        </NativeButton>
                       </div>
                     </li>
                   ))}
@@ -251,21 +244,22 @@ export function MemoryView({
               {entries.length === 0 ? (
                 totalCount === 0 ? (
                   <Empty title="No memories yet">
-                    <Button tone="primary" small onClick={() => onOpenAdd(true)}>
+                    <NativeButton variant="primary" size="sm" onClick={() => onOpenAdd(true)}>
                       Add memory
-                    </Button>
+                    </NativeButton>
                   </Empty>
                 ) : (
                   <Empty title="No matching memories">
-                    <Button
-                      small
+                    <NativeButton
+                      size="sm"
+                      variant="secondary"
                       onClick={() => {
                         onScopeChange("all");
                         onSearchChange("");
                       }}
                     >
                       Clear filters
-                    </Button>
+                    </NativeButton>
                   </Empty>
                 )
               ) : (
@@ -287,7 +281,7 @@ export function MemoryView({
                         >
                           <div className="mem-row-top">
                             <span className="mem-row-title">{entry.title}</span>
-                            <Pill tone={statusTone[entry.status]}>{statusLabel[entry.status]}</Pill>
+                            <StatusPill tone={statusTone[entry.status]} label={statusLabel[entry.status]} />
                           </div>
                           <p className="mem-row-lesson">{entry.lesson}</p>
                           <div className="mem-row-meta">
@@ -317,7 +311,7 @@ export function MemoryView({
                     <span>{offline ? "Offline" : mcpRunning ? "Running" : "Stopped"}</span>
                   </p>
                 </div>
-                <a className="btn btn-secondary btn-small" href={routeHref({ name: "settings", section: "tools" })}>
+                <a className="native-btn native-btn-secondary native-btn-sm mem-grants-link" href={routeHref({ name: "settings", section: "tools" })}>
                   Manage grants
                 </a>
               </div>

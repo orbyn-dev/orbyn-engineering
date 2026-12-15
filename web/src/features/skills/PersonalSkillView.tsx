@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import type { SkillSummary } from "../../generated/SkillSummary";
 import { routeHref } from "../../product/state/route";
 import { NarrowBack } from "../../product/ui/states";
-import { Button } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { AVAILABLE, EvidenceIds, lessonsWord, moment } from "../crew";
 import type { AddedSkill } from "./crewSkills";
 
@@ -32,9 +32,9 @@ export function PersonalSkillView({
         </h1>
         <span className="skills-subtitle">{`Personal · Added from ${lessonsWord(skill.lessons)} · All your projects`}</span>
         <div className="skills-actions">
-          <Button tone="primary" onClick={() => onStartThread(summary)}>
+          <NativeButton variant="primary" onClick={() => onStartThread(summary)}>
             Use in a new thread
-          </Button>
+          </NativeButton>
         </div>
       </header>
       <div className="skills-detail skills-detail-one">
@@ -75,7 +75,7 @@ export function PersonalSkillView({
             <div className="skills-file">
               <div className="skills-file-head">
                 <span className="skills-file-name">SKILL.md</span>
-                <span className="skills-status skills-file-ro">Read-only</span>
+                <StatusPill tone="idle" label="Read-only" />
               </div>
               <pre className="skills-file-body">
                 <code>{skill.skillText}</code>

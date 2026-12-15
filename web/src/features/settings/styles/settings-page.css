@@ -1,8 +1,8 @@
 /* Settings: a page in the frame, section list on the left, the open section on the right */
 .settings-page {
-  --settings-side-w: 224px;
+  --settings-side-w: 216px;
   display: grid;
-  grid-template-columns: var(--settings-side-w, 224px) minmax(0, 1fr);
+  grid-template-columns: var(--settings-side-w, 216px) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   background: var(--color-background);
@@ -27,7 +27,8 @@
   height: 32px;
   margin-bottom: 8px;
   padding: 0 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
   background: var(--color-sunken);
   color: var(--color-muted);
 }
@@ -93,15 +94,23 @@
 .settings-nav a {
   display: flex;
   align-items: center;
+  gap: 8px;
   height: 28px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-7);
   color: var(--color-textSoft);
   font-size: var(--text-nav);
   text-decoration: none;
   transition:
     background-color var(--m-fast) var(--m-io),
     color var(--m-fast) var(--m-io);
+}
+.settings-nav a > svg {
+  flex-shrink: 0;
+  color: var(--color-muted);
+}
+.settings-nav a[aria-current="page"] > svg {
+  color: var(--color-text);
 }
 .settings-nav .settings-search-result {
   flex-direction: column;
@@ -137,12 +146,12 @@
   gap: 12px;
   flex: none;
   width: 100%;
-  max-width: none;
-  margin-inline: 0;
-  padding: 8px 32px 6px;
+  max-width: 680px;
+  margin-inline: auto;
+  padding: 8px 24px 6px;
 }
 .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
-  padding-right: 32px;
+  padding-right: 24px;
 }
 /* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
    h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
@@ -166,9 +175,9 @@
   flex-direction: column;
   gap: 0;
   width: 100%;
-  max-width: none;
-  margin-inline: 0;
-  padding: 6px 32px 48px;
+  max-width: 680px;
+  margin-inline: auto;
+  padding: 6px 24px 48px;
 }
 .settings-scope {
   padding: 2px 0 8px;

@@ -5,7 +5,7 @@ import type { MemoryEntry } from "../../generated/MemoryEntry";
 import { toFailure } from "../../lib/useAsync";
 import { routeHref } from "../../product/state/route";
 import { ErrorState, Loading } from "../../product/ui/states";
-import { Button, Pill } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { AddMemoryDialog } from "./AddMemoryDialog";
 import { createMemory, listMemories, onProjectMemoryAdded } from "./api";
 import { MemoryDrawer, statusLabel, statusTone } from "./MemoryDrawer";
@@ -85,7 +85,7 @@ function ProjectEntries({ projectId, projectName }: Parameters<typeof ProjectMem
       <div className="mem-panel">
         <div className="mem-panel-body">
           <div className="mem-panel-empty">
-            <Brain size={20} aria-hidden />
+            <Brain size={20} strokeWidth={1.5} aria-hidden />
             <b>No project linked</b>
           </div>
         </div>
@@ -112,9 +112,9 @@ function ProjectEntries({ projectId, projectName }: Parameters<typeof ProjectMem
               <span className="mem-count">
                 {entries.length === 1 ? "1 memory" : `${entries.length} memories`}
               </span>
-              <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
+              <NativeButton size="sm" variant="secondary" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={() => setAdding(true)}>
                 Add memory
-              </Button>
+              </NativeButton>
             </div>
           ) : null}
           <div className="mem-panel-body">
@@ -124,11 +124,11 @@ function ProjectEntries({ projectId, projectName }: Parameters<typeof ProjectMem
               <ErrorState title="Couldn't load memory" failure={error} onRetry={load} compact />
             ) : !entries || entries.length === 0 ? (
               <div className="mem-panel-empty">
-                <Brain size={20} aria-hidden />
+                <Brain size={20} strokeWidth={1.5} aria-hidden />
                 <b>No project memories</b>
-                <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>
+                <NativeButton size="sm" variant="secondary" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={() => setAdding(true)}>
                   Add memory
-                </Button>
+                </NativeButton>
               </div>
             ) : (
               <ul className="mem-list" aria-label="Project memories">
@@ -141,7 +141,7 @@ function ProjectEntries({ projectId, projectName }: Parameters<typeof ProjectMem
                     >
                       <div className="mem-row-top">
                         <span className="mem-row-title">{item.title}</span>
-                        <Pill tone={statusTone[item.status]}>{statusLabel[item.status]}</Pill>
+                        <StatusPill tone={statusTone[item.status]} label={statusLabel[item.status]} />
                       </div>
                       <p className="mem-row-lesson">{item.lesson}</p>
                     </button>

@@ -7,7 +7,7 @@ import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { Empty, Loading } from "../../../product/ui/states";
 import { folderName, historyKey, SessionPickTable } from "../../../product/ui/SessionPickTable";
 
@@ -15,7 +15,7 @@ import { folderName, historyKey, SessionPickTable } from "../../../product/ui/Se
 export function BackBar({ title, onBack, children }: { title: string; onBack(): void; children?: React.ReactNode }) {
   return (
     <div className="set-back">
-      <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>Providers</Button>
+      <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
       <h2 className="set-back-title">{title}</h2>
       {children ? <span className="set-back-end">{children}</span> : null}
     </div>
@@ -70,14 +70,14 @@ export function HistoryImportView({ onBack }: { onBack(): void }) {
     <>
       <BackBar title="Agent history import" onBack={onBack} />
       {scan === null ? (busy === "scan" ? <Loading label="Looking for sessions" rows={4} /> : null) : scan.sessions.length === 0 ? (
-        <Empty title="No sessions found"><p>Orbyn didn’t find past sessions from your coding agents on this computer.</p><Button small onClick={() => void find()}>Scan again</Button></Empty>
+        <Empty title="No sessions found"><p>Orbyn didn’t find past sessions from your coding agents on this computer.</p><NativeButton size="sm" onClick={() => void find()}>Scan again</NativeButton></Empty>
       ) : (
         <>
           <div className="set-licence-bar">
             <span className="t3">Found {scan.sessions.length} sessions in {projects} projects</span>
             <span className="set-back-end">
-              <Button small disabled={busy !== null} onClick={() => setPicked(new Set(available.map(historyKey)))}>Select all</Button>
-              <Button small disabled={busy !== null} onClick={() => void find()}>Scan again</Button>
+              <NativeButton size="sm" disabled={busy !== null} onClick={() => setPicked(new Set(available.map(historyKey)))}>Select all</NativeButton>
+              <NativeButton size="sm" disabled={busy !== null} onClick={() => void find()}>Scan again</NativeButton>
             </span>
           </div>
           <SessionPickTable
@@ -87,17 +87,17 @@ export function HistoryImportView({ onBack }: { onBack(): void }) {
             disabled={busy !== null}
             canPick={(session) => session.importable && !session.thread_id}
             onToggle={(session, checked) => { const next = new Set(picked); if (checked) next.add(historyKey(session)); else next.delete(historyKey(session)); setPicked(next); }}
-            project={(session) => session.thread_id ? <Button small tone="quiet" onClick={() => navigate({ name: "thread", id: session.thread_id ?? "" })}>Open</Button>
+            project={(session) => session.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: session.thread_id ?? "" })}>Open</NativeButton>
               : !session.importable ? (session.project_id
-                ? <Button small tone="quiet" onClick={() => navigate({ name: "trust", projectId: session.project_id ?? "", threadId: null })}>Trust folder</Button>
-                : <Button small tone="quiet" disabled={busy !== null} onClick={() => void addFolder(session)}>Add folder</Button>)
+                ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "trust", projectId: session.project_id ?? "", threadId: null })}>Trust folder</NativeButton>
+                : <NativeButton size="sm" variant="ghost" disabled={busy !== null} onClick={() => void addFolder(session)}>Add folder</NativeButton>)
               : folderName(session.cwd)}
           />
           {scan.truncated ? <p className="setting-line-desc">Only the newest conversations are listed.</p> : null}
           <div className="set-tools set-tools-end">
-            <Button tone="primary" busy={busy === "import"} disabled={picked.size === 0 || busy !== null} onClick={() => void importPicked()}>
+            <NativeButton variant="primary" busy={busy === "import"} disabled={picked.size === 0 || busy !== null} onClick={() => void importPicked()}>
               Import {picked.size} {picked.size === 1 ? "session" : "sessions"}
-            </Button>
+            </NativeButton>
           </div>
         </>
       )}

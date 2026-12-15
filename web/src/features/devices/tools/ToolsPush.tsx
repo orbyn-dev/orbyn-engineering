@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { Bell } from "lucide-react";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { plain } from "../model";
 import { hasControl, NotVerified, type PushProps } from "./ToolsShared";
 import { PUSH_INVALID, PUSH_LIMIT, PUSH_REFUSED, pushLength, validPushPayload } from "./pushPayload";
@@ -69,19 +69,19 @@ function PushEditor({ state, busy, canWrite, onSendPush }: PushProps) {
           />
           <p className={over ? "dt-counter dt-counter-over" : "dt-counter"}>{`${count} / ${PUSH_LIMIT.toLocaleString("en-US")}`}</p>
           <div className="dt-push-row">
-            <select
+            <NativeSelect
               className="dt-select"
-              aria-label="App"
-              value={app}
+              ariaLabel="App"
+              value={apps.length === 0 ? "" : app}
+              placeholder="No apps installed"
               disabled={disabled || apps.length === 0}
-              onChange={(event) => setApp(event.target.value)}
-            >
-              {apps.length === 0
-                ? <option value="">No apps installed</option>
-                : apps.map((one) => <option key={one} value={one}>{one}</option>)}
-            </select>
+              options={apps.length === 0
+                ? [{ value: "", label: "No apps installed" }]
+                : apps.map((one) => ({ value: one, label: one }))}
+              onChange={setApp}
+            />
             <span className="dt-spacer" />
-            <Button small disabled={disabled || over || apps.length === 0} onClick={() => void send()}>Send</Button>
+            <NativeButton size="sm" disabled={disabled || over || apps.length === 0} onClick={() => void send()}>Send</NativeButton>
           </div>
         </>
       ) : null}
@@ -96,7 +96,7 @@ function PushAndroid({ canWrite }: PushProps) {
     <>
       <NotVerified />
       <div className="dt-row">
-        <span className="dt-row-icon" aria-hidden><Bell size={14} /></span>
+        <span className="dt-row-icon" aria-hidden><Bell size={14} strokeWidth={1.5} /></span>
         <div className="dt-row-label">
           <b>Push notification</b>
           <small>Sending a test notification to the app</small>
@@ -105,12 +105,18 @@ function PushAndroid({ canWrite }: PushProps) {
       </div>
       <div className="dt-push-row">
         {canWrite ? (
-          <select className="dt-select" aria-label="App" value="" disabled>
-            <option value="">No apps installed</option>
-          </select>
+          <NativeSelect
+            className="dt-select"
+            ariaLabel="App"
+            value=""
+            placeholder="No apps installed"
+            disabled
+            options={[{ value: "", label: "No apps installed" }]}
+            onChange={() => {}}
+          />
         ) : null}
         <span className="dt-spacer" />
-        {canWrite ? <Button small disabled>Send</Button> : null}
+        {canWrite ? <NativeButton size="sm" disabled>Send</NativeButton> : null}
       </div>
     </>
   );
