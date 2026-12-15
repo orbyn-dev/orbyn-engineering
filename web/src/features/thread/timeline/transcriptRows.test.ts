@@ -1,0 +1,22 @@
+import { expect, it } from "vitest";
+import { arrangeTimeline } from "../../../product/timeline/timeline";
+import type { MessageItem } from "../../../product/timeline/types";
+import { createTranscriptRows } from "./transcriptRows";
+
+it("keeps selection indexes for text deltas and invalidates them for replaced history or run changes", () => {
+  const build = createTranscriptRows();
+  const runs = {};
+  const prompt: MessageItem = { kind: "message", key: "q", runId: "run", seq: 1, ts: "a", role: "user", text: "Ask", done: true };
+  const reply: MessageItem = { ...prompt, seq: 2, key: "a", role: "assistant", text: "Hi", done: false };
+  const first = build([prompt, reply], runs, "run", false);
+  const tail = { ...reply, text: "Hi again" };
+  const streamed = build([prompt, tail], runs, "run", false);
+  expect(streamed.indexes).toBe(first.indexes);
+  expect(streamed.entries).toEqual(arrangeTimeline([prompt, tail], runs, "run"));
+  expect(first.entries.at(-1)).toBe(reply);
+  const replaced = build([{ ...prompt, key: "replacement" }, tail], runs, "run", true);
+  expect(replaced.indexes.indexByKey.has("q")).toBe(false);
+  expect(replaced.indexes.entryKeys).toEqual(["replacement", "a"]);
+  const done = build([prompt, { ...tail, done: true }], runs, null, false);
+  expect(done.entries).toEqual(arrangeTimeline(done.items, runs, null));
+});

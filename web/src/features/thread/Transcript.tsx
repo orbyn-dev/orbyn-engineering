@@ -14,9 +14,10 @@ import { TurnSkills, useTurnSkills } from "./messages/TurnSkills";
 import { TimelineThread } from "./timeline/timelineThread";
 import { Minimap, type MinimapItem } from "./view/Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
-import { rowOfItems, rowWhere } from "./view/threadSearch";
+import { createTranscriptRows } from "./timeline/transcriptRows";
+import { rowWhere } from "./view/threadSearch";
 import { liveRunTools } from "../../product/timeline/liveRunTools";
-import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
+import { entryForMessage, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
 import { registerTranscript } from "./timeline/transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
@@ -48,9 +49,6 @@ const scrollMemory = new Map<string, Anchor>();
 const Row = memo(TimelineRow);
 
 const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
-const indexByKeyCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
-const entryKeysCache = new WeakMap<readonly TimelineEntry[], string[]>();
-
 export { isCrewWakePrompt };
 
 function isOmittedInternalPrompt(item: ThreadItem): boolean {
@@ -77,23 +75,6 @@ function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
   }
   turnPromptsCache.set(items, out);
   return out;
-}
-
-function cachedIndexByKey(entries: readonly TimelineEntry[]): Map<string, number> {
-  const cached = indexByKeyCache.get(entries);
-  if (cached) return cached;
-  const map = new Map<string, number>();
-  for (let at = 0; at < entries.length; at++) map.set(entries[at]!.key, at);
-  indexByKeyCache.set(entries, map);
-  return map;
-}
-
-function cachedEntryKeys(entries: readonly TimelineEntry[]): string[] {
-  const cached = entryKeysCache.get(entries);
-  if (cached) return cached;
-  const keys = entries.map((entry) => entry.key);
-  entryKeysCache.set(entries, keys);
-  return keys;
 }
 
 /** Shows accepted prompts the log hasn't echoed, at the start of their run. Bare `/compact` prompts are omitted. */
@@ -165,14 +146,11 @@ export function Transcript({
     [localItems, steerMarks],
   );
 
-  const entries = useMemo(
-    () => {
-      const rows = arrangeTimeline(items, logRuns, activeRunId ?? null);
-      return statusInFooter || thread?.active_run?.state === "awaiting_approval"
-        ? rows.filter((row) => row.kind !== "working")
-        : rows;
-    },
-    [items, logRuns, activeRunId, statusInFooter, thread?.active_run?.state],
+  const [buildRows] = useState(createTranscriptRows);
+  const hideWorking = Boolean(statusInFooter || thread?.active_run?.state === "awaiting_approval");
+  const { entries, indexes: { indexByKey, entryKeys, rowOfItem } } = useMemo(
+    () => buildRows(items, logRuns, activeRunId ?? null, hideWorking),
+    [buildRows, items, logRuns, activeRunId, hideWorking],
   );
   const skillsByRow = useTurnSkills(threadId, stream?.status === "failed" ? undefined : log?.skillEvents ?? log?.events, entries);
   const firstToolEntryKey = useMemo(() => {
@@ -189,7 +167,7 @@ export function Transcript({
   const [arrivedAt] = useState(() => new Date().toISOString());
   const spoken = useAnnounce(items, arrivedAt);
   const newKey = useMemo(() => firstUnread(items, readUpTo ?? null, arrivedAt), [items, readUpTo, arrivedAt]);
-  const newAt = useMemo(() => (newKey ? entryIndexOf(entries, newKey) : -1), [entries, newKey]);
+  const newAt = newKey ? rowOfItem.get(newKey) ?? -1 : -1;
 
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -202,9 +180,6 @@ export function Transcript({
   }, []);
   const unpin = useCallback(() => setPinned(false), [setPinned]);
 
-  const indexByKey = useMemo(() => cachedIndexByKey(entries), [entries]);
-  const entryKeys = useMemo(() => cachedEntryKeys(entries), [entries]);
-  const rowOfItem = useMemo(() => rowOfItems(entries), [entries]);
   const held = useHeldRows(scroller, indexByKey, entryKeys);
   const win = useRowWindow({ threadId, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
   const { scrollToIndex, offsetOfRow, onScroll: windowScrolled } = win;
