@@ -28,7 +28,7 @@ export const resize = async (page: Page, width: number) => {
   // The strip refits on the next resize observation; wait for the layout to stop changing.
   await expect.poll(async () => {
     const first = JSON.stringify(await slots(page));
-    await page.waitForTimeout(150);
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     return first === JSON.stringify(await slots(page));
   }).toBe(true);
 };

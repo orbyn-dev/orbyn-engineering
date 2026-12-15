@@ -113,7 +113,7 @@
     "web/e2e/real/workflows.spec.ts": 1,
     "web/e2e/settings-anchor.spec.ts": 1,
     "web/e2e/thread-row-actions.spec.ts": 1,
-    "web/e2e/workspace.spec.ts": 3,
+    "web/e2e/workspace.spec.ts": 2,
     "web/src/features/crew/a11ySettingsPages.test.tsx": 1,
     "web/src/features/issues/detail/IssueComment.test.tsx": 1,
     "web/src/features/issues/list/IssuesPage.test.tsx": 1,
@@ -122,8 +122,6 @@
     "web/src/features/pulls/list/PullsToolbar.test.tsx": 1,
     "web/src/features/settings/a11ySections.test.tsx": 1,
     "web/src/features/thread/banners/WorktreeSetupCard.test.tsx": 1,
-    "web/src/features/workspace/explorer/Explorer.repos.test.tsx": 1,
-    "web/src/features/workspace/explorer/Explorer.test.tsx": 1,
     "web/src/test-support.test.ts": 1
   }
 }
