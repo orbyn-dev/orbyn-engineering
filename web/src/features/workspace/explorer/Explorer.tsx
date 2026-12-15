@@ -1,4 +1,4 @@
-import { Minus, Plus, RefreshCw, Search } from "lucide-react";
+import { Minus, Plus, RefreshCw } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
@@ -6,17 +6,13 @@ import { registerRefresh, under, EVERYTHING } from "../../../lib/dataRefresh";
 import { useNow } from "../../../lib/useNow";
 import { chipId, languageForPath } from "../../../product/composer/composerContext";
 import { primaryEditor } from "../../../product/composer/editorPreferences";
-import { formatShortcut } from "../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { navigate, type Route } from "../../../product/state/route";
 import { fileTabId, useUi, type FileTarget } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { copyText } from "../../../product/ui/copyText";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { Button, IconButton } from "../../../ui/controls";
-import { Menu, type MenuItem } from "../../../ui/Menu";
-import { Presence } from "../../../ui/Presence";
+import { ContextMenu, NativeButton, SearchPill, type ContextMenuSection } from "../../../ui/native";
 import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
 import { arrangeThreads, attentionRank } from "../sidebar/groups";
 import { ExplorerRow, type RowHandlers } from "./ExplorerRow";
@@ -25,7 +21,7 @@ import { useBranchWatch } from "./liveBranch";
 import { LeftBarSwitch } from "./LeftBarSwitch";
 import { buildRows, checkoutFileTarget, fileMention, filterRows, threadPathOf, type Row, type ThreadCheckout } from "./model";
 import { RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
-import { canStartThreadIn, startThreadIn } from "./startThread";
+import { buildRowMenu } from "./parts/rowMenu";
 import { levelKey, repoLevelKey, useExplorer } from "./store";
 import { useFileOps } from "./useFileOps";
 import { useFileDrag } from "./useFileDrag";
@@ -60,7 +56,7 @@ interface MenuState {
   x: number;
   y: number;
   label: string;
-  items: MenuItem[];
+  sections: ContextMenuSection[];
   row: Row;
 }
 
@@ -279,64 +275,23 @@ export function Explorer({ route, embedded = false }: { route: Route; embedded?:
   };
 
   const openMenu = (row: Row, x: number, y: number) => {
-    if (row.kind === "worktree" && row.worktree) {
-      const worktree = row.worktree;
-      setMenu({
-        x,
-        y,
-        label: "Worktree actions",
-        row,
-        items: [
-          ...ops.menuFor(row),
-          ...(canStartThreadIn(worktree, Object.values(threads))
-            ? [{ label: "New thread here", separatorBefore: true, onSelect: () => startThreadIn(row.projectId, worktree) }]
-            : []),
-          { label: "Copy path", onSelect: () => void copyText(worktree.path, "Path copied") },
-        ],
-      });
-      return;
-    }
-    if (row.kind === "dir" && row.path !== undefined && (row.worktree || row.checkout)) {
-      setMenu({ x, y, label: "Folder actions", row, items: ops.menuFor(row) });
-      return;
-    }
-    if (row.kind === "file" && row.checkout && row.path !== undefined) {
-      const path = row.path;
-      // Another repository's file is added to the message from here too, naming its repository; the primary repository's is
-      // still named by the thread's own actions and is offered none, as before.
-      const file = mentioned(row);
-      setMenu({ x, y, label: "File actions", row, items: [
-        { label: "Open", shortcut: "↵", onSelect: () => openFile(row) },
-        ...(file ? [{ label: "Add to this thread", shortcut: "@", onSelect: () => addToThread(row) }] : []),
-        { label: "Copy path", onSelect: () => void copyText(path, "Path copied") },
-        ...ops.menuFor(row),
-      ] });
-      return;
-    }
-    if (row.kind !== "file" || !row.worktree || row.path === undefined) return;
-    const { worktree, path } = row;
-    const owned = ownsFile(row);
-    const file = mentioned(row);
-    const editor = owned ? primaryEditor(editors.data ?? [], preferred) : null;
-    const manager = owned ? (editors.data ?? []).find((one) => one.file_manager) : undefined;
-    const separator = worktree.path.includes("\\") ? "\\" : "/";
-    setMenu({
-      x,
-      y,
-      label: "File actions",
-      row,
-      items: [
-        { label: "Open", shortcut: "↵", onSelect: () => openFile(row) },
-        ...(editor ? [{ label: "Open in an outside editor", shortcut: formatShortcut("alt+↵"), onSelect: () => outsideEditor(row) }] : []),
-        ...(file ? [{ label: "Add to this thread", shortcut: "@", onSelect: () => addToThread(row) }] : []),
-        { label: "Copy path", separatorBefore: true, onSelect: () => void copyText(`${worktree.path.replace(/[\\/]+$/, "")}${separator}${path.split("/").join(separator)}`, "Path copied") },
-        { label: "Copy relative path", onSelect: () => void copyText(path, "Path copied") },
-        ...(manager && current
-          ? [{ label: `Reveal in ${manager.name}`, onSelect: () => void api.openInEditor(current.id, { path: threadPath(row) ?? path, editor: manager.id }).catch(() => undefined) }]
-          : []),
-        ...ops.menuFor(row),
-      ],
+    const built = buildRowMenu(row, {
+      threads: Object.values(threads),
+      current,
+      editors: editors.data ?? [],
+      preferredEditor: preferred,
+      opsMenuFor: ops.menuFor,
+      openFile,
+      outsideEditor,
+      addToThread,
+      mentioned,
+      ownsFile,
+      threadPath,
+      openInManager: (editorId, targetPath) => {
+        if (current) void api.openInEditor(current.id, { path: targetPath, editor: editorId }).catch(() => undefined);
+      },
     });
+    if (built) setMenu({ x, y, label: built.label, sections: built.sections, row });
   };
 
   const activate = (row: Row, event: MouseEvent | KeyboardEvent) => {
@@ -476,22 +431,38 @@ export function Explorer({ route, embedded = false }: { route: Route; embedded?:
         {embedded ? null : <span>Projects</span>}
         <span className={embedded ? "explorer-embedded-actions" : "side-label-tools"}>
           {ops.offered ? (
-            <IconButton
-              label="New"
+            <NativeButton
+              variant="ghost"
+              size="sm"
+              className="x2-tool-btn"
+              aria-label="New"
+              title="New"
+              icon={<Plus size={14} strokeWidth={1.25} aria-hidden />}
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 ops.openNewMenu(rect.left, rect.bottom + 4);
               }}
-            >
-              <Plus size={14} aria-hidden />
-            </IconButton>
+            />
           ) : null}
-          <IconButton label="Collapse all" onClick={collapseAll} disabled={filtering}>
-            <Minus size={14} aria-hidden />
-          </IconButton>
-          <IconButton label="Refresh" onClick={refresh}>
-            <RefreshCw size={14} aria-hidden />
-          </IconButton>
+          <NativeButton
+            variant="ghost"
+            size="sm"
+            className="x2-tool-btn"
+            aria-label="Collapse all"
+            title="Collapse all"
+            icon={<Minus size={14} strokeWidth={1.25} aria-hidden />}
+            onClick={collapseAll}
+            disabled={filtering}
+          />
+          <NativeButton
+            variant="ghost"
+            size="sm"
+            className="x2-tool-btn"
+            aria-label="Refresh"
+            title="Refresh"
+            icon={<RefreshCw size={14} strokeWidth={1.25} aria-hidden />}
+            onClick={refresh}
+          />
         </span>
       </div>
       {threadCheckout ? (
@@ -500,23 +471,22 @@ export function Explorer({ route, embedded = false }: { route: Route; embedded?:
           <RepoChooser choice={repoChoice} />
         </div>
       ) : null}
-      <div className="x2filter">
-        <label className="flf">
-          <Search size={14} aria-hidden />
-          <input
-            type="search"
-            aria-label="Filter files in this worktree"
-            placeholder="Filter files in this worktree"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || filter === "") return;
-              event.preventDefault();
-              event.stopPropagation();
-              setFilter("");
-            }}
-          />
-        </label>
+      <div
+        className="x2filter"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || filter === "") return;
+          event.preventDefault();
+          event.stopPropagation();
+          setFilter("");
+        }}
+      >
+        <SearchPill
+          value={filter}
+          onChange={setFilter}
+          placeholder="Filter files in this worktree"
+          ariaLabel="Filter files in this worktree"
+          className="x2filter-pill"
+        />
       </div>
       <div className="sidebar-scroll x2scroll" ref={scroller} onScroll={measure}>
         {projectsState.error && !projectsState.data ? (
@@ -538,7 +508,9 @@ export function Explorer({ route, embedded = false }: { route: Route; embedded?:
             {filtering && rows.length === 0 ? (
               <div className="x2r x2note x2nomatch" role="status">
                 <span className="nm">No files match “{filter.trim()}”</span>
-                <Button small tone="quiet" onClick={() => setFilter("")}>Clear</Button>
+                <NativeButton variant="ghost" size="sm" className="x2-inline-btn" onClick={() => setFilter("")}>
+                  Clear
+                </NativeButton>
               </div>
             ) : null}
             {start > 0 ? <div style={{ height: start * PITCH }} aria-hidden /> : null}
@@ -565,17 +537,13 @@ export function Explorer({ route, embedded = false }: { route: Route; embedded?:
           </div>
         )}
       </div>
-      <Presence>
-        {menu ? (
-          <Menu
-            x={menu.x}
-            y={menu.y}
-            label={menu.label}
-            items={menu.items}
-            onClose={() => setMenu(null)}
-          />
-        ) : null}
-      </Presence>
+      <ContextMenu
+        open={menu !== null}
+        position={menu ? { x: menu.x, y: menu.y } : null}
+        ariaLabel={menu?.label ?? "Explorer actions"}
+        sections={menu?.sections ?? []}
+        onClose={() => setMenu(null)}
+      />
       {ops.layer}
     </>
   );

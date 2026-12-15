@@ -1,4 +1,5 @@
 import { Scan } from "lucide-react";
+import { NativeButton } from "../../ui/native";
 import { shortcutHint, type SnapShotShortcut } from "./types";
 import "./snapshot.css";
 
@@ -21,16 +22,17 @@ export function SnapshotButton({
 }) {
   const hint = shortcutHint(shortcut, platform);
   return (
-    <button
-      type="button"
+    <NativeButton
+      variant="ghost"
+      size="sm"
       className={capturing ? "icon-btn snapshot-button on" : "icon-btn snapshot-button"}
       aria-label="Snap Shot"
       title={`Snap Shot · ${hint}`}
       data-thread={threadId ?? "new"}
+      icon={<Scan size={16} aria-hidden />}
       onClick={onClick}
     >
-      <Scan size={16} aria-hidden />
       <span className="snapshot-button-hint" aria-hidden>{hint}</span>
-    </button>
+    </NativeButton>
   );
 }

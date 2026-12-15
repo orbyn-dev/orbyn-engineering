@@ -5,13 +5,13 @@
   flex: none;
   height: 26px;
   padding: 2px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-7);
   background: var(--color-sunken);
   gap: 2px;
 }
 
-.ide-mode-btn {
+.ide-mode-switch .ide-mode-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -27,40 +27,45 @@
   line-height: 1;
   letter-spacing: 0.01em;
   cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+  transition: transform var(--m-fast) var(--m-out), opacity var(--m-fast) var(--m-out), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 
-.ide-mode-btn:hover:not(:disabled) {
+.ide-mode-switch .ide-mode-btn:hover:not(:disabled) {
   color: var(--color-text);
   background: var(--color-rowHover);
 }
 
-.ide-mode-btn[data-active] {
+.ide-mode-switch .ide-mode-btn:active:not(:disabled),
+.native-btn.ide-expand-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ide-mode-switch .ide-mode-btn[data-active] {
   background: var(--color-background);
   color: var(--color-text);
   box-shadow: 0 1px 2px var(--color-shadow);
 }
 
-.ide-mode-btn:focus-visible,
-.ide-expand-btn:focus-visible {
+.ide-mode-switch .ide-mode-btn:focus-visible,
+.native-btn.ide-expand-btn:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
 
-.ide-mode-btn:disabled,
-.ide-expand-btn:disabled {
+.ide-mode-switch .ide-mode-btn:disabled,
+.native-btn.ide-expand-btn:disabled {
   opacity: 0.6;
   cursor: default;
 }
 
-.ide-expand-btn {
+.native-btn.ide-expand-btn {
   display: inline-flex;
   align-items: center;
   flex: none;
   gap: 5px;
   height: 26px;
   padding: 0 8px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-7);
   background: var(--color-surface);
   color: var(--color-textSoft);
@@ -69,17 +74,17 @@
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+  transition: transform var(--m-fast) var(--m-out), opacity var(--m-fast) var(--m-out), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
 }
 
-.ide-expand-btn:hover:not(:disabled) {
+.native-btn.ide-expand-btn:hover:not(:disabled) {
   background: var(--color-rowHover);
   border-color: var(--color-borderHover);
   color: var(--color-text);
 }
 
 @media (max-width: 420px) {
-  .ide-mode-btn {
+  .ide-mode-switch .ide-mode-btn {
     padding: 0 6px;
   }
   .ide-expand-btn span {

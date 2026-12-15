@@ -1,4 +1,4 @@
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 
 /** The delete confirm: what leaves the disk, where it lives, and the tab that shows it. */
@@ -52,9 +52,9 @@ export function CannotDeleteFolderDialog({ state }: { state: CannotDeleteState }
       title={`${state.name} can’t be deleted`}
       onClose={state.onClose}
       footer={
-        <Button onClick={state.onClose} data-dialog-focus>
+        <NativeButton variant="secondary" onClick={state.onClose} data-dialog-focus>
           OK
-        </Button>
+        </NativeButton>
       }
     >
       <p>It holds {state.count} items. Only empty folders can be deleted.</p>

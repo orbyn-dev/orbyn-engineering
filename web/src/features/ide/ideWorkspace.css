@@ -28,6 +28,10 @@
   border-top: 1px solid var(--color-border);
 }
 
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .ide-stage[data-ide-active="true"][data-ide-narrow="true"] > .ide-toolbar {
+  border-top: 0;
+}
+
 .ide-toolbar {
   display: flex;
   align-items: center;
@@ -42,18 +46,48 @@
   overflow-x: auto;
 }
 
-.ide-toolbar-btn,
-.ide-narrow-tab {
+.ide-stage[data-ide-active="true"]:not([data-ide-narrow="true"]) > .ide-toolbar {
+  position: fixed;
+  top: 0;
+  left: 88px;
+  z-index: 7;
+  height: var(--titlebar-h);
+  padding: 0 8px;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+}
+
+.shell:has(> .titlebar[data-lights]) .ide-stage[data-ide-active="true"]:not([data-ide-narrow="true"]) > .ide-toolbar {
+  left: calc(88px + var(--lights-w, 0px));
+}
+
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .ide-stage[data-ide-active="true"]:not([data-ide-narrow="true"]) > .ide-toolbar {
+  left: 108px;
+}
+
+.ide-stage[data-ide-active="true"]:not([data-ide-narrow="true"]) > .ide-grid {
+  border-top: 1px solid var(--color-border);
+}
+
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .ide-stage[data-ide-active="true"]:not([data-ide-narrow="true"]) > .ide-grid {
+  border-top: 0;
+}
+
+.ide-toolbar .ide-toolbar-btn,
+.ide-narrow-tabs .ide-narrow-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
   gap: 6px;
   height: 26px;
+  min-height: 26px;
   padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-7);
+  border: 0;
+  border-radius: var(--radius-pill);
   background: transparent;
+  box-shadow: none;
   color: var(--color-muted);
   font-family: var(--font-sans);
   font-size: var(--text-meta);
@@ -61,19 +95,20 @@
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+  transition: transform var(--m-fast) var(--m-out), opacity var(--m-fast) var(--m-out), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 
-.ide-toolbar-btn:hover,
-.ide-narrow-tab:hover {
+.ide-toolbar .ide-toolbar-btn:hover,
+.ide-narrow-tabs .ide-narrow-tab:hover {
   background: var(--color-rowHover);
   color: var(--color-text);
 }
 
-.ide-toolbar-btn[data-active],
-.ide-narrow-tab[data-active] {
-  background: var(--color-background);
-  border-color: var(--color-borderStrong);
+.ide-toolbar .ide-toolbar-btn[data-active],
+.ide-narrow-tabs .ide-narrow-tab[data-active] {
+  border: 0;
+  background: var(--color-selected);
+  box-shadow: none;
   color: var(--color-text);
 }
 
@@ -93,7 +128,7 @@
   gap: 4px;
 }
 
-.ide-narrow-tab {
+.ide-narrow-tabs .ide-narrow-tab {
   min-width: 0;
   padding: 0 6px;
 }
@@ -169,11 +204,17 @@
   border-radius: var(--radius-7);
   background: transparent;
   color: var(--color-muted);
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+
+.ide-tab:hover:not([data-active]) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
 }
 
 .ide-tab[data-active] {
   background: var(--color-background);
-  border-color: var(--color-borderStrong);
+  border-color: var(--color-border);
   color: var(--color-text);
 }
 
@@ -193,6 +234,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+  transition: color var(--m-fast) var(--m-io);
+}
+
+.ide-tab-btn:hover {
+  color: var(--color-text);
 }
 
 .ide-tab-close {
@@ -209,6 +255,7 @@
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 
 .ide-tab-close:hover {
@@ -237,67 +284,148 @@
   overflow: hidden;
 }
 
+.term-resizer-host {
+  display: contents;
+}
+
+.term-resizer-host + .ide-terminal-pane,
 .term-resizer + .ide-terminal-pane {
   border-top: 0;
 }
 
 .term-resizer {
-  position: relative;
   z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  height: 5px;
   margin-top: -2px;
   margin-bottom: -3px;
-  cursor: row-resize;
-  touch-action: none;
-}
-
-.term-resizer::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 2px;
-  height: 1px;
-  background: var(--color-border);
-  transition:
-    height var(--m-fast) var(--m-io),
-    background-color var(--m-fast) var(--m-io),
-    top var(--m-fast) var(--m-io);
-}
-
-.term-resizer-pill {
-  position: relative;
-  z-index: 1;
-  width: 32px;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--color-info);
-  opacity: 0;
-  transition: opacity var(--m-fast) var(--m-io);
-  pointer-events: none;
-}
-
-.term-resizer:hover::before,
-.term-resizer:focus-visible::before,
-.term-resizer[data-dragging="true"]::before {
-  top: 1px;
-  height: 2px;
-  background: var(--color-info);
-}
-
-.term-resizer:hover .term-resizer-pill,
-.term-resizer:focus-visible .term-resizer-pill,
-.term-resizer[data-dragging="true"] .term-resizer-pill {
-  opacity: 1;
 }
 
 .term-resizer:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: -1px;
+}
+
+/* Minimal IDE terminal presentation: 36px whisper bar, borderless status indicator, spacious viewport, slim input strip. */
+.ide-terminal-pane .terminal-tabs,
+.ide-terminal-pane .term-head {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+}
+
+.ide-terminal-pane .term-head-label {
+  padding: 0 4px 0 2px;
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  font-weight: 500;
+}
+
+.ide-terminal-pane .term-head-status .term-conn-pill {
+  position: relative;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  box-shadow: none;
+}
+
+.ide-terminal-pane .term-head-status .term-conn-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.ide-terminal-pane .term-conn-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ide-terminal-pane .term-head-status .btn {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+}
+
+.ide-terminal-pane .term-head-status .btn:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+
+.ide-terminal-pane .term-head .icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+
+.ide-terminal-pane .term-head .icon-btn:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+
+.ide-terminal-pane .term-head .icon-btn[aria-pressed="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+.ide-terminal-pane .terminal-splits,
+.ide-terminal-pane .terminal-panel {
+  background: var(--color-background);
+}
+
+.ide-terminal-pane .terminal-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ide-terminal-pane .terminal-host {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 8px 12px;
+  font-variant-ligatures: none;
+}
+
+.ide-terminal-pane .terminal-host .xterm,
+.ide-terminal-pane .terminal-host .xterm-viewport {
+  background-color: var(--color-background) !important;
+}
+
+.ide-terminal-pane .term-input {
+  gap: 4px;
+  padding: 6px 10px 8px;
+}
+
+.ide-terminal-pane .term-input-modes {
+  height: 24px;
+  border-radius: var(--radius-7);
+}
+
+.ide-terminal-pane .term-input-modes button {
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--radius-5);
+}
+
+.ide-terminal-pane .term-input-edit {
+  min-height: 28px;
+  padding: 3px 8px;
 }
 
 .ide-thread-pane {
@@ -328,16 +456,45 @@
 .ide-stage[data-ide-active="true"] .ide-thread-pane .topbar {
   padding-left: 12px;
   padding-right: 12px;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar .crumbs {
   gap: 6px;
-  flex: 1 1 110px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .topbar-project {
+  display: none;
 }
 
 .ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar .crumbs h1 {
+  flex: 1 1 auto;
   min-width: 7ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .page-sub,
+.ide-stage[data-ide-active="true"] .ide-thread-pane .topbar-branch,
+.ide-stage[data-ide-active="true"] .ide-thread-pane .topbar-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .page-sub {
+  flex: 0 0 auto;
+  max-width: 140px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .topbar-branch {
+  flex: 0 0 auto;
+  max-width: 120px;
 }
 
 .ide-stage[data-ide-active="true"] .ide-thread-pane .crew-strip {

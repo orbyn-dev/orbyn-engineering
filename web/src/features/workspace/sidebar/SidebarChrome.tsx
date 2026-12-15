@@ -1,13 +1,13 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Brain, ChartColumn, ChevronRight, Clock, Folder, GitPullRequest, Plus, Search, Settings } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Brain, ChartColumn, Clock, Folder, GitPullRequest, Plus, Search, Settings } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { useSidebarWidth } from "../../../product/shell/sidebarWidth";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo, resolveProviderBrand, type ProviderBrand } from "../../../product/ui/ProviderLogo";
-import { IconButton } from "../../../ui/controls";
+import { DisclosureRow, NativeButton, PaneSplitter } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
 import { CrewNavRow } from "../../crew";
 import { IssuesNav } from "../../issues";
@@ -26,44 +26,44 @@ export function SidebarRail() {
   const width = useSidebarWidth();
   const setWidth = useUi((state) => state.setSidebarWidth);
   const resetWidth = useUi((state) => state.resetSidebarWidth);
-  const [dragging, setDragging] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const unclamped = useRef(width);
   const latest = useRef(width);
   const preview = (next: number) =>
     document.querySelector<HTMLElement>(".shell")?.style.setProperty("--sidebar-w", `${next}px`);
 
+  useEffect(() => {
+    unclamped.current = width;
+    latest.current = width;
+  }, [width]);
+
+  useLayoutEffect(() => {
+    const sep = wrapRef.current?.querySelector<HTMLElement>('[role="separator"]');
+    if (!sep) return;
+    sep.setAttribute("aria-valuenow", String(width));
+    sep.setAttribute("aria-valuemin", String(MIN_WIDTH));
+    sep.setAttribute("aria-valuemax", String(MAX_WIDTH));
+    sep.setAttribute("title", "Drag to resize");
+  }, [width]);
+
   return (
-    <div
-      className="sidebar-rail"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize sidebar"
-      aria-valuenow={width}
-      aria-valuemin={MIN_WIDTH}
-      aria-valuemax={MAX_WIDTH}
-      tabIndex={0}
-      data-dragging={dragging || undefined}
-      title="Drag to resize"
-      onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        latest.current = width;
-        setDragging(true);
-      }}
-      onPointerMove={(event) => {
-        if (!dragging) return;
-        latest.current = clampWidth(event.clientX);
-        preview(latest.current);
-      }}
-      onLostPointerCapture={() => {
-        setDragging(false);
-        setWidth(latest.current);
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-        event.preventDefault();
-        setWidth(clampWidth(width + (event.key === "ArrowRight" ? 16 : -16)));
-      }}
-      onDoubleClick={resetWidth}
-    />
+    <div ref={wrapRef} className="sidebar-rail-wrap" onDoubleClick={resetWidth}>
+      <PaneSplitter
+        orientation="vertical"
+        label="Resize sidebar"
+        className="sidebar-rail"
+        onDelta={(px) => {
+          unclamped.current += px;
+          latest.current = clampWidth(unclamped.current);
+          preview(latest.current);
+        }}
+        onResizeEnd={() => {
+          const next = latest.current;
+          unclamped.current = next;
+          setWidth(next);
+        }}
+      />
+    </div>
   );
 }
 
@@ -146,38 +146,36 @@ export function SidebarNav({ route, ledger: _ledger }: { route: Route; ledger?: 
         current={route.name === "pulls"}
       />
       <IssuesNav current={route.name === "issues"} />
-      <button
-        type="button"
-        className="sidebar-ws-btn"
-        aria-expanded={workspaceOpen}
-        onClick={() => setWorkspaceOpen((was) => !was)}
+      <DisclosureRow
+        title="Workspace"
+        open={workspaceOpen}
+        onOpenChange={setWorkspaceOpen}
+        className="sidebar-ws-disclosure"
       >
-        <ChevronRight size={13} className="chev" aria-hidden />
-        <span>Workspace</span>
-      </button>
-      {workspaceOpen ? (
-        <div className="sidebar-ws-list">
-          <SkillsNav route={route} showHeader={false} />
-          <NavRow
-            label="Scheduled"
-            icon={<Clock size={14} aria-hidden />}
-            route={{ name: "tasks" }}
-            current={route.name === "tasks" || (route.name === "settings" && route.section === "tasks")}
-          />
-          <NavRow
-            label="Memory"
-            icon={<Brain size={14} aria-hidden />}
-            route={{ name: "memory" }}
-            current={route.name === "memory"}
-          />
-          <NavRow
-            label="Usage"
-            icon={<ChartColumn size={14} aria-hidden />}
-            route={{ name: "usage" }}
-            current={route.name === "usage"}
-          />
-        </div>
-      ) : null}
+        {workspaceOpen ? (
+          <div className="sidebar-ws-list">
+            <SkillsNav route={route} showHeader={false} />
+            <NavRow
+              label="Scheduled"
+              icon={<Clock size={14} aria-hidden />}
+              route={{ name: "tasks" }}
+              current={route.name === "tasks" || (route.name === "settings" && route.section === "tasks")}
+            />
+            <NavRow
+              label="Memory"
+              icon={<Brain size={14} aria-hidden />}
+              route={{ name: "memory" }}
+              current={route.name === "memory"}
+            />
+            <NavRow
+              label="Usage"
+              icon={<ChartColumn size={14} aria-hidden />}
+              route={{ name: "usage" }}
+              current={route.name === "usage"}
+            />
+          </div>
+        ) : null}
+      </DisclosureRow>
     </div>
   );
 }
@@ -259,9 +257,15 @@ export function SidebarProjectsHeader({
         {!files ? (
           <>
             {filterSlot}
-            <IconButton label="Add project" onClick={onAddProject}>
-              <Plus size={14} aria-hidden />
-            </IconButton>
+            <NativeButton
+              variant="ghost"
+              size="sm"
+              className="icon-btn"
+              aria-label="Add project"
+              title="Add project"
+              onClick={onAddProject}
+              icon={<Plus size={14} aria-hidden />}
+            />
           </>
         ) : null}
       </span>

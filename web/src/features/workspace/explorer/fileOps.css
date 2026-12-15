@@ -20,7 +20,7 @@
   height: 22px;
   min-height: 22px;
   padding: 0 6px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-raised);
   color: var(--color-text);
@@ -106,7 +106,7 @@
   display: flex;
   max-width: 160px;
   padding: 2px 6px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-raised);
   color: var(--color-text);

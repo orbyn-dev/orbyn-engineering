@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, CircleDashed, File, Folder, GitBranch, MoreHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleDashed, FileCode2, Folder, FolderOpen, GitBranch, MoreHorizontal } from "lucide-react";
 import { memo, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { compactAge } from "../../../lib/format";
 import { useWaited } from "../../../lib/motion";
@@ -7,15 +7,15 @@ import { attentionRank } from "../sidebar/groups";
 import { CHANGE, MAX_DEPTH, crumb, type FileMention, type Row } from "./model";
 import { ChangeLetter, MiddleName } from "./ChangeLetter";
 import { FILE_MENTION_REPO_TYPE, FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { FileOpField } from "./FileOpField";
 import type { RenameView } from "./useFileOps";
 
 export function ThreadStatus({ thread }: { thread: NonNullable<Row["thread"]> }) {
   const waiting = useThreadWaiting(thread.id);
   if (attentionRank(thread, waiting) === 0) return <span className="n"><span className="status-dot tone-warn" role="img" aria-label="Needs you" /></span>;
-  if (thread.active_run) return <span className="n"><CircleDashed size={12} className="spin" role="img" aria-label="Working" /></span>;
-  if (thread.last_run_state === "failed") return <span className="n x2failed">failed</span>;
+  if (thread.active_run) return <span className="n"><CircleDashed size={12} strokeWidth={1.25} className="spin" role="img" aria-label="Working" /></span>;
+  if (thread.last_run_state === "failed") return <StatusPill tone="failed" label="Failed" className="x2failed" />;
   return <span className="n">{compactAge(thread.updated_at)}</span>;
 }
 
@@ -92,9 +92,15 @@ export const ExplorerRow = memo(function ExplorerRow({
     return (
       <div {...common} className="x2banner err" role="treeitem" aria-disabled="true" aria-level={row.depth + 1} aria-label={row.label} tabIndex={-1}>
         <span className="berr">{row.label}</span>
-        <Button small tone="quiet" title={row.title} onClick={(event) => handlers.onActivate(row, event)}>
+        <NativeButton
+          variant="ghost"
+          size="sm"
+          className="x2-inline-btn"
+          title={row.title}
+          onClick={(event) => handlers.onActivate(row, event)}
+        >
           Try again
-        </Button>
+        </NativeButton>
       </div>
     );
   }
@@ -146,11 +152,13 @@ export const ExplorerRow = memo(function ExplorerRow({
       }}
     >
       {expandable ? (
-        row.open ? <ChevronDown size={11} className="xs" aria-hidden /> : <ChevronRight size={11} className="xs" aria-hidden />
+        row.open ? <ChevronDown size={11} strokeWidth={1} className="xs" aria-hidden /> : <ChevronRight size={11} strokeWidth={1} className="xs" aria-hidden />
       ) : null}
-      {row.kind === "worktree" || row.kind === "repo" ? <GitBranch size={13} className="ic" aria-hidden /> : null}
-      {row.kind === "dir" ? <Folder size={13} className="ic" aria-hidden /> : null}
-      {row.kind === "file" ? <File size={13} className="ic" aria-hidden /> : null}
+      {row.kind === "worktree" || row.kind === "repo" ? <GitBranch size={13} strokeWidth={1} className="ic" aria-hidden /> : null}
+      {row.kind === "dir" ? (
+        row.open ? <FolderOpen size={13} strokeWidth={1} className="ic" aria-hidden /> : <Folder size={13} strokeWidth={1} className="ic" aria-hidden />
+      ) : null}
+      {row.kind === "file" ? <FileCode2 size={13} strokeWidth={1} className="ic" aria-hidden /> : null}
       {rename ? (
         <FileOpField
           className="x2field-in"
@@ -170,23 +178,23 @@ export const ExplorerRow = memo(function ExplorerRow({
       {row.current && (row.kind === "worktree" || row.kind === "repo") ? (
         <span className="xdot" role="img" aria-label={row.kind === "repo" ? "This thread\u2019s repository" : "Current worktree"} title={row.kind === "repo" ? "This thread\u2019s repository" : "Current worktree"} />
       ) : null}
-      {row.badge ? <span className="n x2ro">{row.badge}</span> : null}
+      {row.badge ? <StatusPill tone={row.badge === "Missing" ? "waiting" : "idle"} label={row.badge} className="x2ro" /> : null}
       {row.kind === "thread" && row.thread ? <ThreadStatus thread={row.thread} /> : null}
       {row.kind === "worktree" && !row.missing ? (
-        <button
-          type="button"
+        <NativeButton
+          variant="ghost"
+          size="sm"
           className="x2more-btn"
           aria-label={`Actions for ${row.label}`}
           aria-haspopup="menu"
           tabIndex={-1}
+          icon={<MoreHorizontal size={14} strokeWidth={1.25} aria-hidden />}
           onClick={(event) => {
             event.stopPropagation();
             const rect = event.currentTarget.getBoundingClientRect();
             handlers.onMenu(row, rect.left, rect.bottom + 4);
           }}
-        >
-          <MoreHorizontal size={14} aria-hidden />
-        </button>
+        />
       ) : null}
       {row.kind === "file" && row.change ? <ChangeLetter change={row.change} /> : null}
     </div>
