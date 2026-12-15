@@ -1,4 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { EditorState } from "@codemirror/state";
+import { undo, redo } from "@codemirror/commands";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useStore } from "zustand";
 import { useEffect } from "react";
@@ -63,4 +66,25 @@ it("does not steal focus when a user interaction leaves main focused during the 
   await screen.findByRole("textbox", { name: request.path });
   await waitFor(() => expect(session.find(request.path)?.jump).toBeUndefined());
   expect(main).toHaveFocus();
+});
+
+it("serializes a large edit once, preserves undo and selection, and accepts external text", async () => {
+  const text = "a".repeat(1024 * 1024) + "\r\nb";
+  read.mockResolvedValueOnce({ path: request.path, content: text, revision: "base", read_only: false });
+  await session.open(request.path, true);
+  render(<Host opening={false} />);
+  const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: request.path }))!;
+  const serialize = vi.spyOn(EditorState.prototype, "sliceDoc");
+  try {
+    act(() => view.dispatch({ changes: { from: 0, insert: "z" }, selection: { anchor: 1 } }));
+    expect(serialize.mock.calls.filter(args => !args.length)).toHaveLength(1);
+    expect(session.find(request.path)?.text).toBe("z" + text);
+    expect(view.state.selection.main.head).toBe(1);
+    act(() => { undo(view); });
+    expect(session.find(request.path)?.text).toBe(text);
+    act(() => { redo(view); });
+    expect(session.find(request.path)?.text).toBe("z" + text);
+    act(() => session.update(request.path, { text: "external" }));
+    expect(view.state.sliceDoc()).toBe("external");
+  } finally { serialize.mockRestore(); }
 });

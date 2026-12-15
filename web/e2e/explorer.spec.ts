@@ -182,3 +182,76 @@ test("Source Control contains a malformed checkout read and retries against scop
   await code(page).getByRole("button", { name: "Close diff" }).click();
   await expect(editor(page, "README.md")).toBeVisible();
 });
+
+test("Code highlights only the visible pane when a terminal and a tool cross width boundaries", async ({ page }) => {
+  await openExplorer(page, project);
+  const workbench = code(page);
+  const tools = workbench.getByRole("navigation", { name: "Code tools" });
+  const explorer = tools.getByRole("button", { name: "Explorer" });
+  await workbench.getByRole("button", { name: "Terminal", exact: true }).click();
+  for (const width of [900, 899, 600, 599]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(explorer).toHaveAttribute("aria-pressed", String(width >= 900));
+    await expect(tree(page)).toHaveCount(width >= 900 ? 1 : 0);
+    await expect(workbench.locator(".code-terminal")).toBeVisible();
+  }
+  await explorer.click();
+  await expect(tree(page)).toBeVisible();
+  await expect(workbench.locator(".code-terminal")).toHaveCount(0);
+  for (const width of [599, 600, 899, 900]) {
+    await page.setViewportSize({ width, height: 760 });
+    for (const name of ["Search", "Source Control", "Explorer"]) {
+      const button = tools.getByRole("button", { name, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await expect(tools.locator('[aria-pressed="true"]')).toHaveCount(1);
+      await expect(workbench.getByRole("complementary", { name, exact: true })).toBeVisible();
+    }
+  }
+});
+
+test("open files have one tab stop with arrow, Home, End and Delete navigation", async ({ page }) => {
+  await openExplorer(page, project);
+  for (const path of ["README.md", "Cargo.toml"]) {
+    await row(page, path).dblclick();
+    await expect(editor(page, path)).toBeVisible();
+  }
+  const list = code(page).getByRole("tablist", { name: "Open files" });
+  const readme = list.getByRole("tab", { name: "README.md" });
+  const cargo = list.getByRole("tab", { name: "Cargo.toml" });
+  await expect(list.locator("button:not([tabindex='-1'])")).toHaveCount(1);
+  await cargo.focus();
+  for (const [key, target] of [["ArrowRight", readme], ["ArrowLeft", cargo], ["Home", readme], ["End", cargo]] as const) {
+    await page.keyboard.press(key);
+    await expect(target).toBeFocused();
+    await expect(target).toHaveAttribute("aria-selected", "true");
+    await expect(target).toHaveAttribute("tabindex", "0");
+  }
+  await page.keyboard.press("Delete");
+  await expect(cargo).toHaveCount(0);
+  await expect(readme).toBeFocused();
+});
+
+test("recent folders show different path endings even when names and prefixes match", async ({ page }) => {
+  const shared = "/Users/dev/code/" + "long-parent-".repeat(7);
+  await page.route("**/api/projects", async (route) => {
+    const response = await route.fetch();
+    const [project] = await response.json();
+    await route.fulfill({ response, json: ["alpha", "bravo"].map((id) => ({
+      ...project, id, name: "Atlas", path: shared + "/" + id + "/atlas",
+    })) });
+  });
+  await page.goto("/#/new");
+  await page.reload();
+  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Code", exact: true }).click();
+  const paths = code(page).locator(".code-roots .code-muted");
+  await expect(paths).toHaveCount(2);
+  for (const width of [320, 599, 900, 1440]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(paths).toHaveText([shared + "/alpha/atlas", shared + "/bravo/atlas"]);
+    const clipped = await paths.evaluateAll(nodes => nodes.some(node =>
+      node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1 ||
+      node.getBoundingClientRect().right > innerWidth));
+    expect(clipped).toBe(false);
+  }
+});

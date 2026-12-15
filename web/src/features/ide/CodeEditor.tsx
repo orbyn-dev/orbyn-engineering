@@ -54,6 +54,8 @@ type Props = {
 export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
+  // The session already owns this string. Reuse it when React echoes a CodeMirror edit.
+  const editorText = useRef(doc.text);
   const path = doc.file.path;
   const focus = useRef(onFocus);
   useLayoutEffect(() => { focus.current = onFocus; });
@@ -76,6 +78,7 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
     });
     const view = new EditorView({ parent: mount, state });
     editor.current = view;
+    editorText.current = current.text;
     const target: EditorTarget = {
       run(command) {
         view.focus();
@@ -94,7 +97,10 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
       focus.current(target, path, { line: line.number, column: position - line.from + 1 });
     }
     view.dispatch({ effects: listener.reconfigure(EditorView.updateListener.of(update => {
-      if (update.docChanged) session.update(path, { text: update.state.sliceDoc(), pinned: true });
+      if (update.docChanged) {
+        editorText.current = update.state.sliceDoc();
+        session.update(path, { text: editorText.current, pinned: true });
+      }
       if (view.hasFocus && (update.selectionSet || update.focusChanged || update.docChanged)) report();
       else if (update.selectionSet && session.store.getState().active === path && session.find(path)?.jump) report();
     })) });
@@ -135,10 +141,10 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
   }, [focusRequest, path]);
   useEffect(() => {
     const view = editor.current;
-    if (view && doc.text !== view.state.sliceDoc()) {
+    if (view && doc.text !== editorText.current && doc.text === session.find(path)?.text) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc.text } });
     }
-  }, [doc.text]);
+  }, [doc.text, session, path]);
   useEffect(() => {
     const view = editor.current;
     if (!view || !doc.jump) return;
