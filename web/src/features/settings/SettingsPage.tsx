@@ -65,7 +65,7 @@ const groups: Group[] = [
   { label: "Chat & Code", icon: MessageSquare, sections: ["chat", "threads", "diffs"] },
   { label: "Projects", icon: Folder, sections: ["projects", "source-control", "worktrees"] },
   { label: "Crew & automation", icon: Users, sections: ["crew", "tasks"] },
-  { label: "Connections & access", icon: Plug, sections: ["connections", "providers", "tools", "browser", "secrets"] },
+  { label: "Connections & access", icon: Plug, sections: ["providers", "connections", "tools", "browser", "secrets"] },
   { label: "Account & usage", icon: User, sections: ["account", "maintenance", "labs"] },
 ];
 

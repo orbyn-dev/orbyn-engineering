@@ -11,6 +11,7 @@ import type { EditorTarget } from "./CodeEditor";
 import { ExplorerTool, GitTool, SearchTool } from "./tools/CodeTools";
 import { FilePicker, type Command } from "./tools/FilePicker";
 import { dirty, nameOf, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
+import { useExplorerOpen } from "./tools/useExplorerOpen";
 import { useFileHandoff } from "./tools/useFileHandoff";
 import { TerminalResizer, TERMINAL_MIN_HEIGHT, TERMINAL_DEFAULT_HEIGHT, readStoredTerminalHeight, writeStoredTerminalHeight } from "./terminal/TerminalResizer";
 
@@ -23,6 +24,7 @@ type Props = { session: CodeSession; row: ExplorerWorktree; git: boolean; refres
 
 export function Workbench({ session, row, git, refreshed, refreshCheckout }: Props) {
   const state = useStore(session.store);
+  const { request, openFile } = useExplorerOpen(session);
   useEffect(() => {
     void session.restore();
     window.addEventListener("pagehide", session.persist);
@@ -150,7 +152,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     if (doc.file.binary) return <p className="code-center">Binary file · {Number(doc.file.size).toLocaleString()} bytes</p>;
     if (doc.file.truncated) return <div className="code-center"><p>This file exceeds the preview limit.</p>
       <Button onClick={() => void session.open(path, true, undefined, true)}>Open full file</Button></div>;
-    return <CodeEditor key={path} doc={doc} session={session} locked={locked || doc.file.read_only} onFocus={focus} />;
+    return <CodeEditor key={path} focusRequest={request} doc={doc} session={session} locked={locked || doc.file.read_only} onFocus={focus} />;
   }
   const split = docs.find(doc => doc !== primary);
   const ToolPanel = tool === "Explorer" ? ExplorerTool : tool === "Search" ? SearchTool : GitTool;
@@ -170,7 +172,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     </nav>
     {toolVisible && <>
       <aside aria-label={tool} className="code-tools" style={{ width }}>
-        <ToolPanel files={files} session={session} locked={locked} reveal={reveal} refreshCheckout={refreshCheckout} />
+        <ToolPanel openFile={openFile} files={files} session={session} locked={locked} reveal={reveal} refreshCheckout={refreshCheckout} />
       </aside>
       {!narrow && <PaneSplitter orientation="vertical" label="Resize side pane" onDelta={delta => set(s => ({ width: Math.max(220, Math.min(320, s.width + delta)) }))} />}
     </>}

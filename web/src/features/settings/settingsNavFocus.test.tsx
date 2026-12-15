@@ -49,6 +49,16 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
     expect(within(details).queryByRole("link", { name: "Worktrees" })).toBeNull();
   });
 
+  it("opens Providers from Connections & access and keeps the Connections deep link", async () => {
+    render(<SettingsPage section="connections" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("link", { name: "Connections & access" })).toHaveAttribute("href", "#/settings/providers");
+    const pages = screen.getByRole("navigation", { name: "Settings pages" });
+    const connections = within(pages).getByRole("link", { name: "Connections" });
+    expect(connections).toHaveAttribute("href", "#/settings/connections");
+    expect(connections).toHaveAttribute("aria-current", "page");
+  });
+
   it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {
     const pages = readCss("features/settings/styles/settings-extras.css");
     expect(pages).toContain("@media (max-width: 640px)");

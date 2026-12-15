@@ -60,7 +60,7 @@ li[data-highlight] .thread-row {
 .folder-head:first-child {
   margin-top: 0;
 }
-/* The plus floats over the row's right end, so the row keeps its footprint free (`padding-right: 28px` above). */
+/* Reserve the plus's 22px hit area, 6px inset and a 4px gap after the count. */
 .folder-toggle {
   position: relative;
   display: flex;
@@ -69,7 +69,7 @@ li[data-highlight] .thread-row {
   gap: 10px;
   min-width: 0;
   height: 24px;
-  padding: 0 28px 0 18px;
+  padding: 0 32px 0 18px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -119,7 +119,7 @@ li[data-highlight] .thread-row {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A small plus at the right of the row starts a thread in that project; it shows on hover and keyboard focus. */
+/* Keep the first chat discoverable before the user hovers or tabs into the project. */
 .folder-head {
   position: relative;
 }
@@ -136,6 +136,7 @@ li[data-highlight] .thread-row {
   pointer-events: none;
   transition: opacity var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
+.folder-head[data-empty] > .folder-new,
 .folder-head:hover > .folder-new,
 .folder-head:has(:focus-visible) > .folder-new {
   opacity: 1;

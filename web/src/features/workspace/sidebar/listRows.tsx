@@ -177,6 +177,7 @@ export function FolderHeader({
   return (
     <li
       className="folder-head"
+      data-empty={count === 0 || undefined}
       data-file-over={drop.over || undefined}
       {...drop.handlers}
     >

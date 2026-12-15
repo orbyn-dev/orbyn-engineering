@@ -8,13 +8,14 @@ import type { FileDiff } from "../../../generated/FileDiff";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
 import { dirty, errorText, nameOf, type CodeSession } from "../session/codeSession";
+import type { OpenFile } from "./useExplorerOpen";
 import { useExplorerMenu } from "./useExplorerMenu";
 import type { FileHandoff } from "./useFileHandoff";
 import { useExplorerDrag } from "./useExplorerDrag";
 
-type Props = { files?: FileHandoff; session: CodeSession; locked: boolean; reveal(): void; refreshCheckout?(): void };
+type Props = { openFile?: OpenFile; files?: FileHandoff; session: CodeSession; locked: boolean; reveal(): void; refreshCheckout?(): void };
 type Action = ExplorerFileAction["action"];
-function Tree({ session, reveal, folder, level, select, selected, drag }: Pick<Props, "session" | "reveal"> & {
+function Tree({ session, reveal, openFile, folder, level, select, selected, drag }: Pick<Props, "session" | "reveal"> & { openFile: OpenFile } & {
   drag: ReturnType<typeof useExplorerDrag> & Pick<ReturnType<typeof useExplorerMenu>, "fileMenu">; folder: string; level: number; selected: string; select(path: string, directory: boolean): void;
 }) {
   const [tree, setTree] = useState<(ExplorerTree & { version: number })>();
@@ -45,16 +46,16 @@ function Tree({ session, reveal, folder, level, select, selected, drag }: Pick<P
           title={entry.path} data-current={entry.path === (drag.hover ?? (selected || active))} aria-expanded={dir ? open : undefined}
           {...(!dir && !unavailable ? drag.fileMenu(entry.path) : {})}
           disabled={unavailable} {...drag.row(entry.path, dir, unavailable || tree.read_only || tree.version !== version)}
-          onDoubleClick={() => { if (!dir) void session.open(entry.path, true); }}
-          onClick={() => {
+          onDoubleClick={e => { if (!dir) openFile(entry.path, e.currentTarget, true); }}
+          onClick={e => {
             select(entry.path, dir);
             if (dir) session.store.setState({ expanded: open ? expanded.filter(item => item !== entry.path) : [...expanded, entry.path] });
-            else { void session.open(entry.path); reveal(); }
+            else { openFile(entry.path, e.currentTarget); reveal(); }
           }}>
           <Glyph size={14} />{dir && <Folder size={14} />}<span>{entry.name}</span>
           {entry.change && <small title={entry.change}>{entry.change === "conflicted" ? "!" : entry.change[0]?.toUpperCase()}</small>}
         </button>
-        {dir && open && <Tree {...{ session, reveal, select, selected, drag }} folder={entry.path} level={level + 1} />}
+        {dir && open && <Tree {...{ session, reveal, select, selected, drag, openFile }} folder={entry.path} level={level + 1} />}
       </div>;
     })}
   </>;
@@ -64,7 +65,7 @@ const actions = [
   ["create_file", "New file", FilePlus2], ["create_directory", "New folder", FolderPlus],
   ["move", "Rename or move", Pencil], ["delete", "Delete", Trash2],
 ] as const;
-export function ExplorerTool({ files, session, locked, reveal, refreshCheckout }: Props) {
+export function ExplorerTool({ files, session, locked, reveal, refreshCheckout, openFile = (path, _, pin) => void session.open(path, pin) }: Props) {
   const [path, setPath] = useState("");
   const [directory, setDirectory] = useState(false);
   const [action, setAction] = useState<Action>();
@@ -135,7 +136,7 @@ export function ExplorerTool({ files, session, locked, reveal, refreshCheckout }
     <button type="button" className="code-row" data-current={drag.hover === ""} {...drag.row("", true)}
       onClick={() => select("", false)}><Folder size={14} />Checkout root</button>
     {!action && error && <p role="alert">{error}</p>}
-    <Tree session={session} reveal={reveal} drag={{ ...drag, fileMenu }} folder="" level={0} selected={path} select={select} />
+    <Tree session={session} openFile={openFile} reveal={reveal} drag={{ ...drag, fileMenu }} folder="" level={0} selected={path} select={select} />
     {popup}
     {blocked && <Dialog title={path + " can’t be deleted"} onClose={() => setBlocked("")}
       footer={<Button onClick={() => setBlocked("")}>OK</Button>}><p>{blocked}</p></Dialog>}

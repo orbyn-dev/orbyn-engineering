@@ -167,6 +167,7 @@ function createSession(root: CodeRoot) {
       const file = await api.read(tab.path, undefined, tab.text !== undefined).catch(() => undefined);
       const doc = recover(tab, file);
       if (!doc || unavailableDraft(doc)) unavailable = true;
+      if (doc?.jump) doc.jump = { ...doc.jump, restored: true };
       if (doc) docs.push(doc);
     }
     const existing = get();

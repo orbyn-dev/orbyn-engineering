@@ -6,6 +6,7 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
+import type { FocusRequest } from "./tools/useExplorerOpen";
 import type { CodeSession, Document, Point } from "./session/codeSession";
 
 export type EditorCommand = "find" | "line" | "focus";
@@ -43,13 +44,14 @@ const listener = new Compartment();
 const readMode = (locked: boolean) => [EditorState.readOnly.of(locked), EditorView.editable.of(!locked)];
 
 type Props = {
+  focusRequest?: FocusRequest;
   session: CodeSession;
   doc: Document;
   locked: boolean;
   onFocus(target: EditorTarget, path: string, point: Point): void;
 };
 
-export function CodeEditor({ session, doc, locked, onFocus }: Props) {
+export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const path = doc.file.path;
@@ -94,13 +96,13 @@ export function CodeEditor({ session, doc, locked, onFocus }: Props) {
     view.dispatch({ effects: listener.reconfigure(EditorView.updateListener.of(update => {
       if (update.docChanged) session.update(path, { text: update.state.sliceDoc(), pinned: true });
       if (view.hasFocus && (update.selectionSet || update.focusChanged || update.docChanged)) report();
+      else if (update.selectionSet && session.store.getState().active === path && session.find(path)?.jump) report();
     })) });
     if (restored) {
       view.scrollDOM.scrollTop = restored.top;
       view.scrollDOM.scrollLeft = restored.left;
     }
     if (session.store.getState().active === path && !mount.closest("[inert]")) {
-      view.focus();
       report();
     }
     void syntax(path).then(extension => {
@@ -118,6 +120,11 @@ export function CodeEditor({ session, doc, locked, onFocus }: Props) {
   useLayoutEffect(() => {
     editor.current?.dispatch({ effects: mode.reconfigure(readMode(locked)) });
   }, [locked, path]);
+  useLayoutEffect(() => {
+    // CodeMirror starts noneditable. Request focus only after the mode compartment is ready.
+    const view = editor.current;
+    if (view && focusRequest?.path === path && focusRequest.claim() && !view.dom.closest("[inert]")) view.focus();
+  }, [focusRequest, path]);
   useEffect(() => {
     const view = editor.current;
     if (view && doc.text !== view.state.sliceDoc()) {
@@ -130,7 +137,8 @@ export function CodeEditor({ session, doc, locked, onFocus }: Props) {
     const line = view.state.doc.line(Math.max(1, Math.min(doc.jump.line, view.state.doc.lines)));
     const anchor = Math.min(line.to, line.from + Math.max(0, doc.jump.column - 1));
     view.dispatch({ selection: { anchor }, scrollIntoView: true });
-    if (session.store.getState().active === path && !view.dom.closest("[inert]")) view.focus();
+    if (!doc.jump.restored && session.store.getState().active === path && !view.dom.closest("[inert]") &&
+        document.activeElement === document.body && !document.querySelector("dialog[open], [role=dialog]")) view.focus();
     session.update(path, { jump: undefined });
   }, [doc.jump, path, session]);
   return <div className="code-editor" ref={host} />;

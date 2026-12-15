@@ -747,10 +747,8 @@ describe("App against the mock API", () => {
   it("shows the thread activity surface with real data only", async () => {
     go("#/threads/t-approval");
     window.matchMedia = ((query: string) => ({
-      matches: query.includes("min-width"),
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
+      media: query, matches: query.includes("min-width"),
+      addEventListener: () => undefined, removeEventListener: () => undefined,
     })) as unknown as typeof window.matchMedia;
     const user = userEvent.setup();
     render(<App />);
@@ -759,6 +757,8 @@ describe("App against the mock API", () => {
     const context = await screen.findByRole("complementary", { name: "Thread context" });
     expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
     expect(within(context).getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+    expect(await within(context).findByRole("button", { name: "Details", pressed: true })).toBeVisible();
+    await user.click(within(context).getByRole("button", { name: "Events" }));
     expect(await within(context).findByRole("button", { name: "Activity scope" })).toBeInTheDocument();
     expect(within(context).getByText("Latest run · Awaiting approval")).toBeInTheDocument();
     expect(within(context).queryByText("Commit")).toBeNull();
