@@ -396,6 +396,7 @@ mod tests {
         assert_eq!(
             granted,
             [
+                "allow-code-quit-guard",
                 "allow-crew-presence",
                 "allow-menubar-action",
                 "allow-person-key",
@@ -425,13 +426,8 @@ mod tests {
         );
         assert!(!include_str!("../capabilities/main.json").contains("dialog:"));
         let main = include_str!("main.rs");
-        let list = main
-            .split("generate_handler![")
-            .nth(1)
-            .unwrap()
-            .split(']')
-            .next()
-            .unwrap();
+        let (_, tail) = main.split_once("generate_handler![").unwrap();
+        let (list, _) = tail.split_once(']').unwrap();
         let handlers: Vec<_> = list.split(',').map(str::trim).collect();
         assert_eq!(
             handlers,
@@ -439,6 +435,7 @@ mod tests {
                 "restart_core",
                 "show_core_log",
                 "quit_core",
+                "window_actions::quit::code_quit_guard",
                 "presence::crew_presence",
                 "person_key::person_key",
                 "folder_picker::pick_folder",
@@ -539,6 +536,7 @@ mod tests {
                 "restart-core",
                 "show-core-log",
                 "quit-core",
+                "code-quit-guard",
                 "restart_core",
                 "show_core_log",
                 "quit_core",
@@ -573,6 +571,7 @@ mod tests {
             "restart_core",
             "show_core_log",
             "quit_core",
+            "code_quit_guard",
             "crew_presence",
             "person_key",
             "pick_folder",

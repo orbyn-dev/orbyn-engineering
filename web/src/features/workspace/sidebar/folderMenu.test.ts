@@ -22,9 +22,9 @@ const context = { projectGroupingOverrides: {}, projectGrouping: "separate" as c
 
 beforeEach(() => setTranscriptPicker(null));
 
-it("lists Import transcript… after New thread and before the rest of the folder menu", () => {
+it("lists Import transcript… after New chat and before the rest of the folder menu", () => {
   const labels = folderMenuItems(folder, context).map((item) => item.label);
-  expect(labels.slice(0, 4)).toEqual(["New thread", "Import transcript…", "Copy path", "Project settings"]);
+  expect(labels.slice(0, 4)).toEqual(["New chat", "Import transcript…", "Copy path", "Project settings"]);
 });
 
 it("opens the transcript picker for the folder's project", () => {

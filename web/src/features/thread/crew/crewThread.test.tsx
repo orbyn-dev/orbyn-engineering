@@ -15,7 +15,6 @@ import { TimelineThread } from "../timeline/timelineThread";
 import { isCrewWakePrompt, withLocalPrompts } from "../Transcript";
 import { BotResultRow } from "./BotResultRow";
 import {
-  botBadgeClassOf,
   botDotClassOf,
   botFaceStateOf,
   botPillToneOf,
@@ -31,7 +30,7 @@ import {
   recordCalls,
   sseResponse,
 } from "./support/fakeCrewServer";
-import { ThreadBotStrip } from "./ThreadBotStrip";
+import { workerSummary } from "./delegation/workerSummary";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { ThreadModeToggle } from "./ThreadModeToggle";
 import {
@@ -93,40 +92,33 @@ describe("Chief-of-Staff thread Crew components", () => {
     clearInitialThreadModes();
   });
 
-  it("ThreadBotStrip filters out chief, renders active bots, selected ring, and toggles drawer selection", async () => {
+  it("counts only the latest snapshot per worker and never treats a quiet bot as successful", () => {
+    const builder = SAMPLE_BOTS[1]!;
+    const summary = workerSummary([
+      ...SAMPLE_BOTS,
+      { ...builder, state: "queued", status_label: "Queued" },
+      { ...builder, bot_id: "past", state: "dormant", status_label: "" },
+      { ...builder, bot_id: "other", state: "retired", status_label: "Cancelled" },
+    ]);
+    expect(summary.label).toBe("1 needs you · 1 queued · 1 stopped · 1 inactive");
+    expect(summary.live).toBe(2);
+    expect(summary.workers).toHaveLength(4);
+  });
+
+  it("keeps Stop all actionable on failure and opens a waiting bot directly", async () => {
     const user = userEvent.setup();
-    const onSelectBot = recordCalls<[string | null]>();
-
-    const { rerender } = render(
-      <ThreadBotStrip
-        bots={SAMPLE_BOTS}
-        selectedBotId="build"
-        onSelectBot={onSelectBot.fn}
-      />,
-    );
-
-    const group = screen.getByRole("group", { name: "Active bots" });
-    expect(within(group).queryByRole("button", { name: /Chief of Staff/ })).toBeNull();
-    const builderBtn = within(group).getByRole("button", { name: /Builder · Building app/ });
-    expect(builderBtn).toHaveAttribute("aria-pressed", "true");
-    expect(builderBtn.className).toContain("is-selected");
-
-    await user.click(builderBtn);
-    expect(onSelectBot.last()).toEqual([null]);
-
-    const reviewerBtn = within(group).getByRole("button", { name: /Reviewer · Waiting on you/ });
-    await user.click(reviewerBtn);
-    expect(onSelectBot.last()).toEqual(["review"]);
-
-    // When only chief is present, ThreadBotStrip renders nothing.
-    rerender(
-      <ThreadBotStrip
-        bots={[SAMPLE_BOTS[0]!]}
-        selectedBotId={null}
-        onSelectBot={onSelectBot.fn}
-      />,
-    );
-    expect(screen.queryByRole("group", { name: "Active bots" })).toBeNull();
+    const select = vi.fn();
+    const stop = vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(undefined);
+    render(<ThreadDelegationCard bots={SAMPLE_BOTS} onSelectBot={select} onStopAll={stop} />);
+    expect(screen.getByRole("status")).toHaveTextContent("1 working · 1 needs you");
+    expect(screen.getByRole("button", { expanded: false })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Review Reviewer" }));
+    expect(select).toHaveBeenCalledWith("review");
+    await user.click(screen.getByRole("button", { name: "Stop all" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t stop all bots");
+    await user.click(screen.getByRole("button", { name: "Stop all" }));
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("ThreadDelegationCard shows delegated rows with worktree pill and opens drawer on click", async () => {
@@ -143,10 +135,13 @@ describe("Chief-of-Staff thread Crew components", () => {
 
     const card = screen.getByRole("region", { name: "Delegated bots" });
     expect(within(card).queryByText("Chief of Staff")).toBeNull();
+    expect(within(card).queryByText("wt/fix-login")).toBeNull();
+    await user.click(within(card).getByRole("button", { expanded: false }));
+    expect(within(card).queryByText("task-build-1")).toBeNull();
     expect(within(card).getByText("wt/fix-login")).toBeInTheDocument();
     expect(within(card).getByText("Building app")).toBeInTheDocument();
 
-    await user.click(within(card).getByRole("button", { name: /Builder/ }));
+    await user.click(within(card).getByRole("button", { name: "Open Builder session · Building app" }));
     expect(onSelectBot.last()).toEqual(["build"]);
   });
 
@@ -625,7 +620,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     }
   });
 
-  it("ThreadDelegationCard falls back to bot.worktree and renders error pill tone on last_error", () => {
+  it("ThreadDelegationCard falls back to bot.worktree and renders error pill tone on last_error", async () => {
     const bots: DelegatedBotSummary[] = [
       {
         thread_id: "t-1",
@@ -643,6 +638,7 @@ describe("Chief-of-Staff thread Crew components", () => {
       },
     ];
     render(<ThreadDelegationCard bots={bots} onSelectBot={noop} />);
+    await userEvent.click(screen.getByRole("button", { expanded: false }));
     expect(screen.getByText("crew-bot-build")).toBeVisible();
     const pill = screen.getByText("Failed");
     expect(pill.className).toContain("crew-fpill-err");
@@ -839,7 +835,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     unmount();
   });
 
-  it("surfaces failed and approval-waiting bot states across mappers, ThreadBotStrip, ThreadDelegationCard, BotSessionPanel, and useThreadCrewChannel", async () => {
+  it("surfaces failed and approval-waiting bot states across mappers, ThreadDelegationCard, BotSessionPanel, and useThreadCrewChannel", async () => {
     const failedBot: DelegatedBotSummary = {
       thread_id: "t-states",
       bot_id: "build",
@@ -870,25 +866,21 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(botFaceStateOf(failedBot)).toBe("failed");
     expect(botPillToneOf(failedBot)).toBe("err");
     expect(botDotClassOf("builder", failedBot)).toBe("crew-sdot crew-sdot-err");
-    expect(botBadgeClassOf("builder", failedBot)).toBe("crew-sbadge crew-sbadge-err");
 
     expect(botFaceStateOf(approvalBot)).toBe("waiting");
     expect(botPillToneOf(approvalBot)).toBe("warn");
     expect(botDotClassOf("reviewer", approvalBot)).toBe("crew-sdot crew-sdot-warn");
-    expect(botBadgeClassOf("reviewer", approvalBot)).toBe("crew-sbadge crew-sbadge-waiting");
 
     const { container } = render(
       <div>
-        <ThreadBotStrip bots={[failedBot, approvalBot]} selectedBotId={null} onSelectBot={noop} />
         <ThreadDelegationCard bots={[failedBot, approvalBot]} onSelectBot={noop} />
         <BotSessionPanel bot={failedBot} threadId="t-states" projectId="proj-1" />
       </div>,
     );
 
+    await userEvent.click(within(screen.getByRole("region", { name: "Delegated bots" })).getByRole("button", { expanded: false }));
     expect(container.querySelector('.bf-root[data-role="builder"][data-state="failed"]')).not.toBeNull();
     expect(container.querySelector('.bf-root[data-role="reviewer"][data-state="waiting"]')).not.toBeNull();
-    expect(container.querySelector(".crew-sbadge-err")).not.toBeNull();
-    expect(container.querySelector(".crew-sbadge-waiting")).not.toBeNull();
     expect(container.querySelectorAll(".crew-sdot-err").length).toBeGreaterThanOrEqual(2);
     expect(container.querySelectorAll(".crew-sdot-warn").length).toBeGreaterThanOrEqual(1);
     expect(container.querySelectorAll(".crew-fpill-err").length).toBeGreaterThanOrEqual(2);
@@ -1356,7 +1348,7 @@ describe("Chief-of-Staff thread Crew components", () => {
         />
       </TimelineThread.Provider>,
     );
-    await user.click(screen.getByRole("button", { name: "Reply to Builder task task-reply-42" }));
+    await user.click(screen.getByRole("button", { name: "Reply to Builder about this task" }));
 
     server.queueChannelPost({
       thread_id: threadReady.id,

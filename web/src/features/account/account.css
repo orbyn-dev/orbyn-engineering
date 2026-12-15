@@ -236,3 +236,14 @@
   .ac-row { flex-wrap: wrap; gap: 8px 10px; }
   .ac-row > div { flex: 1 1 180px; }
 }
+
+.ac-device-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ac-devices-label { margin: 10px 0 0; color: var(--color-muted); font-size: var(--text-small); font-weight: 500; overflow-wrap: anywhere; }
+.ac-pair-steps { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--color-sunken); font-size: var(--text-small); overflow-wrap: anywhere; }
+.ac-pair-steps p { margin: 6px 0 0; color: var(--color-textSoft); line-height: 1.5; }
+@media (max-width: 640px) {
+  .ac-devpage .ac-dev { flex-wrap: wrap; }
+  .ac-devpage .ac-dev > div { min-width: 0; overflow-wrap: anywhere; }
+  .ac-devpage .ac-waiting .ac-dev > div { flex-basis: 100%; }
+  .ac-devpage .ac-dev .ac-tags { flex-shrink: 1; }
+}

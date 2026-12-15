@@ -42,6 +42,8 @@ import { turnOutcomeText, workSegments } from "../tools/toolCalls";
 import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
+import { BotFace } from "../../crew";
+import { useConnectionKind } from "../../../product/state/connection";
 import { BotResultRow } from "../crew/BotResultRow";
 import { ClaudeHostActions, useHostFor } from "../../enginehost";
 import { isClaudeEngine, useClaudeEnginePath } from "../../../product/engines/claudePath";
@@ -408,22 +410,31 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
   );
 }
 
-/** The running turn's header, with a rule beneath it. */
-function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) {
+/** The same run summary at the Chat edge and inside side conversations. */
+export function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) {
   const now = useNow(true);
+  const connection = useConnectionKind();
   const tool = tools.length === 1 ? tools[0] : null;
-  const action = tool ? {
+  const activity = tool ? traceTool(tool).action : null;
+  const action = activity ? {
     command: "Running a command", edit: "Editing files", read: "Reading files", web: "Searching the web",
     "code-search": "Searching code", browser: "Using the browser", other: "Running a tool",
-  }[traceTool(tool).action] : null;
+  }[activity] : null;
   return (
-    <div className="work">
-      <p className="work-summary" role="status">
-        Working for {elapsed(row.since, now)}{action ? ` · ${action}` : null}
-      </p>
-      <hr />
+    <details className="live-work">
+      <summary className="run-status-row">
+        <BotFace role="chief_of_staff" size={28} state={tools.length ? "working" : "thinking"}
+          activity={activity === "edit" ? "edit" : activity === "command" ? "run" : activity === "read" ? "read" : undefined}
+          animated={connection ? false : undefined} />
+        <span className="run-status" role="status">{action ?? (tools.length ? tools.length + " tools running" : "Thinking")}</span>
+        <span className="run-status-detail" aria-live="off">{elapsed(row.since, now)}</span>
+        <ChevronRight size={14} aria-hidden />
+      </summary>
       {tools.length > 1 ? <RunningStack tools={tools} /> : null}
-    </div>
+      {tools.length ? <ul>{tools.map((current) => <li key={current.key}>{current.name}</li>)}</ul> : (
+        <p className="run-status-detail">No tools are running.</p>
+      )}
+    </details>
   );
 }
 

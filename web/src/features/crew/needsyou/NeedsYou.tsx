@@ -126,7 +126,7 @@ export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; h
   const fromText = scrubFrom(item.from, botRole);
   return (
     <li className="ny-item" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
-      <BotFace role={botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
+      <BotFace role={botRole} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
       <div className="ny-tt">
         <b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b>
         <div className="ny-m">
@@ -161,6 +161,7 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
   return (
     <li className="ny-card" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <div className="ny-card-head">
+        <BotFace role={botRole} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} animated={false} />
         <span className="ny-k">{kind}</span>
         <span className="ny-status-pill" data-tone={statusKey}>{PLAIN_STATUS[statusKey].label}</span>
       </div>
@@ -237,23 +238,39 @@ export function NeedsList({ items, requestId, narrow, handlers, label = "Needs y
 }) {
   const list = useRef<HTMLOListElement>(null);
   const focused = useRef<string | null>(null);
+  const active = useRef<{ id: string; index: number } | null>(null);
+  const rememberFocus = () => {
+    const id = document.activeElement?.closest<HTMLElement>("[data-request-id]")?.dataset.requestId;
+    active.current = id ? { id, index: items.findIndex((item) => item.id === id) } : null;
+  };
+  useEffect(() => {
+    const previous = active.current;
+    if (!previous || items.some((item) => item.id === previous.id)) return;
+    active.current = null;
+    if (document.activeElement !== document.body) return;
+    // Keep the next decision in reach without putting focus on a destructive action.
+    const rows = list.current?.querySelectorAll<HTMLElement>("[data-request-id]");
+    rows?.[Math.min(previous.index, rows.length - 1)]?.focus();
+  }, [items]);
   useEffect(() => {
     if (!requestId || !list.current || focused.current === requestId) return;
     // Focusing the original row leaves every approval and input untouched.
     const row = Array.from(list.current.querySelectorAll<HTMLElement>("[data-request-id]"))
       .find((node) => node.dataset.requestId === requestId);
     if (row) {
+      row.setAttribute("data-focus-kept", "true");
+      row.addEventListener("blur", () => row.removeAttribute("data-focus-kept"), { once: true });
       row.focus();
       focused.current = requestId;
     }
   }, [items, requestId, narrow]);
   return narrow ? (
-    <ol ref={list} className="ny-cards" aria-label={label}>
+    <ol ref={list} onFocusCapture={rememberFocus} className="ny-cards" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
       {items.map((item) => <NeedsCard key={item.id} item={item} handlers={handlers} />)}
     </ol>
   ) : (
-    <ol ref={list} className="ny-list" aria-label={label}>
+    <ol ref={list} onFocusCapture={rememberFocus} className="ny-list" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
       {items.map((item, index) => <NeedsRow key={item.id} item={item} rank={index + 1} handlers={handlers} />)}
     </ol>

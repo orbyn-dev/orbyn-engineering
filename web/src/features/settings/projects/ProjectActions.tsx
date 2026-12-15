@@ -1,3 +1,5 @@
+import { ActionLeaveGuard } from "./actions/ActionLeaveGuard";
+import { deferNavigation } from "../../../product/state/navigationGuard";
 import { Plus } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { ProjectScript } from "../../../generated/ProjectScript";
@@ -77,6 +79,7 @@ function ActionDialog({ initial, original, disabled, commit, onClose }: {
 }) {
   const id = useId();
   const [draft, setDraft] = useState(initial);
+  const [savedDraft, setSavedDraft] = useState(initial);
   const [storedName, setStoredName] = useState(original);
   const binding = useActionKeybinding(initial.id);
   const [busy, setBusy] = useState(false);
@@ -107,6 +110,7 @@ function ActionDialog({ initial, original, disabled, commit, onClose }: {
       const saved = actionsFrom(value).find((action) => action.name === edit.script.name);
       if (!saved?.id) throw new Error("The saved action identity is unavailable.");
       setDraft(saved);
+      setSavedDraft(saved);
       await binding.save(saved.id);
       onClose();
     } catch (failure) {
@@ -126,10 +130,14 @@ function ActionDialog({ initial, original, disabled, commit, onClose }: {
     // The form owns the visible save error; deletion has its confirmation owner.
     void write(edit).catch(() => undefined);
   };
+  const dirty = draft !== savedDraft && JSON.stringify(draft) !== JSON.stringify(savedDraft) || binding.dirty;
+  const close = () => {
+    if (!dirty || !deferNavigation(() => undefined)) onClose();
+  };
   return <>
-    <Dialog title={storedName === null ? "Add Action" : "Edit Action"} busy={busy} onClose={onClose} footer={<>
+    <Dialog title={storedName === null ? "Add Action" : "Edit Action"} busy={busy} onClose={close} footer={<>
       {storedName !== null && <NativeButton variant="danger" disabled={busy || disabled} onClick={() => setDeleting(true)}>Delete</NativeButton>}
-      <NativeButton disabled={busy} onClick={onClose}>Cancel</NativeButton>
+      <NativeButton disabled={busy} onClick={close}>Cancel</NativeButton>
       <NativeButton type="submit" form={id} variant="primary" busy={busy} disabled={disabled || (!binding.ready && !binding.error) || !draft.name.trim() || !draft.command.trim()}>
         {storedName === null ? "Save action" : "Save changes"}</NativeButton>
     </>}>
@@ -168,6 +176,7 @@ function ActionDialog({ initial, original, disabled, commit, onClose }: {
         </fieldset>
       </form>
     </Dialog>
+    {dirty && <ActionLeaveGuard busy={busy} discard={onClose} />}
     {deleting && storedName !== null && <ConfirmDialog title={`Delete action "${storedName}"?`} confirmLabel="Delete action" tone="danger" keepOpen
       onClose={() => setDeleting(false)} onConfirm={() => write({ op: "remove_project_script", name: storedName })}>
       This action cannot be undone.

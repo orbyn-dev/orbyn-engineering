@@ -1,5 +1,7 @@
 /* Sidebar */
 .sidebar {
+  /* Keep the outer half of the resize handle above the adjacent main pane. */
+  z-index: 1;
   grid-area: 1 / 1;
   position: relative;
   display: flex;

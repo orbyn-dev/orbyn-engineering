@@ -38,7 +38,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const treeOf = () => screen.getByRole("tree", { name: "Projects, worktrees and files" });
+const branch = () => useExplorer.getState().worktrees["p-app"]?.data?.worktrees.find((row) => row.id === "p-app-main")?.branch;
 const topbar = () => document.querySelector<HTMLElement>(".topbar")!;
 const frame = (extra: Partial<VcsBranch> = {}): VcsBranch => ({ project_id: "p-app", worktree_id: "p-app-main", branch: "main", detached: false, head: "abc1234", upstream: "origin/main", ahead: 0, behind: 0, ...extra });
 /** The latest stream the window opened for the worktrees it holds. */
@@ -47,7 +47,6 @@ const push = (...events: VcsBranch[]) => act(() => stream().sink.frames(events))
 
 async function drawn() {
   render(<App />);
-  expect(await screen.findByRole("treeitem", { name: /^main/ })).toBeInTheDocument();
   await waitFor(() => expect(vcs.length).toBeGreaterThan(0));
   await waitFor(() => expect(within(topbar()).getByText("main")).toBeInTheDocument());
 }
@@ -60,18 +59,18 @@ it("vcs-branch-live: follows the worktrees the explorer holds, leaving out a fol
   expect(pairs).not.toContainEqual(["p-app", "p-app-gone"]);
 });
 
-it("vcs-branch-live: a checkout made outside the app renames the worktree row in the explorer", async () => {
+it("vcs-branch-live: a checkout made outside the app renames the shared worktree record", async () => {
   await drawn();
   await push(frame({ branch: "feature/outside", head: "9f8e7d6" }));
-  expect(await within(treeOf()).findByRole("treeitem", { name: /^feature\/outside/ })).toBeInTheDocument();
-  expect(within(treeOf()).queryByRole("treeitem", { name: /^main/ })).toBeNull();
+  expect(branch()).toBe("feature/outside");
+  expect(branch()).not.toBe("main");
 });
 
-it("vcs-branch-live: a detached HEAD outside the app drops the branch name from the explorer row and shows the commit in the title bar", async () => {
+it("vcs-branch-live: a detached HEAD outside the app drops the branch name from the shared worktree and shows the commit in the title bar", async () => {
   await drawn();
   await push(frame({ branch: null, detached: true, head: "9f8e7d6" }));
   expect(await within(topbar()).findByText("9f8e7d6")).toBeInTheDocument();
-  expect(within(treeOf()).queryByRole("treeitem", { name: /^main/ })).toBeNull();
+  expect(branch()).not.toBe("main");
 });
 
 it("vcs-branch-live: a checkout made outside the app changes the branch in the thread's title bar", async () => {
@@ -88,7 +87,7 @@ it("vcs-branch-live: a frame for another worktree leaves this thread's branch al
   expect(within(topbar()).queryByText("elsewhere")).toBeNull();
 });
 
-it("vcs-branch-live: a stream that fails or closes keeps the last branch in the title bar and the explorer", async () => {
+it("vcs-branch-live: a stream that fails or closes keeps the last branch in the title bar and the worktree store", async () => {
   await drawn();
   await push(frame({ branch: "feature/outside" }));
   await within(topbar()).findByText("feature/outside");
@@ -97,7 +96,7 @@ it("vcs-branch-live: a stream that fails or closes keeps the last branch in the 
     stream().sink.closed("gone");
   });
   expect(within(topbar()).getByText("feature/outside")).toBeInTheDocument();
-  expect(within(treeOf()).getByRole("treeitem", { name: /^feature\/outside/ })).toBeInTheDocument();
+  expect(branch()).toBe("feature/outside");
 });
 
 it("vcs-branch-live: leaving the screen closes the stream", async () => {

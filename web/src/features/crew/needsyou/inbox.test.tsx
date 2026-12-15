@@ -420,6 +420,7 @@ describe("the watch rows (KC6)", () => {
 
   it("Open on a watch of the second project opens the Background tab on that project, not the first git project", async () => {
     twoGitProjects();
+    window.location.hash = "#/crew/inbox?project=p-two";
     const { user, view } = await open("crew-background-watch-needsyou-p-two");
     const failing = within(await list()).getAllByRole("listitem").find((one) => one.textContent?.includes("Watch failing: Redirect tests"))!;
     await user.click(within(failing).getByRole("button", { name: "Open: Watch failing: Redirect tests" }));

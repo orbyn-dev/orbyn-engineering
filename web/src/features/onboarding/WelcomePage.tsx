@@ -4,6 +4,7 @@ import type { EngineStatus } from "../../api/types";
 import { relativeTime } from "../../lib/format";
 import { toFailure } from "../../lib/useAsync";
 import { navigate, routeHref } from "../../product/state/route";
+import { reopenWelcome } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { NotVerifiedLabel, useNotVerified } from "../../product/engines/notVerified";
@@ -101,7 +102,8 @@ export function WelcomePage() {
       <header>
         <h1 tabIndex={-1} data-page-title>Welcome to Orbyn Engineering</h1>
         <p>Open a project{trackers.rows !== null ? ", connect a tracker" : ""} and pick the engine your threads start with.</p>
-        <div style={{ marginTop: 10 }}>
+        <div className="welcome-project-actions">
+          <NativeButton size="sm" onClick={() => reopenWelcome(0)}>Guided setup</NativeButton>
           <NativeButton
             size="sm"
             variant="ghost"
@@ -115,26 +117,6 @@ export function WelcomePage() {
       </header>
       <SkillsNotice />
       {notice ? <AppDataNoticePanel /> : null}
-      {!agentError && noEngineReady(engines) ? (
-        <div className="welcome-banner" role="status">
-          <TriangleAlert size={15} strokeWidth={1.5} aria-hidden />
-          <span>No engine is ready. Sign in to one below, or install Claude Code, Codex or OpenCode.</span>
-          <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={() => void refresh()}>Check again</NativeButton>
-        </div>
-      ) : null}
-      <section aria-labelledby="welcome-agents">
-        <h2 id="welcome-agents">Agents</h2>
-        {agentError ? <ErrorState compact title="Couldn’t check agents" failure={agentError} onRetry={() => void refresh()} /> : engines === null ? (
-          <p className="welcome-quiet" role="status">Looking for agents…</p>
-        ) : (
-          <ul className="welcome-agent-list" aria-label="Agents on this computer">
-            {rows.map((row) => (
-              <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} notVerified={notVerified.has(row.engine.id)} onUse={use} />
-            ))}
-          </ul>
-        )}
-      </section>
-      <WelcomeTrackers />
       <section aria-labelledby="welcome-projects">
         <h2 id="welcome-projects">Projects</h2>
         <div className="welcome-project-actions">
@@ -166,6 +148,26 @@ export function WelcomePage() {
           </ul>
         )}
       </section>
+      {!agentError && noEngineReady(engines) ? (
+        <div className="welcome-banner" role="status">
+          <TriangleAlert size={15} strokeWidth={1.5} aria-hidden />
+          <span>No engine is ready. Sign in to one below, or install Claude Code, Codex or OpenCode.</span>
+          <NativeButton size="sm" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={() => void refresh()}>Check again</NativeButton>
+        </div>
+      ) : null}
+      <section aria-labelledby="welcome-agents">
+        <h2 id="welcome-agents">Agents</h2>
+        {agentError ? <ErrorState compact title="Couldn’t check agents" failure={agentError} onRetry={() => void refresh()} /> : engines === null ? (
+          <p className="welcome-quiet" role="status">Looking for agents…</p>
+        ) : (
+          <ul className="welcome-agent-list" aria-label="Agents on this computer">
+            {rows.map((row) => (
+              <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} notVerified={notVerified.has(row.engine.id)} onUse={use} />
+            ))}
+          </ul>
+        )}
+      </section>
+      <WelcomeTrackers />
     </div>
   );
 }

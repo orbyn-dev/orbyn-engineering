@@ -542,3 +542,14 @@ export function autonomyItems(rows: AutopilotAreaRow[], project: string): NeedsI
       ref: row.area_key,
     }));
 }
+
+/** Keep service-wide decisions visible even when their source supplies no project. */
+export function projectInbox(items: NeedsItem[], project: string | null, threadProject: (id: string) => string | undefined): NeedsItem[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const owner = item.project ?? (item.thread ? threadProject(item.thread) : undefined);
+    if ((project && owner && owner !== project) || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}

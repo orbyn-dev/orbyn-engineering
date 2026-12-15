@@ -114,9 +114,11 @@ describe("the Thread menu Details item and the right panel shell", () => {
     expect(panel()).toContainElement(activityTab());
     expect(activityTab()).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
-    // Choosing Details from Thread menu again toggles the panel closed when Activity is active.
+    expect(card()).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Events" }));
+    expect(card()).toBeNull();
     await openDetails(user);
-    await waitFor(() => expect(panel()).toBeNull());
+    expect(card()).toBeInTheDocument();
   });
 
   it("renders inside the overlay panel on a medium window (1000 px)", async () => {

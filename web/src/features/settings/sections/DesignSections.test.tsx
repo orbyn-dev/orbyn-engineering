@@ -149,9 +149,13 @@ it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X",
   expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
 });
 
-it("describes the Ledger layout and the two font fields in the design's words", async () => {
+it("changes sidebar visibility without resetting a migrated width, reading column or ordering", async () => {
+  useUi.setState({ workspaceLayout: "reading", sidebarCollapsed: true, sidebarWidth: 267, sidebarWidthCustom: true,
+    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
   render(<AppearanceSection />);
-  expect(await screen.findByText("What needs you at the top")).toBeVisible();
+  await userEvent.click(screen.getByRole("switch", { name: "Show sidebar" }));
+  expect(useUi.getState()).toMatchObject({ sidebarCollapsed: false, sidebarWidth: 267, sidebarWidthCustom: true,
+    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
   expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
 });
 

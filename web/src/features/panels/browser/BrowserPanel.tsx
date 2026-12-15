@@ -82,6 +82,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const [recordings] = useState(() => new PreviewRecordings());
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [picking, setPicking] = useState(false);
+  const [lostTab, setLostTab] = useState<string | null>(null);
   const [isPrivate, setPrivate] = useState(false);
   const [profile, setProfile] = useState("");
   /** The device each tab is shown as, while the toolbar is open. */
@@ -164,7 +165,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const go = (raw: string) => {
     if (!active && onlyTabId) return;
     const url = resolveAddress(raw, searchEngine, searchAddress);
-    setAddress(url);
+    setAddress(active?.private || isPrivate ? "" : url);
     if (!(active?.private ?? isPrivate)) remember(url);
     void act(async () => {
       if (active) {
@@ -343,6 +344,14 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const connection = useConnectionKind();
   const waitsForNetwork = connection === "offline" && !(active && isLocalUrl(active.url));
   const serviceAway = connection === "service-down";
+  const disconnected = serviceAway || active?.id === lostTab || !!active?.crashed;
+  const bannerOwnsControl = active?.agent_control === "paused" || (active?.agent_control === "active" && !human);
+  useEffect(() => {
+    setPicking(false);
+    setConsoleOpen(false);
+    setMenu(null);
+  }, [selectedId, threadId]);
+  useEffect(() => { if (disconnected) setPicking(false); }, [disconnected]);
   const retryNetwork = () => {
     useConnection.getState().setOffline(navigator.onLine === false);
     reload();
@@ -376,6 +385,8 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
         {!onlyTabId ? <><IconButton
           label="New tab"
           onClick={() => {
+            setAddress("");
+            setProfile("");
             setPrivate(false);
             setDraftTab(true);
           }}
@@ -385,6 +396,8 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
         <IconButton
           label="New private tab"
           onClick={() => {
+            setAddress("");
+            setProfile("");
             setPrivate(true);
             setDraftTab(true);
           }}
@@ -415,7 +428,8 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
           <RotateCw size={14} aria-hidden />
         </IconButton>
         <input
-          key={shown}
+          key={JSON.stringify([threadId, selectedId, shown, isPrivate])}
+          autoComplete="off"
           data-preview-address
           list={`browser-history-${onlyTabId ?? "main"}`}
           aria-label="Search or enter URL"
@@ -423,27 +437,27 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
           disabled={Boolean(onlyTabId) && !active}
           defaultValue={shown || address}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && event.currentTarget.value.trim()) go(event.currentTarget.value);
+            if (!event.nativeEvent.isComposing && event.key === "Enter" && event.currentTarget.value.trim()) go(event.currentTarget.value);
           }}
         />
         <datalist id={`browser-history-${onlyTabId ?? "main"}`}>
-          {recent.map((url) => (
+          {!(active?.private ?? isPrivate) && recent.map((url) => (
             <option key={url} value={url} />
           ))}
         </datalist>
         {active ? (
           <>
-            {!detached ? <IconButton label={serviceAway ? "Pick element, unavailable" : "Pick an element"} pressed={picking && !serviceAway} disabled={serviceAway} onClick={() => setPicking(!picking)}>
+            {!detached ? <IconButton label={disconnected ? "Pick element, unavailable" : "Pick an element"} pressed={picking && !disconnected} disabled={disconnected} onClick={() => setPicking(!picking)}>
               <Crosshair size={14} aria-hidden />
             </IconButton> : null}
-            <IconButton
+            {!bannerOwnsControl && <IconButton
               label={human ? "Give control back" : "Take control"}
               pressed={human}
-              disabled={handBusy}
+              disabled={handBusy || disconnected}
               onClick={() => void handOver(active.id, !human)}
             >
               <Hand size={14} aria-hidden />
-            </IconButton>
+            </IconButton>}
             <ConsoleToggle
               open={consoleOpen}
               errorCount={consoleErrorCount}
@@ -462,7 +476,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
         ) : null}
       </div>
       {active ? <BrowserRecording key={`${threadId}:${active.id}`} tab={active}
-        endpoint={previewRecordingEndpoint(threadId, active.id)} actions={recordings} refresh={async () => {
+        unavailable={disconnected} endpoint={previewRecordingEndpoint(threadId, active.id)} actions={recordings} refresh={async () => {
           // Recording writes need a rejecting read; useAsync.reload intentionally
           // consumes read errors for the general panel polling flow.
           const fresh = await listPreviewTabs(threadId, undefined, true);
@@ -513,21 +527,24 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
         <AgentControlBanner
           tab={active}
           busy={handBusy}
-          disabled={busy && !handBusy}
+          disabled={disconnected || (busy && !handBusy)}
           onTakeOver={() => void handOver(active.id, true)}
           onHandBack={() => void handOver(active.id, false)}
         />
       ) : null}
-      {active ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
+      {active && !disconnected ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
       {active ? <LoadingBar tab={active} onStop={stopLoad} /> : null}
       {active?.load === "failed" && active.load_error ? (
         <LoadFailed tab={active} onReload={go} />
       ) : active ? (
         <PageView
+          key={JSON.stringify([threadId, active.id])}
+          unavailable={serviceAway}
+          onLost={lost => setLostTab(lost ? active.id : null)}
           threadId={threadId}
           tab={active}
           fitted={!detached && device === "fit"}
-          picking={picking && !serviceAway}
+          picking={picking && !disconnected}
           resize={device === "fit" && !detached ? null : { live, handles: device !== "fit", onPreview: (next) => setLive(next && keepRatio(next)), onCommit: (next) => commitResize(keepRatio(next)) }}
           onPicked={onPicked}
         />

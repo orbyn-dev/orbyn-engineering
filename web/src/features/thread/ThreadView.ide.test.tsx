@@ -172,22 +172,9 @@ describe("ThreadView integrated IDE suppression", () => {
     expect(screen.queryByTestId("thread-terminal-bar")).toBeNull();
   });
 
-  it("applies compact IDE header, bot strip, and wrapping composer footer rules in ideWorkspace.css", () => {
-    const ideCss = readFileSync(join(process.cwd(), "src/features/ide/ideWorkspace.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-
-    const crumbsTitle = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.thread-main > \.topbar \.crumbs h1\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
-    expect(crumbsTitle).toMatch(/min-width:\s*7ch;/);
-
-    const botSvg = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.crew-sbot \.bf-root,\s*\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.crew-sbot \.bf-svg\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
-    expect(botSvg).toMatch(/width:\s*20px;/);
-    expect(botSvg).toMatch(/height:\s*20px;/);
-
-    const composerContext = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.composer-context\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
-    expect(composerContext).toMatch(/padding:\s*6px 8px;/);
-    expect(composerContext).toMatch(/gap:\s*4px 10px;/);
-    expect(composerContext).toMatch(/justify-content:\s*flex-start;/);
-
-    const composerBar = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.composer-bar\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
-    expect(composerBar).toMatch(/flex-wrap:\s*wrap;/);
+  it("keeps conversation layout rules out of Code", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/ide/ideWorkspace.css"), "utf8");
+    expect(css).toContain(".code-grid");
+    expect(css).not.toMatch(/\.(?:ide-thread-pane|crew-sbot|thread-main|composer-bar|composer-context)\b/);
   });
 });

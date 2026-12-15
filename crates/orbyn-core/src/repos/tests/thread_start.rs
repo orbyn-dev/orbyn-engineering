@@ -331,3 +331,61 @@ async fn an_untrusted_primary_folder_cannot_start_a_repo_thread_either() {
                 .is_none()
     );
 }
+
+#[tokio::test]
+async fn code_requires_exact_task_membership_even_when_git_still_lists_the_checkout() {
+    let dir = TempDir::new();
+    let (core, project, other, _, _) = two_trusted(&dir).await;
+    let input = start_input(&[(&project, "main"), (&other, "main")]);
+    let thread = core.start_repo_thread(&project, input).await.unwrap();
+    for record in core.store.thread_repos(&thread.id).unwrap() {
+        let repo = (record.repo_id != project).then(|| record.repo_id.clone());
+        let list = crate::in_repo(repo.clone(), core.explorer_worktrees(&project, None, true))
+            .await
+            .unwrap();
+        let root = crate::util::canonicalize(Path::new(&record.worktree_path)).unwrap();
+        let row = list
+            .worktrees
+            .iter()
+            .find(|row| Path::new(&row.path) == root)
+            .unwrap();
+        assert_eq!(row.threads.len(), 1);
+        assert_eq!(row.threads[0].id, thread.id);
+        let revision = row.checkout_revision.as_deref().unwrap();
+        let open = || core.code_checkout(&project, &row.id, repo.clone(), revision);
+        let tree = open().await.unwrap().tree("", "", true).await.unwrap();
+        assert!(tree.entries.iter().any(|entry| entry.path == "a.txt"));
+        assert!(
+            crate::in_repo(
+                repo.clone(),
+                core.explorer_tree(&project, &row.id, "", "", true),
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            open()
+                .await
+                .unwrap()
+                .read("../outside".into(), false)
+                .await
+                .is_err()
+        );
+        if repo.is_some() {
+            let stale = open().await.unwrap();
+            core.store.thread_repo_delete(&thread.id, &other).unwrap();
+            assert!(open().await.is_err());
+            assert!(stale.read("a.txt".into(), false).await.is_err());
+            let refreshed =
+                crate::in_repo(repo.clone(), core.explorer_worktrees(&project, None, true))
+                    .await
+                    .unwrap();
+            let detached = refreshed
+                .worktrees
+                .iter()
+                .find(|item| item.id == row.id)
+                .unwrap();
+            assert!(detached.threads.is_empty());
+        }
+    }
+}

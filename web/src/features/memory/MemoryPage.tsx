@@ -7,9 +7,9 @@ import type { UpdateMemoryInput } from "../../generated/UpdateMemoryInput";
 import type { ApiFailure } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";
 import { useConnectionKind } from "../../product/state/connection";
-import { routeHref } from "../../product/state/route";
+import { routeHref, useRoute } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
-import { useVisibleProjects } from "../../product/state/workspace";
+import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
 import { NativeButton, NativeSelect, SearchPill, StatusPill } from "../../ui/native";
 import { Segmented } from "../../ui/Segmented";
@@ -33,6 +33,7 @@ export interface MemoryViewProps {
   loading: boolean;
   error: ApiFailure | null;
   offline: boolean;
+  readOnly?: boolean;
   scope: MemoryScopeFilter;
   search: string;
   projects: readonly ProjectOption[];
@@ -65,6 +66,7 @@ export function MemoryView({
   loading,
   error,
   offline,
+  readOnly = false,
   scope,
   search,
   projects,
@@ -100,6 +102,7 @@ export function MemoryView({
     () => entries.filter((entry) => entry.status === "pending"),
     [entries],
   );
+  const savedEntries = entries.filter((entry) => entry.status !== "pending");
   const totalCount = data?.total_count ?? 0;
   const countLabel = totalCount === 1 ? "1 memory" : `${totalCount} memories`;
   const mcpRunning = data?.mcp_running ?? false;
@@ -122,7 +125,7 @@ export function MemoryView({
     <div className="mem-host">
     <div className="mem-shell">
       <div className="mem-main">
-        {offline ? (
+        {readOnly ? <p className="mem-banner" role="status">Memory service unavailable. Changes are paused until it reconnects.</p> : offline ? (
           <div className="mem-banner mem-banner-offline" role="status">
             <WifiOff size={15} strokeWidth={1.5} aria-hidden />
             <div>
@@ -145,6 +148,7 @@ export function MemoryView({
               variant="primary"
               size="sm"
               icon={<Plus size={15} strokeWidth={1.5} aria-hidden />}
+              disabled={readOnly}
               onClick={() => onOpenAdd(true)}
             >
               Add memory
@@ -156,10 +160,11 @@ export function MemoryView({
           <Segmented<MemoryScopeFilter>
             label="Memory scope filter"
             value={scope}
-            options={SCOPE_OPTIONS}
+            options={SCOPE_OPTIONS.map((option) => option.value === "project" && !projects.length
+              ? { ...option, disabled: true, why: "Open a project first." } : option)}
             onChange={onScopeChange}
           />
-          {scope === "project" && projects.length > 1 ? (
+          {scope === "project" && projects.length > 0 ? (
             <NativeSelect
               className="mem-project-select"
               ariaLabel="Filter project"
@@ -217,7 +222,7 @@ export function MemoryView({
                         <NativeButton
                           size="sm"
                           variant="secondary"
-                          disabled={busyId === entry.id}
+                          disabled={readOnly || busyId !== null}
                           onClick={() => void runPendingAction(entry, onDiscard)}
                         >
                           Discard
@@ -225,6 +230,7 @@ export function MemoryView({
                         <NativeButton
                           size="sm"
                           variant="primary"
+                          disabled={readOnly || busyId !== null}
                           busy={busyId === entry.id}
                           onClick={() => void runPendingAction(entry, onApprove)}
                         >
@@ -241,10 +247,12 @@ export function MemoryView({
               <div className="mem-section-head">
                 <h2 id={savedHeadingId}>Saved memories</h2>
               </div>
-              {entries.length === 0 ? (
+              {!savedEntries.length && pendingEntries.length ? (
+                <p className="mem-row-meta">Suggestions appear here after you save them.</p>
+              ) : savedEntries.length === 0 ? (
                 totalCount === 0 ? (
                   <Empty title="No memories yet">
-                    <NativeButton variant="primary" size="sm" onClick={() => onOpenAdd(true)}>
+                    <NativeButton variant="primary" size="sm" disabled={readOnly} onClick={() => onOpenAdd(true)}>
                       Add memory
                     </NativeButton>
                   </Empty>
@@ -264,7 +272,7 @@ export function MemoryView({
                 )
               ) : (
                 <ul className="mem-list" aria-label="Saved memories">
-                  {entries.map((entry) => {
+                  {savedEntries.map((entry) => {
                     const scopeName =
                       entry.scope === "project"
                         ? (projectNames.get(entry.project_id ?? "") ?? "This project")
@@ -322,6 +330,7 @@ export function MemoryView({
 
       {selectedEntry ? (
         <MemoryDrawer
+          readOnly={readOnly}
           entry={selectedEntry}
           projectName={selectedEntry.project_id ? projectNames.get(selectedEntry.project_id) ?? null : null}
           onClose={() => onSelectEntry(null)}
@@ -334,8 +343,10 @@ export function MemoryView({
 
       {addingOpen ? (
         <AddMemoryDialog
+          unavailable={readOnly}
           projects={projects}
-          defaultProjectId={selectedProjectId ?? projects[0]?.id ?? null}
+          defaultProjectId={selectedProjectId}
+          defaultScope={scope === "personal" ? "personal" : undefined}
           onSave={onCreate}
           onClose={() => onOpenAdd(false)}
         />
@@ -343,6 +354,7 @@ export function MemoryView({
 
       {forgettingEntry ? (
         <MemoryForgetDialog
+          unavailable={readOnly}
           entry={forgettingEntry}
           onConfirm={() => onConfirmForget(forgettingEntry)}
           onClose={() => onRequestForget(null)}
@@ -354,12 +366,17 @@ export function MemoryView({
 }
 
 export function MemoryPage() {
-  const projects = useVisibleProjects() ?? [];
+  const visible = useVisibleProjects();
+  const projectError = useWorkspace((state) => state.projects.error);
+  const projects = visible ?? [];
+  const route = useRoute();
+  const linkedProject = route.name === "memory" ? route.projectId : undefined;
+  const draftProject = useUi((state) => state.draftProject);
   const connection = useConnectionKind();
   const offline = connection === "offline";
 
-  const [scope, setScope] = useState<MemoryScopeFilter>("all");
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [scope, setScope] = useState<MemoryScopeFilter>(linkedProject ? "project" : "all");
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(linkedProject ?? null);
   const [search, setSearch] = useState("");
   const [data, setData] = useState<MemoryList | null>(null);
   const [loading, setLoading] = useState(true);
@@ -369,11 +386,15 @@ export function MemoryPage() {
   const [addingOpen, setAddingOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
-  const effectiveProjectId = selectedProjectId ?? projects[0]?.id ?? null;
+  const effectiveProjectId = selectedProjectId ?? projects.find((project) => project.id === draftProject)?.id ?? projects[0]?.id ?? null;
+  const unavailable = scope === "project" && !projects.some((project) => project.id === effectiveProjectId);
+  const queryKey = JSON.stringify([scope, scope === "project" ? effectiveProjectId : null, search]);
+  const [loadedKey, setLoadedKey] = useState<string>();
 
   const reload = useCallback(() => setReloadTick((tick) => tick + 1), []);
 
   useEffect(() => {
+    if (unavailable) return;
     const abort = new AbortController();
     setLoading(true);
     setError(null);
@@ -386,6 +407,8 @@ export function MemoryPage() {
       abort.signal,
     ).then(
       (next) => {
+        if (abort.signal.aborted) return;
+        setLoadedKey(queryKey);
         setData(next);
         setSelectedEntry((current) =>
           current ? next.entries.find((item) => item.id === current.id) ?? null : null,
@@ -399,7 +422,7 @@ export function MemoryPage() {
       },
     );
     return () => abort.abort();
-  }, [scope, effectiveProjectId, search, reloadTick]);
+  }, [scope, effectiveProjectId, search, reloadTick, unavailable, queryKey]);
 
   const handleCreate = async (input: CreateMemoryInput) => {
     const created = await createMemory(input);
@@ -448,12 +471,21 @@ export function MemoryPage() {
     );
   };
 
+  if (unavailable) {
+    if (!visible && !projectError) return <Loading label="Loading project" />;
+    return <Empty title="Project unavailable">
+      <p>Choose another scope to review saved memories.</p>
+      <a className="native-btn native-btn-secondary" href={routeHref({ name: "memory" })}>All memories</a>
+    </Empty>;
+  }
+
   return (
     <MemoryView
-      data={data}
+      data={loadedKey === queryKey ? data : null}
       loading={loading}
       error={error}
       offline={offline}
+      readOnly={connection === "service-down"}
       scope={scope}
       search={search}
       projects={projects}
@@ -461,8 +493,11 @@ export function MemoryPage() {
       selectedEntry={selectedEntry}
       forgettingEntry={forgettingEntry}
       addingOpen={addingOpen}
-      onScopeChange={setScope}
-      onProjectChange={setSelectedProjectId}
+      onScopeChange={(next) => {
+        if (next !== scope) setSelectedEntry(null);
+        setScope(next);
+      }}
+      onProjectChange={(id) => { setSelectedEntry(null); setSelectedProjectId(id); }}
       onSearchChange={setSearch}
       onSelectEntry={setSelectedEntry}
       onOpenAdd={setAddingOpen}

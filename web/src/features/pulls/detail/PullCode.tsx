@@ -14,6 +14,7 @@ import { Button, IconButton } from "../../../ui/controls";
 import { DisclosureRow, NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { pullsApi, pullsIn } from "../api";
 import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
 
@@ -351,11 +352,10 @@ export function PullCode({
         pushToast("Couldn't open the file. No worktree found.");
         return;
       }
-      useUi.getState().openFileTab({
-        kind: "explorer",
-        projectId,
+      await openCodeLocation({
+        project_id: projectId,
         worktreeId: chosen.id,
-        path,
+        path, line: null, column: null, switch_to_ide: true,
         ...(scopedRepo ? { repoId: scopedRepo } : {}),
       });
     } catch (failure) {

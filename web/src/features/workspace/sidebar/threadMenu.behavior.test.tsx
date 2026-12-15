@@ -100,14 +100,14 @@ beforeEach(() => {
 describe("the thread menu", () => {
   it("starts a new thread on the row's branch, and on the row's worktree when it has one", () => {
     const { items: onBranch } = menu();
-    item(onBranch, "New thread on main")?.onSelect?.();
+    item(onBranch, "New chat on main")?.onSelect?.();
     expect(window.location.hash).toBe("#/new/p-app");
 
     window.location.hash = "";
     const worktree = { path: "/tmp/project-wt/approval-timeout", branch: "approval-timeout", base: "main" };
     const { items: inWorktree } = menu({}, thread("t-1", { worktree }));
-    expect(item(inWorktree, "New thread on main")).toBeUndefined();
-    item(inWorktree, "New thread in this worktree")?.onSelect?.();
+    expect(item(inWorktree, "New chat on main")).toBeUndefined();
+    item(inWorktree, "New chat in this worktree")?.onSelect?.();
     expect(useDraftStore.getState().reuseWorktree).toBe("approval-timeout");
     expect(window.location.hash).toBe("#/new/p-app");
   });

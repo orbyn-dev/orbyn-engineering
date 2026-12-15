@@ -545,9 +545,9 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
         onFocus={() => setFocused(true)}
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
       >
-        {topHeight > 0 ? <div className="d2-spacer" data-spacer="top" aria-hidden="true" style={{ height: topHeight, flex: "none" }} /> : null}
+        {topHeight > 0 ? <div data-spacer="top" aria-hidden="true" style={{ height: topHeight, flex: "none" }} /> : null}
         {body}
-        {bottomHeight > 0 ? <div className="d2-spacer" data-spacer="bottom" aria-hidden="true" style={{ height: bottomHeight, flex: "none" }} /> : null}
+        {bottomHeight > 0 ? <div data-spacer="bottom" aria-hidden="true" style={{ height: bottomHeight, flex: "none" }} /> : null}
       </div>
       {confirm && actions?.revert && !confirmHeld ? (
         <ConfirmDialog

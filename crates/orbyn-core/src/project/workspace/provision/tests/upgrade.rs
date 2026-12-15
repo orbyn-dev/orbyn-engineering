@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use crate::source_control::git::{git, text};
 use crate::util::canonicalize;
 use serde_json::json;

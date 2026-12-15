@@ -10,6 +10,7 @@ import { IssueGlyph } from "../list/IssueGlyph";
 
 export interface IssueListRailProps {
   active: { tracker: string; scope: string; key: string };
+  initialQuery?: IssueQuery;
   initialState?: IssueQuery["state"];
 }
 
@@ -19,14 +20,14 @@ const RAIL_STATES = [
   { id: "all", label: "All" },
 ] as const;
 
-export function IssueListRail({ active, initialState = "open" }: IssueListRailProps) {
+export function IssueListRail({ active, initialQuery, initialState = initialQuery?.state ?? "open" }: IssueListRailProps) {
   const version = useApiVersion();
   const [state, setState] = useState<IssueQuery["state"]>(initialState);
   const [needle, setNeedle] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
 
-  const query = useMemo<IssueQuery>(() => ({ ...noQuery, state }), [state]);
-  const read = useAsync(`issues:rail:${version}:${state}`, (signal) => issuesApi().list(query, signal), { keep: true });
+  const query = useMemo<IssueQuery>(() => ({ ...(initialQuery ?? noQuery), state }), [initialQuery, state]);
+  const read = useAsync(`issues:rail:${version}:${JSON.stringify(query)}`, (signal) => issuesApi().list(query, signal));
   const issues = useMemo(() => read.data?.issues ?? [], [read.data]);
   const counts = read.data?.counts ?? null;
 
@@ -99,6 +100,9 @@ export function IssueListRail({ active, initialState = "open" }: IssueListRailPr
           })}
         </div>
       </div>
+      {read.status === "error" && <div className="iss-rail-empty" role="alert">
+        Couldn’t load issues. <button type="button" className="btn btn-small" onClick={() => void read.reload()}>Retry</button>
+      </div>}
       <ul
         ref={listRef}
         className="iss-rail-list"
@@ -106,7 +110,7 @@ export function IssueListRail({ active, initialState = "open" }: IssueListRailPr
         aria-label="Issues"
         onKeyDown={onListKeyDown}
       >
-        {visible.length === 0 ? (
+        {visible.length === 0 && read.status !== "error" ? (
           <li className="iss-rail-empty" role="presentation">
             {read.status === "loading" ? "Loading issues…" : "No matching issues"}
           </li>

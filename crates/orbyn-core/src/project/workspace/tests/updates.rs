@@ -1,12 +1,8 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use super::super::WorkspaceState;
-use super::super::boundary::{head, native_skills_available};
-use super::super::status::{
-    STATUS_FRESH, STATUS_GIT_PROCESSES, fallback_problem_message, gated, library_status,
-    same_name_skills,
-};
+use super::super::boundary::head;
+use super::super::status::{STATUS_FRESH, STATUS_GIT_PROCESSES, gated, same_name_skills};
 use super::*;
 use crate::error::CoreError;
 
@@ -111,6 +107,8 @@ async fn rollback_refuses_once_the_library_moved_on() {
 #[cfg(unix)]
 #[test]
 fn plain_files_where_links_belong_turn_native_skills_off() {
+    use super::super::boundary::native_skills_available;
+
     let dir = TempDir::new();
     let root = library(&dir.path().join("mine"));
     assert!(native_skills_available(&root));
@@ -123,6 +121,9 @@ fn plain_files_where_links_belong_turn_native_skills_off() {
 #[cfg(unix)]
 #[tokio::test]
 async fn library_status_omits_windows_advice_when_links_fail_on_unix() {
+    use super::super::WorkspaceState;
+    use super::super::status::library_status;
+
     let dir = TempDir::new();
     let root = library(&dir.path().join("mine"));
     let link = root.join(".claude/skills/how");
@@ -147,6 +148,8 @@ async fn library_status_omits_windows_advice_when_links_fail_on_unix() {
 #[cfg(not(windows))]
 #[test]
 fn fallback_problem_message_omits_windows_advice_on_non_windows() {
+    use super::super::status::fallback_problem_message;
+
     let message = fallback_problem_message();
     assert_eq!(
         message,

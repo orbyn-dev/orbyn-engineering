@@ -95,6 +95,8 @@ export interface BotReaction {
 }
 
 export interface BotFaceProps {
+  /** Only supply a kind for a tool that the service still reports running. */
+  activity?: "read" | "edit" | "run";
   /** A fresh, explicit event, never inferred from the initial state. */
   reaction?: BotReaction;
   role: BotRole;

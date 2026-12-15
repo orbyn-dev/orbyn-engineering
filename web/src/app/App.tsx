@@ -1,3 +1,4 @@
+import { CodeQuitGuard } from "./shell/quit/CodeQuitGuard";
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
@@ -91,7 +92,10 @@ export function App() {
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
     return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
   }
-  return <BootedApp />;
+  return <>
+    {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) ? <CodeQuitGuard /> : null}
+    <BootedApp />
+  </>;
 }
 
 function BootedApp() {

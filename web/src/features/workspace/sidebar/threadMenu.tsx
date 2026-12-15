@@ -92,7 +92,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
     ...(branch && !thread.worktree
       ? [
           {
-            label: `New thread on ${branch}`,
+            label: `New chat on ${branch}`,
             icon: icon(SquarePen),
             onSelect: () => navigate({ name: "new", projectId: thread.project_id }),
           },
@@ -101,7 +101,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
     ...(thread.worktree
       ? [
           {
-            label: "New thread in this worktree",
+            label: "New chat in this worktree",
             icon: icon(SquarePen),
             onSelect: () => {
               useDraftStore.getState().setReuseWorktree(worktreePurpose(thread.worktree?.path ?? ""));

@@ -45,7 +45,7 @@ export function FuturesAction({ projectId, threadId }: Scope) {
     <IconButton label="Explore consequences" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <GitFork size={16} aria-hidden />
     </IconButton>
-    {open && createPortal(<FuturesDialog projectId={projectId} threadId={threadId} onClose={() => setOpen(false)} />, document.body)}
+    {open && createPortal(<FuturesDialog key={JSON.stringify([projectId, threadId])} projectId={projectId} threadId={threadId} onClose={() => setOpen(false)} />, document.body)}
   </>;
 }
 
@@ -163,10 +163,12 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   const generation = useRef<symbol | null>(null);
   const active = useRef<Pending | null>(null);
   const marker = useRef<HTMLHeadingElement>(null);
+  const historyHeading = useRef<HTMLHeadingElement>(null);
+  const serviceDown = useConnection((state) => state.serviceDown);
   const firstRequirement = useRef<HTMLInputElement>(null);
   const revising = useRef(false);
   const record = project?.experiments.find((item) => item.id === selected);
-  const busy = pending !== null;
+  const busy = pending !== null || serviceDown;
   const running = pending === "start" || record?.status === "running";
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
@@ -206,6 +208,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
 
   // A cancel can overtake a long-running start. A late start response must never undo it.
   const perform = async <T,>(action: Pending, send: () => Promise<T>, apply: (result: T) => void): Promise<boolean> => {
+    if (serviceDown && action !== "cancel") return false;
     if (active.current && !(active.current === "start" && action === "cancel")) return false;
     const ticket = Symbol(action);
     generation.current = ticket;
@@ -287,27 +290,34 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
 
   return (
     <Dialog className="futures-dialog" title="Explore consequences" onClose={onClose} showClose
-      busy={busy && pending !== "load" && pending !== "start"}>
+      busy={pending !== null && pending !== "load" && pending !== "start"}>
       <div className="futures-scope"><Pill>Local simulation</Pill> Synthetic data only. No project code runs or changes.</div>
+      {serviceDown && <p role="status">The local service is unavailable. Reconnect to run or save an experiment.</p>}
       {pending === "load" && <p role="status">Loading experiments…</p>}
       {error && <div role="alert" className="futures-line"><span>{error}</span>
         <Button small disabled={busy} onClick={refresh}>Refresh</Button></div>}
       {project && !record && <>
+        <div className="futures-line">
+          <h3 tabIndex={-1} ref={marker}>Compare approaches</h3>
+          <Button small tone="quiet" icon={<History size={14} aria-hidden />} onClick={() => historyHeading.current?.focus()}>
+            Decision history
+          </Button>
+        </div>
         <Setup busy={busy} firstRequirement={firstRequirement} initial={initial} initialModel={initialModel} onPreview={(operation, model) =>
           void perform("preview", () => api.preview({operation, threadId, ...(model ? {model} : {})}), update)} />
-        <ProjectDecisions
-          decisions={decisions}
-          busy={busy}
-          error={decisionsError}
-          onSupersede={supersedeRule}
-          onDelete={deleteRule}
-        />
         <section className="futures-history">
           <div className="futures-line">
-            <h3 tabIndex={-1} ref={marker}><History size={15} aria-hidden /> Project history</h3>
+            <h3 tabIndex={-1} ref={historyHeading}>Project history</h3>
             <Button small tone="quiet" disabled={busy} onClick={refresh}>Refresh</Button>
           </div>
           <p>Replays and decisions stay on this device.</p>
+          <ProjectDecisions
+            decisions={decisions}
+            busy={busy}
+            error={decisionsError}
+            onSupersede={supersedeRule}
+            onDelete={deleteRule}
+          />
           {!history.length && <p>No saved experiments yet.</p>}
           {history.map((row) => {
             const rowDecision = findLinkedDecision(decisions, row.id);
@@ -341,7 +351,7 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
       {project && record && <>
         <div className="futures-line">
           <Button small tone="quiet" disabled={busy} onClick={back} icon={<ArrowLeft size={14} aria-hidden />}>Experiments</Button>
-          <span role="status"><Pill>{pending === "start" ? "Starting replay…" : statuses[record.status]}</Pill></span>
+          <span role="status" className={running ? "futures-running" : undefined}><Pill>{pending === "start" ? "Starting replay…" : statuses[record.status]}</Pill></span>
         </div>
         <section className="futures-heading">
           <h3 tabIndex={-1} ref={marker}>{record.model?.label ?? fixtures[record.operation.fixture]} · {modes[record.operation.kind]}</h3>

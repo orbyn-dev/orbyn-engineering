@@ -7,7 +7,7 @@ import { IconButton } from "../../../ui/controls";
 import { Collapsible } from "../../../ui/Collapsible";
 import { CodeBlock } from "../code/CodeBlock";
 import { MarkdownMedia, MarkdownThreadContext } from "./MarkdownMedia";
-import { ExternalLink, FileLink, MarkdownProjectContext, ThreadLink } from "./MarkdownLink";
+import { ExternalLink, FileLink, MarkdownProjectContext, MarkdownSourceContext, ThreadLink } from "./MarkdownLink";
 import { inlineText, parseBlocks, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
 import { fileLinkTarget, inlineCodeFileTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
@@ -52,7 +52,7 @@ function MarkdownLinkNode({
   if (href) return <ExternalLink href={href}>{children}</ExternalLink>;
   const file = fileLinkTarget(rawHref, cwd);
   if (file) {
-    return insideInteractive ? <>{children}</> : <FileLink path={file.path} line={file.line}>{children}</FileLink>;
+    return insideInteractive ? <>{children}</> : <FileLink path={file.path} line={file.line} raw={rawHref}>{children}</FileLink>;
   }
   return <>{fallback}</>;
 }
@@ -63,7 +63,7 @@ function InlineCodeNode({ text, insideInteractive }: { text: string; insideInter
   const file = inlineCodeFileTarget(text, cwd);
   if (file) {
     return (
-      <FileLink path={file.path} line={file.line} inlineCode>
+      <FileLink path={file.path} line={file.line} raw={text} inlineCode>
         <code>{text}</code>
       </FileLink>
     );
@@ -327,7 +327,8 @@ const MarkdownBlock = memo(
 export function Markdown({ text, projectId = null, remoteImages = "render", repoId }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string }) {
   const blocks = useMemo(() => parseBlocks(text.split(/\r\n|\n|\r/)), [text]);
   const route = useRoute();
-  const threadId = route.name === "thread" ? route.id : null;
+  const source = useContext(MarkdownSourceContext);
+  const threadId = source ? source.threadId : route.name === "thread" ? route.id : null;
   const cwd = useWorkspace((state) => (threadId === null ? null : (state.threads[threadId]?.cwd ?? null)));
   const thread = useMemo(
     () => (threadId === null ? null : { id: threadId, cwd, ...(repoId === undefined ? {} : { repoId }) }),

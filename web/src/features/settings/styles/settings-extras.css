@@ -152,9 +152,6 @@
   .settings-body {
     padding: 6px 16px 48px;
   }
-  .layout-cards {
-    flex-direction: column;
-  }
 }
 
 @media (min-width: 600px) and (max-width: 640px) {
@@ -166,4 +163,18 @@
   .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
     padding-right: 16px;
   }
+}
+
+@media (max-width: 640px) {
+  .settings-page .settings-side {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px 10px;
+    max-height: none;
+  }
+  .settings-side .settings-search, .settings-side .preferences-back { margin: 0; }
+  .settings-side .settings-nav { grid-column: 1 / -1; }
+  .settings-page .preferences-details { padding-inline: 16px; scroll-padding-inline: 16px; }
+  .preferences-details a, .settings-page .settings-nav a { min-height: 40px; }
 }

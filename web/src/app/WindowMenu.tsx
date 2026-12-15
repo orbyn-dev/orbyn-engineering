@@ -23,7 +23,7 @@ const groups: { heading: string; items: MenuItem[] }[] = [
   {
     heading: "File",
     items: [
-      shellItem("New Thread", "new-thread"),
+      shellItem("New chat", "new-thread"),
       shellItem("Settings...", "settings", "Ctrl+,"),
       shellItem("Check for Updates...", "check-updates"),
       shellItem("Close Window", "close-window"),
@@ -63,8 +63,9 @@ const groups: { heading: string; items: MenuItem[] }[] = [
   },
 ];
 
-const MENU_ITEMS: MenuItem[] = groups.flatMap(({ heading, items }, group) =>
-  items.map((item, index) => ({
+const codeOmissions = new Set(["New chat", "Toggle Sidebar", "Command Palette"]);
+const menuItems = (code: boolean): MenuItem[] => groups.flatMap(({ heading, items }, group) =>
+  items.filter(item => !code || !codeOmissions.has(item.label)).map((item, index) => ({
     ...item,
     heading: index === 0 ? heading : undefined,
     separatorBefore: index === 0 && group > 0,
@@ -76,7 +77,7 @@ const MENU_ITEMS: MenuItem[] = groups.flatMap(({ heading, items }, group) =>
  * Window groups; the page runs Undo through Select All, and every other item goes to the shell.
  * A paste can still be refused by the web view, which has no document-level paste permission.
  */
-export function WindowMenu() {
+export function WindowMenu({ code = false }: { code?: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [open, setOpen] = useState(false);
@@ -115,7 +116,7 @@ export function WindowMenu() {
           origin="top left"
           label="Menu"
           minWidth={236}
-          items={MENU_ITEMS}
+          items={menuItems(code)}
           onClose={() => setOpen(false)}
         />
       ) : null}

@@ -200,10 +200,24 @@ describe("Composer", () => {
     expect(box()).toHaveValue("two");
   });
 
+  it("restores the unsent editing range after leaving Chat for Code", async () => {
+    const session = { ...thread, id: "mode-switch" };
+    const view = render(<Composer thread={session} engine={null} showContext keepSession />);
+    await userEvent.type(box(), "Review only this part");
+    (box() as HTMLTextAreaElement).setSelectionRange(7, 11);
+    view.unmount();
+    render(<Composer thread={session} engine={null} showContext keepSession />);
+    const restored = box() as HTMLTextAreaElement;
+    expect(restored.value.slice(restored.selectionStart, restored.selectionEnd)).toBe("only");
+  });
+
   it("queues during an active run, steers when supported, and falls back to queue when unsupported", async () => {
     const view = setup({ active_run: { ...run, state: "running" } as Run });
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
-    await userEvent.type(box(), "later{Enter}");
+    await userEvent.type(box(), "later");
+    expect(screen.getByRole("button", { name: "Queue" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(transport.requestsFor("POST", "/api/threads/t1/queue")).toHaveLength(1));
     expect(transport.lastRequest("POST", "/api/threads/t1/queue")?.body).toEqual({ prompt: "later", attachment_ids: [] });
     expect(transport.requestsFor("POST", "/api/threads/t1/runs")).toHaveLength(0);

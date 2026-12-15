@@ -414,7 +414,7 @@ describe("CrewHome deferred Activity fetching (#3454)", () => {
       requestedUrls.filter((url) => url.includes("/api/crew/background") && url.includes("p-app")),
     ).toEqual([]);
 
-    // Clicking Activity immediately triggers the deferred flow, task & background fetches and syncs the badge.
+    // Clicking Activity immediately triggers the deferred flow, task and background fetches.
     const activityTab = screen.getByRole("tab", { name: /^Activity/ });
     await user.click(activityTab);
 
@@ -425,6 +425,6 @@ describe("CrewHome deferred Activity fetching (#3454)", () => {
     expect(
       requestedUrls.some((url) => url.includes("/api/crew/background") && url.includes("p-app")),
     ).toBe(true);
-    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*\d+/));
+    expect(activityTab).toHaveAccessibleName("Activity");
   });
 });

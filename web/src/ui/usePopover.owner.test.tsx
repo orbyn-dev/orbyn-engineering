@@ -77,6 +77,19 @@ function NestedPage({ closeA, revision }: { closeA(): void; revision: number }) 
   );
 }
 
+it("returns Escape to the nested trigger without leaving its parent", async () => {
+  const closeA = vi.fn();
+  const user = userEvent.setup();
+  render(<NestedPage closeA={closeA} revision={0} />);
+  const trigger = screen.getByRole("button", { name: "open nested" });
+  await user.click(trigger);
+  screen.getByRole("button", { name: "Nested inside" }).focus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Nested" })).toBeNull();
+  expect(trigger).toHaveFocus();
+  expect(closeA).not.toHaveBeenCalled();
+});
+
 it("keeps a nested portal's owner through an ancestor render, so pressing it does not close the parent", async () => {
   const closeA = vi.fn();
   const user = userEvent.setup();

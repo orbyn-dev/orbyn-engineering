@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react";
 import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
 import { Field } from "../../ui/controls";
+import { Logo } from "../../product/ui/Logo";
+import "./styles/start.css";
 import { NativeButton } from "../../ui/native";
 
 const isLoopback = (host: string) =>
@@ -15,7 +17,7 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!key.trim()) return;
+    if (busy || !key.trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -30,10 +32,10 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
   };
 
   return (
-    <main className="standalone">
+    <main className="standalone service-sign-in">
       <form className="standalone-card" onSubmit={(event) => void submit(event)}>
         <span className="brand">
-          <span className="brand-mark" aria-hidden />
+          <Logo size={28} />
           Orbyn Engineering
         </span>
         <h1 tabIndex={-1} data-page-title>
@@ -52,11 +54,12 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
               autoComplete="current-password"
               value={key}
               autoFocus
-              onChange={(event) => setKey(event.target.value)}
+              disabled={busy}
+              onChange={(event) => { setKey(event.target.value); setError(null); }}
             />
           )}
         </Field>
-        <NativeButton type="submit" variant="primary" busy={busy} disabled={!key.trim()}>
+        <NativeButton type="submit" variant="primary" busy={busy} disabled={busy || !key.trim()}>
           Sign in
         </NativeButton>
       </form>

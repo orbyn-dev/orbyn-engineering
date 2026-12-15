@@ -26,6 +26,7 @@ import {
   type ProjectCrewProfile,
   type WorktreeCleanup,
 } from "../home/crewProfileStore";
+import { DeviceNotifications } from "../notify/DeviceNotifications";
 import { CrewTemplateTable } from "./CrewTemplateTable";
 import "./crewSettings.css";
 
@@ -371,6 +372,8 @@ export function CrewSettingsPage() {
           />
         </SettingLine>
       </div>
+
+      <DeviceNotifications />
 
       <section id="crew-default-team-template" tabIndex={-1} className="crew-block" aria-labelledby="crew-template-heading">
         <div className="crew-block-head">

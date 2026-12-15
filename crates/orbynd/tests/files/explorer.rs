@@ -462,3 +462,66 @@ async fn file_actions_refuse_a_newly_locked_worktree() {
     assert_eq!(response.status(), 403);
     assert!(linked.join("a.txt").exists());
 }
+
+#[tokio::test]
+async fn code_edits_searches_and_stages_with_zero_threads() {
+    use serde_json::json;
+    let f = fixture().await;
+    let service = &f.service;
+    let listing = format!("/api/projects/{}/worktrees", f.project);
+    let rows = service.json(&listing).await;
+    let revision = rows["worktrees"][0]["checkout_revision"].as_str().unwrap();
+    let endpoint = |route: &str| format!("{}/{route}?checkout_revision={revision}", base(&f));
+    let content = endpoint("files/content");
+    let doc = service.json(&format!("{content}&path=a.txt")).await;
+    assert_eq!(doc["content"], "one\n");
+    let save =
+        || {
+            service.client.put(format!("{}{content}",service.url)).bearer_auth(&service.token)
+        .json(&json!({"path":"a.txt","content":"replacement\n","base_revision":doc["revision"]}))
+        };
+    assert_eq!(save().send().await.unwrap().status(), 200);
+    assert_eq!(save().send().await.unwrap().status(), 409);
+    let search = service
+        .json(&format!(
+            "{}&q=replacement&content=true",
+            endpoint("files/search")
+        ))
+        .await;
+    assert_eq!(search["hits"][0]["path"], "a.txt");
+    assert_eq!(search["truncated"], false);
+    for staged in [true, false] {
+        let change = service
+            .post(&endpoint("stage"))
+            .json(&json!({"path":"a.txt","staged":staged}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(change.status(), 204, "{}", change.text().await.unwrap());
+        for (scope, visible) in [("worktree", !staged), ("staged", staged)] {
+            let files = service
+                .json(&format!("{}&scope={scope}", endpoint("diff")))
+                .await;
+            assert_eq!(files.as_array().unwrap().len(), usize::from(visible));
+            if visible {
+                assert_eq!(files[0]["path"], "a.txt");
+            }
+        }
+    }
+    assert_eq!(
+        get(
+            service,
+            &format!(
+                "{}/files/content?path=a.txt&checkout_revision=stale",
+                base(&f)
+            )
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        service.json(&listing).await["worktrees"][0]["threads"],
+        json!([])
+    );
+}

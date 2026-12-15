@@ -48,9 +48,14 @@ test("a terminal selection becomes a chip that survives navigation and is sent a
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
   const line = await run(page, "echo CONTEXT_SENTINEL\n", /^CONTEXT_SENTINEL\s*$/);
   const add = page.getByRole("button", { name: "Add selection", exact: true });
-  await expect(add).toBeDisabled();
+  await expect(add).toBeHidden();
+  await expect(page.locator(".terminal-drawer-body .term-add-selection")).toBeDisabled();
+  const terminal = page.locator(".terminal-drawer-body .terminal-host").first();
+  const height = await terminal.evaluate(element => element.clientHeight);
   await selectWord(page, line);
+  await expect(add).toBeVisible();
   await expect(add).toBeEnabled();
+  expect(await terminal.evaluate(element => element.clientHeight)).toBe(height);
   await add.click();
 
   const chips = page.getByRole("list", { name: "Context chips", exact: true });

@@ -16,6 +16,8 @@ mod auth;
 mod automations;
 #[path = "threads/blocks.rs"]
 mod blocks;
+#[path = "scm/checkout.rs"]
+mod checkout;
 #[path = "threads/checkpoints.rs"]
 mod checkpoints;
 mod classes;
@@ -318,6 +320,7 @@ pub fn router(state: AppState) -> Router {
         .merge(repos::routes())
         .merge(library::routes())
         .merge(memory::routes())
+        .merge(checkout::routes())
         .merge(explorer::routes())
         .merge(files::routes())
         .merge(raw_files::routes())

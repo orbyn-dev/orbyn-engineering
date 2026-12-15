@@ -1,11 +1,11 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as hub from "../../../api/streamHub";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
 import { useUi } from "../../../product/state/ui";
 import * as crew from "../../crew";
-import { ThreadBotStrip } from "./ThreadBotStrip";
+import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
 import { handoffWindow } from "./liveHandoff";
 
@@ -23,7 +23,7 @@ function event(second: number, task?: string): ThreadChannelEvent {
 
 function Strip({ id }: { id: string }) {
   const channel = useThreadCrewChannel(id, true);
-  return <ThreadBotStrip bots={channel.bots} handoff={channel.handoff} selectedBotId={null} onSelectBot={vi.fn()} />;
+  return <ThreadDelegationCard bots={channel.bots} handoff={channel.handoff} selectedBotId={null} onSelectBot={vi.fn()} />;
 }
 
 let sink: hub.HubSink;
@@ -31,8 +31,10 @@ let intersect: ((ratio: number) => void) | undefined;
 const reactions = () => Array.from(document.querySelectorAll("[data-reaction]"), (node) => [
   node.closest("[data-bot-strip-id]")?.getAttribute("data-bot-strip-id"), node.getAttribute("data-reaction"),
 ]);
-function frame(kind: string, payload: ThreadChannelEvent) {
+function frame(kind: string, payload: ThreadChannelEvent, expand = true) {
   act(() => sink.frames([{ kind, event: payload }]));
+  const disclosure = document.querySelector(".crew-disclosure[aria-expanded=false]");
+  if (kind === "snapshot" && expand && disclosure) fireEvent.click(disclosure);
 }
 const previous = useUi.getState();
 
@@ -66,6 +68,15 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useUi.setState({ botAnimations: previous.botAnimations, botAnimMode: previous.botAnimMode });
+});
+
+it("does not replay transfers received while collapsed", () => {
+  render(<Strip id="t" />);
+  frame("snapshot", event(1), false);
+  frame("update", event(2, "background"));
+  fireEvent.click(document.querySelector(".crew-disclosure")!);
+  expect(intersect).toBeUndefined();
+  expect(reactions()).toEqual([]);
 });
 
 it("pairs only exact visible bots once and keeps the gesture through a queued recipient starting work", () => {

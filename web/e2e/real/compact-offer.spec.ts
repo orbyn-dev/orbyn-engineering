@@ -70,7 +70,8 @@ test("an idle Claude thread offers compact on return after the cache window, and
   expect(((await request).postDataJSON() as { prompt: string }).prompt).toBe("/compact");
   await expect(offer(page)).toHaveCount(0);
   await settled(service, id);
-  await expect(page.locator(".msg-user").getByText("/compact")).toBeVisible();
+  await expect(page.getByRole("separator", { name: /^Conversation compacted/ })).toBeVisible();
+  await expect(page.locator(".msg-user").getByText("/compact")).toHaveCount(0);
 });
 
 test("another engine's thread is not offered compact after the same wait", async ({ page }) => {

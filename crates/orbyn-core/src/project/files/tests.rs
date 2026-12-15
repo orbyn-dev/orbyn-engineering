@@ -1,5 +1,5 @@
 use super::ops::parse_grep;
-use super::scope_guard::{inside, link_lands_inside, open_inside};
+use super::scope_guard::{inside, open_inside};
 use crate::governance::approvals::WriteScope;
 
 #[cfg(unix)]
@@ -92,6 +92,8 @@ fn a_link_into_git_metadata_is_refused() {
 #[cfg(unix)]
 #[test]
 fn a_final_link_is_judged_where_it_lands_and_never_followed() {
+    use super::scope_guard::link_lands_inside;
+
     let dir = crate::testing::TempDir::new();
     let root = crate::util::canonicalize(dir.path()).unwrap();
     let checkout = root.join("checkout");

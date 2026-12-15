@@ -284,8 +284,8 @@ export function IssuesPage() {
   const host = detail && rows ? rows.find((row) => row.tracker === detail.tracker)?.host ?? null : null;
   if (settled && rows !== null && rows.some((row) => row.connected) && detail && threeCol) {
     return (
-      <div className="iss-page iss-workspace" data-layout="three-column">
-        <IssueListRail active={detail} initialState={place.query?.state} />
+      <div className="iss-page iss-workspace" data-layout="list-detail">
+        <IssueListRail active={detail} initialQuery={place.query} />
         <div className="iss-workspace-detail">
           <IssueDetail key={`${detail.tracker}:${detail.scope}:${detail.key}`} tracker={detail.tracker} scope={detail.scope} issueKey={detail.key} host={host} />
         </div>

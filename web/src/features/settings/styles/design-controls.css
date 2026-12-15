@@ -1,4 +1,4 @@
-/* Layout reads as a block heading above its cards. */
+/* A stacked setting reads as a block heading above its control. */
 .settings-page .setting-line-stacked {
   gap: 0;
   padding: 12px 0 0;
@@ -6,9 +6,6 @@
 }
 .settings-page .setting-line-stacked .setting-line-title {
   font-weight: 500;
-}
-.settings-page .setting-line-stacked .layout-cards {
-  padding: 6px 0 14px;
 }
 .settings-page .setting-line-stacked + .setting-line,
 .setting-group:has(.setting-line-stacked) + .setting-group:not(:has(> h2)) > .setting-list > .setting-line:first-child {

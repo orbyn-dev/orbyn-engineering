@@ -117,6 +117,46 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "removes a worktree and every file in it",
     ),
     (
+        "PUT",
+        "/api/projects/{id}/worktrees/{worktree}/files/content",
+        "saves an edit in the selected checkout",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/worktrees/{worktree}/stage",
+        "changes the selected Git index",
+    ),
+    (
+        "GET",
+        "/api/projects/{id}/worktrees/{worktree}/terminals",
+        "lists the person’s checkout shells",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/worktrees/{worktree}/terminals",
+        "opens a shell in the selected checkout",
+    ),
+    (
+        "PATCH",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+        "renames a checkout shell",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+        "closes a checkout shell",
+    ),
+    (
+        "GET",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}/scrollback",
+        "reads private output from a checkout shell",
+    ),
+    (
+        "GET",
+        "/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+        "attaches to a checkout shell and accepts keystrokes",
+    ),
+    (
         "POST",
         "/api/projects/{id}/worktrees/{worktree}/file-actions",
         "explorer writes to the person's files",

@@ -340,7 +340,7 @@ export function PullsPage() {
     );
     if (!threeCol) return <div className="pulls-page">{detailPane}</div>;
     return (
-      <div className="pulls-page pulls-workspace" data-layout="three-column">
+      <div className="pulls-page pulls-workspace" data-layout="list-detail">
         <PullListRail
           rows={rows}
           selected={selected}
@@ -349,6 +349,7 @@ export function PullsPage() {
           openCount={count((pull) => pull.state === "open")}
           draftCount={count((pull) => pull.state === "open" && pull.draft)}
           loading={loading}
+          onRetry={failure || unreachable ? refreshByPerson : undefined}
           projectName={nameOf}
           onSelect={(entry) => openRow(entry)}
         />

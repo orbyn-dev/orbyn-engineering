@@ -1,33 +1,16 @@
-import { Maximize2 } from "lucide-react";
 import { NativeButton } from "../../ui/native";
 import { effectiveMode, useIdeMode } from "./ideModeStore";
+import { chatDrop } from "./tools/chatDrop";
 import "./ideMode.css";
 
-/** Top-chrome ADE | IDE mode switch and native docked expand button. */
+/** The bridge keeps its wire values. Both hosts use the same workspace labels. */
 export function IdeModeSwitch() {
-  const status = useIdeMode((state) => state.status);
   const mode = useIdeMode(effectiveMode);
   const busy = useIdeMode((state) => state.busy);
   const setMode = useIdeMode((state) => state.setMode);
 
   const inIde = mode === "ide";
-  const nativeDocked = Boolean(status?.available && status.mode === "ide" && status.dock === "docked");
-
   return (
-    <>
-      {nativeDocked ? (
-        <NativeButton
-          variant="secondary"
-          size="sm"
-          className="ide-expand-btn"
-          icon={<Maximize2 size={12} aria-hidden />}
-          title="Expand to ADE"
-          disabled={busy}
-          onClick={() => void setMode("ade")}
-        >
-          Expand to ADE
-        </NativeButton>
-      ) : null}
       <div className="ide-mode-switch" role="group" aria-label="Workspace mode">
         <NativeButton
           variant="ghost"
@@ -35,11 +18,13 @@ export function IdeModeSwitch() {
           className="ide-mode-btn"
           aria-pressed={!inIde}
           data-active={!inIde || undefined}
-          title="Switch workspace mode"
+          title="Switch to Chat"
+          onDragOver={inIde && !busy ? chatDrop : undefined}
+          onDrop={inIde && !busy ? chatDrop : undefined}
           disabled={busy}
           onClick={() => void setMode("ade")}
         >
-          ADE
+          Chat
         </NativeButton>
         <NativeButton
           variant="ghost"
@@ -47,13 +32,12 @@ export function IdeModeSwitch() {
           className="ide-mode-btn"
           aria-pressed={inIde}
           data-active={inIde || undefined}
-          title="Switch workspace mode"
+          title="Switch to Code"
           disabled={busy}
           onClick={() => void setMode("ide")}
         >
-          IDE
+          Code
         </NativeButton>
       </div>
-    </>
   );
 }

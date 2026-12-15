@@ -1,298 +1,187 @@
-import { FileCode2, FolderTree, MessageSquare, SquareTerminal, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { IdeDockState } from "../../api/types";
-import { useLayoutWidth } from "../../lib/useLayout";
-import type { Route } from "../../product/state/route";
-import { fileName, isFileTab, issueTabLabel, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
-import { NativeButton } from "../../ui/native";
-import { FileTab, TerminalDrawerBody } from "../panels";
-import { Explorer } from "../workspace";
-import {
-  clampTerminalHeight,
-  readStoredTerminalHeight,
-  TERMINAL_DEFAULT_HEIGHT,
-  TERMINAL_MIN_HEIGHT,
-  TerminalResizer,
-  writeStoredTerminalHeight,
-} from "./TerminalResizer";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { FolderOpen, RotateCw } from "lucide-react";
+import { api } from "../../api/client";
+import { followVcsBranch } from "../../api/vcsBranch";
+import type { Project } from "../../api/types";
+import type { ExplorerWorktrees } from "../../generated/ExplorerWorktrees";
+import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
+import { Button, IconButton } from "../../ui/controls";
+import { NativeSelect } from "../../ui/native";
+import { reposApi, useRepos } from "../repos";
+import { codeRoots } from "./api";
+import { errorText, rootKey, sessionFor } from "./session/codeSession";
+import { useIdeMode, type OpenCodeLocation } from "./ideModeStore";
+import { RootPicker } from "./RootPicker";
+import { linkJump, useLinkFocus } from "./useLinkFocus";
+import { Workbench } from "./Workbench";
 import "./ideWorkspace.css";
 
-type NarrowPane = "explorer" | "editor" | "terminal" | "thread";
+import { previousSelection, remember as persist, type Selection } from "./session/codeRecovery";
+let remembered: Selection | null = previousSelection();
+const folders = new Map<string, Selection>();
 
-const NARROW_TABS: readonly { id: NarrowPane; label: string }[] = [
-  { id: "explorer", label: "Explorer" },
-  { id: "editor", label: "Editor" },
-  { id: "terminal", label: "Terminal" },
-  { id: "thread", label: "Thread" },
-];
-
-function fileTabInfo(id: FileTabId): { label: string; title: string } {
-  const target = parseFileTab(id);
-  if (!target) return { label: "File", title: "File" };
-  if (target.kind === "issue") {
-    const label = issueTabLabel(target.key);
-    return { label, title: label };
-  }
-  if (target.kind === "worktree") return { label: "Worktree", title: "Worktree" };
-  if (target.kind === "attachment") return { label: target.name, title: target.name };
-  return { label: fileName(target.path), title: target.path };
+function normalized(path: string) { return path.replaceAll("\\", "/").replace(/\/+$/, ""); }
+export function locate(rows: ExplorerWorktrees["worktrees"], request: OpenCodeLocation) {
+  const file = normalized(request.path);
+  const folder = request.worktreePath ? normalized(request.worktreePath) : "";
+  const absolute = /^(?:[A-Za-z]:)?\//.test(file) ? file : folder ? folder + "/" + file : "";
+  const row = request.worktreeId ? rows.find(item => item.id === request.worktreeId)
+    : absolute ? [...rows].sort((a, b) => b.path.length - a.path.length)
+      .find(item => absolute.startsWith(normalized(item.path) + "/"))
+    : rows.find(item => item.is_main);
+  if (!row) return null;
+  const root = normalized(row.path) + "/";
+  if (absolute && !absolute.startsWith(root)) return null;
+  const path = absolute ? absolute.slice(root.length) : file;
+  if (!path || path.split("/").includes("..")) return null;
+  return { row, path };
 }
 
-export interface IdeWorkspaceProps {
-  active: boolean;
-  route: Route;
-  dock: IdeDockState;
-  onToggleDock(): void;
-  children: ReactNode;
-}
-
-/**
- * Integrated built-in IDE workspace wrapping `<main>` at a fixed React tree slot
- * so ADE <-> IDE transitions never unmount or reload the live thread.
- */
-export function IdeWorkspace({ active, route, dock, onToggleDock, children }: IdeWorkspaceProps) {
-  const layout = useLayoutWidth();
-  const narrow = layout === "phone" || layout === "small";
-  const [explorerOpen, setExplorerOpen] = useState(true);
-  const [terminalOpen, setTerminalOpen] = useState(true);
-  const [narrowPane, setNarrowPane] = useState<NarrowPane>("editor");
-
-  const panelTabOrder = useUi((state) => state.panelTabOrder);
-  const panelTab = useUi((state) => state.panelTab);
-  const openPanelTab = useUi((state) => state.openPanelTab);
-  const closePanelTab = useUi((state) => state.closePanelTab);
-
-  const fileTabs = useMemo(
-    () => panelTabOrder.filter((tab): tab is FileTabId => isFileTab(tab)),
-    [panelTabOrder],
-  );
-
-  const activeFileTab: FileTabId | null =
-    panelTab && isFileTab(panelTab) && fileTabs.includes(panelTab)
-      ? panelTab
-      : (fileTabs[0] ?? null);
-
-  const prevPanelTab = useRef(panelTab);
+export function IdeWorkspace() {
+  const projects = useVisibleProjects();
+  const request = useIdeMode(s => s.location);
+  const [choice, setChoice] = useState<Selection | null>(() => remembered);
+  const [picker, setPicker] = useState(false);
   useEffect(() => {
-    if (panelTab !== prevPanelTab.current) {
-      prevPanelTab.current = panelTab;
-      if (active && narrow && panelTab && isFileTab(panelTab)) {
-        setNarrowPane("editor");
+    const open = (event: KeyboardEvent) => {
+      if (!event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "o" && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
+        if (project) setPicker(true);
       }
-    }
-  }, [active, narrow, panelTab]);
-
-  const activeThreadId = route.name === "thread" ? route.id : null;
-  const showExplorer = active && (narrow ? narrowPane === "explorer" : explorerOpen);
-  const showEditor = active && (narrow ? narrowPane === "editor" : true);
-  const showTerminal = active && (narrow ? narrowPane === "terminal" : terminalOpen);
-  const showCenter = active && (showEditor || showTerminal);
-  const showThread = !active || (narrow ? narrowPane === "thread" : dock === "docked");
-
-  const centerRef = useRef<HTMLElement>(null);
-  const [containerHeight, setContainerHeight] = useState(0);
-  const [terminalHeight, setTerminalHeight] = useState<number>(() => readStoredTerminalHeight());
-
+    };
+    window.addEventListener("keydown", open);
+    return () => window.removeEventListener("keydown", open);
+  });
   useEffect(() => {
-    const element = centerRef.current;
-    if (!element || !showCenter) return;
-    const measure = () => setContainerHeight(element.clientHeight);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [showCenter]);
+    if (useWorkspace.getState().projects.data === null) void useWorkspace.getState().refreshProjects();
+  }, []);
+  const available = projects ?? [];
+  const projectId = request?.project_id ?? choice?.project;
+  const project = available.find(item => item.id === projectId);
+  useLayoutEffect(() => {
+    useIdeMode.setState({ projectName: project?.name ?? null });
+    return () => useIdeMode.setState({ projectName: null });
+  }, [project?.name]);
+  function select(id: string) {
+    useIdeMode.setState({ location: request && !request.project_id ? { ...request, project_id: id } : null });
+    remembered = folders.get(id) ?? { project: id };
+    setChoice(remembered);
+    setPicker(false);
+  }
+  return <section className="code-workspace" aria-label="Code workspace" tabIndex={-1}>
+    {project ? <ProjectRoot key={project.id} project={project} request={request}
+      choice={choice?.project === project.id ? choice : { project: project.id }}
+      remember={next => { remembered = next; persist("root", next); folders.set(next.project, next); setChoice(next); }}
+      switchFolder={() => setPicker(true)} />
+      : <>
+        {projectId && projects && !project && <p role="alert">This folder is no longer available. Choose another folder.</p>}
+        <RootPicker projects={available} select={select} />
+      </>}
+    {picker && <RootPicker projects={available} select={select} onClose={() => setPicker(false)} />}
+  </section>;
+}
 
-  const maxTerminalHeight = useMemo(
-    () => clampTerminalHeight(Number.MAX_SAFE_INTEGER, containerHeight || undefined),
-    [containerHeight],
-  );
-  const effectiveTerminalHeight = clampTerminalHeight(terminalHeight, containerHeight || undefined);
-
-  return (
-    <div
-      className="ide-stage"
-      data-ide-active={active ? "true" : "false"}
-      data-ide-narrow={active && narrow ? "true" : undefined}
-    >
-      {active ? (
-        <div className="ide-toolbar" role="toolbar" aria-label="IDE workspace panes">
-          {narrow ? (
-            <div className="ide-narrow-tabs" role="tablist" aria-label="IDE panes">
-              {NARROW_TABS.map((pane) => {
-                const selected = narrowPane === pane.id;
-                const icon =
-                  pane.id === "explorer" ? <FolderTree size={14} aria-hidden />
-                  : pane.id === "editor" ? <FileCode2 size={14} aria-hidden />
-                  : pane.id === "terminal" ? <SquareTerminal size={14} aria-hidden />
-                  : <MessageSquare size={14} aria-hidden />;
-                return (
-                  <NativeButton
-                    key={pane.id}
-                    variant="ghost"
-                    size="sm"
-                    role="tab"
-                    className="ide-narrow-tab"
-                    icon={icon}
-                    aria-selected={selected}
-                    data-active={selected || undefined}
-                    onClick={() => setNarrowPane(pane.id)}
-                  >
-                    {pane.label}
-                  </NativeButton>
-                );
-              })}
-            </div>
-          ) : (
-            <>
-              <NativeButton
-                variant="ghost"
-                size="sm"
-                className="ide-toolbar-btn"
-                icon={<FolderTree size={14} aria-hidden />}
-                aria-pressed={explorerOpen}
-                data-active={explorerOpen || undefined}
-                onClick={() => setExplorerOpen((open) => !open)}
-              >
-                Explorer
-              </NativeButton>
-              <NativeButton
-                variant="ghost"
-                size="sm"
-                className="ide-toolbar-btn"
-                icon={<SquareTerminal size={14} aria-hidden />}
-                aria-pressed={terminalOpen}
-                data-active={terminalOpen || undefined}
-                onClick={() => setTerminalOpen((open) => !open)}
-              >
-                Terminal
-              </NativeButton>
-              <NativeButton
-                variant="ghost"
-                size="sm"
-                className="ide-toolbar-btn"
-                icon={<MessageSquare size={14} aria-hidden />}
-                aria-pressed={dock === "docked"}
-                data-active={dock === "docked" || undefined}
-                onClick={onToggleDock}
-              >
-                Thread
-              </NativeButton>
-            </>
-          )}
-        </div>
-      ) : null}
-
-      <div className="ide-grid">
-        {showExplorer ? (
-          <aside className="ide-explorer-pane" aria-label="Explorer">
-            <Explorer route={route} embedded />
-          </aside>
-        ) : null}
-
-        {showCenter ? (
-          <section ref={centerRef} className="ide-center-pane" aria-label="Editor and terminal">
-            {showEditor ? (
-              <div className="ide-editor-pane">
-                {fileTabs.length > 0 ? (
-                  <div className="ide-tabbar" role="tablist" aria-label="Open files">
-                    {fileTabs.map((tab) => {
-                      const info = fileTabInfo(tab);
-                      const selected = tab === activeFileTab;
-                      return (
-                        <div
-                          key={tab}
-                          className="ide-tab"
-                          data-active={selected || undefined}
-                        >
-                          <button
-                            type="button"
-                            role="tab"
-                            className="ide-tab-btn"
-                            aria-selected={selected}
-                            title={info.title}
-                            onClick={() => openPanelTab(tab)}
-                          >
-                            {info.label}
-                          </button>
-                          <button
-                            type="button"
-                            className="ide-tab-close"
-                            aria-label={`Close ${info.label}`}
-                            onClick={() => closePanelTab(tab)}
-                          >
-                            <X size={12} aria-hidden />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : null}
-                <div className="ide-editor-body">
-                  {activeFileTab ? (
-                    <FileTab key={activeFileTab} id={activeFileTab} threadId={activeThreadId} />
-                  ) : (
-                    <div className="ide-empty">
-                      <p className="ide-empty-text">Select a file from Explorer to open it here.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : null}
-
-            {showEditor && showTerminal && !narrow ? (
-              <TerminalResizer
-                height={effectiveTerminalHeight}
-                min={TERMINAL_MIN_HEIGHT}
-                max={maxTerminalHeight}
-                onResize={(next) => setTerminalHeight(next)}
-                onCommit={(next) => {
-                  const clamped = clampTerminalHeight(next, containerHeight || undefined);
-                  setTerminalHeight(clamped);
-                  writeStoredTerminalHeight(clamped);
-                }}
-                onReset={() => {
-                  const resetHeight = clampTerminalHeight(TERMINAL_DEFAULT_HEIGHT, containerHeight || undefined);
-                  setTerminalHeight(resetHeight);
-                  writeStoredTerminalHeight(resetHeight);
-                }}
-              />
-            ) : null}
-
-            {showTerminal ? (
-              <section
-                className="ide-terminal-pane"
-                aria-label="Terminal"
-                style={!narrow ? { flexBasis: `${effectiveTerminalHeight}px`, height: `${effectiveTerminalHeight}px` } : undefined}
-              >
-                {activeThreadId ? (
-                  <TerminalDrawerBody
-                    threadId={activeThreadId}
-                    embedded
-                    paneHeight={narrow ? undefined : effectiveTerminalHeight}
-                    onClose={() => {
-                      if (narrow) setNarrowPane("editor");
-                      else setTerminalOpen(false);
-                    }}
-                  />
-                ) : (
-                  <div className="ide-empty">
-                    <p className="ide-empty-text">Open a thread to start an integrated terminal.</p>
-                  </div>
-                )}
-              </section>
-            ) : null}
-          </section>
-        ) : null}
-
-        <div
-          className="ide-thread-pane"
-          data-ide-thread-hidden={active && !showThread ? "true" : undefined}
-        >
-          {children}
-        </div>
-      </div>
+function ProjectRoot({ project, choice, remember, switchFolder, request }: {
+  project: Project;
+  choice: Selection;
+  remember(next: Selection): void;
+  switchFolder(): void;
+  request: OpenCodeLocation | null;
+}) {
+  const { view, reload } = useRepos(project.id);
+  const repo = request ? request.repoId : choice.repo;
+  const repos = view?.repositories ?? [];
+  const selected = repos.find(row => row.id === repo);
+  const trusted = project.trusted && selected?.trusted !== false;
+  const [data, setData] = useState<{ repo?: string; rows: ExplorerWorktrees; refresh: number } | null>(null);
+  const [message, setMessage] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const rows = data?.repo === repo ? data?.rows : undefined;
+  const linkFocus = useLinkFocus(request);
+  const located = rows && request ? locate(rows.worktrees, request) : null;
+  const active = request ? located?.row : rows?.worktrees.find(row => choice.worktree ? row.id === choice.worktree : row.is_main);
+  const revision = active?.checkout_revision;
+  const noRevisions = active && active.read_only_reason !== "missing" &&
+    rows?.worktrees.every(row => !row.checkout_revision);
+  const stale = !request && !!choice.revision && choice.revision !== revision;
+  const root = useMemo(() => active && revision
+    ? { projectId: project.id, repoId: repo, worktreeId: active.id, revision }
+    : null, [active, revision, project.id, repo]);
+  useEffect(() => {
+    if (!trusted) return;
+    const ctrl = new AbortController();
+    setMessage("");
+    void codeRoots(project.id, repo, ctrl.signal).then(result => {
+      if (!ctrl.signal.aborted) setData({ repo, rows: result, refresh });
+    }).catch(error => {
+      if (!ctrl.signal.aborted) { setMessage(errorText(error)); setData(null); }
+    });
+    return () => ctrl.abort();
+  }, [project.id, repo, refresh, trusted]);
+  // The branch stream addresses primary-repository worktrees by project and checkout.
+  const watched = trusted && !stale && !repo && rows?.git && revision ? active?.id : undefined;
+  useEffect(() => {
+    if (!watched) return;
+    return followVcsBranch([[project.id, watched]], (event) => {
+      if (event.project_id !== project.id || event.worktree_id !== watched) return;
+      setData(previous => {
+        if (!previous || previous.repo) return previous;
+        const row = previous.rows.worktrees.find(item => item.id === watched);
+        if (!row || row.checkout_revision !== revision ||
+          (row.branch === event.branch && row.head === event.head && row.detached === event.detached)) return previous;
+        const worktrees = previous.rows.worktrees.map(item => item === row
+          ? { ...item, branch: event.branch, head: event.head, detached: event.detached } : item);
+        return { ...previous, rows: { ...previous.rows, worktrees } };
+      });
+    });
+  }, [project.id, watched, revision]);
+  useEffect(() => {
+    if (!root || stale || !trusted) return;
+    if (request && located) {
+      useIdeMode.setState({ location: null });
+      const session = sessionFor(root);
+      void session.open(located.path, true, linkJump(request, linkFocus.current));
+    }
+    if (request || !choice.revision) remember({ project: project.id, repo, worktree: root.worktreeId, revision: root.revision });
+  }, [root, request, located, linkFocus, stale, choice.revision, remember, project.id, repo, trusted]);
+  function refreshCheckout() {
+    if (root && !stale) sessionFor(root).refresh();
+    setRefresh(value => value + 1);
+  }
+  function choose(next: Selection) {
+    useIdeMode.setState({ location: null });
+    remember(next);
+  }
+  async function trust() {
+    try {
+      if (!project.trusted) useWorkspace.getState().putProject(await api.trustProject(project.id));
+      else if (selected) { await reposApi().trust(project.id, selected.id); reload(); }
+    } catch (error) { setMessage(errorText(error)); }
+  }
+  return <>
+    <div className="code-title">
+      <Button small tone="quiet" icon={<FolderOpen size={15} />} onClick={switchFolder} title={project.path}>{project.name}</Button>
+      {repos.length > 1 && <NativeSelect aria-label="Repository" value={repo || project.id}
+        options={repos.map(item => ({ label: item.name, value: item.id, disabled: !!item.clone }))}
+        onChange={id => choose({ project: project.id, repo: id === project.id ? undefined : id })} />}
+      {rows && rows.worktrees.length > 1 && <NativeSelect aria-label="Checkout" value={active?.id ?? ""}
+        options={rows.worktrees.map(row => ({ value: row.id, label: row.name, description: [row.branch ?? row.path, row.read_only_reason === "missing" ? "Missing" : row.read_only_reason === "locked" ? "Locked" : ""].filter(Boolean).join(" · "), disabled: !row.checkout_revision }))}
+        onChange={id => choose({ project: project.id, repo, worktree: id })} />}
+      <IconButton label="Refresh checkout" onClick={refreshCheckout}><RotateCw size={14} /></IconButton>
     </div>
-  );
+    {!trusted ? <div className="code-center"><h2>Trust this folder?</h2>
+      <p>{!project.trusted ? project.path : selected?.path}</p><p>Trust allows edits and shell commands here.</p>
+      {message && <p role="alert">{message}</p>}<Button onClick={() => void trust()}>Trust folder</Button></div>
+    : message || (rows && (!root || stale)) ? <div className="code-center">
+      <h2>{message || "Checkout unavailable"}</h2>
+      {!message && noRevisions && <p>Code needs a service that provides checkout revisions. Refresh the checkout. If this continues, update the Orbyn service.</p>}
+      <p>Editing paused. Unsaved changes stay in this window.</p>
+      <Button onClick={switchFolder}>Choose folder</Button>
+      {root && stale && <Button onClick={() => choose({ project: project.id, repo, worktree: root.worktreeId })}>Open replacement folder</Button>}
+      {request && <Button onClick={() => useIdeMode.setState({ location: null })}>Cancel</Button>}
+    </div>
+    : root && active && rows ? <Workbench key={rootKey(root)} session={sessionFor(root)} row={active} git={rows.git && !active.is_subfolder}
+      refreshed={data?.refresh ?? 0} refreshCheckout={refreshCheckout} />
+    : <p className="code-center" role="status">Opening folder…</p>}
+  </>;
 }

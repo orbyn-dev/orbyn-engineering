@@ -1,31 +1,9 @@
-use rusqlite::{Connection, params};
+mod baseline;
+
+use baseline::{apply, at_118};
+use rusqlite::Connection;
 
 use crate::{migrate, migrations::MIGRATIONS, store_sql as sql};
-
-fn at_118(conn: &Connection) {
-    conn.execute_batch(
-        "PRAGMA foreign_keys=ON;
-         CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
-    )
-    .unwrap();
-    for &(version, sql) in MIGRATIONS.iter().take_while(|(v, _)| *v <= 118) {
-        apply(conn, version, sql);
-    }
-    conn.execute_batch(
-        "INSERT INTO projects (id, name, path, is_git, created_at) VALUES ('p', 'Project', '/p', 1, 't');
-         INSERT INTO threads (id, project_id, title, engine, cwd, created_at, updated_at)
-         VALUES ('s', 'p', 'Existing session', 'codex', '/p', 't', 't');",
-    ).unwrap();
-}
-
-fn apply(conn: &Connection, version: i64, sql: &str) {
-    conn.execute_batch(sql).unwrap();
-    conn.execute(
-        "INSERT INTO schema_migrations VALUES (?1, ?2)",
-        params![version, format!("original-{version}")],
-    )
-    .unwrap();
-}
 
 const PLAN_SQL: [&str; 3] = [
     sql!("threads/session_plan_revisions.sql"),

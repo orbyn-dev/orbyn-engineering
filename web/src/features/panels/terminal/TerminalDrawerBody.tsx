@@ -327,7 +327,7 @@ export function TerminalDrawerBody({
       { label: "Copy all output", disabled: !there, onSelect: () => copyAll(group) },
       // The thread's own shell keeps blocks but the service does not list it as a terminal, so its tab's group is empty: clear `main`.
       ...clearAll.itemsFor(group.length === 0 ? [{ id: MAIN } as TerminalInfo] : group),
-      { label: "Watch only", selected: watching, onSelect: () => setWatching(!watching) },
+      { label: "Watch only", checkbox: true, selected: watching, onSelect: () => setWatching(!watching) },
       ...(embedded ? [
         { label: "Collapse terminal", icon: <ChevronDown size={14} aria-hidden />, onSelect: onClose },
       ] : []),

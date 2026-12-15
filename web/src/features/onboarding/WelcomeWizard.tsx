@@ -10,6 +10,7 @@ import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
+import { NoProjects } from "./NoProjects";
 import { WELCOME_STEPS } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -437,11 +438,6 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
  */
 export function WelcomeHost({ needsProject }: { needsProject: boolean }) {
   const step = useUi((state) => state.welcomeStep);
-  const welcomeDone = useUi((state) => state.welcomeDone);
-  const setWelcomeStep = useUi((state) => state.setWelcomeStep);
-  // A new device with nothing to work on opens the steps once.
-  useEffect(() => {
-    if (needsProject && !welcomeDone && useUi.getState().welcomeStep === null) setWelcomeStep(0);
-  }, [needsProject, welcomeDone, setWelcomeStep]);
-  return step === null ? null : <WelcomeWizard onClose={() => undefined} />;
+  if (step !== null) return <WelcomeWizard onClose={() => undefined} />;
+  return needsProject ? <NoProjects /> : null;
 }

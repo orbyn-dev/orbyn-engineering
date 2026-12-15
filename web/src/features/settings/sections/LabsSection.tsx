@@ -4,19 +4,10 @@ import { SettingGroup } from "../rows/SettingRow";
 import { Toggle } from "./parts";
 
 export function LabsSection() {
-  const multiline = useUi((state) => state.multilineRows);
   const meter = useUi((state) => state.contextMeter);
   const setPrefs = useUi((state) => state.setPrefs);
   return (
     <>
-      <SettingGroup title="Sidebar">
-        <Toggle
-          title={settingsLabel("labs-multiline-rows")}
-          description="Let thread titles in folders wrap."
-          on={multiline}
-          set={(on) => setPrefs({ multilineRows: on })}
-        />
-      </SettingGroup>
       <SettingGroup title="Legacy">
         <Toggle
           title={settingsLabel("labs-context-window-indicator")}

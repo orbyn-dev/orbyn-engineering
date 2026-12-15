@@ -6,6 +6,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import { isBotTab, isDynamicTab, isFileTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
+import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
 import { SaveChangesDialog } from "./editor/SaveChangesDialog";
@@ -58,6 +59,7 @@ export function PanelHost({
   maximized,
   botTabMeta,
   renderBotTab,
+  activitySections,
   onToggleMaximize,
   onReturn,
 }: {
@@ -69,6 +71,7 @@ export function PanelHost({
   maximized: boolean;
   botTabMeta?: (botId: string) => { label: string; icon: ReactNode } | null;
   renderBotTab?: (botId: string) => ReactNode;
+  activitySections?: ActivitySections;
   onToggleMaximize(): void;
   onReturn(): void;
 }) {
@@ -537,6 +540,7 @@ export function PanelHost({
               tab={tab}
               thread={thread}
               renderBotTab={renderBotTab}
+              activitySections={activitySections}
               repoName={target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined}
               onCloseTab={closeWithFocus}
             />

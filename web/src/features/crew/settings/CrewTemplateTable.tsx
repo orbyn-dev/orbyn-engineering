@@ -75,7 +75,7 @@ export function CrewTemplateTable({
           <div key={roleEntry.id} className="crew-template-row" role="row">
             <div className="crew-template-cell" role="cell" data-label="Role">
               <div className="crew-role-cell">
-                <BotFace role={toCanonicalBotRole(roleEntry.role)} size={24} halo animated={false} />
+                <BotFace role={toCanonicalBotRole(roleEntry.role)} phaseSeed={roleEntry.id} size={24} halo animated={false} />
                 <span className="crew-role-dot" data-role={roleEntry.role} aria-hidden />
                 <div className="crew-role-meta">
                   <input

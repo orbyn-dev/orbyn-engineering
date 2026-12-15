@@ -246,7 +246,7 @@ test("the Changes list opens another repository's changed file as that repositor
   // The tab names the repository and is the open one, and the editor holds that repository's text.
   const tab = page.getByRole("tab", { name: `notes.txt (${secondName})`, exact: true });
   await expect(tab).toBeVisible();
-  await expect(tab).toHaveAttribute("data-tab", repoFileTabId("notes.txt", secondRepoId));
+  await expect(panel.locator(".ctx-tab").filter({ has: tab })).toHaveAttribute("data-tab", repoFileTabId("notes.txt", secondRepoId));
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(panel.locator(".ctx-title b")).toHaveText(`notes.txt (${secondName})`);
   await expect(page.getByRole("textbox", { name: "Edit notes.txt" })).toHaveValue(SECOND_TEXT);

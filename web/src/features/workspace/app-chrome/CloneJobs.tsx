@@ -16,7 +16,10 @@ interface Tracked {
 const useClones = create<{ tracked: Tracked[] }>(() => ({ tracked: [] }));
 
 const put = (tracked: Tracked[]) => useClones.setState({ tracked });
-const running = () => useClones.getState().tracked.some(({ job }) => job.state === "running");
+// A fast clone can already be done in the initial response. Reconcile that
+// result once, after the picker closes, before choosing its destination.
+const pending = (job: CloneJob) => job.state === "running" || job.state === "done";
+const running = () => useClones.getState().tracked.some(({ job }) => pending(job));
 const fail = (cause: unknown) => useUi.getState().pushToast(toFailure(cause).message);
 
 function take(jobs: CloneJob[]) {
@@ -122,7 +125,7 @@ export function CloneJobs() {
     <div className="clone-jobs" role="group" aria-label="Project clones">
       {tracked.map(({ job }) => (
         <div key={job.id} className="toast clone-job">
-          {job.state === "running" ? (
+          {pending(job) ? (
             <>
               <span className="clone-job-text">Cloning {job.name ?? job.url}</span>
               <NativeButton size="sm" onClick={() => void api.cancelClone(job.id).catch(fail)}>

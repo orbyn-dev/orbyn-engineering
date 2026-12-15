@@ -30,7 +30,7 @@ for (const width of [375, 1280]) {
         await page.getByRole("menuitem", { name: "Session", exact: true }).click();
       } else await page.getByRole("button", { name: "Session", exact: true }).click();
     };
-    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     const edit = page.getByRole("dialog", { name: "Revise plan", exact: true });
     const revise = session.getByRole("button", { name: "Revise plan", exact: true });
     const save = edit.getByRole("button", { name: "Save revision" });

@@ -141,6 +141,16 @@ describe("ProjectFilter", () => {
     expect(option("Alpha")).toHaveAttribute("aria-selected", "false");
   });
 
+  it.each(["Skills", "Memory"])("opens %s for the highlighted project without changing the filter", (label) => {
+    render(<ProjectFilter projects={[alpha, beta]} />);
+    const { input } = open();
+    expect(screen.getByRole("button", { name: label })).toBeDisabled();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(window.location.hash).toBe("#/" + label.toLowerCase() + "?project=p1");
+    expect(useUi.getState().projectFilter).toEqual([]);
+  });
+
   it("clears the filter from All projects", () => {
     useUi.setState({ projectFilter: ["p2"] });
     render(<ProjectFilter projects={[alpha, beta]} />);

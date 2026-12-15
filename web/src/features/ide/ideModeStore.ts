@@ -1,11 +1,17 @@
+import { previousMode, remember } from "./session/codeRecovery";
 import { create } from "zustand";
 import { ideApi } from "./api";
-import type { IdeDockState, IdeMode, IdeOpenFileRequest, IdeSelectionHandoff, IdeStatus, ShellEvent } from "../../api/types";
+import type { IdeDockState, IdeMode, IdeSelectionHandoff, IdeStatus, ShellEvent } from "../../api/types";
 import { chipId, languageForPath, type FileChip } from "../../product/composer/composerContext";
 import { useComposerChips } from "../../product/state/composerChipStore";
 import { parseRoute } from "../../product/state/route";
 
+import { registerCodeNavigation, type OpenCodeLocation } from "../../product/state/navigation/codeNavigation";
+export type { OpenCodeLocation } from "../../product/state/navigation/codeNavigation";
+
 export interface IdeModeState {
+  location: OpenCodeLocation | null;
+  projectName: string | null;
   status: IdeStatus | null;
   localMode: IdeMode;
   localDock: IdeDockState;
@@ -14,7 +20,7 @@ export interface IdeModeState {
   setMode(mode: IdeMode, dock?: IdeDockState): Promise<void>;
   toggleMode(): Promise<void>;
   toggleDock(): boolean;
-  openInIde(req: IdeOpenFileRequest): Promise<void>;
+  openInIde(req: OpenCodeLocation): Promise<void>;
   applyEvent(event: ShellEvent): void;
 }
 
@@ -57,7 +63,9 @@ function activeThreadId(explicit: string | null): string | null {
 
 export const useIdeMode = create<IdeModeState>((set, get) => ({
   status: null,
-  localMode: "ade",
+  location: null,
+  projectName: null,
+  localMode: previousMode(),
   localDock: "docked",
   busy: false,
 
@@ -74,6 +82,7 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
   async setMode(mode, dock) {
     const current = get().status;
     if (!current?.available) {
+      remember("mode", mode);
       set((state) => ({
         localMode: mode,
         localDock: dock ?? state.localDock,
@@ -83,7 +92,7 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
     if (mode === "ade" && current.mode !== "ide" && dock === undefined) return;
     set({ busy: true });
     try {
-      const next = await ideApi.setMode({ mode, dock: dock ?? null });
+      const next = await ideApi.setMode({ mode, dock: mode === "ide" ? "hidden" : dock ?? null });
       set({ status: next });
     } catch {
       // Leave current mode intact when the service rejects or drops the request.
@@ -97,34 +106,16 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
     await state.setMode(effectiveMode(state) === "ide" ? "ade" : "ide");
   },
 
+  // Older saved keymaps may still dispatch this retired command.
   toggleDock() {
-    const { status, localMode, localDock, setMode } = get();
-    if (!status?.available) {
-      if (localMode !== "ide") return false;
-      set({ localDock: localDock === "docked" ? "hidden" : "docked" });
-      return true;
-    }
-    if (status.mode !== "ide") return false;
-    const composer = typeof document !== "undefined" ? document.querySelector<HTMLTextAreaElement>(".composer textarea") : null;
-    if (status.dock === "hidden") {
-      void setMode("ide", "docked").then(() => {
-        const input = typeof document !== "undefined" ? document.querySelector<HTMLTextAreaElement>(".composer textarea") : null;
-        input?.focus();
-      });
-      return true;
-    }
-    if (composer && document.activeElement !== composer) {
-      composer.focus();
-      return true;
-    }
-    void setMode("ide", "hidden");
-    return true;
+    return false;
   },
 
   async openInIde(req) {
     const current = get().status;
     if (!current?.available) {
-      set({ localMode: "ide" });
+      remember("mode", "ide");
+      set({ localMode: "ide", location: { ...req } });
       return;
     }
     set({ busy: true });
@@ -150,3 +141,5 @@ export const useIdeMode = create<IdeModeState>((set, get) => ({
     }
   },
 }));
+
+registerCodeNavigation((target) => useIdeMode.getState().openInIde(target));

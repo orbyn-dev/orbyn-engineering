@@ -1,47 +1,48 @@
-.sidebar-search.sidebar-toprow {
-  container: sidebar-search / inline-size;
-  font-size: var(--text-nav);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-.sidebar-search.sidebar-toprow .search-trigger {
-  flex: 1;
-  min-width: 0;
-}
-@container sidebar-search (max-width: 15em) {
-  .search-trigger kbd {
-    display: none;
-  }
-}
-@container sidebar-search (max-width: 11em) {
-  .search-trigger > svg {
-    display: none;
-  }
-  .sidebar-search.sidebar-toprow .search-trigger {
-    padding-inline: 4px;
-  }
-}
-.sidebar-new-btn {
-  width: 32px;
-  height: 32px;
+/* Pass 617. One main navigation list and one row per conversation. */
+.sidebar .nav-row,
+.sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+  min-height: 33px;
   flex: none;
-  border-radius: var(--radius-9);
-  background: var(--color-text);
-  color: var(--color-background);
-  display: inline-grid;
-  place-items: center;
-  text-decoration: none;
-  transition: opacity var(--m-fast) var(--m-io);
+  padding-inline: 9px;
+  gap: 9px;
+  font-size: var(--text-nav);
+  color: var(--color-textSoft);
+  border-radius: var(--radius-7);
 }
-.sidebar-new-btn:hover {
-  opacity: 0.9;
+.sidebar .sidebar-actions > button.nav-row {
+  text-align: start;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  appearance: none;
+  cursor: pointer;
 }
-.sidebar-new-btn:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+.sidebar .sidebar-actions > button.nav-row:hover { background: var(--color-rowHover); }
+.sidebar-actions kbd {
+  margin-inline-start: auto;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-label);
 }
+.sidebar .nav-row[aria-current="page"] {
+  font-weight: 550;
+  color: var(--color-text);
+}
+.sidebar-actions, .sidebar .sidebar-nav { gap: 2px; }
+.sidebar .sidebar-actions { display: flex; flex-direction: column; margin-bottom: 2px; }
+.workspace-tools .side-label { margin-block: 16px 6px; }
+.sidebar-foot-row { display: flex; flex-direction: column; }
+
+li[data-thread-item] { position: relative; }
+.sb-bot-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.sidebar .thread-row[data-nested] { padding-inline-start: 22px; }
 .sidebar-ws-disclosure .native-disclosure-head {
   min-height: 28px;
 }
@@ -82,55 +83,14 @@
   gap: 2px;
   margin: 0;
 }
-.sidebar-thread-filter {
-  display: inline-flex;
+.sidebar-ws-disclosure .native-disclosure-title {
+  display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--color-sunken);
+  gap: 9px;
 }
-/* The heading and its actions share the same edges as Working. Let the
-   filter take its own line before a narrow sidebar clips the Add button. */
-@container projects-heading (max-width: 18em) {
-  .side-label-tools.sidebar-proj-ctrls {
-    display: contents;
-  }
-  .sidebar-proj-hd > span:first-child {
-    margin-right: auto;
-  }
-  .sidebar-thread-filter {
-    order: 1;
-    flex-basis: 100%;
-  }
-  .sidebar-filter-tab {
-    flex: 1;
-  }
-}
-.sidebar-filter-tab {
-  min-height: 20px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-muted);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
-}
-.sidebar-filter-tab:hover {
-  color: var(--color-textSoft);
-}
-.sidebar-filter-tab[aria-selected="true"] {
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
-  color: var(--color-text);
-  box-shadow: 0 1px 2px var(--color-shadow);
-}
-.sidebar-filter-tab:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -1px;
+.sidebar-ws-disclosure .native-disclosure-chevron {
+  order: 2;
+  margin-inline-start: auto;
 }
 .sidebar-hd-ic {
   display: inline-grid;
@@ -163,22 +123,25 @@
   outline: 2px solid var(--color-focus);
   outline-offset: -1px;
 }
-.explorer-embedded-tools {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
-  padding: 0 8px 4px;
+.sidebar-proj-hd .project-filter {
+  flex: 1;
+  min-width: 0;
 }
-.explorer-embedded-actions {
+.sidebar-proj-hd .project-scope {
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 2px;
+  gap: 5px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-new-btn {
-  width: 38px;
-  height: 38px;
+.project-scope-name {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
+.project-scope > svg { flex: none; }
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-disclosure .native-disclosure-head,
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
   min-height: 34px;
@@ -220,3 +183,34 @@
   padding: 0;
   background: linear-gradient(var(--row-state), var(--row-state)), var(--color-sidebar);
 }
+
+.project-resources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px 2px;
+  border-top: 1px solid var(--color-border);
+}
+.project-resources span {
+  grid-column: 1 / -1;
+  padding-inline: 6px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-resources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-textSoft);
+}
+.project-resources button:enabled:hover { background: var(--color-rowHover); }
+.project-resources button:disabled { opacity: 0.6; }

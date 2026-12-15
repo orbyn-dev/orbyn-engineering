@@ -177,6 +177,7 @@ export function FolderHeader({
   return (
     <li
       className="folder-head"
+      data-empty={count === 0 || undefined}
       data-file-over={drop.over || undefined}
       {...drop.handlers}
     >
@@ -208,8 +209,8 @@ export function FolderHeader({
       <a
         className="icon-btn folder-new"
         href={routeHref({ name: "new", projectId: project.id })}
-        aria-label={`New thread in ${project.name}`}
-        title={`New thread in ${project.name}`}
+        aria-label={`New chat in ${project.name}`}
+        title={`New chat in ${project.name}`}
       >
         <Plus size={14} aria-hidden />
       </a>

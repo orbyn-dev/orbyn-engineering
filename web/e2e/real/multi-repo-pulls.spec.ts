@@ -232,7 +232,7 @@ test("the header Git menu pushes the picked repository to its own remote, and th
   await expect(header.getByRole("button", { name: `Repository: ${secondName}`, exact: true })).toBeVisible();
   await gitButton.click();
   const secondMenu = page.getByRole("menu", { name: "Git actions" });
-  await expect(secondMenu.locator(".menu-heading")).toContainText(secondName);
+  await expect(secondMenu.getByText(secondName, { exact: true })).toBeVisible();
   await secondMenu.getByRole("menuitem", { name: "Push", exact: true }).click();
   const secondDialog = page.getByRole("dialog", { name: "Push", exact: true });
   await expect(secondDialog).toContainText(`Acts on ${secondName} only.`);
@@ -273,10 +273,10 @@ test("Review in the second repository's Git menu reviews that repository's pull 
   expect((await answered).status()).toBeLessThan(300);
   await expect(dialog).toHaveCount(0);
   // The stand-in forge saw one review, an approval with that note, on the second repository's pull request only.
-  const reviews = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "review");
-  expect(reviews.map((call) => call[2])).toEqual([String(SECOND_PULL)]);
-  expect(service.ghPull(SECOND_PULL)).toMatchObject({ reviewed: "--approve", reviewBody: "Looks right." });
-  expect(service.ghPull(PRIMARY_PULL).reviewed).toBeUndefined();
+  const reviews = service.ghCalls().filter((call) => call[0] === "api" && call[2] === "POST" && call[3]?.endsWith("/reviews"));
+  expect(reviews.map((call) => call[3])).toEqual([`repos/{owner}/{repo}/pulls/${SECOND_PULL}/reviews`]);
+  expect(service.ghPull(SECOND_PULL).submitted).toEqual({ commit_id: "aaaaaaa", event: "APPROVE", body: "Looks right.", comments: [] });
+  expect(service.ghPull(PRIMARY_PULL).submitted).toBeUndefined();
 });
 
 test("the second repository's Git menu names its open pull request and merges it with that repository's repo_id", async ({ page }) => {
@@ -300,7 +300,7 @@ test("the second repository's Git menu names its open pull request and merges it
   await expect(secondGroup).toBeVisible({ timeout: 30_000 });
   await secondGroup.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
   const menu = page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true });
-  await expect(menu.locator(".menu-heading")).toContainText(secondName);
+  await expect(menu).toContainText(`${secondName} · ${threadBranch}`);
   const pull = menu.getByRole("menuitem", { name: new RegExp(`Pull request #${SECOND_PULL}`) });
   await expect(pull).toBeVisible();
   await expect(pull).toBeDisabled();

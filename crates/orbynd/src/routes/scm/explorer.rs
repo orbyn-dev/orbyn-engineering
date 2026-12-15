@@ -37,12 +37,27 @@ pub fn routes() -> Router<AppState> {
 async fn file_action(
     State(state): State<AppState>,
     Path((id, worktree)): Path<(String, String)>,
+    Query(query): Params,
     ApiJson(action): ApiJson<ExplorerFileAction>,
 ) -> ApiResult<impl IntoResponse> {
-    state
-        .core
-        .explorer_file_action(&id, &worktree, &action, LOCAL_USER)
-        .await?;
+    if let Some(revision) = query.get("checkout_revision") {
+        state
+            .core
+            .code_checkout(&id, &worktree, repo_id_of(&query), revision)
+            .await?
+            .file_action(action, LOCAL_USER)
+            .await?;
+    } else {
+        if repo_id_of(&query).is_some() {
+            return Err(
+                CoreError::Invalid("Reopen the checkout before changing files.".into()).into(),
+            );
+        }
+        state
+            .core
+            .explorer_file_action(&id, &worktree, &action, LOCAL_USER)
+            .await?;
+    }
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -107,6 +122,13 @@ async fn tree(
     let path = param(&query, "path");
     let filter = param(&query, "filter");
     let refresh = refresh_of(&query);
+    if let Some(revision) = query.get("checkout_revision") {
+        let checkout = state
+            .core
+            .code_checkout(&id, &worktree, repo_id_of(&query), revision)
+            .await?;
+        return Ok(Json(checkout.tree(path, filter, refresh).await?));
+    }
     Ok(Json(
         orbyn_core::in_repo(
             repo_id_of(&query),

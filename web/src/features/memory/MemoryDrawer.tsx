@@ -70,7 +70,7 @@ export function MemoryDrawer({
 
   const saveEdit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!onUpdate || busy) return;
+    if (!onUpdate || busy || readOnly) return;
     if (!title.trim()) {
       setError("Title cannot be empty.");
       return;
@@ -110,6 +110,11 @@ export function MemoryDrawer({
 
   const scopeText = entry.scope === "project" ? (projectName ? `This project (${projectName})` : "This project") : "Personal";
   const savedByText = entry.saved_by === "user" ? "You" : entry.saved_by;
+  const changes = [
+    { field: "Title", before: entry.title, after: title.trim() },
+    { field: "Lesson", before: entry.lesson, after: lesson.trim() },
+    { field: "Why", before: entry.why, after: why.trim() },
+  ].filter(({ before, after }) => before !== after);
 
   return (
     <aside className="mem-drawer" data-inline={inline || undefined} aria-label={entry.title}>
@@ -126,6 +131,7 @@ export function MemoryDrawer({
       <div className="mem-drawer-body">
         {editing ? (
           <form className="mem-form" onSubmit={(event) => void saveEdit(event)}>
+            <p className="mem-row-meta">{scopeText} · Saved by {savedByText}</p>
             <Field label="Title">
               {(props) => (
                 <input
@@ -161,16 +167,28 @@ export function MemoryDrawer({
                 />
               )}
             </Field>
+            {changes.length ? (
+              <details className="mem-preview-changes">
+                <summary>Preview changes ({changes.length})</summary>
+                {changes.map(({ field, before, after }) => (
+                  <section key={field}>
+                    <h3>{field}</h3>
+                    <p><b>Before</b> {before || "Empty"}</p>
+                    <p><b>After</b> {after || "Empty"}</p>
+                  </section>
+                ))}
+              </details>
+            ) : null}
             {error ? (
               <p className="field-error" role="alert">
                 {error}
               </p>
             ) : null}
             <div className="mem-drawer-actions">
-              <NativeButton size="sm" variant="secondary" onClick={() => setEditing(false)} disabled={busy}>
+              <NativeButton size="sm" variant="secondary" onClick={() => { setTitle(entry.title); setLesson(entry.lesson); setWhy(entry.why); setError(null); setEditing(false); }} disabled={busy}>
                 Cancel
               </NativeButton>
-              <NativeButton size="sm" type="submit" variant="primary" busy={busy}>
+              <NativeButton size="sm" type="submit" variant="primary" busy={busy} disabled={readOnly}>
                 Save changes
               </NativeButton>
             </div>
@@ -252,7 +270,7 @@ export function MemoryDrawer({
  * Thread top-bar button to open the Memory view.
  */
 export function ThreadMemoryButton({
-  projectId: _projectId,
+  projectId,
   projectName: _projectName,
 }: {
   projectId: string;
@@ -264,7 +282,7 @@ export function ThreadMemoryButton({
       variant="ghost"
       className="mem-thread-btn"
       icon={<Brain size={15} strokeWidth={1.5} aria-hidden />}
-      onClick={() => navigate({ name: "memory" })}
+      onClick={() => navigate({ name: "memory", projectId })}
     >
       Memory
     </NativeButton>

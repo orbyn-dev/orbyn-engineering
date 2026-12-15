@@ -1,12 +1,11 @@
-import { ChevronLeft, ChevronRight, PanelLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight, PanelLeft, Scan } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
 import { SyncTitleButton, useSignedInAccount } from "../features/account";
-import { IdeModeSwitch } from "../features/ide";
+import { IdeModeSwitch, useIdeMode } from "../features/ide";
 import { attentionRank, EnvironmentIdentity } from "../features/workspace";
 import { useAsync } from "../lib/useAsync";
-import { useReadingNav } from "./readingNav";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
 import { togglePhoneSidebar, toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
 import type { LayoutWidth } from "../lib/useLayout";
@@ -14,6 +13,7 @@ import { useUi } from "../product/state/ui";
 import { Logo } from "../product/ui/Logo";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
 import { useWorkspace } from "../product/state/workspace";
+import { useFocusView } from "./focusView";
 import { goBack, goForward, useNavHistory } from "./navHistory";
 import { attachBarDrag } from "./barDrag";
 import { WindowControls } from "./WindowControls";
@@ -27,13 +27,14 @@ const INTERACTIVE =
  * would swallow clicks on the page's buttons beneath. The drag layer therefore takes the
  * pointer only while nothing interactive is under it.
  */
-function useDragStrip(layer: React.RefObject<HTMLDivElement | null>) {
+function useDragStrip(layer: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
   useEffect(() => {
+    if (!enabled) { layer.current?.removeAttribute("data-hot"); return; }
     const onMove = (event: PointerEvent) => {
       const node = layer.current;
       if (!node) return;
       const strip = node.getBoundingClientRect();
-      if (event.clientY < strip.top || event.clientY > strip.bottom) {
+      if (event.buttons || event.clientY < strip.top || event.clientY > strip.bottom) {
         node.removeAttribute("data-hot");
         return;
       }
@@ -45,7 +46,7 @@ function useDragStrip(layer: React.RefObject<HTMLDivElement | null>) {
     };
     document.addEventListener("pointermove", onMove, { passive: true });
     return () => document.removeEventListener("pointermove", onMove);
-  }, [layer]);
+  }, [layer, enabled]);
 }
 
 /**
@@ -111,16 +112,16 @@ function useWaitingCount(): number {
 }
 
 /** The window's top line: the brand, the page it is on and page-level status. */
-export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean }) {
+export function TitleBar({ layout, navShown, drawerNav, code = false, settings = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; code?: boolean; settings?: boolean }) {
+  const projectName = useIdeMode((state) => state.projectName);
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? small;
   const frame = useWindowFrame();
   const lights = frame === "lights";
   const controls = frame === "controls";
+  const focusView = useFocusView();
   const toggleSidebar = useUi((state) => state.toggleSidebar);
-  const reading = useUi((state) => state.workspaceLayout === "reading");
-  const toggleReadingNav = useReadingNav((state) => state.toggle);
   const ledger = useUi((state) => state.workspaceLayout === "ledger");
   const waiting = useWaitingCount();
   const account = useSignedInAccount();
@@ -146,7 +147,7 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
 
   const trail = useNavHistory();
   const dragLayer = useRef<HTMLDivElement>(null);
-  useDragStrip(dragLayer);
+  useDragStrip(dragLayer, !!frame);
   // The integrated bar drags the window where the system bar is gone: macOS traffic lights and Windows controls.
   useEffect(() => (frame && dragLayer.current ? attachBarDrag(dragLayer.current) : undefined), [frame]);
   // Windows draws a 40 px bar of its own above the sidebar and the page: the root says so, and styles/windowFrame.css follows it.
@@ -158,6 +159,15 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
   }, [controls]);
   const end = useRef<HTMLSpanElement>(null);
   useBarEndWidth(end);
+  const toggleNavigation = () => {
+    if (focusView.active) {
+      focusView.leave();
+      if (!phone && !useDrawer && !useUi.getState().sidebarCollapsed) return;
+    }
+    if (phone) togglePhoneSidebar(false);
+    else if (useDrawer) toggleSidebarDrawer();
+    else toggleSidebar();
+  };
   const sidebarLabel = shown ? "Hide sidebar" : "Show sidebar";
   // A command the saved keys do not name keeps its built-in key; one they remove has none, so its title says no key.
   const titled = (label: string, command: string, builtIn: string) => {
@@ -172,48 +182,45 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
   // One 44px bar in every layout (the v60 frames): it floats over the top of the page, where the page's own header
   // carries the title, chips and actions on the same centre line, with the sidebar shown or not. Only the phone,
   // whose sidebar has the page to itself, gives the bar a row of its own, and it holds the buttons alone.
-  const row = phone;
+  const row = phone || (code && !controls);
   return (
     <header className="titlebar"
       aria-label="Window bar"
-      data-nav={shown && !useDrawer && !(reading && !phone) ? "shown" : "hidden"}
+      data-nav={shown && !useDrawer ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
       data-frame={controls ? "windows" : undefined}
     >
       <div ref={dragLayer} className="titlebar-drag" aria-hidden />
       {lights ? <span className="titlebar-lights" aria-hidden /> : null}
-      <button
-        type="button"
-        className="tbi"
-        aria-label={sidebarLabel}
-        title={sidebarTitle}
-        aria-expanded={shown}
-        data-sidebar-toggle
-        onClick={
-          phone
-            ? // The phone draws the sidebar as its home page and as a full-screen sheet over any other
-              // page: this closes the sheet, leaves the home page where the sidebar already is, or opens
-              // the sheet over the page, so the places in it are reachable from anywhere. The sidebar
-              // shortcut runs the same function.
-              () => togglePhoneSidebar(shown)
-            : useDrawer
-              ? // On a small window (or medium Settings) it is a drawer over the page.
-                toggleSidebarDrawer
-              : reading
-                ? toggleReadingNav
-                : toggleSidebar
-        }
-      >
-        <PanelLeft size={16} aria-hidden />
-      </button>
+      {!code && !settings ? (
+        <>
+          <button type="button" className="tbi" aria-label={sidebarLabel} title={sidebarTitle}
+            aria-expanded={shown} data-sidebar-toggle
+            onClick={toggleNavigation}>
+            <PanelLeft size={16} aria-hidden />
+          </button>
+          {!phone && !useDrawer ? (
+            <button type="button" className="tbi" aria-label="Focus view" aria-pressed={focusView.active}
+              title={titled(focusView.active ? "Exit Focus view" : "Focus view", "focus.toggle", "mod+alt+f")}
+              onClick={focusView.toggle}><Scan size={16} aria-hidden /></button>
+          ) : null}
+        </>
+      ) : null}
+      {!code ? <>
       <button type="button" className="tbi" aria-label="Back" title={backTitle} aria-disabled={!trail.back} data-dim={!trail.back || undefined} onClick={() => trail.back && goBack()}>
         <ChevronLeft size={16} aria-hidden />
       </button>
       <button type="button" className="tbi" aria-label="Forward" title={forwardTitle} aria-disabled={!trail.forward} data-dim={!trail.forward || undefined} onClick={() => trail.forward && goForward()}>
         <ChevronRight size={16} aria-hidden />
       </button>
-      {controls ? (
+      </> : null}
+      {code ? (
+        <span className="code-project-title" title={projectName ?? "Orbyn Engineering"}>
+          <Logo size={20} />
+          <span>{projectName ?? "Orbyn Engineering"}</span>
+        </span>
+      ) : controls ? (
         <span className="titlebar-brand">
           <Logo size={20} />
           Orbyn Engineering
@@ -222,14 +229,14 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
       <span ref={end} className="titlebar-end">
         {account && (small || phone) ? <SyncTitleButton view={account.view} reload={account.reload} /> : null}
         <EnvironmentIdentity />
-        {ledger && waiting > 0 ? (
+        {!code && ledger && waiting > 0 ? (
           <span className="titlebar-waiting" role="status">
             <span className="status-dot" aria-hidden />
             {waiting} waiting on you
           </span>
         ) : null}
-        <IdeModeSwitch />
-        {controls ? <WindowMenu /> : null}
+        {!settings ? <IdeModeSwitch /> : null}
+        {controls ? <WindowMenu code={code} /> : null}
         {controls ? <WindowControls /> : null}
       </span>
     </header>

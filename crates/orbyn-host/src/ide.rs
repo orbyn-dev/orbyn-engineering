@@ -96,7 +96,9 @@ impl IdeState {
                 return Err(CoreError::Invalid(IDE_UNAVAILABLE_REASON.to_owned()));
             }
             status.mode = req.mode;
-            if let Some(dock) = req.dock {
+            if req.mode == IdeMode::Ide {
+                status.dock = IdeDockState::Hidden;
+            } else if let Some(dock) = req.dock {
                 status.dock = dock;
             }
             status.clone()
@@ -136,6 +138,7 @@ impl IdeState {
             let mode_changed = switch && status.mode != IdeMode::Ide;
             if switch {
                 status.mode = IdeMode::Ide;
+                status.dock = IdeDockState::Hidden;
             }
             (status.clone(), mode_changed)
         };

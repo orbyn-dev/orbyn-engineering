@@ -82,6 +82,17 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     current.moved = true;
     // Do not cancel `afterOutsideClick` on popover unmount: non-Presence callers unmount
     // synchronously inside `close()` while the trigger stays connected and expects focus return.
+    // A nested picker returns to its field in the still-open parent. The page-level
+    // fallback intentionally skips all popovers, including that parent.
+    const trigger = getTrigger?.();
+    const owner = markedRoot.current?.dataset.popoverOwner;
+    if (
+      (cause === "select" || cause === "escape") && owner && trigger && popoverRoots.get(owner)?.contains(trigger) &&
+      !trigger.closest("[inert], [hidden], [data-closing]")
+    ) {
+      trigger.focus();
+      if (document.activeElement === trigger) return close();
+    }
     moveFocus(focusReturn, cause, target);
     close();
   }, []);

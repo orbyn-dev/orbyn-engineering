@@ -128,6 +128,8 @@ test.afterAll(async () => {
 });
 
 test.describe("create", () => {
+  const attribution = "Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
+
   test("one issueCreate carries the trimmed title, description, label ids and assignee, and the issue reads back", async () => {
     const title = unique("Create everything");
     const from = linear.requests.length;
@@ -150,7 +152,7 @@ test.describe("create", () => {
       input: {
         teamId: ENG_TEAM_ID,
         title,
-        description: "Describe it.\n\nWith a second paragraph.",
+        description: "Describe it.\n\nWith a second paragraph.\n\n" + attribution,
         labelIds: ["label-ui", "label-docs"],
         assigneeId: ENG_CY,
       },
@@ -163,7 +165,7 @@ test.describe("create", () => {
       tracker: "linear",
       scope: SCOPE,
       title,
-      body: "Describe it.\n\nWith a second paragraph.",
+      body: "Describe it.\n\nWith a second paragraph.\n\n" + attribution,
       comments: [],
     });
     expect(created.key).toMatch(/^ENG-\d+$/);
@@ -186,9 +188,9 @@ test.describe("create", () => {
     const created = await service.api<IssueAnswer>("POST", "/api/issues/item/create", { tracker: "linear", scope: SCOPE, title });
     expect(operationsSince(from)).toEqual(["OrbynTeamId", "OrbynIssueCreate"]);
     expect(withOperation(from, "OrbynIssueCreate")[0]?.variables).toEqual({
-      input: { teamId: ENG_TEAM_ID, title, description: "", labelIds: [] },
+      input: { teamId: ENG_TEAM_ID, title, description: attribution, labelIds: [] },
     });
-    expect(created).toMatchObject({ title, body: "", labels: [], assignees: [] });
+    expect(created).toMatchObject({ title, body: attribution, labels: [], assignees: [] });
     expect(stored(created.key)?.assignee ?? null).toBeNull();
   });
 

@@ -88,15 +88,16 @@ for (const layout of ["console", "ledger"] as const) {
   });
 }
 
-/** The settings overlay: "Find a setting" starts 12px under the 44px bar, with nothing but the bar in the bar's row. */
-test("the settings search sits 12px below the title bar", async ({ page }) => {
+test("Settings places Back below the title bar and search below Back", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/settings/general");
   const search = page.getByRole("searchbox", { name: "Search settings" });
   await expect(search).toBeVisible();
   const field = await page.locator(".settings-search").boundingBox();
-  expect(field?.y).toBeCloseTo(56, 0);
+  const back = await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Back", exact: true }).boundingBox();
+  expect(back?.y).toBeCloseTo(56, 0);
+  expect(field?.y).toBeCloseTo(back!.y + back!.height + 10, 0);
 });
 
 /** shell-ledger: thread titles win over the project chip on a narrow row, and a row stays one line. */
@@ -124,8 +125,23 @@ test.describe("a narrow touch sidebar", () => {
     await expect(sidebar).toHaveCSS("width", "180px");
     const add = sidebar.getByRole("button", { name: "Add project", exact: true });
     await add.tap({ trial: true });
-    const filter = sidebar.getByRole("tablist", { name: "Thread filter" });
-    expect((await filter.boundingBox())!.y).toBeGreaterThan((await add.boundingBox())!.y);
+    const scope = sidebar.getByRole("button", { name: "Filter threads by project", exact: true });
+    const active = sidebar.getByRole("button", { name: "Active chats only" });
+    await scope.tap({ trial: true });
+    await active.tap({ trial: true });
+    const scopeBox = await scope.boundingBox();
+    const activeBox = await active.boundingBox();
+    const addBox = await add.boundingBox();
+    expect(scopeBox!.x + scopeBox!.width).toBeLessThanOrEqual(activeBox!.x);
+    expect(activeBox!.x + activeBox!.width).toBeLessThanOrEqual(addBox!.x);
+    expect(activeBox!.y + activeBox!.height / 2).toBeCloseTo(addBox!.y + addBox!.height / 2, 0);
+    await expect(active).toHaveAttribute("aria-pressed", "false");
+    await active.tap();
+    await expect(active).toHaveAttribute("aria-pressed", "true");
+    await expect(sidebar.getByRole("link", { name: /^Review trust for vendor-sdk/ })).toBeHidden();
+    await active.tap();
+    await expect(active).toHaveAttribute("aria-pressed", "false");
+    await expect(sidebar.locator('[data-thread-item="t-done"]')).toBeVisible();
     const plus = sidebar.locator(".folder-new").first();
     await expect(plus).toHaveCSS("opacity", "1");
     await plus.tap({ trial: true });
@@ -146,6 +162,30 @@ test.describe("a narrow touch sidebar", () => {
     await expect(updates).toHaveCSS("height", "28px");
     expect(await updates.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
+});
+
+test("an empty project offers New chat before hover and by keyboard without covering the count", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ sidebarWidth: 180 })));
+  await page.route("**/api/projects", async (route) => {
+    const response = await route.fetch();
+    const projects = (await response.json()) as { id: string; trusted: boolean }[];
+    await route.fulfill({ response, json: projects.map((project) => (project.id === "p-new" ? { ...project, trusted: true } : project)) });
+  });
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  const head = page.locator('.folder-head:has(a[href="#/new/p-new"])');
+  const add = head.getByRole("link", { name: /^New chat in / });
+  const count = head.locator(".group-count");
+  await expect(count).toHaveText("0");
+  await expect(add).toHaveCSS("opacity", "1");
+  await expect(add).toHaveCSS("pointer-events", "auto");
+  const right = await count.evaluate((node) => node.getBoundingClientRect().right);
+  expect(right).toBeLessThan(await add.evaluate((node) => node.getBoundingClientRect().left));
+  await head.locator(".folder-toggle").focus();
+  await page.keyboard.press("Tab");
+  await expect(add).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/new\/p-new$/);
 });
 
 /** A hovered project row's plus never covers the project name. */
@@ -250,8 +290,11 @@ test("row actions show on hover and focus only, and leave the Tab order and the 
   await page.mouse.move(700, 400);
   await expect(open.getByRole("button", { name: "Settle thread" })).toBeHidden();
   // Keyboard focus on another row shows its own strip.
-  const other = page.locator(".thread-row:not([aria-current=page])").nth(2);
+  const other = page.locator("li[data-thread-item] .thread-row:not([aria-current=page])").nth(2);
   await other.focus();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  await expect(other).toBeFocused();
   await expect(other.locator(".row-action").first()).toBeVisible();
   // A multi-selected row shows them with no hover and no focus on it.
   await other.click({ modifiers: ["ControlOrMeta"] });

@@ -83,8 +83,8 @@ export function UsagePage() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true'], [role='menu'], [role='dialog']")) return;
       const next = { c: "cost", t: "tokens", l: "limits" }[event.key.toLowerCase()] as UsageMetric | undefined;
       if (next) setMetric(next);
     };
@@ -184,6 +184,8 @@ export function UsagePage() {
             className="usage-picker usage-env"
             aria-haspopup="menu"
             aria-label="Environment"
+            aria-expanded={envMenu !== null}
+            title={envLabel}
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               setEnvMenu({ x: rect.left, y: rect.bottom + 4 });
@@ -201,6 +203,7 @@ export function UsagePage() {
           <button
             type="button"
             className="usage-picker"
+            aria-expanded={menu !== null}
             aria-haspopup="menu"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();

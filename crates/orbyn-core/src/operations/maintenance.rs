@@ -165,7 +165,7 @@ impl Core {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             pid: std::process::id(),
             active_runs: self.runs.active_count(),
-            terminals: self.terminals.count(),
+            terminals: self.terminals.count() + self.code_terminals.count(),
             database: DatabaseStorage {
                 bytes,
                 reclaimable_bytes,

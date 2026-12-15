@@ -5,7 +5,10 @@ import { issuesApi, markNotOffered, useCommentRefused } from "../api";
 import type { IssueDetail } from "../contract";
 import { COMMENT_MAX, byteLength, commentProblem, routeAbsent } from "../model/edit";
 import type { IssueWriter } from "./IssueEdit";
-import { reasonOf } from "../model/model";
+import { useQueuePlace } from "../../../lib/useQueueReturn";
+import { reasonOf, refKey } from "../model/model";
+
+const issueDrafts = () => new Map<string, string>();
 
 /**
  * The comment box under an issue's comments, the way the issue page's other editors are drawn: a minimal inline form (no
@@ -21,7 +24,14 @@ import { reasonOf } from "../model/model";
  */
 export function CommentBox({ issue, write, writing }: { issue: IssueDetail; write: IssueWriter; writing: boolean }) {
   const refused = useCommentRefused();
-  const [draft, setDraft] = useState("");
+  const drafts = useQueuePlace(issueDrafts);
+  const key = refKey(issue);
+  const [draft, setDraft] = useState(() => drafts.get(key) ?? "");
+  const update = (value: string) => {
+    if (value) drafts.set(key, value);
+    else drafts.delete(key);
+    setDraft(value);
+  };
   const [error, setError] = useState<string | null>(null);
   const field = useId();
   const bytes = byteLength(draft);
@@ -40,7 +50,7 @@ export function CommentBox({ issue, write, writing }: { issue: IssueDetail; writ
         const posted = await issuesApi().comment(issue, text);
         return { ...issue, comments: [...issue.comments, posted], comment_count: issue.comment_count + 1 };
       });
-      if (done) setDraft("");
+      if (done && drafts.get(key) === text) update("");
     } catch (failure) {
       if (failure instanceof ApiFailure && routeAbsent(failure.status, failure.code, failure.message)) {
         markNotOffered("comment");
@@ -71,7 +81,7 @@ export function CommentBox({ issue, write, writing }: { issue: IssueDetail; writ
         value={draft}
         disabled={writing}
         aria-invalid={shown !== null || undefined}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => update(event.target.value)}
       />
       <div className="iss-edit-foot">
         <span className={over ? "iss-edit-count iss-edit-over" : near ? "iss-edit-count iss-edit-warn" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {COMMENT_MAX / 1024} KiB</span>

@@ -340,10 +340,12 @@ export function TerminalPanel({
           Reconnect
         </Button>
       ) : null}
-      {observe || (embedded && selection === null) ? null : (
+      {observe ? null : (
         <Button
           small
           tone="quiet"
+          className={embedded ? "term-add-selection" : undefined}
+          style={embedded && !selection ? { visibility: "hidden" } : undefined}
           disabled={selection === null}
           onClick={() => {
             if (!selection) return;

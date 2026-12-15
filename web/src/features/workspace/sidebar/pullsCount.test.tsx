@@ -34,12 +34,12 @@ const waitSettled = async () => {
   });
 };
 
-const row = () => screen.getByRole("link", { name: /^Pull requests/ });
+const row = () => screen.getByRole("link", { name: /^Reviews/ });
 
 describe("the Pull requests row of the left bar", () => {
   it("sidebar-pulls-count: ends in a bare number in the muted ink for the open pull requests waiting on the person", async () => {
     mock.reset("pulls");
-    render(<SidebarNav route={{ name: "home" }} ledger={false} />);
+    render(<SidebarNav route={{ name: "pulls" }} ledger={false} />);
     // In this list one pull request, in the second project's reading, asks the signed-in person for a review.
     const count = await waitFor(() => {
       const found = row().querySelector(".nav-count");
@@ -52,25 +52,25 @@ describe("the Pull requests row of the left bar", () => {
 
   it("sidebar-pulls-count-zero: shows no number when nothing waits on the person", async () => {
     mock.reset("pulls-none");
-    render(<SidebarNav route={{ name: "home" }} ledger={false} />);
-    await screen.findByRole("link", { name: "Pull requests" });
+    render(<SidebarNav route={{ name: "pulls" }} ledger={false} />);
+    await screen.findByRole("link", { name: "Reviews" });
     await waitSettled();
     expect(row().querySelector(".nav-count")).toBeNull();
-    expect(row()).toHaveAccessibleName("Pull requests");
+    expect(row()).toHaveAccessibleName("Reviews");
   });
 
   it("shows no number while the count is not known: the details never came", async () => {
     mock.reset("pulls-details-failed");
-    render(<SidebarNav route={{ name: "home" }} ledger={false} />);
-    await screen.findByRole("link", { name: "Pull requests" });
+    render(<SidebarNav route={{ name: "pulls" }} ledger={false} />);
+    await screen.findByRole("link", { name: "Reviews" });
     await waitSettled();
     expect(row().querySelector(".nav-count")).toBeNull();
   });
 
   it("shows no number while the person is signed out of the forge", async () => {
     mock.reset("pulls-signed-out");
-    render(<SidebarNav route={{ name: "home" }} ledger={false} />);
-    await screen.findByRole("link", { name: "Pull requests" });
+    render(<SidebarNav route={{ name: "pulls" }} ledger={false} />);
+    await screen.findByRole("link", { name: "Reviews" });
     await waitSettled();
     expect(row().querySelector(".nav-count")).toBeNull();
   });

@@ -286,9 +286,8 @@
   border-radius: var(--radius-xl);
   background: var(--color-background);
   color: var(--color-text);
-  box-shadow:
-    0 16px 48px var(--color-shadow),
-    0 0 0 1px var(--color-borderStrong);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 8px 24px var(--color-shadow);
   font-size: var(--text-small);
   box-sizing: border-box;
 }
@@ -320,6 +319,11 @@
 
 .ql-esc {
   flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--color-muted);
@@ -495,4 +499,11 @@
   background: var(--color-warnSoft);
   color: var(--color-warnText);
   font-size: var(--text-meta);
+}
+
+.ql-esc:hover { background: var(--color-rowHover); color: var(--color-text); }
+.ql-row:focus-visible, .ql-esc:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.ql-list { scroll-padding: 4px; overscroll-behavior: contain; }
+@media (prefers-reduced-motion: reduce) {
+  .ql-dialog .spin, .menubar-scroll .spin { animation: none; }
 }

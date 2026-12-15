@@ -273,9 +273,13 @@ test("opening the drawer reads the Android tools state and draws the controls it
   await expect(drawer.getByRole("switch", { name: "Bold text", exact: true })).toHaveCount(0);
 
   await drawer.getByRole("tab", { name: "Location", exact: true }).click();
-  const place = drawer.getByRole("combobox", { name: "Place", exact: true });
-  await expect(place).toHaveValue("None");
-  await expect(place.locator("option")).toHaveCount(PLACES.length + 1);
+  const place = drawer.getByRole("button", { name: "Place", exact: true });
+  await expect(place).toHaveText("None");
+  await place.click();
+  const choices = page.getByRole("listbox", { name: "Place" });
+  await expect(choices.getByRole("option")).toHaveText(["None", ...PLACES]);
+  await page.keyboard.press("Escape");
+  await expect(choices).toBeHidden();
   await expect(drawer.getByRole("textbox", { name: "Latitude", exact: true })).toHaveValue("");
   await expect(drawer.getByRole("textbox", { name: "Longitude", exact: true })).toHaveValue("");
   await expect(drawer.getByRole("button", { name: "Set", exact: true })).toBeDisabled();
@@ -347,11 +351,12 @@ test("a preset location sends geo fix with longitude before latitude", async ({ 
   const drawer = await openDrawer(page, panel);
   const writes = watchWrites(page);
   await drawer.getByRole("tab", { name: "Location", exact: true }).click();
-  const place = drawer.getByRole("combobox", { name: "Place", exact: true });
-  await expect(place).toHaveValue("None");
+  const place = drawer.getByRole("button", { name: "Place", exact: true });
+  await expect(place).toHaveText("None");
 
   const write = await changeOnce(page, writes, async () => {
-    await place.selectOption("London");
+    await place.click();
+    await page.getByRole("option", { name: "London", exact: true }).click();
   }, {
     type: "location",
     place: "London",
@@ -359,7 +364,7 @@ test("a preset location sends geo fix with longitude before latitude", async ({ 
 
   const readBack = (await write.response.json()) as DeviceToolsState;
   expect(readBack.location).toMatchObject({ place: "London", latitude: null, longitude: null });
-  await expect(place).toHaveValue("London");
+  await expect(place).toHaveText("London");
   // The service cannot read a location back, so it remembers the preset it set while coordinates stay empty.
   await expect(drawer.getByText("Unknown", { exact: true })).toBeVisible();
   await expectAdb("-s", SERIAL, "emu", "geo", "fix", "-0.1278", "51.5074");

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { send, settled, startProject, threadIdOf, type Service } from "../service";
+import { openExplorer, send, settled, startProject, threadIdOf, type Service } from "../service";
 
-test.describe("ADE <-> IDE mode (integrated built-in workspace)", () => {
+test.describe("Chat and integrated Code", () => {
   let service: Service;
   let projectId = "";
 
@@ -13,7 +13,7 @@ test.describe("ADE <-> IDE mode (integrated built-in workspace)", () => {
     await service?.stop();
   });
 
-  test("opens integrated IDE workspace immediately, opens README.md in editor, preserves live thread without reload, and has zero overflow at wide and narrow widths", async ({ page }) => {
+  test("Code opens README.md without a conversation pane and returns to the same chat without reloading at wide and narrow widths", async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1500, height: 900 });
     await page.goto(`${service.page}#/new/${projectId}`);
@@ -34,39 +34,23 @@ test.describe("ADE <-> IDE mode (integrated built-in workspace)", () => {
     await expect(group).toBeVisible({ timeout: 30_000 });
     await expect(group).not.toContainText("⌘");
 
-    await group.getByRole("button", { name: "IDE", exact: true }).click();
-
-    const stage = page.locator(".ide-stage");
-    await expect(stage).toHaveAttribute("data-ide-active", "true");
-    await expect(page.locator(".ide-fallback-notice")).toHaveCount(0);
-
-    // Verify no inline shortcut hints inside IDE toolbar or mode switch buttons.
-    const toolbar = page.getByRole("toolbar", { name: "IDE workspace panes" });
+    const explorer = await openExplorer(page, service.repo);
+    const stage = page.getByRole("region", { name: "Code workspace" });
+    const toolbar = stage.getByRole("navigation", { name: "Code tools" });
     await expect(toolbar).toBeVisible();
     await expect(toolbar).not.toContainText("⌘");
     await expect(toolbar).not.toContainText("Ctrl");
     await expect(toolbar.locator("kbd")).toHaveCount(0);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(await overflow()).toBe(false);
 
-    // Verify zero horizontal overflow at 1500px wide.
-    const wideOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    expect(wideOverflow).toBe(false);
-
-    // Open README.md from the integrated Explorer and verify it renders in the center Editor tab.
-    const explorerPane = page.locator(".ide-explorer-pane");
-    await expect(explorerPane).toBeVisible();
-    const readmeRow = explorerPane.getByRole("treeitem", { name: "README.md" }).first();
-    await expect(readmeRow).toBeVisible({ timeout: 15_000 });
-    await readmeRow.click();
-
-    const editorTab = page.locator(".ide-tabbar").getByRole("tab", { name: "README.md" });
-    await expect(editorTab).toBeVisible({ timeout: 15_000 });
+    await explorer.locator('.code-row[title="README.md"]').click();
+    const editorTab = stage.getByRole("tab", { name: "README.md" });
     await expect(editorTab).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator(".ide-editor-body")).toContainText("Repo", { timeout: 15_000 });
-
-    // Verify live thread content and <main> node identity survived ADE -> IDE.
-    await expect(page.locator(".ide-thread-pane")).toContainText("hello from integrated ade");
+    const editor = stage.getByRole("textbox", { name: "README.md" });
+    await expect(editor).toContainText("# Repo");
+    await expect(page.locator(".thread-view, .composer, .transcript")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp("#/threads/" + threadId + "$"));
     expect(
       await page.evaluate(() => {
         const win = (window as unknown as { __ideStayLive?: boolean }).__ideStayLive === true;
@@ -75,24 +59,18 @@ test.describe("ADE <-> IDE mode (integrated built-in workspace)", () => {
       }),
     ).toBe(true);
 
-    // Verify narrow layout at 760px has 4-tab switcher and zero horizontal overflow.
     await page.setViewportSize({ width: 760, height: 860 });
-    await expect(stage).toHaveAttribute("data-ide-narrow", "true");
-    const narrowTabs = page.getByRole("tablist", { name: "IDE panes" });
-    await expect(narrowTabs.getByRole("tab", { name: "Explorer" })).toBeVisible();
-    await expect(narrowTabs.getByRole("tab", { name: "Editor" })).toBeVisible();
-    await expect(narrowTabs.getByRole("tab", { name: "Terminal" })).toBeVisible();
-    await expect(narrowTabs.getByRole("tab", { name: "Thread" })).toBeVisible();
+    await expect(stage.locator(".code-grid")).toHaveAttribute("data-narrow", "true");
+    await expect(explorer).toBeVisible();
+    await toolbar.getByRole("button", { name: "Explorer", exact: true }).click();
+    await expect(editor).toBeVisible();
+    await expect(stage.getByRole("button", { name: "Terminal", exact: true })).toBeVisible();
+    await expect(page.locator(".thread-view, .composer, .transcript")).toHaveCount(0);
+    expect(await overflow()).toBe(false);
 
-    const narrowOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    expect(narrowOverflow).toBe(false);
-
-    // Return to ADE and verify <main> identity and thread content survive IDE -> ADE without reload.
-    await group.getByRole("button", { name: "ADE", exact: true }).click();
-    await expect(stage).toHaveAttribute("data-ide-active", "false");
-    await expect(group.getByRole("button", { name: "ADE", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await group.getByRole("button", { name: "Chat", exact: true }).click();
+    await expect(stage).toHaveCount(0);
+    await expect(group.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("main")).toContainText("hello from integrated ade");
     expect(
       await page.evaluate(() => {
@@ -104,7 +82,7 @@ test.describe("ADE <-> IDE mode (integrated built-in workspace)", () => {
   });
 });
 
-test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
+test.describe("Chat and native Code (ORBYN_IDE_MODE=1)", () => {
   let service: Service;
   let projectId = "";
 
@@ -119,7 +97,7 @@ test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
     await service?.stop();
   });
 
-  test("switches to docked live thread without reload, receives selection handoff chip, and expands back to ADE", async ({ page }) => {
+  test("native Code hides the chat and returns the selection to its draft without reloading", async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto(`${service.page}#/new/${projectId}`);
@@ -136,15 +114,16 @@ test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
 
     const group = page.getByRole("group", { name: "Workspace mode" });
     await expect(group).toBeVisible();
-    await group.getByRole("button", { name: "IDE", exact: true }).click();
+    await group.getByRole("button", { name: "Code", exact: true }).click();
 
-    const shell = page.locator(".shell");
-    await expect(shell).toHaveAttribute("data-ide-dock", "true");
+    const back = page.getByRole("button", { name: "Return to Chat", exact: true });
+    await expect(back).toBeVisible();
+    await expect(page.locator(".thread-view, .composer, .transcript, .code-workspace")).toHaveCount(0);
     expect(
       await page.evaluate(() => (window as unknown as { __ideStayLive?: boolean }).__ideStayLive),
     ).toBe(true);
 
-    // Handoff a code selection from the IDE shell into the live docked thread.
+    // Send a native selection while the web conversation is unmounted.
     await service.api("POST", "/api/ide/handoff", {
       thread_id: threadId,
       project_id: projectId,
@@ -157,14 +136,14 @@ test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
       prompt: null,
     });
 
+    await back.click();
+    await expect(group.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(new RegExp("#/threads/" + threadId + "$"));
     const chipList = page.getByRole("list", { name: "Context chips", exact: true });
     await expect(chipList).toBeVisible({ timeout: 15_000 });
     await expect(chipList).toContainText("src/rounding.rs");
 
-    // Expand back to ADE mode without reloading.
-    await page.getByRole("button", { name: "Expand to ADE", exact: true }).click();
-    await expect(shell).not.toHaveAttribute("data-ide-dock", "true");
-    await expect(group.getByRole("button", { name: "ADE", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("main")).toContainText("hello from ade");
     expect(
       await page.evaluate(() => (window as unknown as { __ideStayLive?: boolean }).__ideStayLive),
     ).toBe(true);

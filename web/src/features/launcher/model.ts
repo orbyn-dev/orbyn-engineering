@@ -42,7 +42,7 @@ export type QuickLauncherRow =
 export interface QuickLauncherModel {
   groups: {
     id: "threads" | "new" | "running" | "needs";
-    label: "Threads" | "New" | "Running" | "Needs you";
+    label: "Chats" | "New" | "Running" | "Needs you";
     rows: QuickLauncherRow[];
   }[];
   flatRows: QuickLauncherRow[];
@@ -283,11 +283,11 @@ export function buildQuickLauncherModel(input: {
       ? orderedProjects.map((project) => ({
           kind: "new",
           key: `new:${project.id}`,
-          label: `New thread in ${project.name}`,
+          label: `New chat in ${project.name}`,
           projectId: project.id,
           draft: null,
         }))
-      : [{ kind: "new", key: "new:none", label: "New thread", projectId: null, draft: null }];
+      : [{ kind: "new", key: "new:none", label: "New chat", projectId: null, draft: null }];
 
     const popover = buildPopoverGroups({
       threads: input.threads,
@@ -359,13 +359,13 @@ export function buildQuickLauncherModel(input: {
   const newRow: QuickLauncherRow = {
     kind: "new",
     key: `new:query:${primaryProject?.id ?? "none"}`,
-    label: primaryProject ? `Start a thread: “${trimmed}” in ${primaryProject.name}` : `Start a thread: “${trimmed}”`,
+    label: primaryProject ? `New chat · “${trimmed}” in ${primaryProject.name}` : `New chat · “${trimmed}”`,
     projectId: primaryProject?.id ?? null,
     draft: trimmed,
   };
 
   const groups: QuickLauncherModel["groups"] = [];
-  if (threadRows.length > 0) groups.push({ id: "threads", label: "Threads", rows: threadRows });
+  if (threadRows.length > 0) groups.push({ id: "threads", label: "Chats", rows: threadRows });
   groups.push({ id: "new", label: "New", rows: [newRow] });
 
   return {

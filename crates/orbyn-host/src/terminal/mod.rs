@@ -205,8 +205,13 @@ impl TerminalManager {
 
     /// Closes every terminal of a thread.
     pub fn close(&self, thread_id: &str) {
+        self.close_matching(|owner| owner == thread_id);
+    }
+
+    /// Release every shell in an owner namespace when its project is removed.
+    pub fn close_matching(&self, matches: impl Fn(&str) -> bool) {
         lock(&self.sessions).retain(|(owner, _), entry| {
-            let keep = owner != thread_id;
+            let keep = !matches(owner);
             if !keep {
                 entry.session.kill();
             }

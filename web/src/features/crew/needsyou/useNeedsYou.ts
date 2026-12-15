@@ -10,7 +10,7 @@ import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, projectInbox, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -91,7 +91,8 @@ export function useNeedsYou(project: string | null): NeedsState {
   const background = useAsync("needs-background", (signal) => needsApi.backgroundWaiting(signal));
   const shared = useAsync("needs-shared", (signal) => needsApi.sharedWaiting(signal));
   const refused = useAsync("needs-could-not-start", (signal) => needsApi.couldNotStart(signal));
-  const areas = useAsync(`needs-areas:${project ?? "none"}`, (signal) => (project ? crewApi.areas(project, signal) : Promise.resolve(NO_AREAS)), { keep: true });
+  const gitProject = useWorkspace((state) => state.projects.data?.find((one) => one.id === project)?.is_git === false ? null : project);
+  const areas = useAsync(`needs-areas:${gitProject ?? "none"}`, (signal) => (gitProject ? crewApi.areas(gitProject, signal) : Promise.resolve(NO_AREAS)));
   const remote = useConnection((state) => state.remote);
   const watched = useAsync(`needs-step-watches:${remote}`, (signal) => remote ? Promise.resolve([]) : stepWatchApi.needs(signal));
   const notices = useSecondEngineNotices();
@@ -161,11 +162,11 @@ export function useNeedsYou(project: string | null): NeedsState {
   }, [reloadWatched, reloadHeld, reloadStops, reloadReview, reloadBackground, reloadShared, reloadNotices, reloadRefused, reloadAreas]);
 
   const heldRows = held.rows;
-  const areaRows = areas.data?.rows;
+  const areaRows = areas.data?.project === gitProject ? areas.data?.rows : undefined;
   const items = useMemo(() => {
     const now = Date.now();
     const refusedCardIds = new Set((refused.data ?? []).map((card) => card.id));
-    return rank([
+    const ranked = rank([
       ...heldItems(heldRows, now),
       ...(!remote && watched.data ? watched.data.filter((watch) => watch.needs_you).map((watch): NeedsItem => ({
         id: `step-watch:${watch.id}`, kind: "background", title: `Watched checks for PR #${watch.number}`,
@@ -190,6 +191,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...(notices.data ? secondEngineItems(notices.data) : []),
       ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
     ]);
+    return projectInbox(ranked, project, (id) => threads[id]?.project_id);
   }, [remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.

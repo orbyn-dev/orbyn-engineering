@@ -107,6 +107,7 @@ test("the service timer observes a failure while the browser is away and never w
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(choice).toHaveText("Verify rounding");
+    await expect(choice).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(open).toBeFocused();
     await page.keyboard.press("Enter");

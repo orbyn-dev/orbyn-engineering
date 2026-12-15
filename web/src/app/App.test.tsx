@@ -101,11 +101,11 @@ describe("App against the mock API", () => {
     expect(container.querySelector(".folder-toggle .folder-chev")).not.toBeNull();
     // A small plus at the row's right starts a thread there; its tooltip names the project.
     const plus = container.querySelector<HTMLAnchorElement>(".folder-head > .folder-new")!;
-    expect(plus.title).toMatch(/^New thread in /);
+    expect(plus.title).toMatch(/^New chat in /);
     expect(plus.textContent).toBe("");
   });
 
-  it("pins Working open and keeps Settled collapsed behind a count", async () => {
+  it("keeps working sessions in place and Settled behind a count", async () => {
     const user = userEvent.setup();
     for (const thread of mock.threads.slice(10)) {
       thread.lifecycle = { ...thread.lifecycle!, settled_at: "2026-10-30T10:00:00Z" };
@@ -115,21 +115,19 @@ describe("App against the mock API", () => {
     render(<App />);
     const settled = await screen.findByRole("button", { name: /^Settled/ });
     expect(settled).toHaveAttribute("aria-expanded", "false");
-    expect(await screen.findByRole("button", { name: /^Working/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("button", { name: /^Working/ })).toBeNull();
     await user.click(settled);
     expect(settled).toHaveAttribute("aria-expanded", "true");
   });
 
-  it.each([true, false])("keeps the Working shelf above the project list (folders %s)", async (folders) => {
+  it.each([true, false])("shows each working session once (folders %s)", async (folders) => {
     useUi.setState({ projectFolders: folders });
     const running = mock.threads.find((thread) => thread.active_run)!;
     running.active_run = { ...running.active_run!, state: "running" };
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
-    const shelf = await within(nav).findByRole("button", { name: /^Working/ });
-    const other = mock.threads.find((thread) => thread.id !== running.id && !thread.active_run)!;
-    const row = await within(nav).findByText(other.title);
-    expect(shelf.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await within(nav).findAllByText(running.title)).toHaveLength(1);
+    expect(within(nav).queryByRole("button", { name: /^Working/ })).toBeNull();
   });
 
   it("quick jumps to threads from the sidebar trigger", async () => {
@@ -137,7 +135,7 @@ describe("App against the mock API", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     await within(nav).findByText("Upgrade tokio and fix the fallout");
-    await user.click(within(nav).getByRole("button", { name: /Quick jump/ }));
+    await user.click(within(nav).getByRole("button", { name: /^Search$/ }));
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     await user.type(within(palette).getByRole("combobox"), "tokio");
     expect(await within(palette).findByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();
@@ -381,7 +379,7 @@ describe("App against the mock API", () => {
       await user.click(pill);
       const dialog = await screen.findByRole("dialog", { name: "Update everything" });
       expect(within(dialog).getByRole("heading", { name: "Update everything" })).toBeVisible();
-      expect(within(dialog).getByText("Updates install one at a time; a running agent keeps going and picks up its CLI next turn.")).toBeVisible();
+      expect(within(dialog).getByText("Save Code files before the app restarts. Unsaved edits pause installation.")).toBeVisible();
       const [app, cli, library] = within(dialog).getAllByRole("listitem");
       expect(app).toHaveTextContent("Orbyn Engineering0.1.0 → 0.2.0What’s newRestarts the app");
       expect(cli).toHaveTextContent("Claude Code2.1.14 → 2.1.20CLI");
@@ -430,8 +428,8 @@ describe("App against the mock API", () => {
     mock.reset("empty");
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Add a folder" }));
+    expect(await screen.findByRole("heading", { name: "Open a project" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open folder" }));
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     const field = await within(palette).findByLabelText("Folder path");
     // Typed straight after the starting ~/, an absolute path replaces it.
@@ -487,26 +485,27 @@ describe("App against the mock API", () => {
     expect(await screen.findByRole("heading", { name: /^Trust .+\?$/ })).toBeInTheDocument();
   });
 
-  it("opens the welcome steps alone on a new device, without the empty home beneath", async () => {
+  it("offers project actions on first run without opening setup or scanning history", async () => {
     mock.reset("first-run");
     useUi.getState().setPrefs({ welcomeDone: false });
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Add your first project" })).toBeNull();
-    // The wizard stands alone: the Welcome page's Projects section is not beneath it.
-    expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Open a project" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open folder" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Clone repository" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Connect provider" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
+    expect(useUi.getState().welcomeStep).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/history/sessions"))).toBe(false);
   });
 
-  it("shows the Welcome page on an empty home once the welcome steps are finished", async () => {
+  it("opens history import only when requested from first run", async () => {
     mock.reset("first-run");
-    useUi.getState().setPrefs({ welcomeDone: false });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Skip for now" }));
-    expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Agents" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Add your first project" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Import history" }));
+    expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Open a project" })).toBeNull();
+    act(() => useUi.getState().setWelcomeStep(null));
   });
 
   it("opens the add-project flow from New project on the Welcome page", async () => {
@@ -534,7 +533,7 @@ describe("App against the mock API", () => {
   it("opens straight on the draft flow, with nothing to set up", async () => {
     mock.reset("first-run");
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Open a project" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Workspace" })).toBeInTheDocument();
     expect(screen.queryByText(/set up/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Skill library settings" })).toBeNull();
@@ -545,7 +544,7 @@ describe("App against the mock API", () => {
     mock.failSetup();
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Open a project" })).toBeInTheDocument();
     await user.click(await screen.findByRole("link", { name: "Skill library settings" }));
     await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't be reached/);
@@ -653,7 +652,7 @@ describe("App against the mock API", () => {
     expect(await screen.findByText(/Searched for “expire_open”/)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Plan" })).toBeInTheDocument();
     expect(await screen.findByRole("article", { name: "Run the core test suite" })).toBeInTheDocument();
-    expect(document.querySelector(".thread-state")).toHaveTextContent("Approval");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeVisible();
   });
 
   it("streams a run to completion", async () => {
@@ -669,9 +668,9 @@ describe("App against the mock API", () => {
       // jsdom rendering speed cannot turn a working stream into a timeout.
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
       expect(screen.getByText("scripted reply")).toBeInTheDocument();
-      expect(document.querySelector(".thread-state")).not.toHaveTextContent("Completed");
+      expect(screen.getByRole("button", { name: "Stop" })).toBeVisible();
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-      expect(document.querySelector(".thread-state")).toHaveTextContent("Completed");
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
       expect(screen.getByText("go")).toBeInTheDocument();
     } finally {
       view.unmount();
@@ -714,8 +713,10 @@ describe("App against the mock API", () => {
     const user = userEvent.setup();
     go("#/settings/providers");
     render(<App />);
-    expect(await screen.findByText("Couldn't load providers")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const failure = await screen.findByText("Couldn't load providers");
+    const notice = failure.closest<HTMLElement>('[role="alert"]');
+    if (!notice) throw new Error("Expected an actionable provider error");
+    await user.click(within(notice).getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Claude" })).toBeInTheDocument();
   });
 
@@ -746,10 +747,8 @@ describe("App against the mock API", () => {
   it("shows the thread activity surface with real data only", async () => {
     go("#/threads/t-approval");
     window.matchMedia = ((query: string) => ({
-      matches: query.includes("min-width"),
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
+      media: query, matches: query.includes("min-width"),
+      addEventListener: () => undefined, removeEventListener: () => undefined,
     })) as unknown as typeof window.matchMedia;
     const user = userEvent.setup();
     render(<App />);
@@ -758,6 +757,8 @@ describe("App against the mock API", () => {
     const context = await screen.findByRole("complementary", { name: "Thread context" });
     expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
     expect(within(context).getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+    expect(await within(context).findByRole("button", { name: "Details", pressed: true })).toBeVisible();
+    await user.click(within(context).getByRole("button", { name: "Events" }));
     expect(await within(context).findByRole("button", { name: "Activity scope" })).toBeInTheDocument();
     expect(within(context).getByText("Latest run · Awaiting approval")).toBeInTheDocument();
     expect(within(context).queryByText("Commit")).toBeNull();
@@ -1047,18 +1048,6 @@ describe("App against the mock API", () => {
     await user.keyboard("{Escape}");
     expect(document.documentElement.dataset.inspecting).toBeUndefined();
     expect(await screen.findByText("Nothing picked. The colours are as they were.")).toBeInTheDocument();
-  });
-
-  it("switches the workspace layout and remembers it", async () => {
-    const user = userEvent.setup();
-    go("#/settings/appearance");
-    render(<App />);
-    const layout = await screen.findByRole("radiogroup", { name: "Layout" });
-    expect(within(layout).getByRole("radio", { name: /Console/ })).toBeChecked();
-    await user.click(within(layout).getByRole("radio", { name: /Reading/ }));
-    expect(document.documentElement.dataset.workspace).toBe("reading");
-    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"workspaceLayout":"reading"');
-    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"sidebarCollapsed":true');
   });
 
   it("says an address names no screen instead of drawing another page", async () => {

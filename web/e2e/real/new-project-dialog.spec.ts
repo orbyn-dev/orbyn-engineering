@@ -66,16 +66,13 @@ test("the New project Icon row defaults to Automatic and writes the chosen icon 
 });
 
 test("the New project dialog withholds the private-publish checkbox while publish_repo answers 422 unsupported", async ({ page }) => {
-  // The service's own publish route is the evidence that publishing is still unbuilt. Signing in to GitHub is out of
-  // scope here, and the row is withheld before any account because the flow does not offer publishing yet.
-  const repos = await service.api<{ repositories: { id: string; primary: boolean }[] }>("GET", `/api/projects/${projectId}/repos`);
-  const primary = repos.repositories.find((row) => row.primary);
-  if (!primary) throw new Error("The fixture project has no primary repository.");
+  // Only linked checkouts support this endpoint. Its GitHub path refuses before invoking a forge.
+  const linked = await service.api<{ id: string; branch: string }>("POST", `/api/projects/${projectId}/repos/create`, { name: "private-publish" });
   const refused = await service
-    .api("POST", `/api/projects/${projectId}/repos/${primary.id}/publish`, { name: "orbyn-dev/private-publish", visibility: "private" })
+    .api("POST", `/api/projects/${projectId}/repos/${linked.id}/publish`, { name: "private-publish", private: true, forge: "github", expected_branch: linked.branch })
     .catch((error: unknown) => String(error));
   expect(refused).toContain("422");
-  expect(refused).toContain("Publishing a repository arrives in a later update.");
+  expect(refused).toContain("Choose Azure DevOps or Forgejo to publish a linked repository.");
 
   const dialog = await openNewProject(page);
   await expect(dialog.getByRole("checkbox", { name: "Publish to GitHub as a private repository" })).toHaveCount(0);

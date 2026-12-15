@@ -76,7 +76,7 @@ test("failing checks offer View log, Re-run, and Fix in a thread", async ({ page
   expect(messages).toEqual([]);
 });
 
-test("Open the file on a PR file header opens the file in the workspace panel", async ({ page }) => {
+test("Open the file on a PR file header opens the file in Code", async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto(`${service.page}#/pulls/${projectId}/1`);
   const article = detail(page);
@@ -84,7 +84,8 @@ test("Open the file on a PR file header opens the file in the workspace panel", 
 
   await article.getByRole("tab", { name: /^Files changed/ }).click();
   await article.getByRole("button", { name: "Open the file src/a.ts" }).click();
-  const panel = page.getByRole("complementary", { name: "Files" });
-  await expect(panel).toBeVisible({ timeout: 30_000 });
-  await expect(panel).toContainText("export const a = 1;");
+  const code = page.getByRole("region", { name: "Code workspace" });
+  const editor = code.getByRole("textbox", { name: "src/a.ts", exact: true });
+  await expect(editor).toBeVisible({ timeout: 30_000 });
+  await expect(editor).toContainText("export const a = 1;");
 });

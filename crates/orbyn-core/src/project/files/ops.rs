@@ -13,6 +13,7 @@ use super::scope_guard::{
     describe, inside, names_git, navigation_file, open_inside, repeated_workspace_path,
     revision_of, scope_of, task_folder_repository,
 };
+use super::{MAX_FULL_READ_BYTES, MAX_HITS, MAX_READ_BYTES};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::WriteScope;
@@ -21,11 +22,6 @@ use crate::source_control::git::{git, git_raw};
 use crate::store::AuditRecord;
 use crate::util::new_id;
 
-/// What a plain read returns; a larger file is `truncated` until asked for in full.
-const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
-/// What a `full` read returns at most. Past it the read is refused, never cut.
-const MAX_FULL_READ_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_HITS: usize = 200;
 const MAX_LIST: usize = 5_000;
 
 impl Core {

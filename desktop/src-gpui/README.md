@@ -7,16 +7,10 @@ crate.
 
 ## Architecture
 
-- **Zero-reload `OrbynWebview` docking (`src/layout.rs`)**: One persistent
-  `webview_id` stays alive across every transition so active ADE threads, SSE
-  streams, and editor state never reload:
-  - `IdeMode::Ade`: full content area below the 38px shared titlebar (`visible: true`).
-  - `IdeMode::Ide` + `IdeDockState::Docked`: docked into RSCode's Right Side Bar
-    (`Part::AuxiliaryBar`, default `380px`, clamped `320..=560` and `<= 45%` of
-    window width, `visible: true`).
-  - `IdeMode::Ide` + `IdeDockState::Hidden`: parked in memory (`visible: false`).
-  - Shortcuts: `mod+alt+e` toggles `Ade` ↔ `Ide`; `mod+l` toggles `Docked` ↔ `Hidden`
-    only while in `Ide` mode.
+- **Workspace switching (`src/layout.rs`)**. Chat occupies the content area below
+  the 38 px title bar. Code parks Chat at zero size with the same webview ID.
+  The host ignores legacy dock requests and leaves Mod+L to the editor.
+  Mod+Alt+E switches workspaces.
 - **Origin-guarded 2-command bridge (`src/bridge.rs`)**: `OrbynOriginGuard`
   accepts only exact loopback `http` origins (`127.0.0.1`, `localhost`, `[::1]`)
   on `orbynd`'s port, replacing RSCode's Windows `HOST_SITE` filter for

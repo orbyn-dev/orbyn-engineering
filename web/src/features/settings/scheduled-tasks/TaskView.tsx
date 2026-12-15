@@ -6,7 +6,8 @@ import type { ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from ".
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
 import { cadence, nextFiring } from "./scheduleTime";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useConnection } from "../../../product/state/connection";
+import { ScheduleScope } from "./ScheduleScope";
+import { useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects } from "../../../product/state/workspace";
@@ -246,7 +247,7 @@ export function FieldNativeSelect({
 
 /** One task: its header, schedule, webhook address, and what ran and what arrived. */
 export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledTask; onBack(): void; onChanged(): void; onEdit(): void }) {
-  const offline = useConnection((state) => state.offline);
+  const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const [running, setRunning] = useState(false);
@@ -273,7 +274,9 @@ export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledT
       <div className="set-facts">
         <div><span>When</span><b>{cadence(task.schedule)}</b></div>
         <div><span>Next run</span><b>{nextFiring(task)}</b></div>
-        {project ? <div><span>Project</span><b>{project}</b></div> : null}
+        <div><span>Project</span><b>{project || task.project_id}</b></div>
+        <div><span>Engine</span><b>{task.engine}</b></div>
+        <ScheduleScope threadId={task.thread_id} projectId={task.project_id} />
         <div><span>Prompt</span><b className="set-task-prompt">{task.prompt}</b></div>
       </div>
       {hook ? <WebhookAddressRow task={task} offline={offline} /> : null}

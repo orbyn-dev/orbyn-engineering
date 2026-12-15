@@ -212,7 +212,6 @@ export function useThreadBotPanelTabs({
   const panelOpen = useUi((state) => state.panelOpen);
   const panelTab = useUi((state) => state.panelTab);
   const openPanelTab = useUi((state) => state.openPanelTab);
-  const togglePanel = useUi((state) => state.togglePanel);
   const focusedBot = useBotSessionFocus((state) => state.focused);
   const workspaceThreads = useWorkspace((state) => state.threads);
   const crewEnabled = useCrewFlag();
@@ -311,17 +310,6 @@ export function useThreadBotPanelTabs({
     [openPanelTab],
   );
 
-  const selectStripBot = useCallback(
-    (botId: string | null) => {
-      if (botId === null) {
-        if (activeBotId) togglePanel(botTabId(activeBotId));
-        return;
-      }
-      openPanelTab(botTabId(botId));
-    },
-    [activeBotId, openPanelTab, togglePanel],
-  );
-
   const botTabMeta = useCallback(
     (botId: string): { label: string; icon: ReactNode } | null => {
       const bot = resolveBotForTab(botId);
@@ -330,7 +318,7 @@ export function useThreadBotPanelTabs({
         const state = botFaceStateOf(bot);
         return {
           label: bot.bot_name,
-          icon: <BotFace role={role} state={state} size={16} animated={animated} />,
+          icon: <BotFace role={role} phaseSeed={bot.bot_id} state={state} size={16} animated={animated} />,
         };
       }
       if (focusedBot && (focusedBot.id === botId || focusedBot.workerThreadId === botId)) {
@@ -339,6 +327,7 @@ export function useThreadBotPanelTabs({
           icon: (
             <BotFace
               role={focusedBot.role}
+              phaseSeed={focusedBot.id}
               state={focusedBot.state ?? "idle"}
               size={16}
               animated={animated}
@@ -385,7 +374,7 @@ export function useThreadBotPanelTabs({
                 onRefreshBots?.();
                 return onRefreshThread(thread.id);
               })
-              .catch(() => undefined);
+              .catch(() => useUi.getState().pushToast("Couldn’t stop " + bot.bot_name + ". Try again."));
           }}
           onViewDiff={() => openPanelTab("diff")}
         />
@@ -397,7 +386,6 @@ export function useThreadBotPanelTabs({
   return {
     activeBotId,
     openBotTab,
-    selectStripBot,
     botTabMeta,
     renderBotTab,
   };

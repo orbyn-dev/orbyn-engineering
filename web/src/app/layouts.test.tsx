@@ -42,6 +42,21 @@ function withSidebarShortcut() {
 }
 
 describe("layouts by window width", () => {
+  it("uses a reversible Focus view without persisting a collapsed sidebar", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ sidebarCollapsed: false });
+    setViewportWidth(1160);
+    render(<App />);
+    const focus = await screen.findByRole("button", { name: "Focus view" });
+    expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
+    await user.click(focus);
+    expect(focus).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
+    expect(useUi.getState().sidebarCollapsed).toBe(false);
+    await user.click(focus);
+    expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
+  });
+
   it("docks the sidebar, the thread and the panel from 1160 px", async () => {
     setViewportWidth(1160);
     const user = userEvent.setup();
@@ -84,7 +99,7 @@ describe("layouts by window width", () => {
     expect(useUi.getState().panelOpen).toBe(false);
   });
 
-  it("layout-medium-settings: folds the workspace sidebar into a drawer from 900 to 1159 px while Settings is open", async () => {
+  it("layout-medium-settings: keeps the conversation rail out of Settings", async () => {
     setViewportWidth(960);
     window.location.hash = "#/settings/general";
     withSidebarShortcut();
@@ -94,23 +109,10 @@ describe("layouts by window width", () => {
     expect(sidebar()).not.toBeInTheDocument();
     const shell = container.querySelector(".shell");
     expect(shell).toHaveAttribute("data-nav", "hidden");
-    expect(shell).toHaveAttribute("data-nav-mode", "drawer");
-
-    const toggle = screen.getByRole("button", { name: "Show sidebar" });
-    await user.click(toggle);
-    expect(sidebar()).toBeInTheDocument();
-    expect(container.querySelector(".drawer-scrim")).not.toBeNull();
-    expect(shell).toHaveAttribute("data-drawer", "open");
-
+    expect(screen.queryByRole("button", { name: "Show sidebar" })).toBeNull();
     await user.keyboard("{Control>}b{/Control}");
-    await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
+    expect(sidebar()).not.toBeInTheDocument();
     expect(shell).not.toHaveAttribute("data-drawer");
-
-    await user.click(toggle);
-    expect(sidebar()).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
-    expect(toggle).toHaveFocus();
   });
 
   it("layout-small, layout-small-sidebar: folds the sidebar into a drawer from 600 to 899 px, opened from the title bar over a scrim", async () => {
@@ -324,7 +326,6 @@ describe("the phone's panel button", () => {
   it("resets thread topbar right clearance when a docked right panel or IDE pane is open and keeps panelStrip compact with selected tab room", () => {
     const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const stripCss = readFileSync(join(process.cwd(), "src/styles/panelStrip.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-
     const dockedReset = /:root:not\(\[data-workspace="reading"\]\)\s*\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.thread-layout:has\(> \.context\[data-mode="docked"\]:not\(\[data-closing\]\)\)\s*> \.thread-main > \.topbar\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
     expect(dockedReset).toMatch(/padding-right:\s*12px;/);
 
@@ -347,15 +348,15 @@ describe("the phone's panel button", () => {
     expect(ctxTab).toMatch(/padding:\s*0 4px 0 7px;/);
 
     const ctxSelected = /\.ctx-tab\[data-selected\]\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
-    expect(ctxSelected).toMatch(/flex:\s*0 1 auto;/);
-    expect(ctxSelected).toMatch(/min-width:\s*108px;/);
-    expect(ctxSelected).toMatch(/max-width:\s*184px;/);
+    expect(ctxSelected).toContain("border-color:");
+    expect(ctxSelected).not.toMatch(/(?:flex(?:-basis)?|(?:min-|max-)?width):/);
 
     expect(/\.ctx-tab-btn\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "").toMatch(/gap:\s*4px;/);
     const ctxClose = /\.ctx-tab-close\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(ctxClose).toMatch(/width:\s*16px;/);
     expect(ctxClose).toMatch(/height:\s*16px;/);
 
+    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
     const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(stripClearance).toMatch(/padding-right:\s*max\(6px,\s*calc\(var\(--bar-end-w,\s*0px\) \+ 14px \+ 6px\)\);/);
   });
@@ -369,7 +370,7 @@ describe("the phone's panel button", () => {
     ].map((file) => readFileSync(join(process.cwd(), file), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 
     const composerBar = /\.composer-bar\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
-    expect(composerBar).toMatch(/min-height:\s*42px;/);
+    expect(composerBar).toMatch(/min-height:\s*44px;/);
     expect(/(?:^|\n)\.composer-context\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "").toMatch(/flex-wrap:\s*wrap;/);
     expect(/\.composer-context dl\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "").toMatch(/flex-wrap:\s*wrap;/);
 
@@ -439,16 +440,16 @@ describe("the phone's sidebar", () => {
     await user.click(toggle);
     // A full-screen sheet in the page's place: the places in the sidebar are reachable from the thread.
     expect(sidebar()).toBeInTheDocument();
-    expect(within(sidebar()!).getByRole("link", { name: "Pull requests" })).toBeInTheDocument();
+    expect(within(sidebar()!).getByRole("button", { name: "Work" })).toBeInTheDocument();
     expect(container.querySelector(".sidebar-sheet")).not.toBeNull();
     expect(container.querySelector(".shell")).toHaveAttribute("data-drawer", "open");
     expect(container.querySelector("main")).toHaveAttribute("hidden");
     // Focus lands in the sheet, on the link back to the page.
     expect(sheetClose()).toHaveFocus();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
-    const workspace = within(sidebar()!).getByRole("button", { name: "Workspace" });
+    const workspace = within(sidebar()!).getByRole("button", { name: "Work" });
     if (workspace.getAttribute("aria-expanded") !== "true") await user.click(workspace);
-    expect(within(sidebar()!).getByRole("link", { name: "Usage" })).toBeInTheDocument();
+    expect(within(sidebar()!).getByRole("link", { name: /^Reviews/ })).toBeInTheDocument();
   });
 
   it("closes the sheet on Escape and on a chosen destination, leaving no focus or scroll behind", async () => {
@@ -468,7 +469,8 @@ describe("the phone's sidebar", () => {
     expect(document.documentElement.style.overflow).toBe("");
     // A destination in the sheet is a choice: it closes the sheet and changes the page.
     await user.click(screen.getByRole("button", { name: "Show sidebar" }));
-    await user.click(within(sidebar()!).getByRole("link", { name: "Pull requests" }));
+    await user.click(within(sidebar()!).getByRole("button", { name: "Work" }));
+    await user.click(within(sidebar()!).getByRole("link", { name: /^Reviews/ }));
     await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
     expect(container.querySelector(".shell")).not.toHaveAttribute("data-drawer");
     await waitFor(() => expect(window.location.hash).toBe("#/pulls"));
@@ -485,20 +487,17 @@ describe("the phone's sidebar", () => {
     expect(screen.getByRole("button", { name: "Show sidebar" })).toHaveFocus();
   });
 
-  it("keeps the sidebar as the home page, where the button says Hide sidebar", async () => {
+  it("shows the composer at home and opens navigation on demand", async () => {
     setViewportWidth(375);
     const user = userEvent.setup();
     render(<App />);
     act(() => navigate({ name: "home" }));
-    // On the home screen the sidebar is the page itself, so the button reports it as shown.
-    const toggle = await screen.findByRole("button", { name: "Hide sidebar" }, { timeout: 8000 });
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(sidebar()).toBeInTheDocument();
-    expect(document.querySelector(".sidebar-sheet")).toBeNull();
+    const toggle = await screen.findByRole("button", { name: "Show sidebar" }, { timeout: 8000 });
+    expect(sidebar()).not.toBeInTheDocument();
     await user.click(toggle);
-    // Leaving the sidebar's page closes it: the composer takes the page over.
-    await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
-    await screen.findByRole("button", { name: "Show sidebar" }, { timeout: 8000 });
+    expect(sidebar()).toBeInTheDocument();
+    await user.click(sheetClose()!);
+    expect(toggle).toHaveFocus();
   });
 
   it("opens and closes the sheet with the sidebar shortcut", async () => {

@@ -1,4 +1,4 @@
-use super::updates::{FAILING_INSTALLER, next};
+use super::updates::FAILING_INSTALLER;
 use super::*;
 
 #[cfg(unix)]
@@ -178,6 +178,8 @@ async fn probe_status_reads_kiro_fx_antigravity_and_skips_engine_host() {
 #[cfg(unix)]
 #[tokio::test]
 async fn antigravity_instance_program_override_recomputes_launch_args() {
+    use orbyn_contracts::ProviderInstance;
+
     let dir = TempDir::new();
     let engines = manager(&dir);
 
@@ -325,6 +327,8 @@ async fn install_command_returns_command_only_when_missing() {
 #[cfg(unix)]
 #[tokio::test]
 async fn install_with_plan_emits_sse_records_outcome_and_reprobes_installed_engine() {
+    use super::updates::next;
+
     let dir = TempDir::new();
     let target = dir.path().join("claude");
     let config = EngineConfig {

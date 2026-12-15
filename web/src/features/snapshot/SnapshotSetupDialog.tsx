@@ -122,7 +122,7 @@ export function SnapshotSetupDialog() {
           <Row
             title="Test capture"
             description={worked
-              ? "Captured once. It is a draft in the composer; nothing is sent until you send it."
+              ? "Capture worked. Review the image before attaching it."
               : testBlocked
                 ? "Available once Screen Recording is allowed."
                 : "Captures the window behind Orbyn once to check that it works. The image is a draft, not sent."}
@@ -145,7 +145,7 @@ export function SnapshotSetupDialog() {
           <Row title="Accessibility text" description="Unavailable on Windows. Captures carry the image only." />
           <Row
             title="Test capture"
-            description={worked ? "Captured once. It is a draft in the composer; nothing is sent until you send it." : "Captures the window behind Orbyn once to check that it works. The image is a draft, not sent."}
+            description={worked ? "Capture worked. Review the image before attaching it." : "Captures the window behind Orbyn once to check that it works. The image is a draft, not sent."}
           >
             {worked ? <SnapshotWorks /> : null}
             <NativeButton size="sm" onClick={() => void test()}>{worked ? "Test again" : "Test capture"}</NativeButton>
@@ -159,7 +159,6 @@ export function SnapshotSetupDialog() {
           source={testDraft.source}
           onRemove={() => {
             void discard(testDraft.captureId);
-            URL.revokeObjectURL(testDraft.preview);
             clearTestDraft();
           }}
           onRemoveText={removeTestText}

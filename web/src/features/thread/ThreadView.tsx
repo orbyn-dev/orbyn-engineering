@@ -17,7 +17,11 @@ import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { CrewSummaryCard } from "../crew";
-import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
+import { FamilyPanel } from "../family";
+import { DetailsPanel } from "./details/DetailsPanel";
+import { SideThreadActions } from "./view/SideChatPanel";
+import { openSideChat } from "./view/sideChat";
+import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
 import { Transcript } from "./Transcript";
 import { ServiceDownBanner } from "./banners/ConnectionStatus";
@@ -75,7 +79,6 @@ export function ThreadView({ id }: { id: string }) {
   const setPanelOpen = useUi((state) => state.setPanelOpen);
   const panelTab = useUi((state) => state.panelTab);
   const openPanelTab = useUi((state) => state.openPanelTab);
-  const togglePanel = useUi((state) => state.togglePanel);
   const chatWidth = useUi((state) => state.chatWidth);
   const layout = useLayoutWidth();
   const phone = layout === "phone";
@@ -137,7 +140,7 @@ export function ThreadView({ id }: { id: string }) {
     thread.imported_at === undefined &&
     thread.active_run === null &&
     thread.last_run_state === null;
-  const { mover, anchor, recordStart } = useComposerDock(hero, motion.enabled, motion.durationMs);
+  const { mover, anchor, recordStart } = useComposerDock(hero, motion.enabled, Math.min(200, motion.durationMs));
 
   // Open only when asked or triggered; a wider window gives the panel more room, not an opening.
   // A phone-width window shows the panel instead of the chat, so it does not take the
@@ -229,12 +232,11 @@ export function ThreadView({ id }: { id: string }) {
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => togglePanel("activity")}
+          onToggleDetails={() => openActivityDetails(thread.id)}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
-          bots={crewChannel.bots} handoff={crewChannel.handoff}
-          selectedBotId={botPanelTabs.activeBotId}
-          onSelectBot={botPanelTabs.selectStripBot}
+          bots={crewChannel.bots}
         />
+        {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
         <div className="thread-stage" data-hero={hero || undefined} data-connection={connection ?? undefined}>
           {project && !project.trusted ? (
@@ -248,6 +250,7 @@ export function ThreadView({ id }: { id: string }) {
             <CrewSummaryCard key={thread.id} thread={thread} staged />
           ) : (
             <Transcript
+              statusInFooter
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
               active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}
@@ -263,12 +266,15 @@ export function ThreadView({ id }: { id: string }) {
                 <>
                   {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
                   <ThreadDelegationCard
+                    key={id}
                     bots={crewChannel.bots}
+                    handoff={crewChannel.handoff}
+                    selectedBotId={botPanelTabs.activeBotId}
                     onSelectBot={botPanelTabs.openBotTab}
                     onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
-                  <RunStatusLine thread={thread} activeBots={crewChannel.bots.filter(isDelegatedBotLive)} />
+                  {!crewChannel.bots.some(isDelegatedBotLive) ? <RunStatusLine thread={thread} /> : null}
                 </>
               }
             />
@@ -296,6 +302,7 @@ export function ThreadView({ id }: { id: string }) {
                     <ArchivedBanner thread={thread} />
                   ) : (
                     <Composer
+                      keepSession
                       thread={thread}
                       engine={engine}
                       beforeSend={beforeSend}
@@ -320,6 +327,10 @@ export function ThreadView({ id }: { id: string }) {
           maximized={maximized}
           botTabMeta={botPanelTabs.botTabMeta}
           renderBotTab={botPanelTabs.renderBotTab}
+          activitySections={{
+            details: <DetailsPanel thread={thread} project={project} />,
+            linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
+          }}
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={() => {
             focusToggleOnClose.current = phone || overlays || maximized;

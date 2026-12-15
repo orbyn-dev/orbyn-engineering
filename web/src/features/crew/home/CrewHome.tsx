@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
-import { navigate, routeHref } from "../../../product/state/route";
+import { navigate, redirect } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
@@ -20,6 +20,7 @@ import { useCrewProfiles, type CrewRoleConfig } from "./crewProfileStore";
 import { useCrewActivityData } from "./useCrewActivityData";
 import { useCrewTeamPresence } from "./useCrewTeamPresence";
 import "./crewHome.css";
+import "./styles/projectCrew.css";
 import "../redesign/crewRedesign.css";
 
 export type CrewHomeTab = "team" | "activity" | "inbox";
@@ -77,9 +78,8 @@ function CrewHomeContent({
   const defaultProject =
     projects.find((project) => project.is_git) ?? projects[0] ?? null;
   const selectedProject =
-    (pickedProjectId
-      ? projects.find((project) => project.id === pickedProjectId)
-      : undefined) ?? defaultProject;
+    pickedProjectId ? projects.find((project) => project.id === pickedProjectId) ?? null : defaultProject;
+  const missingProject = pickedProjectId && !selectedProject && rawProjects !== null;
   const selectedProjectId = selectedProject?.id ?? null;
 
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
@@ -100,26 +100,22 @@ function CrewHomeContent({
     return () => abort.abort();
   }, [projectIdsKey, hydrateGlobal, hydrateProject]);
 
-  const [activityCount, setActivityCount] = useState(0);
-  useEffect(() => {
-    setActivityCount(0);
-  }, [selectedProjectId]);
-
   const team = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
-  const needs = useSharedNeeds()?.state;
+  const shared = useSharedNeeds();
+  const needs = shared?.state;
   const inboxCount = needs?.status === "ready" ? needs.items.length : 0;
-  const [requestId, setRequestId] = useState<string>();
+  const requestId = tab === "inbox" ? shared?.requestId : undefined;
+  const setRequestId = shared?.setRequestId;
+  useEffect(() => {
+    if (tab !== "inbox") setRequestId?.(undefined);
+  }, [tab, setRequestId]);
 
   const baseId = useId();
 
   const selectTab = (next: CrewHomeTab, request?: string) => {
-    setRequestId(request);
+    setRequestId?.(request);
     setTab(next);
-    window.history.replaceState(
-      window.history.state,
-      "",
-      routeHref({ name: "crew", tab: next, ...(pickedProjectId && selectedProjectId ? { repo: selectedProjectId } : {}) }),
-    );
+    redirect({ name: "crew", tab: next, ...(pickedProjectId && selectedProjectId ? { repo: selectedProjectId } : {}) });
   };
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -176,7 +172,7 @@ function CrewHomeContent({
   };
 
   const countFor = (id: CrewHomeTab): number =>
-    id === "activity" ? activityCount : id === "inbox" ? inboxCount : 0;
+    id === "inbox" ? inboxCount : 0;
 
   const projectOptions = useMemo<NativeSelectOption[]>(
     () =>
@@ -190,29 +186,24 @@ function CrewHomeContent({
   const handleSelectProject = (repo: string) => {
     setPickedProjectId(repo);
     const filter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
-    window.history.replaceState(
-      window.history.state,
-      "",
-      routeHref({
-        name: "crew",
-        tab,
-        repo,
-        ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
-      }),
-    );
+    setRequestId?.(undefined);
+    redirect({
+      name: "crew", tab, repo,
+      ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
+    });
   };
 
   return (
-    <div className="ch-root">
+    <div className="ch-root project-crew" data-tab={tab}>
       <header className="topbar ch-header">
         <div className="ch-header-left">
-          <h1 className="ch-title">Crew</h1>
+          <h1 className="ch-title" data-page-title tabIndex={-1}>{tab === "inbox" ? "Inbox" : tab === "activity" ? "Project activity" : "Project Crew"}</h1>
           <div className="ch-project-wrap">
             <NativeSelect
               options={projectOptions}
               value={selectedProjectId ?? ""}
               onChange={handleSelectProject}
-              placeholder="No projects"
+              placeholder={missingProject ? "Select a project" : "No projects"}
               ariaLabel="Project"
               disabled={projects.length === 0}
               className="cr-project-select"
@@ -242,7 +233,7 @@ function CrewHomeContent({
                 >
                   <span>{entry.label}</span>
                   {count > 0 ? (
-                    <span className="ch-tab-pill" title={entry.id === "activity" ? "Loaded activity only" : undefined}>{count}</span>
+                    <span className="ch-tab-pill">{count}</span>
                   ) : null}
                 </button>
               );
@@ -250,11 +241,11 @@ function CrewHomeContent({
           </div>
         </div>
 
-        <div className="ch-header-actions">
-          <NativeButton variant="primary" size="sm" onClick={handleAddBot}>
+        {tab === "team" ? <div className="ch-header-actions">
+          <NativeButton variant="primary" size="sm" disabled={!selectedProjectId} onClick={handleAddBot}>
             + Add bot
           </NativeButton>
-        </div>
+        </div> : null}
       </header>
 
       <div
@@ -263,7 +254,9 @@ function CrewHomeContent({
         aria-labelledby={`${baseId}-${tab}`}
         className="ch-body-flush"
       >
-        {tab === "team" ? (
+        {missingProject ? (
+          <p className="ch-body" role="status">This project is unavailable. Choose another project to continue.</p>
+        ) : tab === "team" ? (
           <CrewTeamTab
             projectId={selectedProjectId}
             projects={projects}
@@ -286,7 +279,6 @@ function CrewHomeContent({
             project={selectedProject}
             initialFilter={initialFilter}
             initialTaskId={initialTaskId}
-            onActivityCount={setActivityCount}
           />
         ) : (
           <NeedsYouInbox requestId={requestId} />
@@ -301,12 +293,10 @@ function CrewActivityPanel({
   project,
   initialFilter,
   initialTaskId,
-  onActivityCount,
 }: {
   project: Project | null;
   initialFilter?: ActivityFilter;
   initialTaskId?: string;
-  onActivityCount: (count: number) => void;
 }): JSX.Element {
   const flowCrews = useFlowCrews();
   const [backgroundAttempt, setBackgroundAttempt] = useState(0);
@@ -323,11 +313,7 @@ function CrewActivityPanel({
   }, [project?.id, project?.is_git]);
 
   const activityData = useCrewActivityData(project, flowCrews, effectiveBgData);
-  const count = activityData.items.length;
 
-  useEffect(() => {
-    onActivityCount(count);
-  }, [count, project?.id, onActivityCount]);
 
   return (
     <>

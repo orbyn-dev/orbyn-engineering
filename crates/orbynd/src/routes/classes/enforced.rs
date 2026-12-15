@@ -2,6 +2,29 @@
 
 /// The `Person` routes that need the person key. Each must also be in [`PERSON`], and every `PERSON` route is here.
 pub const ENFORCED: &[(&str, &str)] = &[
+    (
+        "PUT",
+        "/api/projects/{id}/worktrees/{worktree}/files/content",
+    ),
+    ("POST", "/api/projects/{id}/worktrees/{worktree}/stage"),
+    ("GET", "/api/projects/{id}/worktrees/{worktree}/terminals"),
+    ("POST", "/api/projects/{id}/worktrees/{worktree}/terminals"),
+    (
+        "PATCH",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+    ),
+    (
+        "GET",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}/scrollback",
+    ),
+    (
+        "GET",
+        "/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+    ),
     // Account (behind its own local_only layer).
     ("POST", "/api/account/approvals/{id}/approve"),
     ("POST", "/api/account/approvals/{id}/deny"),

@@ -111,6 +111,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     detail.data, detail.reloadNow, page ? [checkList.reloadNow, fileList.reloadNow] : [],
     () => { void detail.reload(); void extras.reloadNow(); },
     () => activityWanted ? void activity.reloadNow() : setActivityWanted(true),
+    JSON.stringify([projectId, repoId, number]),
   );
   const setPageLabel = usePageLabel((state) => state.set);
   const shownTitle = detail.status === "ready" ? detail.data.pull.title : null;

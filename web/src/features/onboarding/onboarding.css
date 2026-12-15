@@ -441,37 +441,21 @@ input.welcome-radio:checked {
   color: inherit;
 }
 
-/* The draft docks its composer at the bottom, as the design does: the heading, pickers and
-   suggestions centre in the space above it. Scoped to the draft; the thread keeps its own. */
+/* Pass 617, chat-empty. The draft grows around its composer until it needs to scroll. */
 .draft-stage.thread-stage[data-hero] .composer-lane {
-  position: static;
-  display: flex;
-  min-height: 100%;
-  align-items: stretch;
-  pointer-events: auto;
+  min-height: min-content;
+  padding: 24px 0 max(32px, env(safe-area-inset-bottom));
 }
-.draft-stage.thread-stage[data-hero] .composer-group {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.draft-stage.thread-stage[data-hero] .composer-stack {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-.draft-stage.thread-stage[data-hero] .hero {
-  position: static;
-  flex: 1;
-  justify-content: center;
-  padding-bottom: 24px;
-}
-.draft-stage.thread-stage[data-hero] .composer {
-  flex: none;
-  padding-bottom: max(8px, env(safe-area-inset-bottom));
+.draft-stage .hero .logo { color: var(--color-textSoft); }
+.draft-stage .hero-title { font-size: clamp(20px, 2vw, 26px); }
+.draft-stage .hero-sub { margin: 0; }
+.draft-ideas { color: var(--color-textSoft); font-size: var(--text-small); }
+.draft-ideas summary { cursor: pointer; width: fit-content; margin-inline: auto; }
+.draft-ideas[open] summary { margin-bottom: 10px; }
+.draft-stage .composer-box { min-height: 100px; }
+@media (max-height: 540px) {
+  .draft-stage .hero .logo { display: none; }
+  .draft-stage.thread-stage[data-hero] .composer-lane { padding-block: 12px; }
 }
 .draft-stage .composer-bar {
   flex-wrap: wrap;

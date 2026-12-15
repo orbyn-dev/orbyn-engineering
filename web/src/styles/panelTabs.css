@@ -14,6 +14,38 @@
   border-bottom: 1px solid var(--color-divider);
   container-type: inline-size;
 }
+/* A disconnected session adds Reconnect. Keep both tabs and controls reachable
+   when the side panel cannot fit them on a single line. */
+.terminal-drawer-body {
+  container: terminal-drawer / inline-size;
+}
+@container terminal-drawer (max-width: 600px) {
+  .term-head {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 4px;
+  }
+  .terminal-tab-frame:has(.ptab) {
+    flex: 1 0 calc(100% - 32px);
+  }
+  .term-head-status {
+    margin-inline-end: auto;
+  }
+  /* Changing the terminal height clears xterm's selection. Share the connected
+     pill's space with its action so selecting text never wraps the toolbar. */
+  .term-head-status:has(.term-conn-pill[data-state="open"]):has(.term-add-selection) {
+    display: grid;
+    align-items: center;
+  }
+  .term-head-status:has(.term-conn-pill[data-state="open"]) > :is(.term-conn-pill, .term-add-selection) {
+    grid-area: 1 / 1;
+    justify-self: center;
+  }
+  .term-head-status:has(.term-add-selection:enabled) .term-conn-pill[data-state="open"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .term-head .terminal-tab-tip {
   position: absolute;
   top: calc(100% + 4px);

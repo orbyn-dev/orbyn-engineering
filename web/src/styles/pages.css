@@ -305,7 +305,8 @@ button.folder-row:hover {
 .segment button:hover {
   color: var(--color-text);
 }
-.segment button[aria-checked="true"] {
+.segment button[aria-checked="true"],
+.activity-sections button[aria-pressed="true"] {
   background: var(--color-hover);
   color: var(--color-text);
 }

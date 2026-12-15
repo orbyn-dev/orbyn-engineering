@@ -1,5 +1,7 @@
 //! Native menu ownership, independent of the platform event loop.
 
+pub mod quit;
+
 #[derive(Debug, PartialEq)]
 pub enum Target<'a> {
     MainCommand(&'static str),

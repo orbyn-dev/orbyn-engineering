@@ -1,14 +1,15 @@
 import { api } from "../../api/client";
 import type { Thread } from "../../api/types";
-import { arrangeThreads, copyReference, pinThreads, settleThreads, threadsFlat, unpinThreads, unsettleThreads, useDrawnOrder } from "../../features/workspace";
+import { arrangeThreads, excludeNestedSubagents, copyReference, pinThreads, settleThreads, threadsFlat, unpinThreads, unsettleThreads, useDrawnOrder } from "../../features/workspace";
 import { toFailure } from "../../lib/useAsync";
 import { layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
 import { useIdeMode } from "../../features/ide";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
+import { useFocusView } from "../focusView";
 import { togglePhoneSidebar, toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
-import { useReadingNav } from "../readingNav";
+import { acceptsCommand } from "./navigation/surface";
 
 const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
 
@@ -26,12 +27,6 @@ export const openThread = (route: Route) => {
   return id ? useWorkspace.getState().threads[id] : undefined;
 };
 
-/** No project yet: the shell draws its empty page in place of the phone's sidebar home. */
-function noProjects(): boolean {
-  const projects = useWorkspace.getState().projects.data;
-  return projects !== null && projects.length === 0;
-}
-
 function jumpRows() {
   const { threads } = useWorkspace.getState();
   // The sidebar's own order, when it is on screen: jumps must match the numbers it shows.
@@ -41,7 +36,10 @@ function jumpRows() {
       .map((id) => threads[id])
       .filter((thread): thread is Thread => thread !== undefined && !thread.lifecycle?.settled_at);
   }
-  return threadsFlat(arrangeThreads(Object.values(threads), Date.now())).filter(
+  const { projectFilter, workspaceLayout } = useUi.getState();
+  const scoped = Object.values(threads).filter(row => !projectFilter.length || projectFilter.includes(row.project_id));
+  const sections = arrangeThreads(scoped, Date.now(), false, workspaceLayout === "ledger");
+  return threadsFlat(excludeNestedSubagents(sections, scoped)).filter(
     (thread) => !thread.lifecycle?.settled_at,
   );
 }
@@ -57,6 +55,7 @@ function stepThread(route: Route, step: number): boolean {
 
 /** Commands the shell owns; the rest belong to whatever registered for them. */
 export function runShellCommand(command: string, route: Route): boolean {
+  if (!acceptsCommand(command)) return false;
   const ui = useUi.getState();
   const thread = openThread(route);
   const jump = /^thread\.jump\.(\d)$/.exec(command);
@@ -67,13 +66,14 @@ export function runShellCommand(command: string, route: Route): boolean {
   }
   switch (command) {
     case "sidebar.toggle": {
-      // Under 900 px the sidebar is never docked: it is the drawer on a small window, and on the phone
-      // a full-screen sheet over any page that is not its home. The key does what the title bar button
-      // does, so a phone can open and close that sheet from the keyboard.
+      if (route.name === "settings") return false;
       const width = layoutForWidth(window.innerWidth);
-      if (width === "phone") togglePhoneSidebar(route.name === "home" && !noProjects());
-      else if (width === "small" || (width === "medium" && route.name === "settings")) toggleSidebarDrawer();
-      else if (ui.workspaceLayout === "reading") useReadingNav.getState().toggle();
+      if (useFocusView.getState().active) {
+        useFocusView.getState().leave();
+        if (width !== "phone" && width !== "small" && !ui.sidebarCollapsed) return true;
+      }
+      if (width === "phone") togglePhoneSidebar(false);
+      else if (width === "small") toggleSidebarDrawer();
       else ui.toggleSidebar();
       return true;
     }
@@ -132,8 +132,10 @@ export function runShellCommand(command: string, route: Route): boolean {
     case "ide.toggleMode":
       void useIdeMode.getState().toggleMode();
       return true;
-    case "ide.toggleDock":
-      return useIdeMode.getState().toggleDock();
+    case "focus.toggle":
+      if (route.name === "settings" || window.innerWidth < 900) return false;
+      useFocusView.getState().toggle();
+      return true;
     default:
       break;
   }

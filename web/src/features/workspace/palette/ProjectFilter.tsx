@@ -1,5 +1,4 @@
-import { Check, Folder, Settings } from "lucide-react";
-import { SlidersIcon } from "./SlidersIcon";
+import { Brain, Check, ChevronDown, Folder, Settings, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "../../../api/types";
@@ -63,6 +62,12 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
   }, [projects, query]);
   const items: (Project | null)[] = query.trim() ? [...matches] : [null, ...matches];
 
+  const target = items[at] ?? (scoped.length === 1 ? scoped[0] : undefined) ?? (projects.length === 1 ? projects[0] : undefined);
+  const openResource = (name: "skills" | "memory") => {
+    if (!target) return;
+    popover.dismiss("select");
+    navigate({ name, projectId: target.id });
+  };
   const toggle = (id: string) =>
     setPrefs({
       projectFilter: filter.includes(id) ? filter.filter((entry) => entry !== id) : [...filter, id],
@@ -94,7 +99,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
         ref={trigger}
         variant="ghost"
         size="sm"
-        className="icon-btn"
+        className="project-scope"
         aria-label={label}
         title={label}
         aria-expanded={open}
@@ -114,9 +119,11 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
           </span>
         ) : scoped[0] ? (
           <ProjectBadge name={scoped[0].name} project={scoped[0]} />
-        ) : (
-          <SlidersIcon size={14} />
-        )}
+        ) : null}
+        <span className="project-scope-name">
+          {scoped.length > 1 ? scoped.length + " projects" : scoped[0]?.name ?? "Projects"}
+        </span>
+        <ChevronDown size={13} aria-hidden />
       </NativeButton>
       {open ? createPortal(
         <div className="filter-popup" ref={popup} style={place ?? undefined}>
@@ -194,6 +201,11 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
                 </div>
               );
             })}
+          </div>
+          <div className="project-resources">
+            <span>{target?.name ?? "Select a project"}</span>
+            <button type="button" disabled={!target} onClick={() => openResource("skills")}><Sparkles size={14} aria-hidden /> Skills</button>
+            <button type="button" disabled={!target} onClick={() => openResource("memory")}><Brain size={14} aria-hidden /> Memory</button>
           </div>
         </div>,
         document.body,

@@ -6,6 +6,8 @@ import { useUi } from "../../product/state/ui";
 import { useSteerMarks, withSteerMarks } from "../../product/state/steerMarks";
 import { Button } from "../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
+import { ChatSourceLinks } from "./messages/ChatSourceLinks";
+import { ApprovalQueue } from "./prompts/ApprovalQueue";
 import { TimelineRow } from "./timeline/items";
 import { PlanCorrectionProvider } from "./plan-review/PlanCorrectionAction";
 import { TurnSkills, useTurnSkills } from "./messages/TurnSkills";
@@ -129,6 +131,7 @@ export function Transcript({
   threadId,
   active,
   activeRunId,
+  statusInFooter,
   header,
   footer,
   readUpTo,
@@ -138,7 +141,8 @@ export function Transcript({
   activeRunId?: string | null;
   /** Rows after this time are new to you, and a line marks where they start. */
   readUpTo?: string | null;
-  /** The run status line, which sits at the end of the conversation. */
+  /** Main Chat draws the run at the live edge. Side chats retain the inline row. */
+  statusInFooter?: boolean;
   /** Pinned at the top of the column while the transcript scrolls. */
   header?: ReactNode;
   footer?: ReactNode;
@@ -162,8 +166,13 @@ export function Transcript({
   );
 
   const entries = useMemo(
-    () => arrangeTimeline(items, logRuns, activeRunId ?? null),
-    [items, logRuns, activeRunId],
+    () => {
+      const rows = arrangeTimeline(items, logRuns, activeRunId ?? null);
+      return statusInFooter || thread?.active_run?.state === "awaiting_approval"
+        ? rows.filter((row) => row.kind !== "working")
+        : rows;
+    },
+    [items, logRuns, activeRunId, statusInFooter, thread?.active_run?.state],
   );
   const skillsByRow = useTurnSkills(threadId, stream?.status === "failed" ? undefined : log?.skillEvents ?? log?.events, entries);
   const firstToolEntryKey = useMemo(() => {
@@ -250,6 +259,20 @@ export function Transcript({
     if (pinned.current) stickToEnd();
   }, [items, following, stickToEnd]);
 
+  // Only the first block of a newly arrived reply enters. Neither history remounts
+  // nor token updates should animate. Skip arrivals while the reader is upthread.
+  const seenReply = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const latest = items[items.length - 1];
+    if (!activeRunId || latest?.kind !== "message" || latest.role !== "assistant"
+      || latest.runId !== activeRunId || latest.ts <= arrivedAt || !latest.text || seenReply.current === activeRunId) return;
+    seenReply.current = activeRunId;
+    if (!pinned.current || document.visibilityState !== "visible") return;
+    const replies = inner.current?.querySelectorAll<HTMLElement>(".item-message .msg-assistant");
+    const reply = replies?.item(replies.length - 1);
+    if (reply?.dataset.messageKey === latest.key) reply.setAttribute("data-enter-reply", "");
+  }, [items, activeRunId, arrivedAt]);
+
   const reveal = useUi((state) => (state.messageReveal?.threadId === threadId ? state.messageReveal : null));
   const clearReveal = useUi((state) => state.clearMessageReveal);
   const revealTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -333,7 +356,7 @@ export function Transcript({
           {header}
           {empty && status === "failed" && stream?.failure ? (
             <ErrorState title="Couldn't load this thread" failure={stream.failure} />
-          ) : empty && (status === "connecting" || status === "reconnecting") ? (
+          ) : empty && active ? null : empty && (status === "connecting" || status === "reconnecting") ? (
             <Loading label="Loading messages" rows={3} />
           ) : empty ? (
             <Empty title="No messages yet">
@@ -341,6 +364,8 @@ export function Transcript({
             </Empty>
           ) : (
             <TimelineThread value={threadId}>
+              <ChatSourceLinks threadId={threadId}>
+              <ApprovalQueue threadId={threadId} items={items}>
               <PlanCorrectionProvider>
               <OpenStateScope value={threadId}>
               {win.segments.map((segment) => {
@@ -368,6 +393,8 @@ export function Transcript({
               })}
               </OpenStateScope>
               </PlanCorrectionProvider>
+              </ApprovalQueue>
+              </ChatSourceLinks>
             </TimelineThread>
           )}
           {footer}

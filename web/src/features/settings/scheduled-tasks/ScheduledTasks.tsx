@@ -1,3 +1,5 @@
+import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults";
+export { ScheduledTaskDefaults };
 import { chooseDraftEngine } from "../../../product/engines/draftEngine";
 import { AlertTriangle, Check, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
@@ -8,18 +10,16 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
 import { cadence, offsetLabel } from "./scheduleTime";
 import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
-import { useConnection } from "../../../product/state/connection";
+import { ScheduleList, ScheduleScope } from "./ScheduleScope";
+import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
 import { FieldNativeSelect, TaskView } from "./TaskView";
-import { PreferenceGroups } from "../rows/PreferenceRows";
-import { settingsLabel } from "../settingsSearch";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Field, IconButton } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PageBar } from "../../../product/ui/PageBar";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Empty, Loading } from "../../../product/ui/states";
 
 const listTasks = (signal?: AbortSignal) => listScheduledTasks(signal);
@@ -170,6 +170,8 @@ function WebhookFields({
 
 /** Adds a task, or edits one. What this form doesn't show goes back as it came. */
 function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; onClose(deleted?: boolean): void; onSaved(): void }) {
+  const offline = useConnectionKind() !== null;
+  const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** Null while the workspace read is still out, so the form can say so instead of showing nothing. */
   const projectList = useVisibleProjects();
@@ -231,6 +233,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   ].filter(Boolean);
   const saveReason = missing.length > 0 ? `${task ? "Save changes" : "Save task"} needs ${spokenList(missing)}.` : null;
   const save = async () => {
+    if (offline || saving || missing.length) return;
+    setSaving(true);
     try {
       const kept = task ? { thread_id: task.thread_id ?? undefined } : {};
       const webhook =
@@ -268,6 +272,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       onClose();
     } catch (failure) {
       setError(toFailure(failure).message);
+    } finally {
+      setSaving(false);
     }
   };
   return (
@@ -277,11 +283,11 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       onClose={() => onClose()}
       footer={
         <>
-          {task ? <NativeButton variant="ghost" className="task-delete" onClick={() => setDeleting(true)}>Delete task…</NativeButton> : null}
+          {task ? <NativeButton variant="ghost" className="task-delete" disabled={offline || saving} onClick={() => setDeleting(true)}>Delete task…</NativeButton> : null}
           <NativeButton variant="ghost" onClick={() => onClose()}>
             Cancel
           </NativeButton>
-          <NativeButton variant="primary" disabled={missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
+          <NativeButton variant="primary" busy={saving} disabled={offline || saving || missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
             {task ? "Save changes" : "Save task"}
           </NativeButton>
         </>
@@ -396,6 +402,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           />
         </>
       ) : null}
+      {projectChosen && <ScheduleScope threadId={task?.thread_id} projectId={project} />}
+      {offline && <p role="status">Reconnect to save changes. Your edits are still here.</p>}
       {saveReason ? (
         <p id={saveReasonId} className="field-hint">
           {saveReason}
@@ -406,7 +414,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           {error}
         </p>
       ) : null}
-      {deleting && task ? (
+      {deleting && !offline && task ? (
         <ConfirmDialog title={`Delete ${task.name}?`} confirmLabel="Delete task" tone="danger" onClose={() => setDeleting(false)}
           onConfirm={async () => { await deleteScheduledTask(task.id); onSaved(); onClose(true); }}>
           <p>The task stops running. Threads it already started stay.</p>
@@ -440,36 +448,10 @@ function LastRun({ task }: { task: ScheduledTask }) {
   );
 }
 
-/** What every task follows: whether a run waits for room under a usage limit, and whether you hear when one ends. */
-function TaskDefaults() {
-  const notify = useUi((state) => state.taskRunNotifications);
-  const setPrefs = useUi((state) => state.setPrefs);
-  const title = settingsLabel("tasks-notify-runs");
-  return (
-    <>
-      <PreferenceGroups groups={[{ title: "", rows: [{
-        key: "task_skip_near_limit",
-        title: settingsLabel("tasks-skip-near-limit"),
-        description: "Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.",
-      }] }]} />
-      <SettingGroup>
-        <SettingRow title={title}>
-          <ToggleSwitch
-            checked={notify}
-            onChange={(checked) => setPrefs({ taskRunNotifications: checked })}
-            label={title}
-            className="setting-toggle-bare"
-          />
-        </SettingRow>
-      </SettingGroup>
-    </>
-  );
-}
-
 function TasksView({ page }: { page: boolean }) {
   const tasks = useAsync("tasks", listTasks);
   const [creating, setCreating] = useState(false);
-  const offline = useConnection((state) => state.offline);
+  const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const route = useRoute();
@@ -512,7 +494,7 @@ function TasksView({ page }: { page: boolean }) {
         </PageBar>
       ) : (
         <>
-          <TaskDefaults />
+          <ScheduledTaskDefaults />
           <div className="tasks-head">
             <p className="set-grp">Tasks</p>
             {empty ? null : newTask}
@@ -560,6 +542,7 @@ function TasksView({ page }: { page: boolean }) {
                   </span>
                   <span role="cell">
                     <ToggleSwitch
+                      disabled={offline}
                       checked={task.enabled}
                       onChange={(checked) => void act(setScheduledTaskEnabled(task.id, checked))}
                       label={`Enable ${task.name}`}
@@ -580,7 +563,14 @@ function TasksView({ page }: { page: boolean }) {
   const editing = selection?.edit && openTask ? openTask : null;
   const dialog = editing || (creating && linkedId === undefined)
     ? <TaskDialog key={editing?.id ?? "new"} task={editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
-  return page ? <div className="tasks-page">{content}{dialog}</div> : <>{content}{dialog}</>;
+  if (!page) return <>{content}{dialog}</>;
+  const body = <div className="tasks-page">{content}{dialog}</div>;
+  return openTask && tasks.data ? (
+    <div className="schedule-detail">
+      <ScheduleList tasks={tasks.data} selected={openTask.id} onPick={(id) => select(id)} />
+      {body}
+    </div>
+  ) : body;
 }
 
 /** Scheduled tasks as a section of Settings. */

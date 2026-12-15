@@ -1,6 +1,11 @@
-use super::super::boundary::{dirty_files, is_skill_link_path, native_skills_available};
+use super::super::boundary::is_skill_link_path;
+#[cfg(unix)]
+use super::super::boundary::{dirty_files, native_skills_available};
+#[cfg(unix)]
 use super::*;
+#[cfg(unix)]
 use crate::error::CoreError;
+#[cfg(unix)]
 use crate::source_control::git::{git, text};
 
 #[test]

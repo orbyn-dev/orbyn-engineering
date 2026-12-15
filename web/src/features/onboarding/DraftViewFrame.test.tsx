@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import type { EngineStatus, Project } from "../../api/types";
+import { DRAFT_KEY, useDraftStore } from "../../product/state/draftStore";
+import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
 import { DraftView } from "./DraftView";
@@ -151,6 +153,7 @@ it("new-thread: asks what to build in the project, offers the suggestions, the m
   });
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("What should we build in orbyn-engineering?");
   expect(screen.getByRole("button", { name: "orbyn-engineering" })).toHaveAttribute("aria-haspopup", "listbox");
+  await userEvent.setup().click(screen.getByText("Suggestions", { selector: "summary" }));
   const suggestions = screen.getByRole("group", { name: "Suggestions" });
   expect(within(suggestions).getAllByRole("button").map((b) => b.textContent)).toEqual([
     "Fix a failing test",
@@ -158,7 +161,7 @@ it("new-thread: asks what to build in the project, offers the suggestions, the m
     "Explain this codebase",
     "Use a skill",
   ]);
-  expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Ask Orbyn…");
   expect(screen.getByRole("button", { name: "Current checkout" })).toHaveAttribute("aria-haspopup", "menu");
   expect(screen.getByRole("button", { name: "Permissions: Full access" })).toBeVisible();
 });
@@ -175,4 +178,33 @@ it("retries the failed agent read instead of leaving the new thread loading", as
   expect(failure).toHaveTextContent("Couldn’t load agents");
   await userEvent.setup().click(within(failure).getByRole("button", { name: "Retry" }));
   expect(refreshEngines).toHaveBeenCalledTimes(1);
+});
+
+it("restores an unsent draft and its file in the selected project after returning from Code", async () => {
+  const user = userEvent.setup();
+  const projects = ["Alpha", "Beta"].map((name) => ({ id: name, name, path: "/work/" + name, trusted: true, is_git: true } as Project));
+  useWorkspace.setState({
+    projects: { data: projects, loading: false, error: null },
+    engines: { data: [], loading: false, error: null },
+    threads: {},
+  });
+  const original = useUi.getState().draftProject;
+  const file = new File(["keep me"], "notes.txt");
+  const view = render(<DraftView projectId="Beta" />);
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Keep this draft");
+  act(() => useDraftStore.getState().setFiles([file]));
+  view.unmount();
+  const returned = render(<DraftView projectId={null} />);
+  try {
+    expect(screen.getByRole("button", { name: "Beta" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Keep this draft");
+    expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeVisible();
+    expect(useDraftStore.getState().files[0]).toBe(file);
+    expect(useWorkspace.getState().threads).toEqual({});
+  } finally {
+    returned.unmount();
+    useDraftStore.getState().setFiles([]);
+    useUi.getState().setDraft(DRAFT_KEY, "");
+    useUi.getState().setPrefs({ draftProject: original });
+  }
 });

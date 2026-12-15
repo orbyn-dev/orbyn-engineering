@@ -56,21 +56,27 @@ export function ApprovalRequests() {
     setBusy(null);
   };
 
-  if (list.length === 0 && !problem && !reviewing) return null;
+  const stale = approvals.status === "error";
+  if (list.length === 0 && !problem && !reviewing && !stale) return null;
   return (
     <>
       {problem ? <Failure>{problem}</Failure> : null}
+      <h3 className="ac-devices-label">Sign-in requests</h3>
+      {stale ? <div className="ac-loadfail">
+        <Failure>Couldn’t check for new sign-ins.</Failure>
+        <NativeButton size="sm" onClick={approvals.reload}>Refresh requests</NativeButton>
+      </div> : null}
       <ul className="ac-devs ac-waiting">
         {list.map((request) => (
           <li key={request.id} className="ac-row ac-dev" aria-label={`${request.device_name} asks to sign in`}>
             <div>
               <b>{request.device_name}</b>
               <small>asks to sign in</small>
-              <small>Waiting for approval{request.near ? ` · ${request.near}` : ""} · {relativeTime(request.asked_at)}</small>
+              <small>{request.allowed ? "Waiting for the six digits" : "Waiting for approval"}{request.near ? ` · ${request.near}` : ""} · {relativeTime(request.asked_at)}</small>
             </div>
             <span className="ac-tags"><StatusPill tone="idle" label={appLabel(request)} /></span>
-            <NativeButton size="sm" disabled={busy !== null} onClick={() => void deny(request)}>Don’t allow</NativeButton>
-            <NativeButton size="sm" variant="primary" disabled={busy !== null || request.allowed} onClick={() => setReviewing(request)}>Review</NativeButton>
+            <NativeButton size="sm" disabled={stale || busy !== null} onClick={() => void deny(request)}>Don’t allow</NativeButton>
+            <NativeButton size="sm" variant="primary" disabled={stale || busy !== null || request.allowed} onClick={() => setReviewing(request)}>Review</NativeButton>
           </li>
         ))}
       </ul>
@@ -141,6 +147,8 @@ function ApprovePrompt({ request, ended, onClose }: { request: AccountApprovalRe
             <dd>{request.near}</dd>
           </>
         ) : null}
+        <dt>Scope</dt>
+        <dd>Access to all Orbyn apps on your account</dd>
         <dt>When</dt>
         <dd>{relativeTime(request.asked_at)}</dd>
       </dl>

@@ -118,7 +118,7 @@ impl Drop for Body {
 impl Body {
     fn create(value: &Value) -> Result<Self> {
         let path = std::env::temp_dir().join(format!("orbyn-azure-{}", orbyn_util::util::new_id()));
-        let mut dir = std::fs::DirBuilder::new();
+        let dir = &mut std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;

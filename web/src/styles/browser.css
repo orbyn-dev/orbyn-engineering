@@ -442,7 +442,7 @@ button.context-meter:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 6px;
 }
-.browser-recording-controls { gap: 8px; }
+.browser-recording-controls { gap: 6px; }
 /* Beside its label, not under it: controls are full width by default. */
 .browser-recording-controls select { width: auto; }
 .browser-recording-controls [role="status"] { color: var(--color-muted); }
@@ -894,7 +894,7 @@ div.browser-bridge-row {
  * In a narrow panel the device choice takes its own row, and the fields, the lock and Rotate share the row under it
  * (pb-h36-narrow). At the 380 px panel the choice and the sizes share one row (pb-h36-fields).
  */
-.browser-devices > select { flex: 1 1 110px; min-width: 0; }
+.browser-devices > .native-select-trigger { flex: 1 1 110px; min-width: 0; }
 
 .browser-size-pill {
   align-self: center;

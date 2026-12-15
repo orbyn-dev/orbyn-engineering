@@ -155,7 +155,7 @@ function ProjectEntries({ projectId, projectName }: Parameters<typeof ProjectMem
 
       <footer className="mem-panel-foot">
         <span>{projectName ?? "Project"}</span>
-        <a className="link" href={routeHref({ name: "memory" })}>
+        <a className="link" href={routeHref({ name: "memory", projectId })}>
           Manage
         </a>
       </footer>

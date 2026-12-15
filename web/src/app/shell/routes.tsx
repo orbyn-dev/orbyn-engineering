@@ -28,6 +28,7 @@ const CrewSurface = lazy(() => import("../../features/crew/autopilot/approvals/C
 const IssuesPage = lazy(() => import("../../features/issues/list/IssuesPage").then((module) => ({ default: module.IssuesPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace/dataRefresh from pulling PullsPage into initial boot
 const PullsPage = lazy(() => import("../../features/pulls/list/PullsPage").then((module) => ({ default: module.PullsPage })));
+const ArchiveSection = lazy(() => import("../../features/settings").then((module) => ({ default: module.ArchiveSection })));
 const ScheduledTasksPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.ScheduledTasksPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace from pulling SkillsPage into initial boot
 const SkillsPage = lazy(() => import("../../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })));
@@ -75,12 +76,10 @@ function GateRouteScreen() {
 }
 
 function Home({ needsProject }: { needsProject: boolean }) {
-  // The welcome steps take the whole page while they are open; with no project, the Welcome page is what they leave.
-  const welcome = useUi((state) => state.welcomeStep !== null);
+  const setupOpen = useUi((state) => state.welcomeStep !== null);
   return (
     <div className="home-stack">
-      <WelcomeHost needsProject={needsProject} />
-      {welcome ? null : needsProject ? <WelcomePage /> : <DraftView key="draft" projectId={null} />}
+      {setupOpen || needsProject ? <WelcomeHost needsProject={needsProject} /> : <DraftView key="draft" projectId={null} />}
     </div>
   );
 }
@@ -131,6 +130,8 @@ export function RouteView({
 
 function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: boolean }) {
   switch (route.name) {
+    case "archive":
+      return <section className="archive-history"><h1 data-page-title tabIndex={-1}>Archived chats</h1><ArchiveSection /></section>;
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":

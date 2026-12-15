@@ -1,5 +1,6 @@
 import { Download, Plus, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { tabKeys } from "../../ui/tabKeys";
 import { ApiFailure } from "../../api/client";
 import { saveBlob } from "../../lib/download";
 import { useUi } from "../../product/state/ui";
@@ -60,19 +61,23 @@ async function place(threadId: string, mode: Exclude<UseMode, "run">, text: stri
  * Compare, applying a set to a shell, and number or yes/no parameters (the contract has text, choice and path). Reveal here is rejected: a keychain secret is never shown again.
  */
 export function LibraryPanel({ threadId, typeIntoTerminal }: { threadId: string; typeIntoTerminal: TypeIntoTerminal }) {
-  const { data, error, settled, reload } = useLibrary();
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id) ?? "";
+  return <ScopedLibrary key={JSON.stringify([projectId, threadId])} projectId={projectId} threadId={threadId} typeIntoTerminal={typeIntoTerminal} />;
+}
+
+function ScopedLibrary({ threadId, projectId, typeIntoTerminal }: { threadId: string; projectId: string; typeIntoTerminal: TypeIntoTerminal }) {
+  const { data, error, settled, reload } = useLibrary();
   const [tab, setTab] = useState<Tab>("repo");
   const [query, setQuery] = useState("");
   const [pick, setPick] = useState<Pick | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [notice, setNotice] = useState("");
   if (data === null && !error) return settled ? null : <section className="lib" aria-busy="true" aria-label="Library" />;
-  if (data === null) return <section className="lib"><p className="field-error" role="alert">{plain(error?.message, 200)}</p></section>;
+  if (data === null) return <section className="lib"><p className="field-error" role="alert">{plain(error?.message, 200)}</p><NativeButton size="sm" onClick={reload}>Try again</NativeButton></section>;
   return (
     <LibraryBody
       threadId={threadId} projectId={projectId} data={data} reload={reload} typeIntoTerminal={typeIntoTerminal}
-      tab={tab} setTab={(next) => { setTab(next); setPick(null); }} query={query} setQuery={setQuery}
+      tab={tab} setTab={(next) => { if (tab !== next) { setTab(next); setPick(null); setNotice(""); } }} query={query} setQuery={setQuery}
       pick={pick} setPick={setPick} open={open} setOpen={setOpen} notice={notice} setNotice={setNotice}
     />
   );
@@ -83,6 +88,8 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
   tab: Tab; setTab(tab: Tab): void; query: string; setQuery(query: string): void;
   pick: Pick | null; setPick(pick: Pick | null): void; open: Open | null; setOpen(open: Open | null): void; notice: string; setNotice(text: string): void;
 }) {
+  const id = useId();
+  const projectName = useWorkspace((state) => state.projects.data?.find((project) => project.id === projectId)?.name);
   const repoRead = useSuggestions(projectId);
   const suggestions: Suggestions = repoRead.data ?? { workflows: [], prompts: [], env_sets: [], problems: [] };
   const copying = useRef(false);
@@ -113,8 +120,8 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     setNotice("");
     try {
       await libraryApi().copySuggestion(projectId, entry.file, entry.index);
-      setNotice("Copied to Personal. It is on this computer only; nothing was written to the repository.");
       setTab("personal");
+      setNotice("Copied to Personal. It is on this computer only; nothing was written to the repository.");
       reload();
     } catch (failure) {
       const known = failure instanceof ApiFailure ? new Map([["name_taken", "Personal already has an item with that name. Rename or delete it first."], ["library_limit", "The library is full for this kind. Delete one to add another."], ["folder_untrusted", "This folder is not trusted yet."]]).get(failure.code) : undefined;
@@ -230,10 +237,16 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
 
   return (
     <section className="lib" aria-label="Library">
-      <div className="lib-head" role="tablist" aria-label="Library">
-        <button type="button" role="tab" aria-selected={tab === "repo"} className="lib-tab" onClick={() => setTab("repo")}>From repo · {repoTotal}</button>
-        <button type="button" role="tab" aria-selected={tab === "personal"} className="lib-tab" onClick={() => setTab("personal")}>Personal · {personalTotal}</button>
-
+      <div className="lib-head">
+        <div className="lib-tabs" role="tablist" aria-label="Library"
+          onKeyDown={(event) => tabKeys(event, (index) => setTab(index === 0 ? "repo" : "personal"))}>
+          {(["repo", "personal"] as const).map((key) => (
+            <button type="button" key={key} role="tab" id={`${id}-${key}`} aria-controls={id}
+              tabIndex={tab === key ? 0 : -1} aria-selected={tab === key} className="lib-tab" onClick={() => setTab(key)}>
+              {key === "repo" ? `From repo · ${repoTotal}` : `Personal · ${personalTotal}`}
+            </button>
+          ))}
+        </div>
         <input
           ref={picker}
           type="file"
@@ -270,7 +283,8 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
         />
       </div>
       {needle ? <p className="lib-count" role="status">{shownTotal} of {total} items match “{plain(query.trim(), 40)}” <button type="button" className="lib-link" onClick={() => setQuery("")}>Clear search</button></p> : null}
-      <p className="lib-note">{tab === "repo" ? <>Read from <code>.orbyn/</code> in this project’s committed files · read-only, shared through Git</> : <>Only on this computer · not in the repo</>}</p>
+      <div id={id} className="lib-scope" role="tabpanel" aria-labelledby={`${id}-${tab}`}>
+      <p className="lib-note">{tab === "repo" ? <>{projectName ? `${projectName} · ` : ""}Read from <code>.orbyn/</code> in this project’s committed files · read-only, shared through Git</> : <>Only on this computer · not in the repo</>}</p>
       {notice ? <p className="lib-notice" role="status">{notice}</p> : null}
       {tab === "repo" && repoRead.untrusted ? <p className="field-hint" role="note">This folder is not trusted yet, so its files are not read. Trust it first.</p> : null}
       {tab === "repo" && repoRead.error ? <p className="field-error" role="alert">Couldn’t read the repository’s files. {plain(repoRead.error.message, 160)}</p> : null}
@@ -291,6 +305,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
           {page ? <div className="lib-detail">{page}</div> : null}
         </div>
       )}
+      </div>
       {open?.what === "form" ? (
         <ItemForm kind={open.kind === null ? null : open.kind} item={open.item} library={data}
           onSaved={(name) => { setOpen(null); setTab("personal"); setNotice(`Saved ${plain(name, 40)} to Personal.`); reload(); }}

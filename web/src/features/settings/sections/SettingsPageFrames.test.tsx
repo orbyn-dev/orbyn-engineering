@@ -51,13 +51,9 @@ it("s-appearance: Theme, Layout and the two font fields read as the design draws
   for (const name of ["Light", "Dark", "Dim"]) expect(within(theme).getByRole("radio", { name })).toBeVisible();
   expect(screen.getByRole("switch", { name: "Match system appearance" })).toBeChecked();
 
-  const layout = screen.getByRole("radiogroup", { name: "Layout" });
-  expect(within(layout).getByRole("radio", { name: /Console/ })).toBeChecked();
-  expect(within(layout).getByText("Sidebar, thread, side panel")).toBeVisible();
-  expect(within(layout).getByText("Ledger")).toBeVisible();
-  expect(within(layout).getByText("What needs you at the top")).toBeVisible();
-  expect(within(layout).getByText("Reading")).toBeVisible();
-  expect(within(layout).getByText("One calm column")).toBeVisible();
+  expect(screen.queryByRole("radiogroup", { name: "Layout" })).toBeNull();
+  expect(screen.getByRole("switch", { name: "Show sidebar" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Wrap long chat titles" })).toBeVisible();
 
   expect(screen.getByText("Interface font")).toBeVisible();
   expect(screen.getByText("Code font")).toBeVisible();

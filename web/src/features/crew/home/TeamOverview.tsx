@@ -85,7 +85,7 @@ export function TeamRequests({ needs, onReview }: {
       {!requests.length && !needs.partial.length ? <span className="ch-summary-copy">No pending requests</span> : null}
       {requests.slice(0, 3).map((item) => (
         <div className="ch-summary-row ch-request cr-request-card" key={item.id}>
-          <BotFace role={botRoleOf(item)} state={botStateForPlainStatus(statusKeyOf(item.kind))} size={32} halo
+          <BotFace role={botRoleOf(item)} phaseSeed={item.workerRole ?? botRoleOf(item)} state={botStateForPlainStatus(statusKeyOf(item.kind))} size={32} halo
             reaction={fresh.has(item.id) ? { id: item.id, kind: "look-up" } : undefined} />
           <div className="ch-summary-copy">
             <strong>{item.kind === "questions" && item.cost ? item.cost : item.title}</strong>
@@ -138,7 +138,7 @@ export function TeamRequests({ needs, onReview }: {
 function SessionRows({ sessions, stale = false }: { sessions: LiveTeamSession[]; stale?: boolean }) {
   return sessions.map((session) => (
     <div className="ch-summary-row" key={JSON.stringify([session.threadId, session.botId])}>
-      <BotFace role={session.role} size={32} state={stale ? "idle" : session.state} animated={stale ? false : undefined} />
+      <BotFace role={session.role} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state} animated={stale ? false : undefined} />
       <div className="ch-summary-copy">
         <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>
         <span>{friendlyBotName(session.botName, session.role)} · {stale ? "" : friendlyTaskTitle(session.label, "Working") + " · "}

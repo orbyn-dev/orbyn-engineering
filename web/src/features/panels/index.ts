@@ -1,4 +1,5 @@
 // Front door: the only module other features import from panels.
+import "./inspection.css";
 import "./diff/styles/changes-diff.css";
 import "./diff/styles/changes-actions.css";
 export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActionDialog";
@@ -18,7 +19,7 @@ export { TerminalAttention } from "./terminal/attention/TerminalAttention";
 export { openAttentionTerminal, useTerminalAttention } from "./terminal/attention/useAttention";
 export { CheckpointEvidence, type CheckpointFailure } from "./activity/CheckpointEvidence";
 export { skillReceipts, trustedReceiptThread, type SkillEvidence } from "./activity/skillEvidence";
-export { openActivityAt } from "./activity/activityTarget";
+export { openActivityAt, openActivityDetails } from "./activity/activityTarget";
 export { RedactionLedger } from "./activity/RedactionLedger";
 export { GateHistoryPage, GatePanel, TaskGateBar, gateApi, notifyGateChanged, setGateApi, useGateHistory, useGateOffered, useThreadGate } from "./gate";
 export type {

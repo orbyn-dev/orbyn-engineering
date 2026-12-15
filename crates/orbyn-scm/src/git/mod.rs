@@ -2,12 +2,14 @@
 //! root, never inside the repository. Repository config can name helpers that
 //! run code, so every read disables them.
 
+mod checkout;
 mod diff_parse;
 mod exec;
 mod snapshot;
 mod unstage;
 mod worktree;
 
+pub use checkout::{checkout_changes, set_checkout_stage};
 pub use exec::is_git_repo;
 pub use worktree::{RegisteredWorktree, WorktreeOptions};
 
