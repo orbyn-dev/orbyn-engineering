@@ -19,7 +19,13 @@ test-group = "browser-tests"
 # These Crew fixtures exceeded two minutes on hosted Windows runners.
 [[profile.default.overrides]]
 platform = 'cfg(windows)'
-filter = 'package(orbyn-core) & test(/^crew::tests::(areas::breaker|areas::promotions|autopilot::tool_scope|flow::board)::/)'
+filter = 'package(orbyn-core) & test(/^crew::tests::(areas::breaker|areas::promotions|autopilot::tool_scope|flow::board|review::add_lane)::/)'
+slow-timeout = { period = "30s", terminate-after = 12 }
+
+# Real macOS watch ticks and 201 task starts can outlast the two-minute default.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'test(=crew::tests::flow::board::the_board_names_every_wait_of_its_crew_past_the_inboxs_two_hundred) | test(=crew_watch_run_in_progress::watch_second_failure_while_template_run_is_running_records_run_in_progress)'
 slow-timeout = { period = "30s", terminate-after = 12 }
 
 [profile.ci]

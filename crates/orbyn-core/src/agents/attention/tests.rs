@@ -787,7 +787,6 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
         .expect("the quiet question should become an item");
     let id = waiting["id"].as_str().unwrap().to_owned();
 
-    // The strip appears and the pane shrinks: the service resizes the pty and ConPTY redraws it.
     let before = session.scrollback().len();
     let seen_before = *output_rx.borrow_and_update();
     session.resize(80, 6).unwrap();
@@ -821,12 +820,13 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
         attention_values(&core, &thread_id)
     );
 
-    // The control: the console prints for real, and that does clear the item. It prints only once
-    // the gate below opens, which is after the assertions that the repaint cleared nothing, so a
-    // slow observation of the item cannot let the print land inside that check.
+    // A genuine print during the resize window would still be classified as repaint.
+    poll_until(Duration::from_secs(5), || {
+        (!session.repainting()).then_some(())
+    })
+    .await
+    .expect("the resize window should end before releasing the console");
     std::fs::write(dir.path().join("release.txt"), b"print").unwrap();
-    // The console is still up: it waits for a minute after printing, so the clear is observed with
-    // the child alive and is not what its exit reports.
     let cleared = wait_for_op(&core, &thread_id, "clear", Duration::from_secs(30))
         .await
         .expect("the program printing again should clear the item");

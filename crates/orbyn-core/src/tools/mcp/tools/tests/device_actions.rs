@@ -117,7 +117,12 @@ async fn the_button_tool_presses_the_named_button() {
         assert_eq!(row.target, "android:Pixel_8");
         assert_eq!(row.detail, json!({}));
     }
-    // iOS has home only, through simctl.
+}
+
+// Keep each platform's real MCP dispatch on a normal test stack. Combining
+// both scenarios in one debug future overflows the Windows test thread.
+#[tokio::test]
+async fn the_ios_button_tool_presses_home_through_simctl() {
     let w = DeviceWorld::new(Fake::devices).await;
     let (answer, error) = w
         .call_json(
@@ -239,7 +244,10 @@ async fn the_power_off_tool_shuts_the_device_down_and_answers_the_read_back() {
     assert_eq!(row.actor, "engine:alpha");
     assert_eq!(row.target, "android:Pixel_8");
     assert_eq!(row.detail, json!({}));
-    // iOS: simctl shutdown, then the list reads it back as shutdown.
+}
+
+#[tokio::test]
+async fn the_ios_power_off_tool_shuts_the_simulator_down_and_answers_the_read_back() {
     let w = DeviceWorld::new(Fake::devices).await;
     let (answer, error) = w
         .call_json(

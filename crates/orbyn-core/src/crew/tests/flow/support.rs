@@ -6,7 +6,7 @@ use orbyn_contracts::{FlowCellState as State, FlowStage as Stage, FlowTaskList, 
 use serde_json::{Value, json};
 
 use crate::crew::Page;
-use crate::crew::tests::support::harness::brief;
+use crate::crew::tests::support::harness::{World, brief, key};
 
 /// A second finished task in the same crew. A task's id is the hash of its brief, which carries the second it was written
 /// in, so two identical briefs started together are one task; this one has an outcome of its own.
@@ -161,4 +161,28 @@ pub(super) fn you_cell(
         .state;
     assert_eq!(listed, zoomed, "the list and the zoom agree");
     listed
+}
+
+/// Store unattempted runs in the lead's crew without scanning a checkout for every refused start.
+pub(super) fn seed_refused_starts(w: &World, count: usize) {
+    let store = &w.core.store;
+    let mut stamper = crate::crew::tests::support::fake::stamper();
+    stamper.crew_id = orbyn_contracts::CrewId::new(w.lead.clone()).unwrap();
+    for n in 0..count {
+        let draft = brief(json!({
+            "outcome": format!("Wait number {n}."),
+            "engine": { "id": "ghost", "assigned_by": "lead" }
+        }));
+        let brief = stamper.brief(&draft).unwrap();
+        let key = stamper.answer_key(&key(), &brief.id).unwrap();
+        let task = store
+            .create_crew_task(&brief, &key, &format!("run-wait-{n}"))
+            .unwrap();
+        store
+            .add_crew_run(&task.id, &w.lead, "worker-ghost")
+            .unwrap();
+        store
+            .move_crew_task(&task.id, "needs_person", None)
+            .unwrap();
+    }
 }
