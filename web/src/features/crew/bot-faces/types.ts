@@ -1,3 +1,6 @@
+import type { BotFaceStyle } from "../../../generated/BotFaceStyle";
+export type { BotFaceStyle };
+
 export type BotRole =
   | "chief_of_staff"
   | "builder"
@@ -100,6 +103,7 @@ export interface BotFaceProps {
   /** A fresh, explicit event, never inferred from the initial state. */
   reaction?: BotReaction;
   role: BotRole;
+  faceStyle?: BotFaceStyle;
   state?: BotState;
   size?: BotSize;
   shape?: BotShape;
@@ -129,6 +133,7 @@ export interface BotStatusPillProps {
 export interface FocusedBotSession {
   id: string;
   role: BotRole;
+  faceStyle?: BotFaceStyle;
   parentThreadId?: string;
   threadId?: string | null;
   workerThreadId?: string | null;

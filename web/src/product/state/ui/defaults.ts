@@ -78,6 +78,7 @@ export const defaults: Prefs = {
   },
   botAnimations: true,
   botAnimMode: "subtle",
+  botFaceStyle: "mochi",
   confirmUnpin: false,
   confirmArchive: false,
   confirmDelete: true,

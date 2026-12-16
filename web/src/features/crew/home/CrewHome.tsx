@@ -152,6 +152,7 @@ function CrewHomeContent({
       useBotSessionFocus.getState().focus({
         id: role.id,
         role: toCanonicalBotRole(role.role),
+        faceStyle: role.faceStyle,
         parentThreadId: threadId,
         threadId,
         name: role.name,

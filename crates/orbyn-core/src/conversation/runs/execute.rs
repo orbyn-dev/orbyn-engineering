@@ -567,7 +567,6 @@ mod coordinator_mode_tests {
         let mut profile = ProjectCrewProfile {
             project_id: project.id.clone(),
             state: ProjectCrewProfileState::Ready,
-            stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
             work_mode: CrewWorkMode::Isolated,
             max_parallel_bots: 2,
@@ -581,6 +580,7 @@ mod coordinator_mode_tests {
                 name: "Builder".into(),
                 role: CrewBotRole::Builder,
                 face_shape: BotFaceShape::Squircle,
+                face_style: Default::default(),
                 face_color: "#4F8EF7".into(),
                 provider: "codex".into(),
                 model: "default".into(),
@@ -588,7 +588,7 @@ mod coordinator_mode_tests {
                 worktree_isolated: true,
                 enabled: true,
             }],
-            updated_at: None,
+            ..ProjectCrewProfile::unconfigured(&project.id)
         };
         core.store
             .save_project_crew_profile(&profile, "test")

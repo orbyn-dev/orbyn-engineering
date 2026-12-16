@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { readPreferences } from "../api";
 import { useUi } from "../../../product/state/ui";
-import { BotFace, chiefUnavailable as unavailable, readChief, postThreadChannel, useCrewFlag, useCrewProfiles } from "../../crew";
+import { BotFace, chiefUnavailable as unavailable, readChief, resolveConfiguredFaceStyle, postThreadChannel, useCrewFlag, useCrewProfiles } from "../../crew";
 import { rememberInitialThreadMode, toolbarEffort, toolbarModel, type ChannelRouteOutcome } from "../../thread";
 
 const changed = "Chief of Staff settings changed. Review the updated draft and send again.";
@@ -86,12 +86,14 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
     return "blocked";
   };
 
+  const chiefFaceStyle = resolveConfiguredFaceStyle(global, profile, "chief_of_staff");
+
   return {
     crewEnabled, chief, mode, loading,
     setupBlocked: !!reason, blockedMessage: reason ?? unavailable,
     modeToggle: (
       <span title="Chief of Staff" className="composer-chief">
-        <BotFace role="chief_of_staff" size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
+        <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
       </span>
     ),
     setupBanner: reason ? <div role="status">{reason} {current?.error ? <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button> : null}</div> : null,

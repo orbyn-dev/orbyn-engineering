@@ -1,4 +1,6 @@
 import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
+import { DEFAULT_BOT_FACE_STYLE, type BotFaceStyle, type BotRole } from "../bot-faces";
+import { toCanonicalBotRole, type HomeBotRole } from "./botRole";
 import {
   DEFAULT_CREW_MODEL,
   defaultEffortForModel,
@@ -86,6 +88,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
   {
     id: "chief",
     role: "chief",
+    faceStyle: DEFAULT_BOT_FACE_STYLE,
     name: "Chief of Staff",
     responsibility: "Plans work, delegates tasks, summarizes results",
     provider: "Claude SDK",
@@ -97,6 +100,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
   {
     id: "build",
     role: "build",
+    faceStyle: DEFAULT_BOT_FACE_STYLE,
     name: "Builder",
     responsibility: "Edits code and runs tests in isolated worktrees",
     provider: "Codex",
@@ -108,6 +112,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
   {
     id: "review",
     role: "review",
+    faceStyle: DEFAULT_BOT_FACE_STYLE,
     name: "Reviewer",
     responsibility: "Audits diffs and checks before merge",
     provider: "Claude SDK",
@@ -119,6 +124,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
   {
     id: "research",
     role: "research",
+    faceStyle: DEFAULT_BOT_FACE_STYLE,
     name: "Researcher",
     responsibility: "Reads codebases and traces edge cases",
     provider: "OpenCode",
@@ -136,6 +142,7 @@ export const DEFAULT_CREW_GLOBAL: CrewGlobalDefaults = {
   defaultThreadMode: "team",
   autoSetupProjects: true,
   botAnimations: "subtle",
+  defaultFaceStyle: DEFAULT_BOT_FACE_STYLE,
   maxParallelBots: 3,
   turnLimit: 40,
   worktreeCleanup: "on_archive",
@@ -238,4 +245,26 @@ export function buildProposedProfile(
     checks: [...base.checks],
     roles,
   };
+}
+
+export function resolveEffectiveRoles(
+  global: CrewGlobalDefaults,
+  profile?: ProjectCrewProfile,
+): readonly CrewRoleConfig[] {
+  return profile && !profile.useGlobalDefaults ? profile.roles : global.roles;
+}
+
+export function resolveConfiguredFaceStyle(
+  global: CrewGlobalDefaults,
+  profile: ProjectCrewProfile | undefined,
+  role: BotRole | string,
+  botId?: string,
+): BotFaceStyle {
+  const roles = resolveEffectiveRoles(global, profile);
+  const byId = botId ? roles.find((entry) => entry.id === botId) : undefined;
+  if (byId) return byId.faceStyle;
+  const canonical = toCanonicalBotRole(role as HomeBotRole | BotRole);
+  const byRole = roles.find((entry) => toCanonicalBotRole(entry.role) === canonical);
+  if (byRole) return byRole.faceStyle;
+  return global.defaultFaceStyle;
 }

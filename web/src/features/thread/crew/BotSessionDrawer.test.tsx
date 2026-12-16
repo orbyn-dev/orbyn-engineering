@@ -794,12 +794,12 @@ describe("Interactive BotSessionPanel", () => {
       projects: {
         ...state.projects,
         "proj-logo": {
-          ...state.getProjectProfile("proj-logo"),
+          ...state.getProjectProfile("proj-logo"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "Codex",
               model: "gpt-5.2-codex",
@@ -847,12 +847,12 @@ describe("Interactive BotSessionPanel", () => {
       projects: {
         ...state.projects,
         "proj-default-model": {
-          ...state.getProjectProfile("proj-default-model"),
+          ...state.getProjectProfile("proj-default-model"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "Claude SDK",
               model: crewFeature.DEFAULT_CREW_MODEL,
@@ -863,12 +863,12 @@ describe("Interactive BotSessionPanel", () => {
           ],
         },
         "proj-live-model": {
-          ...state.getProjectProfile("proj-live-model"),
+          ...state.getProjectProfile("proj-live-model"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "Codex",
               model: "gpt-5.2-codex",
@@ -944,12 +944,12 @@ describe("Interactive BotSessionPanel", () => {
       projects: {
         ...state.projects,
         "proj-deepseek": {
-          ...state.getProjectProfile("proj-deepseek"),
+          ...state.getProjectProfile("proj-deepseek"), useGlobalDefaults: false,
           roles: [
             {
               id: "builder",
               name: "Builder",
-              role: "build",
+              role: "build", faceStyle: "mochi",
               responsibility: "Implements assigned changes",
               provider: "DeepSeek",
               model: "deepseek-reasoner",

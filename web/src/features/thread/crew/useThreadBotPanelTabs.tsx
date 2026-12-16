@@ -8,16 +8,21 @@ import { botTabId, parseBotTab, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import {
   BotFace,
+  DEFAULT_BOT_FACE_STYLE,
   canonicalBotIdMatches,
+  resolveConfiguredFaceStyle,
   resolveCrewSubagentBot,
+  resolveEffectiveRoles,
   stopThreadBot,
   useBotSessionFocus,
   useCrewFlag,
   useCrewProfiles,
   type BotRole,
   type BotState,
+  type CrewGlobalDefaults,
   type CrewRosterEntryLike,
   type FocusedBotSession,
+  type ProjectCrewProfile,
 } from "../../crew";
 import { botFaceRoleOf, botFaceStateOf } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
@@ -101,6 +106,8 @@ function synthesizeFromWorkspaceThread(
   workspaceThreads: Readonly<Record<string, Thread>>,
   focusedBot: FocusedBotSession | null,
   roster: readonly CrewRosterEntryLike[],
+  global: CrewGlobalDefaults,
+  projectProfile: ProjectCrewProfile | undefined,
 ): DelegatedBotSummary | null {
   const focusedWorkerId =
     focusedBot &&
@@ -153,6 +160,7 @@ function synthesizeFromWorkspaceThread(
       bot_name: best.botName,
       role: best.role,
       face_shape: ROLE_DEFAULT_SHAPE[best.role],
+      face_style: resolveConfiguredFaceStyle(global, projectProfile, botFaceRoleOf(best.role, best.botId), best.botId),
       face_color: ROLE_DEFAULT_COLOR[best.role],
       state,
       status_label: statusLabel,
@@ -176,6 +184,7 @@ function synthesizeFromWorkspaceThread(
       bot_name: focusedBot.label ?? focusedBot.name ?? focusedBot.id,
       role: wireRole,
       face_shape: ROLE_DEFAULT_SHAPE[wireRole],
+      face_style: focusedBot.faceStyle ?? resolveConfiguredFaceStyle(global, projectProfile, focusedBot.role, focusedBot.id),
       face_color: ROLE_DEFAULT_COLOR[wireRole],
       state,
       status_label: statusLabel,
@@ -215,12 +224,15 @@ export function useThreadBotPanelTabs({
   const focusedBot = useBotSessionFocus((state) => state.focused);
   const workspaceThreads = useWorkspace((state) => state.threads);
   const crewEnabled = useCrewFlag();
-  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
-  const projectRoles = useCrewProfiles((state) =>
-    thread?.project_id ? state.projects[thread.project_id]?.roles : undefined,
+  const global = useCrewProfiles((state) => state.global);
+  const animated = global.botAnimations !== "off";
+  const projectProfile = useCrewProfiles((state) =>
+    thread?.project_id ? state.projects[thread.project_id] : undefined,
   );
-  const globalRoles = useCrewProfiles((state) => state.global.roles);
-  const roster = useMemo(() => projectRoles ?? globalRoles, [projectRoles, globalRoles]);
+  const roster = useMemo(
+    () => resolveEffectiveRoles(global, projectProfile),
+    [global, projectProfile],
+  );
   const consumedFocusRef = useRef<typeof focusedBot>(null);
   const lastRefreshKeyRef = useRef<string | null>(null);
   const lastKnownBotsRef = useRef<{
@@ -255,11 +267,11 @@ export function useThreadBotPanelTabs({
         if (cached) return cached;
       }
       return (
-        synthesizeFromWorkspaceThread(threadId, botId, workspaceThreads, focusedBot, roster) ??
+        synthesizeFromWorkspaceThread(threadId, botId, workspaceThreads, focusedBot, roster, global, projectProfile) ??
         undefined
       );
     },
-    [bots, threadId, workspaceThreads, focusedBot, roster],
+    [bots, threadId, workspaceThreads, focusedBot, roster, global, projectProfile],
   );
 
   useEffect(() => {
@@ -318,7 +330,7 @@ export function useThreadBotPanelTabs({
         const state = botFaceStateOf(bot);
         return {
           label: bot.bot_name,
-          icon: <BotFace role={role} phaseSeed={bot.bot_id} state={state} size={16} animated={animated} />,
+          icon: <BotFace role={role} faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE} phaseSeed={bot.bot_id} state={state} size={16} animated={animated} />,
         };
       }
       if (focusedBot && (focusedBot.id === botId || focusedBot.workerThreadId === botId)) {
@@ -327,6 +339,7 @@ export function useThreadBotPanelTabs({
           icon: (
             <BotFace
               role={focusedBot.role}
+              faceStyle={focusedBot.faceStyle ?? DEFAULT_BOT_FACE_STYLE}
               phaseSeed={focusedBot.id}
               state={focusedBot.state ?? "idle"}
               size={16}
