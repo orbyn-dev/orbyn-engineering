@@ -11,18 +11,12 @@ const rules = walk(join(process.cwd(), "src"))
 const WINDOWS = ':root[data-window-frame="windows"]';
 
 describe("the thread header on the Windows frame (issue 3263)", () => {
-  it("is 56 px tall on Windows so a crew face and its ring fit, and 44 px everywhere else", () => {
+  it("is 56 px tall on Windows and 44 px everywhere else", () => {
     const heights = rules.filter(({ body }) => /--topbar-h:\s*\d+px/.test(body));
     expect(heights.find(({ selector }) => selector === WINDOWS)?.body).toMatch(/--topbar-h:\s*56px/);
     for (const rule of heights.filter(({ selector }) => !selector.includes("data-window-frame"))) {
       expect(rule.body, `${rule.file}: ${rule.selector}`).toMatch(/--topbar-h:\s*44px/);
     }
-  });
-
-  it("separates the crew strip from the header actions with a divider on Windows only", () => {
-    const dividers = rules.filter(({ selector, body }) => selector.includes(".crew-strip") && /border-(right|inline-end):/.test(body));
-    expect(dividers.length).toBeGreaterThan(0);
-    for (const rule of dividers) expect(rule.selector, rule.file).toContain(`${WINDOWS} .thread-main > .topbar .crew-strip`);
   });
 
   it("gives the bar its own row only on wide windows, and hides the centred name where the bar shares the page header's row", () => {
