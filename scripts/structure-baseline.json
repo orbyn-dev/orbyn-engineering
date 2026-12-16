@@ -311,6 +311,7 @@
     "web/tools/pr-preview/catalog.mjs": 1653
   },
   "folders": {
+    "crates/orbyn-contracts/src/crew/channel": 16,
     "crates/orbyn-core/src/agents/usage": 19,
     "desktop/src-tauri/src": 21,
     "desktop/src-tauri/src/snapshot": 16,
@@ -343,7 +344,7 @@
     "web/src/features/launcher": 16,
     "web/src/features/library": 22,
     "web/src/features/onboarding": 35,
-    "web/src/features/panels/activity": 23,
+    "web/src/features/panels/activity": 24,
     "web/src/features/panels/browser": 45,
     "web/src/features/panels/diff": 27,
     "web/src/features/panels/editor": 20,
@@ -365,6 +366,7 @@
     "web/src/features/snapshot": 20,
     "web/src/features/thread/composer/view": 16,
     "web/src/features/thread/crew": 26,
+    "web/src/features/thread/crew/explain": 17,
     "web/src/features/usage": 31,
     "web/src/features/workspace/app-chrome": 17,
     "web/src/features/workspace/explorer": 20,
@@ -376,7 +378,8 @@
     "web/src/product/timeline": 17,
     "web/src/product/ui": 35,
     "web/src/styles": 36,
-    "web/src/ui": 18
+    "web/src/ui": 18,
+    "web/tools/pr-preview": 16
   },
   "max_flat": 15
 }
