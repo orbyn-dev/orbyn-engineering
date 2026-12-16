@@ -161,7 +161,12 @@ impl RunManager {
         if closed.is_some_and(|run| run.state == RunState::Failed)
             && let Some((message, resets_at)) = limit
         {
-            self.record_limit(&scope.thread_id, message, resets_at);
+            let worker = self
+                .crew
+                .get()
+                .and_then(std::sync::Weak::upgrade)
+                .is_some_and(|core| core.is_crew_worker_thread(&scope.thread_id));
+            self.record_limit(&scope.thread_id, message, resets_at, worker);
         }
         if completed {
             tokio::spawn(self.warm_next(scope.thread_id.clone(), run_id));
@@ -391,7 +396,7 @@ impl RunManager {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn record_limit(&self, thread_id: &str, message: String, resets_at: Option<i64>) {
+    fn record_limit(&self, thread_id: &str, message: String, resets_at: Option<i64>, worker: bool) {
         let enabled = |key: &str| {
             crate::settings::preferences::stored_preference(&self.store, key, None)
                 .is_ok_and(|on| on == json!(true))
@@ -399,7 +404,8 @@ impl RunManager {
         let stop = LimitStop {
             message,
             resets_at: resets_at.and_then(crate::conversation::automations::rfc3339),
-            resume: enabled("auto_resume_limited_threads"),
+            // A cooldown expiry cannot prove a worker made no external changes.
+            resume: !worker && enabled("auto_resume_limited_threads"),
             snooze: enabled("snooze_limited_threads"),
         };
         if let Err(error) = self.store.stop_on_limit(thread_id, &stop) {
