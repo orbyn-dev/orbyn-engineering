@@ -11,8 +11,8 @@ import { ArrowLeft, ArrowUpRight, ChevronRight, Info, Search, X } from "lucide-r
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
-import { SettingsPanelList } from "./SettingsPanelList";
-import { destinations, groups } from "./settingsGroups";
+import { SettingsPanelList } from "./nav/SettingsPanelList";
+import { destinations, groups } from "./nav/settingsGroups";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
 import { NativeButton } from "../../ui/native";

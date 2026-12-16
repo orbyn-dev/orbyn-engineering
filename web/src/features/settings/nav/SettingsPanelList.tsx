@@ -1,6 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import { useId } from "react";
-import { routeHref, type SettingsSection } from "../../product/state/route";
+import { routeHref, type SettingsSection } from "../../../product/state/route";
 import { destinations, groups, sectionIcons } from "./settingsGroups";
 
 /** The wide side panel's list: every page under its group's heading, so each one is a single click away. */

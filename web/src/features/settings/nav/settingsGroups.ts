@@ -2,7 +2,7 @@ import {
   Archive, Blocks, Bot, Brain, CalendarClock, ChartColumn, CircleUserRound, Clock, Cpu, FlaskConical, Folder, FolderTree, GitBranch,
   GitPullRequest, Globe, Info, KeyRound, Keyboard, List, MessageSquare, Palette, Plug, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
 } from "lucide-react";
-import type { SettingsSection } from "../../product/state/route";
+import type { SettingsSection } from "../../../product/state/route";
 
 type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
 
