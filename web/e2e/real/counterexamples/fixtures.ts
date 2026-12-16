@@ -95,9 +95,11 @@ export const FIXTURE_ORIGIN = "http://counterexample.orbyn.test";
  * - `blank`: legitimate slow loading with a blank/skeleton panel (no detail, body or actions).
  * - `labeled`: legitimate slow loading with the previous item still clearly labelled (detail and
  *   body name the previous item, enabled actions hidden) while the new row is selected.
+ * - `labeled-actions`: negative control: the previous item stays labelled while its enabled review
+ *   actions remain live, so a loading frame is an action mismatch (selected row vs enabled owner).
  * - `empty`: an empty Reviews page; nothing can pass.
  */
-export type FixtureMode = "broken" | "blank" | "labeled" | "empty";
+export type FixtureMode = "broken" | "blank" | "labeled" | "labeled-actions" | "empty";
 
 export interface FixtureOptions {
   mode: FixtureMode;

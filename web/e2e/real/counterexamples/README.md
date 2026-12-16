@@ -9,7 +9,7 @@ Phase 1 real-service spec.
 | `observer.ts` | Injected frame-level observer + types + Playwright `reset`/`mark`/`snapshot`/`stop` helpers |
 | `identityRule.ts` | Reference `identity` rule judge (the Rust engine owns the authoritative judgement) |
 | `fixtures.ts` | Real-service fixture data, synthetic item map, fixture digests, hand-authored fixture serving |
-| `fixtures/reviews.html` | Hand-authored Reviews-style page: `broken`, `blank`, `labeled` modes |
+| `fixtures/reviews.html` | Hand-authored Reviews-style page: `broken`, `blank`, `labeled`, `labeled-actions` modes |
 | `fixtures/empty.html` | Empty-page negative control |
 | `reviews-identity.spec.ts` | Real Reviews + hand-authored fixture Playwright tests and evidence output |
 | `reviews-fixtures.spec.ts` | Hand-authored fixture controls (transient, legitimate loading, empty page) |

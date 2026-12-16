@@ -218,4 +218,52 @@ test.describe("hand-authored Reviews fixture", () => {
     expect(verdict.completed).toBe(false);
     expect(verdict.reason).toContain("not observed");
   });
+
+  test("labelled loading with enabled actions fails with actionMismatch", async ({ page }, testInfo) => {
+    const scenario = "hand-authored reviews.switch-identity.v1 / labeled-actions";
+    await installObserver(page, scenario);
+    await page.goto(await serveReviewsFixture(page, { mode: "labeled-actions", hold: true }));
+    await page.locator("[data-fx-option='42']").click();
+    await expect(page.locator("[data-fx-status]")).toContainText("Checking for updates…");
+    await resetFrameObserver(page);
+    await markFrameObserver(page, "loading-shown");
+    await page.waitForTimeout(300);
+    const held = await snapshotFrameObserver(page);
+    const heldVerdict = judgeIdentity(held.samples, { target: NEW_ITEM.key, mutationBoundaries: held.meta.mutationBoundaries });
+    await screenshot(page, testInfo, "invalid-labeled-actions-loading");
+    expect(held.samples.length).toBeGreaterThan(0);
+    // The previous review is still labelled correctly, but its enabled actions target the old
+    // owner while the new row is selected: that loading frame is an action mismatch.
+    expect(held.samples.every((sample) => sample.selected === NEW_ITEM.key && sample.detail === OLD_ITEM.key && sample.body === OLD_ITEM.key && sample.actions.includes(OLD_ITEM.key) && sample.loading && !sample.completed)).toBe(true);
+    expect(heldVerdict.verdict).toBe("fail");
+    expect(heldVerdict.violation).toBe("actionMismatch");
+    expect(heldVerdict.earliest?.violation.kind).toBe("actionMismatch");
+    expect(heldVerdict.completed).toBe(false);
+    expectFramesMatch(held, heldVerdict);
+    expect(held.violations.some((violation) => violation.kind === "actionMismatch")).toBe(true);
+    await markFrameObserver(page, "release");
+    await releaseHandAuthoredFixture(page);
+    await expect(page.locator(".pull-summary")).toContainText(NEW_ITEM.body);
+    const finalState = await finalStateCheck(page, NEW_ITEM, 10_000);
+    await markFrameObserver(page, "final");
+    const observed = await stopFrameObserver(page);
+    await screenshot(page, testInfo, "invalid-labeled-actions-final");
+    const verdict = judgeIdentity(observed.samples, { target: NEW_ITEM.key, mutationBoundaries: observed.meta.mutationBoundaries });
+    await saveEvidence(testInfo, "fixture-invalid-labeled-actions", {
+      scenario,
+      fixture: REVIEWS_FIXTURE,
+      control: { mode: "labeled-actions", hold: true, heldMs: 300 },
+      conventionalFinalState: finalState,
+      frameAware: verdict,
+      loading: summariseLoading(observed.samples),
+      observer: observed,
+    });
+    // The final state is correct, but the held invalid loading frame keeps the verdict a failure.
+    expect(finalState.passed, finalState.error ?? "").toBe(true);
+    expect(verdict.verdict).toBe("fail");
+    expect(verdict.violation).toBe("actionMismatch");
+    expect(verdict.completed).toBe(true);
+    expectFramesMatch(observed, verdict);
+    expectSettledSample(observed.samples[observed.samples.length - 1], NEW_ITEM);
+  });
 });

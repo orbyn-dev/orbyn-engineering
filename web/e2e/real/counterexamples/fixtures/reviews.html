@@ -69,7 +69,7 @@
       (() => {
         const params = new URLSearchParams(location.search);
         const rawMode = params.get('mode');
-        const mode = rawMode === 'blank' || rawMode === 'labeled' ? rawMode : 'broken';
+        const mode = rawMode === 'blank' || rawMode === 'labeled' || rawMode === 'labeled-actions' ? rawMode : 'broken';
         const hold = params.get('hold') === '1';
         const transientMs = Number(params.get('ms') || 500);
         const rows = Array.from(document.querySelectorAll('[data-fx-option]'));
@@ -148,6 +148,14 @@
             renderSkeletonHeader(id);
             summary.replaceChildren();
             actions.hidden = true;
+            status.hidden = false;
+            status.textContent = 'Checking for updates…';
+            after(id);
+            return;
+          }
+          if (mode === 'labeled-actions') {
+            // Deliberately invalid loading: the previous review remains labelled, but its enabled
+            // review actions stay live while the new row is selected. The identity rule must reject it.
             status.hidden = false;
             status.textContent = 'Checking for updates…';
             after(id);
