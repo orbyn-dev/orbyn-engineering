@@ -155,16 +155,32 @@ pub(super) fn clean_candidates(
         for behavior in &candidate.behaviors {
             behaviors.push(clean_behavior(core, behavior)?);
         }
-        let revision = match candidate.revision.as_deref() {
-            Some(value) => Some(clean_text(core, value, 128, "a candidate revision", true)?),
-            None => None,
+        // A variant runner chooses a checkout from its own person-configured map; the revision is
+        // the only frozen reference the comparison can check the observed tree against, so it is
+        // required and cannot be a reserved non-revision value.
+        let Some(raw_revision) = candidate
+            .revision
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Err(CoreError::Invalid(
+                "Each comparison candidate needs a frozen revision so the observed tree can be checked.".into(),
+            ));
         };
+        let revision = clean_text(core, raw_revision, 128, "a candidate revision", false)?;
+        if matches!(revision.as_str(), "runner" | "unknown") {
+            return Err(CoreError::Invalid(
+                "A candidate revision must be a frozen commit or ref, not 'runner' or 'unknown'."
+                    .into(),
+            ));
+        }
         cleaned.push(ComparisonCandidate {
             id,
             label,
             paths,
             behaviors,
-            revision: revision.filter(|value| !value.is_empty()),
+            revision: Some(revision),
         });
     }
     Ok(cleaned)

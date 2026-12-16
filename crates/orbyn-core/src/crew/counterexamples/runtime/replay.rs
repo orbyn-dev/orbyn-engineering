@@ -170,6 +170,7 @@ impl Core {
                     if failure.timed_out {
                         timed_out = true;
                     }
+                    let reason = self.counterexample_runner_reason(&failure.reason, 240);
                     results.push(ScheduleSummary {
                         id: plan.id,
                         label: plan.label.clone(),
@@ -183,12 +184,12 @@ impl Core {
                             ViolationKind::FixtureError
                         }),
                         earliest: None,
-                        reason: Some(failure.reason.clone()),
+                        reason: Some(reason.clone()),
                         samples: 0,
                         duration_ms: 0,
                         completed: false,
                     });
-                    aborted = Some(failure.reason);
+                    aborted = Some(reason);
                     break;
                 }
             }

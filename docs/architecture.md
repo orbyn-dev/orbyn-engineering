@@ -3536,7 +3536,7 @@ guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of
 hardcoding `"unknown"`.
 
 **Counterexamples.** A trusted project can record executable engineering scenarios and run
-bounded counterexample discovery (migration 132, provisional; 128–131 are reserved for Next-Gen: `crew_counterexample_scenarios`,
+bounded counterexample discovery (migration 132, provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130; the final number is coordinated before merge: `crew_counterexample_scenarios`,
 `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`),
 exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation,
 revision, acceptance and retirement, run start and cancellation, and finding assignment,
@@ -3558,7 +3558,10 @@ capability-verified out-of-process runner (`ORBYN_COUNTEREXAMPLES_RUNNER`); the 
 closed `RunnerRequest` and judges the returned frames itself. A missing, failing, timed-out,
 cancelled, stale, interrupted or mismatched runner, fixture or digest yields an inconclusive or
 stale run, never a pass; runner samples may name only scenario items and known frame phases, so
-raw observer or repository text is never persisted. A run that ends without the requested
+raw observer or repository prose is never persisted. Runner failure diagnostics are folded to one
+line, redacted and capped before entering an inconclusive run or comparison error; raw stderr is
+never stored verbatim and the thread fallback for an inconclusive comparison is fixed text. A run
+that ends without the requested
 completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
 reference judge; there is no local build fallback and no simulated Futures replay
 substitutes for a browser observation. The repository browser runner serves the real Reviews page
@@ -3579,16 +3582,26 @@ hydrated from the Local finding and run reads; opening or compacting the thread 
 card, its replay with a text equivalent, its reduced sequence and evidence, repair ownership and
 escalation, and a person-only dismissal. Four-version comparisons replay one frozen schedule
 against base, A, B and A + B through a variant-aware request; the runner must advertise variant
-support, and the repository browser runner reports false, so a comparison is refused rather than
-simulated on the current tree. Relevance selection keeps at most four overlapping pairs and
-replays the highest-ranked one; classification and question detection reuse the pure engine.
-Only two valid fixes that differ observably raise a question. Choosing fix 1 or fix 2
+support. The repository browser runner advertises variants when a person-configured `--variants`
+map resolves four clean checkouts with distinct commits and trees, each with a matching build
+stamp and built UI; it returns the observed tree (commit, clean flag, custom tree digest, binary
+and UI digests), and the core requires frozen non-reserved candidate revisions, distinct four
+commits/trees and unchanged trees across repeats. A missing, dirty, duplicate, mismatched,
+shifting or unadvertised variant is inconclusive; the static calibration fixture is not
+advertised or accepted for variant requests, and the opt-in real-build spec exercises four real
+frontend trees over one shared backend (backend-changing binaries remain a follow-up). Relevance
+selection keeps at most four overlapping pairs and replays the highest-ranked one; classification
+and question detection reuse the pure engine. Only a clean four-version result with two valid
+fixes that differ observably raises a question; a pre-existing base failure, an interaction, an
+investigate result or an inconclusive combined version records the versions and classification
+without asking the person to choose. Choosing fix 1 or fix 2
 atomically records one project decision (existing source kind `person_direct` and evidence
 check `project_test`, with `source_ref_id` naming the comparison, bound to the compared
 revision and comparison digest, with repo-path scopes for the selected pair); accept both,
 decide later and dismiss record no policy. A changed scenario or checkout revision marks the
-comparison stale: choosing is
-refused, while decide later and dismiss remain available and still record no rule. A question
+comparison stale: choosing is refused, while decide later and dismiss remain available and still
+record no rule; the answer transaction rechecks the scenario version, digest and status, while the
+checkout revision is read before it. A question
 is a persisted `crew.counterexample_comparison` timeline event rendered as a paired card
 hydrated from the Local comparison read; routes are `POST
 /api/crew/projects/{id}/counterexamples/comparisons`, `GET

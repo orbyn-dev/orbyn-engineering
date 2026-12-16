@@ -139,6 +139,16 @@ interface Item {
  * judges them; this function only drives the allowlisted steps, controls reply holds and samples.
  */
 export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Promise<RunnerResponse> {
+  // A variant request must name a variant build and a fixture that can be observed per variant.
+  // The calibration page is a single static hand-authored page; it can never attest four trees.
+  if (payload.request.variant) {
+    if (payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE) {
+      return failure(payload, "This runner cannot observe variants for the calibration fixture.");
+    }
+    if (!payload.variantTarget) {
+      return failure(payload, "The runner was not given a variant build for this observation.");
+    }
+  }
   if (payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE) {
     return runCalibrationSchedule(page, payload);
   }

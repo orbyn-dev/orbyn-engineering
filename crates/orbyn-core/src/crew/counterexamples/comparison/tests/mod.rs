@@ -17,6 +17,7 @@ use tokio::sync::watch;
 use super::super::{RunnerFailure, ScenarioRunner, fixture_digest};
 use crate::{Core, CoreConfig, crew::fixtures, error::CoreError, testing::TempDir};
 
+mod binding;
 mod decisions;
 mod safety;
 mod variants;
@@ -99,7 +100,24 @@ pub(super) fn candidate(id: &str, label: &str, path: &str) -> ComparisonCandidat
         label: label.into(),
         paths: vec![path.into()],
         behaviors: vec!["reviews.identity".into()],
-        revision: None,
+        // The variant double reports fixed commits per slot; candidates default to them so
+        // ordinary comparisons bind their observed trees. Tests can override a revision.
+        revision: Some(
+            match id {
+                "bot-a" | "bot-0" => "a-commit",
+                "bot-b" | "bot-1" => "b-commit",
+                other => {
+                    return ComparisonCandidate {
+                        id: id.into(),
+                        label: label.into(),
+                        paths: vec![path.into()],
+                        behaviors: vec!["reviews.identity".into()],
+                        revision: Some(format!("{other}-unused")),
+                    };
+                }
+            }
+            .into(),
+        ),
     }
 }
 
@@ -286,6 +304,14 @@ pub(super) enum Mode {
     MismatchedTree,
     /// A reports a different tree on its second call than on its first.
     ShiftingTree,
+    /// A and B differ observably while the combined version fails repeatably.
+    InteractionQuestion,
+    /// A and B differ observably while the combined version is unstable/inconclusive.
+    UnstableCombinedQuestion,
+    /// The combined slot reports the same commit/tree as A.
+    DuplicateTree,
+    /// The combined slot fails with raw page prose and a secret in its diagnostic.
+    LeakyCombined,
     MismatchPlain,
 }
 
@@ -356,11 +382,12 @@ impl VariantRunner {
             Mode::DirtyTree => (base_commit, false),
             Mode::MismatchedTree if slot == "a" => ("unexpected-commit", true),
             Mode::ShiftingTree if slot == "a" && call > 1 => ("a-commit-2", true),
+            Mode::DuplicateTree if slot == "combined" => ("a-commit", true),
             _ => (base_commit, true),
         };
         Some(RunnerTree {
             commit: commit.into(),
-            tree_digest: "t".repeat(64),
+            tree_digest: fake_tree_digest(commit),
             clean,
             binary_digest: "b".repeat(64),
             ui_digest: "u".repeat(64),
@@ -412,9 +439,27 @@ impl VariantRunner {
                 "b" => Frames::Labelled,
                 _ => Frames::Pass,
             },
+            Mode::InteractionQuestion => match slot {
+                "a" => Frames::Blank,
+                "b" => Frames::Labelled,
+                "combined" => Frames::Mismatch,
+                _ => Frames::Pass,
+            },
+            Mode::UnstableCombinedQuestion => match slot {
+                "a" => Frames::Blank,
+                "b" => Frames::Labelled,
+                "combined" if call == 1 => Frames::Mismatch,
+                _ => Frames::Pass,
+            },
+            Mode::DuplicateTree => match slot {
+                "a" => Frames::Blank,
+                "b" => Frames::Labelled,
+                _ => Frames::Pass,
+            },
             Mode::MissingTree | Mode::DirtyTree | Mode::MismatchedTree | Mode::ShiftingTree => {
                 Frames::Pass
             }
+            Mode::LeakyCombined => Frames::Pass,
             Mode::ErrorCombined => Frames::Pass,
             Mode::MismatchPlain => match slot {
                 "plain" => Frames::Mismatch,
@@ -461,6 +506,12 @@ impl ScenarioRunner for VariantRunner {
                 timed_out: false,
             });
         }
+        if matches!(self.mode, Mode::LeakyCombined) && slot == "combined" {
+            return Err(RunnerFailure {
+                reason: "runner stderr: raw page prose sk-abcdefghijklmnopqrstuvwxyz1234567890\nsecond raw line".into(),
+                timed_out: false,
+            });
+        }
         let selected: Vec<&str> = request
             .schedule
             .steps
@@ -488,6 +539,19 @@ impl ScenarioRunner for VariantRunner {
             observed_tree: self.observed_tree(slot, call),
         })
     }
+}
+
+/// A deterministic 64-hex digest per observed commit, so distinct slots have distinct trees.
+fn fake_tree_digest(commit: &str) -> String {
+    let mut out = String::new();
+    for byte in commit.bytes() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    while out.len() < 64 {
+        out.push('0');
+    }
+    out.truncate(64);
+    out
 }
 
 /// What a malformed or modified variant runner might send: repository prose where only a

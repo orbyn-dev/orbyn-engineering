@@ -26,7 +26,7 @@ const WEB = resolve(HERE, "../../..");
 const NAME = "orbyn-browser-runner";
 const VERSION = "0.2.0";
 const SLOTS = ["base", "a", "b", "combined"];
-const FIXTURES = [
+const ALL_FIXTURES = [
   { fixture: "reviewsSwitchIdentity", version: "1", digest: "18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6" },
   // Code-owned calibration fixture: the hand-authored broken Reviews page (not a production app).
   { fixture: "reviewsSwitchIdentityFixture", version: "1", digest: "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea" },
@@ -38,6 +38,10 @@ const DIGEST_FILES = [
   "runner.config.ts",
   "../../real/counterexamples/observer.ts",
   "../../real/counterexamples/fixtures.ts",
+  // The hand-authored fixture pages are part of the observed page, so editing them changes the
+  // runner identity; the code-owned fixture name/format digest stays as declared in FIXTURES.
+  "../../real/counterexamples/fixtures/reviews.html",
+  "../../real/counterexamples/fixtures/empty.html",
   "../../real/service.ts",
 ];
 
@@ -121,13 +125,21 @@ function loadVariants() {
       if (!existsSync(join(ui, "index.html"))) throw new Error(`missing built UI for ${slot}`);
       const stamp = buildStamp(ui);
       if (!stamp || stamp.treeDigest !== state.treeDigest) throw new Error(`build does not match tree for ${slot}`);
+      if (entry.commit !== undefined) {
+        if (typeof entry.commit !== "string" || entry.commit.trim() !== state.commit) {
+          throw new Error(`commit does not match the tree for ${slot}`);
+        }
+      }
       targets[slot] = { slot, root, binary, ui, commit: state.commit, treeDigest: state.treeDigest };
     }
     if (new Set(SLOTS.map((slot) => targets[slot].root)).size !== SLOTS.length) {
       throw new Error("variant roots must be distinct");
     }
-    if (new Set([targets.base.commit, targets.a.commit, targets.b.commit]).size !== 3) {
-      throw new Error("base, A and B must be distinct commits");
+    if (new Set(SLOTS.map((slot) => targets[slot].commit)).size !== SLOTS.length) {
+      throw new Error("base, A, B and combined must be distinct commits");
+    }
+    if (new Set(SLOTS.map((slot) => targets[slot].treeDigest)).size !== SLOTS.length) {
+      throw new Error("base, A, B and combined must be distinct trees");
     }
     return { targets, digest, error: null };
   } catch (error) {
@@ -136,6 +148,12 @@ function loadVariants() {
 }
 
 const variants = loadVariants();
+// A variant-aware runner cannot attest the single static calibration page as four trees, so it
+// does not advertise that fixture; a comparison on it is refused by the core before any run.
+const FIXTURES =
+  variants.targets !== null
+    ? ALL_FIXTURES.filter((one) => one.fixture !== "reviewsSwitchIdentityFixture")
+    : ALL_FIXTURES;
 
 function runnerDigest() {
   const hash = createHash("sha256");
@@ -311,4 +329,3 @@ if (variant) {
 }
 rmSync(dir, { recursive: true, force: true });
 answer(response);
-

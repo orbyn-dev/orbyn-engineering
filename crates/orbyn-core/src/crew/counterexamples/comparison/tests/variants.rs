@@ -213,12 +213,15 @@ async fn a_pre_existing_base_failure_is_labelled_not_attributed_and_policy_skips
         record.versions[0].status,
         ComparisonVersionStatus::ConfirmedFailure
     );
-    // Both candidate fixes pass and differ while loading: the person is still asked which to keep.
+    // Base already fails: the four versions are recorded, but the person is not asked to choose
+    // between fixes from a non-clean comparison (the classification stays visible in the card).
+    assert_eq!(record.state, ComparisonState::NoQuestion);
+    assert!(record.question.is_none());
     assert_eq!(
         record.decision.as_ref().map(|decision| decision.outcome),
-        Some(ComparisonDecisionOutcome::Needed)
+        Some(ComparisonDecisionOutcome::Inconclusive)
     );
-    assert_eq!(record.state, ComparisonState::AwaitingDecision);
+    assert!(!record.interaction_claim);
 
     // A failing candidate fix is resolved by the rule: no question is put to the person.
     let scenario = create(&core, &project);

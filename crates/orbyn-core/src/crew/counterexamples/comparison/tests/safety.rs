@@ -31,6 +31,14 @@ async fn an_unstable_fix_withholds_the_question_and_no_rule_can_be_saved() {
         .expect("A was observed");
     assert_eq!(a.outcome, ScheduleOutcome::Pass);
     assert_eq!(a.status, ComparisonVersionStatus::Inconclusive);
+    assert_eq!(a.failures, 3);
+    assert!(
+        a.reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("3 of 3 fresh repeats failed")),
+        "{:?}",
+        a.reason
+    );
     assert!(!view.can_choose && !view.can_accept_both && !view.can_defer && !view.can_dismiss);
     let refused = core
         .crew_counterexample_decide(
@@ -316,7 +324,12 @@ async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisi
         .map(|version| {
             let tree = version.observed_tree.as_ref().expect("an observed tree");
             assert!(tree.clean);
-            assert_eq!(tree.tree_digest, "t".repeat(64));
+            assert_eq!(tree.tree_digest.len(), 64);
+            assert!(
+                tree.tree_digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            );
             assert_eq!(tree.binary_digest, "b".repeat(64));
             assert_eq!(tree.ui_digest, "u".repeat(64));
             tree.commit.clone()
@@ -325,6 +338,20 @@ async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisi
     assert_eq!(
         trees,
         ["base-commit", "a-commit", "b-commit", "combined-commit"]
+    );
+    let digests: Vec<&str> = view
+        .comparison
+        .versions
+        .iter()
+        .map(|version| version.observed_tree.as_ref().unwrap().tree_digest.as_str())
+        .collect();
+    assert_eq!(digests.len(), 4);
+    assert_eq!(
+        digests
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        4
     );
     let stored = core.store.counterexample_comparisons(&project).unwrap();
     assert!(

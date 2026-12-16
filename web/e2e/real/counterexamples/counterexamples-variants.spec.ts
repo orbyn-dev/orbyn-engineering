@@ -79,7 +79,17 @@ interface View {
 }
 
 interface ProjectView {
-  runner: { available: boolean; reason?: string; capabilities?: { name: string; version: string; supportsVariants: boolean; budgetMs: number } };
+  runner: {
+    available: boolean;
+    reason?: string;
+    capabilities?: {
+      name: string;
+      version: string;
+      supportsVariants: boolean;
+      budgetMs: number;
+      fixtures?: { fixture: string }[];
+    };
+  };
 }
 
 // Real base/A/B/combined execution: the shipped browser runner serves four distinct git commits
@@ -122,6 +132,11 @@ test.describe("Counterexamples real variant runner", () => {
     expect(project.runner.capabilities?.name).toBe("orbyn-browser-runner");
     expect(project.runner.capabilities?.version).toBe("0.2.0");
     expect(project.runner.capabilities?.supportsVariants).toBe(true);
+    // The static calibration fixture cannot be observed per variant; a variant runner does not
+    // advertise it, so a comparison on it is refused before execution.
+    expect(project.runner.capabilities?.fixtures?.map((one) => one.fixture) ?? []).not.toContain(
+      "reviewsSwitchIdentityFixture",
+    );
 
     const scenario = await service.api<{ id: string; digest: string; version: number }>(
       "POST",

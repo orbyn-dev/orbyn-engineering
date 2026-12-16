@@ -58,6 +58,21 @@ pub struct RunnerFailure {
     pub timed_out: bool,
 }
 
+/// Fold control characters and whitespace to one line and cap a diagnostic at the runner boundary.
+fn diagnostic(raw: &str, max: usize) -> String {
+    let folded: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    folded
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect()
+}
+
 fn failed(reason: impl Into<String>) -> RunnerFailure {
     RunnerFailure {
         reason: reason.into(),
@@ -185,11 +200,11 @@ impl ProcessRunner {
         }
         if !status.success() {
             let detail = String::from_utf8_lossy(&stderr);
-            let detail = detail.trim();
+            let detail = diagnostic(detail.trim(), 4096);
             let tail: String = detail
                 .chars()
                 .rev()
-                .take(400)
+                .take(240)
                 .collect::<String>()
                 .chars()
                 .rev()
@@ -253,11 +268,13 @@ impl ScenarioRunner for ProcessRunner {
             ));
         }
         if !response.ok {
-            return Err(failed(
-                response
-                    .error
-                    .unwrap_or_else(|| "The fixture could not be observed.".into()),
-            ));
+            let error = response
+                .error
+                .as_deref()
+                .map(|text| diagnostic(text, 240))
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| "The fixture could not be observed.".into());
+            return Err(failed(error));
         }
         Ok(response)
     }

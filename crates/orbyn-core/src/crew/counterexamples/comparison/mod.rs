@@ -282,6 +282,18 @@ impl Core {
         let revision = self
             .scenario_revision(project, thread_id.as_deref())
             .await?;
+        let a_revision = a.revision.as_deref();
+        let b_revision = b.revision.as_deref();
+        if a_revision == b_revision {
+            return Err(CoreError::Invalid(
+                "The two compared candidates need distinct frozen revisions.".into(),
+            ));
+        }
+        if a_revision == Some(revision.as_str()) || b_revision == Some(revision.as_str()) {
+            return Err(CoreError::Invalid(
+                "Each compared candidate must revise the frozen base revision.".into(),
+            ));
+        }
         let created = now();
         let run_id = new_id();
         let expected = RunnerIdentity {

@@ -45,6 +45,22 @@ struct ReplayOutcome {
 }
 
 impl Core {
+    /// Runner diagnostics are untrusted data: fold control characters and whitespace to one line,
+    /// redact with the display redactor and cap the length before they enter a persisted report,
+    /// comparison error or event. Raw stderr is never stored verbatim.
+    pub(super) fn counterexample_runner_reason(&self, raw: &str, max: usize) -> String {
+        let folded: String = raw
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let one_line = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+        let redacted = self
+            .display_redactor()
+            .map(|redactor| redactor.dotted(&one_line))
+            .unwrap_or_else(|_| crate::redaction::Redactor::locked().dotted(&one_line));
+        redacted.chars().take(max).collect()
+    }
+
     pub(crate) async fn scenario_revision(
         &self,
         project: &str,

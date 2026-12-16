@@ -15,9 +15,10 @@ use orbyn_contracts::{
     ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
-    DecisionOutcome as EngineDecisionOutcome, DecisionReport as EngineDecisionReport, FixRun,
-    FourVersion, Observation, ScenarioSpec as EngineSpec, Schedule, ScheduleResult, Stability,
-    Terminal, Version as EngineVersion, VersionResult as EngineVersionResult,
+    Classification as EngineClassification, DecisionOutcome as EngineDecisionOutcome,
+    DecisionReport as EngineDecisionReport, FixRun, FourVersion, Observation,
+    ScenarioSpec as EngineSpec, Schedule, ScheduleResult, Stability, Terminal,
+    Version as EngineVersion, VersionResult as EngineVersionResult,
     VersionStatus as EngineVersionStatus, compare_versions, decision_needed, judge,
 };
 use serde_json::json;
@@ -274,7 +275,7 @@ impl Core {
                         break;
                     }
                     Ok(Err(error)) => {
-                        failure = Some(error.reason);
+                        failure = Some(self.counterexample_runner_reason(&error.reason, 240));
                         break;
                     }
                     Ok(Ok(observed)) => {
@@ -321,7 +322,16 @@ impl Core {
                 status,
                 confidence: wire_confidence(confidence),
                 violation: observed.result.violation.map(wire_violation),
-                reason: observed.result.reason.clone(),
+                reason: if outcome == orbyn_contracts::ScheduleOutcome::Pass
+                    && stability.failures > 0
+                {
+                    Some(format!(
+                        "The first replay passed, but {} of {} fresh repeats failed.",
+                        stability.failures, stability.repeats
+                    ))
+                } else {
+                    observed.result.reason.clone()
+                },
                 repeats: stability.repeats,
                 failures: stability.failures,
                 earliest: observed.result.earliest.as_ref().map(wire_sample),
@@ -347,6 +357,23 @@ impl Core {
         let complete = results.iter().all(Option::is_some)
             && observations[1].is_some()
             && observations[2].is_some();
+        // Four distinct real trees are the premise of a four-version comparison; a runner that
+        // reports the same commit or tree for two slots did not observe four variants.
+        let duplicate_trees = {
+            let trees: Vec<&RunnerTree> = versions
+                .iter()
+                .filter_map(|version| version.observed_tree.as_ref())
+                .collect();
+            let mut commits = std::collections::HashSet::new();
+            let mut digests = std::collections::HashSet::new();
+            trees.len() == 4
+                && (trees
+                    .iter()
+                    .any(|tree| !commits.insert(tree.commit.as_str()))
+                    || trees
+                        .iter()
+                        .any(|tree| !digests.insert(tree.tree_digest.as_str())))
+        };
         let mut next = record;
         next.versions = versions;
         if !scenario_current || !trusted {
@@ -359,9 +386,12 @@ impl Core {
             next.error = Some(reason.into());
             let digest = support::comparison_digest(&next);
             next.digest = digest;
-        } else if failed.is_some() || !complete {
-            let reason =
-                failed.unwrap_or_else(|| "The four versions were not all observed.".into());
+        } else if failed.is_some() || !complete || duplicate_trees {
+            let reason = if duplicate_trees {
+                "The runner observed duplicate variant trees; base, A, B and combined must be distinct.".into()
+            } else {
+                failed.unwrap_or_else(|| "The four versions were not all observed.".into())
+            };
             next.state = ComparisonState::Inconclusive;
             next.error = Some(reason.clone());
             next.classification = Some(ComparisonClassification::Inconclusive);
@@ -393,14 +423,34 @@ impl Core {
             // never ask the person to choose between unstable evidence or save a rule from it.
             let stable_pair = comparison_report.statuses.a == EngineVersionStatus::Pass
                 && comparison_report.statuses.b == EngineVersionStatus::Pass;
-            let decision_report = if stable_pair
-                || first_decision.outcome != EngineDecisionOutcome::Needed
+            let askable = stable_pair
+                && first_decision.outcome == EngineDecisionOutcome::Needed
+                && comparison_report.classification == EngineClassification::Clean;
+            let decision_report = if first_decision.outcome != EngineDecisionOutcome::Needed
+                || askable
             {
                 first_decision
-            } else {
+            } else if !stable_pair {
                 EngineDecisionReport {
                     outcome: EngineDecisionOutcome::Inconclusive,
                     reason: "At least one fix's fresh repeats disagreed with its first pass, so there is no stable pair to ask about.".into(),
+                    question: None,
+                }
+            } else {
+                let reason = match comparison_report.classification {
+                    EngineClassification::PreExisting => {
+                        "The shared base already fails repeatably on this schedule; the comparison records the four versions and does not ask which fix to keep."
+                    }
+                    EngineClassification::Interaction => {
+                        "Combining A and B fails repeatably while each passes alone; investigate the interaction instead of choosing one fix."
+                    }
+                    _ => {
+                        "The four versions do not form a clean pair of valid fixes; inspect the recorded versions instead of choosing."
+                    }
+                };
+                EngineDecisionReport {
+                    outcome: EngineDecisionOutcome::Inconclusive,
+                    reason: reason.into(),
                     question: None,
                 }
             };
@@ -486,12 +536,10 @@ impl Core {
             "messageId": message_id,
         });
         let body = match (&record.question, &record.classification_reason) {
-            (Some(question), Some(reason)) => format!(
-                "**Counterexample question** — {question}\n\n{reason}\n\nOpen the comparison card to play both fixes."
-            ),
-            (Some(question), None) => format!(
+            (Some(question), _) => format!(
                 "**Counterexample question** — {question}\n\nOpen the comparison card to play both fixes."
             ),
+            (None, _) if record.state == ComparisonState::Inconclusive => "**Counterexample comparison** — The comparison did not produce current evidence. Open the comparison card to see the recorded state.".to_owned(),
             (None, Some(reason)) => format!(
                 "**Counterexample comparison** — {}\n\n{reason}\n\nOpen the comparison card to see all four versions.",
                 record.title

@@ -15,6 +15,15 @@ Phase 1 real-service spec.
 | `reviews-fixtures.spec.ts` | Hand-authored fixture controls (transient, legitimate loading, empty page) |
 | `counterexamples-runner.spec.ts` | Real service + browser runner over the clean Reviews page (positive control) |
 | `counterexamples-discovery.spec.ts` | Real service + browser runner over the calibration fixture: finding, event and rendered card |
+| `counterexamples-variants.spec.ts` | Opt-in (`ORBYN_COUNTEREXAMPLES_VARIANTS`) real four-tree comparison through `--variants`; see `../../counterexamples/runner/README.md` |
+
+`counterexamples-runner.spec.ts` and `counterexamples-discovery.spec.ts` run the browser runner in
+single-tree mode. Four-version comparison mode, the `--variants` map schema and the
+`.counterexample-build.json` stamp are documented in `web/e2e/counterexamples/runner/README.md`.
+`fixtures/reviews.html` and `fixtures/empty.html` are part of the runner identity (`DIGEST_FILES`),
+so editing either page changes the runner digest; the fixture name/format digest stays as declared
+in `fixtures.ts`. The calibration fixture (`reviewsSwitchIdentityFixture`) is test scaffolding: a
+variant-aware runner does not advertise it and refuses a variant request for it.
 
 ## Observer contract (`orbyn.counterexamples.frame-observer.v1`)
 

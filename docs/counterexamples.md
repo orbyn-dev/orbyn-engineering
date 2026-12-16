@@ -31,7 +31,7 @@ in the engineering workspace. This document is the product contract once impleme
 | --- | --- |
 | `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, comparisons, runner protocol (including the variant request) and the project view. Generated TS lives in `web/src/generated/`. |
 | `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking, four-version classification, relevant pair selection and decision-needed detection. No subprocess, no browser, no store. |
-| `orbyn-store` (migration 132, provisional; 128–131 are reserved for Next-Gen) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
+| `orbyn-store` (migration 132, provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
 | `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing, planning context and draft/dispatch tools, four-version comparison orchestration and person answers. |
 | `orbynd` routes | Transport only: `/api/crew/projects/{id}/counterexamples...`. Reads are Local; mutations are Person routes behind Crew Preview and the local-device gate. |
 | Web | Native inline finding, replay and decision controls in the Crew/Chief conversation; no new dashboard. |
@@ -86,8 +86,11 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   pass: the run is inconclusive.
 - Samples are closed to the scenario: every `selected`, `detail`, `body` and action target must be
   one of the scenario's item keys and every phase must be a known frame phase. A runner that reports
-  anything else makes the run inconclusive; raw observer, DOM or repository text is never persisted
-  in a report, finding or thread event.
+  anything else makes the run inconclusive. Raw observer samples, DOM or repository prose are never
+  persisted in a report, finding or thread event. Runner failure diagnostics are folded to one line,
+  redacted with the display redactor and capped at 240 characters before they may appear in an
+  inconclusive run or comparison error; raw stderr is never stored verbatim, and the thread fallback
+  for an inconclusive comparison is a fixed public sentence.
 - Trust anchor: the runner and fixture digests bind the runner identity and fixture format, not the
   fixture's source code. The person-configured executable path is the trust boundary (there is no
   default runner), and the browser runner's digest covers its wrapper, observer and harness files;
@@ -200,23 +203,33 @@ seeded into a user's app.
 
 A comparison replays one generated scenario schedule against four frozen variants: the shared
 base, candidate A alone, candidate B alone and A + B combined. A Person starts it with the
-scenario version and 2 to 8 candidate changes (id, display label, repository paths and behavior
-scopes, and an optional tree/ref). Relevance selection keeps only overlapping pairs (shared
+scenario version and 2 to 8 candidate changes (id, display label, repository paths, behavior
+scopes and a frozen revision; each candidate revision is required and must be distinct from the
+other compared candidate and the base). Relevance selection keeps only overlapping pairs (shared
 behavior scope or behavior-bearing shared path; lockfiles and generated bindings do not count)
 and never selects more than four. The highest-ranked relevant pair is the one replayed; when no
 pair is relevant, no comparison is created.
 
 - **Variant runner.** The runner must advertise `supportsVariants`. Each comparison
-  `RunnerRequest` carries a `variant` (`base`, `a`, `b`, `combined`) naming the slot and the
-  two candidate ids/revisions. A runner that cannot build the variants is refused before a
+  `RunnerRequest` carries a `variant` (`base`, `a`, `b`, `combined`) naming the slot and both
+  candidates' frozen revisions. A runner that cannot build the variants is refused before a
   comparison starts; there is no fallback to comparing the current tree. The repository browser
-  runner advertises variants only when a person-configured `--variants` map resolves four
-  distinct clean checkouts; each variant is served from its own built UI and service binary in
-  a disposable data directory. A variant observation must return its observed tree identity
-  (commit, tree digest, clean flag, binary and UI digests); the core checks it against the
-  frozen base/candidate revisions, requires it unchanged across repeats and records it per
-  version. Without a valid variant map the runner reports `supportsVariants: false` and refuses
-  comparisons; a controlled test double exercises the same contract in unit tests.
+  runner advertises variants when a person-configured `--variants` map resolves four clean
+  checkouts with four distinct commits and trees; each variant is served from its own built UI
+  and service binary in a disposable data directory. `web/e2e/counterexamples/runner/README.md`
+  documents the map and the `.counterexample-build.json` stamp (sha256 of `tree:<git-tree>` and
+  `status:<porcelain>`); `variants.mjs` writes and checks both. Each variant observation returns
+  its observed tree identity (commit, custom tree digest, clean flag, binary and UI digests). The
+  core requires a frozen non-reserved revision for each candidate, matches the observed commit
+  against the base or candidate revision, requires all four observed commits and tree digests to
+  be distinct, requires the tree unchanged across repeats and records it per version. A
+  duplicate, missing, dirty, mismatched or shifting tree is inconclusive. The single-tree
+  calibration fixture cannot attest four trees: a variant runner does not advertise it, refuses a
+  variant request for it, and a comparison on it is refused before execution. Without a valid
+  variant map the runner reports `supportsVariants: false` and refuses comparisons; unit tests
+  exercise the same contract with a controlled variant double. The real four-tree spec is opt-in
+  (`ORBYN_COUNTEREXAMPLES_VARIANTS`) and demonstrates frontend variants over one shared backend;
+  backend-changing candidates with distinct service binaries remain a follow-up.
 - **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
   schedule by default (the known mismatch schedule) or an explicit `scheduleId`; a runner that
   offers only one generated schedule falls back to that schedule (recorded on the comparison). Every variant
@@ -231,10 +244,15 @@ pair is relevant, no comparison is created.
   attribute it), `investigateA`, `investigateB`, `investigateBoth`, `interaction` (only a
   repeatable combined-only failure supports this claim on the compared schedule) or
   `inconclusive`.
-- **When the person is asked.** Only when both candidate fixes pass the rule on the same
-  schedule, both fresh-repeat sets agree with that pass, and their recorded visible states differ
-  observably. A fix whose repeats contradict its first pass is not a valid choice: the comparison
-  stays inconclusive with no question and no rule. Question traces are bounded to 128 visible
+- **When the person is asked.** Only when the classification is `clean`, both candidate fixes pass
+  the rule on the same schedule, both fresh-repeat sets agree with that pass, and their recorded
+  visible states differ observably. A base failure (`preExisting`), an `interaction`, an
+  `investigate*` result or an inconclusive combined version never asks the person to choose: the
+  comparison records the four versions, classification and reason, and offers no choose/accept
+  action, so the card cannot show “both fixes pass” while hiding an interaction or base failure.
+  A fix whose repeats contradict its first pass is not a valid choice: the comparison stays
+  inconclusive with no question and no rule, and that version's reason says how many fresh repeats
+  disagreed. Question traces are bounded to 128 visible
   states; a longer trace makes the comparison inconclusive instead of persisting an unbounded
   question. One fix failing is resolved by
   policy; both failing is `neitherValid`; identical traces are `noObservableDifference`. The
@@ -291,11 +309,13 @@ pair is relevant, no comparison is created.
 - **Escalation.** After two failed verifications the finding becomes `escalated` and stops
   dispatching; a third verification is refused. If `assignment.taskId` names a Crew task row,
   the core calls `crew_needs_person` on it, so the existing Needs you inbox lists the repair as
-  `task_needs_person` (not dismissible; answered by re-assigning or deciding). A
+  `task_needs_person` (not dismissible; re-assigning or dismissing the finding stops the linked
+  task, while a comparison decision does not touch it). A
   channel-delegated bot task is not a Crew task row: for it, or when no task is linked, the core
   wakes the finding's Chief thread with a bounded `<crew-counterexample-escalated trust="data">`
   note and relies on the escalated card. Nothing is re-dispatched automatically; a person
-  re-assigns (which resets attempts and clears the old task link) or decides.
+  re-assigns (which resets attempts, clears the old task link and stops the linked task) or
+  dismisses.
 
 ## Scope and limits
 
@@ -308,11 +328,13 @@ pair is relevant, no comparison is created.
   composer dialog's scenario/run/finding states, and the paired comparison card (`cx-pair`,
   `cx-decided`, `cx-outcomes`: synchronized two-fix replay, text explanation, choose fix 1 or
   fix 2, accept both, decide later, dismiss, and stale eligibility).
-- **Comparison execution is a controlled seam.** The four-version path runs through a
-  variant-aware `RunnerRequest`; the repository browser runner observes only the current tree
-  and reports `supportsVariants: false`. Building real base/A/B/combined frontend variants in a
-  disposable runner is the remaining follow-up; until then a real device refuses comparisons
-  rather than simulating them.
+- **Real four-version runner (frontend demo).** The repository browser runner serves four real
+  built frontend trees from a person-configured `--variants` map, checks their clean commits and
+  build stamps, records each observed tree and drives the real Reviews page for base, A, B and A +
+  B. The verified demo builds four frontend variants over one shared backend binary; a
+  backend-changing candidate pair with distinct service binaries, and making the opt-in real spec
+  part of default CI, remain follow-ups tracked in issue #3502. The runner is trusted
+  person-configured code; scenario or repository prose is never executed.
 - **One known schedule per comparison.** The comparison replays the selected schedule (the
   known/reduced check) for all four versions and repeats it for confidence; it does not shrink
   each version separately. The question's frames are the recorded visible states of A and B on
@@ -337,20 +359,25 @@ pair is relevant, no comparison is created.
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or
   repository prose and never promotes an inferred preference into binding policy.
 - An unavailable runner reports blocked; it is never replaced by a local build or a simulated pass.
-- **Not wired yet.** A real base/A/B/combined runner (the comparison path is a controlled seam and
-  the browser runner refuses it); starting a comparison from the conversation (start is a Person
-  route); post-decision re-evaluation of the losing fix; a tool that dispatches the independent
-  verifier bot, runs the unseen variation, or records its verdict (the Person `verify` route is
-  the only verdict path); an Inbox needs-you row for a channel-delegated repair task (it is not a
-  Crew task row, so its escalation is the escalated finding card plus the Chief thread note);
-  automatic owner dispatch on finding creation or on the second failed verification; an Issues
-  fixture in the browser runner; mutation-only evidence labelling; and UI for
-  assign/verify/draft/dispatch. A standalone decision route from a finding does not exist: a rule
-  is saved only by choosing a fix in an accepted comparison, and accept-both records no rule.
-  Finding creation, run settlement and the four thread-event writes are separate transactions (a
-  crash between them can leave a failed run without its card); scenario-run, finding and
-  comparison lists are bounded with no cleanup route yet. The composer lists scenarios, runs and
-  findings but not comparisons; a comparison without a bound thread is not visible in the UI
-  (the project view returns comparisons). The comparison stale check runs before the answer
-  transaction; a retirement or revision landing between the check and the commit is not
-  re-detected inside that transaction.
+- **Not wired yet.** Starting a comparison from the conversation (start is a Person route);
+  post-decision re-evaluation of the losing fix; a tool that dispatches the independent verifier
+  bot, runs the unseen variation, or records its verdict (the Person `verify` route is the only
+  verdict path); an Inbox needs-you row for a channel-delegated repair task (it is not a Crew task
+  row, so its escalation is the escalated finding card plus the Chief thread note); automatic owner
+  dispatch on finding creation or on the second failed verification; an Issues fixture in the
+  browser runner; mutation-only evidence labelling; and UI for assign/verify/draft/dispatch.
+  Backend-changing variant candidates with distinct service binaries, a production
+  Counterexamples `MeasurementSource` for #3361 (git tree id, run binding, independent gates),
+  making the real four-tree spec part of default CI, and the remaining items in issue #3502 are
+  follow-ups. A standalone decision route from a finding does not exist: a rule is saved only by
+  choosing a fix in an accepted comparison, and accept-both records no rule. Finding creation, run
+  settlement and the four thread-event writes are separate transactions (a crash between them can
+  leave a failed run without its card); scenario-run, finding and comparison lists are bounded
+  with no cleanup route yet. The composer lists scenarios, runs and findings but not comparisons;
+  a comparison without a bound thread is not visible in the UI (the project view returns
+  comparisons). The comparison answer transaction rechecks the scenario version, digest and
+  status and the checkout revision before committing, but the checkout revision itself is still
+  read from git outside the transaction; a commit landing between that read and the answer write
+  is not detected. The calibration fixture remains selectable through the Person scenario route
+  for demos and tests; it cannot be compared across variants and is labelled as test scaffolding
+  here and in the runner capability list.
