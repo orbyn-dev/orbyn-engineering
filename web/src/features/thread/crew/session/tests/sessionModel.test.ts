@@ -389,4 +389,64 @@ describe("session panel model", () => {
     expect(rows[0]).toMatchObject({ name: "U2", status: "Interrupted", taskTitle: "Shared controls", lastActivity: "10:58", botId: "U2" });
     expect(WORKERS_ACTIVE(buildWorkerRows(fixture.workers, fixture.shared_tasks, Date.parse(at(11, 0)))[0]!)).toBe(true);
   });
+
+  it("uses the additive W5 session fields for environment, workers, tasks and jobs", () => {
+    const env = {
+      project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef",
+      goal_state: "active", execution_host: "local_service", execution_host_os: "macos",
+      runtime_engine: "claude", runtime_name: "Claude Code", runtime_version: "2.1.0", runtime_tier: "native", runtime_installed: true,
+      profile_kind: "native",
+    };
+    const envRows = environmentRows(env);
+    const envRow = (label: string) => envRows.find((row) => row.label === label);
+    expect(envRow("Execution host")).toMatchObject({ value: "Local service · this Mac" });
+    expect(envRow("Runtime")).toMatchObject({ value: "Claude Code · 2.1.0 · native" });
+    expect(envRow("Profile")).toMatchObject({ value: "Native engine profile" });
+    expect(environmentRows({ ...env, execution_host: null, execution_host_os: null }).find((row) => row.label === "Execution host")).toMatchObject({ value: "Unknown", missing: true });
+    expect(environmentRows({ ...env, runtime_installed: false }).find((row) => row.label === "Runtime")?.value).toBe("Claude Code · 2.1.0 · native · not installed");
+    expect(environmentRows({ ...env, profile_kind: "acp" }).find((row) => row.label === "Profile")?.value).toBe("Orbyn-owned ACP profile");
+    expect(environmentRows({ ...env, execution_host: "remote_runner", execution_host_os: "linux" }).find((row) => row.label === "Execution host")?.value).toBe("remote_runner · this Linux machine");
+
+    const tasks = [
+      task({ id: "T1", title: "Shared controls", state: "in_progress", owner_bot_id: "U2", owner_bot_name: "U2", verification: "pending",
+        brief: "Focus the dialog when it opens.", write_scope: ["src/features/settings/**"], planned_role: "builder",
+        planned_owner: "U2", task_revision: "rev-7", candidate_revision: "e421c7abcdef", acceptance_checks: ["npm test -- keyboard", "npm run lint"] }),
+    ];
+    const workers = buildWorkerRows([
+      worker({
+        bot_id: "U2", bot_name: "U2", role: "builder", group: "running", status_label: "Working", task_id: "T1",
+        attempt_id: "a2", attempt_number: 2, elapsed_secs: 12n * 60n, context_percent: 51, cumulative_tokens: 5_800_000n,
+        plan: [{ text: "Read the dialog code", status: "completed" }, { text: "Add the focus trap", status: "in_progress" }, { text: "Run the fixture", status: "pending" }],
+        plan_revision: 4, plan_updated_at: at(10, 40), last_known_at: at(10, 41), approval_id: "approval-1",
+        failure_event_id: "w2:9", verified_result: true, candidate_revision: "e421c7abcdef",
+        worker_thread_id: "w2",
+      }),
+    ], tasks, Date.parse(at(10, 43)));
+    expect(workers[0]).toMatchObject({
+      attemptId: "a2", attemptNumber: 2, elapsed: "12 min", planRevision: 4, lastKnownAt: at(10, 41),
+      approvalId: "approval-1", failureEventId: "w2:9", verifiedResult: true, candidateRevision: "e421c7abcdef",
+    });
+    expect(workers[0]!.plan).toHaveLength(3);
+    expect(workers[0]!.planUpdatedAt).toBe(at(10, 40));
+
+    const goal = { id: "g1", plan: { objective: "Goal objective fallback.", acceptance: "Plan acceptance.", delivery: "patch", steps: [] }, checks: ["npm test"], state: "active", attempts: [], created_at: at(9, 0), updated_at: at(10, 0) } as never;
+    const detail = taskDetailModel(tasks[0]!, tasks, goal, "Goal acceptance text.");
+    expect(detail).toMatchObject({
+      brief: "Focus the dialog when it opens.", briefSource: "task",
+      writeScope: ["src/features/settings/**"], plannedRole: "builder", plannedOwner: "U2",
+      taskRevision: "rev-7", candidateRevision: "e421c7abcdef", gitCandidate: "e421c7a",
+      acceptanceChecks: ["npm test -- keyboard", "npm run lint"], acceptance: "Goal acceptance text.",
+    });
+    const noBrief = taskDetailModel({ ...tasks[0]!, brief: null }, tasks, goal, null);
+    expect(noBrief).toMatchObject({ brief: "Goal objective fallback.", briefSource: "goal", acceptance: "Plan acceptance." });
+    const nothing = taskDetailModel({ ...tasks[0]!, brief: null }, tasks, null, null);
+    expect(nothing).toMatchObject({ brief: null, briefSource: null, acceptance: null, taskRevision: "rev-7", plannedOwner: "U2" });
+
+    const failed = buildJobRows([job({ task_id: "jf", title: "npm run build", state: "failed", elapsed_secs: secs(60), exit_code: 1n, failure_reason: "type error in settings.ts", output_available: false })], [], tasks)[0]!;
+    expect(failed).toMatchObject({ exitCode: 1, failureReason: "type error in settings.ts", outputAvailable: false, outputTail: null, meta: "Failed" });
+    expect(failed.detail).toBe("Failed · exit 1 · 1 min · type error in settings.ts · thread level");
+    const preview = buildJobRows([job({ task_id: "jp", title: "vitest", state: "running", elapsed_secs: secs(120), output_available: true, output_tail: "2 passed" })], [], tasks)[0]!;
+    expect(preview).toMatchObject({ outputAvailable: true, outputTail: "2 passed", meta: "2 min" });
+    expect(preview.detail).toBe("Running · 2 min · thread level");
+  });
 });
