@@ -1,3 +1,4 @@
+import { createDirectMessages } from "./crew/directMessages.ts";
 import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
 import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
@@ -180,11 +181,22 @@ export function createCrewChannelMock() {
     for (const listener of set) listener(event);
   };
 
+  const directMessages = createDirectMessages({
+    getThread,
+    saveThread: (threadId, page) => {
+      threads.set(threadId, page);
+      emit(threadId, page.state, page.bots);
+    },
+    getProfile,
+    getSettings: () => settings,
+  });
+
   return {
     reset(withGoal = false, withNeedsChoice = false) {
       settings = defaultGlobalSettings();
       profiles.clear();
       threads.clear();
+      directMessages.reset();
       selectionRecords.clear();
       if (withGoal) {
         getProfile("p-app").state = "ready";
@@ -266,6 +278,8 @@ export function createCrewChannelMock() {
     },
 
     handle(method: string, path: string, body?: unknown): MockResponse | null {
+      const direct = directMessages.handle(method, path, body);
+      if (direct) return direct;
       if (path === "/api/crew/settings") {
         if (method === "GET") return { status: 200, body: structuredClone(settings) };
         if (method === "PUT" && body && typeof body === "object") {
@@ -467,6 +481,7 @@ export function createCrewChannelMock() {
       if (postMatch && method === "POST" && body && typeof body === "object") {
         const threadId = decodeURIComponent(postMatch[1] ?? "");
         const req = body as ThreadPostRequest;
+        directMessages.rememberThreadProject(threadId, req.project_id);
         const profile = getProfile(req.project_id);
         const current = getThread(threadId);
         const mode = req.mode ?? profile.default_thread_mode ?? settings.default_thread_mode;

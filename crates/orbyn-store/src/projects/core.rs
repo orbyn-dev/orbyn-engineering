@@ -207,11 +207,13 @@ pub(crate) fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
 }
 
 /// Hides a project and archives its threads under its name. The caller audits.
+/// Returns the removed project's thread ids and the number of stale v2 Crew selection records
+/// pruned with it.
 pub(crate) fn tombstone_project(
     tx: &Transaction<'_>,
     appended: &mut Appended,
     project: &Project,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, usize)> {
     // Checked here, in the transaction, so a run cannot start between a caller's
     // look and this write.
     let busy: bool = tx.query_row(
@@ -252,11 +254,13 @@ pub(crate) fn tombstone_project(
         threads::notify(tx, appended, thread, "archive")?;
     }
     pause_project_tasks(tx, &project.id)?;
+    let selections_pruned =
+        crate::crew::crew_selection::prune_project_crew_selections(tx, &project.id)?;
     tx.execute(
         "UPDATE projects SET removed_at = ?2, scratch = 1, trusted = 0 WHERE id = ?1",
         params![project.id, stamp],
     )?;
-    Ok(ids)
+    Ok((ids, selections_pruned))
 }
 
 /// Pauses every scheduled task of a project that is being removed, so none fires.

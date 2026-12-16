@@ -520,8 +520,9 @@ from its own check, zero configuration generation) and owns `legacy_original`; a
 six legacy labels treats that `Default` as its placeholder while a legacy edit to any label still
 wins); record, mirror and their audit rows are written in one SQLite transaction, and the profile
 save is audited only when the mirror changed. `DELETE` clears only the record, is audited, and
-lets the legacy fields resolve again; stale records are pruned when a bot leaves a roster or a
-profile resets. A stored effort the model no longer offers is kept visible and blocks a send
+lets the legacy fields resolve again; stale records are pruned when a bot leaves a roster, a
+profile resets, or the project is removed or deleted (the project.remove audit row carries the
+pruned count). A stored effort the model no longer offers is kept visible and blocks a send
 instead of being dropped. The same three routes exist for the global default roster at
 `/api/crew/settings/default-roster/bots/{bot_id}/selection` (the legacy mirror lives in
 `default_roster`; the record and mirror are written in one transaction against the whole-settings

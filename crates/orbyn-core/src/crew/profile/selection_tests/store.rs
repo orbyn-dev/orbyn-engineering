@@ -150,3 +150,114 @@ fn selection_store_save_is_atomic_audited_and_prunes_stale_keys() {
         "{error:?}"
     );
 }
+
+#[test]
+fn removing_or_deleting_a_project_prunes_only_its_crew_selections() {
+    use crate::store::Store;
+    use orbyn_contracts::{
+        CrewThreadMode, CrewWorkMode, ProjectCrewProfile, ProjectCrewProfileState,
+    };
+
+    let dir = crate::testing::TempDir::new();
+    let store = Store::open(
+        &dir.path().join("selection-removal.sqlite3"),
+        "selection-removal",
+    )
+    .unwrap();
+    let add = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        store
+            .add_project(crate::store::NewProject {
+                path: path.to_str().unwrap(),
+                name,
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap()
+            .id
+    };
+    let one = add("one");
+    let two = add("two");
+    let chief = bot("chief", "Claude SDK", "m", BotEffort::High);
+    let build = bot("build", "Codex", "m", BotEffort::Low);
+    let profile = |project_id: &str| ProjectCrewProfile {
+        project_id: project_id.into(),
+        state: ProjectCrewProfileState::Ready,
+        stale_reasons: Vec::new(),
+        default_thread_mode: Some(CrewThreadMode::Team),
+        work_mode: CrewWorkMode::Isolated,
+        roster: vec![chief.clone(), build.clone()],
+        max_parallel_bots: 4,
+        turn_budget: 20,
+        cleanup_worktrees: true,
+        max_depth: 1,
+        checks: Vec::new(),
+        detected_stack: Vec::new(),
+        updated_at: None,
+    };
+    let record = stored_record("claude", "m", ("high", "High"), "1.0.0");
+    for project_id in [one.as_str(), two.as_str()] {
+        store
+            .save_project_crew_profile(&profile(project_id), "person")
+            .unwrap();
+        store
+            .save_project_crew_selection(
+                project_id,
+                "chief",
+                Some(&record),
+                Some(("Claude SDK", "m", BotEffort::High)),
+                "person",
+            )
+            .unwrap();
+    }
+    store
+        .set_crew_bot_selection("global", "chief", Some(&record))
+        .unwrap();
+
+    // Removing a project (tombstone keeps threads) prunes its selection records in the same
+    // transaction and records the count on the project.remove audit row.
+    store
+        .remove_project_keeping_threads(&one, "person")
+        .unwrap();
+    assert_eq!(
+        store
+            .crew_bot_selection(&format!("project:{one}"), "chief")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .crew_bot_selection(&format!("project:{two}"), "chief")
+            .unwrap(),
+        Some(record.clone())
+    );
+    assert_eq!(
+        store.crew_bot_selection("global", "chief").unwrap(),
+        Some(record.clone())
+    );
+    assert!(store.project_crew_profile(&one).unwrap().is_none());
+    let audit = store
+        .list_audit(None, 5)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(audit.action, "project.remove");
+    assert_eq!(audit.actor, "person");
+    assert_eq!(audit.detail["crew_selections_pruned"], 1);
+
+    // Hard deletion prunes the remaining project's records; the global record stays.
+    store.delete_project(&two).unwrap();
+    assert_eq!(
+        store
+            .crew_bot_selection(&format!("project:{two}"), "chief")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.crew_bot_selection("global", "chief").unwrap(),
+        Some(record)
+    );
+}

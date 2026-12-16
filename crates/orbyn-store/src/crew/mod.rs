@@ -38,7 +38,7 @@ mod crew_runs;
 #[path = "core/crew_schema.rs"]
 pub(super) mod crew_schema;
 #[path = "core/crew_selection.rs"]
-mod crew_selection;
+pub(crate) mod crew_selection;
 #[cfg(test)]
 #[path = "core/crew_tests/mod.rs"]
 mod crew_tests;

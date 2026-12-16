@@ -84,6 +84,16 @@ pub(super) fn prune_crew_selections(
     Ok(removed)
 }
 
+/// Removes every v2 selection record stored for a project, so a removed/deleted project cannot
+/// leave a record behind that a later project with the same id would inherit. Called inside the
+/// project-removal/deletion transaction.
+pub(crate) fn prune_project_crew_selections(
+    tx: &Transaction<'_>,
+    project_id: &str,
+) -> Result<usize> {
+    prune_crew_selections(tx, &format!("project:{project_id}"), None)
+}
+
 /// Writes or clears one selection record and its audit row inside an existing transaction.
 fn write_crew_selection(
     tx: &Transaction<'_>,
