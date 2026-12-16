@@ -9,7 +9,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use orbyn_contracts::{SkillDelivery, SkillPackStatus, SkillProfile, SkillSummary};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
@@ -17,6 +16,7 @@ use crate::project::workspace::{Workspace, native_skills_available};
 use crate::redaction::Redactor;
 use crate::store::Store;
 use crate::tools::local_skills::{LocalSkill, LocalSkillWrite, LocalSkills};
+use crate::tools::skills_index::{SkillIndex, SkillIndexStore, SkillOrigin, discovery, search_all};
 use crate::util::canonicalize;
 
 pub const DEFAULT_PROFILE: &str = "default";
@@ -44,17 +44,8 @@ pub struct SkillService {
     /// The device-local skills an approved Crew proposal wrote (local_skills), outside
     /// the library so they never change its revision or dirty flag.
     local: LocalSkills,
-}
-
-#[derive(Deserialize)]
-struct Catalog {
-    skills: Vec<CatalogSkill>,
-}
-
-#[derive(Deserialize)]
-struct CatalogSkill {
-    name: String,
-    category: String,
+    /// The metadata index of both sources, built once and reused across agents.
+    index: SkillIndexStore,
 }
 
 /// Reads `name` and `description` from the leading `---` block of a SKILL.md.
@@ -107,30 +98,34 @@ impl SkillService {
             store,
             workspace,
             local,
+            index: SkillIndexStore::new(),
         }
     }
 
+    fn library_root(&self) -> Result<Option<PathBuf>> {
+        match self.workspace.root() {
+            Ok(root) => Ok(Some(root)),
+            Err(CoreError::WorkspaceRequired) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The current validated index snapshot, built outside the chat render path.
+    fn index(&self) -> Result<Arc<SkillIndex>> {
+        let root = self.library_root()?;
+        self.index.snapshot(root.as_deref(), &self.local)
+    }
+
     pub fn catalog(&self) -> Result<Vec<LibrarySkill>> {
-        let root = match self.workspace.root() {
-            Ok(root) => root,
-            Err(CoreError::WorkspaceRequired) => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
-        let skills = root.join("skills");
-        let catalog: Catalog =
-            serde_json::from_slice(&std::fs::read(skills.join("catalog.json"))?)?;
-        Ok(catalog
-            .skills
-            .into_iter()
-            .filter_map(|entry| {
-                let text =
-                    std::fs::read_to_string(skills.join(&entry.name).join("SKILL.md")).ok()?;
-                let (name, description) = parse_frontmatter(&text)?;
-                (name == entry.name).then_some(LibrarySkill {
-                    name,
-                    category: entry.category,
-                    description,
-                })
+        let index = self.index()?;
+        Ok(index
+            .entries
+            .iter()
+            .filter(|entry| entry.origin == SkillOrigin::Library)
+            .map(|entry| LibrarySkill {
+                name: entry.name.clone(),
+                category: entry.category.clone().unwrap_or_default(),
+                description: entry.description.clone(),
             })
             .collect())
     }
@@ -219,11 +214,8 @@ impl SkillService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let library: BTreeSet<String> = self
-            .catalog()?
-            .into_iter()
-            .map(|skill| skill.name)
-            .collect();
+        let index = self.index()?;
+        let library: BTreeSet<String> = index.library_names().iter().cloned().collect();
         let skills = match self.local.list() {
             Ok(skills) => skills,
             Err(error) => {
@@ -262,26 +254,18 @@ impl SkillService {
         if route.limited {
             return Ok(names);
         }
-        // A name the library holds is the library's: when the default selection leaves it out (a specialist
-        // category), a local skill of that name must not switch it back on, because `skill_load` serves the library copy.
-        let library: BTreeSet<String> = self
-            .catalog()?
-            .into_iter()
-            .map(|skill| skill.name)
+        // The index already excludes a device skill whose name the library lists,
+        // whether or not that library entry could be read in this scan.
+        let index = self.index()?;
+        let library: BTreeSet<String> = index.library_names().iter().cloned().collect();
+        let local: Vec<String> = index
+            .entries
+            .iter()
+            .filter(|entry| entry.origin == SkillOrigin::Device)
+            .map(|entry| entry.name.clone())
+            .filter(|name| !names.contains(name) && !library.contains(name))
             .collect();
-        match self.local.list() {
-            Ok(skills) => {
-                let local: Vec<String> = skills
-                    .into_iter()
-                    .map(|skill| skill.name)
-                    .filter(|name| !names.contains(name) && !library.contains(name))
-                    .collect();
-                names.extend(local);
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the skills-local area could not be read; serving the library selection");
-            }
-        }
+        names.extend(local);
         Ok(names)
     }
 
@@ -290,11 +274,7 @@ impl SkillService {
     /// maps its `Refused` errors to its own answer. A name the shared library holds is
     /// reserved, so a local skill never shadows one in `skill_load`.
     pub fn write_local_skill(&self, write: LocalSkillWrite) -> Result<LocalSkill> {
-        let reserved: Vec<String> = self
-            .catalog()?
-            .into_iter()
-            .map(|skill| skill.name)
-            .collect();
+        let reserved: Vec<String> = self.index()?.library_names().to_vec();
         self.local.write(write, &reserved)
     }
 
@@ -305,45 +285,29 @@ impl SkillService {
     }
 
     pub fn search(&self, query: &str, allowed: &[String]) -> Result<Vec<Value>> {
-        let terms: Vec<String> = query
-            .to_lowercase()
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        let catalog = self.catalog()?;
-        // The shared library wins a name it holds: a local skill of the same name is not
-        // listed a second time and is never the one an engine reads. A damaged local area
-        // never fails the search: it is logged and the library results are returned.
-        let local: Vec<LocalSkill> = match self.local.list() {
-            Ok(skills) => skills
-                .into_iter()
-                .filter(|skill| allowed.contains(&skill.name))
-                .filter(|skill| !catalog.iter().any(|library| library.name == skill.name))
-                .collect(),
-            Err(error) => {
-                tracing::warn!(%error, "the skills-local area could not be read; searching the library only");
-                Vec::new()
-            }
-        };
-        let mut found: Vec<Value> = catalog
-            .iter()
-            .filter(|skill| allowed.contains(&skill.name))
-            .filter(|skill| {
-                let text = format!("{} {}", skill.name, skill.description).to_lowercase();
-                terms.iter().all(|term| text.contains(term))
-            })
-            .map(|skill| json!({ "name": skill.name, "description": skill.description }))
-            .collect();
-        found.extend(
-            local
-                .into_iter()
-                .filter(|skill| {
-                    let text = format!("{} {}", skill.name, skill.description).to_lowercase();
-                    terms.iter().all(|term| text.contains(term))
-                })
-                .map(|skill| json!({ "name": skill.name, "description": skill.description })),
-        );
-        Ok(found)
+        let index = self.index()?;
+        Ok(search_all(&index.discovery_skills(), allowed, query))
+    }
+
+    /// One ranked, paginated discovery page within the optional catalog budget. The
+    /// result carries identity (origin, path, digests), the match total, the next offset
+    /// for entries the budget left out, and whether the inventory is complete.
+    pub fn discover(
+        &self,
+        query: &str,
+        allowed: &[String],
+        offset: usize,
+        limit: usize,
+    ) -> Result<Value> {
+        let index = self.index()?;
+        Ok(discovery(
+            &index.discovery_skills(),
+            allowed,
+            query,
+            offset,
+            limit,
+            index.complete,
+        ))
     }
 
     /// Record only bytes actually served through the authenticated MCP binding.
@@ -410,7 +374,10 @@ impl SkillService {
         {
             return Err(CoreError::NotFound("skill file".into()));
         }
-        let library_holds = self.catalog()?.iter().any(|skill| skill.name == name);
+        // A name the library catalog lists is always the library's, even when its
+        // entry could not be read this scan: a device skill of that name never shadows
+        // it and a removed entry never silently switches to the device copy.
+        let library_holds = self.index()?.library_listed(name);
         if !library_holds && self.local.contains(name) {
             return self.local.read(name, file).map(|text| (text, "device"));
         }

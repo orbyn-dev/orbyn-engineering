@@ -279,8 +279,14 @@ impl McpService {
             }
             "skill_search" => {
                 let query = text_arg("query").unwrap_or_default();
-                match self.skills.search(&query, &binding.skills) {
-                    Ok(found) => Ok(text_result(&json!(found).to_string(), false)),
+                let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(crate::tools::skills_index::DISCOVERY_MAX_SUGGESTIONS as u64)
+                    as usize;
+                match self.skills.discover(&query, &binding.skills, offset, limit) {
+                    Ok(found) => Ok(text_result(&found.to_string(), false)),
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }
@@ -604,8 +610,15 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
     tools.extend([
         json!({
             "name": "skill_search",
-            "description": "Search this project's Orbyn engineering skills by keyword.",
-            "inputSchema": object(json!({ "query": { "type": "string" } }), json!(["query"])),
+            "description": "Search this project's Orbyn engineering skills by keyword. Returns up to 8 ranked optional suggestions within a 1,000-token budget for the rendered catalog, with source, path and digests; pass offset (next_offset) to see more. Every eligible entry stays searchable. Load one with skill_load.",
+            "inputSchema": object(
+                json!({
+                    "query": { "type": "string" },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Skip this many ranked matches; use next_offset from the previous page." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Suggestions per page, at most 8; the token budget may return fewer." },
+                }),
+                json!(["query"]),
+            ),
         }),
         json!({
             "name": "skill_load",
