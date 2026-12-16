@@ -329,9 +329,25 @@ fn resolve_launches_the_bundled_node_by_absolute_path_with_an_isolated_home() {
     );
     assert!(launch.node.starts_with(&staged.dir));
     assert_eq!(launch.profile, "acp");
-    assert_eq!(launch.args.len(), 3);
+    let policy = data.join("deepseek").join(PRIVACY_PATCH_FILE);
+    assert_eq!(launch.overlay, policy);
+    assert_eq!(launch.args.len(), 5);
     assert_eq!(launch.args[0], staged.dir.join(ENTRY).to_string_lossy());
-    assert_eq!(&launch.args[1..], ["--profile", "acp"]);
+    assert_eq!(&launch.args[1..4], ["--profile", "acp", "--patch"]);
+    assert_eq!(launch.args[4], policy.to_string_lossy());
+    assert_eq!(
+        std::fs::read_to_string(&policy).unwrap(),
+        PRIVACY_PATCH,
+        "Orbyn's privacy overlay is written before the launch"
+    );
+    assert!(
+        PRIVACY_PATCH.contains("- id: session-log-deepseek\n  config:\n    enabled: false"),
+        "the overlay disables upstream session-log upload"
+    );
+    assert!(
+        PRIVACY_PATCH.contains("- id: session-telemetry-otel\n  disabled: true"),
+        "the overlay disables the OTel feedback export"
+    );
     assert!(
         !launch
             .args
@@ -409,102 +425,21 @@ fn first_use_with_a_saved_profile_checks_it_without_replacing_it() {
     .unwrap();
     let verified = verify_against(&staged.dir, &P1).unwrap();
     ensure(&data, &verified).unwrap();
+    let policy = data.join("deepseek").join(PRIVACY_PATCH_FILE);
     let lines = probe_lines(&staged);
     assert!(lines.contains("--version"), "{lines}");
-    assert!(lines.contains("--profile acp --dump-config"), "{lines}");
+    let preflight = format!(
+        "--profile acp --patch {} --dump-config",
+        policy.to_string_lossy()
+    );
+    assert!(lines.contains(preflight.as_str()), "{lines}");
     assert!(!lines.contains("from-default-profile"), "{lines}");
     assert_eq!(lines.lines().count(), 2, "{lines}");
+    assert_eq!(std::fs::read_to_string(&policy).unwrap(), PRIVACY_PATCH);
     assert_eq!(
         std::fs::read_to_string(profile.join("package.json")).unwrap(),
         "{\"name\":\"dsh-profile-acp\"}\n"
     );
-}
-
-#[test]
-fn an_upgrade_snapshots_the_profile_and_a_rollback_restores_it_without_losing_sessions() {
-    let temp = TempDir::new();
-    let one = stage(&temp.path().join("v1"), &P1, 0);
-    let two = stage(&temp.path().join("v2"), &P2, 0);
-    let data = temp.path().join("data");
-    let home = data.join("deepseek/dsh-home");
-    let profile = home.join("profiles/acp");
-    std::fs::create_dir_all(&profile).unwrap();
-    let manifest_v1 = "{\"name\":\"dsh-profile-acp\",\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\",\"@deepseek-ai/dsh-acp-app\"]}}}\n";
-    let overlay_v1 = "# user overlay\n- id: my-plugin\n  disabled: true\n";
-    std::fs::write(profile.join("package.json"), manifest_v1).unwrap();
-    std::fs::write(profile.join("cordis.patch.yml"), overlay_v1).unwrap();
-    let sessions = home.join("sessions/acp");
-    std::fs::create_dir_all(&sessions).unwrap();
-    std::fs::write(sessions.join("session-1.jsonl"), "{\"session\":1}\n").unwrap();
-
-    ensure(&data, &verify_against(&one.dir, &P1).unwrap()).unwrap();
-    let state: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(data.join("deepseek/state.json")).unwrap())
-            .unwrap();
-    assert_eq!(state["active"]["commit"], P1.commit);
-    assert!(state["previous"].is_null());
-
-    // The new runtime starts and updates the profile (overlay, new file, sessions).
-    ensure(&data, &verify_against(&two.dir, &P2).unwrap()).unwrap();
-    let backup = data.join("deepseek/profiles-backups").join(P1.commit);
-    assert_eq!(
-        std::fs::read_to_string(backup.join("cordis.patch.yml")).unwrap(),
-        overlay_v1
-    );
-    assert_eq!(
-        std::fs::read_to_string(backup.join("package.json")).unwrap(),
-        manifest_v1
-    );
-    let overlay_v2 = "# user overlay after upgrade\n- id: new-plugin\n";
-    std::fs::write(profile.join("cordis.patch.yml"), overlay_v2).unwrap();
-    std::fs::write(profile.join("pnpm-workspace.yaml"), "packages:\n  - .\n").unwrap();
-    std::fs::write(sessions.join("session-2.jsonl"), "{\"session\":2}\n").unwrap();
-    let state: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(data.join("deepseek/state.json")).unwrap())
-            .unwrap();
-    assert_eq!(state["active"]["commit"], P2.commit);
-    assert_eq!(state["previous"]["commit"], P1.commit);
-    assert_eq!(state["profileBackup"], P1.commit);
-
-    // Orbyn rolls back to the previous runtime: the pre-upgrade profile returns,
-    // the newer overlay is kept in a backup, and both sessions remain.
-    ensure(&data, &verify_against(&one.dir, &P1).unwrap()).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(profile.join("cordis.patch.yml")).unwrap(),
-        overlay_v1
-    );
-    assert!(
-        !profile.join("pnpm-workspace.yaml").exists(),
-        "a file the new runtime added is removed by rollback"
-    );
-    assert_eq!(
-        std::fs::read_to_string(
-            data.join("deepseek/profiles-backups")
-                .join(format!("rolled-back-{}", P2.commit))
-                .join("cordis.patch.yml")
-        )
-        .unwrap(),
-        overlay_v2
-    );
-    assert_eq!(
-        std::fs::read_to_string(sessions.join("session-1.jsonl")).unwrap(),
-        "{\"session\":1}\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(sessions.join("session-2.jsonl")).unwrap(),
-        "{\"session\":2}\n"
-    );
-    let state: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(data.join("deepseek/state.json")).unwrap())
-            .unwrap();
-    assert_eq!(state["active"]["commit"], P1.commit);
-    assert!(state["previous"].is_null());
-    assert!(state["profileBackup"].is_null());
-
-    // Neither activation nor rollback ever used a profile replacement flag.
-    let mut logs = probe_lines(&one);
-    logs.push_str(&probe_lines(&two));
-    assert!(!logs.contains("from-default-profile"), "{logs}");
 }
 
 #[test]
@@ -592,4 +527,21 @@ fn a_first_use_preflight_failure_keeps_the_saved_profile_and_activates_nothing()
         std::fs::read_to_string(profile.join("package.json")).unwrap(),
         "{\"name\":\"dsh-profile-acp\"}\n"
     );
+    let policy = data.join("deepseek").join(PRIVACY_PATCH_FILE);
+    assert_eq!(
+        std::fs::read_to_string(&policy).unwrap(),
+        PRIVACY_PATCH,
+        "the privacy overlay is written even when the preflight fails"
+    );
+    let preflight = format!(
+        "--profile acp --patch {} --dump-config",
+        policy.to_string_lossy()
+    );
+    assert!(
+        probe_lines(&staged).contains(preflight.as_str()),
+        "the preflight composes the privacy overlay"
+    );
 }
+
+mod policy;
+mod upgrade;

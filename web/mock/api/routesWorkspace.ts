@@ -2,6 +2,7 @@ import type { ProjectFileView, PullDetailsResponse, UpdateThread, UsageReport, U
 import type { ModelInfo } from "../../src/generated/ModelInfo.ts";
 import type { AntigravityAuthMethod } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
 import * as fixtures from "../fixtures.ts";
+import { usageScenarioReport, usageScenarioRequestPage } from "../fixtures/usageScenarios.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
 import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
@@ -22,6 +23,15 @@ function withReportedUsage(ctx: MockContext, report: UsageReport): UsageReport {
           reported_currency: "USD",
           cost_currency: "USD",
           models: engine.models.map((model) => ({ ...model, reported_cost: 2.1, reported_currency: "USD", cost_currency: "USD", pricing_source: "reported" })),
+          accounts: (engine.accounts ?? []).map((account) => account.account === "codex"
+            ? {
+                ...account,
+                reported_cost: 2.1,
+                reported_currency: "USD",
+                cost_currency: "USD",
+                costs_by_currency: account.costs_by_currency.map((line) => ({ ...line, reported_cost: 2.1 })),
+              }
+            : account),
         }
       : engine),
   };
@@ -202,7 +212,8 @@ export function handleWorkspaceRoutes(
           if (days !== null && (!Number.isInteger(days) || days < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
           const before = query.get("before");
           if (before !== null && !Number.isFinite(Number(before))) return err(400, "invalid_input", "`before` must be a number.");
-          return { status: 200, body: withReportedUsageRequests(ctx, fixtures.usageRequestPage(days, ctx.now())) };
+          const scenarioPage = usageScenarioRequestPage(ctx.scenario, ctx.now());
+          return { status: 200, body: withReportedUsageRequests(ctx, scenarioPage ?? fixtures.usageRequestPage(days, ctx.now())) };
         }
         if (seg[2] === "sessions" && seg.length === 3) {
           const rawDays = query.get("days");
@@ -213,13 +224,13 @@ export function handleWorkspaceRoutes(
         // where /api/usage/requests and /api/usage/sessions expect their own page shapes.
         if (seg.length > 2) return err(404, "not_found", `No mock for GET /${seg.join("/")}.`);
         const deviceParam = query.get("device") ?? "all";
-        const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
+        const report = usageScenarioReport(ctx.scenario, ctx.now()) ?? fixtures.usageReportForDevice(deviceParam, ctx.now());
         return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "POST /api/usage": {
         if (seg[2] !== "refresh") break;
         const deviceParam = query.get("device") ?? "all";
-        const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
+        const report = usageScenarioReport(ctx.scenario, ctx.now()) ?? fixtures.usageReportForDevice(deviceParam, ctx.now());
         return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "GET /api/limits": {

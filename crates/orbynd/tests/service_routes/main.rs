@@ -3,6 +3,7 @@ mod support;
 
 mod ide;
 mod person_key;
+mod plugins_voice_computer;
 mod presence_stdio;
 mod request_boundaries;
 mod route_class_failures;

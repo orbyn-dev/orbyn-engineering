@@ -1,0 +1,287 @@
+import { RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useId, useState } from "react";
+import type { PluginDescriptor, VoiceConfig, VoiceEngineKind } from "../../../api/types";
+import { Button } from "../../../ui/controls";
+import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
+import type { ApiFailure } from "../api";
+import { usePluginsStore } from "../state/pluginsStore";
+import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+
+const DEFAULT_VOICE: VoiceConfig = {
+  enabled: true,
+  engine: "builtin_sherpa",
+  hotkey: "Option+Space",
+  floating_pill: true,
+  tts_replies: false,
+  include_active_window_default: false,
+};
+
+const ENGINE_OPTIONS: readonly { value: VoiceEngineKind; label: string; description: string }[] = [
+  {
+    value: "builtin_sherpa",
+    label: "Built-in Sherpa Zipformer int8",
+    description: "Offline streaming speech recognition bundled with Orbyn.",
+  },
+  {
+    value: "os_native",
+    label: "macOS SpeechAnalyzer OS-native",
+    description: "Uses the operating system speech recognizer when available.",
+  },
+];
+
+export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescriptor | null }) {
+  const voice = usePluginsStore((state) => state.overview?.voice ?? DEFAULT_VOICE);
+  const overviewLoaded = usePluginsStore((state) => state.overview !== null);
+  const voiceStatus = usePluginsStore((state) => state.voiceStatus);
+  const voiceStatusError = usePluginsStore(
+    (state) => (state as { voiceStatusError?: ApiFailure | null }).voiceStatusError ?? null,
+  );
+  const saving = usePluginsStore((state) => state.savingIds.streaming_voice === true);
+  const storeError = usePluginsStore((state) => state.error);
+  const loadOverview = usePluginsStore((state) => state.loadOverview);
+  const togglePlugin = usePluginsStore((state) => state.togglePlugin);
+  const saveVoiceConfig = usePluginsStore((state) => state.saveVoiceConfig);
+  const loadVoiceStatus = usePluginsStore((state) => state.loadVoiceStatus);
+
+  const [hotkeyDraft, setHotkeyDraft] = useState(voice.hotkey);
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [statusCheckFailed, setStatusCheckFailed] = useState(false);
+  const hotkeyInputId = useId();
+
+  const refreshStatus = useCallback(async () => {
+    setStatusCheckFailed(false);
+    const result = await loadVoiceStatus();
+    if (!result) {
+      setStatusCheckFailed(true);
+    }
+  }, [loadVoiceStatus]);
+
+  useEffect(() => {
+    setHotkeyDraft(voice.hotkey);
+  }, [voice.hotkey]);
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  const updateField = (patch: Partial<VoiceConfig>) => {
+    void saveVoiceConfig({ ...voice, ...patch });
+  };
+
+  const handleHotkeySubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = hotkeyDraft.trim();
+    if (!trimmed) {
+      setHotkeyError("Voice shortcut must not be empty.");
+      return;
+    }
+    setHotkeyError(null);
+    void saveVoiceConfig({ ...voice, hotkey: trimmed });
+  };
+
+  const statusFailureMessage =
+    voiceStatusError?.message ?? (statusCheckFailed ? "Couldn’t check voice readiness." : null);
+
+  const readinessTone = statusFailureMessage
+    ? "failed"
+    : !voiceStatus
+      ? "idle"
+      : voiceStatus.ready
+        ? "done"
+        : voiceStatus.model_installed
+          ? "waiting"
+          : "failed";
+  const readinessLabel = statusFailureMessage
+    ? "Check failed"
+    : !voiceStatus
+      ? "Checking…"
+      : voiceStatus.ready
+        ? "Ready"
+        : voice.enabled
+          ? "Model unavailable"
+          : "Paused";
+
+  const controlsDisabled = saving || !overviewLoaded;
+
+  return (
+    <PluginDetailChrome
+      pluginId="streaming_voice"
+      title={descriptor?.name ?? "Streaming Voice"}
+      description={
+        descriptor?.description ??
+        "Always-available speech-to-Chief-of-Staff capture (built-in or OS-native)."
+      }
+      badge="Built-in"
+      descriptor={descriptor}
+      enabled={voice.enabled}
+      saving={controlsDisabled}
+      toggleLabel="Enable Streaming Voice"
+      onToggle={(next) => {
+        void togglePlugin("streaming_voice", next);
+      }}
+    >
+      <div className="plugins-banner" role="status">
+        <span>
+          Streaming Voice is always enable-able and decoupled from Computer Use (Beta) — talking to
+          Chief of Staff works even when Computer Use is Off.
+        </span>
+      </div>
+
+      {storeError ? (
+        <div className="plugins-banner plugins-banner-err" role="alert">
+          <span>{storeError.message}</span>
+          <Button small onClick={() => void loadOverview()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
+      <section className="plugins-detail-card" aria-label="Speech engine and readiness">
+        <div className="plugins-card-head">
+          <h2>Speech engine &amp; readiness</h2>
+          <div className="plugins-grant-actions">
+            <StatusPill tone={readinessTone} label={readinessLabel} />
+            <Button
+              small
+              icon={<RefreshCw size={13} aria-hidden />}
+              onClick={() => void refreshStatus()}
+            >
+              Refresh status
+            </Button>
+          </div>
+        </div>
+
+        <div className="plugins-form-row">
+          <div className="plugins-field">
+            <label htmlFor="voice-engine-select">Speech engine</label>
+            <NativeSelect
+              id="voice-engine-select"
+              ariaLabel="Speech engine"
+              value={voice.engine}
+              disabled={controlsDisabled}
+              options={ENGINE_OPTIONS}
+              onChange={(next) => updateField({ engine: next as VoiceEngineKind })}
+            />
+          </div>
+        </div>
+
+        <div className="plugins-kv-grid">
+          <div className="plugins-kv-item">
+            <span>Ready</span>
+            <strong>
+              {statusFailureMessage
+                ? "Failed to load"
+                : voiceStatus
+                  ? voiceStatus.ready
+                    ? "Yes"
+                    : "No"
+                  : "Checking…"}
+            </strong>
+          </div>
+          <div className="plugins-kv-item">
+            <span>Model installed</span>
+            <strong>
+              {statusFailureMessage
+                ? "Failed to load"
+                : voiceStatus
+                  ? voiceStatus.model_installed
+                    ? "Installed"
+                    : "Missing"
+                  : "Checking…"}
+            </strong>
+          </div>
+          <div className="plugins-kv-item">
+            <span>Model name</span>
+            <strong className="mono">{voiceStatus?.model_name ?? "—"}</strong>
+          </div>
+          <div className="plugins-kv-item">
+            <span>Listening</span>
+            <strong>
+              {statusFailureMessage
+                ? "Unavailable"
+                : voiceStatus?.listening
+                  ? "Active"
+                  : "Idle"}
+            </strong>
+          </div>
+        </div>
+
+        {statusFailureMessage ? (
+          <div className="plugins-banner plugins-banner-err" role="alert">
+            <span>{statusFailureMessage}</span>
+            <Button small onClick={() => void refreshStatus()}>
+              Retry
+            </Button>
+          </div>
+        ) : voiceStatus?.error ? (
+          <div className="plugins-banner plugins-banner-err" role="alert">
+            <span>{voiceStatus.error}</span>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="plugins-detail-card" aria-label="Shortcut and behavior">
+        <h2>Shortcut &amp; capture behavior</h2>
+        <form className="plugins-form-row" onSubmit={handleHotkeySubmit}>
+          <div className="plugins-field">
+            <label htmlFor={hotkeyInputId}>Shortcut</label>
+            <input
+              id={hotkeyInputId}
+              className="mono"
+              type="text"
+              value={hotkeyDraft}
+              disabled={controlsDisabled}
+              aria-invalid={hotkeyError ? true : undefined}
+              placeholder="Option+Space"
+              onChange={(event) => {
+                setHotkeyDraft(event.target.value);
+                if (hotkeyError) setHotkeyError(null);
+              }}
+            />
+          </div>
+          <Button type="submit" tone="primary" small busy={saving} disabled={!overviewLoaded}>
+            Save shortcut
+          </Button>
+        </form>
+        {hotkeyError ? (
+          <p className="field-error" role="alert">
+            {hotkeyError}
+          </p>
+        ) : null}
+
+        <div className="setting-list">
+          <div className="setting-line">
+            <ToggleSwitch
+              className="pg-toggle-row"
+              label="Floating Voice Pill"
+              description="Show the compact floating voice indicator while dictating."
+              checked={voice.floating_pill}
+              disabled={controlsDisabled}
+              onChange={(checked) => updateField({ floating_pill: checked })}
+            />
+          </div>
+          <div className="setting-line">
+            <ToggleSwitch
+              className="pg-toggle-row"
+              label="Spoken replies (OS TTS)"
+              description="Read Chief of Staff replies aloud using operating-system speech synthesis."
+              checked={voice.tts_replies}
+              disabled={controlsDisabled}
+              onChange={(checked) => updateField({ tts_replies: checked })}
+            />
+          </div>
+          <div className="setting-line">
+            <ToggleSwitch
+              className="pg-toggle-row"
+              label="Include active window by default"
+              description="Attach active window context alongside your voice prompt when available."
+              checked={voice.include_active_window_default}
+              disabled={controlsDisabled}
+              onChange={(checked) => updateField({ include_active_window_default: checked })}
+            />
+          </div>
+        </div>
+      </section>
+    </PluginDetailChrome>
+  );
+}

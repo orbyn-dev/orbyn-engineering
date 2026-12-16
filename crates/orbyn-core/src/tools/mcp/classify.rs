@@ -1,6 +1,6 @@
-//! Tool classification for approval asks and the computer gateway's action shape.
+//! Tool classification for approval asks.
 
-use orbyn_contracts::{ActionKind, ComputerAction};
+use orbyn_contracts::ActionKind;
 use serde_json::{Value, json};
 
 use crate::governance::approvals::ActionAsk;
@@ -72,26 +72,4 @@ pub fn classify_tool(tool: &str, input: &Value) -> ActionAsk {
         detail: json!({ "tool": tool, "input": input }),
         paths: Vec::new(),
     }
-}
-
-pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction> {
-    let field = |key: &str| {
-        args.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let (action, target) = match tool {
-        "computer_browser_navigate" => ("browser.navigate".to_owned(), field("url")),
-        "computer_browser_text" => ("browser.text".to_owned(), String::new()),
-        "computer_browser_screenshot" => ("browser.screenshot".to_owned(), String::new()),
-        "computer_browser_click" => ("browser.click".to_owned(), field("selector")),
-        "computer_desktop" => (format!("desktop.{}", field("command")), field("target")),
-        _ => return None,
-    };
-    Some(ComputerAction {
-        action,
-        target,
-        args: args.get("args").cloned().unwrap_or(Value::Null),
-    })
 }

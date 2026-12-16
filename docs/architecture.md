@@ -16,13 +16,15 @@ credentials.
 | Host | `crates/orbyn-host` | Child processes, child-env scrubbing, confinement, blocks store, terminals, shell and IDE bridge |
 | Store | `crates/orbyn-store` | SQLite durable state, migrations, runs, threads, crew, session plans and scoped settings |
 | Code Mode sandbox | `crates/orbyn-code-sandbox` | QuickJS script executor and TypeScript type-stripper for Code Mode |
-| Core | `crates/orbyn-core` | Run lifecycle, policy, audit, skills, engines, git, crew and computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists; re-exports `store`, `host`, `util` |
+| Streaming voice | `crates/orbyn-voice` | Offline voice pipeline: `cpal` capture, `EnergyVad` fallback, session state machine, SHA-256 model manifest resolution, and `sherpa-onnx` / macOS `SpeechAnalyzer` ASR adapters (native runtime bindings stubbed to `RuntimeUnavailable`) |
+| Native computer control | `crates/orbyn-computer` | Native macOS and Windows screenshot, Accessibility/UI Automation inspection, and input execution primitives |
+| Core | `crates/orbyn-core` | Run lifecycle, policy, audit, skills, engines, git, crew, plugins hub and computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists; re-exports `store`, `host`, `util` |
 | Service | `crates/orbynd` | HTTP/SSE/WebSocket transport, static UI, access control, CLI entry point |
 | Workspace | `crates/orbyn-core` `project::workspace`, `project::projects` | Library checkout, target boundaries, library updates, project intake |
 | UI | `web` | Task flows only; it holds no authority and no lifecycle rules |
 | Desktop shell | `desktop/src-tauri` (and opt-in `desktop/src-gpui`) | Spawns `orbynd`, loads stable bundled UI assets, tray, app updates and what only the OS can do |
 
-Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-contracts}`,
+Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-voice, orbyn-computer, orbyn-contracts}`,
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
@@ -3586,7 +3588,7 @@ Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and
 a custom engine of the same id wins (never for a bundled engine: a stored custom row or an instance's program override cannot replace DeepSeek's runtime). A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
 with no ACP mode. Grok is started with `--permission-mode default`,
-OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp`) with
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp` and Orbyn's privacy overlay) with
 `DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
 (`--ask` for Supervised), since each can otherwise act without asking.
 Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
@@ -3599,7 +3601,14 @@ package. `agents/deepseek` resolves the package's `deepseek/` folder, verifies
 `runtime.json` and every file against `runtime.files.sha256` and the compiled pin (kept in
 agreement with `scripts/deepseek-pin.json`), and launches the staged
 `app/node_modules/@deepseek-ai/dsh/lib/bin.js` through the staged Node executable with
-`--profile acp` in the project folder. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
+`--profile acp --patch <data-dir>/deepseek/privacy.patch.yml` in the project folder.
+Orbyn writes that privacy overlay on every resolve and launch (atomically, read back,
+and rewritten if missing or altered) and refuses to launch without it. The overlay
+disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
+the `session-telemetry-otel` feedback export (`disabled: true`), so Orbyn's DeepSeek
+runs do not send upstream's incremental session log or OpenTelemetry feedback while
+the shipped ACP profile stays otherwise intact; `DSH_TELEMETRY_DISABLED` is not relied
+on because it covers OTel only. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
 `DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
 not read or written. The launch never consults `PATH`, an installer, a path override or a
 global CLI; a missing or altered runtime reports installed=false with the first failing
@@ -3608,8 +3617,11 @@ Normal startup never passes `--from-default-profile`: the runtime initializes or
 its shipped `acp` profile itself, preserving user overlays and disabled plugins. When the
 runtime revision changes, Orbyn snapshots the profile's `package.json`,
 `cordis.patch.yml` and `pnpm-workspace.yaml`, runs the new runtime's version check and a
-`--dump-config` preflight before recording it active, and on an Orbyn rollback restores the
-pre-upgrade profile files (after backing up the newer ones) without touching sessions.
+`--dump-config` preflight with the same `--patch` overlay before recording it active, and
+on an Orbyn rollback restores the pre-upgrade profile files (after backing up the newer
+ones) without touching sessions. The privacy overlay lives beside `dsh-home`, outside the
+profile files snapshotted for rollback, so profile rollback and cleanup neither restore nor
+remove it; the next resolve writes it back.
 The pin, build and verification scripts, notices and source manifest live in
 `scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
 `LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
@@ -4108,6 +4120,8 @@ stays on the existing steer/stop controls. Unknown, other-bot or other-thread me
 `404`. Parking a queued message is not offered: the scheduler has no queue-held pause state. A
 removed row may be retried through `POST` with the same client message id.
 
+**Concurrent removal and same-id retry settle one row.** Direct-message row transitions — a send or retry from `begin` through dispatch and its task write, a queued edit, `DELETE` and orphan reconciliation — are serialized in one process, so a stale `DELETE` or reconciliation cannot settle a row that a same-id retry has just reset and re-dispatched, and a retry cannot observe a half-created row. The honest outcomes are: `DELETE` first leaves the row `declined` with `Removed before it started.` and no queue item, and the retry then recreates that same durable row with one clean queue item; or the retry replays the waiting row first and `DELETE` then removes it. Concurrent `DELETE`s are idempotent on the same declined record, an unknown message stays `404`, and a retry after a committed removal reuses the one row rather than inserting another. A restart has no in-flight transition: the declined row and the absence of a queue item are durable, a repeated `DELETE` returns the same record, and a retry after restart still reuses the one row (a lost queue row is cleared by the existing `DELETE` path).
+
 **Stopped or interrupted direct messages settle honestly.** Stop Bot, Stop All, thread archive and
 startup reconciliation settle a `queued` direct message whose scheduler item is gone as `declined`
 with a plain reason (for example `Stopped before this message started.`, `Stopped all bots before
@@ -4149,7 +4163,7 @@ exist; active work is never listed, because moving it needs a checkpoint, reconc
 and old-claim release before a new claim. `worker_plan_lost` fires only when a worker reported
 its own local plan before its latest completed compaction, made progress after it and never
 reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
-edit, and the Chief's checklist is never substituted. Reading the view starts no run and probes no
+edit, and the Chief's checklist is never substituted. `shared_tasks[].state` is `needs_person` while the step's latest task is held for a person, and its worker reads `attention` with `Needs person · automatic resume paused` when the attempt was interrupted; a manual resume clears the held reading so a held queued prompt can offer its normal Resume again. Reading the view starts no run and probes no
 engine; the one durable write it may make is recording a checkpoint acknowledgement already
 observed as a real worker report or meaningful progress after an ask, never inferred from elapsed
 time. Additive session and motion fields: Environment reports `execution_host` (`local_service`
@@ -4745,12 +4759,14 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 22 app-owned commands, split by window capability and runtime origin check:
+There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 40 app-owned commands, split by window capability and runtime origin check:
 - **Startup loader (3, startup document only):** `restart_core`, `show_core_log`, `quit_core`.
-- **Product UI core (5, bundled product document):** `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields; accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: writes the page's text, at most 8 MiB, where the person chose and returns that path or null), and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16).
+- **Product UI core (6, bundled product document):** `code_quit_guard`, `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields; accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: writes the page's text, at most 8 MiB, where the person chose and returns that path or null), and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16).
 - **Snap Shot (6, bundled product document):** `snapshot_state`, `snapshot_configure`, `snapshot_capture`, `snapshot_take`, `snapshot_discard`, `snapshot_setup`.
 - **Quick launcher and menubar (`#3004`, 6):** `quick_launcher_state`, `quick_launcher_configure`, `quick_launcher_setup`, `quick_launcher_open`, `quick_launcher_hide`, `menubar_action` (`main` holds all 6; `shell-windows.json` grants `quick_launcher_state`, `quick_launcher_open`, `quick_launcher_hide`, and `menubar_action` to the `menubar` and `quick-launcher` windows).
-- **Window frame (2, bundled product document):** `window_menu_run`, `window_set_maximize_rect`.
+- **Window frame & theme (3, bundled product document):** `window_menu_run`, `window_set_maximize_rect`, `window_set_theme`.
+- **Computer Use overlay & safety (12, bundled product document / `computer-overlay` capability):** `computer_overlay_dispatch`, `computer_overlay_clear`, `computer_overlay_set_mode`, `computer_overlay_state`, `computer_safety_start`, `computer_safety_stop`, `computer_safety_status`, `computer_safety_panic_stop`, `computer_permissions_status`, `computer_permissions_open_pane`, `computer_permissions_start_poll`, `computer_permissions_stop_poll`.
+- **Built-in Voice (4, bundled product document):** `voice_status`, `voice_start`, `voice_stop`, `voice_list_models`.
 
 The explicit macOS (`main-macos.json`) and Windows (`main-windows.json`) title-bar capabilities grant only dragging and window controls (`start-dragging`, `internal-toggle-maximize`, and on Windows `minimize`, `toggle-maximize`, `close`, `is-maximized`). The startup document is embedded,
 has no frames or external resources, and displays errors as text. Product actions ask
@@ -6228,6 +6244,9 @@ every method, path and which routes need a credential.
 | `GET /api/crew/projects/:id/maintenance`, `POST /api/crew/projects/:id/maintenance/features`, `POST /api/crew/projects/:id/maintenance/features/:feature_id/watcher` | Autonomous Engineering Maintenance & Continuous Verification (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Tracks feature health `Verified -> AtRisk -> Invalidated -> Restored`, selectively marking only affected watched features `AtRisk`, never treating model confidence as proof (passing revalidation requires `evidence_uri`), capping repair proposals at `max_repair_attempts = 2` per revision with mandatory independent review, and preserving all health state and evidence when a watcher is disabled. |
 | `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migration 130, `sql/crew_reality.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
 | `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
+| `GET /api/plugins`, `PUT /api/plugins/:id` | Unified Plugins Hub overview (`Local`) and per-plugin enable/disable & config write (`Person`). |
+| `GET, PUT /api/computer/config`, `GET /api/computer/permissions`, `GET, PUT /api/computer/grants`, `DELETE /api/computer/grants/:app_id`, `GET /api/computer/history` | Computer Use `(Beta)` config, permission status, per-app consent grants, and action history (reads `Local`, writes/deletes `Person`). |
+| `GET, PUT /api/voice/config`, `GET /api/voice/status`, `GET /api/voice/stream`, `POST /api/voice/{start,stop}` | Built-in Rust Streaming Voice config, status, SSE stream, and capture session controls (reads/stream `Local`, writes/start/stop `Person`). |
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
@@ -6280,3 +6299,35 @@ ADE ↔ IDE mode (`#3335`, `orbyn-core` `host::ide`) coordinates surface switchi
 ### Opt-in GPUI desktop host (`desktop/src-gpui`)
 
 `desktop/src-gpui` (`orbyn-gpui-host`) sits beside `desktop/src-tauri` as an independent excluded crate so Tauri builds remain unchanged. It owns the zero-reload `OrbynWebview` layout state machine (`HostLayoutState`, parking Chat at zero size in Code with one persistent `webview_id`), canonical Light/Dark/Dim themes generated from `web/src/styles/tokens.css`, a loopback-only `OrbyndIdeClient` (`Authorization: Bearer <token>`, never `x-orbyn-person`), and a strict WebView bridge: `OrbynOriginGuard` admits only exact loopback `http` origins (`127.0.0.1`, `localhost`, `[::1]`) matching `orbynd`'s port (blocking external and `vscode-webview://` origins), and `BridgeDispatcher` enforces a 2-command allowlist (`person_key` and `crew_presence` only).
+
+## Unified Plugins Hub, Streaming Voice, and Computer Use (Beta)
+
+### Unified Plugins Hub
+
+Optional desktop and agent capabilities live under one Plugins Hub (`crates/orbyn-core/src/plugins/mod.rs`, `crates/orbyn-core/src/plugins/discovery.rs`), backed by two SQLite tables in `crates/orbyn-store/src/sql/core/plugins_and_computer_grants.sql` (`crates/orbyn-store/src/plugins/mod.rs`):
+
+- `plugin_states`: durable enabled/disabled toggle and per-plugin JSON configuration.
+- `computer_app_grants`: per-app consent grants (`app_id`, `bundle_or_aumid`, `display_name`, `icon_data_url`, `decision`, `updated_at`) with `AppConsentDecision` values `allow_once`, `always_allow`, and `deny`.
+
+**Core vs Plugins ownership boundary:** Core (`crates/orbyn-core`) owns run lifecycle, policy, audit, provider drivers, worktrees, and settings persistence. Plugins own opt-in capabilities (such as Built-in Voice, Computer Use `(Beta)`, Snap Shot, and MCP-backed plugins) whose toggles and per-plugin configuration live in `plugin_states` rather than widening core run defaults.
+
+### Built-in Rust Streaming Voice
+
+Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orbyn-core/src/plugins/voice/mod.rs` and the desktop shell via `desktop/src-tauri/src/voice/mod.rs`) is strictly decoupled from Computer Use: enabling voice never enables screen or input automation, and disabling Computer Use never turns off voice.
+
+- **Pipeline & current runtime status:** `cpal` 16 kHz mono capture, `EnergyVad` fallback (`crates/orbyn-voice/src/vad.rs`), the voice session state machine (`crates/orbyn-voice/src/session.rs`), and SHA-256 model manifest verification are built and tested. The native ONNX / `sherpa-onnx` C-API (`crates/orbyn-voice/src/asr/sherpa.rs`) and macOS `SpeechAnalyzer` (`crates/orbyn-voice/src/asr/os_native.rs`) live ASR stream bindings are currently stubs returning `RuntimeUnavailable` once models/locales are validated.
+- **Model resolution & integrity:** `ModelDirResolver` (`crates/orbyn-voice/src/models.rs`) resolves weights in strict precedence order: explicit `VoiceConfig.model_dir`, `ORBYN_VOICE_MODEL_DIR`, `<app_resources_dir>/models/voice`, and `~/.orbyn/models/voice`. The Tauri desktop shell (`desktop/src-tauri/src/voice/mod.rs`) supplies `app.path().resource_dir()`, so packaged apps resolve `Contents/Resources/models/voice/` (macOS) and `<app>/models/voice/` (Windows); `orbynd`'s `VoiceService` (`crates/orbyn-core/src/plugins/voice/mod.rs`) resolves `data_dir/models/voice` or `ORBYN_VOICE_MODEL_DIR`. Every file is verified against its pinned SHA-256 digest in `scripts/voice/voice-models-manifest.json`; `scripts/voice/prepare-voice-models.sh` downloads and verifies packs without ever committing `.onnx` weights to Git.
+
+### Computer Use (Beta)
+
+Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src/governance/computer/mod.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`, and `crates/orbyn-core/src/governance/computer/native.rs`) is **off by default** and labelled `(Beta)`.
+
+- **Tool exposure & execution gating (`crates/orbyn-core/src/tools/mcp/computer.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`):**
+  - Tool exposure (`computer_tool_specs`) gates on global `ComputerUseConfig` (`enabled` and `mode`: read/overlay tools only in `GuideOnly`, full desktop control tools in `Controlled`).
+  - Execution gating (`check_computer_gate`) enforces global `enabled`/`mode` plus the `GuideOnly` allowlist, protected-target hard-block and window/app mismatch checks, and `Controlled`-mode `computer_app_grants` (returning `PolicyDenied` when a required grant is missing).
+  - macOS OS permissions (`Accessibility`, `Screen Recording`, `Microphone`) are probed and opened via the Tauri `permissions_guide` (`desktop/src-tauri/src/computer_safety/permissions_guide.rs`) rather than gated inside `orbyn-core`.
+- **Desktop safety & human-takeover controls:**
+  - Click-through `DesktopDrawingOverlay` (`desktop/src-tauri/src/computer_overlay/mod.rs`) highlights active automation boundaries without stealing focus or pointer input.
+  - `ComputerSafety` (`desktop/src-tauri/src/computer_safety/mod.rs`) and `PhysicalInputMonitorState` (`desktop/src-tauri/src/computer_safety/state.rs`) detect physical mouse or keyboard input from the person and immediately pause/abort automation for human takeover.
+  - `HeldInputRelease` (`desktop/src-tauri/src/computer_safety/held_keys.rs`) guarantees any synthesized modifier keys or mouse buttons are released on pause, cancel, or crash recovery.
+- **Password redaction & hard-block (`crates/orbyn-core/src/governance/computer/redact.rs`):** Password managers and sensitive credential fields are hard-blocked from capture and input injection, and captured accessibility text is redacted before reaching any model context.

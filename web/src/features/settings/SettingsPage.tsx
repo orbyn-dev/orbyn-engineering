@@ -75,6 +75,7 @@ const destinations = [
   { name: "usage", label: "Usage", group: "Account & usage", keywords: "limits quota costs" },
   { name: "tasks", label: "Scheduled tasks", group: "Crew & automation", keywords: "schedule work tasks jobs" },
   { name: "archive", label: "Archive", group: "Chat & Code", keywords: "history restore archived conversations" },
+  { name: "plugins", label: "Plugins", group: "Connections & access", keywords: "voice computer use snap shot mcp connectors beta" },
 ] as const;
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));

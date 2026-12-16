@@ -1,7 +1,7 @@
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
-import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, Users } from "lucide-react";
+import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, Puzzle, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, Users } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { compactAge } from "../../../lib/format";
@@ -157,6 +157,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
       { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
+      { key: "plugins", group: "Commands", label: "Plugins", meta: "Streaming Voice, Computer Use, MCP and connectors", search: "plugins voice computer use mcp connectors", icon: <Puzzle size={16} aria-hidden />, route: { name: "plugins" } as Route },
       { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [

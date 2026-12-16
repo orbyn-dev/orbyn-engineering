@@ -523,4 +523,12 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/{id}/mcp/{server}/reconnect"),
     ("GET", "/api/engines/{id}/reset-credits"),
     ("POST", "/api/engines/{id}/reset-credits/redeem"),
+    // Plugins, Computer Use, and Streaming Voice configuration and grants.
+    ("PUT", "/api/plugins/{id}"),
+    ("PUT", "/api/computer/config"),
+    ("PUT", "/api/computer/grants"),
+    ("DELETE", "/api/computer/grants/{app_id}"),
+    ("PUT", "/api/voice/config"),
+    ("POST", "/api/voice/start"),
+    ("POST", "/api/voice/stop"),
 ];

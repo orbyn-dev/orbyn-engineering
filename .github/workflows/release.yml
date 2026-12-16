@@ -45,6 +45,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # apple-metal's Swift bridge needs the macOS 26 SDK. The runner defaults to Xcode 16.
+      - name: Select the macOS SDK for Metal
+        if: runner.os == 'macOS'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       # Fail fast before building if Apple signing secrets are partially configured.
       # When all six Apple secrets are absent, the run builds an ad-hoc bundle as before.
       - name: Verify Apple signing secrets
@@ -102,6 +106,9 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Prepare offline voice models
+        shell: bash
+        run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice
       - name: Stage the bundled DeepSeek runtime
         working-directory: desktop
         shell: bash
@@ -357,6 +364,9 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Prepare offline voice models
+        shell: bash
+        run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice
       - name: Stage the bundled DeepSeek runtime
         working-directory: desktop
         shell: bash

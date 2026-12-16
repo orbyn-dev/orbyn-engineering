@@ -6,27 +6,33 @@
 mod macros;
 
 mod autopilot;
+mod computer;
 mod crew;
 mod devices;
 mod engines;
 mod ide;
 mod issues;
 mod platform;
+mod plugins;
 mod providers;
 mod pulls;
 mod runtime;
 mod threads;
 mod tools;
+mod voice;
 
 pub use autopilot::*;
+pub use computer::*;
 pub use crew::*;
 pub use devices::*;
 pub use engines::*;
 pub use ide::*;
 pub use issues::*;
 pub use platform::*;
+pub use plugins::*;
 pub use providers::*;
 pub use pulls::*;
 pub use runtime::*;
 pub use threads::*;
 pub use tools::*;
+pub use voice::*;

@@ -45,6 +45,7 @@ pub struct Core {
     pub workspace: Arc<Workspace>,
     pub skills: Arc<SkillService>,
     pub computer: Arc<ComputerGateway>,
+    pub voice: Arc<crate::plugins::voice::VoiceService>,
     pub mcp: Arc<McpService>,
     pub runs: Arc<RunManager>,
     pub terminals: Arc<TerminalManager>,
@@ -191,6 +192,7 @@ impl Core {
             config.data_dir.clone(),
         ));
         let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
+        let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
         let mcp = Arc::new(McpService::new(
             gate.clone(),
             questions.clone(),
@@ -279,6 +281,7 @@ impl Core {
             workspace,
             skills,
             computer,
+            voice,
             mcp,
             runs,
             terminals,

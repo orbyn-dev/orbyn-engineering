@@ -417,6 +417,14 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["GET", "/api/projects/{id}/security-reviews/{report_id}"],
   ["DELETE", "/api/projects/{id}/security-reviews/{report_id}"],
   ["PATCH", "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}"],
+  // Plugins, Computer Use, and Streaming Voice configuration and grants.
+  ["PUT", "/api/plugins/{id}"],
+  ["PUT", "/api/computer/config"],
+  ["PUT", "/api/computer/grants"],
+  ["DELETE", "/api/computer/grants/{app_id}"],
+  ["PUT", "/api/voice/config"],
+  ["POST", "/api/voice/start"],
+  ["POST", "/api/voice/stop"],
 ];
 
 /**

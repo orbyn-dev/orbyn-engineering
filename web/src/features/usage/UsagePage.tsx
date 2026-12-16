@@ -17,7 +17,7 @@ import { ErrorState, Loading } from "../../product/ui/states";
 import { useUsageReport } from "./useUsageReport";
 import { useUsageScan } from "./useUsageScan";
 import { USAGE_PERIODS, USAGE_PREFS_KEY, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
-import { UsageView } from "./UsageView";
+import { UsageAccounts, UsageView } from "./UsageView";
 import { UsageBilling } from "./UsageBilling";
 import { UsageCostDetails } from "./UsageCostDetails";
 import { UsageSessions } from "./UsageSessions";
@@ -371,6 +371,9 @@ export function UsagePage() {
                         onSelectDevice={setDevice}
                         onSelectProvider={setOnly}
                       />
+                      {metric === "tokens" ? (
+                        <UsageAccounts report={usage.data} only={only} nameOf={nameOf} />
+                      ) : null}
                     </>
                   )}
                 </div>

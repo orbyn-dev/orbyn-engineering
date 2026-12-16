@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Loading } from "../../../product/ui/states";
 import { tabKeys } from "../../../ui/tabKeys";
+import { PluginAliasBanner } from "../../plugins";
 import { ToolsList } from "../../tools";
 
 const clock = (iso: string | null | undefined) => {
@@ -83,6 +84,10 @@ export function ToolsConnectorsSection() {
   const current = engines.find((one) => one.id === picked) ?? engines[0];
   return (
     <>
+      <PluginAliasBanner
+        route={{ name: "plugins", plugin: "mcp" }}
+        label="MCP & Connectors"
+      />
       {current ? (
         <>
           <div role="tablist" aria-label="Engine" className="set-tabs" onKeyDown={(event) => tabKeys(event, (at) => setPicked(engines[at]?.id ?? null))}>

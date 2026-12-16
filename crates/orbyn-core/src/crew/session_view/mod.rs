@@ -199,7 +199,27 @@ impl Core {
                     }
                     continue;
                 }
-                let (group, label) = attempt_group(&attempt.state);
+                // A held task keeps its worker in attention and says so; a crash-loop hold (the
+                // attempt was interrupted and the task now needs a person) names the paused
+                // automatic resume, while other held tasks read a plain Needs person.
+                let held = self
+                    .store
+                    .crew_task(&attempt.task_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|task| task.state == "needs_person");
+                let (group, label) = if held {
+                    (
+                        "attention",
+                        if attempt.state == "interrupted" {
+                            "Needs person · automatic resume paused"
+                        } else {
+                            "Needs person"
+                        },
+                    )
+                } else {
+                    attempt_group(&attempt.state)
+                };
                 let mode = worker
                     .as_deref()
                     .and_then(|w| self.store.thread(w).ok())
