@@ -273,7 +273,11 @@ fn usage_128_without_next_gen_markers_is_not_stolen_on_an_integrated_base() {
     }
     for _ in 0..2 {
         let error = Store::open(&path, "epoch-a").err().expect("usage owns 128");
-        assert!(error.to_string().contains("Incompatible Crew migration 128"));
+        assert!(
+            error
+                .to_string()
+                .contains("Incompatible Crew migration 128")
+        );
         let conn = rusqlite::Connection::open(&path).unwrap();
         assert!(has_table(&conn, "usage_requests"));
         assert!(!has_table(&conn, "crew_worker_checkpoints"));
@@ -288,7 +292,9 @@ fn usage_128_without_next_gen_markers_is_not_stolen_on_an_integrated_base() {
             .unwrap();
         assert_eq!(owner, "usage-stack");
         let latest: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(latest, 131);
     }

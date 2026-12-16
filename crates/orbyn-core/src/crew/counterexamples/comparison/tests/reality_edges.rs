@@ -440,18 +440,25 @@ async fn verification_requires_declared_checkouts_and_a_live_run() {
     let view = run_comparison(&missing, Mode::TwoValidFixes).await;
     bind(&missing, &view).await;
     let verify = |f: &Fixture, id: &str| f.core.crew_counterexample_gate_receipts(&f.project, id);
-    let err = missing.core.crew_counterexample_verify_gates(
-        &missing.project, &view.comparison.id, &passing_profile(),
-    ).await.unwrap_err();
+    let err = missing
+        .core
+        .crew_counterexample_verify_gates(&missing.project, &view.comparison.id, &passing_profile())
+        .await
+        .unwrap_err();
     assert!(matches!(err, CoreError::Stale(_)));
     assert!(verify(&missing, &view.comparison.id).unwrap().is_empty());
 
     let (fixture, view) = bound_fixture(RealityEvaluationCriteria::default(), 900).await;
     bind(&fixture, &view).await;
-    fixture.core.cancel_reality_run(&fixture.project, &fixture.run.id, "person").unwrap();
-    let err = fixture.core.crew_counterexample_verify_gates(
-        &fixture.project, &view.comparison.id, &passing_profile(),
-    ).await.unwrap_err();
+    fixture
+        .core
+        .cancel_reality_run(&fixture.project, &fixture.run.id, "person")
+        .unwrap();
+    let err = fixture
+        .core
+        .crew_counterexample_verify_gates(&fixture.project, &view.comparison.id, &passing_profile())
+        .await
+        .unwrap_err();
     assert!(matches!(err, CoreError::Stale(_)));
     assert!(verify(&fixture, &view.comparison.id).unwrap().is_empty());
 }
@@ -462,7 +469,9 @@ async fn a_changed_result_cannot_reuse_a_comparison_digest() {
 
     let (fixture, view) = bound_fixture(RealityEvaluationCriteria::default(), 900).await;
     import_ready(&fixture, &view).await;
-    let source = fixture.core.counterexample_measurement_source(&fixture.run.id);
+    let source = fixture
+        .core
+        .counterexample_measurement_source(&fixture.run.id);
     let id = &view.comparison.id;
     source.load(&fixture.project, id).unwrap();
     fixture

@@ -286,7 +286,8 @@ impl Core {
         } else {
             evidence
         };
-        self.store.record_reality_batch(&entries, deadline, evidence)
+        self.store
+            .record_reality_batch(&entries, deadline, evidence)
     }
 }
 

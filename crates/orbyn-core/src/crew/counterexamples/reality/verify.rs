@@ -121,7 +121,14 @@ pub(crate) async fn merge_commit_for(
 ) -> Result<String> {
     let merge = git_stdout(
         root,
-        &["rev-list", "--first-parent", "--merges", "-n", "1", combined],
+        &[
+            "rev-list",
+            "--first-parent",
+            "--merges",
+            "-n",
+            "1",
+            combined,
+        ],
     )
     .await?;
     if object_id(&merge) {

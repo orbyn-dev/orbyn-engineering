@@ -346,7 +346,8 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
     // 128 relabel if any of the Crew or Counterexamples migrations fail.
     let crew_window = 128..=133;
     for group in migrations::MIGRATIONS.chunk_by(|(left, _), (right, _)| {
-        (plan_preview_upgrade::WINDOW.contains(left) && plan_preview_upgrade::WINDOW.contains(right))
+        (plan_preview_upgrade::WINDOW.contains(left)
+            && plan_preview_upgrade::WINDOW.contains(right))
             || (crew_window.contains(left) && crew_window.contains(right))
     }) {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

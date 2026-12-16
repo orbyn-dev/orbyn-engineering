@@ -1,7 +1,7 @@
+use crate::util::{parse_time, unix_now_ms};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
-use crate::util::{parse_time, unix_now_ms};
 
 use orbyn_contracts::RealityEvaluationCriteria;
 use orbyn_store::{GateReceipt, gate_receipt_digest};
@@ -29,7 +29,9 @@ impl GateWindow<'_> {
         let run = self.core.store.get_reality_run(self.project, self.run)?;
         let left = self.deadline_ms.saturating_sub(unix_now_ms());
         if run.status != orbyn_contracts::RealityRunStatus::Proposed || left <= 0 {
-            return Err(CoreError::Stale("Reality verification cancelled or expired.".into()));
+            return Err(CoreError::Stale(
+                "Reality verification cancelled or expired.".into(),
+            ));
         }
         Ok(Duration::from_millis(left as u64))
     }
@@ -90,10 +92,15 @@ pub async fn verify_gates(
             .min(deadline(&binding.created_at)?.saturating_sub(elapsed)),
     };
     window.remaining()?;
-    if binding.identity.mapping.iter().any(|entry| {
-        entry.declared_worktree_path.as_deref() != Some(entry.workspace.as_str())
-    }) {
-        return Err(CoreError::Stale("Declare each verified checkout before running gates.".into()));
+    if binding
+        .identity
+        .mapping
+        .iter()
+        .any(|entry| entry.declared_worktree_path.as_deref() != Some(entry.workspace.as_str()))
+    {
+        return Err(CoreError::Stale(
+            "Declare each verified checkout before running gates.".into(),
+        ));
     }
     // Refuse a profile that cannot satisfy the run's declared required criteria before running
     // anything, so a missing optional gate does not leave a bound comparison half-verified.
@@ -161,24 +168,35 @@ pub async fn verify_gates(
                 ("migration", &profile.migration),
                 ("security", &profile.security),
             ] {
-                let (receipt, _) =
-                    window.guard(run_command(workspace, &temp_root, command, gate, &values)).await?;
+                let (receipt, _) = window
+                    .guard(run_command(workspace, &temp_root, command, gate, &values))
+                    .await?;
                 commands.push(receipt);
                 let after = workspace_state(workspace).await?;
                 verify_workspace_unchanged(&after, entry)?;
             }
             let mut offline = None;
             if let Some(command) = &profile.offline {
-                let (receipt, _) =
-                    window.guard(run_command(workspace, &temp_root, command, "offline", &values)).await?;
+                let (receipt, _) = window
+                    .guard(run_command(
+                        workspace, &temp_root, command, "offline", &values,
+                    ))
+                    .await?;
                 offline = Some(passed(&receipt));
                 commands.push(receipt);
                 verify_workspace_unchanged(&workspace_state(workspace).await?, entry)?;
             }
             let mut accessibility = None;
             if let Some(command) = &profile.accessibility {
-                let (receipt, _) =
-                    window.guard(run_command(workspace, &temp_root, command, "accessibility", &values)).await?;
+                let (receipt, _) = window
+                    .guard(run_command(
+                        workspace,
+                        &temp_root,
+                        command,
+                        "accessibility",
+                        &values,
+                    ))
+                    .await?;
                 accessibility = Some(passed(&receipt));
                 commands.push(receipt);
                 verify_workspace_unchanged(&workspace_state(workspace).await?, entry)?;
@@ -192,8 +210,11 @@ pub async fn verify_gates(
                     cwd: command.cwd.clone(),
                     timeout_secs: command.timeout_secs,
                 };
-                let (receipt, stdout) =
-                    window.guard(run_command(workspace, &temp_root, &as_gate, "metrics", &values)).await?;
+                let (receipt, stdout) = window
+                    .guard(run_command(
+                        workspace, &temp_root, &as_gate, "metrics", &values,
+                    ))
+                    .await?;
                 if passed(&receipt)
                     && let Some(parsed) = parse_metrics(&stdout)
                 {
