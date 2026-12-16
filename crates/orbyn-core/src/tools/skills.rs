@@ -57,7 +57,7 @@ pub struct SkillService {
     /// The last inventory each thread saw, for one revision-change notice.
     inventory_seen: Mutex<HashMap<String, SeenInventory>>,
     /// Published skill library revisions; when empty the workspace library is used.
-    revisions: SkillLibraryStore,
+    revisions: Arc<SkillLibraryStore>,
 }
 
 #[derive(Clone, Debug)]
@@ -113,7 +113,7 @@ pub fn route_is_native(supported: &[SkillDelivery], links_ok: bool) -> bool {
 impl SkillService {
     pub fn new(store: Arc<Store>, workspace: Arc<Workspace>, data_dir: PathBuf) -> Self {
         let local = LocalSkills::new(&data_dir, store.clone());
-        let revisions = SkillLibraryStore::open(&data_dir);
+        let revisions = workspace.skill_library();
         Self {
             store,
             workspace,

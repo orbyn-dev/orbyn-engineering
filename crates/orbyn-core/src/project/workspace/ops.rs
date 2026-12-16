@@ -72,6 +72,8 @@ impl Workspace {
             &state.root.to_string_lossy(),
             json!({ "adopted": state.adopted, "url": state.url }),
         )?;
+        // Another library replaces the one any overlay revision was validated from.
+        self.clear_skill_library_overlay()?;
         self.save(state)?;
         self.compute_status(&[]).await
     }
@@ -104,6 +106,7 @@ impl Workspace {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(error);
         }
+        self.clear_skill_library_overlay()?;
         std::fs::rename(&staging, &root)?;
         Ok(WorkspaceState {
             root,
@@ -290,6 +293,26 @@ impl Workspace {
     /// Takes the library for a move: refuses local edits and any active run.
     async fn begin_move(&self, state: &WorkspaceState) -> Result<MoveGuard<'_>> {
         let _repairing = self.repairing.lock().await;
+        self.check_clean_locked(state).await?;
+        let mut moving = self.moving_lock();
+        if *moving || !self.store.active_runs()?.is_empty() {
+            return Err(CoreError::RunsActive);
+        }
+        *moving = true;
+        Ok(MoveGuard {
+            workspace: self,
+            _repairing,
+        })
+    }
+
+    /// Checks and repairs missing skill links without taking the move lock. An update
+    /// calls this before validating its target, so local edits never publish a revision.
+    async fn check_clean(&self, state: &WorkspaceState) -> Result<()> {
+        let _repairing = self.repairing.lock().await;
+        self.check_clean_locked(state).await
+    }
+
+    async fn check_clean_locked(&self, state: &WorkspaceState) -> Result<()> {
         let root = &state.root;
         let mut dirty = !dirty_files(root).await?.is_empty();
         if dirty && !state.adopted {
@@ -312,15 +335,7 @@ impl Workspace {
                 "The library has local edits. Commit or move them first.".into(),
             ));
         }
-        let mut moving = self.moving_lock();
-        if *moving || !self.store.active_runs()?.is_empty() {
-            return Err(CoreError::RunsActive);
-        }
-        *moving = true;
-        Ok(MoveGuard {
-            workspace: self,
-            _repairing,
-        })
+        Ok(())
     }
 
     /// Fetches only: the merge is a separate, explicit step.
@@ -368,13 +383,24 @@ impl Workspace {
                 incoming: pending,
             });
         }
-        let _guard = self.begin_move(&state).await?;
+        let target = text(&git(&root, &["rev-parse", "--verify", "@{upstream}"]).await?)
+            .trim()
+            .to_owned();
+        self.check_clean(&state).await?;
         let (ahead, _) = ahead_behind(&root).await?;
         if ahead > 0 {
             return Err(CoreError::NotFastForward(
                 "The library has its own commits, so it cannot fast-forward.".into(),
             ));
         }
+        // Validate and publish the fetched commit before moving the live root. A bad
+        // upstream update fails here and leaves both the root and the current revision
+        // exactly as they were. Publishing before the move also means an active run's
+        // refusal still lets new assignments see the validated revision while the
+        // old pins keep their generation.
+        self.publish_skill_library_git(&root, &target, Some(&revision))
+            .await?;
+        let _guard = self.begin_move(&state).await?;
         self.audit(
             "workspace.update",
             &root.to_string_lossy(),
@@ -387,10 +413,10 @@ impl Workspace {
                 "merge",
                 "--ff-only",
                 "--quiet",
-                "@{upstream}",
+                target.as_str(),
             ]
         } else {
-            &["merge", "--ff-only", "--quiet", "@{upstream}"]
+            &["merge", "--ff-only", "--quiet", target.as_str()]
         };
         git(&root, merge_args).await?;
         let updated = head(&root).await?;
@@ -436,6 +462,7 @@ impl Workspace {
             &root.to_string_lossy(),
             json!({ "from": revision, "to": rollback.from }),
         )?;
+        self.retain_skill_library_generation(&root, Some(&revision))?;
         let reset_args: &[&str] = if cfg!(unix) && !state.adopted {
             &[
                 "-c",
@@ -450,6 +477,17 @@ impl Workspace {
         };
         git(&root, reset_args).await?;
         let mut state = state;
+        if let Err(error) = self
+            .publish_skill_library_git(&root, &rollback.from, Some(&revision))
+            .await
+        {
+            // The root is already back at the old revision; drop the overlay so the
+            // workspace root is read again.
+            let _ = self.clear_skill_library_overlay();
+            state.rollback = None;
+            self.save(state)?;
+            return Err(error);
+        }
         state.rollback = None;
         self.save(state)?;
         Ok(LibraryUpdateResult {

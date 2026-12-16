@@ -10,10 +10,11 @@ use super::fetch::copy_tree;
 use super::*;
 use crate::app::{Core, CoreConfig};
 use crate::crew::fixtures;
+use crate::error::CoreError;
 use crate::governance::approvals::RunScope;
+use crate::source_control::git::{git, text};
 use crate::store::NewThread;
-use crate::testing::TempDir;
-use crate::testing::library;
+use crate::testing::{TempDir, library, run_git};
 use crate::tools::mcp::McpBinding;
 use crate::util::sha256_hex;
 
@@ -22,6 +23,7 @@ struct Fixture {
     project_id: String,
     project_path: PathBuf,
     lib_root: PathBuf,
+    upstream: PathBuf,
     #[allow(dead_code)]
     dir: TempDir,
 }
@@ -54,9 +56,87 @@ async fn fixture() -> Fixture {
         core,
         project_id: project.id,
         project_path,
-        lib_root,
+        lib_root: lib_root.clone(),
+        upstream: lib_root,
         dir,
     }
+}
+
+/// A Core whose workspace is a clone of a real upstream, so workspace updates can
+/// fetch and publish revisions through the real update path.
+async fn cloned_fixture() -> Fixture {
+    let dir = TempDir::new();
+    let upstream = library(&dir.path().join("upstream"));
+    let mut config = CoreConfig::new(dir.path().to_owned(), "http://127.0.0.1:1".into());
+    config.crew_preview = true;
+    config.crew_confine_workers = false;
+    let core = Arc::new(Core::open(config).unwrap());
+    core.mcp.bind_host(&core);
+    core.workspace
+        .setup(WorkspaceSetup {
+            url: Some(upstream.to_string_lossy().into_owned()),
+            adopt_path: None,
+        })
+        .await
+        .unwrap();
+    let project_path = dir.path().join("project");
+    std::fs::create_dir_all(&project_path).unwrap();
+    let project = fixtures::project(
+        &core,
+        project_path.to_str().unwrap(),
+        "Skills Refresh Update Project",
+        false,
+    );
+    core.store.trust_project(&project.id, "test").unwrap();
+    Fixture {
+        core,
+        project_id: project.id,
+        project_path,
+        lib_root: upstream.clone(),
+        upstream,
+        dir,
+    }
+}
+
+async fn upstream_head(upstream: &Path) -> String {
+    text(&git(upstream, &["rev-parse", "HEAD"]).await.unwrap())
+        .trim()
+        .to_owned()
+}
+
+fn append_upstream_marker(upstream: &Path, marker: &str) {
+    let skill = upstream.join("skills/how/SKILL.md");
+    let mut text = std::fs::read_to_string(&skill).unwrap();
+    text.push_str(&format!("\n{marker}\n"));
+    std::fs::write(&skill, text).unwrap();
+    run_git(upstream, &["add", "."]);
+    run_git(upstream, &["commit", "-q", "-m", marker]);
+}
+
+fn remove_upstream_skill(upstream: &Path, name: &str) {
+    let _ = std::fs::remove_dir_all(upstream.join("skills").join(name));
+    for host in [
+        ".claude",
+        ".agents",
+        ".junie",
+        ".kiro",
+        ".cursor",
+        ".gemini",
+        ".opencode",
+        ".continue",
+    ] {
+        let _ = std::fs::remove_file(upstream.join(host).join("skills").join(name));
+    }
+    let catalog_path = upstream.join("skills/catalog.json");
+    let mut catalog: Value =
+        serde_json::from_str(&std::fs::read_to_string(&catalog_path).unwrap()).unwrap();
+    catalog["skills"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["name"] != name);
+    std::fs::write(&catalog_path, serde_json::to_string(&catalog).unwrap()).unwrap();
+    run_git(upstream, &["add", "."]);
+    run_git(upstream, &["commit", "-q", "-m", "remove-skill"]);
 }
 
 async fn thread_and_run(f: &Fixture) -> (Thread, Run) {
@@ -322,4 +402,84 @@ async fn a_removed_skill_is_revoked_for_an_old_pinned_attempt() {
     );
     let reads = f.core.run_skill_reads(&run_a.id).unwrap();
     assert_eq!(reads.len(), 1, "the refused load records no verified read");
+}
+
+#[tokio::test]
+async fn a_real_update_keeps_an_active_pin_old_and_revokes_a_removed_skill() {
+    let f = cloned_fixture().await;
+    // Fallback path before any overlay: the workspace library is read directly.
+    let (thread_a, run_a) = thread_and_run(&f).await;
+    let allowed_a = allowed_for(&f);
+    assert!(allowed_a.contains(&"how".to_owned()), "{allowed_a:?}");
+    let token_a = register(&f, &run_a, &thread_a, allowed_a);
+    let (old_text, failed) = load(&f.core, &token_a, "how", None).await;
+    assert!(!failed, "{old_text}");
+    assert!(!old_text.contains("REV-2"));
+    let old_revision = f.core.skills.status().await.unwrap().digest;
+
+    // Upstream publishes revision 2. The active run refuses the root fast-forward, but
+    // the validated revision is published first: old pin stays at generation 0, a new
+    // attempt pins generation 1, and the root stays on the old commit until it is idle.
+    append_upstream_marker(&f.upstream, "REV-2");
+    let rev2 = upstream_head(&f.upstream).await;
+    let error = f.core.workspace.update(true).await.unwrap_err();
+    assert!(matches!(error, CoreError::RunsActive), "{error:?}");
+    assert_eq!(f.core.skills.status().await.unwrap().digest, rev2);
+
+    let (old_again, failed) = load(&f.core, &token_a, "how", None).await;
+    assert!(!failed, "{old_again}");
+    assert_eq!(old_again, old_text);
+    assert!(!old_again.contains("REV-2"));
+    let old_events = custom_events(&f.core, &thread_a.id, "skill.loaded");
+    assert_eq!(old_events.len(), 2);
+    assert_eq!(old_events[1]["library_revision"], old_revision.as_str());
+    let root = f.core.workspace.root().unwrap();
+    assert!(
+        !std::fs::read_to_string(root.join("skills/how/SKILL.md"))
+            .unwrap()
+            .contains("REV-2"),
+        "the active run's root fast-forward was refused"
+    );
+
+    let (thread_b, run_b) = thread_and_run(&f).await;
+    let token_b = register(&f, &run_b, &thread_b, allowed_for(&f));
+    let (new_text, failed) = load(&f.core, &token_b, "how", None).await;
+    assert!(!failed, "{new_text}");
+    assert!(new_text.contains("REV-2"), "{new_text}");
+    let new_events = custom_events(&f.core, &thread_b.id, "skill.loaded");
+    assert_eq!(new_events.len(), 1);
+    assert_eq!(new_events[0]["library_revision"], rev2.as_str());
+
+    // Revision 3 removes "how" from the catalog and the tree. A complete current scan
+    // revokes it for every old generation immediately; a new attempt is not offered it.
+    remove_upstream_skill(&f.upstream, "how");
+    let rev3 = upstream_head(&f.upstream).await;
+    let error = f.core.workspace.update(true).await.unwrap_err();
+    assert!(matches!(error, CoreError::RunsActive), "{error:?}");
+    assert_eq!(f.core.skills.status().await.unwrap().digest, rev3);
+
+    let (refused, failed) = load(&f.core, &token_a, "how", None).await;
+    assert!(
+        failed,
+        "a removed skill must not be served from an old revision: {refused}"
+    );
+    assert!(
+        refused.contains("could not be read") || refused.contains("no longer available"),
+        "{refused}"
+    );
+    let unavailable = custom_events(&f.core, &thread_a.id, "skill.unavailable");
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(unavailable[0]["reason"], "missing");
+    let (refused_b, failed) = load(&f.core, &token_b, "how", None).await;
+    assert!(failed, "generation 1 is also revoked: {refused_b}");
+    let allowed_c = allowed_for(&f);
+    assert!(!allowed_c.contains(&"how".to_owned()), "{allowed_c:?}");
+    let (thread_c, run_c) = thread_and_run(&f).await;
+    let token_c = register(&f, &run_c, &thread_c, allowed_c);
+    let (refused_c, failed) = load(&f.core, &token_c, "how", None).await;
+    assert!(
+        failed,
+        "a new attempt cannot load the removed skill: {refused_c}"
+    );
+    assert_eq!(f.core.run_skill_reads(&run_a.id).unwrap().len(), 2);
 }

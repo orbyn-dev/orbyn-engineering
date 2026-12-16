@@ -218,6 +218,13 @@ impl RunManager {
             return Ok(());
         }
         let root = self.workspace.root()?;
+        let library = if Path::new(&thread.cwd) == root {
+            root.clone()
+        } else {
+            self.skills
+                .overlay_library()
+                .map_or_else(|| root.clone(), |(root, _)| root)
+        };
         let checkout = if Path::new(&thread.cwd) == root {
             root.clone()
         } else {
@@ -266,7 +273,7 @@ impl RunManager {
             run_id: String::new(),
             thread_id: thread.id.clone(),
             cwd: warm_start.0,
-            library: root,
+            library,
             // A warm process's folder is made when it starts, so it cannot hold this
             // run's copy; a run that needs the device-local skills starts fresh.
             local_skills: None,

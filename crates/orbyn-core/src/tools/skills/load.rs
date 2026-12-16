@@ -23,6 +23,14 @@ struct ReadPinned {
 }
 
 impl SkillService {
+    /// The published overlay root and revision, when a validated revision is current.
+    /// `None` means readers use the workspace library root and its own revision.
+    pub(crate) fn overlay_library(&self) -> Option<(PathBuf, String)> {
+        self.revisions
+            .current()
+            .map(|current| (current.root, current.revision))
+    }
+
     /// The library root for the current generation: a published revision when one
     /// exists, otherwise the workspace library.
     pub(super) fn library_root(&self) -> Result<Option<PathBuf>> {
