@@ -12,6 +12,7 @@ pub mod security_review;
 pub mod skills;
 pub mod skills_index;
 pub mod skills_pin;
+pub mod skills_refresh;
 pub mod workflow_scripts;
 
 pub use mcp::apps as mcp_apps;

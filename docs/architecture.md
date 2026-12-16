@@ -1066,6 +1066,28 @@ record one metadata-only skill.inventory thread event when the inventory or its
 completeness changes since they last ran (first run is a baseline); worker pins
 are unaffected by unrelated edits.
 
+**Validated library revisions.** The skills library can also be refreshed as a
+pinned revision without touching the workspace Git root, `repo/` or native
+links. A refresh names a source (a Git repository plus a full pinned commit, or
+a directory tree) and revision; it is fetched or copied into a staging folder,
+then validated before anything is published: `skills/catalog.json` and
+`AGENTS.md` must exist, every listed skill must have a `SKILL.md` whose
+frontmatter names it, every reference file must stay inside its skill folder,
+and the tree must contain no traversal, no symlink under `skills/` and no link
+outside the library except the library's own host skill links into
+`skills/<name>`. Kept files are bounded (128 reference files per skill, 4 MiB
+per file, 20,000 tracked files and 128 MiB per library) and covered by per-file
+SHA-256 digests and a tree digest; a caller-pinned digest that differs refuses
+the refresh. Concurrent refreshes of the same source, revision and pinned digest
+share one download and one publication. The validated tree is published by one
+atomic rename under `<data>/skill-library/revisions/<revision>` with a manifest
+beside it; the current pointer is written atomically only after publication.
+Stale or partial staging folders and temporary pointers are removed on open and
+before a refresh, a damaged published revision is discarded and re-fetched, and
+a damaged current pointer falls back to the workspace library. When no
+revision has been published `SkillService` reads the workspace library exactly
+as before.
+
 **Turn evidence.** A successful authenticated MCP `skill_load` appends
 `skill.loaded` to the active run and its owning thread before returning the
 result. The receipt contains only the allowed skill ID, skill-relative file,
