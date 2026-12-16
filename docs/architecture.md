@@ -4095,6 +4095,8 @@ stays on the existing steer/stop controls. Unknown, other-bot or other-thread me
 `404`. Parking a queued message is not offered: the scheduler has no queue-held pause state. A
 removed row may be retried through `POST` with the same client message id.
 
+**Concurrent removal and same-id retry settle one row.** Direct-message row transitions — a send or retry from `begin` through dispatch and its task write, a queued edit, `DELETE` and orphan reconciliation — are serialized in one process, so a stale `DELETE` or reconciliation cannot settle a row that a same-id retry has just reset and re-dispatched, and a retry cannot observe a half-created row. The honest outcomes are: `DELETE` first leaves the row `declined` with `Removed before it started.` and no queue item, and the retry then recreates that same durable row with one clean queue item; or the retry replays the waiting row first and `DELETE` then removes it. Concurrent `DELETE`s are idempotent on the same declined record, an unknown message stays `404`, and a retry after a committed removal reuses the one row rather than inserting another. A restart has no in-flight transition: the declined row and the absence of a queue item are durable, a repeated `DELETE` returns the same record, and a retry after restart still reuses the one row (a lost queue row is cleared by the existing `DELETE` path).
+
 **Stopped or interrupted direct messages settle honestly.** Stop Bot, Stop All, thread archive and
 startup reconciliation settle a `queued` direct message whose scheduler item is gone as `declined`
 with a plain reason (for example `Stopped before this message started.`, `Stopped all bots before
@@ -4136,7 +4138,7 @@ exist; active work is never listed, because moving it needs a checkpoint, reconc
 and old-claim release before a new claim. `worker_plan_lost` fires only when a worker reported
 its own local plan before its latest completed compaction, made progress after it and never
 reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
-edit, and the Chief's checklist is never substituted. Reading the view starts no run and probes no
+edit, and the Chief's checklist is never substituted. `shared_tasks[].state` is `needs_person` while the step's latest task is held for a person, and its worker reads `attention` with `Needs person · automatic resume paused` when the attempt was interrupted; a manual resume clears the held reading so a held queued prompt can offer its normal Resume again. Reading the view starts no run and probes no
 engine; the one durable write it may make is recording a checkpoint acknowledgement already
 observed as a real worker report or meaningful progress after an ask, never inferred from elapsed
 time. Additive session and motion fields: Environment reports `execution_host` (`local_service`

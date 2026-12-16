@@ -23,6 +23,9 @@ pub(crate) fn settle_orphaned_direct_messages(
     queued_reason: &str,
     accepted_reason: &str,
 ) -> Result<usize> {
+    // Same serialisation as send/edit/remove: reconciliation must not settle a row that a concurrent
+    // same-id retry has just reset and re-dispatched (or read a half-written send).
+    let _settle = super::settle_guard();
     let pending = store.pending_direct_bot_messages(thread_id)?;
     let mut settled = 0usize;
     for message in pending {

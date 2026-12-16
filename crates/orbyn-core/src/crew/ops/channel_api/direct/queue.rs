@@ -28,6 +28,7 @@ impl Core {
         message_id: &str,
         request: &DirectBotMessageEditRequest,
     ) -> Result<DirectBotMessageResponse> {
+        let _settle = super::settle_guard();
         let message = self.direct_message_for_queue_change(thread_id, bot_id, message_id)?;
         check_prompt(&request.text)?;
         if message.status != DirectBotMessageStatus::Queued {
@@ -61,6 +62,7 @@ impl Core {
         bot_id: &str,
         message_id: &str,
     ) -> Result<DirectBotMessageResponse> {
+        let _settle = super::settle_guard();
         let message = self.direct_message_for_queue_change(thread_id, bot_id, message_id)?;
         if message.status == DirectBotMessageStatus::Declined
             && message.reason.as_deref() == Some(REMOVED_BEFORE_START)
