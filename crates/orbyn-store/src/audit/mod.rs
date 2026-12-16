@@ -37,6 +37,23 @@ impl Store {
         let rows = statement.query_map(params![thread_id, limit.min(1000)], audit_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    pub fn list_audit_by_action(
+        &self,
+        action: &str,
+        thread_id: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<AuditEvent>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT id, ts, actor, action, target, decision, source, thread_id, run_id, detail
+             FROM audit_events
+             WHERE action = ?1 AND (?2 IS NULL OR thread_id = ?2)
+             ORDER BY id DESC LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![action, thread_id, limit.min(1000)], audit_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
 }
 
 pub(crate) fn insert_audit(tx: &Transaction<'_>, record: &AuditRecord) -> Result<i64> {

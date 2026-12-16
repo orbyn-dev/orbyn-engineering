@@ -189,24 +189,28 @@ fn non_isolated_bots_with_owned_paths_are_marked_writers_for_single_write_lease(
         name: "Tester".to_owned(),
         role: CrewBotRole::Tester,
         face_shape: BotFaceShape::Diamond,
+        face_style: Default::default(),
         face_color: "#F59E0B".to_owned(),
         provider: "claude".to_owned(),
         model: "default".to_owned(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let custom = CrewBotConfig {
         id: "custom".to_owned(),
         name: "Custom".to_owned(),
         role: CrewBotRole::Custom,
         face_shape: BotFaceShape::Pill,
+        face_style: Default::default(),
         face_color: "#EC4899".to_owned(),
         provider: "claude".to_owned(),
         model: "default".to_owned(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     profile.roster.push(tester.clone());
     profile.roster.push(custom.clone());
@@ -256,12 +260,14 @@ fn chief_entry_is_excluded_from_mentions_everyone_and_direct_target() {
             name: "Chief of Staff".to_owned(),
             role: CrewBotRole::Architect,
             face_shape: BotFaceShape::Diamond,
+            face_style: Default::default(),
             face_color: "#F59E0B".to_owned(),
             provider: "claude".to_owned(),
             model: "default".to_owned(),
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         },
     );
     let global = CrewGlobalSettings::default();

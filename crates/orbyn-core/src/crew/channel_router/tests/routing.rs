@@ -364,24 +364,28 @@ fn multi_word_mentions_and_reply_to_task_priority_route_deterministically() {
         name: "QA Lead".to_owned(),
         role: CrewBotRole::Tester,
         face_shape: BotFaceShape::Circle,
+        face_style: Default::default(),
         face_color: "#F59E0B".to_owned(),
         provider: "claude".to_owned(),
         model: "default".to_owned(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     });
     profile.roster.push(CrewBotConfig {
         id: "ui-bot".to_owned(),
         name: "UI Designer".to_owned(),
         role: CrewBotRole::Designer,
         face_shape: BotFaceShape::Circle,
+        face_style: Default::default(),
         face_color: "#EC4899".to_owned(),
         provider: "claude".to_owned(),
         model: "default".to_owned(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     });
     let global = CrewGlobalSettings::default();
 

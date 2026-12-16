@@ -162,6 +162,31 @@ impl Store {
         Ok(messages)
     }
 
+    /// One message of a thread by id. The Counterexamples provenance check uses this to prove
+    /// that the correction a scenario cites belongs to the thread and project it names.
+    pub fn thread_message(
+        &self,
+        thread_id: &str,
+        message_id: &str,
+    ) -> Result<Option<ThreadMessage>> {
+        self.thread(thread_id)?;
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT message_id, seq, role, ts, text FROM thread_messages
+             WHERE thread_id = ?1 AND message_id = ?2 LIMIT 1",
+        )?;
+        let mut rows = statement.query_map(rusqlite::params![thread_id, message_id], |row| {
+            Ok(ThreadMessage {
+                message_id: row.get(0)?,
+                seq: row.get(1)?,
+                role: row.get(2)?,
+                ts: row.get(3)?,
+                text: row.get(4)?,
+            })
+        })?;
+        Ok(rows.next().transpose()?)
+    }
+
     /// Reads up to `rows` messages from the cursor and returns every match among them.
     /// The cursor carries the position, the hit limit and the flags, so a loop of
     /// pages fits together as the same matches, in the same order, as one whole read.

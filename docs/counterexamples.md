@@ -1,0 +1,451 @@
+# Counterexamples
+
+Counterexamples is a Crew capability: executable engineering memory, bounded counterexample
+discovery and playable engineering decisions. It lives inside the existing Crew conversation and
+shared Crew state; it adds no dashboard, no separate navigation and no parallel permission model.
+
+See the [workspace architecture](architecture.md#workspace) for the storage and trust boundaries.
+
+## What it does
+
+- Turns an explicit person correction or an accepted decision into a **structured, declarative
+  scenario**. A scenario over a code-owned fixture, synthetic items, allowlisted steps and a rule.
+- **Explores** a bounded set of schedules over a scenario, varying reply ordering and timing,
+  cache state, selection order and return-to-original; it never runs an exhaustive space.
+- **Observes** frames at animation-frame and DOM-mutation boundaries, not only the final state,
+  and distinguishes a pass, a repeatable failure and an inconclusive observation.
+- **Shrinks** a failure to the smallest reproducible sequence found within the budget and re-runs
+  it from fresh state before calling it repeatable.
+- **Persists** scenarios (versioned), runs and findings with revision, fixture, runner and schedule
+  binding, so reopening the thread reproduces the same event order and a stale input cannot pass.
+- **Routes repair**: one repair owner and a different independent verifier; repeated failed repair
+  attempts stop and escalate to the person.
+- **Presents decisions**: when two valid implementations differ observably, a paired replay and an
+  accessible text explanation let the person choose one, accept both, defer or dismiss. Choosing
+  fix 1 or fix 2 becomes a person-owned decision rule; defer, dismiss and accept both bind nothing.
+
+## Layers
+
+| Layer | Owns |
+| --- | --- |
+| `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, comparisons, runner protocol (including the variant request) and the project view. Generated TS lives in `web/src/generated/`. |
+| `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking, four-version classification, relevant pair selection and decision-needed detection. No subprocess, no browser, no store. |
+| `orbyn-store` (migration 132, provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
+| `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing, planning context and draft/dispatch tools, four-version comparison orchestration and person answers. |
+| `orbynd` routes | Transport only: `/api/crew/projects/{id}/counterexamples...`. Reads are Local; mutations are Person routes behind Crew Preview and the local-device gate. |
+| Web | Native inline finding, replay and decision controls in the Crew/Chief conversation; no new dashboard. |
+
+## Scenario contract
+
+A scenario is a small declarative record. It is not code and cannot name a program, file path, URL,
+selector, script, executable skill or model instruction:
+
+- `fixture`: an allowlisted, code-owned fixture: `reviews.switch-identity.v1`,
+  `issues.switch-identity.v1` or the calibration fixture `reviews.switch-identity-fixture.v1`.
+  Each fixture has a digest the runner must report.
+- `items`: 2 to 4 synthetic items `{ key, label, title }`; keys are lower-case letters, digits, `-`
+  or `_`; labels and titles are short display lines without control characters or secrets.
+- `rule`: `identity` (the visible detail heading, visible body and enabled action targets must
+  agree on every frame, and the selected row must match the shown detail outside a loading
+  transition) or `completion` (the same frame checks, with the requested item visible at
+  completion). A loading frame passes only when it shows no mismatched content: a blank panel, or
+  the previous item clearly labelled with its own heading and no enabled actions.
+- `steps`: 1 to 8 allowlisted steps: open the surface, select an item, wait for an item. The first
+  step opens the surface. `identity` needs two different selections; `completion` needs a
+  selection and a wait for that item.
+- `cache`: `cold` or `warm`.
+- `source`: where it came from: an explicit correction (a thread and the person's selected
+  message in it), an accepted decision, or a manual person write.
+
+Validation rejects hostile shapes: unknown fixtures, too many items or steps, unknown items,
+control characters, secrets and credentials. A selector-looking title is harmless text; the runner
+never interprets scenario text as an instruction.
+
+Each scenario version has a canonical digest over format, fixture version and digest, title and
+spec. A revision appends version `n + 1` and marks version `n` superseded in one transaction;
+evidence binds the exact version and digest. A scenario names at most one source; a correction
+must name a thread in the project and a person message that belongs to that thread. A manual write is
+active at once; a correction-derived proposal is created as a draft and stays provisional until a
+person accepts it. Scenarios become binding project policy only through the person-owned decision
+route; a scenario never promotes itself.
+
+## Runner contract
+
+Execution is gated on an explicitly configured runner, never a default: `ORBYN_COUNTEREXAMPLES_RUNNER`
+names a program (JSON `{program, args, cwd}` or a bare path). The program runs out of process with
+a scrubbed environment and bounded time and output. No local Rust build fallback exists.
+
+- Capability probe: `program args... --capabilities` prints a `RunnerCapabilities` JSON object
+  (name, version, digest, fixtures with digests, max schedules, replay budget).
+- One run: write one `RunnerRequest` JSON line to stdin, close stdin; read one `RunnerResponse`
+  JSON object from stdout. The runner executes the given fixture and `RunnerSchedule`, observes
+  the frames and returns samples, completion and duration; it never chooses steps or judges the rule.
+- The core checks that the fixture's digest matches the runner's declared digest before judging.
+  A runner that is missing, unverified, fails, times out or reports another fixture cannot yield a
+  pass: the run is inconclusive.
+- Samples are closed to the scenario: every `selected`, `detail`, `body` and action target must be
+  one of the scenario's item keys and every phase must be a known frame phase. A runner that reports
+  anything else makes the run inconclusive. Raw observer samples, DOM or repository prose are never
+  persisted in a report, finding or thread event. Runner failure diagnostics are folded to one line,
+  redacted with the display redactor and capped at 240 characters before they may appear in an
+  inconclusive run or comparison error; raw stderr is never stored verbatim, and the thread fallback
+  for an inconclusive comparison is a fixed public sentence.
+- Trust anchor: the runner and fixture digests bind the runner identity and fixture format, not the
+  fixture's source code. The person-configured executable path is the trust boundary (there is no
+  default runner), and the browser runner's digest covers its wrapper, observer and harness files;
+  pinning a runner digest in configuration is not implemented yet.
+- The runner is configured by the person or a test, never by scenario content. The repository's
+  browser runner lives under `web/e2e/counterexamples/runner/` and uses the same real service +
+  stand-in forge + Playwright harness as the real specs, with synthetic accounts and no production
+  credentials. It advertises `reviews.switch-identity.v1` (the real Reviews page) and
+  `reviews.switch-identity-fixture.v1` (the calibration page); an Issues scenario is refused
+  instead of passing.
+- For the real Reviews fixture, the runner starts a disposable real service with its own data
+  directory, a stand-in forge and synthetic pull requests built from the scenario's items (titles
+  are display text only); the calibration fixture serves the hand-authored page without a service
+  or forge. It needs
+  Node 22+, installed `web/node_modules`, the Playwright headless shell, a built `web/dist` and the
+  `orbynd` binary (`ORBYN_BIN` is passed through to the nested service). Configure it on `orbynd`:
+  `ORBYN_COUNTEREXAMPLES_RUNNER='{"program":"/path/to/node","args":["/path/to/checkout/web/e2e/counterexamples/runner/runner.mjs"],"cwd":"/path/to/checkout/web"}'`.
+  The end-to-end check is `output/real-spec-remote.sh e2e/real/counterexamples/counterexamples-runner.spec.ts`
+  from the worktree.
+
+## Calibration fixture
+
+`reviews.switch-identity-fixture.v1` is a code-owned calibration and negative-control fixture,
+not a production app. It is the hand-authored Reviews page in
+`web/e2e/real/counterexamples/fixtures/reviews.html` (mode `broken`), served by the repository
+browser runner through the same frame observer, identity rule, schedule generation, shrinking,
+fresh repeats, finding and inline-card path as the real Reviews page. Selecting the second row
+moves the header to `#42` while the visible body and enabled review actions still belong to
+`#41`; 500 ms later the page settles on the correct `#42` content. A conventional final-state
+check passes, while the frame-aware rule reports `bodyMismatch` on the sampled transient.
+
+For this fixture the browser runner serves the hand-authored page directly and does not start the
+real service or a stand-in forge; reply holds and cache have no meaning because the page has no
+network replies. The end-to-end demonstration is
+`web/e2e/real/counterexamples/counterexamples-discovery.spec.ts`: a real service with the
+configured browser runner creates a scenario over this fixture in a project thread, runs it, and
+checks the failed run, `repeatable` confidence, the reduced sequence, one open finding, the
+`crew.counterexample_finding` thread event with its fallback message, no decisions, and the
+rendered finding card with its recorded replay. The clean real Reviews runner test
+(`counterexamples-runner.spec.ts`) is the positive control and must keep passing: it shows the
+healthy app passes every bounded schedule with no finding.
+
+Limits: the calibration fixture has exactly two fixed items (`#41` and `#42`), one seeded
+defect on a row switch and a fixed 500 ms transient. It does not exercise reply ordering, cache
+state or the real app's network, and it is not evidence that the shipped Reviews page fails. It
+demonstrates that discovery, reduction, repetition, persistence and presentation work end to end
+on a known transient defect. It is test scaffolding under `web/e2e`; nothing is installed or
+seeded into a user's app.
+
+## Run and evidence contract
+
+- A run binds project, scenario id, version and digest, fixture and digest, app revision, runner
+  identity, budget and the generated schedules.
+- At most one live (proposed or running) run per project. Starting admits the run synchronously
+  and persists its completion even if the client disconnects.
+- Only an accepted (`active`) scenario version can run; a draft needs a person's acceptance first.
+- A cancel transitions the run to cancelled and signals the runner process to stop; a late result
+  cannot overwrite the cancellation or become a pass. A changed scenario version or digest, a
+  scenario retired during the run, or revoked project trust marks the run stale, never a pass or a
+  finding. A service restart marks an interrupted running run inconclusive.
+- Rule semantics match the Phase 1 reference judge: a visible mismatch on any sampled frame is a
+  failure; a blank panel or the previous item clearly labelled with its own heading and no enabled
+  actions is a valid loading frame; a run that ends without the requested item completed is
+  inconclusive (`notCompleted`), never a pass and never a finding. The Phase 1 observer's
+  mutation-boundary versus frame-boundary evidence class is not carried into production samples
+  yet; every sampled mismatch is currently treated as a frame observation.
+- Schedules are deterministic from the scenario and its seed. The persisted report contains each
+  schedule's label, reply order and outcome, the earliest violating frame, the reduced failing
+  sequence, repeat count and confidence (`repeatable`, `unstable`, `inconclusive`).
+- A repeatable failure also records the observed, redacted frames of the first failing fresh
+  repeat in `ReducedFailure.timeline` (bounded), so the inline replay plays recorded states rather
+  than invented ones; a pass keeps no timeline. The finding's violation, earliest frame, summary,
+  timeline and reduced steps all come from that same fresh-repeat observation.
+- A finding is created only for a failing run. Its identity is the scenario version and digest, not
+  a run: rerunning the same scenario version while a finding is open, assigned, verifying or
+  escalated updates nothing and preserves its repair attempts; a new failure after the finding was
+  verified or dismissed starts a new finding. On the comparison path a repeatable base failure is
+  classified `preExisting`, not attributed to a bot; a finding from a single run is not re-labelled
+  pre-existing yet.
+
+## Findings and repair
+
+- One repair owner is assigned; an independent verifier must be a different bot. Verification
+  requires a passing run of the same scenario version, finished after the assignment and not the
+  failing run itself. Assignment is accepted only for an open finding or after escalation; an
+  active owner is not replaced.
+- A failed verification increments attempts; at the configured limit the finding escalates to the
+  person instead of looping. A passed verification marks it verified.
+- Not wired yet: an explicit unseen-variation verification run, an acting-verifier identity on the
+  verification record, and an assignment digest. The Person routes remain the only writers.
+- Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
+- Evidence is redacted by default; raw captures are not retained unless explicitly kept.
+  Invalidating findings when a linked decision or source is deleted (and marking them
+  `needs replay`) is not wired yet; deletion routes for scenarios/runs/findings do not exist.
+- A finding in a Chief thread is delivered as a persisted `crew.counterexample_finding` timeline
+  event plus a plain fallback message; reopening or compacting the thread redraws the same card
+  from the Local finding and run reads. The card hydrates the scenario version the finding
+  recorded (not the latest), labels a superseded or retired version as stale, and renders a replay
+  with a text equivalent, the reduced sequence and evidence, repair ownership and escalation, and
+  a person-only dismissal.
+- Routes: `GET /api/crew/projects/{id}/counterexamples` (project view),
+  `GET .../scenarios/{scenario}?version=n` (a recorded version), `GET .../runs/{run}`,
+  `GET .../findings/{finding}`; Person writes `POST .../scenarios`,
+  `POST .../scenarios/{scenario}/revise|accept|retire|run`, `POST .../runs/{run}/cancel`,
+  `POST .../findings/{finding}/assign|verify|dismiss`. Comparisons add `GET
+  .../comparisons/{comparison}` and Person writes `POST .../comparisons` and `POST
+  .../comparisons/{comparison}/decide`.
+
+## Four-version comparison
+
+A comparison replays one generated scenario schedule against four frozen variants: the shared
+base, candidate A alone, candidate B alone and A + B combined. A Person starts it with the
+scenario version and 2 to 8 candidate changes (id, display label, repository paths, behavior
+scopes and a frozen revision; each candidate revision is required and must be distinct from the
+other compared candidate and the base). Relevance selection keeps only overlapping pairs (shared
+behavior scope or behavior-bearing shared path; lockfiles and generated bindings do not count)
+and never selects more than four. The highest-ranked relevant pair is the one replayed; when no
+pair is relevant, no comparison is created.
+
+- **Variant runner.** The runner must advertise `supportsVariants`. Each comparison
+  `RunnerRequest` carries a `variant` (`base`, `a`, `b`, `combined`) naming the slot and both
+  candidates' frozen revisions. A runner that cannot build the variants is refused before a
+  comparison starts; there is no fallback to comparing the current tree. The repository browser
+  runner advertises variants when a person-configured `--variants` map resolves four clean
+  checkouts with four distinct commits and trees; each variant is served from its own built UI
+  and service binary in a disposable data directory. `web/e2e/counterexamples/runner/README.md`
+  documents the map and the `.counterexample-build.json` stamp (sha256 of `tree:<git-tree>` and
+  `status:<porcelain>`); `variants.mjs` writes and checks both. Each variant observation returns
+  its observed tree identity (commit, git tree object id, custom tree digest, clean flag,
+  canonical physical workspace path, binary and UI digests). The
+  core requires a frozen non-reserved revision for each candidate, matches the observed commit
+  against the base or candidate revision, requires all four observed commits and tree digests to
+  be distinct, requires the tree unchanged across repeats and records it per version. A
+  duplicate, missing, dirty, mismatched or shifting tree is inconclusive. The single-tree
+  calibration fixture cannot attest four trees: a variant runner does not advertise it, refuses a
+  variant request for it, and a comparison on it is refused before execution. Without a valid
+  variant map the runner reports `supportsVariants: false` and refuses comparisons; unit tests
+  exercise the same contract with a controlled variant double. The real four-tree spec is opt-in
+  (`ORBYN_COUNTEREXAMPLES_VARIANTS`) and demonstrates frontend variants over one shared backend;
+  backend-changing candidates with distinct service binaries remain a follow-up.
+- **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
+  schedule by default (the known mismatch schedule) or an explicit `scheduleId`; a runner that
+  offers only one generated schedule falls back to that schedule (recorded on the comparison). Every variant
+  is repeated three times from fresh state inside the runner's per-version replay budget (at most
+  two minutes); the whole comparison is bounded to four versions' budget. Per version the record
+  holds the outcome, repeat confidence, effective status, violation, earliest frame, the observed
+  tree identity and the recorded frames of the first replay (bounded); no state is invented for
+  display. A runner
+  failure, timeout, incomplete observation or scenario change during the run is `inconclusive`,
+  never a clean pass.
+- **Classification.** `clean`, `preExisting` (the shared base fails repeatably; label it, do not
+  attribute it), `investigateA`, `investigateB`, `investigateBoth`, `interaction` (only a
+  repeatable combined-only failure supports this claim on the compared schedule) or
+  `inconclusive`.
+- **When the person is asked.** Only when the classification is `clean`, both candidate fixes pass
+  the rule on the same schedule, both fresh-repeat sets agree with that pass, and their recorded
+  visible states differ observably. A base failure (`preExisting`), an `interaction`, an
+  `investigate*` result or an inconclusive combined version never asks the person to choose: the
+  comparison records the four versions, classification and reason, and offers no choose/accept
+  action, so the card cannot show “both fixes pass” while hiding an interaction or base failure.
+  A fix whose repeats contradict its first pass is not a valid choice: the comparison stays
+  inconclusive with no question and no rule, and that version's reason says how many fresh repeats
+  disagreed. Question traces are bounded to 128 visible
+  states; a longer trace makes the comparison inconclusive instead of persisting an unbounded
+  question. One fix failing is resolved by
+  policy; both failing is `neitherValid`; identical traces are `noObservableDifference`. The
+  question carries both recorded traces and the first observable difference; the card renders
+  those frames and the description derived from them.
+- **Answers and policy.** The answers are choose fix 1, choose fix 2, accept both, decide later
+  and dismiss. Only choosing fix 1 or fix 2 records a binding `crew_decisions` row, written in
+  the same transaction as the answer with `source_kind = person_direct`,
+  `source_ref_id = comparison id`, a `project_test` evidence check bound to the compared
+  revision and comparison digest, and `RepoPath` scopes for the pair's behavior-bearing paths.
+  Accept both, decide later and dismiss record no policy.
+- **Stale eligibility.** A comparison binds the scenario version/digest, the checkout revision
+  and the comparison digest. When the scenario or checkout revision changes, the old replay
+  stays readable but is marked stale: choosing fix 1, fix 2 or accept both is refused and the
+  card shows `needs replay`; decide later and dismiss remain available and still record no
+  rule. Repeating an identical answer is harmless; a conflicting or second final answer is
+  refused. A service restart marks an interrupted running comparison `inconclusive`.
+- **Inline experience.** In a Chief thread the question is a persisted
+  `crew.counterexample_comparison` event with a plain fallback message, hydrated from the Local
+  comparison read. The paired card plays both recorded fixes on one timeline with a text
+  equivalent and "the difference in words"; when no question is asked it shows the four version
+  results and the recorded failing frame instead. Only the Person can answer.
+
+
+## Reality measurement producer (Next-Gen Crew #3361)
+
+Counterexamples can export a settled four-version comparison to Parallel Reality through the
+in-process contract in `orbyn-core`'s `crew::reality::measured` module. The producer is trusted,
+Core-only and never reachable from HTTP, a plugin or a model tool: a caller can only identify an
+existing comparison and Reality run; it can never supply a score, a pass or a runner.
+
+- **Explicit binding.** `Core::crew_counterexample_bind_reality(project, run_id, comparison_id,
+  candidate_map)` binds a settled comparison to one proposed Reality run. The map is an explicit
+  one-to-one mapping from the compared pair's candidate ids to Reality candidate ids; it is never
+  inferred from order or labels, and missing, repeated or swapped entries are refused. The
+  binding freezes the project, Reality run and initiator (`run.created_by`), base commit, fixture
+  digest, scenario id/version/digest, runner identity, schedule, the four observed commits/trees,
+  canonical physical workspaces, and the `a_then_b` merge order. Candidate branches must resolve
+  to the mapped commits; each candidate must descend from the frozen base; the combined commit
+  must be the exact two-parent merge of A then B, optionally followed by linear resolution
+  commits. Each candidate must declare its canonical Git checkout root before verification. Exactly two Reality candidates are currently
+  supported because the comparison measures one pair; larger runs are refused, not partially
+  imported.
+- **Independent gates.** `Core::crew_counterexample_verify_gates` runs person-configured
+  `GateProfile` commands (no shell; bounded time and output; placeholders limited to frozen ids and
+  paths) in each bound candidate workspace at its exact commit/tree. It checks HEAD, tree and a
+  clean status before and after each command. Only unmetered profiles are supported.
+  Commands share the remaining comparison budget and stop on cancellation or loss of trust. Existing tests, migration compatibility and security
+  are mandatory; offline compatibility, accessibility, latency, peak memory and custom metrics are
+  optional/required only when the Reality criteria require them. Raw stdout/stderr is never stored:
+  receipts keep the command, exit code, duration and output SHA-256/size. A command failure is
+  recorded as false evidence; a missing receipt blocks import; a changed workspace invalidates the
+  receipt. The verifier is separate from the browser runner and never derives gates from observed
+  frames.
+- **Preparation and import.** `Core::crew_counterexample_prepare_reality_import` re-checks the
+  current scenario, settled comparison, classification, budgets and gate receipts and marks the
+  binding ready with an evidence digest. `CounterexampleMeasurementSource::load` performs no
+  execution or network I/O: it reads the ready binding, comparison, scenario and receipts,
+  recomputes the binding/evidence/measurement digests, verifies the run is still proposed and
+  matches the frozen initiator/base/fixture/criteria/mapping, requires every mapped version to be
+  a repeat-consistent pass or confirmed failure (`attempts = repeats + 1`; pass failures 0;
+  confirmed-failure failures equal attempts; unconfirmed/unstable/incomplete refused), and then
+  `Core::import_reality_measurements` records atomically with actor `core:counterexamples` and
+  evidence `orbyn://counterexample/comparison/<id>@<digest>`. Refused classifications:
+  `preExisting` (baseline broken), `interaction` (combined-only failure; both candidates cannot be
+  reported as safe), `inconclusive` and any unconfirmed repeat. Candidate failures (`investigateA`,
+  `investigateB`, `investigateBoth`) import as failing candidates; a measured failure stays a
+  failure. Missing, deleted or changed gate receipts, moved candidate branches, a cancelled run or
+  an overrun budget leave the run proposed and write no candidate evaluation.
+- **Storage and migration.** Migration **133** (`crew_counterexamples_reality.sql`) adds
+  `crew_counterexample_reality_bindings` and `crew_counterexample_gate_receipts`, separate from
+  Next-Gen migrations 128–131 and Counterexamples migration 132. Bindings are immutable and gated
+  by state/digest; receipts are immutable per candidate with their digest. Binding, gate and
+  readiness transitions append their own audit rows; the Reality importer appends
+  `candidate_evaluated` rows atomically; candidate branches are never merged or moved by import.
+- **Workspace isolation and limits.** The four variant checkouts are person-configured clean
+  physical worktrees from the runner's `--variants` map; the runner reports the canonical real path
+  and the producer checks that each root is canonical, clean and distinct. Both candidates
+  must match their declared `worktreePath` before gates run. The demo executes four frontend trees over a shared service
+  binary; backend-changing candidates and Reality-managed workspace leases remain open.
+- **No UI change.** The existing Reality Compare card (`crew-reality-compare`, Pass 614) renders
+  the imported candidate matrix; this integration adds no screen or control. No design change was
+  needed, and none was invented.
+- **Proof.** The opt-in `reality_e2e` test runs the real browser runner over four built trees, real
+  candidate branches, real independent tests/migration/security commands, then the trusted source
+  and importer. Set `ORBYN_COUNTEREXAMPLES_REAL_EVIDENCE` to the destination directory
+  for the generated JSON report. Controlled tests use a real Git repository
+  with real worktrees, refs, merge commits and gate commands, but a deterministic frame double;
+  they are reported separately and never as real browser execution.
+
+## Crew integration
+
+- **Planning context.** When a Chief or Crew planning prompt is built for a trusted project,
+  `crew_turn_context` adds a bounded `<crew-counterexample trust="data">` section: the project's
+  latest active scenario versions (id, version, title, fixture, rule) and its open, assigned,
+  verifying or escalated findings (finding id, title, scenario id/version, state, confidence,
+  one-line summary, owner and verifier when assigned), or a short "No counterexamples recorded"
+  note. Ordering and de-duplication are deterministic (by id; latest version wins), at most 8
+  scenarios and 8 findings within 8000 characters, and stored text is folded to one line and
+  escaped so it cannot close the section. Draft, superseded and retired scenarios never enter a
+  prompt, an untrusted project gets nothing, and the turn is read-only: no runner starts, no
+  repository text is read and the stored fields are data, not authority. Binding policy still
+  comes only from `<crew-decision trust="data">`.
+- **Correction → draft scenario (`crew_counterexample_draft`).** A lead/Chief Crew tool; channel
+  bot and worker threads never see it. Given a short title and a closed allowlisted spec, it
+  validates the spec through the contracts types and stores a `draft` scenario bound to an
+  explicit person message in the current thread (`messageId` optional, defaulting to this turn's
+  person prompt). An assistant/bot message, a Crew note, an injected `<crew-...>` prompt, another
+  thread's message, an untrusted project or extra/unknown fields are refused. It never accepts
+  the scenario, starts a run, records a finding or writes policy; the person's correction text is
+  never copied into the scenario. Core validation rejects a correction source that is not a
+  person message on every creation path.
+- **Repair dispatch (`crew_counterexample_dispatch`).** A lead/Chief Crew tool that routes the
+  Person-assigned repair owner through the existing `crew_delegate` path as exactly one Crew bot
+  task and records that task id in `assignment.taskId`. It refuses an unassigned finding, a
+  missing or non-enabled owner/verifier, an owner equal to the verifier, an escalated or already
+  dispatched assignment, a finding bound to another conversation and any worker call. It never
+  assigns an owner, verifies, decides, merges or changes policy: the Person `assign`/`verify`
+  routes remain authoritative. A second owner cannot be assigned while a dispatched task is
+  linked.
+- **Escalation.** After two failed verifications the finding becomes `escalated` and stops
+  dispatching; a third verification is refused. If `assignment.taskId` names a Crew task row,
+  the core calls `crew_needs_person` on it, so the existing Needs you inbox lists the repair as
+  `task_needs_person` (not dismissible; re-assigning or dismissing the finding stops the linked
+  task, while a comparison decision does not touch it). A
+  channel-delegated bot task is not a Crew task row: for it, or when no task is linked, the core
+  wakes the finding's Chief thread with a bounded `<crew-counterexample-escalated trust="data">`
+  note and relies on the escalated card. Nothing is re-dispatched automatically; a person
+  re-assigns (which resets attempts, clears the old task link and stops the linked task) or
+  dismisses.
+
+## Scope and limits
+
+- **Design traceability.** The native experience is designed in `orbyn-designs`
+  `artifacts/counterexamples-designs.html` (v1, 18 frames: `cx-finding`, `cx-replay`, `cx-cause`,
+  `cx-pair`, `cx-decided`, `cx-outcomes`, `cx-repair`, `cx-loop-stopped`, `cx-probing`, `cx-empty`,
+  `cx-error`, `cx-cancelled`, `cx-stale`, `cx-inconclusive`, `cx-narrow`, `cx-narrow-pair`,
+  `cx-keyboard`, `cx-motion`). Implemented: the inline finding, the recorded replay with a text
+  equivalent and keyboard-accessible frame stepping, the test/evidence panel, dismissal, the
+  composer dialog's scenario/run/finding states, and the paired comparison card (`cx-pair`,
+  `cx-decided`, `cx-outcomes`: synchronized two-fix replay, text explanation, choose fix 1 or
+  fix 2, accept both, decide later, dismiss, and stale eligibility).
+- **Real four-version runner (frontend demo).** The repository browser runner serves four real
+  built frontend trees from a person-configured `--variants` map, checks their clean commits and
+  build stamps, records each observed tree and drives the real Reviews page for base, A, B and A +
+  B. The verified demo builds four frontend variants over one shared backend binary; a
+  backend-changing candidate pair with distinct service binaries, and making the opt-in real spec
+  part of default CI, remain follow-ups tracked in issue #3502. The runner is trusted
+  person-configured code; scenario or repository prose is never executed.
+- **One known schedule per comparison.** The comparison replays the selected schedule (the
+  known/reduced check) for all four versions and repeats it for confidence; it does not shrink
+  each version separately. The question's frames are the recorded visible states of A and B on
+  that schedule.
+- **Rule scope.** A chosen behavior saves one project rule scoped to the fixture setting key and
+  the pair's behavior-bearing paths. Deriving broader directory or behavior glob scopes, and
+  superseding an earlier chosen rule from a later comparison, are follow-ups. Accept both records
+  the answer on the comparison only; an explicit "either is valid" project rule would be a
+  separate decision.
+- **Decision provenance reuse.** The decisions tables pin closed CHECK lists for source and
+  evidence kinds. A chosen comparison rule therefore reuses `person_direct` and `project_test`
+  and identifies the comparison through `source_ref_id`, its setting key and its rationale;
+  dedicated `counterexample_comparison` values need a migration that rebuilds those CHECK
+  constraints and are a follow-up.
+- The browser runner observes the Reviews identity fixture against a real local service and a
+  stand-in forge; Issues identity is a contract-level fixture only. The calibration fixture
+  (`reviews.switch-identity-fixture.v1`) instead serves the hand-authored broken Reviews page
+  through the browser runner to demonstrate discovery and presentation end to end; it is
+  code-owned test scaffolding, not the production app. No generic screen recording is used.
+- The local environment cannot certify macOS WebView rendering; browser results certify the
+  Chromium harness under its stated viewport and synthetic data only.
+- Counterexamples never authorizes a merge, never expands permissions, never executes scenario or
+  repository prose and never promotes an inferred preference into binding policy.
+- An unavailable runner reports blocked; it is never replaced by a local build or a simulated pass.
+- **Not wired yet.** Starting a comparison from the conversation (start is a Person route);
+  post-decision re-evaluation of the losing fix; a tool that dispatches the independent verifier
+  bot, runs the unseen variation, or records its verdict (the Person `verify` route is the only
+  verdict path); an Inbox needs-you row for a channel-delegated repair task (it is not a Crew task
+  row, so its escalation is the escalated finding card plus the Chief thread note); automatic owner
+  dispatch on finding creation or on the second failed verification; an Issues fixture in the
+  browser runner; mutation-only evidence labelling; and UI for assign/verify/draft/dispatch.
+  The trusted Reality producer is Core-only (no Person route for binding, gates or import yet);
+  it currently supports Reality runs with exactly two measured candidates, uses person-configured
+  clean variant worktrees rather than Reality-managed workspace leases, and the real four-tree
+  spec is opt-in. Backend-changing variant candidates with distinct service binaries, making the
+  real four-tree spec part of default CI, and the remaining items in issue #3502 are follow-ups. A standalone decision route from a finding does not exist: a rule is saved only by
+  choosing a fix in an accepted comparison, and accept-both records no rule. Finding creation, run
+  settlement and the four thread-event writes are separate transactions (a crash between them can
+  leave a failed run without its card); scenario-run, finding and comparison lists are bounded
+  with no cleanup route yet. The composer lists scenarios, runs and findings but not comparisons;
+  a comparison without a bound thread is not visible in the UI (the project view returns
+  comparisons). The comparison answer transaction rechecks the scenario version, digest and
+  status and the checkout revision before committing, but the checkout revision itself is still
+  read from git outside the transaction; a commit landing between that read and the answer write
+  is not detected. The calibration fixture remains selectable through the Person scenario route
+  for demos and tests; it cannot be compared across variants and is labelled as test scaffolding
+  here and in the runner capability list.

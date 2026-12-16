@@ -38,7 +38,7 @@ describe("the wide settings panel", () => {
       ["Chat & Code", ["Chat", "Threads", "Diffs & pull requests", "Archive"]],
       ["Projects", ["Projects", "Source control", "Worktrees", "Skills", "Memory"]],
       ["Crew & automation", ["Schedule defaults", "Scheduled tasks"]],
-      ["Connections & access", ["Providers", "Connections", "Tools and connectors", "Browser", "Secrets"]],
+      ["Connections & access", ["Providers", "Connections", "Tools and connectors", "Browser", "Secrets", "Plugins"]],
       ["Account & usage", ["Maintenance", "Labs", "Usage"]],
     ]);
     expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat"]);

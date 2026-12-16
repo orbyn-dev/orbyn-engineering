@@ -1,0 +1,178 @@
+//! Background session driver bridging blocking capture/ASR loops to async SSE broadcasts.
+
+use std::sync::Arc;
+
+use orbyn_voice::audio::{AudioSource, CpalAudioSource};
+use orbyn_voice::{VadState, VoiceEvent};
+use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
+
+use super::{TranscriptRouteFn, VoiceServiceInner, VoiceStartRequest, VoiceStreamEvent};
+
+pub(super) fn spawn_driver<F>(
+    inner: Arc<VoiceServiceInner>,
+    session_id: String,
+    req: VoiceStartRequest,
+    mut rx: broadcast::Receiver<VoiceEvent>,
+    route_fn: Option<TranscriptRouteFn>,
+    run_blocking: F,
+) where
+    F: FnOnce() -> std::result::Result<(), String> + Send + 'static,
+{
+    let blocking = tokio::task::spawn_blocking(run_blocking);
+    tokio::spawn(async move {
+        let mut vad_active = false;
+        let mut audio_level: f32 = 0.0;
+        let mut saw_error_event = false;
+        let active_window = req.active_window_context();
+
+        loop {
+            match rx.recv().await {
+                Ok(VoiceEvent::Vad {
+                    state, energy_rms, ..
+                }) => {
+                    vad_active = state == VadState::Speech;
+                    audio_level = energy_rms.clamp(0.0, 1.0);
+                    let _ = inner.events_tx.send(VoiceStreamEvent {
+                        session_id: session_id.clone(),
+                        text: String::new(),
+                        is_final: false,
+                        vad_active,
+                        active_app_id: req.active_app_id.clone(),
+                        active_window_id: req.active_window_id.clone(),
+                        audio_level,
+                        routed_thread_id: None,
+                        routed_turn_id: None,
+                        error: None,
+                    });
+                }
+                Ok(VoiceEvent::Partial(partial)) => {
+                    let _ = inner.events_tx.send(VoiceStreamEvent {
+                        session_id: session_id.clone(),
+                        text: partial.text,
+                        is_final: false,
+                        vad_active,
+                        active_app_id: req.active_app_id.clone(),
+                        active_window_id: req.active_window_id.clone(),
+                        audio_level,
+                        routed_thread_id: None,
+                        routed_turn_id: None,
+                        error: None,
+                    });
+                }
+                Ok(VoiceEvent::Final(final_tx)) => {
+                    {
+                        let mut state = inner
+                            .state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if state.session_id.as_deref() == Some(session_id.as_str()) {
+                            state.last_transcript = Some(final_tx.text.clone());
+                        }
+                    }
+                    let mut routed_thread_id = None;
+                    let mut routed_turn_id = None;
+                    let mut route_error = None;
+                    if let (Some(tid), Some(route)) = (
+                        req.thread_id
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty()),
+                        route_fn.as_ref(),
+                    ) {
+                        match route(tid.to_owned(), final_tx.clone(), active_window.clone()).await {
+                            Ok(Some(turn_id)) => {
+                                routed_thread_id = Some(tid.to_owned());
+                                routed_turn_id = Some(turn_id);
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                route_error = Some(err.to_string());
+                            }
+                        }
+                    }
+                    let _ = inner.events_tx.send(VoiceStreamEvent {
+                        session_id: session_id.clone(),
+                        text: final_tx.text,
+                        is_final: true,
+                        vad_active: false,
+                        active_app_id: req.active_app_id.clone(),
+                        active_window_id: req.active_window_id.clone(),
+                        audio_level: 0.0,
+                        routed_thread_id,
+                        routed_turn_id,
+                        error: route_error,
+                    });
+                }
+                Ok(VoiceEvent::Error { message }) => {
+                    saw_error_event = true;
+                    {
+                        let mut state = inner
+                            .state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if state.session_id.as_deref() == Some(session_id.as_str()) {
+                            state.last_error = Some(message.clone());
+                        }
+                    }
+                    let _ = inner.events_tx.send(VoiceStreamEvent {
+                        session_id: session_id.clone(),
+                        text: String::new(),
+                        is_final: false,
+                        vad_active: false,
+                        active_app_id: req.active_app_id.clone(),
+                        active_window_id: req.active_window_id.clone(),
+                        audio_level: 0.0,
+                        routed_thread_id: None,
+                        routed_turn_id: None,
+                        error: Some(message),
+                    });
+                }
+                Ok(VoiceEvent::StateChanged { .. }) => {}
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            }
+        }
+
+        if let Ok(Err(message)) = blocking.await
+            && !saw_error_event
+        {
+            {
+                let mut state = inner
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if state.session_id.as_deref() == Some(session_id.as_str()) {
+                    state.last_error = Some(message.clone());
+                }
+            }
+            let _ = inner.events_tx.send(VoiceStreamEvent {
+                session_id: session_id.clone(),
+                text: String::new(),
+                is_final: false,
+                vad_active: false,
+                active_app_id: req.active_app_id.clone(),
+                active_window_id: req.active_window_id.clone(),
+                audio_level: 0.0,
+                routed_thread_id: None,
+                routed_turn_id: None,
+                error: Some(message),
+            });
+        }
+
+        let mut state = inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.session_id.as_deref() == Some(session_id.as_str()) {
+            state.listening = false;
+            state.cancel_flag = None;
+        }
+    });
+}
+
+pub(super) fn open_live_audio() -> std::result::Result<Box<dyn AudioSource>, String> {
+    CpalAudioSource::start_default()
+        .map(|src| Box::new(src) as Box<dyn AudioSource>)
+        .map_err(|err| err.to_string())
+}

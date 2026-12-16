@@ -27,7 +27,8 @@
         "main",
         "main-macos",
         "main-windows",
-        "shell-windows"
+        "shell-windows",
+        "computer-overlay"
       ]
     }
   },

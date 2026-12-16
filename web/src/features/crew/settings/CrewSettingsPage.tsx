@@ -6,6 +6,7 @@ import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { LinkButton } from "../../../ui/controls";
 import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
+import { FaceStylePicker } from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -38,9 +39,9 @@ const WORKTREE_CLEANUP_OPTIONS: readonly NativeSelectOption[] = [
   { value: "manual", label: "Manually" },
 ];
 
-function SettingLine({ id, title, description, scope, children }: { id?: string; title: string; description: string; scope?: string; children: ReactNode }) {
+function SettingLine({ id, layout, title, description, scope, children }: { id?: string; layout?: "stacked"; title: string; description: string; scope?: string; children: ReactNode }) {
   return (
-    <div id={id} tabIndex={id ? -1 : undefined} className="crew-setting-row">
+    <div id={id} tabIndex={id ? -1 : undefined} className="crew-setting-row" data-layout={layout}>
       <div className="crew-setting-text">
         <span className="crew-setting-title">{title}</span>
         <span className="crew-setting-desc">{description}</span>
@@ -255,7 +256,7 @@ export function CrewSettingsPage() {
       "Default",
       byEngine[toWireProvider(provider)],
     );
-    const newRole = buildCustomCrewRole(roleType, activeRoles, provider, model, effort);
+    const newRole = buildCustomCrewRole(roleType, activeRoles, provider, model, effort, global.defaultFaceStyle);
     patchScopedProject({
       roles: [...activeRoles, newRole],
     });
@@ -369,6 +370,21 @@ export function CrewSettingsPage() {
             value={global.botAnimations}
             options={[{ value: "subtle", label: "Subtle" }, { value: "expressive", label: "Expressive" }, { value: "off", label: "Off" }]}
             onChange={(next) => setGlobal({ botAnimations: next })}
+          />
+        </SettingLine>
+
+        <SettingLine
+          id="crew-default-bot-face-style"
+          layout="stacked"
+          title="Default bot face style"
+          scope="Applies to all projects"
+          description="Applied to new bots and default-style faces. Customize individual bots below."
+        >
+          <FaceStylePicker
+            value={global.defaultFaceStyle}
+            previewRole="chief_of_staff"
+            animated={global.botAnimations !== "off"}
+            onChange={(defaultFaceStyle) => setGlobal({ defaultFaceStyle })}
           />
         </SettingLine>
       </div>

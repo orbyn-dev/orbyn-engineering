@@ -45,6 +45,7 @@ pub struct Core {
     pub workspace: Arc<Workspace>,
     pub skills: Arc<SkillService>,
     pub computer: Arc<ComputerGateway>,
+    pub voice: Arc<crate::plugins::voice::VoiceService>,
     pub mcp: Arc<McpService>,
     pub runs: Arc<RunManager>,
     pub terminals: Arc<TerminalManager>,
@@ -184,6 +185,7 @@ impl Core {
             config.data_dir.clone(),
         ));
         let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
+        let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
         let mcp = Arc::new(McpService::new(
             gate.clone(),
             questions.clone(),
@@ -238,6 +240,17 @@ impl Core {
         ));
         account.set_host_id(usage.host_id());
         let crew = CrewRuntime::open(&store)?;
+        // Counterexamples executes only through an explicitly configured, capability-verified
+        // runner. `ORBYN_COUNTEREXAMPLES_RUNNER` is the service's way to name one; no default is
+        // chosen and a missing runner can never produce a pass.
+        let counterexamples_runner = config.counterexamples_runner.clone().or_else(|| {
+            std::env::var("ORBYN_COUNTEREXAMPLES_RUNNER")
+                .ok()
+                .and_then(|value| {
+                    crate::crew::counterexamples::CounterexampleRunnerConfig::from_env_value(&value)
+                })
+        });
+        crew.counterexamples.configure(counterexamples_runner);
         let environment_theme_tx = tokio::sync::watch::channel(
             crate::settings::environment::read_environment_theme(&store)
                 .ok()
@@ -261,6 +274,7 @@ impl Core {
             workspace,
             skills,
             computer,
+            voice,
             mcp,
             runs,
             terminals,

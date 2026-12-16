@@ -238,7 +238,7 @@ At 640px and below, the six groups form a scrolling strip and the open group's p
 | Chat & Code | Chat, Threads, Diffs & pull requests | Archive |
 | Projects | Projects, Source control, Worktrees | Skills, Memory |
 | Crew & automation | Crew, Schedule defaults | Scheduled tasks |
-| Connections & access | Providers, Connections, Tools and connectors, Browser, Secrets | |
+| Connections & access | Providers, Connections, Tools and connectors, Browser, Secrets | Plugins |
 | Account & usage | Account, Maintenance, Labs | Usage |
 
 Account requires the sign-in gate. Crew requires Crew Preview. Search uses the same

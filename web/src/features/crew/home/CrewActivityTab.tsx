@@ -15,6 +15,8 @@ import { BotFace, useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
+import { ProjectReturnBriefing } from "../nextgen";
+import { ActivityRecords } from "../nextgen/ActivityRecords";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
@@ -28,6 +30,7 @@ import {
   type BuildActivityOptions,
 } from "./crewActivityModel";
 import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
+import { resolveConfiguredFaceStyle } from "./crewProfileModel";
 import { useCrewProfiles } from "./crewProfileStore";
 import { useCrewActivityData, type CrewActivityData } from "./useCrewActivityData";
 
@@ -151,7 +154,7 @@ function EvidenceButton({ bot }: { bot: ActivityBot }) {
   return (
     <Button small tone="quiet" aria-label={`Open evidence for ${bot.name}`} onClick={() => {
       useBotSessionFocus.getState().focus({
-        id: bot.id, role: bot.botRole, name: bot.name, label: bot.name, threadId: bot.threadId,
+        id: bot.id, role: bot.botRole, ...(bot.faceStyle ? { faceStyle: bot.faceStyle } : {}), name: bot.name, label: bot.name, threadId: bot.threadId,
         parentThreadId: bot.threadId, workerThreadId: bot.workerThreadId,
       });
       navigate({ name: "thread", id: bot.threadId });
@@ -164,7 +167,7 @@ function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null
     <div className="ch-assignment-bots">
       {bots.map((bot) => (
         <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
-          <BotFace role={bot.botRole} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
+          <BotFace role={bot.botRole} faceStyle={bot.faceStyle} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
           <span className="ch-report-copy">
             <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
             {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{usageLimitCopy(bot.summary) ?? bot.summary}</span> : null}
@@ -214,7 +217,10 @@ function CrewActivityContent({
   }, [initialTaskId]);
 
   const remote = useConnection((state) => state.remote);
-  const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const global = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (project ? state.projects[project.id] : undefined));
+  const botAnimations = global.botAnimations;
+  const reviewerFaceStyle = resolveConfiguredFaceStyle(global, projectProfile, "reviewer");
   const uiAnimations = useUi((state) => state.botAnimations);
   const ops = useWrites((state) => state.ops);
   const animated = uiAnimations && botAnimations !== "off";
@@ -287,6 +293,8 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
+      {project?.trusted && filter === "all" && !remote && <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />}
+      {project?.trusted && filter === "all" && !remote && <ActivityRecords key={project.id} projectId={project.id} />}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={project.id} project={project.id} />}
       {filter === "all" && project && (
         <CrewGoalActivity
@@ -298,7 +306,7 @@ function CrewActivityContent({
 
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">
-          <BotFace role="reviewer" phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
+          <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
           <strong>Reviewer ledger</strong>
         </div>
         <div className="ch-ledger-counts">
@@ -312,7 +320,7 @@ function CrewActivityContent({
         <SemReviewCertificate
           projectId={project.id}
           animated={animated}
-          icon={<BotFace role="reviewer" phaseSeed="reviewer" size={24} halo animated={animated} />}
+          icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}
 
@@ -344,7 +352,7 @@ function CrewActivityContent({
             const canOpen = Boolean(item.threadId || item.taskId);
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
-                <BotFace role={item.botRole} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo animated={animated && item.active} />
+                <BotFace role={item.botRole} faceStyle={item.faceStyle} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo animated={animated && item.active} />
                 <div className="ch-pv-main">
                   <div className="ch-pv-title">
                     {canOpen ? (
@@ -407,6 +415,7 @@ function CrewActivityContent({
         projectId={project?.id ?? null}
         threadId={selectedItem?.threadId ?? null}
         botRole={selectedItem?.botRole}
+        botFaceStyle={selectedItem?.faceStyle}
         botName={selectedItem?.botName}
         triggerEl={drawerTrigger}
         onClose={closeTaskDetail}

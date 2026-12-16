@@ -2,8 +2,11 @@ import { useRef, useState } from "react";
 import { useUi } from "../../../product/state/ui";
 import { BotFace } from "./BotFace";
 import { BotStatusPill } from "./BotStatusPill";
+import { BotFaceStyleButton } from "./picker/BotFaceStyleButton";
+import { FaceStylePicker } from "./picker/FaceStylePicker";
+import { BOT_FACE_STYLES } from "./styles/meta";
 import "./botFacesPreview.css";
-import { ROLE_META, type BotRole, type BotSize, type BotState } from "./types";
+import { ROLE_META, type BotFaceStyle, type BotRole, type BotSize, type BotState } from "./types";
 
 const HERO_ROLES: ReadonlyArray<{
   role: Exclude<BotRole, "custom">;
@@ -11,12 +14,12 @@ const HERO_ROLES: ReadonlyArray<{
   pill: string;
   subtitle: string;
 }> = [
-  { role: "chief_of_staff", state: "thinking", pill: "Planning", subtitle: "Lead" },
-  { role: "builder", state: "working", pill: "Building app", subtitle: "Writer · Isolated" },
-  { role: "designer", state: "working", pill: "Designing UI", subtitle: "Product · Visual" },
-  { role: "reviewer", state: "thinking", pill: "Reviewing diff", subtitle: "Read-only gate" },
-  { role: "qa", state: "working", pill: "Testing flow", subtitle: "Verification" },
-  { role: "researcher", state: "working", pill: "Reading code", subtitle: "Read-only" },
+  { role: "chief_of_staff", state: "thinking", pill: "Planning", subtitle: "Lead · Gold pin" },
+  { role: "builder", state: "working", pill: "Building app", subtitle: "Writer · Cream cap" },
+  { role: "designer", state: "working", pill: "Designing UI", subtitle: "Pinstripe · Tongue" },
+  { role: "reviewer", state: "thinking", pill: "Reviewing diff", subtitle: "Blue glint · 'o'" },
+  { role: "qa", state: "working", pill: "Testing flow", subtitle: "Reverse cap · Emerald" },
+  { role: "researcher", state: "working", pill: "Reading code", subtitle: "Sippy-coffee cup" },
 ];
 
 const MOTION_STATES: ReadonlyArray<{
@@ -26,12 +29,12 @@ const MOTION_STATES: ReadonlyArray<{
   pill: string;
   spec: string;
 }> = [
-  { state: "idle", role: "researcher", title: "Idle", pill: "Idle", spec: "Blink · 4.5s" },
-  { state: "thinking", role: "chief_of_staff", title: "Thinking", pill: "Thinking", spec: "Look + halo · 3.2s" },
-  { state: "working", role: "builder", title: "Working", pill: "Working", spec: "Bob + pulse · 2.2s" },
-  { state: "compacting", role: "reviewer", title: "Compacting", pill: "Compacting", spec: "Compress · 1.8s" },
-  { state: "waiting", role: "chief_of_staff", title: "Waiting on you", pill: "Waiting", spec: "Look up · 420 ms" },
-  { state: "failed", role: "builder", title: "Failed", pill: "Failed", spec: "Static alert · 0 loop" },
+  { state: "idle", role: "researcher", title: "Idle", pill: "Idle", spec: "Squish + sprout" },
+  { state: "thinking", role: "chief_of_staff", title: "Thinking", pill: "Thinking", spec: "Head tilt + 'o'" },
+  { state: "working", role: "builder", title: "Working", pill: "Working", spec: "Hop + glint sweep" },
+  { state: "compacting", role: "reviewer", title: "Compacting", pill: "Compacting", spec: "Compress pulse" },
+  { state: "waiting", role: "chief_of_staff", title: "Waiting on you", pill: "Waiting", spec: "Wave + surprised" },
+  { state: "failed", role: "builder", title: "Failed", pill: "Failed", spec: "Crooked × shades" },
 ];
 
 const SCALE_ROWS: ReadonlyArray<{ size: BotSize; label: string; role: Exclude<BotRole, "custom">; state: BotState }> = [
@@ -45,13 +48,16 @@ const SCALE_ROWS: ReadonlyArray<{ size: BotSize; label: string; role: Exclude<Bo
   { size: 16, label: "Sidebar session row", role: "researcher", state: "working" },
 ];
 
-/** Dev-only Pass 597/598 Orbyn Bot Faces showcase (`#/preview/crew/bot-faces`). */
+/** Dev-only Orbyn Baby-Founder Bot Faces showcase (`#/preview/crew/bot-faces`). */
 export default function BotFacesPreview() {
   const botAnimations = useUi((ui) => ui.botAnimations);
+  const botFaceStyle = useUi((ui) => ui.botFaceStyle);
   const setPrefs = useUi((ui) => ui.setPrefs);
+  const [activeStyle, setActiveStyle] = useState<BotFaceStyle>(botFaceStyle);
   const [replay, setReplay] = useState(0);
   const pair = useRef<HTMLDivElement>(null);
   const [handoff, setHandoff] = useState(0);
+
   const replayEvents = () => {
     setReplay((n) => n + 1);
     if (pair.current && !pair.current.querySelector("[data-offscreen]")) setHandoff((n) => n + 1);
@@ -61,10 +67,10 @@ export default function BotFacesPreview() {
     <section id="crew-bot-faces" className="bfp-stage">
       <div className="bfp-toolbar">
         <div>
-          <h1>Crew · Orbyn Bot Face avatar system</h1>
+          <h1>Crew · Orbyn Baby-Founder Bot Faces</h1>
           <p>
-            Original geometric Orbyn Bot Faces with calm GPU-composited micro-animations (transform &amp; opacity only;
-            halted under prefers-reduced-motion: reduce).
+            Pure-code SVG + CSS Baby-Founder avatars across 8 styles with GPU-composited motion (transform &amp; opacity
+            only; halted under prefers-reduced-motion: reduce).
           </p>
         </div>
         <button
@@ -79,8 +85,43 @@ export default function BotFacesPreview() {
 
       <div className="bfp-card">
         <div className="bfp-card-hd">
-          <b>Orbyn Bot Faces · Hero Roster</b>
-          <span>64 px geometric heads · soft pastel halos · elevated floating pills</span>
+          <b>8 Baby-Founder Styles</b>
+          <span>Interactive 4x2 picker + popover button · default style: Mochi</span>
+        </div>
+        <FaceStylePicker
+          value={activeStyle}
+          onChange={setActiveStyle}
+          previewRole="chief_of_staff"
+          animated={botAnimations}
+        />
+        <div className="bfp-hero-row">
+          {BOT_FACE_STYLES.map((styleMeta) => (
+            <div key={styleMeta.id} className="bfp-tile">
+              <BotFace
+                role="chief_of_staff"
+                faceStyle={styleMeta.id}
+                state="idle"
+                size={56}
+                label={styleMeta.label}
+              />
+              <b>{styleMeta.label}</b>
+              <small>{styleMeta.description}</small>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bfp-card">
+        <div className="bfp-card-hd">
+          <b>Crew Squad · Selected Style ({BOT_FACE_STYLES.find((s) => s.id === activeStyle)?.label ?? "Mochi"})</b>
+          <BotFaceStyleButton
+            role="chief_of_staff"
+            botName="Preview Squad"
+            value={activeStyle}
+            onChange={setActiveStyle}
+            size={32}
+            animated={botAnimations}
+          />
         </div>
         <div className="bfp-hero-row">
           {HERO_ROLES.map((item) => (
@@ -92,7 +133,13 @@ export default function BotFacesPreview() {
                   role={item.role}
                   label={item.pill}
                 />
-                <BotFace role={item.role} state={item.state} size={64} label={ROLE_META[item.role].label} />
+                <BotFace
+                  role={item.role}
+                  faceStyle={activeStyle}
+                  state={item.state}
+                  size={64}
+                  label={ROLE_META[item.role].label}
+                />
               </div>
               <b>{ROLE_META[item.role].label}</b>
               <small>{item.subtitle}</small>
@@ -116,9 +163,15 @@ export default function BotFacesPreview() {
                   role={item.role}
                   label={item.pill}
                 />
-                <BotFace role={item.role} state={item.state} size={40} label={item.title}
+                <BotFace
+                  role={item.role}
+                  faceStyle={activeStyle}
+                  state={item.state}
+                  size={40}
+                  label={item.title}
                   reaction={replay && (item.state === "working" || item.state === "waiting")
-                    ? { id: String(replay), kind: item.state === "waiting" ? "look-up" : "focus" } : undefined} />
+                    ? { id: String(replay), kind: item.state === "waiting" ? "look-up" : "focus" } : undefined}
+                />
               </div>
               <b>{item.title}</b>
               <span className="bfp-mspec">{item.spec}</span>
@@ -130,20 +183,39 @@ export default function BotFacesPreview() {
       <div className="bfp-card">
         <div className="bfp-card-hd">
           <b>Confirmed events</b>
-          <button type="button" className="bfp-toggle" disabled={!botAnimations} onClick={replayEvents}>Replay reactions</button>
+          <button type="button" className="bfp-toggle" disabled={!botAnimations} onClick={replayEvents}>
+            Replay reactions
+          </button>
         </div>
         <div className="bfp-hero-row">
           <div className="bfp-tile">
-            <BotFace role="builder" size={48} reaction={replay ? { id: String(replay), kind: "success" } : undefined} />
-            <b>Task succeeded</b><span className="bfp-mspec">Smile and nod · 560 ms</span>
+            <BotFace
+              role="builder"
+              faceStyle={activeStyle}
+              size={48}
+              reaction={replay ? { id: String(replay), kind: "success" } : undefined}
+            />
+            <b>Task succeeded</b>
+            <span className="bfp-mspec">✓ lenses + celebratory smile</span>
           </div>
           <div className="bfp-tile">
             <div ref={pair} className="bfp-pair">
-              <BotFace role="chief_of_staff" size={48} reaction={handoff ? { id: String(handoff), kind: "send" } : undefined} />
+              <BotFace
+                role="chief_of_staff"
+                faceStyle={activeStyle}
+                size={48}
+                reaction={handoff ? { id: String(handoff), kind: "send" } : undefined}
+              />
               <span aria-hidden="true">→</span>
-              <BotFace role="reviewer" size={48} reaction={handoff ? { id: String(handoff), kind: "receive" } : undefined} />
+              <BotFace
+                role="reviewer"
+                faceStyle={activeStyle}
+                size={48}
+                reaction={handoff ? { id: String(handoff), kind: "receive" } : undefined}
+              />
             </div>
-            <b>Handoff</b><span className="bfp-mspec">Glance and acknowledge · 640 ms</span>
+            <b>Handoff</b>
+            <span className="bfp-mspec">Glance and acknowledge</span>
           </div>
         </div>
       </div>
@@ -152,10 +224,10 @@ export default function BotFacesPreview() {
         <div className="bfp-card">
           <div className="bfp-card-hd">
             <b>6-State Status Pill Strip</b>
-            <span>Elevated &amp; compact Pass 598 sidebar pills</span>
+            <span>Elevated &amp; compact sidebar pills</span>
           </div>
           <div className="bfp-pill-group">
-            <span className="bfp-pill-group-label">Elevated (Pass 597)</span>
+            <span className="bfp-pill-group-label">Elevated</span>
             <div className="bfp-pill-strip">
               <BotStatusPill state="thinking" role="chief_of_staff" label="Planning" />
               <BotStatusPill state="working" role="builder" label="Building app" />
@@ -167,7 +239,7 @@ export default function BotFacesPreview() {
             </div>
           </div>
           <div className="bfp-pill-group">
-            <span className="bfp-pill-group-label">Compact sidebar (Pass 598)</span>
+            <span className="bfp-pill-group-label">Compact sidebar</span>
             <div className="bfp-pill-strip">
               <BotStatusPill compact state="working" role="builder" label="Running" />
               <BotStatusPill compact state="thinking" role="chief_of_staff" label="Planning" />
@@ -194,7 +266,13 @@ export default function BotFacesPreview() {
                   <span className="bfp-scale-sz">{row.size}px</span>
                   <b>{row.label}</b>
                 </div>
-                <BotFace role={row.role} state={row.state} size={row.size} label={`${row.label} ${row.size}px`} />
+                <BotFace
+                  role={row.role}
+                  faceStyle={activeStyle}
+                  state={row.state}
+                  size={row.size}
+                  label={`${row.label} ${row.size}px`}
+                />
               </div>
             ))}
           </div>
@@ -204,14 +282,14 @@ export default function BotFacesPreview() {
       <div className="bfp-card">
         <div className="bfp-card-hd">
           <b>Custom Bot Roles</b>
-          <span>Any BotShape with accent or custom tint color</span>
+          <span>Custom glint/accent tint without rainbow-tinting the face</span>
         </div>
         <div className="bfp-custom-row">
-          <BotFace role="custom" size={40} state="idle" label="Default custom squircle" />
-          <BotFace role="custom" shape="hex" color="var(--tint-4)" size={40} state="thinking" label="Custom hex tint" />
-          <BotFace role="custom" shape="diamond" color="var(--tint-5)" size={40} state="working" label="Custom diamond tint" />
-          <BotFace role="custom" shape="shield" color="var(--tint-3)" size={40} state="waiting" label="Custom shield waiting" />
-          <BotFace role="custom" shape="cloud" color="var(--tint-0)" size={40} state="failed" label="Custom cloud failed" />
+          <BotFace role="custom" faceStyle={activeStyle} size={40} state="idle" label="Default custom" />
+          <BotFace role="custom" faceStyle={activeStyle} color="var(--tint-4)" size={40} state="thinking" label="Custom violet glint" />
+          <BotFace role="custom" faceStyle={activeStyle} color="var(--tint-5)" size={40} state="working" label="Custom cyan glint" />
+          <BotFace role="custom" faceStyle={activeStyle} color="var(--tint-3)" size={40} state="waiting" label="Custom emerald waiting" />
+          <BotFace role="custom" faceStyle={activeStyle} color="var(--tint-0)" size={40} state="failed" label="Custom failed" />
         </div>
       </div>
     </section>

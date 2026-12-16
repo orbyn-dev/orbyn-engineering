@@ -1,0 +1,53 @@
+// Front door: the only module other features and app import from plugins.
+export { PluginsPage } from "./PluginsPage";
+export { PluginAliasBanner, type PluginAliasBannerProps } from "./ui/PluginAliasBanner";
+export { BrowserProfilesPanel } from "./surfaces/BrowserProfilesPanel";
+export { SemStatusPanel, type SemStatusPanelProps } from "./surfaces/SemStatusPanel";
+export {
+  ApiFailure,
+  api,
+  clearBrowserProfile,
+  createBrowserProfile,
+  deleteBrowserProfile,
+  deviceTools,
+  listBrowserProfiles,
+  renameBrowserProfile,
+  semStatus,
+} from "./api";
+export {
+  PERMISSIONS_UPDATED_EVENT,
+  isPermissionsBridgeAvailable,
+  openPermissionPane,
+  readPermissionsGuideStatus,
+  startPermissionsPoll,
+  stopPermissionsPoll,
+  subscribePermissionsUpdates,
+  type PermissionPane,
+  type PermissionPaneStatus,
+  type PermissionsGuideStatus,
+} from "./state/permissionsBridge";
+export {
+  resetPluginsStore,
+  usePluginsStore,
+  type PluginsState,
+} from "./state/pluginsStore";
+export type {
+  AppConsentDecision,
+  AppConsentGrant,
+  ComputerAction,
+  ComputerHistoryEntry,
+  ComputerMode,
+  ComputerResult,
+  ComputerStatus,
+  ComputerUseConfig,
+  PluginDescriptor,
+  PluginGroup,
+  PluginToggleRequest,
+  PluginsOverview,
+  SystemPermissionStatus,
+  UpsertAppConsentGrantRequest,
+  VoiceConfig,
+  VoiceEngineKind,
+  VoiceStatus,
+  VoiceTranscriptEvent,
+} from "../../api/types";

@@ -36,9 +36,10 @@ impl ProjectCrewStore {
         settings: &CrewGlobalSettings,
         actor: &str,
     ) -> Result<CrewGlobalSettings> {
-        validate_global_settings(settings)?;
-        self.store.save_crew_global_settings(settings, actor)?;
-        Ok(settings.clone())
+        let mut normalized = settings.clone();
+        validate_global_settings(&self.store, &mut normalized)?;
+        self.store.save_crew_global_settings(&normalized, actor)?;
+        Ok(normalized)
     }
 
     /// Reads the stored profile or returns a fresh `Unconfigured` profile.
@@ -213,7 +214,7 @@ impl ProjectCrewStore {
         }
         // Enforce StrictDepthOne.
         profile.max_depth = CREW_MAX_DEPTH;
-        validate_bot_roster(&profile.roster)?;
+        validate_bot_roster(&self.store, &mut profile.roster)?;
 
         if profile.state == ProjectCrewProfileState::Ready
             && !profile.roster.iter().any(|b| b.enabled)

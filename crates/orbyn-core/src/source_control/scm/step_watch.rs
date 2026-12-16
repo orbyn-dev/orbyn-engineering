@@ -1,4 +1,6 @@
 //! Observe structured CI receipts only. No comments, tool calls, prompts or worker starts.
+mod decisions;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -334,7 +336,21 @@ impl Core {
             return Err(changed());
         }
         apply(&mut row, sample);
-        self.store.record_step_watch(row)
+        let crew = if self.config.crew_preview && row.card.coverage != "revoked" {
+            Some(self.watch_decisions(&row.card).await)
+        } else {
+            None
+        };
+        if !self.step_polling() {
+            return Err(changed());
+        }
+        let (card, event) = self
+            .store
+            .record_step_and_observation(row, crew.as_deref())?;
+        if let Some(event) = event {
+            self.route_observation(&event, &[])?;
+        }
+        Ok(card)
     }
 
     pub(super) async fn observe_steps(&self) {

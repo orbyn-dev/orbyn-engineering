@@ -6,8 +6,10 @@ import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { FlowTaskRow } from "../../../generated/FlowTaskRow";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import {
+  isBotFaceStyle,
   isBotFailed,
   isBotWaitingApproval,
+  type BotFaceStyle,
   type BotRole as CanonicalBotRole,
   type BotState,
 } from "../bot-faces";
@@ -43,6 +45,7 @@ export interface ActivityBot {
   name: string;
   role: BotRole;
   botRole: CanonicalBotRole;
+  faceStyle?: BotFaceStyle;
   status: PlainStatusKey;
   summary: string | null;
 }
@@ -55,6 +58,7 @@ export interface ActivityItem {
   threadId: string | null;
   role: BotRole;
   botRole: CanonicalBotRole;
+  faceStyle?: BotFaceStyle;
   roleLabel: string;
   botName: string;
   title: string;
@@ -131,7 +135,9 @@ function reportedBots(threadId: string, bots: readonly DelegatedBotSummary[]): A
       id: bot.bot_id, threadId, workerThreadId: bot.worker_thread_id,
       reportedTaskId: bot.thread_id === threadId ? bot.active_task_id : null,
       name: friendlyBotName(looksLikeInternalId(bot.bot_name) ? null : bot.bot_name, botRole),
-      role, botRole, status,
+      role, botRole,
+      faceStyle: isBotFaceStyle(bot.face_style) ? bot.face_style : "mochi",
+      status,
       summary: formatScrubbedError(status === "failed" ? bot.last_error : status === "done" ? bot.last_summary : bot.status_label),
     };
   });
@@ -210,6 +216,7 @@ export function buildActivityItems(
           bots,
           role,
           botRole,
+          faceStyle: owner?.faceStyle,
           roleLabel: botName,
           botName,
           title: friendlyTaskTitle(task.name, "Team task"),
@@ -278,6 +285,7 @@ export function buildActivityItems(
           threadId: null,
           role,
           botRole,
+          faceStyle: run.task_id && byTask.get(run.task_id)?.length === 1 ? byTask.get(run.task_id)![0]!.faceStyle : undefined,
           roleLabel: botName,
           botName,
           title: friendlyTaskTitle(crew?.name ?? run.id, "Background review"),
@@ -321,6 +329,7 @@ export function buildActivityItems(
         threadId: reports.every((entry) => entry.threadId === threadId) ? threadId : null,
         role,
         botRole,
+        faceStyle: shared ? undefined : report.faceStyle,
         roleLabel: botName,
         botName,
         title: friendlyTaskTitle(threadTitle, (!shared && statusText) || `${botName} session`),

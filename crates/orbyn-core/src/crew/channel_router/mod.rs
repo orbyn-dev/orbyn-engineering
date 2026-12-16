@@ -222,6 +222,10 @@ impl ThreadChannelService {
         if queued_items.is_empty() {
             return;
         }
+        let default_face_style = store
+            .crew_global_settings()
+            .map(|g| g.default_face_style)
+            .unwrap_or_default();
         let mut profiles: HashMap<String, ProjectCrewProfile> = HashMap::new();
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
         for item in queued_items {
@@ -240,12 +244,14 @@ impl ThreadChannelService {
                     name: item.bot_id.clone(),
                     role: CrewBotRole::Custom,
                     face_shape: orbyn_contracts::BotFaceShape::Circle,
+                    face_style: default_face_style,
                     face_color: "#64748B".to_owned(),
                     provider: item.provider.clone().unwrap_or_default(),
                     model: item.model.clone().unwrap_or_else(|| "default".to_owned()),
                     effort: item.effort.unwrap_or_default(),
                     worktree_isolated: item.is_writer,
                     enabled: true,
+                    skill_profile: None,
                 });
             let builder_root = is_builder_writer(&cfg);
             if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {

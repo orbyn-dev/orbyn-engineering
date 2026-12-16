@@ -1,6 +1,6 @@
 import {
   Archive, Blocks, Bot, Brain, CalendarClock, ChartColumn, CircleUserRound, Clock, Cpu, FlaskConical, Folder, FolderTree, GitBranch,
-  GitPullRequest, Globe, Info, KeyRound, Keyboard, List, MessageSquare, Palette, Plug, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
+  GitPullRequest, Globe, Info, KeyRound, Keyboard, List, MessageSquare, Palette, Plug, Puzzle, SlidersHorizontal, Sparkles, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { SettingsSection } from "../../../product/state/route";
 
@@ -23,6 +23,7 @@ export const destinations = [
   { name: "usage", label: "Usage", group: "Account & usage", keywords: "limits quota costs", icon: ChartColumn },
   { name: "tasks", label: "Scheduled tasks", group: "Crew & automation", keywords: "schedule work tasks jobs", icon: Clock },
   { name: "archive", label: "Archive", group: "Chat & Code", keywords: "history restore archived conversations", icon: Archive },
+  { name: "plugins", label: "Plugins", group: "Connections & access", keywords: "voice computer use snap shot mcp connectors beta", icon: Puzzle },
 ] as const;
 
 /** Each page's icon in the side panel: one family, one stroke, no icon twice. */

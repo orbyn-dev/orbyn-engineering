@@ -1,6 +1,6 @@
 //! Pure Crew domain modules: state machines, queues, drain, wake, goals,
 //! blast/shell safety scanners, routing/scoring/filters, lifecycle/guardrails,
-//! and pure check_kinds/futures/backtest/capacity/oracle helpers.
+//! and pure check_kinds/counterexamples/futures/backtest/capacity/oracle helpers.
 
 pub mod autopilot;
 pub mod background;
@@ -12,6 +12,7 @@ pub mod channel_router;
 pub mod channel_wake;
 pub mod check_kinds;
 pub mod checks;
+pub mod counterexamples;
 pub mod escapes;
 pub mod flow;
 pub mod futures;

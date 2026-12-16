@@ -24,6 +24,7 @@ import { useConnection } from "../../../product/state/connection";
 import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useEngineHostCrashes } from "../../enginehost";
+import { PluginAliasBanner } from "../../plugins";
 import { useHostProcesses } from "../engineHost/HostProcesses";
 import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
 import { ServiceProcesses } from "./Processes";
@@ -451,6 +452,11 @@ export function MaintenanceSection() {
             : <NativeButton size="sm" disabled={offline} onClick={() => void check()}>Check for updates</NativeButton>}
         </SettingRow>
         <SemStatusCard />
+        <PluginAliasBanner
+          route={{ name: "plugins", plugin: "sem" }}
+          label="Semantic Code (sem)"
+          prefix="Open in Plugins"
+        />
         <UpdateTrack
           app={app}
           settings={settings.data ?? undefined}

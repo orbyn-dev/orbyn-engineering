@@ -1,5 +1,6 @@
 import { settingsLabel } from "../settingsSearch";
 import { useUi } from "../../../product/state/ui";
+import { PluginAliasBanner } from "../../plugins";
 import { SettingGroup } from "../rows/SettingRow";
 import { Toggle } from "./parts";
 
@@ -8,6 +9,7 @@ export function LabsSection() {
   const setPrefs = useUi((state) => state.setPrefs);
   return (
     <>
+      <PluginAliasBanner route={{ name: "plugins", plugin: "labs" }} label="Labs" />
       <SettingGroup title="Legacy">
         <Toggle
           title={settingsLabel("labs-context-window-indicator")}

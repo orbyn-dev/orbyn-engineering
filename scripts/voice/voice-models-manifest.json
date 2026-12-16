@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "packs": [
+    {
+      "id": "silero-vad-v5",
+      "name": "Silero VAD v5",
+      "description": "Lightweight neural voice activity detector (~2.3 MB) used for speech/silence segmentation.",
+      "required": true,
+      "default": true,
+      "approx_size_mb": 2,
+      "release_url": "https://github.com/snakers4/silero-vad/releases/tag/v5.1.2",
+      "files": [
+        {
+          "relative_path": "silero_vad.onnx",
+          "role": "vad",
+          "url": "https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx",
+          "size_bytes": 2327524,
+          "sha256": "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f"
+        }
+      ]
+    },
+    {
+      "id": "sherpa-zipformer-en-int8",
+      "name": "Sherpa-ONNX Streaming Zipformer English (int8)",
+      "description": "Default offline streaming English transducer model (~73 MB int8 quantized).",
+      "required": true,
+      "default": true,
+      "approx_size_mb": 73,
+      "release_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2",
+      "files": [
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-en-2023-06-26/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+          "role": "encoder",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+          "size_bytes": 71083163,
+          "sha256": "563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1"
+        },
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-en-2023-06-26/decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+          "role": "decoder",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+          "size_bytes": 1307236,
+          "sha256": "98da299f471e38bb4e1a8df579b8cc9122d6039576a77e357b3c60f17dd83b02"
+        },
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-en-2023-06-26/joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+          "role": "joiner",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+          "size_bytes": 259335,
+          "sha256": "d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297"
+        },
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-en-2023-06-26/tokens.txt",
+          "role": "tokens",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/tokens.txt",
+          "size_bytes": 5048,
+          "sha256": "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb"
+        }
+      ]
+    },
+    {
+      "id": "sherpa-zipformer-bilingual-zh-en-int8",
+      "name": "Sherpa-ONNX Streaming Zipformer Bilingual ZH+EN (int8)",
+      "description": "Optional offline streaming Chinese + English bilingual transducer model (opt-in via --bilingual).",
+      "required": false,
+      "default": false,
+      "approx_size_mb": 190,
+      "release_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20.tar.bz2",
+      "files": [
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/encoder-epoch-99-avg-1.int8.onnx",
+          "role": "encoder",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/main/encoder-epoch-99-avg-1.int8.onnx",
+          "size_bytes": 181895032,
+          "sha256": "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b"
+        },
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/decoder-epoch-99-avg-1.onnx",
+          "role": "decoder",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/main/decoder-epoch-99-avg-1.onnx",
+          "size_bytes": 13876452,
+          "sha256": "2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d"
+        },
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/joiner-epoch-99-avg-1.int8.onnx",
+          "role": "joiner",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/main/joiner-epoch-99-avg-1.int8.onnx",
+          "size_bytes": 3228404,
+          "sha256": "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0"
+        },
+        {
+          "relative_path": "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tokens.txt",
+          "role": "tokens",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/main/tokens.txt",
+          "size_bytes": 56317,
+          "sha256": "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3"
+        }
+      ]
+    }
+  ]
+}

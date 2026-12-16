@@ -444,24 +444,28 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         name: "Builder".into(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: "codex".into(),
         model: "default".into(),
         effort: BotEffort::High,
         worktree_isolated: true,
         enabled: true,
+        skill_profile: None,
     };
     let reviewer = CrewBotConfig {
         id: "reviewer".into(),
         name: "Reviewer".into(),
         role: CrewBotRole::Reviewer,
         face_shape: BotFaceShape::Hex,
+        face_style: Default::default(),
         face_color: "#22C55E".into(),
         provider: "claude".into(),
         model: "default".into(),
         effort: BotEffort::High,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let profile = ProjectCrewProfile {
         project_id: project.clone(),

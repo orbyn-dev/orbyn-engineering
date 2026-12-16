@@ -19,6 +19,7 @@ pub(crate) struct CrewRuntime {
     pub(crate) lease_grants: tokio::sync::Mutex<()>,
     /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
     pub(crate) run_signing_lock: Mutex<()>,
+    pub(crate) takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
     /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
     pub(crate) browser_host: Mutex<Option<Arc<dyn crate::crew::BrowserHost>>>,
     /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
@@ -43,6 +44,8 @@ pub(crate) struct CrewRuntime {
     pub(crate) channel_runs: Arc<Mutex<crate::crew::channel_runner::ChannelRunRegistry>>,
     /// Crew Preview: serialises persisting `ChannelWakeCoordinator` snapshots to SQLite.
     pub(crate) wake_persist_lock: Arc<Mutex<()>>,
+    /// Counterexamples: the approved runner, cached capabilities and per-run cancellation.
+    pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
 }
 
 impl CrewRuntime {
@@ -89,6 +92,7 @@ impl CrewRuntime {
             brief_starts: Mutex::new(HashMap::new()),
             lease_grants: tokio::sync::Mutex::new(()),
             run_signing_lock: Mutex::new(()),
+            takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
             browser_host: Mutex::new(None),
             bus: crate::crew::Bus::default(),
             autopilot: crate::crew::Autopilot::default(),
@@ -101,6 +105,7 @@ impl CrewRuntime {
             drain_lock: tokio::sync::Mutex::new(()),
             channel_runs,
             wake_persist_lock,
+            counterexamples: Default::default(),
         })
     }
 }

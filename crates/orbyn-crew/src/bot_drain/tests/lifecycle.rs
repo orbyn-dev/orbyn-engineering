@@ -150,7 +150,7 @@ fn strict_depth_one_allows_task_lead_to_spawn_helper_and_blocks_recursion() {
 
 #[test]
 fn sub_worker_inherits_parent_crew_bot_provider_model_effort_and_honors_override() {
-    use orbyn_contracts::{BotFaceShape, CrewBotRole};
+    use orbyn_contracts::{BotFaceShape, BotFaceStyle, CrewBotRole};
 
     let sched = BotDrainScheduler::new();
     let parent_builder = CrewBotConfig {
@@ -158,12 +158,14 @@ fn sub_worker_inherits_parent_crew_bot_provider_model_effort_and_honors_override
         name: "Builder".to_owned(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: BotFaceStyle::default(),
         face_color: "#4F8EF7".to_owned(),
         provider: "codex".to_owned(),
         model: "gpt-5.3-codex".to_owned(),
         effort: BotEffort::High,
         worktree_isolated: true,
         enabled: true,
+        skill_profile: None,
     };
 
     // 1. Default inheritance from parent Crew Bot (not Chief of Staff).

@@ -26,12 +26,19 @@ mod audit;
 mod billing;
 pub mod code_runs;
 mod crew;
+pub mod crew_always_on;
+mod crew_continuity;
+pub mod crew_maintenance;
+pub mod crew_reality;
+pub mod crew_routines;
+mod crew_workspaces;
 mod db;
 mod devices;
 mod governance;
 mod hub;
 pub(crate) mod migrations;
 mod plan_preview_upgrade;
+mod plugins;
 mod projects;
 mod pulls;
 mod runs;
@@ -81,6 +88,7 @@ pub use hub::EventHub;
 /// the same list a start applies. Test support only: nothing in a normal build reads it.
 #[cfg(any(test, feature = "test-support"))]
 pub use migrations::MIGRATIONS;
+pub use plugins::StoredPluginState;
 pub use projects::issue_trackers as project_issue_trackers;
 pub use projects::library::{
     EnvSetFields, EnvSetRow, MAX_ENV_SETS, MAX_PROMPTS, MAX_WORKFLOWS, PromptFields, PromptRow,

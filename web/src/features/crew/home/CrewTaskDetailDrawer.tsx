@@ -9,7 +9,8 @@ import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, IconButton } from "../../../ui/controls";
-import { BotFace, type BotRole as CanonicalBotRole } from "../bot-faces";
+import { BotFace, type BotFaceStyle, type BotRole as CanonicalBotRole } from "../bot-faces";
+import { toCanonicalBotRole } from "./botRole";
 import { taskFinal } from "../flow/live/model";
 import { useFlowTask } from "../flow/live/useFlow";
 import { ConfirmWrite, WriteStatus } from "../writes/TaskWrite";
@@ -30,6 +31,7 @@ export interface CrewTaskDetailDrawerProps {
   projectId: string | null;
   threadId?: string | null;
   botRole?: CanonicalBotRole;
+  botFaceStyle?: BotFaceStyle;
   botName?: string;
   triggerEl?: HTMLElement | null;
   onClose(): void;
@@ -126,6 +128,7 @@ export function CrewTaskDetailDrawer({
   projectId,
   threadId,
   botRole,
+  botFaceStyle,
   botName,
   triggerEl,
   onClose,
@@ -134,6 +137,9 @@ export function CrewTaskDetailDrawer({
   const enabled = Boolean(taskId);
   const read = useFlowTask(taskId ?? "", enabled);
   const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const globalRoles = useCrewProfiles((state) => state.global.roles);
+  const globalDefaultFaceStyle = useCrewProfiles((state) => state.global.defaultFaceStyle);
   const uiAnimations = useUi((state) => state.botAnimations);
   const animated = uiAnimations && botAnimations !== "off";
   const remote = useConnection((state) => state.remote);
@@ -217,6 +223,17 @@ export function CrewTaskDetailDrawer({
     botRole ??
     inferCanonicalBotRole(botName ?? detail?.row.owner ?? detail?.row.kind, "builder");
   const resolvedBotName = friendlyBotName(botName ?? detail?.row.owner, resolvedRole);
+  const resolvedFaceStyle = botFaceStyle ?? (() => {
+    const roles = projectProfile && !projectProfile.useGlobalDefaults ? projectProfile.roles : globalRoles;
+    const match = roles.find((entry) =>
+      (botName && entry.name.toLowerCase() === botName.toLowerCase()) ||
+      toCanonicalBotRole(entry.role) === resolvedRole,
+    );
+    if (!match) return undefined;
+    return (projectProfile && !projectProfile.useGlobalDefaults) || match.faceStyle !== globalDefaultFaceStyle
+      ? match.faceStyle
+      : undefined;
+  })();
   const title =
     detail && !(read.status === "error" && missing)
       ? friendlyTaskTitle(detail.row.name, "Team task")
@@ -273,6 +290,7 @@ export function CrewTaskDetailDrawer({
           <div className="ch-drawer-title-group">
             <BotFace
               role={resolvedRole}
+              faceStyle={resolvedFaceStyle}
               phaseSeed={botName ?? detail?.row.owner ?? resolvedRole}
               state={read.status === "loading" ? "idle" : botStateForPlainStatus(plainStatus)}
               size={28}

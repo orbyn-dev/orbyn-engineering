@@ -71,6 +71,22 @@ pub enum BotFaceShape {
 }
 
 wire_enum! {
+/// Visual avatar style family for a Crew Bot Face (Direction 4 `Mochi` default).
+#[derive(Default)]
+pub enum BotFaceStyle {
+    #[default]
+    Mochi,
+    BabyBoss,
+    PeekABoo,
+    CapBaby,
+    CoffeeHoodie,
+    Doodle,
+    Pixel,
+    Ahoge,
+}
+}
+
+wire_enum! {
 /// Reasoning effort level assigned to a Crew bot.
 #[derive(Default)]
 pub enum BotEffort {
@@ -108,6 +124,9 @@ pub struct CrewBotConfig {
     #[serde(default)]
     pub face_shape: BotFaceShape,
     #[serde(default)]
+    #[ts(optional, as = "Option<BotFaceStyle>")]
+    pub face_style: BotFaceStyle,
+    #[serde(default)]
     pub face_color: String,
     pub provider: String,
     #[serde(default)]
@@ -118,7 +137,29 @@ pub struct CrewBotConfig {
     pub worktree_isolated: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skill_profile: Option<String>,
 }
+}
+
+impl Default for CrewBotConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            role: CrewBotRole::default(),
+            face_shape: BotFaceShape::default(),
+            face_style: BotFaceStyle::default(),
+            face_color: String::new(),
+            provider: String::new(),
+            model: String::new(),
+            effort: BotEffort::default(),
+            worktree_isolated: false,
+            enabled: true,
+            skill_profile: None,
+        }
+    }
 }
 
 wire! {
@@ -130,6 +171,9 @@ pub struct CrewGlobalSettings {
     pub auto_setup_new_projects: bool,
     #[serde(default)]
     pub bot_animations: BotAnimationMode,
+    #[serde(default)]
+    #[ts(optional, as = "Option<BotFaceStyle>")]
+    pub default_face_style: BotFaceStyle,
     #[serde(default)]
     pub default_roster: Vec<CrewBotConfig>,
     #[serde(default = "default_max_parallel_bots")]
@@ -163,6 +207,7 @@ impl Default for CrewGlobalSettings {
             default_thread_mode: CrewThreadMode::Team,
             auto_setup_new_projects: true,
             bot_animations: BotAnimationMode::Full,
+            default_face_style: BotFaceStyle::Mochi,
             default_roster: Vec::new(),
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
@@ -266,5 +311,31 @@ mod tests {
         let parsed: ProjectCrewProfile = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.work_mode, CrewWorkMode::Parallel);
         assert_eq!(parsed, profile);
+    }
+
+    #[test]
+    fn bot_face_style_wire_names_and_legacy_defaults() {
+        let expected = [
+            (BotFaceStyle::Mochi, r#""mochi""#),
+            (BotFaceStyle::BabyBoss, r#""baby_boss""#),
+            (BotFaceStyle::PeekABoo, r#""peek_a_boo""#),
+            (BotFaceStyle::CapBaby, r#""cap_baby""#),
+            (BotFaceStyle::CoffeeHoodie, r#""coffee_hoodie""#),
+            (BotFaceStyle::Doodle, r#""doodle""#),
+            (BotFaceStyle::Pixel, r#""pixel""#),
+            (BotFaceStyle::Ahoge, r#""ahoge""#),
+        ];
+        for (style, wire) in expected {
+            assert_eq!(serde_json::to_string(&style).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<BotFaceStyle>(wire).unwrap(), style);
+        }
+
+        let legacy_bot: CrewBotConfig =
+            serde_json::from_str(r#"{"id":"builder","name":"Builder","provider":"codex"}"#)
+                .unwrap();
+        assert_eq!(legacy_bot.face_style, BotFaceStyle::Mochi);
+
+        let legacy_settings: CrewGlobalSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy_settings.default_face_style, BotFaceStyle::Mochi);
     }
 }

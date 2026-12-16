@@ -1,3 +1,4 @@
+mod fallback;
 mod launch;
 mod outcome;
 
@@ -140,6 +141,23 @@ impl Core {
                 );
                 continue;
             };
+
+            // No driver has received this item. Later failures cannot use this path.
+            let mut item = item;
+            if let Err(reason) = self
+                .apply_worker_hold(project_id, bot_cfg, &mut item, &statuses)
+                .await
+            {
+                self.fail_acquiring(
+                    &thread_id,
+                    project_id,
+                    &bot_id,
+                    &item.task_id,
+                    Some(bot_cfg),
+                    &reason,
+                );
+                continue;
+            }
 
             let provider = item
                 .provider
@@ -439,12 +457,13 @@ impl Core {
         })
     }
 
-    pub(super) fn find_reusable_child_thread(
+    pub(in crate::crew) fn find_reusable_child_thread(
         &self,
         parent_thread_id: &str,
         bot_id: &str,
         expected_engine: &str,
         expected_cwd: &str,
+        expected_skill_profile: Option<&str>,
     ) -> Option<Thread> {
         let key = (parent_thread_id.to_owned(), bot_id.to_owned());
         let cached_id = {
@@ -492,6 +511,7 @@ impl Core {
             if !archived
                 && thread.engine == expected_engine
                 && thread.cwd == expected_cwd
+                && thread.skill_profile.as_deref() == expected_skill_profile
                 && thread.active_run.is_none()
             {
                 let mut reg = self

@@ -12,3 +12,6 @@ dist/
 # Python bytecode from the repository scripts
 __pycache__/
 *.pyc
+
+# Binary ONNX voice model weights are downloaded via scripts/voice/prepare-voice-models.sh and never committed
+desktop/src-tauri/resources/models/voice/

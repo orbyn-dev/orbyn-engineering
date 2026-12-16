@@ -2,10 +2,12 @@
 //! This group holds the router, the task lifecycle, the verifier, the bus and the tools; the protocol's objects are in
 //! `orbyn-contracts` and their tables in `store`.
 
+pub mod always_on;
 mod autopilot;
 mod background;
 pub mod backtest;
 pub use orbyn_crew::bot_drain;
+pub mod briefing;
 mod bus;
 pub(crate) mod capacity;
 pub mod channel_router;
@@ -13,6 +15,8 @@ pub(crate) mod channel_runner;
 pub(crate) use orbyn_crew::channel_wake;
 mod check_kinds;
 mod classes;
+pub mod continuity;
+pub mod counterexamples;
 pub mod decisions;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
@@ -21,16 +25,21 @@ mod flow;
 pub mod futures;
 pub(crate) mod goal;
 pub(crate) mod goal_delivery;
+pub mod maintenance;
 mod ops;
 pub mod oracle;
 pub mod profile;
+pub mod reality;
 pub mod rerun;
 mod review;
+pub mod routines;
 mod routing;
+pub mod skills;
 mod start;
 mod task_lifecycle;
 mod verification;
 mod workspace;
+pub mod workspaces;
 
 pub use background::triggers;
 #[allow(unused_imports)]
