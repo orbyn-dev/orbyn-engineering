@@ -161,6 +161,11 @@ impl RunManager {
                 resume: resume.as_deref(),
             },
         )?;
+        // An external OpenCode server cannot carry a confinement prefix, so a server-URL
+        // connection is refused before admission with a plain explanation rather than a
+        // generic host error after the worker starts.
+        let server_url = crate::agents::run_server_url(&self.store, &thread.engine)?;
+        crate::agents::refuse_confined_server_url(server_url.as_deref(), confine.is_some())?;
         // A process started ahead of this turn was not started under the restriction.
         let crew_task = self
             .store
@@ -435,7 +440,7 @@ impl RunManager {
             options: chosen.options.clone(),
             resume,
             mcp_url,
-            server_url: crate::agents::run_server_url(&self.store, &thread.engine)?,
+            server_url,
             run_dir: run_dir.to_path_buf(),
             confine,
             crew_task,

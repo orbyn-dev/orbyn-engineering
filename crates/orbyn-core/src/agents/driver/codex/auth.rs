@@ -505,7 +505,17 @@ fn map_login_error(method: CodexAuthMethod, err: &CoreError) -> CoreError {
 impl super::CodexDriver {
     /// This driver as a named connection, with the connection's environment and bound
     /// keychain secrets for its CLI process.
-    pub(super) fn named(&self, instance: &ProviderInstance, env: Vec<(String, String)>) -> Self {
+    pub(super) fn named(
+        &self,
+        instance: &ProviderInstance,
+        env: crate::agents::driver::InstanceEnv,
+    ) -> Self {
+        let keep_plain = |pairs: Vec<(String, String)>| -> Vec<(String, String)> {
+            pairs
+                .into_iter()
+                .filter(|(key, _)| !crate::agents::engines::instances::is_endpoint_env_key(key))
+                .collect()
+        };
         Self {
             program: instance.program.clone().unwrap_or(self.program.clone()),
             sandbox: self.sandbox.clone(),
@@ -518,8 +528,24 @@ impl super::CodexDriver {
                 .data_dir
                 .as_deref()
                 .map(|dir| shadow_home_dir(dir, &instance.id)),
-            launch_env: env,
+            launch_env: keep_plain(env.plain),
+            launch_secrets: keep_plain(env.secrets),
+            base_url: crate::agents::providers::instance_store::declared_endpoint(instance),
         }
+    }
+
+    /// The connection's spawn environment for a Codex process: plain settings always, bound
+    /// keychain secrets only while unconfined, and the declared server URL as the only
+    /// endpoint when the connection sets one. Never logged.
+    pub(super) fn instance_spawn_env(&self, confined: bool) -> Vec<(String, String)> {
+        let mut env = self.launch_env.clone();
+        if !confined {
+            env.extend(self.launch_secrets.iter().cloned());
+        }
+        if let Some(url) = self.base_url.as_deref() {
+            env.push(("OPENAI_BASE_URL".into(), url.to_owned()));
+        }
+        env
     }
 }
 

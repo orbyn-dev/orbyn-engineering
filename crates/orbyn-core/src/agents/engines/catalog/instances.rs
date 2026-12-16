@@ -66,6 +66,24 @@ pub fn is_secret_like_env_key(key: &str) -> bool {
         || SECRET_SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
 }
 
+/// Endpoint-selecting environment variables a native CLI honours. A connection declares its
+/// endpoint as `base_url`/`server_url` so the credential binding covers it; these names cannot
+/// appear in plain `environment`, and any legacy occurrence is stripped before spawning.
+const ENDPOINT_ENV_KEYS: &[&str] = &[
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_URL",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_BASE",
+    "OPENCODE_SERVER_URL",
+];
+
+/// Returns `true` when an environment variable name would choose the endpoint a provider
+/// talks to, bypassing the connection's declared endpoint and credential binding.
+pub(crate) fn is_endpoint_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    ENDPOINT_ENV_KEYS.contains(&upper.as_str())
+}
+
 pub const PREFERENCE: &str = "provider_instances";
 /// An instance supplies its command directly, without creating a second engine.
 pub const LOCAL_ACP_DRIVER: &str = "_local_acp";
@@ -230,6 +248,11 @@ fn check_extended_fields(id: &str, instance: &ProviderInstance) -> Result<()> {
                 "{id} cannot store secret-like variable {key} in plain configuration; use instance secrets."
             )));
         }
+        if is_endpoint_env_key(key) {
+            return Err(CoreError::Invalid(format!(
+                "{id} cannot set endpoint variable {key} in plain configuration; set the connection's base URL or server URL instead so its credential binding covers the endpoint."
+            )));
+        }
         if value.len() > MAX_ENV_VALUE || value.contains('\0') {
             return Err(CoreError::Invalid(format!(
                 "{id} has an invalid value for environment variable {key}."
@@ -278,7 +301,7 @@ fn check_extended_fields(id: &str, instance: &ProviderInstance) -> Result<()> {
     Ok(())
 }
 
-fn valid_server_url(url: &str) -> bool {
+pub(crate) fn valid_server_url(url: &str) -> bool {
     if url.is_empty()
         || url.len() > MAX_SERVER_URL
         || url.chars().any(|c| c.is_whitespace() || c.is_control())

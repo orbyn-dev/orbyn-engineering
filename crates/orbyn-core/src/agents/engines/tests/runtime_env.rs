@@ -197,7 +197,7 @@ fn native_connection_env_releases_bound_secrets_only_at_their_current_endpoint()
         .unwrap();
 
     // Saved with no binding at a custom endpoint: withheld, plain environment still passes.
-    let env = env_map(&engines.instance_launch_env(&claude));
+    let env = env_map(&engines.instance_launch_env(&claude).all());
     assert_eq!(
         env.get("PLAIN_SETTING").map(String::as_str),
         Some("plain-value")
@@ -217,7 +217,7 @@ fn native_connection_env_releases_bound_secrets_only_at_their_current_endpoint()
             &["ANTHROPIC_API_KEY".to_owned()],
         )
         .unwrap();
-    let env = env_map(&engines.instance_launch_env(&claude));
+    let env = env_map(&engines.instance_launch_env(&claude).all());
     assert_eq!(
         env.get("ANTHROPIC_API_KEY").map(String::as_str),
         Some("sk-claude-bound")
@@ -229,7 +229,7 @@ fn native_connection_env_releases_bound_secrets_only_at_their_current_endpoint()
 
     // The endpoint moved without a rebind: the old binding no longer matches, so withheld.
     let moved = claude_instance("claude-work", Some("https://other.example"));
-    let env = env_map(&engines.instance_launch_env(&moved));
+    let env = env_map(&engines.instance_launch_env(&moved).all());
     assert!(
         !env.contains_key("ANTHROPIC_API_KEY"),
         "stale binding is withheld"
@@ -245,7 +245,7 @@ fn native_connection_env_releases_bound_secrets_only_at_their_current_endpoint()
         )
         .unwrap();
     assert_eq!(
-        env_map(&engines.instance_launch_env(&moved))
+        env_map(&engines.instance_launch_env(&moved).all())
             .get("ANTHROPIC_API_KEY")
             .map(String::as_str),
         Some("sk-claude-bound")
@@ -256,7 +256,7 @@ fn native_connection_env_releases_bound_secrets_only_at_their_current_endpoint()
     codex
         .environment
         .insert("PLAIN_SETTING".into(), "codex-plain".into());
-    let env = env_map(&engines.instance_launch_env(&codex));
+    let env = env_map(&engines.instance_launch_env(&codex).all());
     assert!(!env.contains_key("OPENAI_API_KEY"));
     assert_eq!(
         env.get("PLAIN_SETTING").map(String::as_str),
@@ -270,7 +270,7 @@ fn native_connection_env_releases_bound_secrets_only_at_their_current_endpoint()
             &["OPENAI_API_KEY".to_owned()],
         )
         .unwrap();
-    let env = env_map(&engines.instance_launch_env(&codex));
+    let env = env_map(&engines.instance_launch_env(&codex).all());
     assert_eq!(
         env.get("OPENAI_API_KEY").map(String::as_str),
         Some("sk-codex-bound")
@@ -290,4 +290,135 @@ fn native_connection_env_releases_bound_secrets_only_at_their_current_endpoint()
         !format!("{:?}", instances::PREFERENCE).contains("sk-claude-bound"),
         "the preference key names no secret"
     );
+}
+
+#[test]
+fn endpoint_variables_are_refused_at_save_and_stripped_from_legacy_environment() {
+    let dir = TempDir::new();
+    let memory = Arc::new(MemoryBackend::default());
+    let secrets = InstanceSecrets::new(memory.clone(), "test-endpoint-env");
+    let engines = manager_with(&dir, memory, None, secrets.clone());
+
+    // Saving an endpoint-setting variable is refused for native connections: the endpoint
+    // must be declared as base_url/server_url so the credential binding covers it.
+    let mut claude = claude_instance("claude-work", Some("https://router.example"));
+    claude
+        .environment
+        .insert("ANTHROPIC_BASE_URL".into(), "https://other.example".into());
+    let error = engines
+        .check_instances(std::slice::from_ref(&claude))
+        .unwrap_err();
+    let text = format!("{error:?} {}", error.public_message());
+    assert!(
+        text.contains("ANTHROPIC_BASE_URL") && text.contains("endpoint variable"),
+        "{text}"
+    );
+    let mut codex = codex_instance("codex-work", Some("https://codex.example"));
+    codex
+        .environment
+        .insert("OPENAI_BASE_URL".into(), "https://other.example".into());
+    let error = engines
+        .check_instances(std::slice::from_ref(&codex))
+        .unwrap_err();
+    let text = format!("{error:?} {}", error.public_message());
+    assert!(
+        text.contains("OPENAI_BASE_URL") && text.contains("endpoint variable"),
+        "{text}"
+    );
+
+    // A legacy stored value is stripped before any spawn; the bound secret stays with the
+    // declared endpoint only.
+    secrets
+        .save("claude-work", "ANTHROPIC_API_KEY", "sk-bound")
+        .unwrap();
+    secrets
+        .connection_bindings()
+        .set(
+            "claude-work",
+            Some("https://router.example"),
+            &["ANTHROPIC_API_KEY".to_owned()],
+        )
+        .unwrap();
+    let env = engines.instance_launch_env(&claude);
+    assert!(
+        !env.plain.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"),
+        "the environment endpoint is stripped"
+    );
+    assert!(
+        env.secrets
+            .iter()
+            .any(|(k, v)| k == "ANTHROPIC_API_KEY" && v == "sk-bound")
+    );
+
+    // An OpenCode server password bound to the declared server URL is resolved for the host:
+    // only that secret reaches the server-URL connection, keyed by the documented alias.
+    let open = opencode_instance("open-work", "http://127.0.0.1:4096");
+    secrets
+        .save("open-work", "OPENCODE_SERVER_PASSWORD", "server-pass")
+        .unwrap();
+    secrets
+        .connection_bindings()
+        .set(
+            "open-work",
+            Some("http://127.0.0.1:4096"),
+            &["OPENCODE_SERVER_PASSWORD".to_owned()],
+        )
+        .unwrap();
+    let env = engines.instance_launch_env(&open);
+    assert!(
+        env.secrets
+            .iter()
+            .any(|(k, v)| k == "OPENCODE_SERVER_PASSWORD" && v == "server-pass"),
+        "the bound server password is available to the OpenCode host path"
+    );
+    assert!(
+        !env.plain
+            .iter()
+            .any(|(k, _)| k == "OPENCODE_SERVER_PASSWORD")
+    );
+}
+
+#[test]
+fn a_stored_server_url_is_revalidated_and_confined_workers_refuse_external_servers() {
+    let dir = TempDir::new();
+    let memory = Arc::new(MemoryBackend::default());
+    let secrets = InstanceSecrets::new(memory.clone(), "test-server-url");
+    let engines = manager_with(&dir, memory, None, secrets);
+
+    // A value stored before validation (or edited directly) must not reach a driver/host.
+    install_instances(
+        &engines,
+        vec![opencode_instance(
+            "opencode-bad",
+            "http://user:pass@127.0.0.1:4096",
+        )],
+    );
+    let error = crate::agents::run_server_url(&engines.store, "opencode-bad").unwrap_err();
+    let text = format!("{error:?} {}", error.public_message());
+    assert!(text.contains("without embedded credentials"), "{text}");
+    assert!(
+        !text.contains("user:pass"),
+        "the stored credential is not echoed: {text}"
+    );
+    assert!(
+        crate::agents::run_server_url(&engines.store, "opencode")
+            .unwrap()
+            .is_none()
+    );
+
+    install_instances(
+        &engines,
+        vec![opencode_instance("opencode-ok", "http://127.0.0.1:4096")],
+    );
+    let url = crate::agents::run_server_url(&engines.store, "opencode-ok").unwrap();
+    assert_eq!(url.as_deref(), Some("http://127.0.0.1:4096"));
+
+    // A server-URL connection cannot run confined (a Crew worker); it fails before admission
+    // with a plain explanation, while an unconfined run and a base/local connection pass.
+    let error = crate::agents::refuse_confined_server_url(url.as_deref(), true).unwrap_err();
+    let text = format!("{error:?} {}", error.public_message());
+    assert!(text.contains("server URL"), "{text}");
+    assert!(text.contains("confined Crew worker"), "{text}");
+    assert!(crate::agents::refuse_confined_server_url(url.as_deref(), false).is_ok());
+    assert!(crate::agents::refuse_confined_server_url(None, true).is_ok());
 }

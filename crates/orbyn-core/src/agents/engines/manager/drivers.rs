@@ -322,9 +322,9 @@ impl EngineManager {
             engine.args.extend(instance.args.iter().cloned());
             engine.args.extend(instance.launch_args.iter().cloned());
             let inner: Arc<dyn EngineDriver> = Arc::new(
-                AcpDriver::known(engine.clone(), known).with_launch_env(launch_env.clone()),
+                AcpDriver::known(engine.clone(), known).with_launch_env(launch_env.plain.clone()),
             );
-            return Ok(hub.wrap_opencode(inner, engine.target.clone()));
+            return Ok(hub.wrap_opencode(inner, engine.target.clone(), launch_env));
         }
         // An executable override for this connection (or its family) wins over the
         // instance's own program field and the engine default.
@@ -357,9 +357,12 @@ impl EngineManager {
                 target,
                 args,
             };
-            let rust: Arc<dyn EngineDriver> =
-                Arc::new(AcpDriver::new(engine.clone()).with_launch_env(launch_env.clone()));
-            return Ok(self.hosted_with_env(rust, &engine, None, launch_env));
+            let rust: Arc<dyn EngineDriver> = Arc::new(
+                AcpDriver::new(engine.clone())
+                    .with_launch_env(launch_env.plain.clone())
+                    .with_launch_secrets(launch_env.secrets.clone()),
+            );
+            return Ok(self.hosted_with_env(rust, &engine, None, launch_env.all()));
         }
         let base =
             base.ok_or_else(|| CoreError::NotFound(format!("engine {}", instance.driver)))?;
@@ -396,7 +399,7 @@ impl EngineManager {
                 args,
             },
             &instance.driver,
-            launch_env,
+            launch_env.all(),
         )
     }
 

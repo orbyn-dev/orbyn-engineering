@@ -6,6 +6,26 @@ use std::path::PathBuf;
 
 use super::RunKind;
 
+/// A named connection's spawn environment, split by source: non-secret `environment` values
+/// and bound keychain secrets. Confined runs keep the plain settings and withhold every
+/// secret; values are never logged or returned.
+#[derive(Clone, Debug, Default)]
+pub struct InstanceEnv {
+    pub plain: Vec<(String, String)>,
+    pub secrets: Vec<(String, String)>,
+}
+
+impl InstanceEnv {
+    pub fn is_empty(&self) -> bool {
+        self.plain.is_empty() && self.secrets.is_empty()
+    }
+
+    /// Plain settings first, then bound secrets, for a process that may receive both.
+    pub fn all(&self) -> Vec<(String, String)> {
+        self.plain.iter().chain(&self.secrets).cloned().collect()
+    }
+}
+
 /// Everything a driver needs for one run.
 #[derive(Clone, Debug)]
 pub struct RunSpec {

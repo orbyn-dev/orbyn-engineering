@@ -8,7 +8,9 @@ use crate::agents::driver::host::connection::RequestError;
 use crate::agents::driver::host::frames::ErrorKind;
 use crate::agents::driver::host::pool::{HostStatus, Pool};
 use crate::agents::driver::pipes::resolve_engine;
-use crate::agents::driver::{EngineDriver, EngineProbe, ModelCatalog, ProbeDir, RunKind, RunSpec};
+use crate::agents::driver::{
+    EngineDriver, EngineProbe, InstanceEnv, ModelCatalog, ProbeDir, RunKind, RunSpec,
+};
 use crate::error::{CoreError, Result};
 
 mod catalog;
@@ -77,9 +79,9 @@ pub struct HostDriver {
     pub(super) claude_base_url: Option<String>,
     /// Optional keychain lookup for `ANTHROPIC_AUTH_TOKEN` when `claude_base_url` is set.
     pub(super) claude_router_token: Option<RouterTokenLookup>,
-    /// The named connection's non-secret environment and bound keychain secrets for its
-    /// Claude SDK child process (`sdk.env`); empty for the base engine.
-    pub(super) instance_env: Vec<(String, String)>,
+    /// The named connection's non-secret environment and bound keychain secrets (split so
+    /// confined runs withhold secrets): Claude `sdk.env`, OpenCode `serverPassword`.
+    pub(super) instance_env: InstanceEnv,
     /// Tests read the Claude history from a fixture root instead of the person's folder.
     #[cfg(test)]
     pub(super) history_root: Option<PathBuf>,
@@ -255,7 +257,7 @@ impl HostDriver {
             claude_config_dir: None,
             claude_base_url: None,
             claude_router_token: None,
-            instance_env: Vec::new(),
+            instance_env: InstanceEnv::default(),
             #[cfg(test)]
             history_root: None,
         }
@@ -278,7 +280,7 @@ impl HostDriver {
             claude_config_dir: None,
             claude_base_url: None,
             claude_router_token: None,
-            instance_env: Vec::new(),
+            instance_env: InstanceEnv::default(),
             #[cfg(test)]
             history_root: None,
         }
@@ -399,7 +401,7 @@ impl HostDriver {
     /// Sets the named connection's environment and bound keychain secrets for its Claude
     /// SDK child process.
     #[must_use]
-    pub fn with_instance_env(mut self, env: Vec<(String, String)>) -> Self {
+    pub fn with_instance_env(mut self, env: InstanceEnv) -> Self {
         self.instance_env = env;
         self
     }
