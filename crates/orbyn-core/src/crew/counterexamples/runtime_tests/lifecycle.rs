@@ -1,0 +1,289 @@
+use super::*;
+
+#[tokio::test]
+async fn failed_repairs_escalate_after_the_limit_and_a_person_can_reauthorize_or_dismiss() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Mismatch)));
+    let run = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    let run = wait_run(&core, &project, &run.id).await;
+    assert_eq!(run.status, RunStatus::Failed);
+    let finding: CounterexampleFinding = core
+        .crew_counterexample_project(&project)
+        .await
+        .unwrap()
+        .findings
+        .remove(0);
+    let assigned = core
+        .crew_counterexample_assign_repair(
+            &project,
+            &finding.id,
+            AssignRepairRequest {
+                owner_bot_id: "builder".into(),
+                verifier_bot_id: Some("reviewer".into()),
+                note: None,
+            },
+        )
+        .unwrap();
+    let failed_once = core
+        .crew_counterexample_verify_finding(
+            &project,
+            &finding.id,
+            FindingVerdict {
+                digest: assigned.digest.clone(),
+                passed: false,
+                run_id: None,
+                note: Some("Still fails the unchanged case.".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(failed_once.attempts, 1);
+    assert_eq!(failed_once.state, FindingState::Assigned);
+    let failed_twice = core
+        .crew_counterexample_verify_finding(
+            &project,
+            &finding.id,
+            FindingVerdict {
+                digest: assigned.digest.clone(),
+                passed: false,
+                run_id: None,
+                note: Some("Still fails after the second repair.".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(failed_twice.attempts, 2);
+    assert_eq!(failed_twice.state, FindingState::Escalated);
+    // A stale digest is refused; the person can re-authorize one more bounded cycle.
+    assert!(matches!(
+        core.crew_counterexample_assign_repair(
+            &project,
+            &finding.id,
+            AssignRepairRequest {
+                owner_bot_id: "builder".into(),
+                verifier_bot_id: Some("reviewer".into()),
+                note: None,
+            },
+        ),
+        Ok(_)
+    ));
+    let reactivated = core
+        .crew_counterexample_finding(&project, &finding.id)
+        .unwrap();
+    assert_eq!(reactivated.state, FindingState::Assigned);
+    assert_eq!(reactivated.attempts, 0);
+    // Dismissal needs the current digest and records no policy.
+    assert!(matches!(
+        core.crew_counterexample_dismiss_finding(
+            &project,
+            &finding.id,
+            FindingDecision {
+                digest: "old".into(),
+                reason: None,
+            },
+        ),
+        Err(CoreError::Stale(_))
+    ));
+    let dismissed = core
+        .crew_counterexample_dismiss_finding(
+            &project,
+            &finding.id,
+            FindingDecision {
+                digest: reactivated.digest.clone(),
+                reason: Some("Two repairs did not resolve it; stop asking.".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(dismissed.state, FindingState::Dismissed);
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unstable_repeats_are_inconclusive_and_never_a_finding() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Alternate)));
+    let run = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    let run = wait_run(&core, &project, &run.id).await;
+    assert_eq!(run.status, RunStatus::Inconclusive);
+    let report = run.report.as_ref().expect("a report");
+    assert_eq!(report.confidence, orbyn_contracts::Confidence::Unstable);
+    let reduced = report.reduced.as_ref().expect("a reduced failure");
+    assert!(reduced.failures > 0 && reduced.failures < 3);
+    assert!(
+        core.crew_counterexample_project(&project)
+            .await
+            .unwrap()
+            .findings
+            .is_empty()
+    );
+    assert!(run.error.is_some());
+}
+
+#[tokio::test]
+async fn shrink_finds_the_smallest_failing_sequence_within_budget() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    // Every schedule fails, so shrinking finds the smallest runnable sequence that still fails.
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Mismatch)));
+    let run = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    let run = wait_run(&core, &project, &run.id).await;
+    assert_eq!(run.status, RunStatus::Failed);
+    let report = run.report.as_ref().expect("a report");
+    let reduced = report.reduced.as_ref().expect("a reduced failure");
+    // The base scenario has three steps; the reduced sequence is at most two (open + one select).
+    assert!(reduced.steps.len() <= 2, "reduced to {:?}", reduced.steps);
+    assert_eq!(reduced.failures, 3);
+    let failing = report
+        .results
+        .iter()
+        .find(|result| result.outcome == ScheduleOutcome::Fail)
+        .expect("a failing schedule");
+    assert_eq!(
+        failing.violation,
+        Some(orbyn_contracts::ViolationKind::BodyMismatch)
+    );
+    assert!(failing.earliest.is_some());
+}
+
+#[tokio::test]
+async fn a_runner_error_is_inconclusive_and_never_a_finding() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Error)));
+    let run = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    let run = wait_run(&core, &project, &run.id).await;
+    assert_eq!(run.status, RunStatus::Inconclusive);
+    assert!(run.error.unwrap().contains("fixture"));
+    assert!(
+        core.crew_counterexample_project(&project)
+            .await
+            .unwrap()
+            .findings
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn cancellation_and_a_changed_scenario_never_yield_a_pass() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Blocked {
+        started: started.clone(),
+        release: release.clone(),
+    })));
+    // One live run per project.
+    let first = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the runner started");
+    let second = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap_err();
+    assert!(matches!(second, CoreError::Invalid(_)), "{second:?}");
+    let cancelled = core
+        .crew_counterexample_cancel(&project, &first.id)
+        .unwrap();
+    assert_eq!(cancelled.status, RunStatus::Cancelled);
+    let after = wait_run(&core, &project, &first.id).await;
+    assert_eq!(after.status, RunStatus::Cancelled);
+    assert!(after.report.is_none());
+    assert!(
+        core.crew_counterexample_project(&project)
+            .await
+            .unwrap()
+            .findings
+            .is_empty()
+    );
+    // A finished run cannot be cancelled; a fresh run whose scenario changes is stale.
+    let second_started = Arc::new(Notify::new());
+    let second_release = Arc::new(Notify::new());
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Blocked {
+        started: second_started.clone(),
+        release: second_release.clone(),
+    })));
+    let stale_run = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), second_started.notified())
+        .await
+        .expect("the runner started again");
+    let mut revised_spec = spec();
+    revised_spec.cache = ScenarioCache::Warm;
+    core.crew_counterexample_revise(
+        &project,
+        &scenario.id,
+        ScenarioRevise {
+            title: "Switching reviews keeps the detail".into(),
+            spec: revised_spec,
+            digest: scenario.digest.clone(),
+        },
+    )
+    .unwrap();
+    second_release.notify_one();
+    let stale = wait_run(&core, &project, &stale_run.id).await;
+    assert_eq!(stale.status, RunStatus::Stale);
+    assert!(stale.report.is_none());
+    assert!(
+        core.crew_counterexample_project(&project)
+            .await
+            .unwrap()
+            .findings
+            .is_empty()
+    );
+    assert!(matches!(
+        core.crew_counterexample_cancel(&project, &stale_run.id),
+        Err(CoreError::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_draft_scenario_can_be_run_but_a_retired_one_cannot() {
+    let (_dir, core, project) = setup();
+    let draft = core
+        .crew_counterexample_create(&project, draft("Draft check"), false)
+        .unwrap();
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Pass)));
+    let run = core
+        .crew_counterexample_start(&project, &draft.id, start_body(&draft, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_run(&core, &project, &run.id).await.status,
+        RunStatus::Passed
+    );
+    // A retired scenario cannot run until it is revised or recreated.
+    let retired = core
+        .crew_counterexample_retire(
+            &project,
+            &draft.id,
+            ScenarioDecision {
+                digest: draft.digest.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(retired.status, orbyn_contracts::ScenarioStatus::Retired);
+    assert!(matches!(
+        core.crew_counterexample_start(&project, &draft.id, start_body(&retired, None))
+            .await,
+        Err(CoreError::Invalid(_))
+    ));
+}

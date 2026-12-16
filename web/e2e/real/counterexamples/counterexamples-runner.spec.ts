@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { resolve } from "node:path";
-import { startProject, type Service } from "./service";
+import { startProject, type Service } from "../service";
 
-const WEB = resolve(import.meta.dirname, "../..");
+const WEB = resolve(import.meta.dirname, "../../..");
 const RUNNER = resolve(WEB, "e2e/counterexamples/runner/runner.mjs");
 
 interface ScenarioAnswer {

@@ -250,16 +250,6 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     )?;
     // Crew Preview is on by default; ORBYN_CREW_PREVIEW=0 or =false opts out.
     config.crew_preview = env_flag_default_on("ORBYN_CREW_PREVIEW");
-    // Counterexamples executes only through an explicitly configured, capability-verified runner.
-    // No default runner is chosen and a missing runner can never produce a pass.
-    config.counterexamples_runner =
-        std::env::var("ORBYN_COUNTEREXAMPLES_RUNNER")
-            .ok()
-            .and_then(|value| {
-                orbyn_core::crew::counterexamples::CounterexampleRunnerConfig::from_env_value(
-                    &value,
-                )
-            });
     // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
     // has neither the flag nor the route.
     #[cfg(debug_assertions)]

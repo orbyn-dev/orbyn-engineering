@@ -41,7 +41,7 @@ impl Store {
         write.execute(
             "UPDATE crew_counterexample_runs
              SET record = json_set(record, '$.status', 'inconclusive', '$.error',
-                 'Service restarted during the run.', '$.updatedAt', ?1)
+                 'Service restarted during the run.', '$.updatedAt', ?1, '$.finishedAt', ?1)
              WHERE json_extract(record, '$.status') = 'running'",
             [now()],
         )?;

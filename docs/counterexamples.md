@@ -130,6 +130,14 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 
 ## Scope and limits
 
+- **Design traceability.** The native experience is designed in `orbyn-designs`
+  `artifacts/counterexamples-designs.html` (v1, 18 frames: `cx-finding`, `cx-replay`, `cx-cause`,
+  `cx-pair`, `cx-decided`, `cx-outcomes`, `cx-repair`, `cx-loop-stopped`, `cx-probing`, `cx-empty`,
+  `cx-error`, `cx-cancelled`, `cx-stale`, `cx-inconclusive`, `cx-narrow`, `cx-narrow-pair`,
+  `cx-keyboard`, `cx-motion`). Implemented so far: the inline finding, the recorded replay with a
+  text equivalent and keyboard-accessible frame stepping, the test/evidence panel, dismissal, and
+  the composer dialog's scenario/run/finding states. Paired comparison and the choose/accept-both/
+  defer controls belong to the four-version phase and are not wired yet.
 - Early fixtures cover Reviews and Issues identity while switching, driven by a real browser
   against a real local service and a stand-in forge. No generic screen recording is used.
 - The local environment cannot certify macOS WebView rendering; browser results certify the

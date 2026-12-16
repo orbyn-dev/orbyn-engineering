@@ -160,7 +160,7 @@ beforeEach(() => {
 async function openReplay() {
   const user = userEvent.setup();
   render(<InlineFindingCard item={item} />);
-  await screen.findByText("Recorded evidence", { exact: false }).catch(() => undefined);
+  await screen.findByRole("article", { name: /Counterexample finding/ });
   await user.click(screen.getByRole("button", { name: /Play 3 s replay/ }));
   return user;
 }

@@ -404,7 +404,6 @@ GROUP BY body.thread_id, body.run_key, body.message_id;
 const STOP_REQUESTS: &str = r#"
 ALTER TABLE runs ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0;
 "#;
-
 const MODEL_OPTIONS: &str = r#"
 ALTER TABLE threads ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE queued_messages ADD COLUMN model TEXT;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AgUiEvent, WireThreadEvent } from "../../api/types";
-import { readCounterexampleFinding } from "./counterexampleFinding";
-import { applyEvents, emptyLog } from "./projection";
+import type { AgUiEvent, WireThreadEvent } from "../../../api/types";
+import { readCounterexampleFinding } from "../../../product/timeline/botResult";
+import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 
 const event = (seq: number, payload: AgUiEvent): WireThreadEvent => ({
   seq,

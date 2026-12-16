@@ -1,6 +1,5 @@
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
-import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult } from "./botResult";
-import { readCounterexampleFinding } from "./counterexampleFinding";
+import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult, readCounterexampleFinding } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
