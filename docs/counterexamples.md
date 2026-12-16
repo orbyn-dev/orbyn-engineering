@@ -31,7 +31,7 @@ in the engineering workspace. This document is the product contract once impleme
 | --- | --- |
 | `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, runner protocol and the project view. Generated TS lives in `web/src/generated/`. |
 | `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking and four-version classification. No subprocess, no browser, no store. |
-| `orbyn-store` (migration 128) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`; one checked transition per transaction; startup marks lost running runs inconclusive. |
+| `orbyn-store` (migration 128) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs inconclusive. |
 | `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing. |
 | `orbynd` routes | Transport only: `/api/crew/projects/{id}/counterexamples...`. Reads are Local; mutations are Person routes behind Crew Preview and the local-device gate. |
 | Web | Native inline finding, replay and decision controls in the Crew/Chief conversation; no new dashboard. |
@@ -61,7 +61,9 @@ never interprets scenario text as an instruction.
 
 Each scenario version has a canonical digest over format, fixture version and digest, title and
 spec. A revision appends version `n + 1` and marks version `n` superseded in one transaction;
-evidence binds the exact version and digest. A correction-derived draft is provisional until a
+evidence binds the exact version and digest. A scenario names at most one source; a correction
+must name a thread in the project and a message that belongs to that thread. A manual write is
+active at once; a correction-derived proposal is created as a draft and stays provisional until a
 person accepts it. Scenarios become binding project policy only through the person-owned decision
 route; a scenario never promotes itself.
 
@@ -79,6 +81,14 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - The core checks that the fixture's digest matches the runner's declared digest before judging.
   A runner that is missing, unverified, fails, times out or reports another fixture cannot yield a
   pass: the run is inconclusive.
+- Samples are closed to the scenario: every `selected`, `detail`, `body` and action target must be
+  one of the scenario's item keys and every phase must be a known frame phase. A runner that reports
+  anything else makes the run inconclusive; raw observer, DOM or repository text is never persisted
+  in a report, finding or thread event.
+- Trust anchor: the runner and fixture digests bind the runner identity and fixture format, not the
+  fixture's source code. The person-configured executable path is the trust boundary (there is no
+  default runner), and the browser runner's digest covers its wrapper, observer and harness files;
+  pinning a runner digest in configuration is not implemented yet.
 - The runner is configured by the person or a test, never by scenario content. The repository's
   browser runner lives under `web/e2e/counterexamples/runner/` and uses the same real service +
   stand-in forge + Playwright harness as the real specs, with synthetic accounts and no production
@@ -99,32 +109,50 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - At most one live (proposed or running) run per project. Starting admits the run synchronously
   and persists its completion even if the client disconnects.
 - A cancel transitions the run to cancelled and signals the runner process to stop; a late result
-  cannot overwrite the cancellation or become a pass. A stale scenario version or digest marks
-  the run stale. A service restart marks an interrupted running run inconclusive.
+  cannot overwrite the cancellation or become a pass. A changed scenario version or digest, a
+  scenario retired during the run, or revoked project trust marks the run stale, never a pass or a
+  finding. A service restart marks an interrupted running run inconclusive.
+- Rule semantics match the Phase 1 reference judge: a visible mismatch on any sampled frame is a
+  failure; a blank panel or the previous item clearly labelled with its own heading and no enabled
+  actions is a valid loading frame; a run that ends without the requested item completed is
+  inconclusive (`notCompleted`), never a pass and never a finding. The Phase 1 observer's
+  mutation-boundary versus frame-boundary evidence class is not carried into production samples
+  yet; every sampled mismatch is currently treated as a frame observation.
 - Schedules are deterministic from the scenario and its seed. The persisted report contains each
   schedule's label, reply order and outcome, the earliest violating frame, the reduced failing
   sequence, repeat count and confidence (`repeatable`, `unstable`, `inconclusive`).
 - A repeatable failure also records the observed, redacted frames of the first failing fresh
   repeat in `ReducedFailure.timeline` (bounded), so the inline replay plays recorded states rather
-  than invented ones; a pass keeps no timeline.
-- A finding is created only for a failing run, once per run. The base version's failure is labelled
-  pre-existing when four-version evidence is available, not attributed to a bot.
+  than invented ones; a pass keeps no timeline. The finding's violation, earliest frame, summary,
+  timeline and reduced steps all come from that same fresh-repeat observation.
+- A finding is created only for a failing run. Its identity is the scenario version and digest, not
+  a run: rerunning the same scenario version while a finding is open, assigned, verifying or
+  escalated updates nothing and preserves its repair attempts; a new failure after the finding was
+  verified or dismissed starts a new finding. The base version's failure is labelled pre-existing
+  when four-version evidence is available, not attributed to a bot.
 
 ## Findings and repair
 
 - One repair owner is assigned; an independent verifier must be a different bot. Verification
-  checks the unchanged scenario and an unseen variation.
+  requires a passing run of the same scenario version, finished after the assignment and not the
+  failing run itself. Assignment is accepted only for an open finding or after escalation; an
+  active owner is not replaced.
 - A failed verification increments attempts; at the configured limit the finding escalates to the
   person instead of looping. A passed verification marks it verified.
+- Not wired yet: an explicit unseen-variation verification run, an acting-verifier identity on the
+  verification record, and an assignment digest. The Person routes remain the only writers.
 - Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
 - Evidence is redacted by default; raw captures are not retained unless explicitly kept. Deleting
   a linked source invalidates dependent evidence and yields `needs replay`, never a stale pass.
 - A finding in a Chief thread is delivered as a persisted `crew.counterexample_finding` timeline
   event plus a plain fallback message; reopening or compacting the thread redraws the same card
-  from the Local finding and run reads. The card renders a replay with a text equivalent, the
-  reduced sequence and evidence, repair ownership and escalation, and a person-only dismissal.
-- Routes: `GET /api/crew/projects/{id}/counterexamples` (project view), `GET .../scenarios/{scenario}`,
-  `GET .../runs/{run}`, `GET .../findings/{finding}`; Person writes `POST .../scenarios`,
+  from the Local finding and run reads. The card hydrates the scenario version the finding
+  recorded (not the latest), labels a superseded or retired version as stale, and renders a replay
+  with a text equivalent, the reduced sequence and evidence, repair ownership and escalation, and
+  a person-only dismissal.
+- Routes: `GET /api/crew/projects/{id}/counterexamples` (project view),
+  `GET .../scenarios/{scenario}?version=n` (a recorded version), `GET .../runs/{run}`,
+  `GET .../findings/{finding}`; Person writes `POST .../scenarios`,
   `POST .../scenarios/{scenario}/revise|accept|retire|run`, `POST .../runs/{run}/cancel`,
   `POST .../findings/{finding}/assign|verify|dismiss`.
 
@@ -145,3 +173,10 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or
   repository prose and never promotes an inferred preference into binding policy.
 - An unavailable runner reports blocked; it is never replaced by a local build or a simulated pass.
+- **Not wired yet.** Four-version comparison execution and the paired comparison/decision controls
+  (`cx-pair`, `cx-decided`, `cx-outcomes`); a Chief tool that proposes a draft scenario from a
+  correction; automatic owner/verifier dispatch and planning-time scenario context; decision
+  promotion into project policy; an Issues fixture in the browser runner; mutation-only evidence
+  labelling; and the assign/verify UI. Finding creation, run settlement and the four thread-event
+  writes are separate transactions (a crash between them can leave a failed run without its card);
+  scenario-run, finding and comparison lists are bounded with no cleanup route yet.

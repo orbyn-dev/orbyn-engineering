@@ -3546,20 +3546,28 @@ code-owned fixture (`reviews.switch-identity.v1`, `issues.switch-identity.v1`), 
 items, allowlisted steps and an identity or completion rule; it never carries a program, path,
 URL, selector, script or command. Versions are append-only: a revision supersedes the previous
 version in the same transaction and stamps a new canonical digest, and evidence binds the exact
-version and digest. A correction-derived draft stays provisional until a person accepts it, and
-only the person-owned decision route promotes a rule into binding project policy.
+version and digest. A scenario names one source; a correction must name a thread and a message in
+that thread. A correction- or decision-derived proposal is created as a draft and stays
+provisional until a person accepts it (a manual write is active at once), and only the
+person-owned decision route promotes a rule into binding project policy.
 
 Exploration is bounded (at most 8 schedules, 3 fresh repeats and a 120-second replay budget) and
 deterministic from the scenario. Each schedule runs through an explicitly configured,
 capability-verified out-of-process runner (`ORBYN_COUNTEREXAMPLES_RUNNER`); the core sends one
 closed `RunnerRequest` and judges the returned frames itself. A missing, failing, timed-out,
 cancelled, stale, interrupted or mismatched runner, fixture or digest yields an inconclusive or
-stale run, never a pass; there is no local build fallback and no simulated Futures replay
+stale run, never a pass; runner samples may name only scenario items and known frame phases, so
+raw observer or repository text is never persisted. A run that ends without the requested
+completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
+reference judge; there is no local build fallback and no simulated Futures replay
 substitutes for a browser observation. At most one live run exists per project, and a service
 restart marks a lost running run inconclusive. A failing run shrinks to the smallest failing
 sequence found within budget and repeats it from fresh state; only a repeatable failure becomes a
-finding, with one repair owner and a different independent verifier, a failed-verification
-attempt limit that escalates to the person, and evidence redacted by default. A repeatable
+finding. One active finding covers a scenario version (rerunning it does not reset repair
+attempts; verified or dismissed findings allow a new record); one repair owner and a different
+independent verifier are required, verification needs a passing run finished after the
+assignment, and a failed-verification attempt limit escalates to the person. Evidence is redacted
+by default and the scenario retired or revised mid-run makes that run stale. A repeatable
 failure records the redacted observed frames of its first failing fresh repeat for the inline
 replay; a pass records none. In a Chief thread the finding is a persisted
 `crew.counterexample_finding` event with a plain fallback message, projected in the timeline and

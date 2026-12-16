@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use orbyn_contracts::{
     AgUiEvent, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
-    CounterexampleScenario, RunStatus, RunnerIdentity, ScenarioRunStart, ScenarioStatus,
+    CounterexampleScenario, FindingState, RunStatus, RunnerIdentity, ScenarioRunStart,
+    ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
     Budget as EngineBudget, ScenarioSpec as EngineSpec, Schedule, generate_schedules,
@@ -185,6 +186,7 @@ impl Core {
         Ok(admitted)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn counterexample_finish(
         self: Arc<Self>,
         run: CounterexampleRun,
@@ -224,12 +226,16 @@ impl Core {
             &current,
             Ok(current) if current.version == run.scenario_version && current.digest == run.digest
         );
+        let not_retired =
+            matches!(&current, Ok(current) if current.status != ScenarioStatus::Retired);
         let trusted = self.counterexample_access(&run.project_id).is_ok();
-        if !inputs_current || !trusted {
-            let reason = if inputs_current {
+        if !inputs_current || !not_retired || !trusted {
+            let reason = if !trusted {
                 "The project is no longer trusted."
-            } else {
+            } else if !inputs_current {
                 "The scenario changed during the run."
+            } else {
+                "The scenario was retired during the run."
             };
             let settled = self.store.counterexample_transition_run(
                 &run.project_id,
@@ -278,11 +284,26 @@ impl Core {
                 return Ok(());
             };
             if let Some(finding) = finding_from_run(scenario, &record, report) {
-                if self
+                // An active finding for the same scenario version already covers this recurrence:
+                // keep it (and its repair attempts) instead of creating a fresh one. A new failure
+                // after a finding was verified or dismissed is a new record.
+                let existing = self
+                    .store
+                    .counterexample_finding_by_digest(&run.project_id, &finding.digest)?;
+                let covered = existing.as_ref().is_some_and(|existing| {
+                    matches!(
+                        existing.state,
+                        FindingState::Open
+                            | FindingState::Assigned
+                            | FindingState::Verifying
+                            | FindingState::Escalated
+                    )
+                });
+                let already = self
                     .store
                     .counterexample_finding_for_run(&run.project_id, &run.id)?
-                    .is_none()
-                {
+                    .is_some();
+                if !covered && !already {
                     self.store.counterexample_insert_finding(&finding)?;
                     self.emit_finding_event(&finding);
                 }

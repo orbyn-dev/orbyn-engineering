@@ -13,7 +13,9 @@
 //!    clearly labeled with its own heading and no enabled actions is allowed even
 //!    when another row is selected.
 //! A completed sample must show the requested item as the selection, detail and
-//! body; a normal run without one fails NotCompleted.
+//! body; a run that ends without one is inconclusive (NotCompleted), never a pass
+//! and never a finding. This matches the Phase 1 reference judge: an unreached or
+//! empty page cannot prove the defect, so uncertainty is preserved.
 
 use serde::{Deserialize, Serialize};
 
@@ -283,13 +285,13 @@ pub fn judge(
     }
 
     ScheduleResult {
-        verdict: Verdict::Fail,
+        verdict: Verdict::Inconclusive,
         violation: Some(ViolationKind::NotCompleted),
-        earliest: ordered.last().map(|sample| (*sample).clone()),
+        earliest: None,
         samples,
         completed: false,
         reason: Some(format!(
-            "The run ended without '{target}' shown as the selected detail and body."
+            "The run ended without '{target}' shown as the selected detail and body; completion was not observed."
         )),
     }
 }

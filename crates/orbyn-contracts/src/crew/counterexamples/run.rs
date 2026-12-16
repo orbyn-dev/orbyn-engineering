@@ -114,6 +114,10 @@ pub struct ReducedFailure {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earliest: Option<CounterexampleSample>,
+    /// Violation class of the same fresh repeat that produced `earliest` and `timeline`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub violation: Option<ViolationKind>,
     /// The observed redacted frames of the first failing fresh repeat, bounded; the inline replay
     /// plays these recorded states rather than inventing frames.
     #[serde(default)]

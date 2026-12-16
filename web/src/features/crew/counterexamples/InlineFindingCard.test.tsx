@@ -174,6 +174,9 @@ describe("InlineFindingCard", () => {
     expect(within(card).getByRole("img", { name: /Mismatch: the header says #42/ })).toBeVisible();
     expect(within(card).getByRole("status")).toHaveTextContent("the body belongs to #41");
     expect(within(card).getByText("The replay as text")).toBeVisible();
+    // Hydration asks for the recorded scenario version, never the latest.
+    expect(api.scenario.mock.calls[0]?.[0]).toBe("s1");
+    expect(api.scenario.mock.calls[0]?.[1]).toBe(1);
     // The default frame is the earliest recorded divergence.
     expect(within(card).getByText(/frame 2 of 3/)).toBeVisible();
     await user.click(within(card).getByRole("button", { name: /Next frame/ }));
@@ -222,5 +225,12 @@ describe("InlineFindingCard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t refresh this finding");
     expect(screen.getByText(finding.title)).toBeVisible();
     expect(screen.getByText(finding.summary)).toBeVisible();
+  });
+
+  it("labels a superseded scenario version as stale evidence", async () => {
+    api.scenario.mockResolvedValue({ ...scenario, status: "superseded" });
+    render(<InlineFindingCard item={item} />);
+    const card = await screen.findByRole("article", { name: /Counterexample finding/ });
+    expect(await within(card).findByText(/A newer version of this scenario exists/)).toBeVisible();
   });
 });

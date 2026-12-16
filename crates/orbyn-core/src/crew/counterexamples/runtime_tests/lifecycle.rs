@@ -42,6 +42,24 @@ async fn failed_repairs_escalate_after_the_limit_and_a_person_can_reauthorize_or
         .unwrap();
     assert_eq!(failed_once.attempts, 1);
     assert_eq!(failed_once.state, FindingState::Assigned);
+    // Rerunning the same scenario version does not create a second active finding or reset the
+    // repair attempts: the recurrence is covered by this finding.
+    let rerun = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_run(&core, &project, &rerun.id).await.status,
+        RunStatus::Failed
+    );
+    let findings = core
+        .crew_counterexample_project(&project)
+        .await
+        .unwrap()
+        .findings;
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].id, finding.id);
+    assert_eq!(findings[0].attempts, 1);
     let failed_twice = core
         .crew_counterexample_verify_finding(
             &project,
@@ -242,6 +260,40 @@ async fn cancellation_and_a_changed_scenario_never_yield_a_pass() {
     let stale = wait_run(&core, &project, &stale_run.id).await;
     assert_eq!(stale.status, RunStatus::Stale);
     assert!(stale.report.is_none());
+    assert!(
+        core.crew_counterexample_project(&project)
+            .await
+            .unwrap()
+            .findings
+            .is_empty()
+    );
+    // Retiring the scenario while a run is in flight also makes that run stale, never a finding.
+    let retiring = create(&core, &project);
+    let retire_started = Arc::new(Notify::new());
+    let retire_release = Arc::new(Notify::new());
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Blocked {
+        started: retire_started.clone(),
+        release: retire_release.clone(),
+    })));
+    let retire_run = core
+        .crew_counterexample_start(&project, &retiring.id, start_body(&retiring, None))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), retire_started.notified())
+        .await
+        .expect("the retiring run started");
+    core.crew_counterexample_retire(
+        &project,
+        &retiring.id,
+        ScenarioDecision {
+            digest: retiring.digest.clone(),
+        },
+    )
+    .unwrap();
+    retire_release.notify_one();
+    let retired_run = wait_run(&core, &project, &retire_run.id).await;
+    assert_eq!(retired_run.status, RunStatus::Stale);
+    assert!(retired_run.report.is_none());
     assert!(
         core.crew_counterexample_project(&project)
             .await

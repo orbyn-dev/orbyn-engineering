@@ -28,8 +28,8 @@ export function counterexamplesApi(projectId: string) {
   const findingPath = (id: string) => `${base}/findings/${segment(id)}`;
   return {
     list: (signal?: AbortSignal) => request<CounterexampleProject>("GET", base, undefined, signal),
-    scenario: (id: string, signal?: AbortSignal) =>
-      request<CounterexampleScenario>("GET", scenarioPath(id), undefined, signal),
+    scenario: (id: string, version?: number, signal?: AbortSignal) =>
+      request<CounterexampleScenario>("GET", `${scenarioPath(id)}${version === undefined ? "" : `?version=${version}`}`, undefined, signal),
     createScenario: (body: ScenarioDraft) =>
       request<CounterexampleScenario>("POST", `${base}/scenarios`, body),
     reviseScenario: (id: string, body: ScenarioRevise) =>

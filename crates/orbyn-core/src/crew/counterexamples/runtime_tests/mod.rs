@@ -258,7 +258,6 @@ impl ScenarioRunner for FakeRunner {
                 timed_out: false,
             });
         }
-        let target = target_of(request);
         let mismatch = match &self.mode {
             Mode::Pass | Mode::Blocked { .. } => false,
             Mode::Mismatch => true,
@@ -440,14 +439,15 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
     assert_eq!(payload["confidence"], "repeatable");
     assert!(events.iter().any(|one| matches!(&one.event, AgUiEvent::TextMessageContent { delta, .. } if delta.contains("Counterexample"))));
 
-    // A second start while nothing is live is allowed; the first run is finished.
+    // A second start while nothing is live is allowed; the first run is finished. This pass
+    // predates the repair assignment, so it must not be usable to verify the repair.
     core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Pass)));
-    let passing = core
+    let early_pass = core
         .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
         .await
         .unwrap();
-    let passing = wait_run(&core, &project, &passing.id).await;
-    assert_eq!(passing.status, RunStatus::Passed);
+    let early_pass = wait_run(&core, &project, &early_pass.id).await;
+    assert_eq!(early_pass.status, RunStatus::Passed);
 
     // One repair owner and a different independent verifier.
     assert!(matches!(
@@ -487,6 +487,42 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
             .as_deref(),
         Some("reviewer")
     );
+
+    // A single active owner cannot be replaced before the bounded checks escalate.
+    assert!(matches!(
+        core.crew_counterexample_assign_repair(
+            &project,
+            &finding.id,
+            AssignRepairRequest {
+                owner_bot_id: "other-builder".into(),
+                verifier_bot_id: Some("reviewer".into()),
+                note: None,
+            },
+        ),
+        Err(CoreError::Invalid(_))
+    ));
+    // A passing run from before the assignment cannot verify the repair.
+    let early = core
+        .crew_counterexample_verify_finding(
+            &project,
+            &finding.id,
+            FindingVerdict {
+                digest: finding.digest.clone(),
+                passed: true,
+                run_id: Some(early_pass.id.clone()),
+                note: None,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(early, CoreError::Invalid(_)), "{early:?}");
+    // A fresh passing run after the assignment is the verifier's evidence.
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Pass)));
+    let passing = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    let passing = wait_run(&core, &project, &passing.id).await;
+    assert_eq!(passing.status, RunStatus::Passed);
 
     // Passing verification requires a passing run of the same scenario version.
     let no_run = core

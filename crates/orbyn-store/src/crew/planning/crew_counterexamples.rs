@@ -422,6 +422,30 @@ impl Store {
         }
     }
 
+    /// Finds the finding for one scenario version (the finding digest names the version and its
+    /// digest, not a run), so rerunning a scenario does not duplicate an active finding or reset
+    /// its repair attempts.
+    pub fn counterexample_finding_by_digest(
+        &self,
+        project: &str,
+        digest: &str,
+    ) -> Result<Option<CounterexampleFinding>> {
+        let conn = self.reader();
+        let record: Option<String> = conn
+            .query_row(
+                "SELECT record FROM crew_counterexample_findings
+                 WHERE project_id=?1 AND json_extract(record, '$.digest')=?2
+                 ORDER BY created_at ASC, id ASC LIMIT 1",
+                params![project, digest],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match record {
+            Some(record) => Ok(Some(parse(record)?)),
+            None => Ok(None),
+        }
+    }
+
     pub fn counterexample_insert_finding(&self, finding: &CounterexampleFinding) -> Result<()> {
         self.commit(|tx, _| {
             let project = &finding.project_id;

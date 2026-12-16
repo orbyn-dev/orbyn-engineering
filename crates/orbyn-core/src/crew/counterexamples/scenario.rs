@@ -238,7 +238,18 @@ impl Core {
             None => None,
         };
         let message_id = match &draft.message_id {
-            Some(message_id) => Some(safe_text(message_id, SOURCE_ID_MAX, "the source message")?),
+            Some(message_id) => {
+                let id = safe_text(message_id, SOURCE_ID_MAX, "the source message")?;
+                let Some(thread_id) = thread_id.as_deref() else {
+                    return Err(CoreError::Invalid(
+                        "A selected message also names its thread.".into(),
+                    ));
+                };
+                if self.store.thread_message(thread_id, &id)?.is_none() {
+                    return Err(CoreError::NotFound("message".into()));
+                }
+                Some(id)
+            }
             None => None,
         };
         let decision_id = match &draft.decision_id {

@@ -18,7 +18,7 @@ use tokio::time::Instant;
 use super::super::runner::{RunnerFailure, ScenarioRunner};
 use super::convert::{
     Executed, engine_sample, summary_for, wire_cache, wire_confidence, wire_sample, wire_schedule,
-    wire_steps,
+    wire_steps, wire_violation,
 };
 use super::{MAX_SINGLE_SCHEDULE_MS, MIN_SCHEDULE_TIMEOUT_MS, REDUCTION_ATTEMPTS, ReplayOutcome};
 use crate::app::Core;
@@ -58,6 +58,41 @@ async fn execute_schedule(
     {
         return Err(RunnerFailure {
             reason: "The runner changed during the run.".into(),
+            timed_out: false,
+        });
+    }
+    // The runner is allowlisted, but its observations still name only scenario items and known
+    // phases: a malformed or modified runner cannot persist raw DOM or repository text.
+    let keys: Vec<&str> = scenario
+        .spec
+        .items
+        .iter()
+        .map(|item| item.key.as_str())
+        .collect();
+    let known_phase = |phase: &str| {
+        matches!(
+            phase,
+            "idle" | "loading" | "settling" | "switching" | "settled"
+        )
+    };
+    let malformed = response.samples.iter().any(|sample| {
+        !known_phase(&sample.phase)
+            || sample
+                .actions
+                .iter()
+                .any(|key| !keys.contains(&key.as_str()))
+            || [
+                sample.selected.as_deref(),
+                sample.detail.as_deref(),
+                sample.body.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|key| !keys.contains(&key))
+    });
+    if malformed {
+        return Err(RunnerFailure {
+            reason: "The runner reported an item or phase that is not part of the scenario.".into(),
             timed_out: false,
         });
     }
@@ -232,10 +267,6 @@ impl Core {
             };
         };
         let mut current = failing.clone();
-        let mut earliest: Option<CounterexampleSample> = results
-            .iter()
-            .find(|result| result.outcome == ScheduleOutcome::Fail)
-            .and_then(|result| result.earliest.clone());
         let mut attempts = 0u32;
         let mut shrink_exhausted = false;
         'shrink: loop {
@@ -277,9 +308,6 @@ impl Core {
                     }
                     Ok(Ok(executed)) => {
                         if executed.result.verdict == Verdict::Fail {
-                            if let Some(sample) = executed.result.earliest.as_ref() {
-                                earliest = Some(wire_sample(sample));
-                            }
                             current = candidate;
                             improved = true;
                             break;
@@ -334,9 +362,6 @@ impl Core {
                 }
                 Ok(Ok(executed)) => {
                     if executed.result.verdict == Verdict::Fail {
-                        if let Some(sample) = executed.result.earliest.as_ref() {
-                            earliest = Some(wire_sample(sample));
-                        }
                         if timeline.is_empty() {
                             timeline = executed.samples.iter().take(64).cloned().collect();
                         }
@@ -354,6 +379,18 @@ impl Core {
         }
         let stability = Stability::from_results(repeat_results);
         let confidence = wire_confidence(stability.confidence);
+        // The finding's violation, earliest frame, timeline and reduced steps all come from the
+        // same fresh-repeat observation; the initial schedule only chose what to reduce.
+        let violation = stability
+            .results
+            .iter()
+            .find(|result| result.verdict == Verdict::Fail)
+            .and_then(|result| result.violation)
+            .map(wire_violation);
+        let earliest = stability
+            .earliest
+            .clone()
+            .map(|sample| wire_sample(&sample));
         let reduced = Some(ReducedFailure {
             steps: wire_steps(&current.steps),
             reply_order: current.reply_order(),
@@ -361,6 +398,7 @@ impl Core {
             repeats: stability.repeats,
             failures: stability.failures,
             earliest: earliest.clone(),
+            violation,
             timeline: timeline.clone(),
         });
         let elapsed_ms = started.elapsed().as_millis() as u64;

@@ -25,7 +25,7 @@ const FIXTURES = [
 ];
 const DIGEST_FILES = [
   "runner.mjs",
-  "runner.spec.ts",
+  "runner.counterexamples.ts",
   "runner-entry.ts",
   "runner.config.ts",
   "../../real/counterexamples/observer.ts",
@@ -89,7 +89,7 @@ const responseFile = join(dir, "response.json");
 writeFileSync(requestFile, JSON.stringify({ request, runner }));
 const cli = resolve(WEB, "node_modules/@playwright/test/cli.js");
 const config = resolve(HERE, "runner.config.ts");
-const spec = resolve(HERE, "runner.spec.ts");
+const spec = resolve(HERE, "runner.counterexamples.ts");
 const started = Date.now();
 const result = spawnSync(process.execPath, [cli, "test", "--config", config, spec], {
   cwd: WEB,

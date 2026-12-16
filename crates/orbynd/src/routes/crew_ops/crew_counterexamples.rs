@@ -2,7 +2,7 @@
 //! Registered behind Crew Preview and the local-device gate. The service-wide Person middleware
 //! protects every mutation; reads are local. No product behaviour lives here.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use orbyn_contracts as wire;
@@ -76,22 +76,33 @@ async fn create(
     Path(project): Path<String>,
     ApiJson(draft): ApiJson<wire::ScenarioDraft>,
 ) -> ApiResult<Json<wire::CounterexampleScenario>> {
+    // A person's manual scenario is active immediately; a proposal that names a correction,
+    // message or decision stays a draft until a person accepts it.
+    let active =
+        draft.thread_id.is_none() && draft.message_id.is_none() && draft.decision_id.is_none();
     Ok(Json(
         state
             .core
-            .crew_counterexample_create(&project, draft, true)?,
+            .crew_counterexample_create(&project, draft, active)?,
     ))
+}
+
+/// Optional version read: the inline card hydrates the scenario version it recorded.
+#[derive(serde::Deserialize)]
+pub(crate) struct ScenarioLookup {
+    version: Option<u32>,
 }
 
 async fn inspect(
     State(state): State<AppState>,
     Path((project, scenario)): Path<(String, String)>,
+    Query(lookup): Query<ScenarioLookup>,
 ) -> ApiResult<Json<wire::CounterexampleScenario>> {
-    Ok(Json(
-        state
-            .core
-            .crew_counterexample_scenario(&project, &scenario, None)?,
-    ))
+    Ok(Json(state.core.crew_counterexample_scenario(
+        &project,
+        &scenario,
+        lookup.version,
+    )?))
 }
 
 async fn revise(
