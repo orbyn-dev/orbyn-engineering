@@ -8,6 +8,7 @@ import { BotFace, formatCrewModelLabel, toWireProvider, useCrewProfiles } from "
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { DirectComposer } from "./direct/DirectComposer";
 import { WorkerStats } from "./direct/WorkerStats";
+import { ExplainPanel } from "./explain/ExplainPanel";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { ToDoDock } from "./todos/ToDoDock";
 import {
@@ -263,6 +264,15 @@ export function BotSessionPanel({
         fallbackToolCalls={transcript.fallbackToolCalls}
         fallbackSummary={transcript.fallbackSummary}
         fallbackError={transcript.fallbackError}
+      />
+
+      <ExplainPanel
+        botName={bot.bot_name}
+        items={transcript.items}
+        evidenceEvents={transcript.evidenceEvents}
+        entries={transcript.entries}
+        live={transcript.live}
+        cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
       />
 
       <ToDoDock steps={todoSteps} title="To-dos" />

@@ -43,10 +43,48 @@ export interface BotSessionTranscriptState {
   lastAssistantText: string | null;
   /** Distinct runs recorded in this worker's own transcript. */
   turnCount: number;
+  /** The transcript's projected items, for outline, tool groups and search. */
+  items: readonly ThreadItem[];
+  /** Service-attested context and compaction events seen on this worker's thread. */
+  evidenceEvents: readonly WireThreadEvent[];
+}
+
+/** Custom events that explain execution (context assembly and compaction checkpoints). */
+const EVIDENCE_EVENTS: ReadonlySet<string> = new Set([
+  "context.injection",
+  "context.compacting",
+  "context.compacted",
+  "context.compaction_failed",
+  "context.compaction_stopped",
+]);
+const MAX_EVIDENCE_EVENTS = 200;
+
+function isEvidenceEvent(wire: WireThreadEvent): boolean {
+  return wire.event.type === "CUSTOM" && EVIDENCE_EVENTS.has(wire.event.name);
 }
 
 const MAX_TRANSCRIPT_CACHE_ENTRIES = 32;
 const transcriptCache = new Map<string, ThreadLog>();
+const evidenceCache = new Map<string, WireThreadEvent[]>();
+
+function getCachedEvidence(workerThreadId: string): WireThreadEvent[] | undefined {
+  const cached = evidenceCache.get(workerThreadId);
+  if (cached) {
+    evidenceCache.delete(workerThreadId);
+    evidenceCache.set(workerThreadId, cached);
+  }
+  return cached;
+}
+
+function setCachedEvidence(workerThreadId: string, events: WireThreadEvent[]): void {
+  evidenceCache.delete(workerThreadId);
+  evidenceCache.set(workerThreadId, events);
+  while (evidenceCache.size > MAX_TRANSCRIPT_CACHE_ENTRIES) {
+    const oldest = evidenceCache.keys().next().value;
+    if (oldest === undefined) break;
+    evidenceCache.delete(oldest);
+  }
+}
 
 const NO_TOOLS: ToolItem[] = [];
 const NO_FALLBACK_TOOLS: BotToolCallItem[] = [];
@@ -73,6 +111,7 @@ function setCachedTranscript(workerThreadId: string, log: ThreadLog): void {
 /** Clears the module-level bot transcript cache; for unit tests. */
 export function clearBotTranscriptCacheForTest(): void {
   transcriptCache.clear();
+  evidenceCache.clear();
 }
 
 const DELEGATION_PREAMBLE_RE = /^You are Crew bot\b[\s\S]*?\n\s*Task:\s*\n/i;
@@ -141,6 +180,12 @@ export function useBotSessionTranscript(
   const [streamStatus, setStreamStatus] = useState<StreamStatus | "idle">("idle");
   const [threadMeta, setThreadMeta] = useState<Thread | null>(null);
   const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
+  const [evidence, setEvidence] = useState<WireThreadEvent[]>(() =>
+    workerThreadId ? (getCachedEvidence(workerThreadId) ?? []) : [],
+  );
+  const evidenceRef = useRef<WireThreadEvent[]>(evidence);
+  evidenceRef.current = evidence;
+  const lastEvidenceSeqRef = useRef(evidence[evidence.length - 1]?.seq ?? 0);
   const lastSeqRef = useRef(
     workerThreadId ? (transcriptCache.get(workerThreadId)?.lastSeq ?? 0) : 0,
   );
@@ -195,6 +240,9 @@ export function useBotSessionTranscript(
   useEffect(() => {
     if (!workerThreadId) {
       lastSeqRef.current = 0;
+      lastEvidenceSeqRef.current = 0;
+      evidenceRef.current = [];
+      setEvidence([]);
       setLog(emptyLog);
       setStreamStatus("idle");
       setLoading(false);
@@ -211,6 +259,10 @@ export function useBotSessionTranscript(
       setLog(emptyLog);
       setLoading(true);
     }
+    const cachedEvidence = getCachedEvidence(workerThreadId) ?? [];
+    evidenceRef.current = cachedEvidence;
+    lastEvidenceSeqRef.current = cachedEvidence[cachedEvidence.length - 1]?.seq ?? 0;
+    setEvidence(cachedEvidence);
 
     const abort = new AbortController();
     let pendingResync = false;
@@ -224,6 +276,19 @@ export function useBotSessionTranscript(
         setLoading(false);
         const replaceFromEmpty = pendingResync;
         pendingResync = false;
+        const freshEvidence = events.filter((wire) =>
+          wire.thread_id === workerThreadId && isEvidenceEvent(wire) && (!replaceFromEmpty ? wire.seq > lastEvidenceSeqRef.current : true));
+        if (freshEvidence.length > 0 || replaceFromEmpty) {
+          const baseEvidence = replaceFromEmpty ? [] : evidenceRef.current;
+          if (replaceFromEmpty) lastEvidenceSeqRef.current = 0;
+          const merged = [...baseEvidence, ...freshEvidence.filter((wire) => wire.seq > lastEvidenceSeqRef.current)]
+            .sort((a, b) => a.seq - b.seq)
+            .slice(-MAX_EVIDENCE_EVENTS);
+          lastEvidenceSeqRef.current = merged[merged.length - 1]?.seq ?? 0;
+          evidenceRef.current = merged;
+          setCachedEvidence(workerThreadId, merged);
+          setEvidence(merged);
+        }
         setLog((prev) => {
           const base = replaceFromEmpty ? emptyLog : prev;
           const next = applyEvents(workerThreadId, base, events, null);
@@ -247,6 +312,7 @@ export function useBotSessionTranscript(
         if (abort.signal.aborted) return;
         pendingResync = true;
         lastSeqRef.current = 0;
+        lastEvidenceSeqRef.current = 0;
       },
       onStatus: (status) => {
         if (abort.signal.aborted) return;
@@ -402,6 +468,8 @@ export function useBotSessionTranscript(
 
   return {
     entries,
+    items: timelineItems,
+    evidenceEvents: evidence,
     runs: log.runs,
     runningTools: activeTools,
     toolHeartbeat: live ? log.toolHeartbeat : null,
