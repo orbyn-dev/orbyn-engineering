@@ -1,4 +1,7 @@
+import { providerFrames } from "./providerFrames.mjs";
+
 export const workspaceFrames = {
+  ...providerFrames,
   // Engineering workspace, pass 617.
   "chat-empty": { route: "#/new/p-app" },
   "chat-history": { route: "#/threads/t-done" },

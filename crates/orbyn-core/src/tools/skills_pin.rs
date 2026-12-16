@@ -10,9 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
-use crate::tools::skills_index::{
-    DiscoverySkill, IndexedSkill, SkillFileDigest, SkillOrigin,
-};
+use crate::tools::skills_index::{DiscoverySkill, IndexedSkill, SkillFileDigest, SkillOrigin};
 
 /// A skill resolved to source, path and content at assignment time.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,9 +232,7 @@ impl SkillUnavailableReason {
             Self::InventoryUnavailable => format!(
                 "The skills inventory is unavailable, so skill {name} cannot be verified for this attempt. Ask the Chief to replan or start a new attempt."
             ),
-            Self::TooLarge => format!(
-                "The pinned revision of skill {name} is over its read cap."
-            ),
+            Self::TooLarge => format!("The pinned revision of skill {name} is over its read cap."),
         }
     }
 }

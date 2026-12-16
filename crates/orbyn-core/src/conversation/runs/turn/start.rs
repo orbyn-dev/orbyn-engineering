@@ -47,7 +47,8 @@ impl RunManager {
         // Pin the attempt's skills before anything is dispatched. An explicit profile
         // selection must resolve in full, or this run stops here before any write.
         let tool_skills = self.skills.tool_selection(&route)?;
-        self.skills.pin_run(&scope.run_id, &tool_skills, route.limited)?;
+        self.skills
+            .pin_run(&scope.run_id, &tool_skills, route.limited)?;
         std::fs::create_dir_all(run_dir)?;
         // A native engine discovers the library's skills through its own route; the
         // approved device-local ones are laid out for it in the run's private folder,
@@ -357,10 +358,13 @@ impl RunManager {
             })
             .unwrap_or_default();
         let pin = self.skills.pinned(&scope.run_id);
-        let explicit_skills: Option<&[String]> = route
-            .limited
-            .then_some(route.selection.as_slice());
-        let sender = if crew_task.is_some() { "crew" } else { "person" };
+        let explicit_skills: Option<&[String]> =
+            route.limited.then_some(route.selection.as_slice());
+        let sender = if crew_task.is_some() {
+            "crew"
+        } else {
+            "person"
+        };
         super::super::context_sources::record_for_run(
             &self.store,
             &scope.run_id,
@@ -374,10 +378,24 @@ impl RunManager {
                 scope_hints: &scope_hints,
                 brief: &sent_prompt,
                 context: &context,
+                context_sent: sent_kind != RunKind::Compact,
                 skills: pin.as_deref(),
                 explicit_skills,
             },
         )?;
+        // Capture the resolved model now, so a later usage event is attributed to what actually
+        // ran rather than the thread's model at read time.
+        if let Err(error) = self.store.record_run_usage_context(
+            &scope.run_id,
+            &crate::store::RunUsageContext {
+                model: chosen.model.clone(),
+                backend: None,
+                endpoint: None,
+                runtime_version: None,
+            },
+        ) {
+            tracing::debug!(%error, "could not record run usage context");
+        }
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),

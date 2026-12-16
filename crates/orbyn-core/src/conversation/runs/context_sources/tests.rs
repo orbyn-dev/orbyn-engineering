@@ -30,6 +30,7 @@ impl Fixture {
                 scratch: false,
             })
             .unwrap();
+        store.trust_project(&project.id, "test").unwrap();
         let thread = store
             .create_thread(NewThread {
                 project_id: project.id,
@@ -56,6 +57,19 @@ impl Fixture {
     }
 
     fn admit(&self) -> String {
+        // Each injection attempt needs the thread free: close any earlier active run
+        // from this test (the event log and durable state are what the test exercises).
+        for run in self
+            .store
+            .active_runs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|run| run.thread_id == self.thread_id)
+        {
+            let _ = self
+                .store
+                .finish_run(&run.id, orbyn_contracts::RunState::Completed, None);
+        }
         self.store
             .admit_run(Admission {
                 thread_id: &self.thread_id,
@@ -82,13 +96,13 @@ impl Fixture {
                 scope_hints: &hints,
                 brief,
                 context,
+                context_sent: true,
                 skills: None,
                 explicit_skills: None,
             },
         )
         .unwrap()
     }
-
 }
 
 fn names(value: &Value) -> Vec<String> {
@@ -263,7 +277,10 @@ fn a_failed_read_is_omitted_never_delivered_and_a_partial_scan_is_not_a_removal(
     let partial_run = f.admit();
     let partial = f.record(&partial_run, "brief", "context");
     assert_eq!(partial["instructions"]["complete"], false);
-    assert_eq!(names(&partial["instructions"]["omitted"]), ["src/AGENTS.md"]);
+    assert_eq!(
+        names(&partial["instructions"]["omitted"]),
+        ["src/AGENTS.md"]
+    );
     assert!(
         names(&partial["instructions"]["removed"]).is_empty(),
         "a partial scan must not report the missing root file as removed: {partial}"
@@ -293,7 +310,12 @@ fn a_failed_read_is_omitted_never_delivered_and_a_partial_scan_is_not_a_removal(
     let removed = names(&recovered["instructions"]["removed"]);
     assert!(removed.contains(&"AGENTS.md".to_owned()), "{recovered}");
     assert!(removed.contains(&"src/AGENTS.md".to_owned()), "{recovered}");
-    assert!(recovered["instructions"]["state"].as_array().unwrap().is_empty());
+    assert!(
+        recovered["instructions"]["state"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -314,7 +336,10 @@ fn an_omitted_file_that_disappears_is_not_treated_as_delivered() {
         .unwrap();
     assert_eq!(source["evidence"], "unknown");
     assert_eq!(source["state"], "omitted");
-    assert_eq!(first["instructions"]["omitted"], serde_json::json!(["src/CLAUDE.md"]));
+    assert_eq!(
+        first["instructions"]["omitted"],
+        serde_json::json!(["src/CLAUDE.md"])
+    );
 
     std::fs::remove_dir_all(checkout.join("src/CLAUDE.md")).unwrap();
     let second = f.record(&f.admit(), "brief", "context");
@@ -342,9 +367,12 @@ fn a_compaction_restore_lists_required_context_and_replays_no_tool_or_skill_body
     let restore = &event["restore"];
     assert_eq!(
         restore["required_restored"],
-        serde_json::json!(["orbyn_context", "brief", "instructions"])
+        serde_json::json!(["instructions", "brief", "orbyn_context"])
     );
-    assert_eq!(restore["instruction_paths"], serde_json::json!(["AGENTS.md"]));
+    assert_eq!(
+        restore["instruction_paths"],
+        serde_json::json!(["AGENTS.md"])
+    );
     assert_eq!(restore["tool_calls_replayed"], 0);
     assert_eq!(restore["skill_bodies_redelivered"], 0);
 
@@ -390,6 +418,7 @@ fn the_selected_skill_inventory_and_its_explicit_requirements_are_separate_sourc
             scope_hints: &[],
             brief: "worker brief body\n",
             context: "<orbyn_context>ctx</orbyn_context>",
+            context_sent: true,
             skills: Some(&pin),
             explicit_skills: Some(&explicit),
         },
@@ -413,6 +442,80 @@ fn the_selected_skill_inventory_and_its_explicit_requirements_are_separate_sourc
     assert_eq!(event["task"], "task-1");
     assert_eq!(event["inventory_complete"], true);
     let text = event.to_string();
-    assert!(!text.contains("Trace behavior"), "skill description leaked: {text}");
+    assert!(
+        !text.contains("Trace behavior"),
+        "skill description leaked: {text}"
+    );
     assert!(!text.contains("worker brief body"), "brief leaked: {text}");
+}
+
+#[test]
+fn a_bare_run_kind_never_claims_the_run_context_was_included() {
+    let f = Fixture::new();
+    let checkout = f.checkout();
+    std::fs::write(checkout.join("AGENTS.md"), "root rule\n").unwrap();
+    let run = f.admit();
+    let event = record_for_run(
+        &f.store,
+        &run,
+        &Injection {
+            worker: &f.thread_id,
+            attempt: &run,
+            task: None,
+            engine: "codex",
+            sender: "person",
+            checkout: &checkout,
+            scope_hints: &[],
+            brief: "/compact",
+            context: "<orbyn_context>assembled but not sent</orbyn_context>",
+            context_sent: false,
+            skills: None,
+            explicit_skills: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(event["context_sent"], false);
+    let source = event["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["kind"] == "context")
+        .unwrap();
+    assert_eq!(source["evidence"], "selected");
+    assert_eq!(source["included"], false);
+    assert!(source["note"].as_str().unwrap().contains("not sent"));
+
+    // Even after a compaction, a bare run does not claim to restore the run context.
+    f.store
+        .note_thread_event(
+            &f.thread_id,
+            "context.compacted",
+            serde_json::json!({ "trigger": "manual" }),
+        )
+        .unwrap();
+    let bare = f.admit();
+    let event = record_for_run(
+        &f.store,
+        &bare,
+        &Injection {
+            worker: &f.thread_id,
+            attempt: &bare,
+            task: None,
+            engine: "codex",
+            sender: "person",
+            checkout: &checkout,
+            scope_hints: &[],
+            brief: "",
+            context: "<orbyn_context>not sent</orbyn_context>",
+            context_sent: false,
+            skills: None,
+            explicit_skills: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(event["after_compaction"], true);
+    assert_eq!(
+        event["restore"]["required_restored"],
+        serde_json::json!(["instructions"])
+    );
 }

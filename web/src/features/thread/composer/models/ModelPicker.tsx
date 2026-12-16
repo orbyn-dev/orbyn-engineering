@@ -12,6 +12,7 @@ import {
 } from "../../../enginehost";
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../../product/engines/notVerified";
 import { acpStartGap, engineSignedOut } from "./acpPickerStates";
+import { ModelReadiness } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { useClaudeEnginePath, type ClaudeEnginePath } from "../../../../product/engines/claudePath";
@@ -420,6 +421,13 @@ function ModelPopover({
         </div>
       </div>
       {actionError ? <p className="field-error model-path-error" role="alert">{actionError}</p> : null}
+      {visible.some(({ state }) => state == null) ? (
+        <section className="model-readiness-list" aria-label="Provider readiness">
+          {visible.filter(({ state }) => state == null).map(({ section }) => (
+            <ModelReadiness key={section.key} engine={section.engine.id} />
+          ))}
+        </section>
+      ) : null}
       <div className="model-list" data-above={more.above || undefined} data-below={more.below || undefined}>
         <div ref={list} id={listId} className="model-rows" role="listbox" aria-label="Models" onScroll={measure}>
           {visible.map(({ section, rows: groupRows, state }) => (

@@ -5,10 +5,10 @@ use orbyn_contracts::{
     ServerSettings, TierUsage, TokenCosts, UsageContribution,
 };
 
+use super::pricing::{self, DEFAULT_CURRENCY};
+pub(super) use super::pricing::{price_for, split_total};
 #[cfg(test)]
 use super::scan::ScanResult;
-pub(super) use super::pricing::{price_for, split_total};
-use super::pricing::{self, DEFAULT_CURRENCY};
 use super::{FIRST_CLASS_PROVIDERS, Tokens};
 
 /// One day's tokens and the priced parts of their cost.
@@ -19,7 +19,14 @@ pub(super) struct DayAcc {
 }
 
 impl DayAcc {
-    fn add(&mut self, tokens: u64, estimated: Option<f64>, estimated_currency: Option<&str>, reported: Option<f64>, reported_currency: Option<&str>) {
+    fn add(
+        &mut self,
+        tokens: u64,
+        estimated: Option<f64>,
+        estimated_currency: Option<&str>,
+        reported: Option<f64>,
+        reported_currency: Option<&str>,
+    ) {
         self.tokens = self.tokens.saturating_add(tokens);
         self.costs.add_estimated(estimated, estimated_currency);
         self.costs.add_reported(reported, reported_currency);
@@ -76,10 +83,7 @@ impl CostBook {
 
     fn add_tokens(&mut self, tokens: u64, currency: Option<&str>) {
         if tokens > 0 {
-            *self
-                .tokens
-                .entry(normalize_currency(currency))
-                .or_default() += tokens;
+            *self.tokens.entry(normalize_currency(currency)).or_default() += tokens;
         }
     }
 
@@ -164,7 +168,10 @@ impl TierAccum {
         self.costs.add_estimated(estimated, estimated_currency);
         self.costs.add_reported(reported, reported_currency);
         if let (Some(split), Some(currency)) = (split, estimated_currency) {
-            let slot = self.split.entry(normalize_currency(Some(currency))).or_default();
+            let slot = self
+                .split
+                .entry(normalize_currency(Some(currency)))
+                .or_default();
             slot.input += split.input;
             slot.output += split.output;
             slot.cache_read += split.cache_read;
@@ -180,7 +187,10 @@ impl TierAccum {
             self.versions.insert(version.to_owned());
         }
         if let Some(currency) = reported_currency {
-            self.costs.tokens.entry(normalize_currency(Some(currency))).or_default();
+            self.costs
+                .tokens
+                .entry(normalize_currency(Some(currency)))
+                .or_default();
         }
         // Record which currency priced these tokens: reported cost wins when present.
         let priced_currency = if reported.is_some() {
@@ -191,7 +201,8 @@ impl TierAccum {
             None
         };
         if let Some(currency) = priced_currency {
-            self.costs.add_tokens(tokens.total().saturating_add(unknown), Some(currency));
+            self.costs
+                .add_tokens(tokens.total().saturating_add(unknown), Some(currency));
         }
         self.unpriced = self.unpriced.saturating_add(unpriced);
     }
@@ -224,7 +235,12 @@ fn pricing_source(sources: &BTreeSet<String>) -> String {
     match (sources.contains("reported"), rate_sources.len()) {
         (false, 0) => "unpriced".to_owned(),
         (true, 0) => "reported".to_owned(),
-        (false, 1) => rate_sources.iter().next().copied().unwrap_or("unpriced").to_owned(),
+        (false, 1) => rate_sources
+            .iter()
+            .next()
+            .copied()
+            .unwrap_or("unpriced")
+            .to_owned(),
         _ => "mixed".to_owned(),
     }
 }
@@ -337,8 +353,10 @@ pub(super) fn model_usage(
     };
     for (tier, tokens) in tiers {
         let mut tier_acc = TierAccum::default();
-        let estimated = price_for(settings, engine, &model, &tier, "")
-            .and_then(|rate| pricing::estimate_aggregate(&rate, tokens).map(|split| (split_total(&split), rate, split)));
+        let estimated = price_for(settings, engine, &model, &tier, "").and_then(|rate| {
+            pricing::estimate_aggregate(&rate, tokens)
+                .map(|split| (split_total(&split), rate, split))
+        });
         let (cost, source, version, split, currency) = match estimated {
             Some((cost, rate, split)) => (
                 Some(cost),
@@ -533,9 +551,13 @@ pub(super) fn summarize_entries_with(
             unpriced,
         );
         let day_acc = |days: &mut BTreeMap<String, DayAcc>| {
-            days.entry(day.clone())
-                .or_default()
-                .add(total_tokens, estimated, est_currency.as_deref(), reported, reported_currency.as_deref());
+            days.entry(day.clone()).or_default().add(
+                total_tokens,
+                estimated,
+                est_currency.as_deref(),
+                reported,
+                reported_currency.as_deref(),
+            );
         };
         day_acc(&mut model_acc.days);
         day_acc(&mut engine_days);
@@ -543,8 +565,12 @@ pub(super) fn summarize_entries_with(
         account_acc.tokens.add(tokens);
         account_acc.unknown = account_acc.unknown.saturating_add(unknown);
         account_acc.reasoning = account_acc.reasoning.saturating_add(reasoning);
-        account_acc.costs.add_estimated(estimated, est_currency.as_deref());
-        account_acc.costs.add_reported(reported, reported_currency.as_deref());
+        account_acc
+            .costs
+            .add_estimated(estimated, est_currency.as_deref());
+        account_acc
+            .costs
+            .add_reported(reported, reported_currency.as_deref());
         if let Some(currency) = priced_currency {
             account_acc.costs.add_tokens(total_tokens, Some(currency));
         }
@@ -562,7 +588,13 @@ pub(super) fn summarize_entries_with(
     }
     let mut model_usages: Vec<ModelUsage> = Vec::with_capacity(models.len());
     for (model, accum) in models {
-        model_usages.push(model_usage_accum(engine, model, accum, settings, &mut coverage));
+        model_usages.push(model_usage_accum(
+            engine,
+            model,
+            accum,
+            settings,
+            &mut coverage,
+        ));
     }
     let mut unpriced_tokens = 0u64;
     let mut unknown_tokens = 0u64;
@@ -761,7 +793,10 @@ pub(super) fn summarize_device_summary(
         }
         for day in &usage.days {
             total_tokens = total_tokens.saturating_add(day.tokens);
-            for cost in [day.estimated_cost, day.reported_cost].into_iter().flatten() {
+            for cost in [day.estimated_cost, day.reported_cost]
+                .into_iter()
+                .flatten()
+            {
                 total_cost = Some(total_cost.unwrap_or(0.0) + cost);
             }
         }

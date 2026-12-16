@@ -1,7 +1,7 @@
 import type { DeviceUsageSummary, EngineUsage, ModelUsage } from "../../api/types";
 import type { TokenCosts } from "../../generated/TokenCosts";
 
-export type UsageMetric = "cost" | "tokens" | "limits";
+export type UsageMetric = "tokens" | "cost" | "limits" | "billing";
 export const USAGE_PERIODS = [
   { days: 1, label: "Past 24h" },
   { days: 7, label: "7 days" },
@@ -11,7 +11,7 @@ export const USAGE_PERIODS = [
 export type UsageDays = (typeof USAGE_PERIODS)[number]["days"];
 
 export const modelTokens = (model: ModelUsage) =>
-  model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens;
+  model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens + (model.unknown_tokens ?? 0);
 
 /**
  * A model's total cost as the legacy page shows it: the rate-card estimate plus any

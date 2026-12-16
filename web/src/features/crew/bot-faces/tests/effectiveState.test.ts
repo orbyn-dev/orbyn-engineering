@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { botFailureReason, botRunningActivity, isBotFailed, resolveBotFaceState } from "./effectiveState";
+import { botFailureReason, botRunningActivity, isBotFailed, resolveBotFaceState } from "../effectiveState";
 
 describe("bot face state", () => {
   it("reads a settled bot with no label as failed only when it stored an error", () => {

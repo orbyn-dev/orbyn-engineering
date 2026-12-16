@@ -46,9 +46,12 @@ fn local_area(dir: &Path) -> LocalSkills {
 }
 
 fn find<'a>(index: &'a SkillIndex, name: &str) -> &'a IndexedSkill {
-    index
-        .find(name)
-        .unwrap_or_else(|| panic!("skill {name} in index: {:?}", index.entries.iter().map(|e| &e.name).collect::<Vec<_>>()))
+    index.find(name).unwrap_or_else(|| {
+        panic!(
+            "skill {name} in index: {:?}",
+            index.entries.iter().map(|e| &e.name).collect::<Vec<_>>()
+        )
+    })
 }
 
 fn page(value: &Value) -> &Value {
@@ -193,16 +196,30 @@ fn search_ranks_name_matches_above_description_matches_and_paginates_every_match
     )
     .unwrap();
     let local = local_area(dir.path());
-    let index = SkillIndexStore::new().snapshot(Some(&root), &local).unwrap();
+    let index = SkillIndexStore::new()
+        .snapshot(Some(&root), &local)
+        .unwrap();
     let skills = index.discovery_skills();
 
-    let all = search_all(&skills, &["deploy-guide".into(), "release-check".into(), "alpha".into(), "unrelated".into()], "deploy");
+    let all = search_all(
+        &skills,
+        &[
+            "deploy-guide".into(),
+            "release-check".into(),
+            "alpha".into(),
+            "unrelated".into(),
+        ],
+        "deploy",
+    );
     assert_eq!(all.len(), 3, "{all:?}");
     assert_eq!(all[0]["name"], "deploy-guide", "name match ranks first");
     assert_eq!(all[0]["source"], "library");
     assert_eq!(all[0]["path"], "skills/deploy-guide/SKILL.md");
     assert_eq!(all[0]["digest"], find(&index, "deploy-guide").body_digest);
-    assert_eq!(all[0]["description_digest"], find(&index, "deploy-guide").description_digest);
+    assert_eq!(
+        all[0]["description_digest"],
+        find(&index, "deploy-guide").description_digest
+    );
     // Description-only matches keep catalog order for their tie.
     assert_eq!(all[1]["name"], "release-check");
     assert_eq!(all[2]["name"], "alpha");
@@ -241,7 +258,9 @@ fn discovery_budget_bounds_the_rendered_catalog_and_every_entry_stays_paginated(
     let dir = TempDir::new();
     let root = library_with(dir.path(), 50, 80);
     let local = local_area(dir.path());
-    let index = SkillIndexStore::new().snapshot(Some(&root), &local).unwrap();
+    let index = SkillIndexStore::new()
+        .snapshot(Some(&root), &local)
+        .unwrap();
     let skills = index.discovery_skills();
     let allowed: Vec<String> = skills.iter().map(|skill| skill.name.clone()).collect();
 
@@ -282,7 +301,11 @@ fn discovery_budget_bounds_the_rendered_catalog_and_every_entry_stays_paginated(
     }
     seen.sort();
     seen.dedup();
-    assert_eq!(seen.len(), 50, "no duplicate or lost suggestion across pages");
+    assert_eq!(
+        seen.len(),
+        50,
+        "no duplicate or lost suggestion across pages"
+    );
     assert_eq!(seen[0], "skill-0000");
     assert_eq!(seen[49], "skill-0049");
 }
@@ -304,11 +327,17 @@ fn a_long_single_description_is_trimmed_and_marked_to_fit_the_budget() {
     )
     .unwrap();
     let local = local_area(dir.path());
-    let index = SkillIndexStore::new().snapshot(Some(&root), &local).unwrap();
+    let index = SkillIndexStore::new()
+        .snapshot(Some(&root), &local)
+        .unwrap();
     let skills = index.discovery_skills();
     let value = discovery(&skills, &["long-one".into()], "", 0, 8, true);
     let text = rendered(&value);
-    assert!(token_bound(&text) <= DISCOVERY_MAX_TOKENS, "{} bytes", text.len());
+    assert!(
+        token_bound(&text) <= DISCOVERY_MAX_TOKENS,
+        "{} bytes",
+        text.len()
+    );
     assert_eq!(suggestions(&value).len(), 1);
     let entry = page(&suggestions(&value)[0]);
     assert_eq!(entry["name"], "long-one");
@@ -335,7 +364,10 @@ fn unchanged_lookup_does_not_rescan_or_reread_bodies() {
     assert_eq!(second.scans, scans);
     assert_eq!(second.body_reads, reads);
     assert_eq!(second.generation, generation);
-    assert!(Arc::ptr_eq(&first, &second), "warm lookup shares the snapshot");
+    assert!(
+        Arc::ptr_eq(&first, &second),
+        "warm lookup shares the snapshot"
+    );
     // Search reads only the snapshot.
     let skills = second.discovery_skills();
     let allowed: Vec<String> = skills.iter().map(|skill| skill.name.clone()).collect();
@@ -354,27 +386,45 @@ fn metadata_body_and_referenced_file_changes_each_trigger_one_refresh_with_indep
     let store = SkillIndexStore::new();
     let base = store.snapshot(Some(&root), &local).unwrap();
     let before = find(&base, "skill-0000").clone();
-    assert_eq!(before.body_digest, sha256_hex(std::fs::read(root.join("skills/skill-0000/SKILL.md")).unwrap().as_slice()));
+    assert_eq!(
+        before.body_digest,
+        sha256_hex(
+            std::fs::read(root.join("skills/skill-0000/SKILL.md"))
+                .unwrap()
+                .as_slice()
+        )
+    );
     assert_eq!(base.scans, 1);
 
     // Metadata-only: the catalog category changes. No body content changes.
     let catalog_path = root.join("skills/catalog.json");
     let catalog = std::fs::read_to_string(&catalog_path).unwrap();
-    std::fs::write(&catalog_path, catalog.replacen("Engineering practice", "Engineering practice ", 1)).unwrap();
+    std::fs::write(
+        &catalog_path,
+        catalog.replacen("Engineering practice", "Engineering practice ", 1),
+    )
+    .unwrap();
     let metadata = store.snapshot(Some(&root), &local).unwrap();
     assert_eq!(metadata.scans, 2);
     assert_eq!(metadata.body_reads, base.body_reads + 2);
     let after_metadata = find(&metadata, "skill-0000");
     assert_eq!(after_metadata.body_digest, before.body_digest);
     assert_eq!(after_metadata.description_digest, before.description_digest);
-    assert_eq!(after_metadata.category.as_deref(), Some("Engineering practice "));
+    assert_eq!(
+        after_metadata.category.as_deref(),
+        Some("Engineering practice ")
+    );
 
     // Body-only: instructions change while front matter metadata stays identical.
     let skill_md = root.join("skills/skill-0000/SKILL.md");
     let original = std::fs::read_to_string(&skill_md).unwrap();
     // Keep the same byte length so only modification time can reveal the change;
     // append a line in another test if the filesystem has coarse timestamps.
-    std::fs::write(&skill_md, format!("{original}\nOne more instruction line.\n")).unwrap();
+    std::fs::write(
+        &skill_md,
+        format!("{original}\nOne more instruction line.\n"),
+    )
+    .unwrap();
     let body = store.snapshot(Some(&root), &local).unwrap();
     assert_eq!(body.scans, 3);
     let after_body = find(&body, "skill-0000");
@@ -382,7 +432,11 @@ fn metadata_body_and_referenced_file_changes_each_trigger_one_refresh_with_indep
     assert_eq!(after_body.description_digest, before.description_digest);
 
     // Referenced-file-only: SKILL.md is unchanged; the referenced file changes.
-    std::fs::write(root.join("skills/skill-0000/notes.md"), "second note, changed\n").unwrap();
+    std::fs::write(
+        root.join("skills/skill-0000/notes.md"),
+        "second note, changed\n",
+    )
+    .unwrap();
     let referenced = store.snapshot(Some(&root), &local).unwrap();
     assert_eq!(referenced.scans, 4);
     let after_ref = find(&referenced, "skill-0000");
@@ -393,7 +447,10 @@ fn metadata_body_and_referenced_file_changes_each_trigger_one_refresh_with_indep
         before.referenced_files[0].digest
     );
     assert_eq!(after_ref.referenced_files[0].relative_path, "notes.md");
-    assert_eq!(after_ref.referenced_files[0].digest, sha256_hex(b"second note, changed\n"));
+    assert_eq!(
+        after_ref.referenced_files[0].digest,
+        sha256_hex(b"second note, changed\n")
+    );
 }
 
 #[test]
@@ -411,7 +468,11 @@ fn a_failed_scan_keeps_the_previous_good_index_and_recovers() {
     let store_bad = SkillIndexStore::new();
     let bad = bad_dir.path().join("bad-library");
     std::fs::create_dir_all(bad.join("skills")).unwrap();
-    assert!(store_bad.snapshot(Some(&bad), &local_area(bad_dir.path())).is_err());
+    assert!(
+        store_bad
+            .snapshot(Some(&bad), &local_area(bad_dir.path()))
+            .is_err()
+    );
 
     // A failed scan after a good one never replaces the good index with an empty one.
     let catalog_path = root.join("skills/catalog.json");
@@ -521,10 +582,16 @@ fn simultaneous_workers_share_cold_indexing_and_warm_lookups_scale() {
         let index = cold[0].clone();
         assert!(index.complete);
         assert_eq!(index.entries.len(), count);
-        assert_eq!(index.scans, 1, "concurrent workers coalesce into one cold scan");
+        assert_eq!(
+            index.scans, 1,
+            "concurrent workers coalesce into one cold scan"
+        );
         assert_eq!(index.body_reads, count as u64);
         for worker in &cold {
-            assert!(Arc::ptr_eq(worker, &index), "workers share the published snapshot");
+            assert!(
+                Arc::ptr_eq(worker, &index),
+                "workers share the published snapshot"
+            );
         }
 
         // Warm lookups: no scan and no body read on an unchanged step.
@@ -548,8 +615,15 @@ fn simultaneous_workers_share_cold_indexing_and_warm_lookups_scale() {
         let p95 = durations[(durations.len() * 95 / 100).min(durations.len() - 1)];
         let warm = store.snapshot(Some(&root), &local).unwrap();
         assert_eq!(warm.scans, 1, "warm lookups add no scan");
-        assert_eq!(warm.body_reads, count as u64, "warm lookups reread no bodies");
-        assert_eq!(warm.entries.len(), count, "an unchanged step adds no duplicate catalog");
+        assert_eq!(
+            warm.body_reads, count as u64,
+            "warm lookups reread no bodies"
+        );
+        assert_eq!(
+            warm.entries.len(),
+            count,
+            "an unchanged step adds no duplicate catalog"
+        );
         assert!(
             p95 < std::time::Duration::from_millis(500),
             "{count} skills warm p95 {p95:?}"
@@ -576,7 +650,9 @@ fn an_unreadable_device_area_is_reported_incomplete_without_failing_the_library_
     std::fs::write(&broken, b"not a folder").unwrap();
     let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
     let local = LocalSkills::new(&broken, store);
-    let index = SkillIndexStore::new().snapshot(Some(&root), &local).unwrap();
+    let index = SkillIndexStore::new()
+        .snapshot(Some(&root), &local)
+        .unwrap();
     assert!(!index.complete);
     assert_eq!(index.entries.len(), 1);
     assert_eq!(index.entries[0].origin, SkillOrigin::Library);

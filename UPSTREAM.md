@@ -74,16 +74,24 @@ Each keeps its own login and license.
   `pnpm dsh --profile acp` from the built checkout, packs the dsh and vendor release
   families, installs the local closure into a throwaway consumer with pnpm's hoisted
   linker, prunes type maps/sources/docs from `app/node_modules`, stages the bundled Node
-  executable and notices, writes `runtime.json` and `runtime.files.sha256`, then runs the
+  executable and notices, writes `runtime-packages.json` (the installed package/license
+  inventory, the source of the runtime SBOM), `runtime.json` and `runtime.files.sha256`, then runs the
   packaged entry by absolute path in a clean environment. `prepare-bundle.mjs` reads
   `DEEPSEEK_RUNTIME_DIR` (default `build/deepseek-runtime/<target>`) and copies it to
   `build/deepseek`; release packaging must set `ORBYN_REQUIRE_DEEPSEEK=1` so a package
-  cannot ship without it. There is no Windows x64 artifact built in this round: build it on
-  Windows x64 with the same command and the Node 26.13.1 win-x64 distribution. On macOS,
+  cannot ship without it. `release.yml` builds and stages the runtime per matrix target on
+  a matching runner (macOS arm64/x64, Windows x64/arm64), runs the release checks,
+  requires the runtime in staging, CLI packing and release evidence, and adds the CycloneDX
+  runtime SBOM (`deepseek-runtime.cdx.json` plus the merged `sbom.cdx.json`). No Windows
+  leg has run yet: build it on Windows with the same command, the Node 26.13.1
+  distribution for that architecture and `pnpm` on PATH (the build resolves pnpm through
+  `cmd.exe` on Windows). On macOS,
   the release signer signs the staged `deepseek/node/bin/node` with the engine host's V8
   entitlements and the native modules beside it with none; `check-macos-entitlements.sh`
   checks the same rule. Release checks on a staged folder or an app bundle:
-  `node scripts/deepseek/release-checks.mjs --runtime <stage> --label <local-verified|remote-verified>`.
+  `node scripts/deepseek/release-checks.mjs --runtime <stage> --label <local-verified|remote-verified>`;
+  they include `runtime-sbom`, which cross-checks `runtime-packages.json` against the pin,
+  the stage manifest and a generated CycloneDX inventory.
 - **`sem`.** Update the pinned tag and commit SHA in `UPSTREAM.md` and
   `web/scripts/third-party-notices.mjs`, and verify `sem-cloud-client` stays
   excluded.

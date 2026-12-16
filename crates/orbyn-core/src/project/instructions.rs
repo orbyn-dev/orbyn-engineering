@@ -97,7 +97,11 @@ pub fn scope_dir_for(checkout: &Path, raw: &str) -> Option<String> {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." || part.contains(':') || part.len() > 128 || part.chars().any(char::is_control) {
+        if part == ".."
+            || part.contains(':')
+            || part.len() > 128
+            || part.chars().any(char::is_control)
+        {
             return None;
         }
         parts.push(part);
@@ -220,10 +224,11 @@ fn inspect_file(
 pub fn discover(checkout: &Path, scope_hints: &[String]) -> InstructionDiscovery {
     let mut scopes: Vec<String> = vec![String::new()];
     for hint in scope_hints {
-        if let Some(scope) = scope_dir_for(checkout, hint) {
-            if !scopes.contains(&scope) && scopes.len() < MAX_SCOPE_DIRS {
-                scopes.push(scope);
-            }
+        if let Some(scope) = scope_dir_for(checkout, hint)
+            && !scopes.contains(&scope)
+            && scopes.len() < MAX_SCOPE_DIRS
+        {
+            scopes.push(scope);
         }
     }
     scopes.sort_by(|left, right| {

@@ -95,7 +95,15 @@ export type Scenario =
   /** Transcript import: a project default engine, so the sheet can preview; `transcript-imported` adds a thread made from a file. */
   | "transcript-import"
   | "transcript-import-no-default"
-  | "transcript-imported";
+  | "transcript-imported"
+  /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-repair" breaks the bundled DeepSeek runtime, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant, "providers-binding" stores a secret key for the endpoint-binding confirmation and "providers-behavior" saves a valid DeepSeek effort. */
+  | "providers"
+  | "providers-repair"
+  | "providers-antigravity-behavior"
+  | "providers-variant"
+  | "providers-binding"
+  | "providers-behavior"
+  | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;
 

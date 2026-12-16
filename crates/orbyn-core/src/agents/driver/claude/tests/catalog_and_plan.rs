@@ -439,3 +439,38 @@ fn a_checkouts_settings_still_load_but_cannot_skip_the_permission_tool() {
     }
     assert!(settings["permissions"].get("allow").is_none());
 }
+
+#[test]
+fn acceptance_requested_model_and_native_effort_reach_the_claude_command_line() {
+    let mut run = spec();
+    run.model = Some("claude-opus-5-5".into());
+    run.effort = Some("ultracode".into());
+    let args: Vec<String> = run_args(&run, Path::new("/run/mcp.json"))
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    let value = |flag: &str| {
+        args.iter()
+            .position(|arg| arg == flag)
+            .and_then(|at| args.get(at + 1))
+            .cloned()
+    };
+    assert_eq!(value("--model").as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(
+        value("--effort").as_deref(),
+        Some("ultracode"),
+        "the requested native effort reaches the CLI unchanged, not downgraded to xhigh"
+    );
+    // With no requested effort the CLI gets no effort flag: nothing is invented or defaulted.
+    let mut bare = spec();
+    bare.model = Some("claude-opus-5-5".into());
+    bare.effort = None;
+    let bare_args: Vec<String> = run_args(&bare, Path::new("/run/mcp.json"))
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    assert!(
+        !bare_args.iter().any(|arg| arg == "--effort"),
+        "no effort was requested, so no --effort flag is added"
+    );
+}

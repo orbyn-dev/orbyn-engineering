@@ -41,6 +41,11 @@ generation: bigint,
  */
 probed_at: string, 
 /**
+ * When the last good record was probed: a live answer with no failed stage. A failed
+ * recheck keeps the previous value visible; absent until a good probe answer exists.
+ */
+last_good_at?: string, 
+/**
  * Every stage in fixed order: runtime installed, reachable, authenticated, model
  * available, session startable.
  */

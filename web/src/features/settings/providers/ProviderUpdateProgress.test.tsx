@@ -22,9 +22,9 @@ async function report(engines: EngineStatus[]) {
   await useWorkspace.getState().refreshEngines();
 }
 
-/** Opens a provider's page once the list has settled into its groups (the rows are replaced when the catalogue arrives). */
+/** Opens a provider's page from the provider navigation once the index table has drawn. */
 async function openProvider(name: string) {
-  await screen.findByRole("rowgroup", { name: "In use" });
+  await screen.findByRole("table", { name: "Providers" });
   await userEvent.click(await screen.findByRole("button", { name }));
 }
 

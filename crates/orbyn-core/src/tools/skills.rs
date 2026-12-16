@@ -75,7 +75,10 @@ const MAX_INVENTORY_CHANGE_NAMES: usize = 50;
 
 fn capped_names(names: Vec<String>) -> (Vec<String>, usize) {
     let omitted = names.len().saturating_sub(MAX_INVENTORY_CHANGE_NAMES);
-    (names.into_iter().take(MAX_INVENTORY_CHANGE_NAMES).collect(), omitted)
+    (
+        names.into_iter().take(MAX_INVENTORY_CHANGE_NAMES).collect(),
+        omitted,
+    )
 }
 
 fn inventory_change_value(
@@ -747,7 +750,8 @@ impl SkillService {
             let _ = self.index.refresh(root.as_deref(), &self.local);
             return Err(fail(SkillUnavailableReason::RevisionChanged));
         }
-        let text = String::from_utf8(bytes).map_err(|_| fail(SkillUnavailableReason::Unreadable))?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| fail(SkillUnavailableReason::Unreadable))?;
         Ok(ReadPinned {
             text,
             source: pinned.origin.as_str(),

@@ -488,7 +488,11 @@ One readiness record is shared by Crew setup and every chat picker for an execut
 profile, account and host. It orders five stages: runtime installed, runtime reachable,
 authenticated, model available and session startable. The first stage that is not ready is
 the first failing step, with the recovery actions that apply there. Locate executable is
-offered only for external runtimes; a bundled runtime offers Repair. Session startable
+offered only for external runtimes; a bundled runtime offers Repair. Repair for a bundled
+runtime is the app's own update or reinstall path: the signed Orbyn package carries the
+runtime and replaces it, so Repair never runs an engine installer, looks on PATH or opens
+a vendor page. The failing stage's detail keeps the backend's plain-language repair text
+(missing, damaged or incompatible runtime). Session startable
 stays Unknown until a real session probe ran: installation, a saved provider name or a
 model list never claims it. Readiness reads the existing status and model list and sends
 no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight

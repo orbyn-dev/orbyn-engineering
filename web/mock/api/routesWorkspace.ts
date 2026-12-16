@@ -4,8 +4,10 @@ import type { AntigravityAuthMethod } from "../../src/features/settings/provider
 import * as fixtures from "../fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
+import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
+import { capabilityMatrix, readinessFor } from "./readiness.ts";
 
 export function handleWorkspaceRoutes(
   ctx: MockContext,
@@ -314,6 +316,15 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/engines":
+        // Provider workspace scenarios use the richer mirrors in providerWorkspace.ts; other scenarios keep W2's readiness mock.
+        if (ctx.scenario.startsWith("providers") && seg[2] === "capabilities") return { status: 200, body: providerMatrix(ctx.engines) };
+        if (ctx.scenario.startsWith("providers") && seg[3] === "readiness") {
+          const id = seg[2] ?? "";
+          const entry = ctx.engines.find((engine) => engine.id === id);
+          if (!entry) return err(404, "not_found", "Engine not found.");
+          const models = ctx.modelLists[id] ?? fixtures.engineModels(id);
+          return { status: 200, body: providerReadiness(entry, models, ctx.now()) };
+        }
         if (seg[2] === "antigravity" && seg[3] === "status") {
           return { status: 200, body: { ...ctx.antigravity, instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
         }
@@ -353,6 +364,11 @@ export function handleWorkspaceRoutes(
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
           return { status: 200, body: { ...listing, models: [...listed, ...custom] } };
+        }
+        if (seg[2] === "capabilities" && seg.length === 3) return { status: 200, body: capabilityMatrix(ctx.engines) };
+        if (seg[3] === "readiness") {
+          const engine = ctx.engines.find((entry) => entry.id === seg[2]);
+          return engine ? { status: 200, body: readinessFor(engine, ctx.now()) } : err(404, "not_found", "Engine not found.");
         }
         return { status: 200, body: ctx.engines };
       case "PUT /api/engines":

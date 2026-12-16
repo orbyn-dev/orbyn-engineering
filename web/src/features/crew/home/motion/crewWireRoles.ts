@@ -1,5 +1,5 @@
-import type { CrewBotRole } from "../../../generated/CrewBotRole";
-import type { BotRole } from "../bot-faces";
+import type { CrewBotRole } from "../../../../generated/CrewBotRole";
+import type { BotRole } from "../../bot-faces";
 
 /** Maps a wire Crew bot role to its canonical face role; Chief and QA keep their identities. */
 export function mapWireBotRole(role: CrewBotRole, botId?: string): BotRole {

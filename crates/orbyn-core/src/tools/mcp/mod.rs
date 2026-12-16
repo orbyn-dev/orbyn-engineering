@@ -286,10 +286,13 @@ impl McpService {
                     .and_then(Value::as_u64)
                     .unwrap_or(crate::tools::skills_index::DISCOVERY_MAX_SUGGESTIONS as u64)
                     as usize;
-                match self
-                    .skills
-                    .search_for_run(&binding.scope, &query, offset, limit, &binding.skills)
-                {
+                match self.skills.search_for_run(
+                    &binding.scope,
+                    &query,
+                    offset,
+                    limit,
+                    &binding.skills,
+                ) {
                     Ok(found) => Ok(text_result(&found.to_string(), false)),
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
@@ -305,20 +308,20 @@ impl McpService {
                     .await
                 {
                     Ok(served) => {
-                        if let Some(core) = self.host.get().and_then(Weak::upgrade) {
-                            if let Err(error) = core.record_mcp_skill_read(
+                        if let Some(core) = self.host.get().and_then(Weak::upgrade)
+                            && let Err(error) = core.record_mcp_skill_read(
                                 &binding.scope.run_id,
                                 &binding.scope.project_id,
                                 &skill,
                                 &served.delivered_digest,
                                 served.truncated,
-                            ) {
-                                tracing::debug!(
-                                    %error,
-                                    skill = %skill,
-                                    "could not record MCP skill read telemetry"
-                                );
-                            }
+                            )
+                        {
+                            tracing::debug!(
+                                %error,
+                                skill = %skill,
+                                "could not record MCP skill read telemetry"
+                            );
                         }
                         // The service already capped the delivered bytes and hashed
                         // exactly them for the receipt; capping again would deliver a

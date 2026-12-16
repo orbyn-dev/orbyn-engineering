@@ -1,4 +1,3 @@
-
 use super::*;
 use orbyn_contracts::{EngineTier, PermissionMode};
 use serde_json::json;
@@ -64,6 +63,7 @@ fn all_stages_ready_when_the_engine_answers_probes() {
     assert_eq!(record.runtime.source, RuntimeSource::External);
     assert!(record.key.starts_with("codex@local:external:0.166.0"));
     assert_eq!(record.stages.len(), 5);
+    assert_eq!(record.last_good_at.as_deref(), Some("2026-12-16T00:00:00Z"));
 }
 
 #[test]
@@ -100,6 +100,10 @@ fn missing_runtime_is_the_first_failure_and_offers_locate_only_for_external() {
         !deepseek
             .actions
             .contains(&ReadinessAction::LocateExecutable)
+    );
+    assert_eq!(
+        deepseek.last_good_at, None,
+        "no good probe exists for a missing runtime"
     );
 }
 
@@ -314,4 +318,52 @@ fn acp_session_probe_counts_as_session_startable_only_from_a_good_model_list() {
     assert_eq!(session_started(&acp, Some(&no_models)), None);
     let native = status(json!({}));
     assert_eq!(session_started(&native, Some(&good)), None);
+}
+
+#[test]
+fn a_failed_recheck_keeps_the_last_good_probe_time() {
+    let mut ledger = ReadinessLedger::default();
+    assert_eq!(ledger.begin_probe("codex"), Some(0));
+    let good = provider_readiness_with(
+        &status(json!({})),
+        Some(&models(&["gpt-5"])),
+        Some(true),
+        0,
+        "local",
+        "t1",
+    );
+    assert_eq!(good.last_good_at.as_deref(), Some("t1"));
+    assert!(ledger.publish(good));
+
+    // The next probe fails; the record shows the failure but keeps the last good time.
+    assert_eq!(ledger.begin_probe("codex"), Some(0));
+    let failed = provider_readiness_with(
+        &status(json!({ "installed": false, "problem": "not found" })),
+        None,
+        None,
+        0,
+        "local",
+        "t2",
+    );
+    assert_eq!(failed.last_good_at, None);
+    assert!(ledger.publish(failed));
+    let stored = ledger.record("codex").unwrap();
+    assert_eq!(stored.probed_at, "t2");
+    assert_eq!(stored.last_good_at.as_deref(), Some("t1"));
+
+    // A later good probe moves it forward.
+    assert_eq!(ledger.begin_probe("codex"), Some(0));
+    let good_again = provider_readiness_with(
+        &status(json!({})),
+        Some(&models(&["gpt-5"])),
+        Some(true),
+        0,
+        "local",
+        "t3",
+    );
+    assert!(ledger.publish(good_again));
+    assert_eq!(
+        ledger.record("codex").unwrap().last_good_at.as_deref(),
+        Some("t3")
+    );
 }
