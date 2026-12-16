@@ -100,7 +100,8 @@ impl Core {
         proof: crate::crew::channel_runner::VerifiedReview,
     ) -> std::result::Result<(), String> {
         let review_id = proof.review_id().to_owned();
-        self.crew.channels
+        self.crew
+            .channels
             .record_verified_review(&active.parent_thread_id, proof)
             .map_err(|err| err.public_message())?;
         self.link_review_decision_evidence(active, &review_id, task_id, commit);

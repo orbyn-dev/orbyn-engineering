@@ -46,6 +46,9 @@ mod tests {
     fn requires_exact_allowed_names_and_ignores_generic_words() {
         let enabled = ["how", "new-skill", "two words"].map(String::from);
         assert!(requested_skills("how $new-skill-extra $two words", &enabled).is_empty());
-        assert_eq!(requested_skills("$how new-skill", &enabled), ["how", "new-skill"]);
+        assert_eq!(
+            requested_skills("$how new-skill", &enabled),
+            ["how", "new-skill"]
+        );
     }
 }
