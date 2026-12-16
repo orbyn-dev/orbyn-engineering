@@ -77,6 +77,7 @@ pub type WorkerTurns = Arc<Mutex<BTreeMap<String, usize>>>;
 /// Every worker run the fake started and the turn number its script was handed: `(thread, turn)`.
 pub type HandedTurns = Arc<Mutex<Vec<(String, usize)>>>;
 
+
 #[derive(Clone)]
 pub enum ApprovalTurn {
     Reply(String),

@@ -158,6 +158,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Routines: person key, local only, Preview, delete a conditional routine chain",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/workflows/{workflow_id}",
+        "Crew Workflows: person key, local only, Preview, delete one saved reusable workflow from the project",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/maintenance/features",
         "Crew Maintenance: person key, local only, Preview, register feature health with evidence-backed status",

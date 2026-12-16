@@ -45,6 +45,7 @@ mod route;
 mod runtime;
 mod selection;
 mod text;
+mod workflows;
 
 pub use answer_key::*;
 pub use canonical::{canonical_json, object_id};
@@ -64,6 +65,7 @@ pub use route::*;
 pub use runtime::*;
 pub use selection::*;
 pub use text::*;
+pub use workflows::*;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

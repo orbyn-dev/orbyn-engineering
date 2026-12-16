@@ -334,6 +334,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "core delete_crew_routine_chain: Preview, person transport, trusted project, audited before deletion; local only",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/workflows/{workflow_id}",
+        "core crew_delete_project_workflow: Preview, person transport, local only, project-scoped delete, 404 for an unknown or other-project workflow",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/maintenance/features",
         "core register_feature_health: Preview, person transport, trusted project, secret-screened, audited before mutation; local only",
