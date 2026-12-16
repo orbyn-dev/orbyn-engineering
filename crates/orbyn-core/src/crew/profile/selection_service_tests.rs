@@ -193,15 +193,6 @@ fn validation_refuses_an_unoffered_effort_or_option_with_the_offered_values() {
     let message = unknown.to_string();
     assert!(message.contains("has no temperature setting"), "{message}");
     assert!(message.contains("effort, service_tier"), "{message}");
-
-    // A default model has no model-scoped controls; choose an explicit model first.
-    let default_model =
-        validate_selection_record(&selection("default", Some("high"), &[]), &catalog)
-            .expect_err("effort without an explicit model");
-    assert_eq!(default_model.code(), "unsupported_option");
-    let message = default_model.to_string();
-    assert!(message.contains("Choose an explicit model"), "{message}");
-    assert!(message.contains("alpha-big, alpha-small"), "{message}");
 }
 
 #[test]
@@ -325,4 +316,79 @@ fn legacy_mirror_maps_every_label_and_keeps_unmatched_originals() {
     let mut original = stored_record("codex", "m", ("high", "High"), "0.166.0");
     original.legacy_original = Some("Extra high".into());
     assert_eq!(legacy_effort_for(&original), BotEffort::ExtraHigh);
+}
+#[test]
+fn validation_refuses_a_client_supplied_legacy_original() {
+    let catalog = catalog_with_options();
+    let mut record = selection("alpha-big", Some("low"), &[]);
+    record.legacy_original = Some("High".into());
+    let error = validate_selection_record(&record, &catalog).expect_err("client legacy_original");
+    assert_eq!(error.code(), "invalid_input");
+    assert!(error.to_string().contains("legacy_original"));
+}
+
+#[test]
+fn validation_rebuilds_identity_from_the_service() {
+    let catalog = catalog_with_options();
+    let mut record = selection("alpha-big", Some("high"), &[]);
+    record.identity = Some(ModelSelectionIdentity {
+        model: "spoofed".into(),
+        runtime_version: Some("9.9.9".into()),
+        host: Some("elsewhere".into()),
+        profile: Some("other".into()),
+        connection: Some("other".into()),
+        backend: Some("other".into()),
+        config_generation: 99,
+    });
+    let checked = validate_selection_record(&record, &catalog).expect("valid selection");
+    let identity = checked.identity.expect("server identity");
+    assert_eq!(identity.model, "alpha-big");
+    assert_eq!(identity.runtime_version, None);
+    assert_eq!(identity.host, None);
+    assert_eq!(identity.profile, None);
+    assert_eq!(identity.connection, None);
+    assert_eq!(identity.backend, None);
+    assert_eq!(identity.config_generation, 0);
+}
+
+#[test]
+fn a_default_model_may_carry_controls_when_the_authoritative_list_verifies_them() {
+    let catalog = catalog_with_options();
+    let checked = validate_selection_record(
+        &selection("default", Some("high"), &[("service_tier", "priority")]),
+        &catalog,
+    )
+    .expect("default model + its own offered controls");
+    assert_eq!(checked.model, "default");
+    assert_eq!(
+        checked.effort.as_ref().map(|value| value.id.as_str()),
+        Some("high")
+    );
+    assert_eq!(
+        checked.options.get("service_tier").map(String::as_str),
+        Some("priority")
+    );
+
+    let unoffered = validate_selection_record(&selection("default", Some("max"), &[]), &catalog)
+        .expect_err("default model does not offer max");
+    assert_eq!(unoffered.code(), "unsupported_option");
+    assert!(
+        unoffered
+            .to_string()
+            .contains("does not offer effort 'max'")
+    );
+}
+
+#[test]
+fn a_default_model_cannot_carry_unverifiable_controls_without_an_authoritative_list() {
+    let stand_in: EngineModels = serde_json::from_value(json!({
+        "engine": "alpha", "source": "none", "models": [], "error": null, "checked_at": ""
+    }))
+    .unwrap();
+    let error = validate_selection_record(&selection("default", Some("low"), &[]), &stand_in)
+        .expect_err("cannot verify controls without a list");
+    assert_eq!(error.code(), "unsupported_option");
+    assert!(error.to_string().contains("Choose an explicit model"));
+    // A default model with no controls still saves without a list.
+    validate_selection_record(&selection("default", None, &[]), &stand_in).expect("plain default");
 }

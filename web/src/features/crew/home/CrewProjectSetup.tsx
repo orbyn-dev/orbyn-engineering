@@ -28,8 +28,12 @@ import {
 } from "./crewProfileStore";
 import { getBotSelection } from "./crewChannelApi";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
-import { saveTouchedSelections } from "./selection/crewSelectionActions";
-import { selectionNeedsChoice } from "./selection/crewSelection";
+import {
+  fetchProjectProfileForRollback,
+  rollbackSetupSelections,
+  saveTouchedSelections,
+  selectionSaveBlock,
+} from "./selection/crewSelectionActions";
 import { useCrewSelection } from "./selection/useCrewSelection";
 import { CrewSetupReadiness } from "./readiness/CrewSetupReadiness";
 import "./crewHome.css";
@@ -346,6 +350,7 @@ function CrewProjectSetupForm({
     userEditedRef.current = false;
     setAnnouncement("");
     setSaveFailed(false);
+    setSelectionBlocked("");
     const probed = await runProbe();
     if (probed) setDraft(cloneDraft(probed));
   };
@@ -355,6 +360,7 @@ function CrewProjectSetupForm({
     setDraft(initialDraft.current);
     setAnnouncement("");
     setSaveFailed(false);
+    setSelectionBlocked("");
     setNewRoleType("build");
     navigate({ name: "crew", tab: "team" });
   };
@@ -365,22 +371,18 @@ function CrewProjectSetupForm({
     rescanAbortRef.current?.abort();
     setSaveFailed(false);
     setSelectionBlocked("");
-    // Never save or start a bot whose legacy label is unmatched (or whose model disappeared)
-    // before the person picks an offered value; the backend would hold the run anyway.
-    const blocked = draft.roles.filter((role) =>
-      selectionNeedsChoice(
-        selection.views[role.id],
-        role.id in selection.efforts,
-        liveModelsFor(role.provider),
-      ),
-    );
-    if (blocked.length > 0) {
-      setSelectionBlocked(
-        `Choose effort/model for ${blocked.map((role) => role.name || role.id).join(", ")} before saving.`,
-      );
+    // Only enabled bots can run; the backend validates only those, so a disabled bot must not
+    // block the rest of the team from saving.
+    const enabledRoles = draft.roles.filter((role) => role.enabled);
+    const blocked = selectionSaveBlock(enabledRoles, selection, byEngine, liveModelsFor);
+    if (blocked) {
+      setSelectionBlocked(blocked);
       return;
     }
     setSaving(true);
+    // Capture the stored profile so an unexpected selection refusal can restore the previous
+    // setup instead of leaving a half-saved change.
+    const previousProfile = await fetchProjectProfileForRollback(effectiveProjectId);
     const saved = await saveTeamSetup({
       ...draft,
       projectId: effectiveProjectId,
@@ -393,12 +395,34 @@ function CrewProjectSetupForm({
       setSaveFailed(true);
       return;
     }
+    const applied: string[] = [];
     try {
-      await saveTouchedSelections(effectiveProjectId, draft.roles, selection);
-    } catch {
+      await saveTouchedSelections(
+        effectiveProjectId,
+        enabledRoles,
+        selection,
+        (roleId) => applied.push(roleId),
+      );
+    } catch (failure) {
+      const rollback = await rollbackSetupSelections(
+        effectiveProjectId,
+        applied,
+        selection.views,
+        previousProfile,
+      );
       if (mounted.current) {
+        const reason =
+          failure instanceof Error && failure.message
+            ? failure.message
+            : "The selection was refused.";
+        const rollbackNote =
+          rollback.errors.length > 0
+            ? ` Rollback also reported: ${rollback.errors.join("; ")}.`
+            : "";
+        setSelectionBlocked(
+          `${reason} ${rollback.profileState} Fix the choice and save again.${rollbackNote}`,
+        );
         setSaving(false);
-        setSaveFailed(true);
       }
       return;
     }

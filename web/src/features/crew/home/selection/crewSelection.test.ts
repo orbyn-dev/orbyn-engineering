@@ -9,6 +9,7 @@ import {
   offeredEfforts,
   resolvedModelUnavailable,
   selectionNeedsChoice,
+  selectionPreflightError,
 } from "./crewSelection";
 import type { CrewRoleConfig } from "../crewProfileTypes";
 
@@ -74,6 +75,10 @@ describe("crew selection helpers", () => {
     expect(offered?.map((choice) => choice.id)).toEqual(["low", "medium", "high", "max", "ultracode"]);
     expect(offeredEfforts("Claude SDK", "sonnet-4.6", {})).toBeUndefined();
     expect(offeredEfforts("Claude SDK", "sonnet-4.6", { claude: { ...claudeModels, source: "stand_in" } as EngineModels })).toBeUndefined();
+    // A default model resolves to the live default model's offered efforts, matching the v2 rule.
+    expect(offeredEfforts("Claude SDK", "default", { claude: claudeModels })?.map((choice) => choice.id)).toEqual([
+      "low", "medium", "high", "max", "ultracode",
+    ]);
   });
 
   it("builds a version 2 record with the offered effort and preserved options", () => {
@@ -88,8 +93,8 @@ describe("crew selection helpers", () => {
       model: "sonnet-4.6",
       effort: { id: "high", label: "High" },
       options: { service_tier: "priority" },
-      identity: { model: "sonnet-4.6", config_generation: BigInt(0) },
     });
+    expect(record.identity).toBeUndefined();
     const defaulted = buildSelectionRecord(role({ provider: "Codex", model: "default", effort: "Default" }));
     expect(defaulted).toMatchObject({ version: 2, provider: "codex", model: "default" });
     expect(defaulted.effort).toBeUndefined();
@@ -116,5 +121,41 @@ describe("crew selection helpers", () => {
     expect(crewEffortFromId("ultracode")).toBe("Default");
     expect(crewEffortFromId("xhigh")).toBe("Extra high");
     expect(crewEffortToId("Max")).toBe("max");
+  });
+
+  it("preflights deterministic v2 refusals before any profile save", () => {
+    expect(selectionPreflightError(role(), view(), {}, { claude: claudeModels })).toBeNull();
+    expect(
+      selectionPreflightError(
+        role(),
+        view({ model: "sonnet-4.6" }),
+        { chief: "bogus" },
+        { claude: claudeModels },
+      ),
+    ).toContain("does not offer effort 'bogus'");
+    expect(
+      selectionPreflightError(
+        role({ model: "gone-model" }),
+        view({ model: "gone-model" }),
+        {},
+        { claude: claudeModels },
+      ),
+    ).toContain("is not in");
+    expect(
+      selectionPreflightError(
+        role({ model: "default" }),
+        view({ model: undefined }),
+        { chief: "high" },
+        { claude: claudeModels },
+      ),
+    ).toBeNull();
+    expect(
+      selectionPreflightError(
+        role({ model: "default" }),
+        view({ model: undefined }),
+        { chief: "high" },
+        {},
+      ),
+    ).toContain("Choose an explicit model");
   });
 });
