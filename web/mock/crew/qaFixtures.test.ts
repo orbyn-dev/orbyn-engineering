@@ -77,23 +77,72 @@ describe("QA Round-16 replay fixtures: To-dos, Ready/claim, Verification unknown
     api.reset("crew-goals");
     const tDonePlan = plan("t-done");
     expect(tDonePlan.plan?.title).toBe("Explain how the event log resumes");
-    expect(tDonePlan.plan?.steps.map((step) => [step.title, step.completed])).toEqual([
-      ["Read the event-log resume path", true],
-      ["Trace replay from the last recorded event", false],
-      ["Report the resume behaviour", false],
+    expect(tDonePlan.plan?.steps.map((step) => [step.title, step.status])).toEqual([
+      ["Read the event-log resume path", "completed"],
+      ["Check the replay fixtures", "completed"],
+      ["Confirm the event-log schema", "completed"],
+      ["Trace replay from the last recorded event", "in_progress"],
+      ["Report the resume behaviour", "pending"],
+      ["Add the replay boundary check", "pending"],
+      ["Verify replay from the last recorded event", "pending"],
+      ["Review the replay boundary", "pending"],
+      ["Document the resume limits", "pending"],
+      ["Run the event-log check", "pending"],
     ]);
+    // Z4: the Chief plan moved 11 -> 11 -> 8 -> 10; the latest 10 are 3 complete, 1 in progress, 6 pending.
+    const history = api.handle("GET", "/api/threads/t-done/session-plan/history").body as SessionPlanState[];
+    expect(history.map((state) => state.plan?.steps.length)).toEqual([10, 8, 11, 11]);
+    expect(tDonePlan.plan?.steps.filter((step) => step.completed)).toHaveLength(3);
+    expect(tDonePlan.plan?.steps.filter((step) => step.status === "in_progress")).toHaveLength(1);
 
     const view = session("t-done");
     const tasks = new Map(view.shared_tasks.map((task) => [task.id, task]));
+    // Z4: 8 shared tasks: 2 complete, 1 in progress, 1 Ready, 4 blocked; ids kept from round 16.
+    expect(view.shared_tasks).toHaveLength(8);
     expect(tasks.get("resume-trace")).toMatchObject({ state: "completed", verification: "unknown" });
+    expect(tasks.get("event-log-fixtures")).toMatchObject({ state: "completed", verification: "verified" });
+    expect(tasks.get("trace-replay")).toMatchObject({ state: "in_progress" });
     expect(tasks.get("resume-report")).toMatchObject({ state: "pending", blocked_by: [] });
     expect(tasks.get("resume-check")).toMatchObject({ state: "blocked", blocked_by: ["resume-report"] });
+    expect(tasks.get("event-log-boundary")).toMatchObject({ state: "blocked", blocked_by: ["trace-replay"] });
+    expect(tasks.get("event-log-review")).toMatchObject({ state: "blocked", blocked_by: ["event-log-boundary"] });
+    expect(tasks.get("event-log-limits")).toMatchObject({ state: "blocked", blocked_by: ["trace-replay"] });
+    expect(view.shared_tasks.filter((task) => task.state === "completed")).toHaveLength(2);
+    expect(view.shared_tasks.filter((task) => task.state === "in_progress")).toHaveLength(1);
+    expect(view.shared_tasks.filter((task) => task.state === "pending")).toHaveLength(1);
+    expect(view.shared_tasks.filter((task) => task.state === "blocked")).toHaveLength(4);
+
+    // Claim / attempt-ID linkage: one current attempt plus superseded history; a Ready row has no claim.
+    const traceAttempts = tasks.get("trace-replay")!.attempts;
+    expect(traceAttempts.map((attempt) => [attempt.task_id, attempt.state, attempt.superseded])).toEqual([
+      ["trace-replay-0", "failed", true],
+      ["trace-replay-1", "running", false],
+    ]);
+    expect(tasks.get("resume-report")!.attempts).toEqual([]);
+    expect(tasks.get("resume-report")).toMatchObject({ task_revision: "rev-4", planned_role: "builder", acceptance_checks: ["npm test -- event-log"] });
+    expect(tasks.get("resume-report")!.brief).toContain("Write down where replay resumes");
+    expect(tasks.get("resume-report")!.write_scope).toEqual(["docs/event-log-resume.md", "src/features/eventLog/resume.ts"]);
+
     const unknownNotice = view.notices.find((notice) => notice.code === "verification_unknown")!;
     expect(unknownNotice).toMatchObject({ tone: "warning", task_id: "resume-trace", attempt_id: "resume-trace-1" });
     expect(unknownNotice.reason).toContain("No check result was recorded");
-    const worker = view.workers.find((candidate) => candidate.bot_id === "build")!;
-    expect((worker.plan ?? []).map((step) => step.text)).toEqual(["Read the event-log resume path", "Trace replay from the last recorded event", "Report the resume behaviour"]);
-    expect(worker.verified_result).toBe(false);
+    // Worker-local plan: 8 items (2 complete, 1 in progress, 5 pending), separate from the board.
+    const runningWorker = view.workers.find((candidate) => candidate.group === "running")!;
+    expect(runningWorker.bot_id).toBe("build");
+    expect((runningWorker.plan ?? []).map((step) => [step.text, step.status])).toEqual([
+      ["Read the event-log resume path", "completed"],
+      ["Check the replay fixtures", "completed"],
+      ["Trace replay from the last recorded event", "in_progress"],
+      ["Add the replay boundary check", "pending"],
+      ["Verify replay from the last event", "pending"],
+      ["Review the replay boundary", "pending"],
+      ["Document the resume limits", "pending"],
+      ["Run the event-log check", "pending"],
+    ]);
+    const completedWorker = view.workers.find((candidate) => candidate.group === "settled")!;
+    expect(completedWorker.plan).toHaveLength(8);
+    expect(runningWorker.verified_result).toBeNull();
+    expect(completedWorker.verified_result).toBe(false);
     expect(view.deliverables?.map((row) => row.state)).toEqual(["presented", "changed"]);
   });
 
@@ -138,5 +187,46 @@ describe("QA Round-16 replay fixtures: To-dos, Ready/claim, Verification unknown
     expect(tasks.get("docs")).toMatchObject({ state: "pending", blocked_by: [] });
     expect(view.notices.map((notice) => notice.code)).toEqual(expect.arrayContaining(["checkpoint_requested", "verification_pending"]));
     expect(view.deliverables?.map((row) => row.state)).toEqual(["verified", "changed", "missing", "moved", "presented"]);
+  });
+});
+
+describe("Round-17 fixture: F5 plan restore sequence and W3 crash-loop held state", () => {
+  it("seeds lost -> requested -> restored on t-done and restored-plan worker events for Explain", () => {
+    api.reset("crew-goals");
+    const view = session("t-done");
+    const codes = view.notices.map((notice) => notice.code);
+    expect(codes).toEqual(expect.arrayContaining(["worker_plan_lost", "worker_plan_restore_requested", "worker_plan_restored", "verification_unknown"]));
+    const running = view.workers.find((worker) => worker.group === "running")!;
+    const completed = view.workers.find((worker) => worker.group === "settled")!;
+    expect((running as unknown as { plan_recovery?: { state: string; item_count?: number; unfinished?: number } }).plan_recovery).toMatchObject({ state: "restored", item_count: 8, unfinished: 5 });
+    expect((completed as unknown as { plan_recovery?: { state: string } }).plan_recovery).toMatchObject({ state: "awaiting" });
+    // Explain reads the restored-plan context source + crew.plan_restore event on the worker's own thread.
+    const events = api.events("w-trace-replay-1", 0);
+    const names = events.map((event) => event.event.type === "CUSTOM" ? event.event.name : event.event.type);
+    expect(names).toEqual(expect.arrayContaining(["context.injection", "crew.plan_restore"]));
+    const injection = events.find((event) => event.event.type === "CUSTOM" && event.event.name === "context.injection")!;
+    const value = injection.event.type === "CUSTOM" ? injection.event.value as { restore?: { required_restored?: string[] }; sources?: Array<{ kind: string }> } : {};
+    expect(value.restore?.required_restored).toContain("worker_plan");
+    expect(value.sources?.some((source) => source.kind === "restored_plan")).toBe(true);
+  });
+
+  it("keeps the F5 unavailable state on t-interrupted and a separate crew-crash-loop held state", () => {
+    api.reset("crew");
+    const interrupted = session("t-interrupted");
+    const unavailable = interrupted.workers.find((worker) => worker.group === "settled")!;
+    expect((unavailable as unknown as { plan_recovery?: { state: string } }).plan_recovery).toMatchObject({ state: "unavailable" });
+    expect(interrupted.notices.map((notice) => notice.code)).toEqual(expect.arrayContaining(["worker_plan_lost", "worker_plan_unavailable", "verification_unknown"]));
+
+    api.reset("crew-crash-loop");
+    const crash = session("t-interrupted");
+    const held = crash.shared_tasks.find((task) => task.id === "inspect-crash")!;
+    expect(held.state).toBe("needs_person");
+    expect(crash.workers).toHaveLength(1);
+    expect(crash.workers[0]).toMatchObject({ group: "attention", status_label: "Needs person · automatic resume paused", task_id: "inspect-crash-1" });
+    // The normal crew scenario still keeps the completed + Ready + blocked replay ids on t-interrupted.
+    api.reset("crew");
+    const normal = session("t-interrupted");
+    expect(normal.shared_tasks.map((task) => task.id)).toEqual(["inspect-crash", "backfill-audit", "verify-audit"]);
+    expect(normal.shared_tasks[0]?.state).toBe("completed");
   });
 });

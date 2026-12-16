@@ -44,17 +44,24 @@ export function RecoverySection({
   onOpenBot: (botId: string) => void;
 }) {
   if (rows.length === 0 && goalState !== "paused") return null;
+  const crashLoop = rows.some((row) => row.crashLoop);
   return (
     <div className="crew-sp-recovery" role="group" aria-label="Recovery">
-      <p className="crew-sp-note">
-        <b>Recovery.</b> Interrupted or failed work keeps its last-known state. Unknown writes should be reconciled before resuming; resuming is explicit and a replacement attempt is never started automatically. The session view does not report durable progress yet, so progress stays Unknown.
-      </p>
+      {crashLoop ? (
+        <p className="crew-sp-note">
+          <b>Recovery.</b> Automatic resume paused after repeated interruptions. Resume is manual: the lead or Chief resumes the same attempt, and nothing resumes on its own. Last durable progress is the attempt's recorded evidence or checkpoint; unknown writes must be reconciled before resuming. No page action here starts a replacement attempt or resumes automatically.
+        </p>
+      ) : (
+        <p className="crew-sp-note">
+          <b>Recovery.</b> Interrupted or failed work keeps its last-known state. Unknown writes should be reconciled before resuming; resuming is explicit and a replacement attempt is never started automatically. The session view does not report durable progress yet, so progress stays Unknown.
+        </p>
+      )}
       {rows.length > 0 ? (
         <ul className="crew-sp-recovery-list">
           {rows.map((row) => (
             <li key={row.botId ?? row.name}>
               <span className="crew-sp-recovery-name">{row.name}</span>
-              <span>{row.status}{row.taskTitle ? " · " + row.taskTitle : ""}{row.lastActivity ? " · last activity " + row.lastActivity : " · last activity Unknown"}</span>
+              <span>{row.status}{row.taskTitle ? " · " + row.taskTitle : ""}{row.lastProgress ? " · last durable progress: " + row.lastProgress : crashLoop ? " · last durable progress: not recorded" : ""}{row.lastActivity ? " · last activity " + row.lastActivity : " · last activity Unknown"}</span>
               {row.botId ? (
                 <button type="button" className="crew-sp-link" onClick={() => onOpenBot(row.botId ?? "")}>
                   Open conversation

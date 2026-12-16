@@ -84,3 +84,47 @@ export function sessionMonitoringOf(value: unknown): SessionMonitoringRecord[] {
   }
   return records;
 }
+
+
+/** Local mirror of W5's SessionPlanRecovery until the generated SessionPlanRecovery/SessionWorker land. */
+export interface SessionPlanRecovery {
+  state: "awaiting" | "restored" | "unavailable";
+  episode: string;
+  requested_at?: string | null;
+  restored_at?: string | null;
+  item_count?: number | null;
+  unfinished?: number | null;
+  plan_digest?: string | null;
+  note: string;
+}
+
+/**
+ * Reads the optional F5 worker plan-restore state defensively. Malformed rows are dropped rather
+ * than guessed; a plan is never invented and the Chief's checklist is never substituted.
+ */
+export function sessionPlanRecoveryOf(worker: { plan_recovery?: unknown } | null | undefined): SessionPlanRecovery | null {
+  const raw = worker?.plan_recovery;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const state = record.state === "awaiting" || record.state === "restored" || record.state === "unavailable" ? record.state : null;
+  const episode = typeof record.episode === "string" && record.episode.trim() ? record.episode.trim() : null;
+  const note = typeof record.note === "string" ? record.note.trim() : "";
+  if (!state || !episode) return null;
+  const stamp = (key: string): string | null => typeof record[key] === "string" && (record[key] as string).trim() ? (record[key] as string) : null;
+  const count = (key: string): number | null => typeof record[key] === "number" && Number.isFinite(record[key]) && (record[key] as number) >= 0 ? Math.round(record[key] as number) : null;
+  const requestedAt = stamp("requested_at");
+  const restoredAt = stamp("restored_at");
+  const itemCount = count("item_count");
+  const unfinished = count("unfinished");
+  const digest = stamp("plan_digest");
+  return {
+    state,
+    episode,
+    ...(requestedAt ? { requested_at: requestedAt } : {}),
+    ...(restoredAt ? { restored_at: restoredAt } : {}),
+    ...(itemCount !== null ? { item_count: itemCount } : {}),
+    ...(unfinished !== null ? { unfinished } : {}),
+    ...(digest ? { plan_digest: digest } : {}),
+    note,
+  };
+}

@@ -17,7 +17,9 @@ import {
 import {
   WORKER_GROUP_ORDER,
   sessionCheckpointOf,
+  sessionPlanRecoveryOf,
   type SessionCheckpoint,
+  type SessionPlanRecovery,
   type Tone,
   type WorkerGroup,
 } from "./sessionTypes";
@@ -50,6 +52,8 @@ export interface WorkerRow {
   candidateRevision: string | null;
   /** The latest Chief checkpoint request/ack for this worker's attempt, when one is recorded. */
   checkpoint: SessionCheckpoint | null;
+  /** F5: this worker's own plan restore state, when it asked for one for the current compaction. */
+  planRecovery: SessionPlanRecovery | null;
 }
 
 function attemptForWorker(worker: SessionWorker, tasks: readonly SessionTask[]): { attempt: SessionAttempt; ordinal: number } | null {
@@ -81,7 +85,9 @@ export function buildWorkerRows(
   });
   return sorted.map((worker) => {
     const group = workerGroupOf(worker.group);
-    const task = worker.task_id ? tasks.find((entry) => entry.id === worker.task_id) ?? null : null;
+    const task = worker.task_id
+      ? tasks.find((entry) => entry.id === worker.task_id || entry.attempts.some((attempt) => attempt.task_id === worker.task_id || attempt.task_id === worker.attempt_id)) ?? null
+      : null;
     const attempt = attemptForWorker(worker, tasks);
     const startedAt = attempt?.attempt.started_at ?? null;
     // Elapsed is the session view's own elapsed seconds when reported; otherwise it starts at the
@@ -115,6 +121,7 @@ export function buildWorkerRows(
       verifiedResult: worker.verified_result ?? null,
       candidateRevision: worker.candidate_revision?.trim() || null,
       checkpoint: sessionCheckpointOf(worker.checkpoint) ?? sessionCheckpointOf(attempt?.attempt.checkpoint),
+      planRecovery: sessionPlanRecoveryOf(worker as { plan_recovery?: unknown }),
     };
   });
 }
@@ -217,6 +224,16 @@ export function buildTaskRows(tasks: readonly SessionTask[]): TaskRow[] {
           meta: "Ready",
           tone: "wait",
           detail: "Ready until dispatch confirmed",
+          blockedBy,
+          completed: false,
+        };
+      case "needs_person":
+        return {
+          task,
+          title: task.title,
+          meta: "Needs person",
+          tone: "wait",
+          detail: "Automatic resume paused" + (owner ? " · " + owner : "") + " · Resume is manual",
           blockedBy,
           completed: false,
         };

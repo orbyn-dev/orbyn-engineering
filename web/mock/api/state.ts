@@ -40,6 +40,7 @@ import { createKeybindingsMock } from "../keybindings.ts";
 import { createLessonsMock } from "../lessons.ts";
 import { createNeedsYouMock } from "../needsyou.ts";
 import { createCrewNotifyMock } from "../crew/notify.ts";
+import { createWorkflowsMock } from "./routesWorkflows.ts";
 import type { UploadedAttachment } from "../crew/directAttachments.ts";
 import { createOracleMock } from "../oracle.ts";
 import { preferenceCatalog } from "../preferenceCatalog.ts";
@@ -151,6 +152,7 @@ export function createMockContext(options: MockOptions = {}) {
     keybindingsMock: createKeybindingsMock(),
     needsYouMock: createNeedsYouMock(),
     crewNotifyMock: null as unknown as ReturnType<typeof createCrewNotifyMock>,
+    workflowsMock: null as unknown as ReturnType<typeof createWorkflowsMock>,
     deviceToolsMock: createDeviceToolsMock(),
     semMock: createSemMock(),
 
@@ -353,6 +355,7 @@ export function createMockContext(options: MockOptions = {}) {
 
   // Wired after ctx exists so the session-view and job-log mock reads see live threads/projects.
   ctx.crewNotifyMock = createCrewNotifyMock(ctx.needsYouMock);
+  ctx.workflowsMock = createWorkflowsMock(() => ctx.projects.map((project) => project.id));
   ctx.crewChannelMock = createCrewChannelMock({
     threads: () => ctx.threads,
     projects: () => ctx.projects,

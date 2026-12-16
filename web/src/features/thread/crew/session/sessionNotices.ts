@@ -11,7 +11,7 @@ import {
   type AttemptRow,
   type VerificationCopy,
 } from "./sessionRows";
-import { sessionCheckpointOf, type Tone } from "./sessionTypes";
+import { sessionCheckpointOf, type SessionPlanRecovery, type Tone } from "./sessionTypes";
 
 export interface NoticeCopy {
   code: string;
@@ -81,9 +81,22 @@ export function noticeCopyOf(notice: SessionNotice, view: Pick<ThreadSessionView
       break;
     }
     case "worker_plan_lost":
-      title = `Plan lost after compaction${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
-      body = `${reason} Only a confirmed loss is reported; unavailable telemetry, an intentional edit and a just-compacted worker do not raise it. The Chief's checklist never replaces the worker's own plan.`;
+      title = "Plan lost after compaction" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
+      body = reason + (reason.includes("crew_restore_plan") ? "" : " Ask the worker to call crew_restore_plan once before dependent writes; only its own recorded pre-compaction plan can be restored.") + " Only a confirmed loss is reported; unavailable telemetry, an intentional edit and a just-compacted worker do not raise it. The Chief's checklist never replaces the worker's own plan.";
       break;
+    case "worker_plan_restore_requested":
+      title = "Plan restore requested" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
+      body = reason + (reason.includes("No other worker") ? "" : " No other worker's plan or the Chief's checklist is used.") + " The request is held until the worker's next run; no page action is needed.";
+      break;
+    case "worker_plan_restored":
+      title = "Plan restored once" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
+      body = reason + (reason.includes("Nothing was invented") ? "" : " Nothing was invented.") + " Only the worker's own recorded pre-compaction plan is restored, once.";
+      break;
+    case "worker_plan_unavailable":
+      title = "Plan restore unavailable" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
+      body = reason + (reason.includes("Chief's checklist") ? "" : " Nothing is invented and the Chief's checklist is not substituted.") + " No page action can restore a plan that was never recorded.";
+      break;
+
     default:
       title = notice.code ? notice.code.replace(/_/g, " ") : "Monitoring notice";
       body = reason;
@@ -117,6 +130,9 @@ export interface TaskDetailModel {
   plannedRole: string | null;
   plannedOwner: string | null;
   actualOwner: string | null;
+  /** The current claim reading: owner, attempt task id and state; never inferred when no attempt exists. */
+  claim: string;
+  claimTaskId: string | null;
   writeScope: string[];
   blockedBy: string[];
   attempts: AttemptRow[];
@@ -140,6 +156,14 @@ export function taskDetailModel(
   const attempts = attemptRowsOf(task);
   const current = [...attempts].reverse().find((attempt) => !attempt.superseded && attempt.writerHead)
     ?? [...attempts].reverse().find((attempt) => attempt.writerHead);
+  const currentAttempt = [...attempts].reverse().find((attempt) => !attempt.superseded) ?? null;
+  const claim = currentAttempt
+    ? "Claimed by " + currentAttempt.botName + " · attempt " + currentAttempt.taskId + " · " + currentAttempt.stateLabel
+    : attempts.length > 0
+      ? "No current claim · last attempt " + attempts[attempts.length - 1]!.taskId + " (superseded)"
+      : task.state === "pending"
+        ? "No claim yet"
+        : "No claim recorded";
   const taskBrief = task.brief?.trim() || null;
   const goalObjective = goal?.plan.objective?.trim() || null;
   const brief = taskBrief ?? goalObjective;
@@ -159,6 +183,8 @@ export function taskDetailModel(
     plannedRole: task.planned_role?.trim() || null,
     plannedOwner: task.planned_owner?.trim() || null,
     actualOwner: task.owner_bot_name?.trim() || null,
+    claim,
+    claimTaskId: currentAttempt?.taskId ?? null,
     writeScope: task.write_scope ?? [],
     blockedBy: blockedByLabels(task, tasks),
     attempts,
@@ -175,23 +201,73 @@ export interface RecoveryRow {
   lastActivity: string | null;
   botId: string | null;
   workerThreadId: string | null;
+  /** W3 crash-loop held state: needs_person after repeated interruptions; resume is manual. */
+  crashLoop: boolean;
+  /** Last durable progress the attempt recorded, when one is present; never invented. */
+  lastProgress: string | null;
 }
 
-/** Workers whose attempt was interrupted or failed: the truthful recovery surface until a durable-progress read model exists. */
+/**
+ * Workers whose attempt was interrupted or failed, or W3's held needs-person state: the truthful
+ * recovery surface. Last-known state only; nothing here implies an automatic resume.
+ */
 export function recoveryRowsOf(view: Pick<ThreadSessionView, "workers" | "shared_tasks">): RecoveryRow[] {
   const rows: RecoveryRow[] = [];
   for (const worker of view.workers) {
     const label = worker.status_label.toLowerCase();
-    if (worker.group !== "attention" || !(label.includes("interrupted") || label.includes("failed"))) continue;
-    const task = worker.task_id ? view.shared_tasks.find((entry) => entry.id === worker.task_id) : undefined;
+    const task = worker.task_id
+      ? view.shared_tasks.find((entry) => entry.id === worker.task_id || entry.attempts.some((attempt) => attempt.task_id === worker.task_id || attempt.task_id === worker.attempt_id))
+      : undefined;
+    const crashLoop = task?.state === "needs_person" || label.includes("needs person") || label.includes("automatic resume paused");
+    if (worker.group !== "attention" || !(crashLoop || label.includes("interrupted") || label.includes("failed"))) continue;
+    const attempt = [...(task?.attempts ?? [])].reverse().find((entry) => !entry.superseded && (entry.task_id === worker.task_id || entry.task_id === worker.attempt_id))
+      ?? [...(task?.attempts ?? [])].reverse().find((entry) => !entry.superseded)
+      ?? null;
+    const progress = attempt?.evidence?.trim() ? attempt.evidence.trim() : null;
     rows.push({
       name: workerNameOf(worker),
-      status: worker.status_label || "Needs attention",
+      status: crashLoop ? "Needs person · automatic resume paused" : worker.status_label || "Needs attention",
       taskTitle: task?.title ?? null,
       lastActivity: shortClock(worker.last_known_at ?? worker.last_activity_at),
       botId: worker.bot_id,
       workerThreadId: worker.worker_thread_id ?? null,
+      crashLoop,
+      lastProgress: progress,
     });
   }
   return rows;
+}
+
+
+// ---------------------------------------------------------------- F5 plan restore copy
+
+/** Short worker-row / notice reading of the worker's own plan restore state. */
+export function planRecoveryRowLine(recovery: SessionPlanRecovery): string {
+  const at = shortClock(recovery.state === "restored" ? recovery.restored_at ?? null : recovery.requested_at ?? null);
+  if (recovery.state === "awaiting") {
+    return "Plan restore requested" + (at ? " at " + at : "") + " · applied once at the start of the next run";
+  }
+  if (recovery.state === "unavailable") return "Plan restore unavailable · no pre-compaction plan recorded";
+  const items = recovery.item_count ?? null;
+  const unfinished = recovery.unfinished ?? null;
+  return "Plan restored" + (at ? " at " + at : "") + (items !== null ? " · " + items + " item" + (items === 1 ? "" : "s") : "") + (unfinished !== null ? " · " + unfinished + " unfinished" : "");
+}
+
+export function planRecoveryDetailLines(recovery: SessionPlanRecovery): string[] {
+  const at = shortClock(recovery.state === "restored" ? recovery.restored_at ?? null : recovery.requested_at ?? null);
+  if (recovery.state === "awaiting") {
+    return [
+      "Plan restore requested" + (at ? " at " + at : "") + " · applied once at the start of the next run; this worker's current plan stays as recorded until then.",
+      "Only this worker's own recorded pre-compaction plan can be restored; no other worker's plan or the Chief's checklist is used.",
+    ];
+  }
+  if (recovery.state === "unavailable") {
+    return ["Plan restore unavailable · no pre-compaction plan snapshot is recorded. Nothing is invented and the Chief's checklist is not substituted."];
+  }
+  const items = recovery.item_count ?? null;
+  const unfinished = recovery.unfinished ?? null;
+  return [
+    "Plan restored" + (at ? " at " + at : "") + (items !== null ? " · " + items + " item" + (items === 1 ? "" : "s") : "") + (unfinished !== null ? " (" + unfinished + " unfinished)" : "") + " from the worker's own last recorded pre-compaction plan, once.",
+    recovery.note || "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
+  ];
 }

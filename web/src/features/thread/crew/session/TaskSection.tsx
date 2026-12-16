@@ -126,6 +126,10 @@ function TaskDetail({
           <dd>{detail.actualOwner ?? "No owner recorded"}</dd>
         </div>
         <div>
+          <dt>Claim</dt>
+          <dd>{detail.claim}</dd>
+        </div>
+        <div>
           <dt>Write scope</dt>
           <dd>{detail.writeScope.length > 0 ? detail.writeScope.join(", ") : "Not recorded"}</dd>
         </div>
@@ -184,7 +188,7 @@ function TaskDetail({
             {detail.attempts.map((attempt, index) => (
               <li key={attempt.taskId + ":" + index}>
                 <span className={"crew-sp-pill " + TONE_DOT[attempt.tone]}>{attempt.stateLabel}</span>
-                <span className="crew-sp-attempt-name">{attempt.botName}{attempt.superseded ? " · superseded" : ""}</span>
+                <span className="crew-sp-attempt-name">{attempt.botName}{attempt.superseded ? " · superseded" : ""} · attempt {attempt.taskId}</span>
                 <small>
                   {attempt.started ? "Started " + attempt.started : "Start Unknown"} · {attempt.ended ? "ended " + attempt.ended : "end Unknown"}
                   {attempt.writerHead ? " · candidate " + attempt.writerHead.slice(0, 7) : ""}

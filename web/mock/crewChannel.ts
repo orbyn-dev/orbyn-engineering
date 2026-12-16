@@ -212,7 +212,7 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
   });
 
   return {
-    reset(withGoal = false, withNeedsChoice = false) {
+    reset(withGoal = false, withNeedsChoice = false, withPlanRestore = false) {
       sessionMock.reset();
       settings = defaultGlobalSettings();
       profiles.clear();
@@ -221,7 +221,9 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
       selectionRecords.clear();
       if (withGoal) {
         getProfile("p-app").state = "ready";
-        getThread("t-done").goal = invoiceGoal();
+        const t = getThread("t-done");
+        t.goal = invoiceGoal();
+        if (withPlanRestore) t.bots = t.bots.map((bot) => bot.bot_id === "build" ? { ...bot, active_task_id: "trace-replay-1", worker_thread_id: "w-trace-replay-1" } : bot);
       }
       if (withNeedsChoice) {
         const profile = defaultProjectProfile("p-app", settings);
@@ -280,7 +282,7 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
         }
       }
       for (const thread_id of ids) {
-        const bots: DelegatedBotSummary[] = withAssignments && thread_id === "t-done" ? ["dates", "fixture"].map((id) => ({
+        const bots: DelegatedBotSummary[] = withAssignments && thread_id === "t-done" ? ["dates", "fixture"].map((id): DelegatedBotSummary => ({
           thread_id, bot_id: id, bot_name: "Reviewer", role: "reviewer", face_shape: "arch", face_color: "emerald",
           state: "dormant", queue_depth: 0, active_task_id: "task-invoice", worker_thread_id: `t-invoice-${id}`,
           ...(id === "dates" ? { status_label: "Done", last_summary: "Reviewed date validation." }

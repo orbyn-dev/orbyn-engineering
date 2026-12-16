@@ -129,7 +129,7 @@ export function ContextEvidenceView({
         <div className="crew-explain-card" data-status="info">
           <b>Restored after compaction</b>
           <small>
-            {context.restoreRequired.length > 0 ? "Required restored: " + context.restoreRequired.join(", ") + ". " : ""}
+            {context.restoreRequired.length > 0 ? "Required restored: " + context.restoreRequired.map((entry) => entry === "worker_plan" ? "worker plan" : entry).join(", ") + ". " : ""}
             {context.toolCallsReplayed !== null ? context.toolCallsReplayed + " tool calls replayed" : "Replayed tool calls Unknown"}
             {" · "}
             {context.skillBodiesRedelivered !== null ? context.skillBodiesRedelivered + " skill bodies redelivered" : "Redelivered skill bodies Unknown"}

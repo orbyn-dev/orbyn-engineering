@@ -2,6 +2,7 @@
 // generic needs-you window claims and the daily digest claim. crew-notify-* keeps its own
 // rows and answers in needsyou.ts; this handler only answers what that mock leaves null.
 import type { AutopilotDigestClaim } from "../../src/generated/AutopilotDigestClaim.ts";
+import type { NeedsYouItem } from "../../src/generated/NeedsYouItem.ts";
 import type { NeedsYouNotified } from "../../src/generated/NeedsYouNotified.ts";
 import type { NeedsYouRef } from "../../src/generated/NeedsYouRef.ts";
 import type { MockResponse } from "../api.ts";
@@ -17,6 +18,23 @@ export function createCrewNotifyMock(needsYou: ReturnType<typeof createNeedsYouM
     },
 
     handle(scenario: string, method: string, path: string, body?: unknown): MockResponse | null {
+      // W3 Round-17 crash-loop held state: the existing task_needs_person kind carries the exact
+      // held reason; no new notice code or field. Answered here before needsYouMock's generic list.
+      if (scenario === "crew-crash-loop" && method === "GET" && path === "/api/crew/needs-you") {
+        const item: NeedsYouItem = {
+          id: "inspect-crash",
+          kind: "task_needs_person",
+          project_id: "p-app",
+          crew_id: "crew-app",
+          since: new Date(2026, 11, 16, 10, 36, 0).toISOString(),
+          dismissible: false,
+          question_hidden: false,
+          name: "Backfill the missing audit rows",
+          reason: "Automatic resume paused after 2 interruptions. Last durable progress: 12 of 20 audit rows written (2 attempts). Resume is manual.",
+          thread_id: "t-interrupted",
+        };
+        return { status: 200, body: { items: [item], count: 1 } };
+      }
       if (path === "/api/crew/autopilot/digest/claim") {
         if (method !== "POST") return null;
         if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
