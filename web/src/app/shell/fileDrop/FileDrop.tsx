@@ -2,6 +2,7 @@ import { File as FileIcon, FileUp } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useLingering } from "../../../lib/lingering";
 import { MOTION } from "../../../lib/motion";
+import { isHistoricalRecord } from "../../../features/thread";
 import { useDraftStore } from "../../../product/state/draftStore";
 import { navigate, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -16,11 +17,11 @@ const carriesFiles = (transfer: DataTransfer | null): transfer is DataTransfer =
 
 const dialogOpen = () => document.querySelector('dialog[open], [aria-modal="true"]') !== null;
 
-/** A subagent's thread and an archived one draw no message box (features/thread), so nothing there could take the file. */
+/** A side chat, a crew or subagent record, and an archived thread draw no message box, so nothing there could take the file. */
 function hasNoMessageBox(route: Route): boolean {
   if (route.name !== "thread") return false;
-  const lifecycle = useWorkspace.getState().threads[route.id]?.lifecycle;
-  return lifecycle?.relation === "subagent" || Boolean(lifecycle?.archived_at);
+  const thread = useWorkspace.getState().threads[route.id];
+  return isHistoricalRecord(thread) || Boolean(thread?.lifecycle?.archived_at);
 }
 
 const fileItems = (transfer: DataTransfer) => Array.from(transfer.items ?? []).filter((item) => item.kind === "file");

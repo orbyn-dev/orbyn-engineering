@@ -7,6 +7,11 @@ const EMPTY: ShownAttachment[] = [];
 // upload or send updates its original shelf even when another thread is open.
 const useShelves = create(() => new Map<string, ShownAttachment[]>());
 
+/** Tests start with no kept shelf from an earlier test's App. */
+export function resetAttachmentShelvesForTests() {
+  useShelves.setState(new Map(), true);
+}
+
 export function useAttachmentShelf(session?: string) {
   const [local, setLocal] = useState<ShownAttachment[]>([]);
   const saved = useShelves((shelves) => session ? shelves.get(session) ?? EMPTY : EMPTY);

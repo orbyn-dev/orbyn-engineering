@@ -10,8 +10,10 @@ import { useDraftStore } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import type { Thread } from "../../../api/types";
 import "../../routeScreens.test-support";
 import { App } from "../../App";
+import { FileDrop } from "./FileDrop";
 
 const THREAD = "t-done";
 
@@ -212,6 +214,20 @@ describe("drags that must not attach", () => {
     expect(document.querySelector(".file-drop")).toBeNull();
     expect(fireEvent.drop(document.body, { dataTransfer: data })).toBe(false);
     expect(useDraftStore.getState().files).toEqual([]);
+  });
+
+  it.each(["side", "crew"] as const)("refuses a drop on a %s record with no message box", (relation) => {
+    const threads = useWorkspace.getState().threads;
+    const record = { id: "record-1", title: "Record", lifecycle: { relation, archived_at: null } } as Thread;
+    useWorkspace.setState({ threads: { ...threads, [record.id]: record } });
+    try {
+      render(<FileDrop route={{ name: "thread", id: record.id }} draftShown={false} />);
+      fireEvent.drop(document.body, { dataTransfer: held([file("error.log")]) });
+      expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("This thread can’t take files.");
+      expect(useDraftStore.getState().dropped).toEqual({});
+    } finally {
+      useWorkspace.setState({ threads });
+    }
   });
 });
 
