@@ -3580,8 +3580,18 @@ Chief plan and each worker's local to-dos stay separate. Notices coalesce verifi
 with progress-based quiet/stall and repeated-call detection: the thresholds are configurable
 (`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), repeated identical normalized calls
 are activity without progress, declared waits, active checks, approvals and running background
-jobs are excluded, and nothing is cancelled or retried on elapsed time. Reading the view writes
-nothing and starts no run.
+jobs are excluded, and nothing is cancelled or retried on elapsed time. Three further notices
+cover Chief monitoring without changing state: `write_overlap` compares declared write scopes
+(brief files, granted write leases, channel owned paths) and observed changed files across live
+writers, skipping reviewers and shared reads and proposing one owner or a path split;
+`redistributable_work` lists unclaimed, dependency-ready goal steps whose downstream work waits
+while an enabled capable idle bot (Codex verifier for check/review) and a free project slot
+exist; active work is never listed, because moving it needs a checkpoint, reconciled changes
+and old-claim release before a new claim. `worker_plan_lost` fires only when a worker reported
+its own local plan before its latest completed compaction, made progress after it and never
+reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
+edit, and the Chief's checklist is never substituted. Reading the view writes nothing and starts
+no run.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
