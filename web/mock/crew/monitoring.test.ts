@@ -9,7 +9,7 @@ beforeEach(() => {
 
 describe("Round-16 monitoring sample in the mock log", () => {
   it("appends a schema-1 crew.monitoring delivery/clear record and its context.injection monitoring source on t-done", () => {
-    for (const scenario of ["crew", "crew-goals", "crew-invoice"] as const) {
+    for (const scenario of ["crew", "crew-goals"] as const) {
       api.reset(scenario);
       const events = api.events("t-done", 0);
       const injection = [...events].reverse().find((wire) => wire.event.type === "CUSTOM" && wire.event.name === "context.injection");
@@ -38,6 +38,8 @@ describe("Round-16 monitoring sample in the mock log", () => {
     api.reset("crew-goals");
     expect(api.events("t-approval", 0).some((wire) => wire.event.type === "CUSTOM" && wire.event.name === "crew.monitoring")).toBe(false);
     api.reset("default");
+    expect(api.events("t-done", 0).some((wire) => wire.event.type === "CUSTOM" && wire.event.name === "crew.monitoring")).toBe(false);
+    api.reset("crew-invoice");
     expect(api.events("t-done", 0).some((wire) => wire.event.type === "CUSTOM" && wire.event.name === "crew.monitoring")).toBe(false);
   });
 });

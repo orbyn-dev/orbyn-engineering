@@ -388,6 +388,18 @@ function sessionSourceRow(
       detail: "Selected by Orbyn" + (required.length > 0 ? " · required: " + required.slice(0, 5).join(", ") + (required.length > 5 ? " +" + (required.length - 5) : "") : "") + ". A catalog entry shows availability; loading is a separate operation and use is never claimed.",
     };
   }
+  if (kind === "monitoring") {
+    // W5's Chief monitoring source in the session read model: delivery as data, never proof of use.
+    const label = declared && declared !== "chief_monitoring_notices" ? declared : "Chief monitoring notices";
+    return {
+      ...base,
+      kind: "monitoring",
+      key: "monitoring:" + index,
+      name: label,
+      origin: !origin || origin === "orbyn" ? "Orbyn monitoring" : origin,
+      detail: note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
+    };
+  }
   if (kind === "provider") {
     const baseDetail = "The provider owns its prompt and reports no delivery receipt; Orbyn makes no claim about what it included or whether the model used it. Originals are not retained.";
     return {

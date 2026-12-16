@@ -3,6 +3,7 @@ import * as fixtures from "../fixtures.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { finishStep } from "./workspaceHelpers.ts";
+import { registerUpload } from "../crew/directAttachments.ts";
 
 export function handlePostDeleteRoutes(
   ctx: MockContext,
@@ -113,11 +114,13 @@ export function handlePostDeleteRoutes(
         return { status: 202 };
       }
       if (seg[1] === "threads" && seg[3] === "attachments") {
+        const threadId = seg[2] ?? "";
         const name = query.get("name") ?? "file";
+        const upload = registerUpload(ctx.uploadedAttachments, threadId, name, ctx.now());
         const snap = /snap shot/i.test(name)
-          ? { source: { kind: "snap_shot", captured_at: ctx.now(), app_name: "Safari", window_title: "Acme · Sign in", app_id: "com.apple.Safari", width: 1280, height: 800 } }
+          ? { source: { kind: "snap_shot", captured_at: upload.created_at, app_name: "Safari", window_title: "Acme · Sign in", app_id: "com.apple.Safari" } }
           : {};
-        return { status: 201, body: { id: ctx.nextId("att"), thread_id: seg[2], name, mime: "", size: 1, created_at: ctx.now(), ...snap } };
+        return { status: 201, body: { id: upload.id, thread_id: upload.thread_id, name: upload.name, mime: upload.mime, size: upload.size, created_at: upload.created_at, ...snap } };
       }
       if (seg[1] === "threads" && seg[3] === "runs") {
         const thread = ctx.threads.find((t) => t.id === seg[2]);

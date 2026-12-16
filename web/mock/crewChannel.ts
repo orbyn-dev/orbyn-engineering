@@ -1,5 +1,6 @@
 import { createDirectMessages } from "./crew/directMessages.ts";
 import { createCrewSessionMock } from "./crew/sessionView.ts";
+import { capabilityForProvider, type UploadedAttachment } from "./crew/directAttachments.ts";
 import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
 import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
@@ -154,6 +155,7 @@ export interface CrewChannelMockOptions {
   projects?: () => readonly Project[];
   scenario?: () => string;
   now?: () => string;
+  attachments?: () => readonly UploadedAttachment[];
 }
 
 export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
@@ -201,6 +203,12 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
     },
     getProfile,
     getSettings: () => settings,
+    getAttachments: () => options.attachments?.() ?? [],
+    capabilityFor: (botId, projectId) => {
+      const roster = [...getProfile(projectId).roster, ...settings.default_roster];
+      const config = roster.find((bot) => bot.id.toLowerCase() === botId.toLowerCase());
+      return capabilityForProvider(config?.provider ?? (botId.toLowerCase() === "build" ? "codex" : undefined));
+    },
   });
 
   return {
@@ -305,6 +313,19 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
     },
 
     handle(method: string, path: string, body?: unknown, searchParams?: URLSearchParams): MockResponse | null {
+      const capabilityMatch = /^\/api\/crew\/threads\/([^/]+)\/bots\/([^/]+)\/attachments$/.exec(path);
+      if (capabilityMatch && method === "GET") {
+        const threadId = decodeURIComponent(capabilityMatch[1] ?? "");
+        const botId = decodeURIComponent(capabilityMatch[2] ?? "");
+        const thread = options.threads?.().find((entry) => entry.id === threadId);
+        if (!thread) return { status: 404, body: { code: "not_found", message: "Thread not found." } };
+        const roster = [...getProfile(thread.project_id).roster, ...settings.default_roster];
+        const config = roster.find((bot) => bot.id.toLowerCase() === botId.toLowerCase());
+        const known = config !== undefined || getThread(threadId).bots.some((bot) => bot.bot_id.toLowerCase() === botId.toLowerCase());
+        if (!known) return { status: 404, body: { code: "not_found", message: "Bot not found." } };
+        const provider = config?.provider ?? (botId.toLowerCase() === "build" ? "codex" : undefined);
+        return { status: 200, body: capabilityForProvider(provider) };
+      }
       const sessionView = sessionMock.handle(method, path, body, searchParams ?? new URLSearchParams(), {
         scenario: options.scenario?.() ?? "default",
         threads: options.threads?.() ?? [],

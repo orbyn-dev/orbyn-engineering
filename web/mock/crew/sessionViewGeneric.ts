@@ -11,6 +11,10 @@ import type { SessionWorker } from "../../src/generated/SessionWorker.ts";
 import type { Thread } from "../../src/generated/Thread.ts";
 import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import {
+  MONITORING_BLOCK_BYTES, MONITORING_BLOCK_DIGEST, MONITORING_DELIVERY_NOTE,
+  MONITORING_RECORD_NOTE, MONITORING_SAMPLE_AT, monitoringSampleEntries,
+} from "./monitoring.ts";
+import {
   DIGEST_A, DIGEST_B, DIGEST_C, DIGEST_D, DIGEST_E, DIGEST_F, REV,
   baseEnvironment, big, deliveryJob, iso, threadContext,
   type CrewSessionMockContext,
@@ -380,18 +384,46 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     }
   })();
 
-  return {
+  // Round-16 sample: W5's Chief monitoring delivery/clear record is exposed on the session view
+  // for the Chief thread t-done in crew/crew-goals (matching the mock crew.monitoring event).
+  const monitoringOn = thread.id === "t-done" && (ctx.scenario === "crew" || ctx.scenario === "crew-goals");
+  const { delivered: monitoringDelivered, cleared: monitoringCleared } = monitoringOn
+    ? monitoringSampleEntries(MONITORING_SAMPLE_AT)
+    : { delivered: [], cleared: [] };
+  const context = threadContext(thread, now, null);
+  if (monitoringOn) {
+    context.sources = [
+      {
+        kind: "monitoring", name: "chief_monitoring_notices", origin: "orbyn",
+        version: MONITORING_BLOCK_DIGEST, bytes: big(MONITORING_BLOCK_BYTES), count: big(monitoringDelivered.length),
+        evidence: "included_by_orbyn", included: true, note: MONITORING_DELIVERY_NOTE,
+      },
+      ...(context.sources ?? []),
+    ];
+  }
+  const view: ThreadSessionView = {
     thread_id: thread.id,
     project_id: thread.project_id,
     generated_at: now,
     environment: baseEnvironment(thread, ctx, "active"),
     goal_acceptance: "The change is verified by its checks and existing behaviour stays intact.",
-    context: threadContext(thread, now, null),
+    context,
     deliverables,
     workers: rawWorkers,
     shared_tasks: sharedTasks,
     background_jobs: jobs,
     notices: noticeList,
+    ...(monitoringOn ? {
+      monitoring: [{
+        at: MONITORING_SAMPLE_AT,
+        delivered: monitoringDelivered.map((entry) => ({ code: entry.code, title: entry.title, reason: entry.reason, observed_at: entry.observed_at })),
+        cleared: monitoringCleared.map((entry) => ({ code: entry.code, title: entry.title })),
+        active_count: 0,
+        no_side_effects: true,
+        note: MONITORING_RECORD_NOTE,
+      }],
+    } : {}),
   };
+  return view;
 }
 

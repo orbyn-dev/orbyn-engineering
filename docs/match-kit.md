@@ -171,3 +171,5 @@ Crew, KC10 device notifications: the Settings row is built (Crew Designs v140 fr
 
 The tools live in `web/tools/pr-preview/`, outside `src/`: nothing in the app imports them (a test checks), and the mock API they draw on is a dev-server
 feature that `scripts/assert-no-mock.mjs` keeps out of every production build.
+
+Pass 625 (Round 16) monitoring captures: `crew-monitoring-delivery` (Chief-thread SessionPanel Monitoring record with delivered/cleared rows and the record note) and `crew-monitoring-context` (the same panel at Context showing the `Chief monitoring notices` / `Orbyn monitoring` / `123 bytes · 1 items · included` source row). Fixtures use the mock crew-goals t-done `view.monitoring` record (W5 crew.monitoring schema 1); the worker-thread Explain Timeline/Context rendering remains covered by tests for future worker records. Captures are outside the 12-frame preview body for now.
