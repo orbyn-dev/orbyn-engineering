@@ -6,6 +6,7 @@ use super::*;
 use crate::conversation::checkpoints::checkpoint_ref;
 
 mod delivery;
+mod monitoring_tests;
 use crate::store::{Admission, NewProject, NewThread, Store};
 use crate::testing::TempDir;
 use crate::tools::skills_index::SkillOrigin;
