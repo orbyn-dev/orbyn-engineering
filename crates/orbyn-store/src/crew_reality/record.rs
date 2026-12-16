@@ -20,7 +20,11 @@ pub(super) fn record_one(
                 .into(),
         ));
     }
-    if run.candidates.iter().any(|c| c.id == p.candidate_id && c.status.is_terminal()) {
+    if run
+        .candidates
+        .iter()
+        .any(|c| c.id == p.candidate_id && c.status.is_terminal())
+    {
         return Err(CoreError::Stale("Candidate already evaluated.".into()));
     }
     if !run.candidates.iter().any(|c| c.id == p.candidate_id) {
@@ -98,14 +102,7 @@ pub(super) fn record_one(
 
     let updated = load_run(tx, p.project_id, p.run_id)?;
     if updated.candidates.iter().all(|c| c.status.is_terminal()) {
-        return persist_comparison(
-            tx,
-            p.project_id,
-            p.run_id,
-            p.actor,
-            p.now_ts,
-            &updated,
-        );
+        return persist_comparison(tx, p.project_id, p.run_id, p.actor, p.now_ts, &updated);
     }
     Ok(updated)
 }

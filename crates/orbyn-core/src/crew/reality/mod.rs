@@ -11,8 +11,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use orbyn_contracts::{
-    CrewRealityProject, CrewRealityRun, RealityEvaluationCriteria,
-    StartRealityRunRequest,
+    CrewRealityProject, CrewRealityRun, RealityEvaluationCriteria, StartRealityRunRequest,
 };
 use serde_json::json;
 
