@@ -252,6 +252,16 @@ async fn voice_service_rejects_when_disabled_and_stays_decoupled_from_computer_u
     assert!(!core.computer_use_config().unwrap().enabled);
 }
 
+async fn wait_idle(core: &Core) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while core.runs.active_count() > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("runs never became idle");
+}
+
 #[tokio::test]
 async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
     let prompts = Arc::new(Mutex::new(Vec::new()));
@@ -291,12 +301,7 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
     assert!(!run1.id.is_empty());
 
     // Wait for first run to finish before admitting second on same thread.
-    for _ in 0..2000 {
-        if core.runs.active_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    wait_idle(&core).await;
 
     // 3. Transcript with advisory ActiveWindowContext (still zero computer_* coupling).
     let with_ctx = FinalTranscript {
@@ -319,12 +324,7 @@ async fn route_voice_transcript_admits_turns_with_and_without_active_window() {
         .expect("run admitted with context");
     assert!(!run2.id.is_empty());
 
-    for _ in 0..2000 {
-        if core.runs.active_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    wait_idle(&core).await;
 
     let seen = prompts
         .lock()
