@@ -212,6 +212,18 @@ function rawSourceRow(source: JsonValue, index: number): ContextSourceRow | null
       detail: "Selected by Orbyn" + (required.length > 0 ? " · required: " + required.slice(0, 5).join(", ") + (required.length > 5 ? " +" + (required.length - 5) : "") : "") + (inventoryComplete ? "" : " · inventory incomplete; a prior inventory is kept for comparison only") + ". A catalog entry shows availability; loading is a separate operation and use is never claimed.",
     };
   }
+  if (kind === "monitoring") {
+    // W5's Chief monitoring block source: delivery as data, never proof the model used it.
+    const label = declared && declared !== "chief_monitoring_notices" ? declared : "Chief monitoring notices";
+    return {
+      ...base,
+      kind: "monitoring",
+      key: "monitoring:" + index,
+      name: label,
+      origin: !origin || origin === "orbyn" ? "Orbyn monitoring" : origin,
+      detail: note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
+    };
+  }
   if (kind === "provider") {
     return {
       ...base,
@@ -374,6 +386,18 @@ function sessionSourceRow(
       name: "Selected skills" + (count !== null ? " · " + count : ""),
       origin: "Skill inventory",
       detail: "Selected by Orbyn" + (required.length > 0 ? " · required: " + required.slice(0, 5).join(", ") + (required.length > 5 ? " +" + (required.length - 5) : "") : "") + ". A catalog entry shows availability; loading is a separate operation and use is never claimed.",
+    };
+  }
+  if (kind === "monitoring") {
+    // W5's Chief monitoring source in the session read model: delivery as data, never proof of use.
+    const label = declared && declared !== "chief_monitoring_notices" ? declared : "Chief monitoring notices";
+    return {
+      ...base,
+      kind: "monitoring",
+      key: "monitoring:" + index,
+      name: label,
+      origin: !origin || origin === "orbyn" ? "Orbyn monitoring" : origin,
+      detail: note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
     };
   }
   if (kind === "provider") {

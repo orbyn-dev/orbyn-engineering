@@ -11,6 +11,10 @@ import type { SessionWorker } from "../../src/generated/SessionWorker.ts";
 import type { Thread } from "../../src/generated/Thread.ts";
 import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import {
+  MONITORING_BLOCK_BYTES, MONITORING_BLOCK_DIGEST, MONITORING_DELIVERY_NOTE,
+  MONITORING_RECORD_NOTE, MONITORING_SAMPLE_AT, monitoringSampleEntries,
+} from "./monitoring.ts";
+import {
   DIGEST_A, DIGEST_B, DIGEST_C, DIGEST_D, DIGEST_E, DIGEST_F, REV,
   baseEnvironment, big, deliveryJob, iso, threadContext,
   type CrewSessionMockContext,
@@ -30,6 +34,8 @@ interface TaskSeed {
   checks?: string[];
   scope?: string[];
   brief?: string;
+  /** Explicit task verification; defaults to pending (or unknown for a blocked check). */
+  verification?: string;
 }
 
 function taskSeeds(thread: Thread): TaskSeed[] {
@@ -47,10 +53,26 @@ function taskSeeds(thread: Thread): TaskSeed[] {
     case "t-done":
       return [
         { id: "resume-trace", title: "Trace how the event log resumes after reload", kind: "work", state: "completed",
+          verification: "unknown",
           brief: "Find where replay resumes and document the boundary.",
           scope: ["docs/event-log-resume.md", "src/features/eventLog/resume.ts"] },
+        { id: "resume-report", title: "Report the resume behaviour", kind: "work", state: "pending",
+          brief: "Write down where replay resumes and what the boundary guarantees.",
+          scope: ["docs/event-log-resume.md"] },
         { id: "resume-check", title: "Verify replay continues from the last event", kind: "check", state: "blocked",
-          depends_on: ["resume-trace"], checks: ["npm test -- event-log"] },
+          depends_on: ["resume-report"], checks: ["npm test -- event-log"] },
+      ];
+    case "t-interrupted":
+      return [
+        { id: "inspect-crash", title: "Inspect the crash and the last recorded audit row", kind: "work", state: "completed",
+          verification: "unknown",
+          brief: "Record what the interrupted run left behind and where the audit gap starts.",
+          scope: ["docs/crash-review.md"] },
+        { id: "backfill-audit", title: "Backfill the missing audit rows", kind: "work", state: "pending",
+          brief: "Add new append-only audit rows that name the gap.",
+          scope: ["src/features/audit/backfill.ts"] },
+        { id: "verify-audit", title: "Verify the audit rows", kind: "check", state: "blocked",
+          depends_on: ["backfill-audit"], checks: ["npm test -- audit"] },
       ];
     case "t-tools":
       return [
@@ -114,7 +136,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
       blocked_by: blocked,
       owner_bot_id: hasAttempt ? "build" : null,
       owner_bot_name: hasAttempt ? "Builder" : null,
-      verification: seed.state === "completed" ? "pending" : seed.kind === "check" && state === "blocked" ? "unknown" : "pending",
+      verification: seed.verification ?? (seed.state === "completed" ? "pending" : seed.kind === "check" && state === "blocked" ? "unknown" : "pending"),
       brief: seed.brief ?? null,
       write_scope: seed.scope ?? [],
       planned_role: seed.kind === "check" ? "tester" : seed.kind === "review" ? "reviewer" : "builder",
@@ -131,6 +153,20 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
   const runningAttempt = runningTask?.attempts[0] ?? null;
   const completedTask = sharedTasks.find((task) => task.state === "completed") ?? null;
   const completedAttempt = completedTask?.attempts[0] ?? null;
+  // Worker-local to-dos: the completed worker's own plan, so the bot panel's To-dos is exercised.
+  const completedPlan: SessionPlanItem[] = completedTask?.id === "resume-trace"
+    ? [
+      { text: "Read the event-log resume path", status: "completed" },
+      { text: "Trace replay from the last recorded event", status: "in_progress" },
+      { text: "Report the resume behaviour", status: "pending" },
+    ]
+    : completedTask?.id === "inspect-crash"
+      ? [
+        { text: "Inspect the crash and the last recorded audit row", status: "completed" },
+        { text: "Backfill the missing audit rows", status: "pending" },
+        { text: "Verify the audit rows", status: "pending" },
+      ]
+      : [];
 
   const checkpointRequested: SessionCheckpoint = {
     state: "requested", requested_at: iso(now, 6), episode: "possible_stall",
@@ -192,9 +228,11 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
       attempt_id: completedAttempt.task_id,
       attempt_number: 1,
       elapsed_secs: big(900),
-      plan: [],
+      plan: completedPlan,
+      plan_revision: completedPlan.length > 0 ? 2 : null,
+      plan_updated_at: completedPlan.length > 0 ? iso(now, 1) : null,
       last_known_at: iso(now, 9),
-      verified_result: true,
+      verified_result: completedTask.verification === "verified" ? true : completedTask.verification === "unknown" ? false : null,
       candidate_revision: REV,
     });
   }
@@ -244,7 +282,12 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     });
   }
   if (completedTask && completedAttempt) {
-    noticeList.push({
+    noticeList.push(completedTask.verification === "unknown" ? {
+      code: "verification_unknown", tone: "warning",
+      reason: "No check result was recorded for the current candidate.",
+      task_id: completedTask.id, attempt_id: completedAttempt.task_id, bot_id: "build",
+      worker_thread_id: completedAttempt.worker_thread_id ?? workerThreadOf(completedTask.id),
+    } : {
       code: "verification_pending", tone: "warning", reason: "Checklist complete · Verification pending.",
       task_id: completedTask.id, attempt_id: completedAttempt.task_id, bot_id: "build",
       worker_thread_id: completedAttempt.worker_thread_id ?? workerThreadOf(completedTask.id),
@@ -306,12 +349,12 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
           row({
             path: "docs/event-log-resume.md", task_id: "resume-trace", attempt_id: "resume-trace-1",
             producing_bot_id: "build", producing_bot_name: "Builder", revision: REV, digest: DIGEST_A, size: 1840,
-            state: "verified", evidence: "npm test -- event-log", selected_by: "person", selected_at: iso(now, 8), last_seen_at: null,
+            state: "presented", evidence: null, selected_by: "person", selected_at: iso(now, 8), last_seen_at: null,
           }),
           row({
             path: "src/features/eventLog/resume.ts", task_id: "resume-trace", attempt_id: "resume-trace-1",
             producing_bot_id: "build", producing_bot_name: "Builder", revision: REV, digest: DIGEST_B, size: 2260,
-            state: "presented", evidence: null, selected_by: "chief", selected_at: iso(now, 5), last_seen_at: null,
+            state: "changed", current_digest: DIGEST_C, current_size: big(2410), selected_by: "chief", selected_at: iso(now, 5), last_seen_at: null,
           }),
         ];
       case "t-approval":
@@ -341,18 +384,46 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     }
   })();
 
-  return {
+  // Round-16 sample: W5's Chief monitoring delivery/clear record is exposed on the session view
+  // for the Chief thread t-done in crew/crew-goals (matching the mock crew.monitoring event).
+  const monitoringOn = thread.id === "t-done" && (ctx.scenario === "crew" || ctx.scenario === "crew-goals");
+  const { delivered: monitoringDelivered, cleared: monitoringCleared } = monitoringOn
+    ? monitoringSampleEntries(MONITORING_SAMPLE_AT)
+    : { delivered: [], cleared: [] };
+  const context = threadContext(thread, now, null);
+  if (monitoringOn) {
+    context.sources = [
+      {
+        kind: "monitoring", name: "chief_monitoring_notices", origin: "orbyn",
+        version: MONITORING_BLOCK_DIGEST, bytes: big(MONITORING_BLOCK_BYTES), count: big(monitoringDelivered.length),
+        evidence: "included_by_orbyn", included: true, note: MONITORING_DELIVERY_NOTE,
+      },
+      ...(context.sources ?? []),
+    ];
+  }
+  const view: ThreadSessionView = {
     thread_id: thread.id,
     project_id: thread.project_id,
     generated_at: now,
     environment: baseEnvironment(thread, ctx, "active"),
     goal_acceptance: "The change is verified by its checks and existing behaviour stays intact.",
-    context: threadContext(thread, now, null),
+    context,
     deliverables,
     workers: rawWorkers,
     shared_tasks: sharedTasks,
     background_jobs: jobs,
     notices: noticeList,
+    ...(monitoringOn ? {
+      monitoring: [{
+        at: MONITORING_SAMPLE_AT,
+        delivered: monitoringDelivered.map((entry) => ({ code: entry.code, title: entry.title, reason: entry.reason, observed_at: entry.observed_at })),
+        cleared: monitoringCleared.map((entry) => ({ code: entry.code, title: entry.title })),
+        active_count: 0,
+        no_side_effects: true,
+        note: MONITORING_RECORD_NOTE,
+      }],
+    } : {}),
   };
+  return view;
 }
 

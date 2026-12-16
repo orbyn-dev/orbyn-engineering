@@ -3,6 +3,7 @@ import type { SessionContext } from "./SessionContext";
 import type { SessionDeliverable } from "./SessionDeliverable";
 import type { SessionEnvironment } from "./SessionEnvironment";
 import type { SessionJob } from "./SessionJob";
+import type { SessionMonitoringRecord } from "./SessionMonitoringRecord";
 import type { SessionNotice } from "./SessionNotice";
 import type { SessionQuestion } from "./SessionQuestion";
 import type { SessionTask } from "./SessionTask";
@@ -34,4 +35,10 @@ questions?: Array<SessionQuestion>,
  * revision; the read model derives verified/presented/changed/missing/moved from stored facts
  * plus the workspace file, and writes nothing.
  */
-deliverables?: Array<SessionDeliverable>, workers: Array<SessionWorker>, shared_tasks: Array<SessionTask>, background_jobs: Array<SessionJob>, notices: Array<SessionNotice>, };
+deliverables?: Array<SessionDeliverable>, workers: Array<SessionWorker>, shared_tasks: Array<SessionTask>, background_jobs: Array<SessionJob>, notices: Array<SessionNotice>, 
+/**
+ * Chief monitoring notice delivery and clearance records from service-written `crew.monitoring`
+ * events on this thread, oldest first (bounded). Empty for threads that never delivered one;
+ * this is the Chief-visible record of what reached its run context and what later resolved.
+ */
+monitoring?: Array<SessionMonitoringRecord> | null, };

@@ -36,3 +36,51 @@ export function sessionCheckpointOf(value: unknown): SessionCheckpoint | null {
     ...(note ? { note } : {}),
   };
 }
+
+import type { SessionMonitoringEntry } from "../../../../generated/SessionMonitoringEntry";
+import type { SessionMonitoringRecord } from "../../../../generated/SessionMonitoringRecord";
+
+export type { SessionMonitoringEntry, SessionMonitoringRecord };
+
+/**
+ * Reads the optional Chief monitoring delivery/clear record from the session view. Malformed
+ * records/entries are dropped rather than guessed; bounds follow W5's read model (20 records,
+ * 8 delivered, 32 cleared).
+ */
+export function sessionMonitoringOf(value: unknown): SessionMonitoringRecord[] {
+  if (!Array.isArray(value)) return [];
+  const records: SessionMonitoringRecord[] = [];
+  for (const raw of value) {
+    if (records.length >= 20) break;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    const at = typeof record.at === "string" && record.at.trim() ? record.at : null;
+    const note = typeof record.note === "string" ? record.note.trim() : "";
+    if (!at) continue;
+    const entries = (list: unknown, cap: number): SessionMonitoringEntry[] => {
+      if (!Array.isArray(list)) return [];
+      const out: SessionMonitoringEntry[] = [];
+      for (const rawEntry of list) {
+        if (out.length >= cap) break;
+        if (typeof rawEntry !== "object" || rawEntry === null || Array.isArray(rawEntry)) continue;
+        const entry = rawEntry as Record<string, unknown>;
+        const code = typeof entry.code === "string" && entry.code.trim() ? entry.code.trim() : null;
+        const title = typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : null;
+        if (!code || !title) continue;
+        const reason = typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim() : undefined;
+        const observed = typeof entry.observed_at === "string" && entry.observed_at.trim() ? entry.observed_at : undefined;
+        out.push({ code, title, ...(reason ? { reason } : {}), ...(observed ? { observed_at: observed } : {}) });
+      }
+      return out;
+    };
+    records.push({
+      at,
+      delivered: entries(record.delivered, 8),
+      cleared: entries(record.cleared, 32),
+      active_count: typeof record.active_count === "number" && Number.isFinite(record.active_count) && record.active_count >= 0 ? record.active_count : 0,
+      no_side_effects: record.no_side_effects === true,
+      note,
+    });
+  }
+  return records;
+}

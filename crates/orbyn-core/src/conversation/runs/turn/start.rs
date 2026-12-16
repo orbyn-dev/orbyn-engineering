@@ -34,6 +34,9 @@ impl RunManager {
             return Ok(StartResult::Completed);
         }
         let root = self.workspace.root()?;
+        // A published revision overrides the live library for normal project runs; a
+        // library thread keeps checking out the live library it is editing.
+        let overlay = self.skills.overlay_library();
         let library_thread = Path::new(&thread.cwd) == root;
         let checkout = if library_thread {
             root.clone()
@@ -137,7 +140,13 @@ impl RunManager {
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
         }
-        let (revision, dirty) = self.workspace.identity().await?;
+        let (workspace_revision, workspace_dirty) = self.workspace.identity().await?;
+        let (context_library, revision, dirty) =
+            if !library_thread && let Some((overlay_root, overlay_revision)) = overlay {
+                (overlay_root, overlay_revision, false)
+            } else {
+                (root.clone(), workspace_revision, workspace_dirty)
+            };
         let native = descriptor.tier == EngineTier::Native;
         let (mut start, mut at_checkout) =
             engine_start(driver.as_ref(), native, &root, &checkout, resume.as_deref());
@@ -155,6 +164,7 @@ impl RunManager {
             driver.as_ref(),
             &super::super::confine::Launch {
                 library: &root,
+                skill_library: &context_library,
                 checkout: &checkout,
                 start: &start,
                 run_dir,
@@ -207,7 +217,7 @@ impl RunManager {
             None
         };
         let mut context = run_context(&RunContext {
-            library: &root,
+            library: &context_library,
             revision: &revision,
             dirty,
             target_root: &target_root(&checkout).await,
@@ -426,7 +436,7 @@ impl RunManager {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
             cwd: start,
-            library: root,
+            library: context_library,
             local_skills,
             checkout,
             prompt: format!("{context}\n\n{sent_prompt}"),

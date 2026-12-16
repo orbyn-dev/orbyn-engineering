@@ -1052,15 +1052,20 @@ reachable through pagination. Explicit profile selections and required
 instructions are accounted separately from optional discovery.
 
 **Pinning at assignment.** Before dispatch a run resolves its allowed skills to
-origin, relative path and body/description/referenced-file digests. A running
-attempt serves only that pinned identity: a load whose source or body changed,
-whose entry was removed, whose thread profile no longer allows it, or whose
-bytes no longer match the pinned digest is refused with a metadata-only
+origin, relative path and body/description/referenced-file digests, and to the
+library revision generation it resolved against. A running attempt serves only
+that pinned identity and that generation's immutable root: a load whose source
+changed, whose entry was removed, whose thread profile no longer allows it, or
+whose bytes no longer match the pinned digest is refused with a metadata-only
 skill.unavailable event (source_changed, revision_changed, revoked, missing,
 not_part_of_pinned_revision, too_large) and a replan request; it never switches
-to a same-named skill from another source or revision. A new attempt resolves
-the latest validated inventory. Search for a running attempt lists only pinned
-entries still authorized and matching the current identity. A new skill added
+to a same-named skill from another source or revision. When the library moves to
+a newer validated revision, an old library pin keeps reading its own generation
+while the current catalog still lists the skill; a changed body is not a
+refusal. A confirmed removal (a complete current catalog no longer lists the
+name) or a profile revocation refuses immediately. A new attempt resolves and
+pins the latest validated inventory. Search for a running attempt lists only
+pinned entries still authorized and not removed. A new skill added
 after assignment is invisible to that attempt. Ordinary (Chief/person) threads
 record one metadata-only skill.inventory thread event when the inventory or its
 completeness changes since they last ran (first run is a baseline); worker pins
@@ -1097,13 +1102,39 @@ revocation takes effect immediately and records `skill.unavailable`. A new attem
 resolves and pins the current published generation; older generations stay readable
 for their pins until those attempts end.
 
+**Update and upgrade wiring.** The workspace's real library moves publish through
+the same overlay instead of bypassing it. `Workspace::update(true)` validates and
+publishes the fetched upstream commit before fast-forwarding, `upgrade_snapshot`
+validates and publishes the cloned commit before swapping the snapshot, and
+`rollback` publishes the reset target after resetting (clearing the overlay to the
+workspace fallback if that publication fails). Before a root move, the store keeps
+a private copy of the workspace library as generation 0, so pins made before the
+first published revision keep their old files after the root moves. A bad or
+incomplete upstream tree is refused at validation: the root, the previous current
+revision and its pointer stay as they were, and the partial stage is cleaned by
+the normal staging recovery. When `update` refuses a fast-forward because a run is
+active, the validated revision has already been published, so new assignments read
+it while old pins and the live root stay on the previous generation until a later
+idle move; the root swap itself still refuses or waits for active runs. Setting up,
+adopting or resetting the workspace clears the overlay and reads the new workspace
+library.
+
+Prompts and native skill discovery for project runs use the current published
+revision root and revision; a library thread keeps using the live checkout it is
+editing. The revision root carries the library's own host skill links, so native
+engines read the same pinned skills as MCP. The workspace's own `.claude` and
+`.agents` links remain live-root links and move with the root. MCP `skill_load` and
+its receipts use the pinned or current revision root as described above.
+
 **Turn evidence.** A successful authenticated MCP `skill_load` appends
 `skill.loaded` to the active run and its owning thread before returning the
 result. The receipt contains only the allowed skill ID, skill-relative file,
 device/library source, SHA-256 of the delivered (capped) response text, the
 original digest and byte count, delivered bytes, the truncation flag, the
 pinned identity digest and, when observed clean and stable across the read, the
-library Git revision. The wire reply is exactly the delivered bytes the receipt
+library revision the bytes came from (the pinned or current revision for a
+published overlay, or the workspace Git revision for the live library). The wire
+reply is exactly the delivered bytes the receipt
 accounts for (capped once, never twice). A capped response records
 `partial_mcp` in `crew_run_skill_ledger` (migration 136); only a full response
 records `verified_mcp`. Provider events cannot author `skill.loaded`,
@@ -4137,6 +4168,31 @@ status, session-view read and worker run end from already-recorded events. The s
 optional `acknowledged_at`, `acknowledged_by` and `note`) for running attempts; settled rows keep the
 state but no dedicated notice. Notes are single-line, at most 500 characters, secret-scanned and
 escaped; worker output is never copied into the note or the request row.
+
+**Chief monitoring notice routing.** The session view's notice collection is shared (one collector
+and one shared-task builder) with the Chief's run/wake context, so both reads always agree. For a
+Chief/coordinator run, active notices not already delivered are appended as a bounded
+`<crew_monitoring_notices trust="data">` block (at most 8 notices and 2000 characters; overflow is
+delivered on a later run, never dropped permanently). Each entry names the kind, bot/task label,
+short redacted reason and observation time; values are escaped as data, and worker output and
+secrets are never copied. The block is data for the Chief's judgment only: it never cancels, stops,
+restarts or retries work, changes ownership, or starts a run beyond the wake that already happened.
+Delivery and clearance are recorded as a service-attested `crew.monitoring` custom event on the
+Chief thread (`schema`, `at`, block digest/bytes, `delivered`, `cleared`, `active`, counts,
+`no_side_effects` and honest note); the latest event's active keys are the dedupe state, so a still
+active notice is not repeated on consecutive runs even across a restart, a resolved notice clears
+and a later recurrence is delivered again. When a block is delivered, the existing
+`context.injection` event also carries a `kind: "monitoring"` source row (`chief_monitoring_notices`,
+count, block digest, included by Orbyn, honest note) and a top-level `monitoring` record with the
+delivered entries, so Activity/Explain show the delivery without a new board or task list; the row is
+recorded only when a matching service-written `crew.monitoring` event authenticates the block, never
+for a spoofed block in repository instructions or a prompt. `crew.monitoring` and `crew_attachments`
+join the pump's service-attested event names, so engines cannot forge either record. Worker, subagent
+and other non-Chief contexts receive no block and write no record. The same audit trail records
+clearance (`cleared` only, no block). `ThreadSessionView.monitoring` exposes those records on the
+selected (Chief) thread — `at`, `delivered`, `cleared`, `active_count`, `no_side_effects` and the
+honest note, oldest first and capped at 20 — so the Chief's Session panel shows what reached the
+Chief's run context and what resolved without needing a worker Explain panel or a new board.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
