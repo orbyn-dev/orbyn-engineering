@@ -332,6 +332,12 @@ pub fn provider_readiness_with(
         Some(_) => ReadinessEvidence::Cached,
         None => ReadinessEvidence::Unverified,
     };
+    // A good probe is a live answer with no failed stage; only a good probe sets last_good_at.
+    let good = evidence == ReadinessEvidence::Live
+        && stages
+            .iter()
+            .all(|stage| stage.status != ReadinessStageStatus::Failed);
+    let last_good_at = good.then(|| probed_at.to_owned());
     ProviderReadiness {
         engine: status.id.clone(),
         key,
@@ -342,6 +348,7 @@ pub fn provider_readiness_with(
         connection,
         generation,
         probed_at: probed_at.to_owned(),
+        last_good_at,
         role_capabilities: role_capabilities(&status.capabilities),
         actions: actions_for(source, first_failing_step, status),
         stages,
@@ -408,8 +415,10 @@ impl ReadinessLedger {
         self.in_flight.remove(engine);
     }
 
-    /// Publish a probe answer. A stale generation is discarded and reported as false.
-    pub fn publish(&mut self, record: ProviderReadiness) -> bool {
+    /// Publish a probe answer. A stale generation is discarded and reported as false. A failed
+    /// answer keeps the previous record's `last_good_at` so a repair screen can still name the
+    /// last good probe while showing the current failure.
+    pub fn publish(&mut self, mut record: ProviderReadiness) -> bool {
         if record.generation != self.generation(&record.engine) {
             if self.in_flight.get(&record.engine) == Some(&record.generation) {
                 self.in_flight.remove(&record.engine);
@@ -418,6 +427,12 @@ impl ReadinessLedger {
         }
         if self.in_flight.get(&record.engine) == Some(&record.generation) {
             self.in_flight.remove(&record.engine);
+        }
+        if record.last_good_at.is_none() {
+            record.last_good_at = self
+                .records
+                .get(&record.engine)
+                .and_then(|old| old.last_good_at.clone());
         }
         self.records.insert(record.engine.clone(), record);
         true

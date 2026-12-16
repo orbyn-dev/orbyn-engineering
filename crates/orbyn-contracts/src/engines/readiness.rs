@@ -142,6 +142,11 @@ pub struct ProviderReadiness {
     pub generation: u64,
     /// When this probe ran, as an RFC 3339 UTC time.
     pub probed_at: String,
+    /// When the last good record was probed: a live answer with no failed stage. A failed
+    /// recheck keeps the previous value visible; absent until a good probe answer exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_good_at: Option<String>,
     /// Every stage in fixed order: runtime installed, reachable, authenticated, model
     /// available, session startable.
     pub stages: Vec<ReadinessStage>,
