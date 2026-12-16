@@ -244,6 +244,7 @@ async fn local_snapshot_fits_record_limit_and_contains_no_paths() {
         cache_read: 0.0,
         cache_write: 0.0,
         tier: None,
+        ..ModelPrice::default()
     });
     let store = crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
     let project = store
@@ -300,6 +301,7 @@ async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
         cache_read: 0.0,
         cache_write: 0.0,
         tier: None,
+        ..ModelPrice::default()
     });
     let store = crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
     let project = store
@@ -334,11 +336,15 @@ async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
                     day: "2026-12-05".into(),
                     model: "m1".into(),
                     tier: "standard".into(),
+                    account: None,
                     input: 20,
                     output: 0,
                     cache_read: 0,
                     cache_write: 0,
+                    unknown: 0,
                     estimated_cost: Some(20.0),
+                    reported_cost: None,
+                    reported_currency: None,
                 }],
             },
             SyncedEngineUsage {
@@ -348,11 +354,15 @@ async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
                     day: "2026-12-05".into(),
                     model: "m1".into(),
                     tier: "standard".into(),
+                    account: None,
                     input: 3,
                     output: 0,
                     cache_read: 0,
                     cache_write: 0,
+                    unknown: 0,
                     estimated_cost: None,
+                    reported_cost: None,
+                    reported_currency: None,
                 }],
             },
         ],

@@ -22,6 +22,10 @@ export function ModelPriceDialog({ model, onClose, onSaved }: { model: string; o
   const settings = useAsync("usage-settings", (signal) => api.settings(signal));
   const [tier, setTier] = useState<string>("standard");
   const current = settings.data?.model_prices?.find((price) => price.model === model && sameTier(price.tier, tier));
+  // Keep fields this dialog does not edit (currency, effective date, long-context rates) so
+  // saving one rate does not drop them.
+  const currentWithoutTier: Partial<NonNullable<typeof current>> = current ? { ...current } : {};
+  delete currentWithoutTier.tier;
   const alias = settings.data?.model_aliases?.find((entry) => entry.model === model);
   const [rates, setRates] = useState<Record<string, string>>({});
   const [countsAs, setCountsAs] = useState<string | null>(null);
@@ -42,6 +46,7 @@ export function ModelPriceDialog({ model, onClose, onSaved }: { model: string; o
           ...(current.model_prices ?? []).filter((price) => price.model !== model || !sameTier(price.tier, tier)),
           ...(priced
             ? [{
+                ...currentWithoutTier,
                 model,
                 input: number("input"),
                 output: number("output"),

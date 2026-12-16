@@ -733,15 +733,50 @@ describe("App against the mock API", () => {
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
-  it("never asks for an engine credential", async () => {
+  it("keeps native sign-in separate from the explicit Codex API key choice", async () => {
     const user = userEvent.setup();
     go("#/settings/providers");
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await screen.findByRole("heading", { name: "Codex" });
+    // The engine's own login stays the default path: the CLI sign-in command is still shown.
     expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeInTheDocument();
-    expect(document.querySelector('input[type="password"]')).toBeNull();
-    expect(document.body.textContent).not.toMatch(/api key|paste your token/i);
+    expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use device code" })).toBeInTheDocument();
+    // An API key is an explicit, labelled choice with its own explanation, empty until typed,
+    // and "Save API key" stays disabled so opening the page never captures or submits a secret.
+    expect(screen.getByText("API key sign-in")).toBeInTheDocument();
+    const apiKey = screen.getByLabelText("OpenAI API key");
+    expect(apiKey).toHaveValue("");
+    expect(apiKey).toHaveAttribute("type", "password");
+    expect(screen.getByText(/The key is not kept in this form/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save API key" })).toBeDisabled();
+  });
+
+  it("keeps Settings open and returns focus when Escape leaves a provider sub-view", async () => {
+    const user = userEvent.setup();
+    go("#/settings/providers");
+    render(<App />);
+    // Add provider: keyboard activation moves focus to its first field; Escape returns to the
+    // trigger and leaves Settings open instead of closing to the home composer.
+    const add = await screen.findByRole("button", { name: "Add provider" });
+    add.focus();
+    await user.keyboard("{Enter}");
+    const search = await screen.findByLabelText("Search providers");
+    await waitFor(() => expect(search).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus());
+    expect(window.location.hash).toBe("#/settings/providers");
+
+    // A provider row: its detail heading takes focus; Escape returns to the row trigger.
+    const codex = await screen.findByRole("button", { name: "Codex" });
+    codex.focus();
+    await user.keyboard("{Enter}");
+    const heading = await screen.findByRole("heading", { name: "Codex" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Codex" })).toHaveFocus());
+    expect(window.location.hash).toBe("#/settings/providers");
   });
 
   it("shows the thread activity surface with real data only", async () => {

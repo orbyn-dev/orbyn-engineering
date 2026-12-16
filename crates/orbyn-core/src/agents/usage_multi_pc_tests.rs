@@ -114,6 +114,7 @@ fn priced_settings() -> ServerSettings {
             cache_read: 500.0,
             cache_write: 1_000.0,
             tier: None,
+            ..ModelPrice::default()
         });
     }
     settings

@@ -42,6 +42,7 @@ mod review;
 mod reviews;
 mod route;
 mod runtime;
+mod selection;
 mod text;
 
 pub use answer_key::*;
@@ -59,6 +60,7 @@ pub use review::*;
 pub use reviews::*;
 pub use route::*;
 pub use runtime::*;
+pub use selection::*;
 pub use text::*;
 
 use serde::{Deserialize, Serialize};

@@ -13,10 +13,13 @@ use crate::error::Result;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::new_id;
 
-/// Aggregated token usage from stored run usage records, grouped by engine, day, model, and tier.
+/// Aggregated token usage from stored run usage records, grouped by engine family, account,
+/// day, model, and tier. `account` is the actual connection or engine instance that ran the
+/// request; `engine` is its driver family, used only to group rows for display.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunUsageTotal {
     pub engine: String,
+    pub account: String,
     pub day: String,
     pub model: String,
     pub tier: String,
@@ -24,11 +27,14 @@ pub struct RunUsageTotal {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Tokens reported as one undivided count, never attributed to input.
+    pub unknown: u64,
 }
 
 #[derive(Clone, Debug)]
 struct RunUsageRow {
     engine: String,
+    account: String,
     day: String,
     model: String,
     tier: String,
@@ -36,6 +42,7 @@ struct RunUsageRow {
     output: u64,
     cache_read: u64,
     cache_write: u64,
+    unknown: u64,
 }
 
 fn resolve_usage_engine(raw_engine: &str, instance_drivers: &BTreeMap<String, String>) -> String {
@@ -80,23 +87,29 @@ fn non_empty_str(value: Option<&Value>) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-fn extract_usage_model(raw: &Value, thread_model: Option<&str>) -> String {
+/// The model the request itself names. A thread's current model is never borrowed: when the
+/// request recorded no model, attribution stays unknown rather than being rewritten under
+/// today's model.
+fn extract_usage_model(raw: &Value) -> String {
     non_empty_str(raw.get("model"))
         .or_else(|| non_empty_str(raw.get("modelId")))
         .or_else(|| non_empty_str(raw.get("model_id")))
         .or_else(|| non_empty_str(raw.pointer("/model/id")))
         .or_else(|| non_empty_str(raw.get("model/id")))
-        .or_else(|| thread_model.map(str::trim).filter(|text| !text.is_empty()))
         .unwrap_or("unknown")
         .to_owned()
 }
 
+/// Canonical counters from one stored usage record: uncached input, output, cache read, cache
+/// write and tokens whose split is unknown. An undivided count (ACP `used` context fill or a
+/// bare total) is never treated as input: `used` is context occupancy and adds no billable
+/// tokens at all, and a bare total is kept as unknown-split.
 fn extract_usage_counters(
     raw: &Value,
     total_tokens: Option<u64>,
     codex_obj: Option<&Value>,
-) -> (u64, u64, u64, u64) {
-    let (mut input, output, cache_read, cache_write) = if let Some(obj) = codex_obj {
+) -> (u64, u64, u64, u64, u64) {
+    let (input, output, cache_read, cache_write) = if let Some(obj) = codex_obj {
         let raw_in = obj.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
         let cached = obj
             .get("cachedInputTokens")
@@ -108,7 +121,12 @@ fn extract_usage_counters(
             .or_else(|| obj.get("cache_write_input_tokens"))
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        (raw_in.saturating_sub(cached), output, cached, cache_write)
+        (
+            raw_in.saturating_sub(cached),
+            output,
+            cached,
+            cache_write,
+        )
     } else if raw.get("input_tokens").is_some()
         || raw.get("output_tokens").is_some()
         || raw.get("cache_read_input_tokens").is_some()
@@ -148,17 +166,21 @@ fn extract_usage_counters(
     };
 
     if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 {
-        let fallback = raw
-            .get("used")
-            .and_then(Value::as_u64)
+        // A bare total (for example an ACP result that gives only `tokens`) preserves its
+        // count as unknown-split. `used` is context occupancy, not spend, so it never adds
+        // billable evidence.
+        let unknown = total_tokens
             .filter(|&count| count > 0)
-            .or_else(|| total_tokens.filter(|&count| count > 0));
-        if let Some(total) = fallback {
-            input = total;
-        }
+            .or_else(|| {
+                raw.get("tokens")
+                    .and_then(Value::as_u64)
+                    .filter(|&count| count > 0)
+            })
+            .unwrap_or(0);
+        return (0, 0, 0, 0, unknown);
     }
 
-    (input, output, cache_read, cache_write)
+    (input, output, cache_read, cache_write, 0)
 }
 
 impl Store {
@@ -191,10 +213,13 @@ impl Store {
 
         let mut statement = conn.prepare(
             "SELECT r.thread_id, r.engine, r.engine_session, COALESCE(r.ended_at, r.started_at) AS at,
-                    r.usage, t.model
+                    r.usage
              FROM runs r
-             LEFT JOIN threads t ON t.id = r.thread_id
              WHERE r.usage IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM usage_requests u
+                   WHERE u.run = r.id AND u.operation = 'billable'
+               )
              ORDER BY r.rowid ASC",
         )?;
         let raw_rows = statement.query_map([], |row| {
@@ -204,7 +229,6 @@ impl Store {
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
-                row.get::<_, Option<String>>(5)?,
             ))
         })?;
 
@@ -213,13 +237,14 @@ impl Store {
         let mut codex_sessionless_latest: BTreeMap<String, RunUsageRow> = BTreeMap::new();
 
         for row in raw_rows {
-            let (thread_id, raw_engine, engine_session, at, usage_text, thread_model) = row?;
+            let (thread_id, raw_engine, engine_session, at, usage_text) = row?;
             let Ok(usage) = serde_json::from_str::<ThreadUsage>(&usage_text) else {
                 continue;
             };
             let engine = resolve_usage_engine(&raw_engine, &instance_drivers);
+            let account = raw_engine.clone();
             let day = at.get(..10).unwrap_or("unknown").to_owned();
-            let model = extract_usage_model(&usage.raw, thread_model.as_deref());
+            let model = extract_usage_model(&usage.raw);
 
             let codex_total = if engine == "codex" {
                 usage.raw.pointer("/total")
@@ -247,14 +272,15 @@ impl Store {
             };
 
             let tier = normalize_tier(&usage.raw, codex_obj);
-            let (input, output, cache_read, cache_write) =
+            let (input, output, cache_read, cache_write, unknown) =
                 extract_usage_counters(&usage.raw, usage.total_tokens, codex_obj);
-            if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 {
+            if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 && unknown == 0 {
                 continue;
             }
 
             let parsed = RunUsageRow {
                 engine,
+                account,
                 day,
                 model,
                 tier,
@@ -262,6 +288,7 @@ impl Store {
                 output,
                 cache_read,
                 cache_write,
+                unknown,
             };
             match dedup_mode {
                 Some(true) => {
@@ -278,8 +305,8 @@ impl Store {
             }
         }
 
-        type RunUsageKey = (String, String, String, String);
-        type TokenTuple = (u64, u64, u64, u64);
+        type RunUsageKey = (String, String, String, String, String);
+        type TokenTuple = (u64, u64, u64, u64, u64);
         let mut aggregated: BTreeMap<RunUsageKey, TokenTuple> = BTreeMap::new();
         for row in direct_rows
             .into_iter()
@@ -290,20 +317,25 @@ impl Store {
                 continue;
             }
             let entry = aggregated
-                .entry((row.engine, row.day, row.model, row.tier))
-                .or_insert((0, 0, 0, 0));
+                .entry((row.engine, row.account, row.day, row.model, row.tier))
+                .or_insert((0, 0, 0, 0, 0));
             entry.0 = entry.0.saturating_add(row.input);
             entry.1 = entry.1.saturating_add(row.output);
             entry.2 = entry.2.saturating_add(row.cache_read);
             entry.3 = entry.3.saturating_add(row.cache_write);
+            entry.4 = entry.4.saturating_add(row.unknown);
         }
 
         Ok(aggregated
             .into_iter()
             .map(
-                |((engine, day, model, tier), (input, output, cache_read, cache_write))| {
+                |(
+                    (engine, account, day, model, tier),
+                    (input, output, cache_read, cache_write, unknown),
+                )| {
                     RunUsageTotal {
                         engine,
+                        account,
                         day,
                         model,
                         tier,
@@ -311,6 +343,7 @@ impl Store {
                         output,
                         cache_read,
                         cache_write,
+                        unknown,
                     }
                 },
             )

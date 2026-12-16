@@ -1,6 +1,6 @@
 import "./styles/activityReports.css";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
-import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -11,7 +11,7 @@ import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { useBackground } from "../autopilot/approvals/useBackground";
-import { BotFace, useBotSessionFocus } from "../bot-faces";
+import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
@@ -159,6 +159,44 @@ function EvidenceButton({ bot }: { bot: ActivityBot }) {
   );
 }
 
+/**
+ * One quiet failure settle when an Activity row carrying a specific error first appears in this
+ * mounted view. First sample, hidden panes, remounts and repeated polls never replay it; quota
+ * notices keep their own reason so a quota followed by another failure is a distinct event.
+ */
+function useActivityFailureReactions(items: readonly ActivityItem[]): Record<string, BotReaction> {
+  const seen = useRef(new Set<string>());
+  const initialized = useRef(false);
+  const [reactions, setReactions] = useState<Record<string, BotReaction>>({});
+  useEffect(() => {
+    const failures = items.flatMap((item) => {
+      if (!item.errorMessage) return [];
+      const phase = usageLimitCopy(item.errorMessage) ? "quota" : "failure";
+      return [{ key: JSON.stringify([item.id, item.taskId ?? "", phase]), item, phase }];
+    });
+    const remember = () => { for (const failure of failures) seen.current.add(failure.key); };
+    if (document.visibilityState === "hidden" || !initialized.current) {
+      initialized.current = true;
+      remember();
+      setReactions((previous) => (Object.keys(previous).length ? {} : previous));
+      return;
+    }
+    const arrivals: Record<string, BotReaction> = {};
+    for (const failure of failures) {
+      if (seen.current.has(failure.key)) continue;
+      arrivals[failure.item.id] = {
+        kind: "failure",
+        id: JSON.stringify(["activity-failure", failure.item.id, failure.item.taskId ?? ""]),
+        attempt: failure.item.taskId ?? failure.item.threadId ?? undefined,
+        phase: failure.phase,
+      };
+    }
+    remember();
+    setReactions(arrivals);
+  }, [items]);
+  return reactions;
+}
+
 function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null }) {
   return (
     <div className="ch-assignment-bots">
@@ -220,6 +258,7 @@ function CrewActivityContent({
   const animated = uiAnimations && botAnimations !== "off";
 
   const { items, flowTasksError, reload: reloadActivity } = activityData;
+  const failureReactions = useActivityFailureReactions(items);
   const [backgroundAttempt, setBackgroundAttempt] = useState(0);
   const reviewerItems = useMemo(() => items.filter((item) => item.role === "review" || item.bots?.some((bot) => bot.role === "review")), [items]);
   const visibleItems = filter === "reviewer" ? reviewerItems : items;
@@ -344,7 +383,8 @@ function CrewActivityContent({
             const canOpen = Boolean(item.threadId || item.taskId);
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
-                <BotFace role={item.botRole} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo animated={animated && item.active} />
+                <BotFace role={item.botRole} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo
+                  animated={animated && (item.active || Boolean(failureReactions[item.id]))} reaction={failureReactions[item.id]} />
                 <div className="ch-pv-main">
                   <div className="ch-pv-title">
                     {canOpen ? (

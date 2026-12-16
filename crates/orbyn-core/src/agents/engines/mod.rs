@@ -69,6 +69,11 @@ pub struct EngineConfig {
     pub engine_host: Option<crate::agents::driver::host::HostConfig>,
     /// Where Option B per-instance Cursor browser auth files live (`<data_dir>/cursor-auth`).
     pub cursor_auth_dir: Option<PathBuf>,
+    /// The bundled DeepSeek Harness runtime folder this package ships, from
+    /// `ORBYN_DEEPSEEK_RUNTIME` (`deepseek` in the app resources). `None` means this
+    /// build ships no runtime, so DeepSeek is not offered at all; `Some` always uses
+    /// that folder and never PATH.
+    pub deepseek_runtime: Option<PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -85,6 +90,9 @@ impl Default for EngineConfig {
             approval_timeout: crate::app::DEFAULT_APPROVAL_TIMEOUT,
             engine_host: None,
             cursor_auth_dir: None,
+            deepseek_runtime: std::env::var_os("ORBYN_DEEPSEEK_RUNTIME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
         }
     }
 }

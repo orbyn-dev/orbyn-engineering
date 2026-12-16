@@ -10,6 +10,7 @@ import {
   formatBilledCents,
   formatPercent,
   formatUsd,
+  modelCost,
   modelTrend,
   usageTotals,
   type UsageDays,
@@ -254,7 +255,7 @@ export function UsageView({
                         {model.model}
                       </button>
                     </td>
-                    <td>{cost(model.estimated_cost)}</td>
+                    <td>{cost(modelCost(model))}</td>
                     <td>{perMillion(model)}</td>
                     <td>{hitText(model)}</td>
                     <td>

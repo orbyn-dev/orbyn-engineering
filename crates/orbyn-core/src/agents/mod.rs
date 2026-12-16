@@ -4,6 +4,7 @@ pub mod acp_registry;
 pub mod antigravity;
 pub(crate) mod attention;
 pub(crate) mod cursor_usage;
+pub mod deepseek;
 pub mod driver;
 pub mod earlier;
 pub mod engines;
@@ -16,6 +17,8 @@ pub mod usage;
 mod usage_multi_pc_tests;
 
 pub use history::{claude_history, history_import, native_sessions, titles};
-pub use providers::{permission_modes, provider_facts, selection, text_models};
+pub use providers::{
+    capabilities, permission_modes, provider_facts, readiness, selection, text_models,
+};
 pub use runtime::{acp_mcp_bridge, agent_access, console, sse, triage};
 pub(crate) use runtime::{engine_tools, tools_report};

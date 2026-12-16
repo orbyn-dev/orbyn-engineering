@@ -139,6 +139,28 @@ fn snippet(text: &str, lowered: &str, words: &[String]) -> String {
 }
 
 impl Store {
+    /// The messages of one run, in order, whole. Only user/assistant message text is
+    /// indexed here; tool calls, tool output and reasoning are not. Used to capture
+    /// selected finished turns for a worker's bounded history.
+    pub fn run_messages(&self, run_id: &str, limit: usize) -> Result<Vec<ThreadMessage>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT message_id, seq, role, ts, text FROM thread_messages
+             WHERE run_key = ?1 ORDER BY seq ASC LIMIT ?2",
+        )?;
+        let limit = i64::try_from(limit.clamp(1, 100)).unwrap_or(1);
+        let rows = statement.query_map(rusqlite::params![run_id, limit], |row| {
+            Ok(ThreadMessage {
+                message_id: row.get(0)?,
+                seq: row.get(1)?,
+                role: row.get(2)?,
+                ts: row.get(3)?,
+                text: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// A thread's newest messages, in order, whole.
     pub fn thread_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<ThreadMessage>> {
         self.thread(thread_id)?;

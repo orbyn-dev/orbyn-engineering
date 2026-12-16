@@ -15,6 +15,15 @@ while IFS= read -r -d '' file; do
     *Mach-O*) codesign --force --sign - "$file" ;;
   esac
 done < <(find "$app/Contents/Resources/sdk" -type f -print0 2>/dev/null)
+# The bundled DeepSeek runtime's Node executable and native modules are resources too;
+# ad hoc builds have no hardened runtime, so they take no entitlements.
+if [ -d "$app/Contents/Resources/deepseek" ]; then
+  while IFS= read -r -d '' file; do
+    case "$(file -b "$file")" in
+      *Mach-O*) codesign --force --sign - "$file" ;;
+    esac
+  done < <(find "$app/Contents/Resources/deepseek" -type f -print0 2>/dev/null)
+fi
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 echo "Ad hoc signed and verified: $app"

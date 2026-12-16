@@ -68,6 +68,12 @@ pub(crate) fn delegate_tool_spec() -> Value {
                     "items": { "type": "string" },
                 },
                 "target_repo": { "type": "string" },
+                "history": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": { "type": "string" },
+                    "description": "Optional finished run ids of this conversation whose user/assistant messages are captured at dispatch as reference data for continuation work. Default is the brief only; unfinished turns, later messages, other conversations and inherited authority are refused."
+                },
             },
             "required": ["bot", "prompt"],
         },

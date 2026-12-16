@@ -21,6 +21,7 @@ mod flow;
 pub mod futures;
 pub(crate) mod goal;
 pub(crate) mod goal_delivery;
+pub mod history_boundary;
 mod ops;
 pub mod oracle;
 pub mod profile;

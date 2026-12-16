@@ -342,6 +342,26 @@ impl Store {
             |row| row.get(0),
         )?)
     }
+
+    /// The sequence number of the newest custom event called `name` on one thread,
+    /// within the same bounded newest-events scan `latest_custom_event` uses. Used to
+    /// order a context-injection record against a later compaction without comparing
+    /// timestamps.
+    pub fn latest_custom_event_seq(&self, thread_id: &str, name: &str) -> Result<Option<i64>> {
+        let conn = self.reader();
+        let seq: Option<i64> = conn
+            .query_row(
+                "SELECT seq FROM (
+                     SELECT seq, event FROM thread_events
+                     WHERE thread_id = ?1 ORDER BY seq DESC LIMIT ?3)
+                 WHERE json_extract(event, '$.name') = ?2
+                 ORDER BY seq DESC LIMIT 1",
+                params![thread_id, name, LATEST_EVENT_SCAN],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(seq)
+    }
 }
 
 /// `Store::delete_thread` inside the caller's transaction, so a larger change can delete a thread in the same commit. Keeps the

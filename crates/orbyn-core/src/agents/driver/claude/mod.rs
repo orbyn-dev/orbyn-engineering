@@ -1,7 +1,6 @@
-//! Claude Code through its own CLI in `-p` stream-json mode. The CLI keeps its
-//! own login, so no authentication environment is touched and `--bare`, which
-//! ignores OAuth, is never passed. Permissions reach Orbyn through the per-run
-//! MCP `approve` tool, not through this process's stdio.
+//! Claude Code through its own CLI in `-p` stream-json mode. It keeps its own login, so
+//! no authentication environment is touched and `--bare` (which ignores OAuth) is never
+//! passed. Permissions reach Orbyn through the per-run MCP approve tool.
 
 pub mod account;
 mod approval;
@@ -489,6 +488,7 @@ pub(super) fn mcp_config(url: Option<&str>, approval_timeout: Duration) -> Value
 impl ClaudeDriver {
     /// Writes a run's files into its folder and starts the CLI on them.
     fn launch(&self, spec: &RunSpec) -> Result<EngineProcess> {
+        args::check_effort(spec.effort.as_deref())?;
         let command = resolve_engine(&self.program)?;
         let mcp_path = spec.run_dir.join("mcp.json");
         let servers = mcp_config(spec.mcp_url.as_deref(), self.approval_timeout);

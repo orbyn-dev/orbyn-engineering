@@ -258,15 +258,7 @@ impl EngineManager {
             let program = path.to_string_lossy();
             if matches!(
                 family.as_str(),
-                "opencode"
-                    | "kiro"
-                    | "fx"
-                    | "antigravity"
-                    | "muse"
-                    | "pi"
-                    | "grok"
-                    | "gemini"
-                    | "deepseek"
+                "opencode" | "kiro" | "fx" | "antigravity" | "muse" | "pi" | "grok" | "gemini"
             ) && probe.version.is_none()
             {
                 probe.version = probe::probe_cli(&program, &["--version"]).await.version;

@@ -3,6 +3,7 @@
 //! agent cannot act through Orbyn without asking.
 
 mod antigravity;
+mod bundled;
 mod compact;
 mod events;
 mod handshake;
@@ -13,6 +14,7 @@ mod replay;
 mod run;
 mod sessions;
 mod sign_in;
+mod spawn;
 
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 use super::EngineOutcome;
-use super::pipes::{resolve_engine, spawn_engine_confined, spawn_engine_with, track_worker_tree};
+use super::pipes::{resolve_engine, track_worker_tree};
 use super::rpc::RpcClient;
 use super::worker_identity::worker_env;
 use super::{
@@ -53,6 +55,7 @@ use run::{ProtocolRunContext, run_protocol};
 use run::{about_session, error_outcome, resolve_denied_outcome};
 use sign_in::SignInSlot;
 pub use sign_in::known_sign_in;
+use spawn::spawn_confined_for;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// ACP's JSON-RPC code for a call the agent serves only after a sign-in.
@@ -81,6 +84,8 @@ pub struct AcpDriver {
     /// The known engine this one was made from, which names the CLIs it must not start.
     known: Option<&'static crate::agents::engines::known::KnownEngine>,
     advertises_auto: AtomicBool,
+    /// The bundled runtime state for the engine Orbyn ships itself (DeepSeek).
+    bundled: Option<crate::agents::deepseek::runtime::Bundled>,
 }
 
 /// Why `command` must not be started for this engine, when it is another CLI. Every
@@ -113,7 +118,8 @@ pub(crate) fn resolve_agent(
 impl AcpDriver {
     /// The program to start, never another CLI under this engine's name.
     fn resolve(&self) -> Result<crate::host::process::ResolvedCommand> {
-        resolve_agent(&self.engine.target, self.known)
+        self.bundled_resolve()
+            .unwrap_or_else(|| resolve_agent(&self.engine.target, self.known))
     }
 
     fn sign_in_slot(&self) -> SignInSlot {
@@ -139,6 +145,7 @@ impl AcpDriver {
             modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
             known: None,
             advertises_auto: AtomicBool::new(false),
+            bundled: None,
         }
     }
 
@@ -162,6 +169,7 @@ impl AcpDriver {
             },
             known: Some(known),
             advertises_auto: AtomicBool::new(false),
+            bundled: None,
         }
     }
 
@@ -404,6 +412,9 @@ impl EngineDriver for AcpDriver {
     }
 
     async fn probe(&self) -> EngineProbe {
+        if let Some(probe) = self.bundled_probe() {
+            return probe;
+        }
         EngineProbe {
             path: crate::host::process::resolve(&self.engine.target).map(|command| command.path),
             auth: Some(AuthState::NotApplicable),
@@ -520,9 +531,14 @@ impl EngineDriver for AcpDriver {
         })?;
         track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
+        // The bundled DeepSeek runtime is launched through its bundled Node executable;
+        // name the entry the person's turn actually runs.
+        let display_path = self
+            .bundled_display_path()
+            .unwrap_or_else(|| command.path.display().to_string());
         let context = ProtocolRunContext {
             slot: self.sign_in_slot(),
-            path: command.path.display().to_string(),
+            path: display_path,
             notes: StartNotes {
                 id: self.engine.id.clone(),
                 name: self.engine.name.clone(),
@@ -540,24 +556,6 @@ impl EngineDriver for AcpDriver {
             input: None,
             control: None,
         })
-    }
-}
-
-pub(super) fn spawn_confined_for(
-    family: &str,
-    command: &crate::host::process::ResolvedCommand,
-    args: &[OsString],
-    cwd: &std::path::Path,
-    env: &[(&str, &str)],
-    confine: Option<&crate::host::confine::Confinement>,
-    secret_source: Option<&crate::agents::driver::host::SecretSource>,
-) -> Result<super::pipes::EngineProcess> {
-    if antigravity::is_antigravity(family) {
-        antigravity::spawn_confined_with_secret(command, args, cwd, env, confine, secret_source)
-    } else if confine.is_some() {
-        spawn_engine_confined(command, args, cwd, env, confine)
-    } else {
-        spawn_engine_with(command, args, cwd, env)
     }
 }
 

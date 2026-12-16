@@ -5,6 +5,7 @@ import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary
 import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
 import { useUi } from "../../../product/state/ui";
 import * as crew from "../../crew";
+import { resetBotReactionHistory } from "../../crew/bot-faces/reactions";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
 import { handoffWindow } from "./liveHandoff";
@@ -30,6 +31,8 @@ let sink: hub.HubSink;
 let intersect: ((ratio: number) => void) | undefined;
 const reactions = () => Array.from(document.querySelectorAll("[data-reaction]"), (node) => [
   node.closest("[data-bot-strip-id]")?.getAttribute("data-bot-strip-id"), node.getAttribute("data-reaction"),
+  node.getAttribute("data-reaction-side"),
+  node.getAttribute("data-reaction-direction"),
 ]);
 function frame(kind: string, payload: ThreadChannelEvent, expand = true) {
   act(() => sink.frames([{ kind, event: payload }]));
@@ -40,6 +43,7 @@ const previous = useUi.getState();
 
 beforeEach(() => {
   vi.useFakeTimers();
+  resetBotReactionHistory();
   useUi.setState({ botAnimations: true, botAnimMode: "subtle" });
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   vi.spyOn(crew, "getThreadBots").mockImplementation(() => new Promise<never>(() => {}));
@@ -87,7 +91,7 @@ it("pairs only exact visible bots once and keeps the gesture through a queued re
   frame("update", event(3, "task"));
   expect(reactions()).toEqual([]);
   act(() => intersect?.(1));
-  expect(reactions()).toEqual([["a", "send"], ["b", "receive"]]);
+  expect(reactions()).toEqual([["a", "handoff", "sender", "down"], ["b", "handoff", "recipient", "down"]]);
   frame("update", { ...event(4), bots: bots.map((bot) => ({ ...bot, state: "executing" })) });
   expect(reactions()).toHaveLength(2);
   act(() => vi.advanceTimersByTime(710));

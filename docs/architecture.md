@@ -29,9 +29,13 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
-   and opens the vendor's own sign-in flow. Under Option B, Orbyn supports two opt-in
-   per-instance auth mechanisms while keeping a strict zero-leak invariant — **zero secrets
-   ever appear in responses, logs, traces, frames, SQLite, or plain `settings.json`**:
+   and opens the vendor's own sign-in flow. A Connections entry may also explicitly choose a
+   supported API key, cloud profile or compatible endpoint. A saved credential is bound to
+   the endpoint and connection it was saved for and is never sent to a changed endpoint
+   without explicit binding; the native login path never shows a credential prompt. Under
+   Option B, Orbyn supports two opt-in per-instance auth mechanisms while keeping a strict
+   zero-leak invariant — **zero secrets ever appear in responses, logs, traces, frames,
+   SQLite, or plain `settings.json`**:
    - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
      secret environment variables the person explicitly saves for a provider instance. They
      live in the OS keychain alone, are write-only (never echoed back by any route), and
@@ -57,13 +61,19 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    reader that makes that tracker's own requests, leaves the keychain only as that tracker's authorization header to
    the connection's own host, and is in no SQLite row, frame, log, audit row, answer or error.
 2. The Codex driver reads `account/read` for status and may call `account/login/*` only for
-   an explicit, person-initiated in-app sign-in under Option B. Credentials and session
-   tokens stay in Codex's own store (or the instance's `0700` sign-in home) and are never
-   persisted in SQLite, logs, traces, frames, or plain `settings.json`.
+   an explicit, person-initiated in-app sign-in under Option B. Codex also accepts an
+   explicitly chosen OpenAI API key or supported custom provider in Connections; the API
+   key form is labelled, never submitted on open, and the key is sent only to its bound
+   endpoint. Credentials and session tokens stay in Codex's own store (or the instance's
+   `0700` sign-in home) and are never persisted in SQLite, logs, traces, frames, or plain
+   `settings.json`.
 3. Claude runs through the person's own installed `claude`. The default path is the engine host with the Claude Agent SDK
    (a dependency used as shipped, never copied or modified); the CLI driver stays a path the person can choose. Both
    run the unmodified `claude` binary, never collect, read or store Claude.ai credentials (the engine keeps its own
-   login), and never use `--bare`, which ignores subscription login. The person's `claude_engine_path` setting (`sdk`,
+   login), and never use `--bare`, which ignores subscription login. A connection may
+   explicitly choose an API key, cloud profile or compatible endpoint (with its own bound
+   base URL and router token); that credential is never sent to a changed endpoint without
+   explicit binding. The person's `claude_engine_path` setting (`sdk`,
    the default, or `cli`, a device-local preference) is read at the start of each run; `ORBYN_ENGINE_HOST_CLAUDE` is opt-out
    (only `0` turns the host off). The core default is on; the Settings › Providers › Claude Code page sets `claude_engine_path` (the engine picker rows are built), and a packaged turn on the SDK path is not yet observed
    (docs/sdk-default-plan.md). A person's choice is never switched silently: when the host is down the person sees why and may pick the CLI.
@@ -84,6 +94,12 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    show manual instructions. Never update during an active run. When no compatible CLI is
    on `PATH`, an optional SHA-512 verified managed runtime fallback may be used; it is
    verified by checksum and handshake before use and never replaces a person's own binary.
+   The one built-in exception is DeepSeek: Orbyn ships its DeepSeek Harness runtime inside
+   its own package, resolves it only from that package's `deepseek/` folder, verifies every
+   file against the pinned sha256 manifest before use, and never searches `PATH`, runs an
+   npm installer, honours a path override or falls back to a global CLI. A missing, altered
+   or incompatible runtime is reported for **Repair Orbyn**; external installations and
+   their data are left untouched.
 10. A read that costs a process, a forge call or an engine answers from its last known
     value once it has one, and refreshes in the background ([Instant reads](#instant-reads)).
     A request never waits on a slow source it has already heard from.
@@ -428,14 +444,21 @@ no longer has the thread's model, the model is not a custom one and the list has
 fallback, that turn runs on it with no effort or options and logs `engine.warning`. The
 thread keeps its choice, so the model is used again when it returns.
 
-`effort` reaches Claude as `--effort`, an ACP config option is applied once acknowledged
-in the order mode, model, options before the prompt, and a mode or option the session
-no longer lists fails the turn. Fast mode reaches Claude as `fastMode` through
-`--settings`, the settings key its schema names, only on a model reporting
-`supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
+`effort` reaches Claude as `--effort`; native levels the model reports, including
+`ultracode` (xhigh plus the ultracode toggle on current builds), are sent as reported and
+never silently downgraded. Prompt-only modifiers such as `ultrathink` are prompt text:
+they are not offered as effort settings, are never injected into a prompt from a saved
+setting, and a legacy saved value is refused rather than remapped or turned into prompt
+text. An ACP config option is applied once acknowledged in the order mode, model, options
+before the prompt; only values the session advertises are sent, and an unadvertised
+value fails the turn rather than being mapped to another level. Fast mode reaches Claude
+as `fastMode` through `--settings`, the settings key its schema names, only on a model
+reporting `supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
 environment is clean, but no live turn has run with it.
 Codex keeps a turn's values for later turns, so every `turn/start` states model, effort
-and tier, filled from the catalog when unset, and Standard is a `null` tier. A new model
+and tier, filled from the catalog when unset, and Standard is a `null` tier. A model's
+default effort is the `defaultReasoningEffort` that `model/list` reports for it; Orbyn
+never overrides a model's default. A new model
 on a Codex thread goes through `thread/resume` and `turn/start`, keeping the same
 thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
@@ -449,6 +472,35 @@ one Orbyn process, runs resuming the same saved session serialize through
 the previous run's bounded shutdown wait. Different sessions proceed independently.
 Cancelling a waiting run never starts its turn. External clients still own their
 sessions independently, and Orbyn never takes their writer lease.
+
+## Provider controls and readiness
+
+A capability matrix declares, per engine, its reasoning control shape (`none`, `toggle`,
+`enumeration`, `named_variant` or `numeric_budget`), its service tier as a separate
+control, readback support, billing mode and the capabilities it lacks. A row names a
+tested runtime version only from the signed tested manifest or a version recorded as run
+on a real install; an engine without that evidence is unverified, and an unknown adapter
+claims no controls. The matrix is generated from the live registry and the known engine
+catalog and served at `GET /api/engines/capabilities`; one shared readiness record is
+served at `GET /api/engines/{id}/readiness`, with `?refresh=true` asking for a fresh probe.
+
+One readiness record is shared by Crew setup and every chat picker for an executable,
+profile, account and host. It orders five stages: runtime installed, runtime reachable,
+authenticated, model available and session startable. The first stage that is not ready is
+the first failing step, with the recovery actions that apply there. Locate executable is
+offered only for external runtimes; a bundled runtime offers Repair. Session startable
+stays Unknown until a real session probe ran: installation, a saved provider name or a
+model list never claims it. Readiness reads the existing status and model list and sends
+no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight
+per engine and discards an answer for an older account generation.
+
+A Crew selection is stored as a versioned record (version 2) of opaque provider, model and
+effort ids with the identity fields its controls are keyed by: runtime version, host,
+profile, connection, backend, model and configuration generation. A legacy six-label
+effort migrates only when the exact provider and model advertise exactly one matching
+value; an unmatched or ambiguous label keeps its original and stores no effort, so the
+person replaces it before a run instead of it being silently remapped. Default means no
+explicit effort; Off and Minimal are never invented from a legacy label.
 
 ## Timeline rendering
 
@@ -598,16 +650,42 @@ and token counts, and never opens a credential file. Claude rewrites an entry as
 streams, so each message counts once. Codex repeats its running total, so an
 unchanged total counts once. Muse writes one log per session, counts its cached
 input inside its input count and its reasoning inside its output count, and can copy
-an inference into another session's log, so each inference counts once. Costs come from
-configured `model_prices`, after `model_aliases`; a model with no price has an unknown
-cost and is never guessed. History is kept by day, model and service tier (Claude's
+an inference into another session's log, so each inference counts once. Costs prefer a
+provider-reported cost for the exact request; otherwise they come from a versioned
+`model_prices` rate card after `model_aliases`, choosing the latest effective rate on or
+before the request day and applying configured long-context rates per request. Reported,
+estimated and unpriced tokens stay apart: a zero reported charge is a real zero, a missing
+rate is unpriced, and currencies are never added together. A model with no price has an
+unknown cost and is never guessed. History is kept by day, model and service tier (Claude's
 `speed`/`service_tier`, Codex's turn `service_tier`; unknown names are `other`). A
 price applies to one tier, absent meaning standard, and another tier never borrows the
 standard rate, so its tokens stay unpriced. Each estimate is also split by token type. Unchanged files are served from memory. The Usage page keeps
 the same period's figures and chart during an explicit local refresh, dimming them
 after 150 ms while the scan is pending. A failed refresh keeps those figures and
 offers Retry. Changing the period clears them, and an earlier response cannot
-replace the new period or clear its pending state. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
+replace the new period or clear its pending state. Request-level usage lives in
+`usage_requests`, one row per observed usage event carrying its identity (workspace, account or
+connection alias, harness family, actual backend, endpoint alias, runtime version, session, run,
+bot, attempt, request ID, sequence, time and evidence source) and canonical disjoint counters:
+uncached input, output, cache read, cache write, reasoning with an explicit inclusion flag, and
+an inclusive prompt count. A request key deduplicates repeated terminal frames, reconnects and the
+same request imported again; cumulative snapshots collapse to the latest reading per session and
+attempt; replacement corrections supersede the row they name without rewriting it; retries are
+new requests. Context-occupancy readings (`used`/`size`) are stored as context and never add
+billable evidence. Provider adapters normalize OpenAI-compatible Chat Completions and Responses,
+Anthropic (the cache-write duration breakdown does not add a second write), DeepSeek (hit and miss
+split the prompt; an absent hit counter stays unknown), Codex `ThreadTokenUsage` totals and last
+readings, and generic ACP/Pi/Muse/Cursor counters; usage supplied by an interrupted or failed call
+is kept, otherwise it stays unknown. The report keeps engine rows grouped by driver family with
+separate `accounts` rows, marks attribution-only requests (workers included in a parent, requests
+also counted by history, requests also counted by account billing) as contributions, and adds
+coverage notes for overlaps, unreconciled parent/worker relations, unknown attribution and
+partial history. Historical run usage keeps unavailable attribution: a thread's current model is
+never borrowed, a provider instance keeps its account apart from its driver family, and an
+undivided count is never treated as input. `/api/usage/requests` lists effective request rows
+newest first, paginated by `before`; `/api/usage` reports measured tokens and the
+reported/estimated/unpriced split; `/api/limits` stays quota only; account billing
+(`billed_cents`) stays separate and is never added to local estimates. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
 the account's billed events in `billed_events`, one row per event, keyed by a digest of the
 conversation, timestamp, model and counters because Cursor sends no event id, and the window of
 that history it has read, with the time it read it, in `billed_reads`. The window is a fact of its
@@ -3028,17 +3106,38 @@ and its `EngineDriver` impl and keeps the public paths: `claude/` (`args`, `sett
 
 `engines/known.rs` lists known engine CLIs with what each needs to start (ACP CLIs plus host-run Muse and Pi):
 Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, Gemini, GLM,
-Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found, and
-a custom engine of the same id wins. A program that resolves into a package known to put a
+Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found (except DeepSeek, which Orbyn ships itself and never looks for on `PATH`), and
+a custom engine of the same id wins (never for a bundled engine: a stored custom row or an instance's program override cannot replace DeepSeek's runtime). A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
 with no ACP mode. Grok is started with `--permission-mode default`,
-OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (`dsh --profile acp`) with
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp`) with
 `DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
 (`--ask` for Supervised), since each can otherwise act without asking.
 Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
 `fx` JSON viewer from npm or Homebrew is not fx. Each keeps its
 own login, and only the launch has been tested, with the fake agent under those names, except
 OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
+
+**Bundled DeepSeek runtime.** DeepSeek is the one engine Orbyn ships inside its own
+package. `agents/deepseek` resolves the package's `deepseek/` folder, verifies
+`runtime.json` and every file against `runtime.files.sha256` and the compiled pin (kept in
+agreement with `scripts/deepseek-pin.json`), and launches the staged
+`app/node_modules/@deepseek-ai/dsh/lib/bin.js` through the staged Node executable with
+`--profile acp` in the project folder. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
+`DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
+not read or written. The launch never consults `PATH`, an installer, a path override or a
+global CLI; a missing or altered runtime reports installed=false with the first failing
+repair step, and `/api/engines/deepseek/installs` offers no install command or vendor page.
+Normal startup never passes `--from-default-profile`: the runtime initializes or migrates
+its shipped `acp` profile itself, preserving user overlays and disabled plugins. When the
+runtime revision changes, Orbyn snapshots the profile's `package.json`,
+`cordis.patch.yml` and `pnpm-workspace.yaml`, runs the new runtime's version check and a
+`--dump-config` preflight before recording it active, and on an Orbyn rollback restores the
+pre-upgrade profile files (after backing up the newer ones) without touching sessions.
+The pin, build and verification scripts, notices and source manifest live in
+`scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
+`LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
+`SOURCE_MANIFEST.json`.
 
 `GET /api/providers` is the Providers list: every registered engine (a missing program stays listed, so an
 instance can still be edited or removed), an installed app such as Antigravity that holds no ACP server, a

@@ -27,17 +27,12 @@ export function botStatusTone(
 ): StatusPillTone {
   const lower = label.toLowerCase();
   if (lower.includes("refresh")) return "working";
-  if (
-    unavailable ||
-    state === "failed" ||
-    lower.includes("fail") ||
-    lower.includes("error") ||
-    lower.includes("unavailable") ||
-    lower.includes("offline") ||
-    lower.includes("disconnect")
-  ) {
-    return "failed";
-  }
+  // Pass 619: a lost connection is not a failed bot. Disconnected is failed; Offline and Status
+  // unavailable are waiting (unknown but recoverable), and Refreshing is working.
+  if (lower.includes("disconnect") || lower.includes("can’t reach") || lower.includes("can't reach")) return "failed";
+  if (lower.includes("offline") || lower.includes("unavailable")) return "waiting";
+  if (unavailable) return "waiting";
+  if (state === "failed" || lower.includes("fail") || lower.includes("error")) return "failed";
   if (
     state === "waiting" ||
     lower.includes("wait") ||
