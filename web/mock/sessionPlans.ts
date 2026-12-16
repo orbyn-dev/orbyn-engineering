@@ -167,3 +167,32 @@ export function seedInvoicePlan(api: ReturnType<typeof createSessionPlansMock>) 
     ],
   } });
 }
+
+/** Seed a thread's attached Chief plan for the replay fixtures (To-dos visible in the thread). */
+export function seedThreadPlan(
+  api: ReturnType<typeof createSessionPlansMock>,
+  thread: string,
+  kind: "event-log" | "interrupted",
+) {
+  const eventLog = kind === "event-log";
+  const plan = {
+    id: "",
+    title: eventLog ? "Explain how the event log resumes" : "Backfill audit rows after the crash",
+    markdown: eventLog
+      ? "Track the resume trace, the boundary check and the report for this thread."
+      : "Track the interrupted backfill, its verification and the report.",
+    constraints: eventLog ? "Keep the existing event log and replay boundary." : "Keep the existing audit rows append-only.",
+    steps: eventLog
+      ? [
+        { id: "read", title: "Read the event-log resume path", completed: true, status: "completed" },
+        { id: "trace", title: "Trace replay from the last recorded event", completed: false, status: "in_progress" },
+        { id: "report", title: "Report the resume behaviour", completed: false, status: "pending" },
+      ]
+      : [
+        { id: "inspect", title: "Inspect the crash and the last recorded audit row", completed: true, status: "completed" },
+        { id: "backfill", title: "Backfill the missing audit rows", completed: false, status: "pending" },
+        { id: "verify", title: "Verify the audit rows", completed: false, status: "pending" },
+      ],
+  };
+  api.handle(thread, "POST", [], { expected_revision: 0, plan });
+}
