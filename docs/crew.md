@@ -2485,8 +2485,8 @@ Phase 2-3 (`#3068`-`#3072`, `#3074`, `5c2d6eaf3`) implements the contracts, dete
 ### Daemon HTTP and SSE routes (`#3069`)
 
 - **Gating (`crates/orbyn-core/src/crew/ops/channel_api/mod.rs`, `crates/orbynd/src/routes/crew_ops/crew_channel.rs`):** all endpoints require `crew_preview_only()`.
-- **`Local` reads:** `GET /api/crew/settings`, `GET /api/crew/projects/{id}/profile`, `GET /api/crew/projects/{project_id}/bots/{bot_id}/selection` (saved version 2 selection record plus resolved provider/model/effort/options and ambiguity), `GET /api/crew/threads/{id}/bots`, and `GET /api/crew/threads/{id}/channel/stream` (15s keep-alive, subscribe-before-snapshot, lagged recovery).
-- **`Person` + `local_only` + `STATE_CHANGING` writes:** `PUT /api/crew/settings`, `PUT /api/crew/projects/{id}/profile`, `POST /api/crew/projects/{id}/profile/probe`, `PUT`/`DELETE /api/crew/projects/{project_id}/bots/{bot_id}/selection`, and `POST /api/crew/threads/{id}/channel/post`.
+- **`Local` reads:** `GET /api/crew/settings`, `GET /api/crew/projects/{id}/profile`, `GET /api/crew/projects/{project_id}/bots/{bot_id}/selection` and `GET /api/crew/settings/default-roster/bots/{bot_id}/selection` (saved version 2 selection record plus resolved provider/model/effort/options and ambiguity), `GET /api/crew/threads/{id}/bots`, and `GET /api/crew/threads/{id}/channel/stream` (15s keep-alive, subscribe-before-snapshot, lagged recovery).
+- **`Person` + `local_only` + `STATE_CHANGING` writes:** `PUT /api/crew/settings`, `PUT /api/crew/projects/{id}/profile`, `POST /api/crew/projects/{id}/profile/probe`, `PUT`/`DELETE /api/crew/projects/{project_id}/bots/{bot_id}/selection` and `PUT`/`DELETE /api/crew/settings/default-roster/bots/{bot_id}/selection`, and `POST /api/crew/threads/{id}/channel/post`.
 - **Tests:** 4 integration tests in `crates/orbynd/src/routes/crew_ops/crew_channel_tests.rs`.
 
 ### Bot faces and GPU motion (`#3071`, `#3074`)

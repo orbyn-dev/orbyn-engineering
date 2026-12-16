@@ -90,6 +90,14 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("POST", "/api/crew/profile/apply"),
     ("PUT", "/api/crew/settings"),
+    (
+        "PUT",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
     ("PUT", "/api/crew/projects/{id}/futures"),
     ("POST", "/api/crew/projects/{id}/futures/preview"),
     ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
@@ -217,6 +225,10 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/tasks/{id}/ledger"),
     ("GET", "/api/crew/tasks/{id}/samples"),
     ("GET", "/api/crew/settings"),
+    (
+        "GET",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
     ("GET", "/api/crew/projects/{id}/futures"),
     ("GET", "/api/crew/projects/{id}/futures/{experiment}"),
     ("GET", "/api/crew/projects/{id}/decisions"),

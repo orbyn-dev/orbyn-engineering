@@ -107,6 +107,14 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("PUT", "/api/crew/settings"),
+    (
+        "PUT",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+    ),
     ("PUT", "/api/crew/projects/{id}/futures"),
     ("POST", "/api/crew/projects/{id}/futures/preview"),
     ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
