@@ -14,7 +14,13 @@ import {
   workerGroupOf,
   workerNameOf,
 } from "./sessionFormat";
-import { WORKER_GROUP_ORDER, type Tone, type WorkerGroup } from "./sessionTypes";
+import {
+  WORKER_GROUP_ORDER,
+  sessionCheckpointOf,
+  type SessionCheckpoint,
+  type Tone,
+  type WorkerGroup,
+} from "./sessionTypes";
 
 export interface WorkerRow {
   worker: SessionWorker;
@@ -42,6 +48,8 @@ export interface WorkerRow {
   failureEventId: string | null;
   verifiedResult: boolean | null;
   candidateRevision: string | null;
+  /** The latest Chief checkpoint request/ack for this worker's attempt, when one is recorded. */
+  checkpoint: SessionCheckpoint | null;
 }
 
 function attemptForWorker(worker: SessionWorker, tasks: readonly SessionTask[]): { attempt: SessionAttempt; ordinal: number } | null {
@@ -106,6 +114,8 @@ export function buildWorkerRows(
       failureEventId: worker.failure_event_id?.trim() || null,
       verifiedResult: worker.verified_result ?? null,
       candidateRevision: worker.candidate_revision?.trim() || null,
+      checkpoint: sessionCheckpointOf((worker as SessionWorker & { checkpoint?: unknown }).checkpoint)
+        ?? sessionCheckpointOf((attempt?.attempt as { checkpoint?: unknown } | undefined)?.checkpoint),
     };
   });
 }

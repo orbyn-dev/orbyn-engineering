@@ -7,6 +7,8 @@ import type { PresentDeliverableRequest } from "../../../../generated/PresentDel
 import type { RemoveDeliverableRequest } from "../../../../generated/RemoveDeliverableRequest";
 import type { SessionDeliverable } from "../../../../generated/SessionDeliverable";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
+import type { CrewJobLog } from "./jobLog";
+import { jobLogPath } from "./jobLog";
 
 const q = encodeURIComponent;
 
@@ -19,6 +21,19 @@ export function getThreadSession(threadId: string, signal?: AbortSignal): Promis
     signal,
     { share: true, fresh: true },
   );
+}
+
+/**
+ * Reads one job's redacted log: no cursor returns the bounded tail window, a cursor returns the
+ * delta since it. Local read; the job is scoped to the selected thread, never a client path.
+ */
+export function getCrewJobLog(
+  threadId: string,
+  jobId: string,
+  cursor: number | null,
+  signal?: AbortSignal,
+): Promise<CrewJobLog> {
+  return request<CrewJobLog>("GET", jobLogPath(threadId, jobId, cursor), undefined, signal, { fresh: true });
 }
 
 /** Reads durable human-to-bot message records, oldest of the newest page first. */

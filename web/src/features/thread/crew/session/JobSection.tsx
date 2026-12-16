@@ -1,10 +1,209 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ApiFailure } from "../../../../api/client";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { useConnectionKind } from "../../../../product/state/connection";
+import {
+  JOB_LOG_COPY,
+  JOB_LOG_POLL_MS,
+  mergeJobLogText,
+  type CrewJobLog,
+  type JobLogPhase,
+} from "./jobLog";
 import type { JobRow } from "./sessionRows";
-import { stopBackgroundJob } from "./sessionViewApi";
+import { getCrewJobLog, stopBackgroundJob } from "./sessionViewApi";
 
-/** Background jobs: status and duration without a stream; output and Stop only when they can work. */
+/**
+ * One job's recorded log tail: polls the Local job-log read (~1s) while the job runs and the tab
+ * is visible, appends cursor deltas, replaces the buffer on a skip/reset, stops on ended or
+ * unavailable, and keeps a bounded 64 KiB view. It never reads a client path: the read names the
+ * selected thread and the job id only.
+ */
+function JobLogTail({ threadId, jobId, title, onClose }: { threadId: string; jobId: string; title: string; onClose(): void }) {
+  const [phase, setPhase] = useState<JobLogPhase>("loading");
+  const [text, setText] = useState("");
+  const [skipped, setSkipped] = useState(false);
+  const [trimmed, setTrimmed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<"idle" | "ok" | "failed">("idle");
+  const [running, setRunning] = useState(true);
+  const textRef = useRef("");
+  const cursorRef = useRef<number | null>(null);
+  const preRef = useRef<HTMLPreElement>(null);
+  const followRef = useRef(true);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+
+  useEffect(() => {
+    if (!running) return;
+    let cancelled = false;
+    let done = false;
+    let inFlight = false;
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+
+    const apply = (chunk: CrewJobLog) => {
+      cursorRef.current = chunk.next_cursor;
+      if (!chunk.available) {
+        textRef.current = "";
+        setText("");
+        setSkipped(false);
+        setTrimmed(false);
+        setPhase("unavailable");
+        setRunning(false);
+        done = true;
+        return;
+      }
+      const merged = mergeJobLogText(textRef.current, chunk);
+      textRef.current = merged.text;
+      setText(merged.text);
+      if (chunk.truncated) {
+        setSkipped(true);
+        setTrimmed(merged.trimmed);
+      } else if (merged.trimmed) {
+        setTrimmed(true);
+      }
+      setError(null);
+      if (chunk.ended) {
+        setPhase("ended");
+        setRunning(false);
+        done = true;
+        return;
+      }
+      setPhase("tailing");
+    };
+
+    const schedule = () => {
+      if (cancelled || done || document.visibilityState === "hidden") return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        void tick();
+      }, JOB_LOG_POLL_MS);
+    };
+
+    const tick = async () => {
+      if (cancelled || done || inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
+      controller = new AbortController();
+      try {
+        const chunk = await getCrewJobLog(threadId, jobId, cursorRef.current, controller.signal);
+        if (cancelled || controller.signal.aborted) return;
+        apply(chunk);
+        if (!done) schedule();
+      } catch (failure) {
+        if (cancelled || controller.signal.aborted) return;
+        if (failure instanceof DOMException && failure.name === "AbortError") return;
+        done = true;
+        const message = failure instanceof ApiFailure ? failure.message : "Couldn't reach the Orbyn service.";
+        setError(message);
+        setPhase("error");
+        setRunning(false);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const onVisibility = () => {
+      if (cancelled || done) return;
+      if (document.visibilityState === "hidden") {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+      } else if (timer === null && !inFlight) {
+        void tick();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      controller?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [threadId, jobId, running]);
+
+  useEffect(() => {
+    const node = preRef.current;
+    if (node && followRef.current) node.scrollTop = node.scrollHeight;
+  }, [text]);
+
+  const stop = () => {
+    setRunning(false);
+    setPhase("stopped");
+  };
+  const resume = () => {
+    setError(null);
+    setPhase("loading");
+    setRunning(true);
+  };
+  const copy = async () => {
+    clearTimeout(copyTimer.current);
+    try {
+      await navigator.clipboard.writeText(textRef.current);
+      setCopied("ok");
+    } catch {
+      setCopied("failed");
+    }
+    copyTimer.current = setTimeout(() => setCopied("idle"), 1500);
+  };
+  const onScroll = () => {
+    const node = preRef.current;
+    if (node) followRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+  };
+
+  const status = phase === "error"
+    ? "Couldn't read this job's log · " + (error ?? "The service didn't answer.") + (error ? "" : " Retry when the service is reachable.")
+    : JOB_LOG_COPY[phase];
+  const canStop = phase === "loading" || phase === "tailing";
+
+  return (
+    <div className="crew-sp-job-log" role="group" aria-label={"Job log · " + title}>
+      <div className="crew-sp-log-head">
+        <p className="crew-sp-log-status" role="status" aria-live="polite">{status}</p>
+        <span className="crew-sp-log-actions">
+          {text ? (
+            <button type="button" className="crew-sp-link" onClick={() => void copy()}>
+              {copied === "ok" ? JOB_LOG_COPY.copied : JOB_LOG_COPY.copy}
+            </button>
+          ) : null}
+          {canStop ? (
+            <button type="button" className="crew-sp-link" onClick={stop}>{JOB_LOG_COPY.stop}</button>
+          ) : null}
+          {phase === "stopped" || phase === "error" ? (
+            <button type="button" className="crew-sp-link" onClick={resume}>
+              {phase === "error" ? JOB_LOG_COPY.retry : JOB_LOG_COPY.resume}
+            </button>
+          ) : null}
+          <button type="button" className="crew-sp-link" onClick={onClose}>{JOB_LOG_COPY.close}</button>
+        </span>
+      </div>
+      {phase === "unavailable" || phase === "error" ? null : text ? (
+        <pre
+          ref={preRef}
+          className="crew-sp-output crew-sp-log-output"
+          tabIndex={0}
+          aria-label={"Log of " + title}
+          onScroll={onScroll}
+        >
+          {text}
+        </pre>
+      ) : phase === "ended" ? (
+        <p className="crew-sp-note">{JOB_LOG_COPY.emptyEnded}</p>
+      ) : phase === "tailing" || phase === "loading" ? (
+        <p className="crew-sp-note">{JOB_LOG_COPY.emptyTailing}</p>
+      ) : null}
+      {phase !== "unavailable" && phase !== "error" ? <p className="crew-sp-note">{JOB_LOG_COPY.redacted}</p> : null}
+      {skipped ? <p className="crew-sp-note">{JOB_LOG_COPY.skipped}</p> : null}
+      {trimmed ? <p className="crew-sp-note">{JOB_LOG_COPY.trimmed}</p> : null}
+      {copied === "failed" ? <p className="crew-sp-note" role="alert">{JOB_LOG_COPY.copyFailed}</p> : null}
+    </div>
+  );
+}
+
+/** Background jobs: status and duration without a stream; output, on-demand log tail and Stop when they can work. */
 export function JobSection({
   rows,
   threadId,
@@ -18,6 +217,7 @@ export function JobSection({
   onRefresh: () => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [openLogId, setOpenLogId] = useState<string | null>(null);
   const [stopping, setStopping] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const connection = useConnectionKind();
@@ -42,12 +242,12 @@ export function JobSection({
       {rows.map((row) => {
         const job = row.job;
         const open = openId === job.task_id;
+        const logOpen = openLogId === job.task_id;
         const canStop = job.stoppable && job.state === "running";
         const busy = Boolean(stopping[job.task_id]);
         const error = errors[job.task_id];
         const task = job.worker_thread_id ? undefined : threadTasks[job.task_id];
         const tail = row.outputTail ?? (job.worker_thread_id ? null : task?.outputTail?.trim() ?? null);
-        const logPath = task?.logPath ?? null;
         const outputAvailable = row.outputAvailable;
         return (
           <div key={job.task_id} role="listitem" className="crew-sp-job">
@@ -77,6 +277,14 @@ export function JobSection({
                 >
                   {open ? "Hide output" : "Show output"}
                 </button>
+                <button
+                  type="button"
+                  className="crew-sp-link"
+                  aria-expanded={logOpen}
+                  onClick={() => setOpenLogId(logOpen ? null : job.task_id)}
+                >
+                  {logOpen ? JOB_LOG_COPY.hide : JOB_LOG_COPY.affordance}
+                </button>
               </span>
             </div>
             {error ? <p className="crew-sp-error" role="alert">{error}</p> : null}
@@ -100,26 +308,28 @@ export function JobSection({
                       <pre className="crew-sp-output" tabIndex={0} aria-label={"Output of " + row.title}>{tail}</pre>
                       <p className="crew-sp-note">
                         {outputAvailable === true
-                          ? "Redacted, shortened preview from the service. Opening the full log is on demand in Activity; missing lines are not reconstructed."
+                          ? "Redacted, shortened preview from the service. Use Log for the recorded log tail on demand. Missing lines are not reconstructed and gaps are not inferred."
                           : "Captured output tail. Missing lines are not reconstructed and gaps are not inferred."}
                       </p>
-                      {logPath ? <p className="crew-sp-note">Log: {logPath}</p> : null}
                     </>
                   ) : (
                     <p className="crew-sp-note">
-                      Output was recorded, but no preview is available in the session view. Open Activity for the full log.
+                      Output was recorded, but no preview is available in the session view. Use Log for the recorded log tail on demand.
                     </p>
                   )
                 ) : job.worker_thread_id ? (
                   <p className="crew-sp-note">
-                    Reported by {row.sourceLabel}. Its output stays in that worker's conversation and Activity; the session view carries no preview for older jobs.
+                    Reported by {row.sourceLabel}. Its output stays in that worker's conversation and Activity; use Log to read the recorded job log on demand.
                   </p>
                 ) : (
                   <p className="crew-sp-note">
-                    No output preview is recorded in the session view yet. Opening the full log is on demand in Activity; the session view does not stream logs.
+                    No output preview is recorded in the session view yet. Use Log to read the recorded job log on demand; the session view does not stream logs.
                   </p>
                 )}
               </div>
+            ) : null}
+            {logOpen ? (
+              <JobLogTail threadId={threadId} jobId={job.task_id} title={row.title} onClose={() => setOpenLogId(null)} />
             ) : null}
           </div>
         );

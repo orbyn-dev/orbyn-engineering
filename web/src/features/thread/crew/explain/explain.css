@@ -201,6 +201,14 @@
 .crew-tool-state.bad { color: var(--color-danger); }
 .crew-tool-state.info { color: var(--color-blue); }
 .crew-tool-state.muted { color: var(--color-muted); }
+.crew-tool-parent-name { color: var(--color-muted); font-size: 10.5px; overflow-wrap: anywhere; }
+.crew-tool-child-meta { display: inline-flex; align-items: baseline; gap: 6px; flex: none; }
+.crew-tool-child-meta small { color: var(--color-muted); font-size: 10.5px; white-space: nowrap; }
+.crew-timeline li[data-trusted="true"] { border-left-color: var(--color-border); }
+.crew-timeline-group > summary { display: flex; flex-direction: column; gap: 1px; cursor: pointer; list-style-position: inside; }
+.crew-timeline-group > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.crew-timeline-group .crew-tool-children { padding: 4px 0 2px 16px; }
+.crew-tool-group[data-trusted="true"] { border-color: var(--color-borderStrong); }
 
 .crew-outline-list, .crew-timeline, .crew-search-results { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 5px; }
 .crew-outline-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; }

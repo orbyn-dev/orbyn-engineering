@@ -11,6 +11,7 @@ import {
   outlineOf,
   timelineOf,
   type CompactionEntry,
+  type ToolChildRow,
 } from "./evidenceModel";
 import { ContextEvidenceView } from "./ContextEvidenceView";
 import { ExplainSearch } from "./ExplainSearch";
@@ -18,6 +19,14 @@ import { contextEvidenceFromSession } from "./contextEvidence";
 import { ProgressReportCard } from "./ProgressReportCard";
 import { progressReportOf, type ProgressReport } from "./progressReport";
 import { skillEvidenceOf } from "./skillEvidence";
+import {
+  trustedChildDuration,
+  trustedChildState,
+  trustedGroupWarning,
+  useTrustedToolGroups,
+  type ToolCallGroup,
+  type TrustedToolGroupsState,
+} from "./toolGroups";
 import { QuestionList } from "../questions/QuestionList";
 import { questionOutlineOf } from "../questions/questionOutline";
 import "./explain.css";
@@ -101,31 +110,101 @@ function CompactionTab({ entries }: { entries: readonly CompactionEntry[] }) {
   );
 }
 
-function ToolsTab({ items, live, cancelled }: { items: readonly ThreadItem[]; live: boolean; cancelled: boolean }) {
-  const groups = useMemo(() => groupedToolCalls(items, live, cancelled), [items, live, cancelled]);
-  if (groups.length === 0) return <p className="crew-explain-note">No tool calls are recorded on this worker yet.</p>;
+function ToolChildren({ children }: { children: readonly ToolChildRow[] }) {
+  return (
+    <ul className="crew-tool-children">
+      {children.map((child) => (
+        <li key={child.key}>
+          <span className="crew-tool-child-name">{child.label}</span>
+          <span className="crew-tool-child-meta">
+            {child.meta ? <small>{child.meta}</small> : null}
+            <span className={"crew-tool-state " + (child.state === "failed" || child.state === "denied" ? "bad" : child.state === "running" ? "info" : child.state === "stopped" ? "muted" : "good")}>{child.stateLabel}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function trustedChildrenOf(group: ToolCallGroup): ToolChildRow[] {
+  return group.children.map((child) => {
+    const state = trustedChildState(child.status);
+    return {
+      key: child.tool_call_id,
+      label: child.tool,
+      state: state.state,
+      stateLabel: state.label,
+      meta: trustedChildDuration(child.duration_ms),
+    };
+  });
+}
+
+function ToolsTab({
+  items,
+  live,
+  cancelled,
+  groups,
+}: {
+  items: readonly ThreadItem[];
+  live: boolean;
+  cancelled: boolean;
+  groups: TrustedToolGroupsState;
+}) {
+  const trusted = groups.groups;
+  const trustedIds = useMemo(() => new Set(trusted.map((group) => group.parent_tool_call_id)), [trusted]);
+  // Trusted parents are never regrouped by the operation-label heuristic; only other calls use it.
+  const heuristicItems = useMemo(
+    () => (trusted.length === 0 ? items : items.filter((item) => item.kind !== "tool" || !trustedIds.has(item.callId))),
+    [items, trusted.length, trustedIds],
+  );
+  const heuristic = useMemo(() => groupedToolCalls(heuristicItems, live, cancelled), [heuristicItems, live, cancelled]);
+  if (trusted.length === 0 && heuristic.length === 0) return <p className="crew-explain-note">No tool calls are recorded on this worker yet.</p>;
+  const fallbackNote = groups.status === "error"
+    ? "Grouped by operation label: the trusted Code Mode grouping couldn't be read" + (groups.error ? " (" + groups.error + ")" : "") + ", so calls are never combined by proximity across workers, approvals, turns or retries. The program/source row is not counted as a call."
+    : groups.status === "loading"
+      ? "Grouped by operation label: reading trusted Code Mode grouping; calls are never combined by proximity across workers, approvals, turns or retries. The program/source row is not counted as a call."
+      : "Grouped by operation label: no trusted Code Mode parent mapping is recorded for this worker, so calls are never combined by proximity across workers, approvals, turns or retries. The program/source row is not counted as a call.";
   return (
     <>
-      {groups.map((group) => (
-        <details key={group.key} className="crew-tool-group" open={groups[0]?.key === group.key}>
-          <summary>
-            <b>{group.heading}</b>
-            <span className="crew-tool-pill">{group.count} {group.count === 1 ? "call" : "calls"} · {group.kindLabel}</span>
-            {group.warning ? <span className="crew-tool-fail">{group.warning}</span> : null}
-          </summary>
-          <ul className="crew-tool-children">
-            {group.children.map((child) => (
-              <li key={child.key}>
-                <span className="crew-tool-child-name">{child.label}</span>
-                <span className={"crew-tool-state " + (child.state === "failed" || child.state === "denied" ? "bad" : child.state === "running" ? "info" : child.state === "stopped" ? "muted" : "good")}>{child.stateLabel}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      ))}
-      <p className="crew-explain-note">
-        Grouped by operation label: the transcript records no trusted provider parent call ID yet, so calls are never combined by proximity across workers, approvals, turns or retries. The program/source row is not counted as a call.
-      </p>
+      {trusted.length > 0 ? (
+        <>
+          <p className="crew-explain-note"><b>Grouped by Code Mode run</b> · recorded parent mapping only; child rows are the run record&apos;s calls and are never matched by proximity.</p>
+          {trusted.map((group, index) => {
+            const children = trustedChildrenOf(group);
+            const warning = trustedGroupWarning(group.children);
+            const count = group.child_count;
+            return (
+              <details key={"trusted:" + group.parent_tool_call_id} className="crew-tool-group" data-trusted="true" open={index === 0}>
+                <summary>
+                  <b>{group.parent_description || "Code Mode run"}</b>
+                  <span className="crew-tool-pill">{count} {count === 1 ? "call" : "calls"}</span>
+                  {warning ? <span className="crew-tool-fail">{warning}</span> : null}
+                  {group.parent_tool_name ? <small className="crew-tool-parent-name">{group.parent_tool_name}</small> : null}
+                </summary>
+                <ToolChildren children={children} />
+              </details>
+            );
+          })}
+        </>
+      ) : null}
+      {heuristic.length > 0 ? (
+        <>
+          {trusted.length > 0 ? (
+            <p className="crew-explain-note"><b>Grouped by operation label</b> · other tool calls; no trusted Code Mode parent is recorded for them.</p>
+          ) : null}
+          {heuristic.map((group, index) => (
+            <details key={group.key} className="crew-tool-group" open={trusted.length === 0 && index === 0}>
+              <summary>
+                <b>{group.heading}</b>
+                <span className="crew-tool-pill">{group.count} {group.count === 1 ? "call" : "calls"} · {group.kindLabel}</span>
+                {group.warning ? <span className="crew-tool-fail">{group.warning}</span> : null}
+              </summary>
+              <ToolChildren children={group.children} />
+            </details>
+          ))}
+        </>
+      ) : null}
+      {trusted.length === 0 ? <p className="crew-explain-note">{fallbackNote}</p> : null}
     </>
   );
 }
@@ -157,12 +236,15 @@ function TimelineTab({
   report,
   evidenceEvents,
   items,
+  groups,
 }: {
   report: ProgressReport;
   evidenceEvents: readonly WireThreadEvent[];
   items: readonly ThreadItem[];
+  groups: TrustedToolGroupsState;
 }) {
-  const rows = useMemo(() => timelineOf(evidenceEvents, items), [evidenceEvents, items]);
+  const rows = useMemo(() => timelineOf(evidenceEvents, items, groups.groups), [evidenceEvents, items, groups.groups]);
+  const firstTrusted = rows.find((row) => row.trusted)?.key;
   return (
     <>
       {/* Progress report / checkpoint summary, derived only from the loaded records below. */}
@@ -172,15 +254,28 @@ function TimelineTab({
       ) : (
         <ul className="crew-timeline">
           {rows.map((row) => (
-            <li key={row.key} data-tone={row.tone}>
-              <b>{row.clock ? row.clock + " · " : ""}{row.label}</b>
-              <small>{row.detail}</small>
-            </li>
+            row.children ? (
+              <li key={row.key} data-tone={row.tone} data-trusted="true">
+                <details className="crew-timeline-group" open={row.key === firstTrusted}>
+                  <summary>
+                    <b>{row.clock ? row.clock + " · " : ""}{row.label}</b>
+                    <small>{row.detail}</small>
+                  </summary>
+                  <ToolChildren children={row.children} />
+                </details>
+              </li>
+            ) : (
+              <li key={row.key} data-tone={row.tone}>
+                <b>{row.clock ? row.clock + " · " : ""}{row.label}</b>
+                <small>{row.detail}</small>
+              </li>
+            )
           ))}
         </ul>
       )}
       <p className="crew-explain-note">
         This timeline lists recorded checkpoints, context assembly and evidence events in event order. The report above derives from the same loaded records only; it never interrupts the run and is not a second board.
+        {groups.groups.length > 0 ? " Code Mode runs are grouped by their recorded parent mapping; child calls are nested under the parent." : ""}
       </p>
     </>
   );
@@ -251,6 +346,9 @@ export function ExplainPanel({
     () => progressReportOf({ items, evidenceEvents, questions, live, cancelled }),
     [items, evidenceEvents, questions, live, cancelled],
   );
+  // W2's trusted Code Mode mapping is read only while Tools or Timeline is showing; no map means
+  // today's operation-label grouping stays, and the copy says which grouping is in effect.
+  const toolGroups = useTrustedToolGroups(workerThreadId, open && (tab === "tools" || tab === "timeline"), items.length);
   const summary = [
     trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
     questions && questions.length > 0 ? questions.length + " question" + (questions.length === 1 ? "" : "s") : null,
@@ -285,9 +383,9 @@ export function ExplainPanel({
             {tab === "context" ? <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills /> : null}
             {tab === "questions" ? <QuestionsTab questions={questions} /> : null}
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
-            {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} /> : null}
+            {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} groups={toolGroups} /> : null}
             {tab === "outline" ? <OutlineTab items={items} /> : null}
-            {tab === "timeline" ? <TimelineTab report={report} evidenceEvents={evidenceEvents} items={items} /> : null}
+            {tab === "timeline" ? <TimelineTab report={report} evidenceEvents={evidenceEvents} items={items} groups={toolGroups} /> : null}
             {tab === "search" ? <ExplainSearch items={items} botName={botName} entries={entries} /> : null}
             {tab === "history" ? <HistoryTab /> : null}
           </div>

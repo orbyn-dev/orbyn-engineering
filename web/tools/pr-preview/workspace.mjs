@@ -1,9 +1,11 @@
 import { crewSessionFrames } from "./crewSessionFrames.mjs";
+import { crewRound15Frames } from "./crewRound15Frames.mjs";
 import { providerFrames } from "./providerFrames.mjs";
 
 export const workspaceFrames = {
   ...providerFrames,
   ...crewSessionFrames,
+  ...crewRound15Frames,
   // Engineering workspace, pass 617.
   "chat-empty": { route: "#/new/p-app" },
   "chat-history": { route: "#/threads/t-done" },

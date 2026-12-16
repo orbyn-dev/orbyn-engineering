@@ -159,7 +159,7 @@ describe("ExplainPanel", () => {
     await user.click(screen.getByRole("tab", { name: "Tool calls" }));
     expect(screen.getByText("Searched the code 1 times")).toBeInTheDocument();
     expect(screen.getByText("1 call · search")).toBeInTheDocument();
-    expect(screen.getByText(/no trusted provider parent call ID yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Grouped by operation label/)).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Outline" }));
     expect(screen.getByText(/First question · Focus the dialog on open\./)).toBeInTheDocument();
     expect(screen.getByText("Answered")).toBeInTheDocument();
