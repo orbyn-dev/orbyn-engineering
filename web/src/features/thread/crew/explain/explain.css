@@ -133,6 +133,13 @@
 .crew-explain-pill.info { background: var(--color-blueSoft); color: var(--color-blue); }
 .crew-explain-pill.wait { background: var(--color-warnSoft); color: var(--color-warnText); }
 .crew-explain-pill.bad { background: var(--color-dangerSoft); color: var(--color-danger); }
+.crew-explain-skills {
+  border-top: 1px solid var(--color-border);
+  padding-top: 6px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.crew-explain-skills > b { display: block; font-size: 11.5px; color: var(--color-textSoft); margin-bottom: 2px; }
 .crew-explain-legend { border-top: 1px solid var(--color-border); padding-top: 6px; color: var(--color-muted); font-size: 11px; }
 .crew-explain-legend b { color: var(--color-textSoft); }
 .crew-explain-legend ul, .crew-explain-list { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }

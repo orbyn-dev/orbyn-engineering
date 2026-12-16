@@ -9,6 +9,7 @@ import { resetBotReactionHistory } from "../../crew/bot-faces/reactions";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
 import { handoffWindow } from "./liveHandoff";
+import { handoffAttempt } from "./useStripHandoff";
 
 const bots: DelegatedBotSummary[] = ["a", "b", "c"].map((id) => ({
   thread_id: "t", bot_id: id, bot_name: id, role: "builder", face_shape: "hex",
@@ -193,4 +194,10 @@ it("requires a named legacy update and treats the shared stream's last event as 
   } finally {
     stop();
   }
+});
+
+it("uses the handoff's explicit attempt id for motion, falling back to the task id only when absent", () => {
+  expect(handoffAttempt({ task_id: "task-1", attempt_id: "attempt-9" })).toBe("attempt-9");
+  expect(handoffAttempt({ task_id: "task-1", attempt_id: "  " })).toBe("task-1");
+  expect(handoffAttempt({ task_id: "task-1" })).toBe("task-1");
 });

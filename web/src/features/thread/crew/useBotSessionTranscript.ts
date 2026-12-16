@@ -56,11 +56,16 @@ const EVIDENCE_EVENTS: ReadonlySet<string> = new Set([
   "context.compacted",
   "context.compaction_failed",
   "context.compaction_stopped",
+  "skill.loaded",
+  "skill.unavailable",
+  "skill.inventory",
 ]);
-const MAX_EVIDENCE_EVENTS = 200;
+const MAX_EVIDENCE_EVENTS = 240;
 
 function isEvidenceEvent(wire: WireThreadEvent): boolean {
-  return wire.event.type === "CUSTOM" && EVIDENCE_EVENTS.has(wire.event.name);
+  const type = wire.event.type;
+  if (type === "RUN_STARTED" || type === "RUN_FINISHED" || type === "RUN_ERROR") return true;
+  return type === "CUSTOM" && EVIDENCE_EVENTS.has(wire.event.name);
 }
 
 const MAX_TRANSCRIPT_CACHE_ENTRIES = 32;

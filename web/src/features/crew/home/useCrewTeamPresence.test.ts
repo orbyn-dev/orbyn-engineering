@@ -382,4 +382,67 @@ describe("Team session availability", () => {
     expect(result.current.lastActivity).toHaveLength(0);
     expect(result.current.reactions).toEqual({});
   });
+
+  it("uses session-view attempt, approval, question, failure and candidate ids when present", () => {
+    const running = bot("one", "build", "builder", "executing", { active_task_id: "task-1" });
+    const runningWithWorker = { ...running, worker_thread_id: "w" };
+    const waiting = { ...runningWithWorker, state: "paused" as const };
+    const baseWorker = {
+      bot_id: "build", bot_name: "build", group: "running", status_label: "Working", queue_depth: 0,
+      source: "channel", worker_thread_id: "w", task_id: "task-1", attempt_id: "attempt-7",
+      approval_id: null, question_id: null, failure_event_id: null, verified_result: null, candidate_revision: null,
+    };
+    const approval = teamReactions({ one: [runningWithWorker] }, { one: [waiting] }, {}, {}, { one: [{ ...baseWorker, approval_id: "approval-3" } as never] }).builder;
+    expect(approval).toMatchObject({ kind: "waiting", phase: "approval", attempt: "attempt-7" });
+    expect(approval?.id).toContain("approval-3");
+    const question = teamReactions({ one: [runningWithWorker] }, { one: [waiting] }, {}, {}, { one: [{ ...baseWorker, question_id: "question-4" } as never] }).builder;
+    expect(question).toMatchObject({ kind: "waiting", phase: "question", attempt: "attempt-7" });
+    expect(question?.id).toContain("question-4");
+
+    const failed = { ...runningWithWorker, state: "dormant" as const, status_label: "Failed", last_error: "quota exceeded" };
+    const failure = teamReactions({ one: [runningWithWorker] }, { one: [failed] }, {}, {}, { one: [{ ...baseWorker, failure_event_id: "w:9" } as never] }).builder;
+    expect(failure).toMatchObject({ kind: "failure", attempt: "attempt-7", phase: "failure" });
+    expect(failure?.id).toContain("w:9");
+
+    const reassigned = teamReactions(
+      { one: [runningWithWorker] },
+      { one: [{ ...runningWithWorker, active_task_id: "task-2" }] },
+      {},
+      {},
+      { one: [{ ...baseWorker, attempt_id: "attempt-8", task_id: "task-2" } as never] },
+    ).builder;
+    expect(reassigned).toMatchObject({ kind: "assigned", attempt: "attempt-8", phase: "assigned" });
+    expect(reassigned?.id).toContain("attempt-8");
+
+    const writer = {
+      task_id: "t-w", step_id: "work", bot_id: "build", bot_name: "Builder", reason: "",
+      state: "succeeded", queued_at: "2026-12-16T10:00:00Z", started_at: "2026-12-16T10:00:00Z", ended_at: "2026-12-16T10:02:00Z",
+      writer_head: "cand-1",
+    };
+    const check = {
+      task_id: "t-c", step_id: "check", bot_id: "review", bot_name: "Reviewer", reason: "",
+      state: "succeeded", queued_at: "2026-12-16T10:03:00Z", started_at: "2026-12-16T10:03:00Z", ended_at: "2026-12-16T10:04:00Z",
+    };
+    const plan = {
+      objective: "Ship the fix", acceptance: "Checks pass", delivery: "patch",
+      steps: [
+        { id: "work", title: "Work", kind: "work", depends_on: [] },
+        { id: "check", title: "Check", kind: "check", depends_on: ["work"] },
+      ],
+    };
+    const makeGoal = (attempts: unknown[]) => ({
+      id: "goal-1", plan, baseline_head: "base-0", state: "active", checks: [], attempts,
+      created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:05:00Z",
+    }) as never;
+    const verifiedSessions = {
+      one: [{ ...baseWorker, bot_id: "review", worker_thread_id: "w-review", attempt_id: "t-c", task_id: "t-c", verified_result: true, candidate_revision: "cand-1" } as never],
+    };
+    const verified = teamReactions({}, {}, { one: makeGoal([writer]) }, { one: makeGoal([writer, check]) }, verifiedSessions).qa;
+    expect(verified).toMatchObject({ kind: "verified", revision: "cand-1", attempt: "t-c", phase: "check" });
+    expect(verified?.id).toContain("t-c");
+    expect(verified?.id).toContain("cand-1");
+    // Without session rows the goal's own writer head and task id remain the fallback.
+    const fallback = teamReactions({}, {}, { one: makeGoal([writer]) }, { one: makeGoal([writer, check]) }).qa;
+    expect(fallback).toMatchObject({ kind: "verified", revision: "cand-1", attempt: "t-c" });
+  });
 });
