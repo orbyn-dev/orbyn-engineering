@@ -7,6 +7,8 @@ import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../../product/state/ui";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
+import { ContextEvidenceView } from "../explain/ContextEvidenceView";
+import { contextEvidenceFromSession } from "../explain/contextEvidence";
 import { JobSection } from "./JobSection";
 import { NoticeSection, RecoverySection } from "./NoticeSection";
 import {
@@ -127,6 +129,10 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
     [view],
   );
   const recovery = useMemo(() => (view ? recoveryRowsOf(view) : []), [view]);
+  const contextRecord = view?.context ?? null;
+  const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
+  // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
+  const contextTrusted = Boolean(view?.environment.trusted) && !thread.imported_at && !thread.scratch && !thread.project_removed;
 
   const toggleSection = useCallback((key: SectionKey) => {
     setExpandedSections((previous) => {
@@ -260,6 +266,12 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
                   canCollapse={sectionWouldFold(jobRows, JOBS_ACTIVE)}
                   onToggle={() => toggleSection("jobs")}
                 />
+              </SpSection>
+            ) : null}
+
+            {threadContext ? (
+              <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
+                <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
               </SpSection>
             ) : null}
 

@@ -316,6 +316,14 @@ describe("SessionPanel", () => {
     const rich: ThreadSessionView = {
       ...baseView,
       goal_acceptance: "Escape closes the dialog and returns focus to the trigger.",
+      context: {
+        at: ago(2), schema: 1, attempt_id: "run-chief", engine: "claude", context_sent: true, after_compaction: true,
+        instructions_complete: false, omitted: ["docs/CLAUDE.md"], required_restored: ["instructions", "brief"],
+        sources: [
+          { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", version: "9f2c00000000000041be", bytes: 1200 as unknown as bigint },
+          { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", version: "c14d0000000000005a78", bytes: 2000 as unknown as bigint, included: true },
+        ],
+      },
       environment: {
         ...baseView.environment,
         goal_state: "active",
@@ -340,6 +348,14 @@ describe("SessionPanel", () => {
           ],
           plan_revision: 4, plan_updated_at: ago(2), last_known_at: ago(1),
           approval_id: "approval-1", failure_event_id: "w2:9", verified_result: true, candidate_revision: "e421c7abcdef",
+          context: {
+            at: ago(1), schema: 1, attempt_id: "run-u2", engine: "claude", context_sent: true, after_compaction: false,
+            instructions_complete: true, omitted: [],
+            sources: [
+              { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", bytes: 1200 as unknown as bigint },
+              { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", bytes: 1600 as unknown as bigint },
+            ],
+          },
         }),
         worker({
           bot_id: "U3", bot_name: "U3", role: "reviewer", worker_thread_id: "w3", group: "attention", status_label: "Failed",
@@ -369,6 +385,21 @@ describe("SessionPanel", () => {
     expect(screen.getByText("Native engine profile")).toBeInTheDocument();
     expect(screen.queryByText(/Unreported host, runtime or profile facts/)).toBeNull();
 
+    // Thread-scoped context section: metadata only, with discovery state, omissions, restore and honest copy.
+    const contextSection = screen.getByRole("region", { name: "Context" });
+    expect(contextSection).toHaveTextContent("Attempt run-chief");
+    expect(contextSection).toHaveTextContent("Instruction discovery: partial");
+    expect(contextSection).toHaveTextContent("Omitted instructions · 1");
+    expect(contextSection).toHaveTextContent("docs/CLAUDE.md");
+    expect(contextSection).toHaveTextContent("Restored after compaction");
+    expect(contextSection).toHaveTextContent("Required restored: instructions, brief.");
+    expect(contextSection).toHaveTextContent("AGENTS.md");
+    expect(contextSection).toHaveTextContent("1,200 bytes");
+    expect(contextSection).toHaveTextContent("2,000 bytes");
+    expect(contextSection).toHaveTextContent("Included by Orbyn");
+    expect(contextSection).toHaveTextContent("Originals are not retained here");
+    expect(contextSection).not.toHaveTextContent("Evidence levels");
+
     // Worker focus detail: attempt identity, worker plan, approval/failure/verification ids, last known.
     const workers = screen.getByRole("region", { name: "Workers" });
     const u2Row = within(workers).getAllByRole("listitem").find((row) => row.textContent?.includes("U2 · Builder"))!;
@@ -381,6 +412,7 @@ describe("SessionPanel", () => {
     expect(u2Detail).toHaveTextContent("Latest failure event · w2:9");
     expect(u2Detail).toHaveTextContent("Verified for candidate e421c7a");
     expect(u2Detail).toHaveTextContent("Last known");
+    expect(u2Detail).toHaveTextContent("Context: 2 sources · instructions complete · assembled");
     const u3Row = within(workers).getAllByRole("listitem").find((row) => row.textContent?.includes("U3 · Reviewer"))!;
     within(u3Row).getByRole("button").focus();
     const u3Detail = await within(workers).findByRole("note", { name: /Details for U3 · Reviewer/ });
@@ -411,5 +443,25 @@ describe("SessionPanel", () => {
     await user.click(within(failedRow).getByRole("button", { name: "Show output" }));
     expect(within(failedRow).getByText(/Output unavailable · the service recorded no output preview or log reference/)).toBeInTheDocument();
     expect(within(failedRow).getByText(/Exit code 1/)).toBeInTheDocument();
+  });
+
+  it("hides thread context rows for an untrusted thread and claims nothing about what was included", async () => {
+    const baseView = sampleView();
+    const untrusted: ThreadSessionView = {
+      ...baseView,
+      environment: { ...baseView.environment, trusted: false },
+      context: {
+        at: ago(2), schema: 1, attempt_id: "run-chief", context_sent: true, after_compaction: false, instructions_complete: true,
+        sources: [{ kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "included_by_orbyn", bytes: 1200 as unknown as bigint }],
+      },
+    };
+    installFetch((url) => (url === "/api/crew/threads/lead/session" ? new Response(JSON.stringify(untrusted), { status: 200 }) : null));
+    panel();
+    const contextSection = await screen.findByRole("region", { name: "Context" });
+    expect(contextSection).toHaveTextContent("Context unavailable.");
+    expect(contextSection).toHaveTextContent("hidden for an untrusted, imported or removed-project thread");
+    expect(contextSection).not.toHaveTextContent("AGENTS.md");
+    expect(contextSection).not.toHaveTextContent("Included by Orbyn");
+    expect(screen.queryByText("Included by Orbyn")).toBeNull();
   });
 });
