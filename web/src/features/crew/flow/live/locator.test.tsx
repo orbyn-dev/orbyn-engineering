@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flowMock } from "../../../../../mock/flow";
 import { ApiFailure } from "../../../../api/client";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
+import { useConnection } from "../../../../product/state/connection";
 import { installMockFetch } from "../../../../test-support";
 import { CrewSurface } from "../../autopilot/approvals/CrewSurface";
 import { CrewHome } from "../../home/CrewHome";
@@ -15,6 +16,7 @@ const detail = (id: string, name: string, crew = "crew-docs-0002"): FlowTaskDeta
 let mock: ReturnType<typeof installMockFetch>;
 beforeEach(() => {
   mock = installMockFetch();
+  useConnection.setState({ crewPreview: true });
   window.location.hash = "";
   window.localStorage.clear();
 });
@@ -45,9 +47,10 @@ it("uses the missing task view gracefully on 404 without writes", async () => {
 
 it("makes no task read while Preview is off", async () => {
   mock.reset("default");
+  useConnection.setState({ crewPreview: false });
   const read = vi.spyOn(flowApi, "task");
   const { container } = render(<CrewSurface tab="flow" task="older-task" />);
-  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/preview"))).toBe(true));
+  expect(vi.mocked(fetch).mock.calls).toHaveLength(0);
   expect(container).toBeEmptyDOMElement();
   expect(read).not.toHaveBeenCalled();
   expect(writes()).toHaveLength(0);

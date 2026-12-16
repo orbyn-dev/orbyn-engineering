@@ -10,5 +10,6 @@ mod jj;
 mod pull_checkout;
 mod scm;
 mod scm_writing;
+mod scm_writing_codex;
 mod worktree_cleanup;
 mod worktree_setup;

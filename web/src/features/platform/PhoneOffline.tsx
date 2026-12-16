@@ -11,13 +11,12 @@ const threads = [
 export function PhoneOffline() {
   return (
     <div className="platform-phones">
-      <section className="platform-phone" aria-label="Threads on a phone, machine offline">
+      <section className="platform-phone" aria-label="Chats on a phone, machine offline">
         <SampleNotice />
-        <h2>Threads</h2>
-        <p className="platform-hint">MacBook Pro is offline</p>
+        <h2>Chats</h2>
         <p className="conn-banner" role="status" style={{ marginInline: 16 }}>
           <Laptop size={13} aria-hidden />
-          <span>MacBook Pro is offline. Threads resume when it’s back.</span>
+          <span>MacBook Pro is offline. Chats resume when it’s back.</span>
         </p>
         <ul className="platform-threads" style={{ opacity: 0.7 }}>
           {threads.map((thread) => (
@@ -29,14 +28,14 @@ export function PhoneOffline() {
           ))}
         </ul>
       </section>
-      <section className="platform-phone" aria-label="A thread on a phone, machine offline">
+      <section className="platform-phone" aria-label="A chat on a phone, machine offline">
         <SampleNotice />
         <h2>Fix login redirect</h2>
-        <p className="platform-hint">MacBook Pro is offline</p>
+        <p className="platform-hint">MacBook Pro · Offline · View only</p>
         <p className="platform-said" style={{ opacity: 0.7 }}>
           The redirect ignores the next parameter, so everyone lands on /home.
         </p>
-        <input className="platform-reply" placeholder="Message queued for MacBook Pro" aria-label="Reply" {...unavailable} />
+        <input className="platform-reply" placeholder="Reconnect to reply" aria-label="Reply" {...unavailable} />
       </section>
     </div>
   );

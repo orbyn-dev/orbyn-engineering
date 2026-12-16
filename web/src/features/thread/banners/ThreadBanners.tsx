@@ -1,4 +1,5 @@
 import "./ThreadBanners.css";
+import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useNow } from "../../../lib/useNow";
 import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -17,6 +18,7 @@ import { failureIsRefusal, failureWantsResend, isCrewWakePrompt } from "../promp
 import { isClaudeEngine } from "../../../product/engines/claudePath";
 import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { MessageItem, ThreadItem } from "../../../product/timeline/types";
+import { isHistoricalRecord } from "../crew/AskChief";
 import { useComposerCrew } from "../crew/useComposerCrew";
 
 const dismissed = new Set<string>();
@@ -38,7 +40,7 @@ export function LimitBanner({ thread }: { thread: Thread }) {
   const resetsAt = limit?.resets_at ? Date.parse(limit.resets_at) : Number.NaN;
   // The clock ticks only while a wait is still ahead, and stops once it is over.
   const now = useNow(!Number.isNaN(resetsAt) && Date.now() < resetsAt + 1000);
-  if (!limit || thread.active_run) return null;
+  if (!limit || thread.active_run || isHistoricalRecord(thread)) return null;
   const failed = (error: unknown) => pushToast(`Couldn't do that. ${toFailure(error).message}`);
   const once = (write: () => Promise<unknown>) => {
     if (pending.current) return;
@@ -54,12 +56,12 @@ export function LimitBanner({ thread }: { thread: Thread }) {
     Date.parse(thread.lifecycle.snoozed_until) === resetsAt;
   const minutes = Math.ceil((resetsAt - now) / 60_000);
   return (
-    <div className="thread-error thread-limit" role="group" aria-label="Limited">
+    <div className="thread-error thread-limit" data-waiting={future || undefined} role="group" aria-label="Limited">
       <div className="limit-head">
         <Gauge size={14} aria-hidden />
         {/* Only text that does not change each second is announced; the countdown itself is not. */}
         <span className="thread-limit-status" role="status">
-          <span className="limit-label">Rate limited</span> {limit.message}
+          {usageLimitCopy(limit.message) ?? <><span className="limit-label">Rate limited</span> {limit.message}</>}
           {limit.resets_at ? ` Resets ${resetLabel(limit.resets_at)}.` : ""}
           {over ? " The wait is over." : ""}
           {future ? <span className="sr-only">{` Try again in about ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`}</span> : null}
@@ -247,7 +249,18 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   );
   if (thread.active_run || thread.last_run_state !== "failed" || thread.lifecycle?.limit || !items) return null;
   const failure = items.findLast((item) => item.kind === "notice" && item.tone === "error");
-  if (!failure || failure.kind !== "notice" || dismissed.has(failure.key)) return null;
+  if (!failure || failure.kind !== "notice") return null;
+  const sessionBusy = !isHistoricalRecord(thread) && (thread.engine === "codex" || engine?.instance_of === "codex") && failure.code === "engine_failed" && (
+    failure.text.startsWith("Codex session busy: ") ||
+    /^thread [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} already has an active writer$/i.test(failure.text)
+  );
+  if (sessionBusy && failure.runId) {
+    const key = `${thread.id}:${failure.runId}`;
+    if (dismissed.has(key)) return null;
+    return <SessionBusyBanner key={key} threadId={thread.id} runId={failure.runId} dismissKey={key} onDismiss={() => redraw((count) => count + 1)} />;
+  }
+  if (sessionBusy) return <div className="thread-error" role="alert"><CircleAlert size={14} aria-hidden /><span>This Codex session is in use. The failed run could not be identified for recovery.</span></div>;
+  if (dismissed.has(failure.key)) return null;
   // The Claude host failures keep their two actions on the failed run; a second Retry here would send the message.
   if (isClaudeEngine(thread.engine, engine?.instance_of)
     && (failure.code === "engine_unavailable" || failure.code === "engine_host_stopped")) return null;
@@ -278,10 +291,6 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       .routeChannelPost(text.trim(), false)
       .then((outcome) => {
         if (outcome === "blocked") return;
-        if (outcome === "dispatched") {
-          void refreshThread(thread.id);
-          return;
-        }
         return startDirect();
       })
       .finally(() => {
@@ -292,8 +301,8 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   return (
     <div className="thread-error">
       <CircleAlert size={14} aria-hidden />
-      <span>{failure.text}</span>
-      {prompt && !resend && !refusal ? (
+      <span>{usageLimitCopy(failure.text) ?? failure.text}</span>
+      {!isHistoricalRecord(thread) && prompt && !resend && !refusal ? (
         <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>
           Retry
         </Button>
@@ -307,6 +316,41 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       >
         <X size={14} aria-hidden />
       </IconButton>
+    </div>
+  );
+}
+
+function SessionBusyBanner({ threadId, runId, dismissKey, onDismiss }: {
+  threadId: string;
+  runId: string;
+  dismissKey: string;
+  onDismiss(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const recover = (fresh: boolean) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    void api.recoverSession(threadId, runId, fresh).then(
+      () => {
+        dismissed.add(dismissKey);
+        onDismiss();
+        void useWorkspace.getState().refreshThread(threadId);
+      },
+      (error: unknown) => useUi.getState().pushToast(`Couldn't recover. ${toFailure(error).message}`),
+    ).finally(() => {
+      pending.current = false;
+      setBusy(false);
+    });
+  };
+  return (
+    <div className="thread-error" role="alert">
+      <CircleAlert size={14} aria-hidden />
+      <span>This conversation is being used by another Codex session. Your message and completed Crew results have been preserved.</span>
+      <Button small tone="quiet" disabled={busy} onClick={() => recover(false)}>Retry connection</Button>
+      <Button small tone="quiet" disabled={busy} onClick={() => recover(true)}>Continue in new session</Button>
+      <Button small tone="quiet" disabled={busy} onClick={() => { dismissed.add(dismissKey); onDismiss(); }}>Cancel</Button>
     </div>
   );
 }
@@ -328,7 +372,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
     },
   );
   const prompt = items?.findLast((item) => item.seq < seq && isRetryableUserPrompt(item));
-  if (!prompt || prompt.kind !== "message") return null;
+  if (isHistoricalRecord(thread) || !prompt || prompt.kind !== "message") return null;
   const send = () => {
     if (pending.current) return;
     const text = prompt.text;
@@ -350,10 +394,6 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
       .routeChannelPost(text.trim(), false)
       .then((outcome) => {
         if (outcome === "blocked") return;
-        if (outcome === "dispatched") {
-          void refreshThread(threadId);
-          return;
-        }
         return startDirect();
       })
       .finally(() => {

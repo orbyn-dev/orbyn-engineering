@@ -85,13 +85,14 @@ function modelOf(item) {
 }
 
 /** `{models, account?}`: the account label is left out when the team blocks it (HTTP 403 not plan_required), as T3 does. */
-export function createCatalogReader({ fetch: fetchImpl = globalThis.fetch, env = process.env, apiKey, now = Date.now } = {}) {
+export function createCatalogReader({ fetch: fetchImpl = globalThis.fetch, env = process.env, apiKey, resolveApiKey, now = Date.now } = {}) {
   const baseUrl = (str(env.CURSOR_BACKEND_URL) ?? CATALOG_URL).replace(/\/$/, "");
   let cached;
-  const headers = () => ({ authorization: `Bearer ${apiKey}`, accept: "application/json" });
-  return async function readCatalog() {
-    if (!apiKey) throw new ReaderError("API key required. Save a Cursor API key to load the Cursor model catalog.", "auth");
-    if (cached && cached.until > now()) return cached.value;
+  return async function readCatalog(opts) {
+    const activeKey = typeof resolveApiKey === "function" ? await resolveApiKey(opts) : apiKey;
+    if (!activeKey) throw new ReaderError("API key required. Save a Cursor API key or sign in to load the Cursor model catalog.", "auth");
+    const headers = () => ({ authorization: `Bearer ${activeKey}`, accept: "application/json" });
+    if (cached && cached.key === activeKey && cached.until > now()) return cached.value;
     const [me, list] = await Promise.all([
       getJson(fetchImpl, `${baseUrl}/v1/me`, { headers: headers() }, "account").catch((error) => {
         if (error.status === 403 && error.code !== "plan_required") return undefined;
@@ -111,15 +112,18 @@ export function createCatalogReader({ fetch: fetchImpl = globalThis.fetch, env =
         }
       : undefined;
     const value = { models, ...(account ? { account } : {}) };
-    if (models.length > 0) cached = { value, until: now() + CATALOG_TTL_MS };
+    if (models.length > 0) cached = { key: activeKey, value, until: now() + CATALOG_TTL_MS };
     return value;
   };
 }
+
+const finiteNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 /** Plan percentages and the billing-cycle reset as limit windows (T3 usageLimits.ts). */
 export function cursorUsageToLimits(response, checkedAt) {
   const end = Number(response?.billingCycleEnd);
   const start = Number(response?.billingCycleStart);
+  const startsAt = start > 0 && Number.isFinite(start) && start <= 8.64e15 ? new Date(start).toISOString() : undefined;
   const resetsAt = end > 0 && Number.isFinite(end) && end <= 8.64e15 ? new Date(end).toISOString() : undefined;
   const windowDurationMins = resetsAt && start > 0 && end > start ? Math.round((end - start) / 60_000) : 0;
   const windows = [];
@@ -131,18 +135,26 @@ export function cursorUsageToLimits(response, checkedAt) {
       windows.push({ id, kind: "monthly", label, usedPercent: clampPercent(used), ...(resetsAt ? { resetsAt } : {}), ...(windowDurationMins > 0 ? { windowDurationMins } : {}) });
     }
   }
-  return windows.length > 0 ? { checkedAt, windows } : { checkedAt, windows: [], unavailable: "unsupported" };
+  const billedCents =
+    finiteNum(response?.onDemandUsage?.used) ??
+    finiteNum(plan?.totalSpend) ??
+    finiteNum(response?.billedCents);
+  const period = startsAt || resetsAt ? { ...(startsAt ? { startsAt } : {}), ...(resetsAt ? { resetsAt } : {}) } : undefined;
+  return windows.length > 0
+    ? { checkedAt, windows, ...(billedCents !== undefined ? { billedCents } : {}), ...(period ? { period } : {}) }
+    : { checkedAt, windows: [], unavailable: "unsupported" };
 }
 
-export function createLimitsReader({ fetch: fetchImpl = globalThis.fetch, env = process.env, apiKey, now = Date.now } = {}) {
-  return async function readLimits() {
+export function createLimitsReader({ fetch: fetchImpl = globalThis.fetch, env = process.env, apiKey, resolveApiKey, now = Date.now } = {}) {
+  return async function readLimits(opts) {
     const checkedAt = new Date(now()).toISOString();
     try {
       const endpoint = (str(env.CURSOR_API_ENDPOINT) ?? API_ENDPOINT).replace(/\/$/, "");
       let token = str(env.CURSOR_AUTH_TOKEN?.trim());
-      if (!token && apiKey) {
+      const activeKey = !token ? (typeof resolveApiKey === "function" ? await resolveApiKey(opts) : apiKey) : undefined;
+      if (!token && activeKey) {
         if (endpoint !== API_ENDPOINT) return { checkedAt, windows: [], unavailable: "unsupported", message: "Cursor usage for an API key requires the default Cursor endpoint." };
-        const exchanged = await getJson(fetchImpl, `${API_ENDPOINT}/auth/exchange_user_api_key`, { method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: "{}" }, "key exchange");
+        const exchanged = await getJson(fetchImpl, `${API_ENDPOINT}/auth/exchange_user_api_key`, { method: "POST", headers: { authorization: `Bearer ${activeKey}`, "content-type": "application/json" }, body: "{}" }, "key exchange");
         token = str(exchanged?.accessToken);
       }
       if (!token) return { checkedAt, windows: [], unavailable: "unsupported" };

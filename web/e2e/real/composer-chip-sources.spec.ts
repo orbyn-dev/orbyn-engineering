@@ -91,11 +91,13 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
 
   // File: the link in the reply reveals line 3, and the open file joins the message there.
   await page.locator(".msg-assistant").getByRole("button", { name: "the notes" }).click();
-  const viewer = page.locator(".files-viewer");
-  await expect(viewer.getByText("notes.txt", { exact: true })).toBeVisible();
-  // A plain text file is in the editor, whose tab menu carries Add file to message; the line the link named goes with it.
-  await page.getByRole("button", { name: "Tab menu" }).click();
-  await page.getByRole("menuitem", { name: "Add file to message" }).click();
+  const code = page.getByRole("region", { name: "Code workspace" });
+  const editor = code.getByRole("textbox", { name: "notes.txt", exact: true });
+  await expect(editor).toBeFocused();
+  await expect(code.getByRole("button", { name: "Ln 3, Col 1" })).toBeVisible();
+  await editor.press("Shift+End");
+  await code.getByRole("button", { name: "Run command", exact: true }).click();
+  await page.getByRole("button", { name: "Send selection to Chat" }).click();
   await expect(chips(page).locator("li[data-kind=file]")).toContainText("notes.txt:3");
 
   // Terminal: a selection in the drawer.
@@ -104,7 +106,9 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
   const place = await line.boundingBox();
   if (!place) throw new Error("no terminal line");
   await page.mouse.dblclick(place.x + 6, place.y + place.height / 2);
-  await page.getByRole("button", { name: "Add selection", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add selection", exact: true });
+  await expect(add).toBeVisible();
+  await add.click();
   await expect(chips(page).locator("li[data-kind=terminal]")).toHaveCount(1);
   await toggleTerminal(page);
 
@@ -127,7 +131,7 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
   const { prompt } = (await request).postDataJSON() as { prompt: string };
   const blocks = prompt.split("\n\n");
   expect(blocks[0]).toBe("Review on `notes.txt:2`\nWhy change two?\n```\ntwo changed\n```");
-  expect(blocks[1]).toMatch(/^File `notes\.txt:3`\n```\none\ntwo changed\nthree\nfour\n?```$/);
+  expect(blocks[1]).toMatch(/^File `notes\.txt:3`\n```\nthree\n```$/);
   expect(blocks[2]).toMatch(/^Terminal selection line \d+\n```\nCHIP_SOURCE_SENTINEL\n```$/);
   expect(blocks[3]).toMatch(new RegExp(`^Element \`[^\`]*target[^\`]*\` on http://127\\.0\\.0\\.1:${sitePort}/pick`));
   expect(blocks.at(-1)).toBe("Review all of it");

@@ -1,7 +1,6 @@
 //! Thread creation, worktree options, and custom branch naming for [`Core`].
 
 use std::path::Path;
-use std::time::Duration;
 
 use orbyn_contracts::{PermissionMode, Thread, UpdateThread};
 
@@ -9,14 +8,10 @@ use crate::agents::driver::EngineDriver;
 use crate::error::{CoreError, Result};
 use crate::source_control::branch_names::{Naming, NamingMode};
 use crate::source_control::git;
-use crate::store::{AuditRecord, NewSetup, NewThread};
+use crate::store::{NewSetup, NewThread};
 use crate::util::new_id;
 
 use super::Core;
-
-/// How long a new worktree's custom branch name waits for the engine. Thread creation does
-/// not wait past it: the worktree's purpose is used as the complete name instead.
-const BRANCH_NAME_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A title a caller or person set, as opposed to the default the store fills in. Semantic
 /// branch naming uses it; a default title names nothing, so the purpose is the seed instead.
@@ -27,11 +22,26 @@ fn real_title(title: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+enum ThreadPurpose {
+    Conversation,
+    Job,
+}
+
 impl Core {
     /// Creates a thread, with a worktree when asked. `git worktree add` runs repo
     /// hooks, so it needs a trusted folder like an engine does.
     pub async fn create_thread(&self, request: orbyn_contracts::CreateThread) -> Result<Thread> {
         self.create_thread_in(request, None).await
+    }
+
+    /// Only callers executing a configured job use its own engine and selection.
+    /// This choice is not part of the public CreateThread payload.
+    pub(crate) async fn create_job_thread(
+        &self,
+        request: orbyn_contracts::CreateThread,
+    ) -> Result<Thread> {
+        self.create_thread_for(request, None, ThreadPurpose::Job)
+            .await
     }
 
     /// `create_thread`, optionally in a folder the caller made and under an id it chose: a multi-repository
@@ -41,12 +51,28 @@ impl Core {
         request: orbyn_contracts::CreateThread,
         task_folder: Option<(String, String)>,
     ) -> Result<Thread> {
+        self.create_thread_for(request, task_folder, ThreadPurpose::Conversation)
+            .await
+    }
+
+    async fn create_thread_for(
+        &self,
+        request: orbyn_contracts::CreateThread,
+        task_folder: Option<(String, String)>,
+        purpose: ThreadPurpose,
+    ) -> Result<Thread> {
         self.workspace.root()?;
         let project = match self.scratch_request(&request)? {
             Some(scratch) => scratch,
             None => self
                 .store
                 .project(request.project_id.as_deref().unwrap_or_default())?,
+        };
+        let chief = if project.scratch || matches!(purpose, ThreadPurpose::Job) {
+            None
+        } else {
+            self.new_chief_selection(&project.id, &request.engine, Some(&request))
+                .await?
         };
         let driver = self.engines.driver(&request.engine)?;
         self.check_engine_enabled(&request.engine, &project.id)?;
@@ -101,37 +127,36 @@ impl Core {
             ),
         };
         let project_id = project.id.clone();
-        let remembered = self.store.remembered_selection(&request.engine)?;
-        let chief_default = if project.scratch {
-            None
+        let (model, effort, options) = if let Some(selection) = chief {
+            (selection.model, selection.effort, selection.options)
         } else {
-            self.chief_default_selection(&project_id, &request.engine)
-        };
-        let default =
-            chief_default.or(self.project_default_selection(&request.engine, &project_id)?);
-        let model = request
-            .model
-            .clone()
-            .or(default.as_ref().and_then(|default| default.model.clone()))
-            .or(remembered.model.clone());
-        // Effort and options belong to a model, so they carry only with that model:
-        // the project's default effort and options with its default model, else what
-        // was last chosen with the same model.
-        let defaulted = default.filter(|default| default.model == model);
-        let carried = (model == remembered.model).then_some(remembered);
-        let effort = request
-            .effort
-            .clone()
-            .or(defaulted
-                .as_ref()
-                .and_then(|default| default.effort.clone()))
-            .or(carried.as_ref().and_then(|last| last.effort.clone()));
-        let options = if !request.options.is_empty() {
-            request.options.clone()
-        } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
-            default.options
-        } else {
-            carried.map(|last| last.options).unwrap_or_default()
+            let remembered = self.store.remembered_selection(&request.engine)?;
+            let default = self.project_default_selection(&request.engine, &project_id)?;
+            let model = request
+                .model
+                .clone()
+                .or(default.as_ref().and_then(|default| default.model.clone()))
+                .or(remembered.model.clone());
+            // Effort and options belong to a model, so they carry only with that model:
+            // the project's default effort and options with its default model, else what
+            // was last chosen with the same model.
+            let defaulted = default.filter(|default| default.model == model);
+            let carried = (model == remembered.model).then_some(remembered);
+            let effort = request
+                .effort
+                .clone()
+                .or(defaulted
+                    .as_ref()
+                    .and_then(|default| default.effort.clone()))
+                .or(carried.as_ref().and_then(|last| last.effort.clone()));
+            let options = if !request.options.is_empty() {
+                request.options.clone()
+            } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
+                default.options
+            } else {
+                carried.map(|last| last.options).unwrap_or_default()
+            };
+            (model, effort, options)
         };
         let setup_script = if worktree.is_some() {
             self.project_file_at(&project_id, Path::new(&cwd))?
@@ -255,64 +280,28 @@ impl Core {
             .unwrap_or_default()
             .trim()
             .to_owned();
-        if instructions.is_empty() {
-            return Ok(None);
-        }
-        if !driver.supports_one_shot() {
+        if instructions.is_empty() || (!driver.supports_writing() && !driver.supports_one_shot()) {
             return Ok(None);
         }
         let message = real_title(request.branch_name_seed.as_deref())
             .or_else(|| real_title(request.title.as_deref()))
             .unwrap_or_else(|| purpose.to_owned());
-        let model = crate::agents::text_models::text_model_for(
-            &self.store,
-            &self.engines,
-            engine,
-            Some(project_id),
-            request.model.as_deref(),
-        )
-        .await
-        .ok()
-        .flatten()
-        .map(|choice| choice.model);
-        // The attempt is audited before it is tried, as the title call's is, so an engine
-        // that refuses the one-shot still leaves the row that says usage was asked for.
-        self.store.append_audit(&AuditRecord {
-            actor: "system:branch_name".into(),
-            action: "engine.one_shot".into(),
-            target: engine.to_owned(),
-            decision: None,
-            source: "system".into(),
-            thread_id: None,
-            run_id: None,
-            detail: serde_json::json!({
-                "purpose": "branch_name",
-                "model": model,
-                "project_id": project_id,
-            }),
-        })?;
-        let prompt =
-            crate::source_control::branch_names::generation_prompt(&instructions, &message);
-        let reply = match tokio::time::timeout(
-            BRANCH_NAME_TIMEOUT,
-            driver.one_shot(&prompt, model.as_deref()),
-        )
-        .await
+        match self
+            .request_custom_branch_name(
+                project_id,
+                engine,
+                None,
+                request.model.as_deref(),
+                &instructions,
+                &message,
+                "system:branch_name",
+                "system",
+            )
+            .await
         {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(error)) => {
+            Ok(name) => Ok(Some(name)),
+            Err(error) => {
                 tracing::warn!(%error, "the engine could not write a branch name");
-                return Ok(None);
-            }
-            Err(_) => {
-                tracing::warn!("the engine did not answer the branch-name prompt in time");
-                return Ok(None);
-            }
-        };
-        match crate::source_control::branch_names::generated_name(&reply) {
-            Some(name) => Ok(Some(name)),
-            None => {
-                tracing::warn!("the engine's branch name was not one valid ref");
                 Ok(None)
             }
         }

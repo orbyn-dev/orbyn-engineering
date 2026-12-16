@@ -375,7 +375,7 @@ impl McpService {
         }
         let ask = classify_tool(&tool, &input);
         match self.gate.request(&binding.scope, ask).await {
-            Verdict::Allow => allow_json(&input),
+            Verdict::Allow | Verdict::AllowWith(_) => allow_json(&input),
             Verdict::Deny(reason) => deny_json(&reason),
         }
     }
@@ -829,7 +829,8 @@ mod tests {
 
         {
             let mut reg = core
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child.insert(

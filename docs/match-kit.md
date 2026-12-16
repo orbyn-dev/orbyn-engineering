@@ -5,6 +5,10 @@ dev-only mock data (fake data, no account, no network), never the design frames.
 [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) (and the public product-line docs hub is [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc)), so
 comparing with a design stays a local task against that checkout.
 
+## Engineering workspace · Pass 617
+
+`chat-empty`, `chat-history`, `chat-approval`, `narrow-chat`, `preferences`, `preferences-chat`, `inbox`, `crew-team`, `work-reviews`, `work-issues`, `work-scheduled`, `code-empty`, `account`, `first-run`, `archive`.
+
 ## Name your frames
 
 Put one line in the pull request description (the template has it):

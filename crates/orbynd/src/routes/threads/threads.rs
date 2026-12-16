@@ -68,6 +68,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/{id}/fork", post(fork_thread))
         .route("/api/threads/{id}/bring-back", post(bring_back))
         .route("/api/threads/{id}/restart-session", post(restart_session))
+        .route(
+            "/api/threads/{id}/runs/{run}/recover-session",
+            post(recover_writer_session),
+        )
         .route("/api/threads/{id}/switch-engine", post(switch_engine))
         .route("/api/threads/order", post(reorder_threads))
         .route("/api/threads/{id}/title", post(regenerate_title))
@@ -86,6 +90,28 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/search/messages", get(search_messages))
         .route("/api/search/messages/events", get(search_messages_stream))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecoverWriterSession {
+    fresh: bool,
+}
+
+async fn recover_writer_session(
+    State(state): State<AppState>,
+    Path((id, run)): Path<(String, String)>,
+    ApiJson(body): ApiJson<RecoverWriterSession>,
+) -> ApiResult<impl IntoResponse> {
+    state
+        .core
+        .check_turn(&id, &orbyn_contracts::ModelSelection::default())
+        .await?;
+    let recovered = state
+        .core
+        .runs
+        .recover_writer_session(&id, &run, body.fresh, LOCAL_USER)?;
+    Ok((StatusCode::ACCEPTED, Json(recovered)))
 }
 
 async fn move_thread(
@@ -248,7 +274,9 @@ async fn update_session_plan(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<UpdateSessionPlan>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.update_session_plan(&id, &body)?))
+    let updated = state.core.update_session_plan(&id, &body)?;
+    state.core.notify_session_plan_changed(&id);
+    Ok(Json(updated))
 }
 
 async fn thread_usage(

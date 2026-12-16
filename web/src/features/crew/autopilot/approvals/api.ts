@@ -46,7 +46,10 @@ export const crewApi = {
   workerProvider: (project: string, signal?: AbortSignal) => request<CrewWorkerProviderView>("GET", `/api/crew/projects/${encodeURIComponent(project)}/worker-provider`, undefined, signal),
   /** A Person write: the client sends the person key on it. */
   setWorkerProvider: (project: string, worker_provider: CrewWorkerProvider) => request<CrewWorkerProviderView>("POST", `/api/crew/projects/${encodeURIComponent(project)}/worker-provider/set`, { worker_provider }),
-  preview: (signal?: AbortSignal) => request<CrewPreviewState>("GET", "/api/crew/preview", undefined, signal),
+  preview: async (signal?: AbortSignal, fresh = false) => {
+    if (!fresh) await Promise.resolve();
+    return request<CrewPreviewState>("GET", "/api/crew/preview", undefined, signal, { share: true, fresh });
+  },
   /** The stored daily digest send time; the offset is null until a person first saves. */
   digestSchedule: (signal?: AbortSignal) => request<AutopilotDigestSchedule>("GET", "/api/crew/autopilot/digest/schedule", undefined, signal),
   /** A Person write: the time and the page's own UTC offset (`-new Date().getTimezoneOffset()`). */

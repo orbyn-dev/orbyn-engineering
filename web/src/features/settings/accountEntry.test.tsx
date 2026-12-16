@@ -21,7 +21,7 @@ describe("the Account category in Settings", () => {
     expect(await screen.findByText("Quit confirmation")).toBeVisible();
     expect(screen.getByText("New threads start in")).toBeVisible();
     expect(screen.getByText("Thread notifications")).toBeVisible();
-    expect(screen.getByText("In-app notifications")).toBeVisible();
+    expect(screen.getByText("In-app notifications", { selector: ".setting-line-title" })).toBeVisible();
     expect(screen.queryByText("Open at launch")).toBeNull();
     expect(screen.queryByText("Send anonymous crash reports")).toBeNull();
   });
@@ -31,11 +31,9 @@ describe("the Account category in Settings", () => {
     expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("is listed after General while the gate is on", async () => {
+  it("opens Account and Usage from their group while the gate is on", async () => {
     mock.reset("account");
     render(<SettingsPage section={null} onClose={() => undefined} />);
-    await waitFor(() => expect(screen.getByRole("link", { name: "Account" })).toBeVisible());
-    const names = screen.getAllByRole("link").map((link) => link.textContent);
-    expect(names.indexOf("General")).toBeLessThan(names.indexOf("Account"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Account & usage" })).toHaveAttribute("href", "#/settings/account"));
   });
 });

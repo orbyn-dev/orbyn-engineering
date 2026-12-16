@@ -2,14 +2,17 @@ import { Circle, Square } from "lucide-react";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { PreviewTab } from "../../../api/types";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { PreviewRecordings, type RecordingStatus } from "./previewRecording";
 
-export function BrowserRecording({ tab, endpoint, actions, refresh }: {
+export function BrowserRecording({ tab, endpoint, actions, refresh, unavailable = false }: {
   tab: PreviewTab;
+  unavailable?: boolean;
   endpoint: string;
   actions: PreviewRecordings;
   refresh(): Promise<RecordingStatus | void>;
 }) {
+  const [options, setOptions] = useState(false);
   const [fps, setFps] = useState(5);
   const [showMousePresses, setShowMousePresses] = useState(false);
   const [showKeyPresses, setShowKeyPresses] = useState(false);
@@ -24,14 +27,19 @@ export function BrowserRecording({ tab, endpoint, actions, refresh }: {
   return (
     <section className="browser-recording" aria-label="Page recording">
       <div className="browser-recording-controls">
-        <Button small busy={state.pending} icon={finishing ? <Square size={12} aria-hidden /> : <Circle size={12} aria-hidden />}
+        <span className="browser-scope">{tab.private ? "Private tab" : "This tab"} · {unavailable ? "Disconnected" : tab.control === "human" ? "Control enabled" : "View only"}</span>
+        <Button small disabled={!finishing && unavailable} busy={state.pending} icon={finishing ? <Square size={12} aria-hidden /> : <Circle size={12} aria-hidden />}
           onClick={() => void actions.run(endpoint, finishing ? null : { fps, showMousePresses, showKeyPresses }, refresh)}>
           {finishing ? (active ? "Stop recording" : "Finish recording") : "Start recording"}
         </Button>
-        {!finishing ? <><label>Max FPS <select aria-label="Recording maximum FPS" value={fps} disabled={locked}
-          onChange={(event) => setFps(Number(event.target.value))}>
-          {[1, 2, 5, 10].map((value) => <option key={value} value={value}>{value}</option>)}
-        </select></label>
+        {!finishing && <Button small tone="quiet" aria-expanded={options} onClick={() => setOptions(value => !value)}>Recording options</Button>}
+        {!finishing && options ? <><label>Max FPS <NativeSelect
+          ariaLabel="Recording maximum FPS"
+          value={String(fps)}
+          disabled={locked}
+          options={[1, 2, 5, 10].map((value) => ({ value: String(value), label: String(value) }))}
+          onChange={(value) => setFps(Number(value))}
+        /></label>
         <label><input type="checkbox" checked={showMousePresses} disabled={locked}
           onChange={(event) => setShowMousePresses(event.target.checked)} /> Show clicks</label>
         <label title="Navigation keys only, on focused buttons and links."><input type="checkbox" checked={showKeyPresses} disabled={locked}

@@ -1,7 +1,8 @@
-import { Circle, Loader2, RefreshCw, Shield, Smartphone, X } from "lucide-react";
+import { Circle, RefreshCw, Shield, Smartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { canSendPersonKey } from "../../api/personKey";
-import { IconButton, Pill } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
+import { StatusPill } from "../../ui/native";
 import { loadDevMock } from "../../product/devMocks";
 import { useUi } from "../../product/state/ui";
 import { DevicesPanel } from "./DevicesPanel";
@@ -211,9 +212,9 @@ function PlatformsFrame() {
       <div className="dvp-panel dtp-platform-panel">
         <div className="dev">
           <div className="dev-head">
-            <div className="dev-head-title"><b>Device</b><Pill>Planned</Pill></div>
+            <div className="dev-head-title"><b>Device</b><StatusPill tone="preview" label="Planned" /></div>
             <div className="dev-head-actions">
-              <IconButton label="Refresh devices" onClick={() => {}} disabled><RefreshCw size={14} aria-hidden /></IconButton>
+              <IconButton label="Refresh devices" onClick={() => {}} disabled><RefreshCw size={14} strokeWidth={1.5} aria-hidden /></IconButton>
             </div>
           </div>
           <DeviceToolsPlatforms />
@@ -279,8 +280,8 @@ function AgentThread({ frame: named, device }: { frame: string; device: Device }
         <b>Fix login redirect</b>
         <span className="dtp-branch">fix/login</span>
         {grant && (frame === "device-agent-permission-granted" || permissionFrame) ? <AgentDeviceChip grant={grant} onOpen={() => {}} /> : null}
-        {status === "waiting" ? <span className="dtp-status dtp-wait"><span className="dtp-dot" aria-hidden />Waiting for you</span> : null}
-        {status === "running" ? <span className="dtp-status"><Loader2 size={12} className="spin" aria-hidden />Running</span> : null}
+        {status === "waiting" ? <StatusPill tone="waiting" label="Waiting for you" /> : null}
+        {status === "running" ? <StatusPill tone="working" label="Running" /> : null}
       </header>
       <div className="dtp-body">
         <p className="dtp-you">{permissionFrame || frame === "device-agent-permission-lead" || frame === "device-agent-permission-granted" ? "Open the sign-in screen on the iPhone simulator and check that the keyboard does not cover the button." : "Open the sign-in screen on the iPhone simulator."}</p>

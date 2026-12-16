@@ -1,27 +1,33 @@
-import { blockedHelp, dependencyLabel, dependents, ready } from "../../../lib/sessionPlanSteps";
+import { Check, ChevronRight, Circle, GitBranch } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { canSendPersonKey } from "../../../api/personKey";
-import { Check, Circle } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
+import { blockedHelp, dependencyLabel, dependents, ready } from "../../../lib/sessionPlanSteps";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { runStateLabels } from "../../../product/runs/stateLabels";
+import { useConnectionKind } from "../../../product/state/connection";
 import type { PlanStepTarget } from "../../../product/state/planStep";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { BotFace } from "../../crew";
 import { readSessionPlan, updateSessionPlan } from "../api";
+import { botFaceRoleOf, botFaceStateOf } from "../crew/botMapping";
 import { PlanCorrection, type CorrectionSource } from "../plan-review/PlanCorrection";
-import { SessionSummary } from "../session/SessionSummary";
-import { PlanProgressSummary } from "../plan/PlanProgressSummary";
-import { PlanContinuations } from "../plan/PlanContinuations";
-import { SessionPlanFork } from "./SessionPlanFork";
 import { PlanMergeReview } from "../plan-review/PlanMergeReview";
-import { PlanImport } from "../plan/PlanImport";
 import { PlanAssignments, StepOwner, type StepOwnership } from "../plan/PlanAssignments";
+import { PlanContinuations } from "../plan/PlanContinuations";
+import { PlanImport } from "../plan/PlanImport";
+import { PlanProgressSummary } from "../plan/PlanProgressSummary";
 import { planTitle } from "../plan/proposedPlan";
-import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
+import { SessionCheckpoint } from "../session/SessionCheckpoint";
 import { SessionDraftFiles } from "../session/SessionDraftFiles";
+import { SessionSummary } from "../session/SessionSummary";
+import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
 import { SessionPlanFields, StepCheckText, validPlan } from "./SessionPlanFields";
+import { SessionPlanFork } from "./SessionPlanFork";
 import "./sessionPlan.css";
 
 interface Props {
@@ -35,7 +41,10 @@ interface Props {
 }
 
 export function SessionPlanDialog({ threadId, proposal, correction, target, bots, onClose, onNavigate }: Props) {
-  const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal));
+  const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal), {
+    refreshOn: (what) => what === `session_plan:${threadId}`,
+  });
+  const admittedTarget = useRef<string | null>(null);
   if (read.status !== "ready") {
     return <Dialog title="Session plan" onClose={onClose}>
       {read.status === "error"
@@ -43,11 +52,15 @@ export function SessionPlanDialog({ threadId, proposal, correction, target, bots
         : <p role="status">Reading session plan…</p>}
     </Dialog>;
   }
-  if (target && (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
-      target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id))) {
-    return <Dialog title="Session plan" onClose={onClose}>
-      <p role="alert">This step changed or is no longer available. Search again.</p>
-    </Dialog>;
+  const targetKey = target ? `${threadId}:${target.thread_id}:${target.plan_id}:${target.revision}:${target.step_id}` : null;
+  if (target && admittedTarget.current !== targetKey) {
+    if (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
+        target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id)) {
+      return <Dialog title="Session plan" onClose={onClose}>
+        <p role="alert">This step changed or is no longer available. Search again.</p>
+      </Dialog>;
+    }
+    admittedTarget.current = targetKey;
   }
   return <PlanView correction={correction} target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
 }
@@ -60,6 +73,8 @@ type View = "correction" | "fork" | "summary" | "edit" | "detach" | "history" | 
 
 function PlanView({ threadId, initial, target, proposal, correction, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
   const canWrite = canSendPersonKey();
+  const thread = useWorkspace((state) => state.threads[threadId]);
+  const connection = useConnectionKind();
   const [current, setCurrent] = useState(initial);
   const [view, setView] = useState<View>(correction ? "correction" : canWrite && proposal && !initial.plan ? "edit" : "summary");
   const [draft, setDraft] = useState(() => initial.plan ?? blankPlan(proposal));
@@ -68,12 +83,18 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
   const [notice, setNotice] = useState("");
   const [attempt, setAttempt] = useState<SessionPlan | null>(null);
   const writing = useRef(false);
+  useEffect(() => {
+    if (view === "summary" && initial.revision > current.revision) {
+      setCurrent(initial);
+    }
+  }, [initial, current.revision, view]);
   const plan = current.plan;
   const editing = view === "edit";
   const detaching = view === "detach";
   const conflict = view === "conflict" || view === "merge";
+  const runState = thread ? (thread.active_run?.state ?? thread.last_run_state) : undefined;
   const title = view === "merge" ? "Review combined draft" : view === "fork" ? "Review fork draft" : view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
-    detaching ? "Detach plan?" : editing ? plan ? "Revise plan" : "Attach plan" : "Session plan";
+    detaching ? "Detach plan?" : editing ? plan ? "Revise plan" : "Attach plan" : (thread?.title || "Session plan");
   const show = (next: View) => {
     setError("");
     setNotice("");
@@ -127,9 +148,32 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
     </Button>
   </> : undefined;
   return <Dialog title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
-    {view === "summary" && <SessionSummary threadId={threadId} bots={bots} onClose={onNavigate} />}
+    {view === "summary" && (
+      <div className="sp-meta-row" aria-label="Session metadata">
+        {(thread?.engine || thread?.model) && (
+          <span className="sp-badge">{[thread.engine, thread.model].filter(Boolean).join(" · ")}</span>
+        )}
+        {thread?.worktree?.branch && (
+          <span className="sp-badge">
+            <GitBranch size={12} aria-hidden="true" />
+            <span className="sp-mono">{thread.worktree.branch}</span>
+          </span>
+        )}
+        {plan && current.revision > 0 ? (
+          <span className="sp-pill sp-pill-done">
+            <Check size={11} aria-hidden="true" />
+            Rev {current.revision} · Auto-synced
+          </span>
+        ) : (
+          <span className="sp-badge">Rev {current.revision}</span>
+        )}
+        {runState && <span className="sp-badge">{runStateLabels[runState]}</span>}
+        {connection && <span className="sp-badge">Last known status</span>}
+        <span className="sp-sr-only">Current revision {current.revision}</span>
+      </div>
+    )}
     {notice && <p role="status">{notice}</p>}
-    {view !== "history" && !conflict && <p className="sp-note">Current revision {current.revision}</p>}
+    {view !== "summary" && view !== "history" && !conflict && <p className="sp-note">Current revision {current.revision}</p>}
     {editing && <fieldset className="sp-stack" disabled={busy}>
       <p className="sp-note">Future Solo turns in this thread use the saved plan as context. Saving starts no work.</p>
       <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
@@ -145,26 +189,39 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
       <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={(latest) => {
         setNotice("");
         setCurrent((before) => latest.revision > before.revision ? latest : before);
-      }} summary={(ownership) => plan ? <>
-        <strong>{plan.title}</strong>
-        {plan.steps.length > 0 && <Checklist key={current.revision} ownership={ownership} plan={plan} focusId={target?.revision === current.revision ? target.step_id : undefined} />}
-        <details><summary>Read plan</summary>
-          <div className="sp-source">{plan.markdown}</div>
-          {plan.constraints && <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints}</div>}
+      }} summary={(ownership) => plan ? <div className="sp-plan-section">
+        <strong className="sp-plan-title">{plan.title}</strong>
+        {plan.steps.length > 0 && <Checklist key={current.revision} ownership={ownership} plan={plan} bots={bots} focusId={target?.revision === current.revision ? target.step_id : undefined} />}
+        <details className="sp-disc">
+          <summary className="sp-disc-hd">
+            <ChevronRight size={14} className="sp-disc-chev" aria-hidden="true" />
+            <span>Read plan</span>
+          </summary>
+          <div className="sp-disc-body">
+            <div className="sp-source">{plan.markdown}</div>
+            {plan.constraints && <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints}</div>}
+          </div>
         </details>
         {proposal && current.revision === initial.revision &&
           <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
-      </> : <p>No plan attached</p>} />
+      </div> : <div className="sp-empty">
+        <strong>No plan attached</strong>
+        <p className="sp-note">Chief of Staff attaches a session plan automatically when planning or delegating. You can also attach one manually.</p>
+        {canWrite ? <Button onClick={edit}>Attach plan</Button>
+          : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>}
+      </div>} />
       {current.revision > 0 && <div className="sp-line">
         {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
         <PlanContinuations threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} />
         {canWrite && plan && <Button small onClick={() => show("fork")}>Fork plan…</Button>}
         {canWrite && plan && <PlanExport key={current.revision} plan={plan} revision={current.revision} />}
       </div>}
-      {canWrite ? <div className="sp-line">
-        {plan && <Button tone="quiet" onClick={() => show("detach")}>Detach plan</Button>}
-        <Button tone="primary" onClick={edit}>{plan ? "Revise plan" : "Attach plan"}</Button>
-      </div> : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>}
+      {plan && (canWrite ? <div className="sp-line">
+        <Button tone="quiet" onClick={() => show("detach")}>Detach plan</Button>
+        <Button tone="primary" onClick={edit}>Revise plan</Button>
+      </div> : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>)}
+      <SessionSummary threadId={threadId} bots={bots} onClose={onNavigate} showHeader={false} showCheckpoint={false} />
+      {thread && <SessionCheckpoint threadId={threadId} />}
     </>}
     {view === "fork" && canWrite && plan && <SessionPlanFork threadId={threadId} plan={plan} revision={current.revision} onCancel={close} />}
     {view === "history" && <>
@@ -191,35 +248,112 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
   </Dialog>;
 }
 
-function Checklist({ plan, focusId, ownership }: { plan: SessionPlan; focusId?: string; ownership: StepOwnership }) {
+function Checklist({
+  plan,
+  focusId,
+  ownership,
+  bots,
+}: {
+  plan: SessionPlan;
+  focusId?: string;
+  ownership: StepOwnership;
+  bots?: readonly DelegatedBotSummary[];
+}) {
   const next = ownership.status === "ready"
     ? plan.steps.find((step) => ready(plan.steps, step) && !ownership.active.some((row) => row.step_id === step.id))
     : plan.steps.find((step) => !step.completed);
   const complete = plan.steps.filter((step) => step.completed).length;
+  const pct = plan.steps.length ? Math.round((complete / plan.steps.length) * 100) : 0;
   return <>
-    <div className="sp-line"><strong>Active plan</strong><span>{complete} of {plan.steps.length} complete</span></div>
-    <progress className="sp-progress" aria-label="Completed steps" value={complete} max={plan.steps.length} />
+    <div className="sp-prog-box">
+      <div className="sp-prog-hd">
+        <span>Session plan checklist</span>
+        <span className="sp-prog-stats">
+          <b className="sp-prog-count">{complete} of {plan.steps.length} complete</b>
+          <span className="sp-prog-pct" aria-hidden="true">· {pct}%</span>
+        </span>
+      </div>
+      <progress
+        className="sp-progress"
+        data-complete={complete === plan.steps.length ? "true" : undefined}
+        aria-label="Completed steps"
+        value={complete}
+        max={plan.steps.length}
+      />
+    </div>
     {next && <p className="sp-note">{ownership.status === "ready" ? "Next step" : "First open step"} · {next.title}</p>}
     <PlanProgressSummary steps={plan.steps} ownership={ownership} />
-    <details open={!!focusId || plan.steps.length <= 6}><summary>Checklist</summary>
-    {plan.steps.map((step) => {
-      const Icon = step.completed ? Check : Circle;
-      const focus = step.id === focusId;
-      return <div key={step.id} className="sp-step sp-saved-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
-        <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><div>{step.title}
-          {!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}
-          <details className="sp-step-details">
-            <summary aria-label={`Step details for ${step.title}`}>Step details</summary>
+    <details className="sp-disc" open={!!focusId || plan.steps.length <= 6}>
+      <summary className="sp-disc-hd">
+        <ChevronRight size={14} className="sp-disc-chev" aria-hidden="true" />
+        <span>Checklist</span>
+        <span className="sp-cnt">{plan.steps.length}</span>
+      </summary>
+      <div className="sp-steps">
+        {plan.steps.map((step) => {
+          const assignment = ownership.status === "ready"
+            ? ownership.active.find((row) => row.step_id === step.id)
+            : undefined;
+          const ownerBot = assignment
+            ? (bots ?? []).find((bot) => bot.active_task_id === assignment.task_id)
+            : undefined;
+          const blocked = !step.completed && !ready(plan.steps, step);
+          const working = !step.completed && Boolean(assignment);
+          const focus = step.id === focusId;
+          return <div key={step.id} className="sp-step sp-saved-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
+            <span className={`sp-step-ic ${step.completed ? "sp-step-ic-done" : working ? "sp-step-ic-work" : ""}`}>
+              {step.completed
+                ? <Check size={11} aria-label="Complete" />
+                : working
+                  ? <span className="sp-dot" aria-hidden="true" />
+                  : <Circle size={11} aria-label="Open" />}
+            </span>
             <div>
-              <StepOwner ownership={ownership} stepId={step.id} />
-              <StepRelations title="Prerequisites" steps={plan.steps.filter((other) => step.depends_on?.includes(other.id))} />
-              <StepRelations title="Dependent steps" steps={dependents(plan.steps, step.id)} />
-              <StepCheckText step={step} />
-              {step.evidence?.trim() && <p className="sp-note">Private to this session and its draft files. A note doesn’t prove verification.</p>}
+              <div className="sp-step-row">
+                <span className={`sp-step-title ${blocked ? "sp-step-title-muted" : ""}`}>{step.title}</span>
+                <span className="sp-step-badges">
+                  {ownerBot ? (
+                    <span className="sp-badge">
+                      <BotFace
+                        role={botFaceRoleOf(ownerBot.role, ownerBot.bot_id)}
+                        state={botFaceStateOf(ownerBot)}
+                        size={16}
+                        halo={false}
+                        animated={false}
+                        phaseSeed={ownerBot.bot_id}
+                      />
+                      {ownerBot.bot_name}
+                    </span>
+                  ) : assignment ? (
+                    <span className="sp-badge">Crew</span>
+                  ) : null}
+                  {step.completed ? (
+                    <span className="sp-pill sp-pill-done">Done</span>
+                  ) : working ? (
+                    <span className="sp-pill sp-pill-work">Working</span>
+                  ) : blocked ? (
+                    <span className="sp-pill sp-pill-wait">Waiting</span>
+                  ) : null}
+                </span>
+              </div>
+              {!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}
+              <details className="sp-step-details">
+                <summary aria-label={`Step details for ${step.title}`}>
+                  <ChevronRight size={14} className="sp-disc-chev" aria-hidden="true" />
+                  Step details
+                </summary>
+                <div>
+                  <StepOwner ownership={ownership} stepId={step.id} />
+                  <StepRelations title="Prerequisites" steps={plan.steps.filter((other) => step.depends_on?.includes(other.id))} />
+                  <StepRelations title="Dependent steps" steps={dependents(plan.steps, step.id)} />
+                  <StepCheckText step={step} />
+                  {step.evidence?.trim() && <p className="sp-note">Private to this session and its draft files. A note doesn’t prove verification.</p>}
+                </div>
+              </details>
             </div>
-          </details>
-        </div></div>;
-    })}
+          </div>;
+        })}
+      </div>
     </details>
     {plan.steps.some((step) => !step.completed && !ready(plan.steps, step)) && <p className="sp-note">{blockedHelp}</p>}
   </>;

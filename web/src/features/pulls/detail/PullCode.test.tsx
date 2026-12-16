@@ -9,6 +9,7 @@ import type { PullFile, PullRequestDetail } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
 import { numberedPatch, PullCode } from "./PullCode";
 import { useReviewRevision } from "./reviewRevision";
 import { PullRepoScope } from "./pullRepo";
@@ -267,13 +268,12 @@ describe("the commits of a pull request", () => {
     const commitFiles = vi.spyOn(pullsApi, "commitFiles").mockResolvedValue([file({ viewed: false })]);
     const user = userEvent.setup();
     render(<Shared load={async () => files()} />);
-    const select = await screen.findByRole("combobox", { name: "Revision" });
-    expect([...select.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
-      "All changes",
-      "1. Guard the redirect (abc1234)",
-      "2. Add the test (fed5678)",
+    const select = await screen.findByRole("button", { name: "Revision" });
+    await user.click(select);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "All changes", "1. Guard the redirect (abc1234)", "2. Add the test (fed5678)",
     ]);
-    await user.selectOptions(select, "abc1234def");
+    await user.click(screen.getByRole("option", { name: "1. Guard the redirect (abc1234)" }));
     expect(commitFiles).toHaveBeenCalledWith("p", "abc1234def", expect.anything());
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 file in this commit"));
     expect(screen.queryByRole("checkbox", { name: /Viewed/ })).toBeNull();
@@ -284,7 +284,7 @@ describe("the commits of a pull request", () => {
     vi.mocked(pullsApi.revisions).mockResolvedValue([commits[0]!]);
     render(<Shared load={async () => files()} />);
     await screen.findByText("auth/login.ts");
-    expect(screen.queryByRole("combobox", { name: "Revision" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revision" })).toBeNull();
   });
 });
 
@@ -349,19 +349,19 @@ describe("reading the files", () => {
 });
 
 describe("opening a file from the pull request", () => {
-  it("opens the file in an explorer tab from the pulls page without toggling the diff details", async () => {
+  it("opens the file in Code from the pulls page without toggling the diff details", async () => {
+    const open = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<Shared load={async () => [file()]} />);
     await screen.findByText("auth/login.ts");
-    const details = screen.getByText("auth/login.ts").closest("details")!;
-    expect(details).toHaveAttribute("open");
+    const disclosure = screen.getByText("auth/login.ts").closest(".native-disclosure")!;
+    expect(disclosure).toHaveAttribute("data-open", "true");
     await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
     expect(pullsApi.projectWorktrees).toHaveBeenCalledWith("p", undefined);
     await waitFor(() => {
-      expect(useUi.getState().panelOpen).toBe(true);
-      expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "explorer", projectId: "p", worktreeId: "wt-main", path: "auth/login.ts" }));
+      expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", path: "auth/login.ts", line: null, column: null, switch_to_ide: true });
     });
-    expect(details).toHaveAttribute("open");
+    expect(disclosure).toHaveAttribute("data-open", "true");
   });
 
   it("opens the file as a thread file tab when viewed inside a thread, and passes repo_id when multi-repo", async () => {
@@ -381,7 +381,8 @@ describe("opening a file from the pull request", () => {
     expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "auth/login.ts", repoId: "r2" }));
   });
 
-  it("passes repo_id to worktrees and the explorer file tab for a multi-repo pull request page", async () => {
+  it("passes repo_id to worktrees and Code for a multi-repo pull request page", async () => {
+    const open = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(
       <PullRepoScope repoId="r2">
@@ -392,9 +393,7 @@ describe("opening a file from the pull request", () => {
     await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
     expect(pullsApi.projectWorktrees).toHaveBeenCalledWith("p", "r2");
     await waitFor(() =>
-      expect(useUi.getState().panelTab).toBe(
-        fileTabId({ kind: "explorer", projectId: "p", worktreeId: "wt-main", path: "auth/login.ts", repoId: "r2" }),
-      ),
+      expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", path: "auth/login.ts", repoId: "r2", line: null, column: null, switch_to_ide: true }),
     );
   });
 
@@ -488,9 +487,9 @@ describe("eng2-pr-detail", () => {
     render(<Shared load={async () => list} />);
     await user.type(await screen.findByLabelText("Filter files"), "other");
     await user.click(screen.getByRole("button", { name: "Continue review" }));
-    const summary = screen.getByText("other/0.ts").closest("summary");
-    expect(summary).toHaveFocus();
-    expect(summary?.closest("details")).toHaveAttribute("open");
+    const trigger = screen.getByText("other/0.ts").closest(".native-disclosure-trigger");
+    expect(trigger).toHaveFocus();
+    expect(trigger?.closest(".native-disclosure")).toHaveAttribute("data-open", "true");
     expect(pullsApi.setViewed).not.toHaveBeenCalled();
     await user.clear(screen.getByLabelText("Filter files"));
     await user.type(screen.getByLabelText("Filter files"), "logout");

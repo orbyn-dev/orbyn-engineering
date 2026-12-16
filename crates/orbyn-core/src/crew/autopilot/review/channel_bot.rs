@@ -32,7 +32,8 @@ impl Core {
             if is_internal_subagent_tool(tool_name) {
                 let depth = {
                     let reg = self
-                        .crew_channel_runs
+                        .crew
+                        .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.active_by_child.get(&scope.thread_id).map(|r| r.depth)
@@ -58,7 +59,8 @@ impl Core {
         }
         let (bot_role, active_owned_paths, persistent_bot_id) = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(active) = reg.active_by_child.get(&scope.thread_id) {

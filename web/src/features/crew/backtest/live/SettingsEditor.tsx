@@ -6,6 +6,7 @@ import type { BacktestLaneKind } from "../../../../generated/BacktestLaneKind";
 import type { BacktestSettings } from "../../../../generated/BacktestSettings";
 import type { BacktestStartRun } from "../../../../generated/BacktestStartRun";
 import { toFailure } from "../../../../lib/useAsync";
+import { NativeSelect, type NativeSelectOption } from "../../../../ui/native";
 import { Ic } from "../../shared/parts";
 import { backtestApi } from "./api";
 import { tokens } from "./model";
@@ -14,6 +15,10 @@ type DraftLane = { lane: string; engine: string; model: string; kind: BacktestLa
 
 const STARTER_LANE: DraftLane = { lane: "correctness", engine: "claude", model: "sonnet-5-5", kind: "review" };
 const DEFAULT_TOKENS = 1_500_000;
+const LANE_KIND_OPTIONS: readonly NativeSelectOption[] = [
+  { value: "review", label: "Review" },
+  { value: "check", label: "Check" },
+];
 
 function initialDraft(settings: BacktestSettings, run: BacktestStartRun | null) {
   const sourceLanes: DraftLane[] =
@@ -211,17 +216,14 @@ export function SettingsEditor({
                   disabled={saving}
                   onChange={(e) => updateLane(index, { model: e.target.value })}
                 />
-                <select
-                  aria-label={`Lane ${index + 1} kind`}
+                <NativeSelect
+                  ariaLabel={`Lane ${index + 1} kind`}
                   className="cx-sv"
-                  style={{ border: "1px solid var(--color-borderStrong)" }}
+                  options={LANE_KIND_OPTIONS}
                   value={lane.kind}
                   disabled={saving}
-                  onChange={(e) => updateLane(index, { kind: e.target.value as BacktestLaneKind })}
-                >
-                  <option value="review">Review</option>
-                  <option value="check">Check</option>
-                </select>
+                  onChange={(value) => updateLane(index, { kind: value as BacktestLaneKind })}
+                />
                 {lanes.length > 1 ? (
                   <button type="button" className="cx-ghost" aria-label={`Remove lane ${index + 1}`} disabled={saving} onClick={() => removeLane(index)}>
                     Remove

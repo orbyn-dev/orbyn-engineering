@@ -80,26 +80,41 @@ export const pageFiles = () => [
   { path: "auth/redirect.test.ts", previous_path: null, status: "modified", additions: 2, deletions: 2, patch: "@@ -1,2 +1,2 @@\n-old\n+new", viewed: false },
 ];
 
+export function changeBreakdown(files: { status: string; additions: number; deletions: number }[]) {
+  const count = (status: string) => files.filter(file => file.status === status).length;
+  return {
+    files: files.length, added: count("added"), modified: count("modified"), deleted: count("deleted"), renamed: count("renamed"),
+    additions: files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+  };
+}
+
 /** The linked pull request's forge comments: one unresolved review thread and one resolved. */
-export const pullConversation = () => ({
-  comments: [],
-  threads: [
-    {
-      id: "th-redirect", resolved: false, path: "auth/redirect.ts", line: 15,
-      comments: [{
-        id: "c-redirect", kind: "review", author: "sam-reyes", body: "Does inside() reject //evil.com?",
-        created_at: iso(-420), path: "auth/redirect.ts", line: 15,
-      }],
-    },
-    {
-      id: "th-test", resolved: true, path: "auth/redirect.test.ts", line: 8,
-      comments: [{
-        id: "c-test", kind: "review", author: "riley-chen", body: "Added the case for a protocol-relative next value.",
-        created_at: iso(-360), path: "auth/redirect.test.ts", line: 8,
-      }],
-    },
-  ],
-});
+export const pullConversation = (approval: boolean, files: { path: string }[]) => {
+  if (!files.length) return { comments: [], threads: [] };
+  const source = files[0]!.path;
+  const test = files[files.length - 1]!.path;
+  const line = approval ? 86 : 15;
+  return {
+    comments: [],
+    threads: [
+      {
+        id: "th-redirect", resolved: false, path: source, line,
+        comments: [{
+          id: "c-redirect", kind: "review", author: "sam-reyes", body: approval ? "Are waiting requests denied when the driver exits?" : "Does inside() reject //evil.com?",
+          created_at: iso(-420), path: source, line,
+        }],
+      },
+      {
+        id: "th-test", resolved: true, path: test, line: 8,
+        comments: [{
+          id: "c-test", kind: "review", author: "riley-chen", body: approval ? "Added a test for outstanding approvals on driver exit." : "Added the case for a protocol-relative next value.",
+          created_at: iso(-360), path: test, line: 8,
+        }],
+      },
+    ],
+  };
+};
 
 export const pullList = () => [
   listed(142, "Return to the page people came from", {

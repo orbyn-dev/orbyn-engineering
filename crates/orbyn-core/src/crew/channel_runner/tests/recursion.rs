@@ -206,7 +206,8 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
     let builder_run_id = "run-builder-0".to_owned();
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.persistent_child.insert(
@@ -390,7 +391,8 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
     // `<crew-bot-results>` wake turn via crew_note!
     let transition = {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.wake

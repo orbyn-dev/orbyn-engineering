@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
@@ -90,7 +90,8 @@ async function openToolbar(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("img", { name: /^Page at/ });
   await user.click(screen.getByRole("button", { name: "More page actions" }));
   await user.click(await screen.findByRole("menuitem", { name: "Show device toolbar" }));
-  await user.selectOptions(screen.getByRole("combobox", { name: "Device" }), "phone");
+  await user.click(screen.getByRole("button", { name: "Device" }));
+  await user.click(screen.getByRole("option", { name: "Phone, 393 by 852" }));
   await waitFor(() => expectSize(393, 852));
 }
 
@@ -136,7 +137,8 @@ it("resizes the page once from a dragged edge, then shows it as custom", async (
 
   await waitFor(() => expect(resizes(calls)).toHaveLength(before + 1));
   expect(resizes(calls).at(-1)).toEqual({ width: 507, height: 852 });
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Device" })).toHaveValue("custom"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Device" })).toHaveTextContent("Custom"));
+  await user.click(screen.getByRole("button", { name: "Device" }));
   expect(screen.getByRole("option", { name: "Custom" })).toBeInTheDocument();
 });
 
@@ -185,7 +187,7 @@ it("keeps the size it had when the service refuses the resize", async () => {
     expect(useUi.getState().toasts.at(-1)?.text).toContain("Couldn't resize the page. That size is refused."),
   );
   await waitFor(() => expectSize(393, 852));
-  expect(screen.getByRole("combobox", { name: "Device" })).toHaveValue("phone");
+  expect(screen.getByRole("button", { name: "Device" })).toHaveTextContent("Phone, 393 by 852");
 });
 
 it("draws the floating page as it is, with nothing to drag", async () => {
@@ -232,7 +234,7 @@ it("resizes once from a typed width on Enter, then reads Custom", async () => {
   await user.keyboard("{Enter}");
   await waitFor(() => expect(resizes(calls)).toHaveLength(before + 1));
   expect(resizes(calls).at(-1)).toEqual({ width: 500, height: 852 });
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Device" })).toHaveValue("custom"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Device" })).toHaveTextContent("Custom"));
   expectSize(500, 852);
 });
 
@@ -332,12 +334,13 @@ it("x-browser-device: the Device picker lists Fit panel and each preset with its
   const user = userEvent.setup();
   serve();
   await openToolbar(user);
-  const picker = screen.getByRole("combobox", { name: "Device" });
-  expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual([
+  const picker = screen.getByRole("button", { name: "Device" });
+  expect(picker).toHaveTextContent("Phone, 393 by 852");
+  await user.click(picker);
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
     "Fit panel", "Phone, 393 by 852", "Large phone, 430 by 932", "Tablet, 820 by 1180", "Laptop, 1280 by 800", "Desktop, 1920 by 1080",
   ]);
-  expect(picker).toHaveValue("phone");
-  await user.selectOptions(picker, "tablet");
+  await user.click(screen.getByRole("option", { name: "Tablet, 820 by 1180" }));
   await waitFor(() => expectSize(820, 1180));
   await user.click(screen.getByRole("button", { name: "Rotate" }));
   await waitFor(() => expectSize(1180, 820));

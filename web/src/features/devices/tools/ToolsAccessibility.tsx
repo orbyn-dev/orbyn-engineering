@@ -2,7 +2,7 @@ import { Eye, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { useWaited } from "../../../lib/motion";
-import { Button, Pill } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { plain } from "../model";
 import { deviceToolsApi, useDeviceToolsApiVersion, type DeviceElement, type DeviceElements } from "../toolsApi";
 import { NotVerified, Switch } from "./ToolsShared";
@@ -33,13 +33,16 @@ export function AccessibilityPane({ deviceId, platform }: { deviceId: string; pl
     return (
       <>
         <NotVerified />
-        <div className="dt-row">
-          <div className="dt-row-label">
-            <b>Show elements</b>
-            <small>{IOS_REASON}</small>
-          </div>
-          <Pill>Unavailable</Pill>
-          <Switch label="Show elements" on={false} disabled onChange={() => {}} />
+        <div className="dt-row dt-row-access-ios">
+          <Switch
+            className="dt-toggle"
+            label="Show elements"
+            description={IOS_REASON}
+            on={false}
+            disabled
+            onChange={() => {}}
+          />
+          <StatusPill tone="idle" label="Unavailable" />
         </div>
       </>
     );
@@ -102,13 +105,13 @@ function ElementsList({ deviceId }: { deviceId: string }) {
           <b>Elements on screen</b>
           <small role="status">{summary}</small>
         </div>
-        <Button small disabled={reading} onClick={() => void readAgain()}>Read again</Button>
+        <NativeButton size="sm" disabled={reading} onClick={() => void readAgain()}>Read again</NativeButton>
       </div>
       {error ? <p className="dt-error" role="alert">{error}</p> : null}
       {reading ? (
         <div className="dt-row">
           <div className="dt-row-label">
-            <b>{waited ? <Loader2 size={13} className="spin dt-spin" aria-hidden /> : null}Reading the screen…</b>
+            <b>{waited ? <Loader2 size={13} strokeWidth={1.5} className="spin dt-spin" aria-hidden /> : null}Reading the screen…</b>
             <small>Asking the device what it shows</small>
           </div>
         </div>
@@ -121,7 +124,7 @@ function ElementsList({ deviceId }: { deviceId: string }) {
             <ul className="dt-element-list" aria-label="Elements on screen">
               {list.elements.map((one, index) => (
                 <li className="dt-row" key={index}>
-                  <span className="dt-row-icon" aria-hidden><Eye size={14} /></span>
+                  <span className="dt-row-icon" aria-hidden><Eye size={14} strokeWidth={1.5} /></span>
                   <div className="dt-row-label"><b>{one.label}</b><small>{box(one)}</small></div>
                 </li>
               ))}

@@ -1,40 +1,39 @@
-import { Users } from "lucide-react";
+import { Inbox } from "lucide-react";
 import { routeHref, type Route } from "../../../../product/state/route";
-import { useRepo } from "../../autopilot/approvals/AutonomyAreas";
 import { useNeedsYou, type NeedsState } from "../../needsyou/useNeedsYou";
 import { useSharedNeeds } from "../../needsyou/NeedsYouShared";
 import "./flow-live.css";
 import { useCrewFlag } from "./useCrewFlag";
 
-/**
- * The Crew row of the left bar, after Pull requests (Engineer Designs, the explorer frames): the icon, "Crew" and the
- * unread count. Drawn only while the service says Crew Preview is on (`crew_preview` in its info); it opens Crew Home on Team.
- */
+/** Sidebar Inbox always opens all projects. Project links live on the folder rows. */
 export function CrewNavRow({ route }: { route: Route }) {
   const on = useCrewFlag();
+  const shared = useSharedNeeds();
   if (!on) return null;
+  return shared ? <InboxRow route={route} state={shared.state} /> : <Alone route={route} />;
+}
+
+function Alone({ route }: { route: Route }) {
+  const state = useNeedsYou(null);
+  return <InboxRow route={route} state={state} />;
+}
+
+function InboxRow({ route, state }: { route: Route; state: NeedsState }) {
+  const href = routeHref({ name: "crew", tab: "inbox" });
   return (
-    <a className="nav-row" href={routeHref({ name: "crew", tab: "team" })} aria-current={route.name === "crew" || route.name === "gate" ? "page" : undefined}>
-      <Users size={15} aria-hidden />
-      <span className="nav-row-label">Crew</span>
-      <NeedsCount />
+    <a className="nav-row" href={href} aria-current={route.name === "crew" && route.tab === "inbox" ? "page" : undefined}>
+      <Inbox size={16} aria-hidden />
+      <span className="nav-row-label">Inbox</span>
+      <Count state={state} />
     </a>
   );
 }
 
-/** What waits for the person: the Inbox's own read and number, in the muted ink, and nothing at zero or while it is not known. */
-function NeedsCount() {
-  const shared = useSharedNeeds();
-  return shared ? <Count state={shared.state} /> : <Alone />;
-}
-
-function Alone() {
-  const repo = useRepo();
-  return <Count state={useNeedsYou(repo === "loading" || repo === null ? null : repo.id)} />;
-}
-
 function Count({ state }: { state: NeedsState }) {
-  const count = state.status === "ready" ? state.items.length : 0;
+  if (state.status === "error" || (state.status === "ready" && state.partial.length && !state.items.length)) {
+    return <span className="fv-nav-count" aria-label="Some requests could not be checked">!</span>;
+  }
+  const count = state.status === "ready" ? state.globalCount ?? state.items.filter((item) => item.kind !== "autonomy").length : 0;
   if (count === 0) return null;
   return (
     <span className="fv-nav-count" aria-label={`${count} ${count === 1 ? "thing waits" : "things wait"} for you`}>

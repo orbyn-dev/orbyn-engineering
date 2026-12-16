@@ -206,6 +206,9 @@ pub(super) fn serve_with_core(
     serve_with_state(
         AppState {
             core,
+            claude_auth: Arc::new(
+                orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+            ),
             access: Arc::new(access),
             remote,
             ui_dir: None,

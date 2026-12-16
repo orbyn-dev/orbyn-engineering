@@ -15,7 +15,7 @@ impl Core {
         &self,
         task: &CrewTask,
         gate: orbyn_contracts::Gate,
-        verdict: &Judgement,
+        verdict: Option<&Judgement>,
     ) -> std::result::Result<(), orbyn_contracts::CrewError> {
         let gate_id = gate.id.as_str().to_owned();
         self.store
@@ -26,7 +26,9 @@ impl Core {
                     e.public_message(),
                 )
             })?;
-        self.link_gate_decision_evidence(task, &gate_id, verdict);
+        if let Some(verdict) = verdict {
+            self.link_gate_decision_evidence(task, &gate_id, verdict);
+        }
         Ok(())
     }
 
@@ -39,6 +41,7 @@ impl Core {
         let Ok(Some(project_id)) = self.store.crew_project_of_task(&task.id) else {
             return;
         };
+        self.link_skill_checks(&project_id, task, verdict);
         let Ok(Some(brief)) = self.store.crew_brief(&task.id) else {
             return;
         };
@@ -97,7 +100,7 @@ impl Core {
         proof: crate::crew::channel_runner::VerifiedReview,
     ) -> std::result::Result<(), String> {
         let review_id = proof.review_id().to_owned();
-        self.crew_channels
+        self.crew.channels
             .record_verified_review(&active.parent_thread_id, proof)
             .map_err(|err| err.public_message())?;
         self.link_review_decision_evidence(active, &review_id, task_id, commit);
@@ -158,5 +161,112 @@ impl Core {
                 );
             }
         }
+    }
+}
+
+/// A gate only speaks for the reporting worker's explicitly keyed obligations.
+/// Multiple revisions in one run cannot be attributed unambiguously.
+pub(super) fn obligation_ids(name: &str) -> Vec<String> {
+    crate::crew::skills::lookup_skill(name)
+        .into_iter()
+        .flat_map(|spec| 1..=spec.obligations.len())
+        .map(|index| format!("skill-{name}-{index}"))
+        .collect()
+}
+
+fn skill_result(
+    ids: &[String],
+    checks: &[orbyn_contracts::ResultCheck],
+) -> orbyn_contracts::SkillSatisfiedState {
+    use orbyn_contracts::{CheckOutcome, SkillSatisfiedState};
+    let mut complete = !ids.is_empty();
+    for id in ids {
+        let mut matches = checks.iter().filter(|check| check.check.as_str() == id);
+        let Some(check) = matches.next() else {
+            complete = false;
+            continue;
+        };
+        if matches.next().is_some() {
+            return SkillSatisfiedState::Unknown;
+        }
+        match check.outcome {
+            CheckOutcome::Fail => return SkillSatisfiedState::Failed,
+            CheckOutcome::Pass => {}
+            _ => complete = false,
+        }
+    }
+    if complete {
+        SkillSatisfiedState::Verified
+    } else {
+        SkillSatisfiedState::Unknown
+    }
+}
+
+impl Core {
+    fn link_skill_checks(&self, project: &str, task: &CrewTask, verdict: &Judgement) {
+        let Ok(Some(binding)) = self.store.crew_run(&task.id) else {
+            return;
+        };
+        let Some(run) = binding.last_report_run else {
+            return;
+        };
+        let Ok(reads) = self.run_skill_reads(&run) else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        for entry in &reads {
+            if entry.project_id != project
+                || entry.obligations.is_empty()
+                || !seen.insert(&entry.skill_name)
+                || reads.iter().any(|other| {
+                    other.skill_name == entry.skill_name
+                        && (other.skill_revision != entry.skill_revision
+                            || other.obligations != entry.obligations)
+                })
+            {
+                continue;
+            }
+            let state = skill_result(&entry.obligations, &verdict.checks);
+            if let Err(error) =
+                self.record_skill_obligation_verdict(&run, project, &entry.skill_name, state)
+            {
+                tracing::debug!(%error, "could not link keyed skill checks");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbyn_contracts::SkillSatisfiedState;
+
+    #[test]
+    fn empty_and_missing_checks_never_prove_a_skill() {
+        let ids = obligation_ids("how");
+        assert!(!ids.is_empty());
+        assert_eq!(skill_result(&ids, &[]), SkillSatisfiedState::Unknown);
+        assert_eq!(skill_result(&[], &[]), SkillSatisfiedState::Unknown);
+        assert!(obligation_ids("unknown-skill").is_empty());
+    }
+
+    #[test]
+    fn a_generic_pass_or_partial_evidence_cannot_verify_an_obligation() {
+        use orbyn_contracts::{CheckOutcome, CrewHash, CrewId, ResultCheck};
+
+        let check = |id: &str, outcome| ResultCheck {
+            check: CrewId::new(id.to_owned()).unwrap(),
+            evidence: CrewHash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
+            outcome,
+        };
+        let ids = vec!["one".to_owned(), "two".to_owned()];
+        let mut checks = vec![check("generic", CheckOutcome::Pass)];
+        assert_eq!(skill_result(&ids, &checks), SkillSatisfiedState::Unknown);
+        checks.push(check("one", CheckOutcome::Pass));
+        assert_eq!(skill_result(&ids, &checks), SkillSatisfiedState::Unknown);
+        checks.push(check("two", CheckOutcome::Pass));
+        assert_eq!(skill_result(&ids, &checks), SkillSatisfiedState::Verified);
+        checks[2].outcome = CheckOutcome::Fail;
+        assert_eq!(skill_result(&ids, &checks), SkillSatisfiedState::Failed);
     }
 }

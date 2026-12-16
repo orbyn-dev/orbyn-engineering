@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
 import {
   MAX_TRANSCRIPT_BYTES, looksLikeTranscript, setTranscriptsApi, splitDrop, transcriptsApi, willBeTranscript,

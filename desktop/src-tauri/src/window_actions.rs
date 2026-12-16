@@ -1,5 +1,7 @@
 //! Native menu ownership, independent of the platform event loop.
 
+pub mod quit;
+
 #[derive(Debug, PartialEq)]
 pub enum Target<'a> {
     MainCommand(&'static str),
@@ -14,7 +16,11 @@ pub fn target<'a>(id: &str, focused: Option<&'a str>) -> Target<'a> {
         "new-thread" => Target::MainCommand("chat.new"),
         "check-updates" => Target::MainCommand("updates.check"),
         "toggle-sidebar" => Target::MainCommand("sidebar.toggle"),
+        // A viewer has no chat panes. Never reveal and change a background chat.
+        "toggle-focus" if focused == Some("main") => Target::MainCommand("focus.toggle"),
         "palette" => Target::MainCommand("commandPalette.toggle"),
+        "nav-back" => Target::MainCommand("navigation.back"),
+        "nav-forward" => Target::MainCommand("navigation.forward"),
         "speech-start" | "speech-stop" => Target::Responder,
         #[cfg(any(debug_assertions, feature = "devtools"))]
         "devtools" => focused.map_or(Target::None, Target::Window),
@@ -54,6 +60,16 @@ mod tests {
     }
 
     #[test]
+    fn focus_view_only_changes_the_foreground_chat_window() {
+        assert_eq!(
+            target("toggle-focus", Some("main")),
+            Target::MainCommand("focus.toggle")
+        );
+        assert_eq!(target("toggle-focus", Some("preview-61-62")), Target::None);
+        assert_eq!(target("toggle-focus", None), Target::None);
+    }
+
+    #[test]
     fn devtools_require_debug_or_an_explicit_tester_build() {
         let enabled = cfg!(any(debug_assertions, feature = "devtools"));
         for label in ["main", "preview-61-62"] {
@@ -77,6 +93,8 @@ mod tests {
                 ("check-updates", "updates.check"),
                 ("toggle-sidebar", "sidebar.toggle"),
                 ("palette", "commandPalette.toggle"),
+                ("nav-back", "navigation.back"),
+                ("nav-forward", "navigation.forward"),
             ] {
                 assert_eq!(target(id, focused), Target::MainCommand(command));
             }

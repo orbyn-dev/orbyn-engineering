@@ -308,7 +308,7 @@ impl Core {
             selection_reason: "mcp_skill_load".into(),
             delivery_route: "mcp".into(),
             observed_read_state: SkillReadState::VerifiedMcp,
-            obligations: Vec::new(),
+            obligations: verify_link::obligation_ids(skill_name),
             satisfied_state: SkillSatisfiedState::Unknown,
             recorded_at: now(),
         };

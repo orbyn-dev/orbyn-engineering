@@ -314,9 +314,9 @@ it("changes-loading: the header is usable at once and placeholder rows come only
   setup(() => new Promise<FileDiff[]>(() => undefined));
   await open();
   expect(screen.getByRole("status")).toHaveTextContent("Loading changes");
-  expect(document.querySelectorAll(".x2sk")).toHaveLength(0);
+  expect(document.querySelectorAll(".diff-placeholder")).toHaveLength(0);
   expect(screen.getByRole("button", { name: "View options" })).toBeEnabled();
-  await waitFor(() => expect(document.querySelectorAll(".x2sk")).toHaveLength(7), { timeout: 2000 });
+  await waitFor(() => expect(document.querySelectorAll(".diff-placeholder")).toHaveLength(7), { timeout: 2000 });
 });
 
 // changes-binary

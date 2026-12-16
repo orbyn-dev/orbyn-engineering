@@ -21,8 +21,16 @@
   margin: 0;
 }
 .ta-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-warnText) 12%, transparent);
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 1;
   color: var(--color-warnText);
 }
 .ta-title {
@@ -46,6 +54,7 @@
   max-height: 9em;
   overflow: auto;
   font-family: var(--font-mono, monospace);
+  font-variant-ligatures: none;
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

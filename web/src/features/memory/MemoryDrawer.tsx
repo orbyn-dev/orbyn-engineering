@@ -5,8 +5,9 @@ import type { MemoryStatus } from "../../generated/MemoryStatus";
 import type { UpdateMemoryInput } from "../../generated/UpdateMemoryInput";
 import { relativeTime } from "../../lib/format";
 import { toFailure } from "../../lib/useAsync";
-import { useUi, type ContextTab } from "../../product/state/ui";
-import { Button, Field, IconButton, Pill, type PillTone } from "../../ui/controls";
+import { navigate } from "../../product/state/route";
+import { Field, IconButton } from "../../ui/controls";
+import { NativeButton, StatusPill, type StatusPillTone } from "../../ui/native";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 
 export const statusLabel: Record<MemoryStatus, string> = {
@@ -15,10 +16,10 @@ export const statusLabel: Record<MemoryStatus, string> = {
   stale: "Stale",
 };
 
-export const statusTone: Record<MemoryStatus, PillTone> = {
-  approved: "accent",
-  pending: "warn",
-  stale: "info",
+export const statusTone: Record<MemoryStatus, StatusPillTone> = {
+  approved: "done",
+  pending: "waiting",
+  stale: "idle",
 };
 
 export function formatStamp(iso: string | null | undefined): string {
@@ -69,7 +70,7 @@ export function MemoryDrawer({
 
   const saveEdit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!onUpdate || busy) return;
+    if (!onUpdate || busy || readOnly) return;
     if (!title.trim()) {
       setError("Title cannot be empty.");
       return;
@@ -109,27 +110,32 @@ export function MemoryDrawer({
 
   const scopeText = entry.scope === "project" ? (projectName ? `This project (${projectName})` : "This project") : "Personal";
   const savedByText = entry.saved_by === "user" ? "You" : entry.saved_by;
+  const changes = [
+    { field: "Title", before: entry.title, after: title.trim() },
+    { field: "Lesson", before: entry.lesson, after: lesson.trim() },
+    { field: "Why", before: entry.why, after: why.trim() },
+  ].filter(({ before, after }) => before !== after);
 
   return (
     <aside className="mem-drawer" data-inline={inline || undefined} aria-label={entry.title}>
       <header className="mem-drawer-head">
         <div className="mem-drawer-title-wrap">
           <h2 className="mem-drawer-title">{entry.title}</h2>
-          <Pill tone={statusTone[entry.status]}>{statusLabel[entry.status]}</Pill>
+          <StatusPill tone={statusTone[entry.status]} label={statusLabel[entry.status]} />
         </div>
         <IconButton label="Close memory details" onClick={onClose} disabled={busy}>
-          <X size={16} aria-hidden />
+          <X size={16} strokeWidth={1.5} aria-hidden />
         </IconButton>
       </header>
 
       <div className="mem-drawer-body">
         {editing ? (
           <form className="mem-form" onSubmit={(event) => void saveEdit(event)}>
+            <p className="mem-row-meta">{scopeText} · Saved by {savedByText}</p>
             <Field label="Title">
               {(props) => (
                 <input
                   {...props}
-                  className="input"
                   type="text"
                   maxLength={200}
                   value={title}
@@ -141,7 +147,7 @@ export function MemoryDrawer({
               {(props) => (
                 <textarea
                   {...props}
-                  className="input mem-textarea"
+                  className="mem-textarea"
                   rows={4}
                   maxLength={2000}
                   value={lesson}
@@ -153,7 +159,7 @@ export function MemoryDrawer({
               {(props) => (
                 <textarea
                   {...props}
-                  className="input mem-textarea"
+                  className="mem-textarea"
                   rows={2}
                   maxLength={2000}
                   value={why}
@@ -161,18 +167,30 @@ export function MemoryDrawer({
                 />
               )}
             </Field>
+            {changes.length ? (
+              <details className="mem-preview-changes">
+                <summary>Preview changes ({changes.length})</summary>
+                {changes.map(({ field, before, after }) => (
+                  <section key={field}>
+                    <h3>{field}</h3>
+                    <p><b>Before</b> {before || "Empty"}</p>
+                    <p><b>After</b> {after || "Empty"}</p>
+                  </section>
+                ))}
+              </details>
+            ) : null}
             {error ? (
               <p className="field-error" role="alert">
                 {error}
               </p>
             ) : null}
             <div className="mem-drawer-actions">
-              <Button small onClick={() => setEditing(false)} disabled={busy}>
+              <NativeButton size="sm" variant="secondary" onClick={() => { setTitle(entry.title); setLesson(entry.lesson); setWhy(entry.why); setError(null); setEditing(false); }} disabled={busy}>
                 Cancel
-              </Button>
-              <Button small type="submit" tone="primary" busy={busy}>
+              </NativeButton>
+              <NativeButton size="sm" type="submit" variant="primary" busy={busy} disabled={readOnly}>
                 Save changes
-              </Button>
+              </NativeButton>
             </div>
           </form>
         ) : (
@@ -221,24 +239,24 @@ export function MemoryDrawer({
         <footer className="mem-drawer-foot">
           {entry.status === "pending" && onApprove && onDiscard ? (
             <>
-              <Button small onClick={() => void runAction(onDiscard)} disabled={busy}>
+              <NativeButton size="sm" variant="secondary" onClick={() => void runAction(onDiscard)} disabled={busy}>
                 Discard
-              </Button>
-              <Button small tone="primary" onClick={() => void runAction(onApprove)} busy={busy}>
+              </NativeButton>
+              <NativeButton size="sm" variant="primary" onClick={() => void runAction(onApprove)} busy={busy}>
                 Save
-              </Button>
+              </NativeButton>
             </>
           ) : (
             <>
               {onUpdate ? (
-                <Button small onClick={() => setEditing(true)} disabled={busy}>
+                <NativeButton size="sm" variant="secondary" onClick={() => setEditing(true)} disabled={busy}>
                   Edit
-                </Button>
+                </NativeButton>
               ) : null}
               {onForget ? (
-                <Button small tone="danger" onClick={() => onForget(entry)} disabled={busy}>
+                <NativeButton size="sm" variant="danger" onClick={() => onForget(entry)} disabled={busy}>
                   Forget
-                </Button>
+                </NativeButton>
               ) : null}
             </>
           )}
@@ -249,26 +267,24 @@ export function MemoryDrawer({
 }
 
 /**
- * Thread top-bar toggle for the right panel's inline Memory tab.
+ * Thread top-bar button to open the Memory view.
  */
 export function ThreadMemoryButton({
-  projectId: _projectId,
+  projectId,
   projectName: _projectName,
 }: {
   projectId: string;
   projectName?: string | null;
 }) {
-  const pressed = useUi((state) => state.panelOpen && (state.panelTab as string | null) === "memory");
   return (
-    <Button
-      small
-      tone="quiet"
+    <NativeButton
+      size="sm"
+      variant="ghost"
       className="mem-thread-btn"
-      icon={<Brain size={15} aria-hidden />}
-      aria-pressed={pressed}
-      onClick={() => useUi.getState().togglePanel("memory" as ContextTab)}
+      icon={<Brain size={15} strokeWidth={1.5} aria-hidden />}
+      onClick={() => navigate({ name: "memory", projectId })}
     >
       Memory
-    </Button>
+    </NativeButton>
   );
 }

@@ -321,8 +321,19 @@ export function limits(scenario: string, checkedAt: string): LimitsOverview {
     windows: [window("five_hour", "5 hours", 300, 41, 4800)],
   };
   const codex = (...windows: ReturnType<typeof window>[]) => ({ engine: "codex", checked_at: checkedAt, limits: {}, plan: null, windows });
+  const antigravity = () => ({
+    engine: "antigravity", checked_at: checkedAt, limits: {}, plan: "Google AI Pro",
+    windows: [
+      window("gemini_5h", "Gemini session", 300, 28, 5400),
+      window("gemini_weekly", "Gemini weekly", 10080, 19, 4 * 86_400),
+      window("claude_gpt_5h", "Claude and GPT session", 300, 54, 3600),
+      window("claude_gpt_weekly", "Claude and GPT weekly", 10080, 42, 4 * 86_400),
+    ],
+  });
   const weekly = window("secondary", "7 days", 10080, 62, 3 * 86_400);
   switch (scenario) {
+    case "limits-antigravity":
+      return { pooled: [], engines: [claude, codex(weekly), antigravity()], unavailable: [] };
     case "limits-near":
       return { pooled: [], engines: [claude, codex(window("primary", "5 hours", 300, 93, 38 * 60), weekly)], unavailable: [] };
     case "limits-reached":

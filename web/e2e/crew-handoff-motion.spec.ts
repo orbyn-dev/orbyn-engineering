@@ -22,8 +22,8 @@ type StreamWindow = Window & {
   current: ThreadBotsResponse;
 };
 
-async function openStrip(page: Page) {
-  await page.setViewportSize({ width: 1440, height: 900 });
+async function openDelegation(page: Page, initial = thread, width = 1440) {
+  await page.setViewportSize({ width, height: 900 });
   await page.addInitScript((initial) => {
     localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ welcomeDone: true, foldersNotice: false, projectFolders: true }));
     const host = window as unknown as StreamWindow;
@@ -31,6 +31,13 @@ async function openStrip(page: Page) {
     const original = window.fetch;
     window.fetch = async (input, init) => {
       const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
+      // The dev server shares its scenario across workers. Keep the capability
+      // coupled to this page's thread fixture even if another worker resets it.
+      if (path === "/api/info") {
+        const response = await original(input, init);
+        if (!response.ok) return response;
+        return Response.json({ ...await response.json(), crew_preview: true });
+      }
       // Force the supported per-thread SSE fallback and control individual frames.
       if (path === "/api/stream") return new Response(null, { status: 404 });
       if (path === "/api/crew/threads/t-done/bots") return Response.json(host.current);
@@ -50,20 +57,25 @@ async function openStrip(page: Page) {
         host.reactions.push([bot.dataset.botStripId, reaction, style.animationName, style.animationDuration, style.animationDelay].join(" "));
       }
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-reaction"] });
-  }, thread);
+  }, initial);
   await page.goto("/__mock/scenario/crew-goals?to=/%23/threads/t-done");
-  const strip = page.getByRole("group", { name: "Active bots" });
-  await expect(strip.getByRole("button", { name: "Lee · Queued" })).toBeVisible();
+  const card = page.getByRole("region", { name: "Delegated bots" });
+  const disclosure = card.getByRole("button", { name: /^Ada · Building/ });
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(card.getByRole("button", { name: /^Open Lee session/ })).toHaveCount(0);
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+  await expect(card.getByRole("button", { name: "Open Lee session · " + initial.bots[1]!.status_label, exact: true })).toBeVisible();
   await page.waitForFunction(() => !!(window as unknown as StreamWindow).channel);
-  return strip;
+  return card;
 }
 
-async function emit(page: Page, kind: "snapshot" | "update", seq: number, task: string, paused = false) {
-  const bots = structuredClone(thread.bots);
+async function emit(page: Page, kind: "snapshot" | "update", seq: number, task: string, paused = false, initial = thread) {
+  const bots = structuredClone(initial.bots);
   bots[0]!.status_label = "Building · " + seq;
   if (paused) Object.assign(bots[1]!, { state: "paused", status_label: "Waiting on you" });
   const event = {
-    ...thread, bots, timestamp: new Date(Date.now() + seq * 1000).toISOString(),
+    ...initial, bots, timestamp: new Date(Date.now() + seq * 1000).toISOString(),
     handoff: { task_id: task, sender_bot_id: "build-a", recipient_bot_id: "review-b" },
   };
   await page.evaluate(({ kind, event }) => {
@@ -72,37 +84,102 @@ async function emit(page: Page, kind: "snapshot" | "update", seq: number, task: 
     const frame = "event: " + kind + "\ndata: " + JSON.stringify(event) + "\n\n";
     host.channel!.enqueue(new TextEncoder().encode(frame));
   }, { kind, event });
-  await expect(page.locator('[data-bot-strip-id="build-a"]')).toHaveAccessibleName("Ada · Building · " + seq);
+  await expect(page.locator('[data-bot-strip-id="build-a"]')).toHaveAccessibleName("Open Ada session · Building · " + seq);
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
 const reactions = (page: Page) => page.evaluate(() => (window as unknown as StreamWindow).reactions.slice().sort());
 
-test("one live queue dispatch pairs a glance and delayed nod without changing the recipient status", async ({ page }) => {
+test("one live queue dispatch pairs a glance and delayed nod without changing the recipient status", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const strip = await openStrip(page);
+  const card = await openDelegation(page);
   await emit(page, "snapshot", 1, "historical");
   expect(await reactions(page)).toEqual([]);
+  const builder = card.getByRole("button", { name: /^Open Ada session/ }).locator(".bf-eyes");
+  await expect(builder).toHaveCSS("animation-name", "bf-type");
+  await expect(builder).toHaveCSS("animation-delay", "0.4s");
+  await expect(card.locator("[data-bot-strip-id] .bf-root")).toHaveCount(2);
+  await card.screenshot({ path: info.outputPath("crew-handoff.png") });
   await emit(page, "update", 2, "fresh");
-  const pair = ["build-a send bf-send 0.36s 0s", "review-b receive bf-nod 0.36s 0.28s"];
+  const pair = ["build-a send bf-send 0.2s 0s", "review-b receive bf-nod 0.18s 0.18s"];
   await expect.poll(() => reactions(page)).toEqual(pair);
-  await expect(strip.locator('[data-reaction="send"], [data-reaction="receive"]')).toHaveCount(0);
+  await expect(card.locator('[data-reaction="send"], [data-reaction="receive"]')).toHaveCount(0);
   await emit(page, "update", 3, "fresh");
   await emit(page, "snapshot", 4, "reconnected");
   expect(await reactions(page)).toEqual(pair);
-  await expect(strip.getByRole("button", { name: "Lee · Queued" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Open Lee session · Queued" })).toBeVisible();
 });
 
 for (const reason of ["hidden", "reduced motion", "blocked"] as const) {
   test("no partial handoff when recipient is unavailable or motion is suppressed · " + reason, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: reason === "reduced motion" ? "reduce" : "no-preference" });
-    const strip = await openStrip(page);
+    const card = await openDelegation(page);
     await emit(page, "snapshot", 1, "historical");
-    const recipient = strip.locator('[data-bot-strip-id="review-b"]');
+    const recipient = card.locator('[data-bot-strip-id="review-b"]');
     if (reason === "hidden") await recipient.evaluate((el) => { el.style.display = "none"; });
     await emit(page, "update", 2, "fresh", reason === "blocked");
     if (reason === "hidden") await recipient.evaluate((el) => { el.style.display = ""; });
-    await expect(recipient).toHaveAccessibleName(reason === "blocked" ? "Lee · Waiting on you" : "Lee · Queued");
+    await expect(recipient).toHaveAccessibleName(reason === "blocked" ? "Open Lee session · Waiting on you" : "Open Lee session · Queued");
     expect(await reactions(page)).toEqual([]);
+  });
+}
+
+const busyCrew: ThreadBotsResponse = {
+  ...thread,
+  bots: [
+    thread.bots[0]!,
+    { ...thread.bots[1]!, state: "executing", status_label: "Reviewing", queue_depth: 0 },
+    ...([
+      ["design-c", "Sasha", "designer", "Checking layout"],
+      ["test-d", "Min", "tester", "Testing"],
+      ["research-e", "Robin", "researcher", "Reading"],
+      ["arch-f", "Noor", "architect", "Planning"],
+      ["build-g", "Eli", "builder", "Editing"],
+      ["review-h", "Sam", "reviewer", "Checking accessibility"],
+    ] as const).map(([bot_id, bot_name, role, status_label]) => ({
+      ...thread.bots[0]!, bot_id, bot_name, role, status_label,
+    })),
+  ],
+};
+
+for (const width of [390, 1440]) {
+  test(`eight workers keep their faces and accessible states at ${width}px when motion changes`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const card = await openDelegation(page, busyCrew, width);
+    const faces = card.locator("[data-bot-strip-id] .bf-root");
+    const disclosure = card.getByRole("button", { name: /^Ada · Building/ });
+    await expect(disclosure).toHaveAccessibleName("Ada · Building · 8 working");
+    await expect(faces).toHaveCount(8);
+    for (const bot of busyCrew.bots) {
+      const row = card.getByRole("button", { name: `Open ${bot.bot_name} session · ${bot.status_label}`, exact: true });
+      await expect(row.locator(".bf-root")).toBeVisible();
+      await expect(row.locator(".bf-root")).toHaveAttribute("data-state", "working");
+    }
+    const checkWidth = async () => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await card.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    };
+    await checkWidth();
+    await faces.first().scrollIntoViewIfNeeded();
+    const movingFaces = () => faces.evaluateAll(nodes => nodes.filter(node =>
+      node.getAnimations({ subtree: true }).some(animation => animation.playState === "running")).length);
+    await expect.poll(movingFaces).toBe(1);
+    await emit(page, "snapshot", 1, "historical", false, busyCrew);
+    await emit(page, "update", 2, "paused", true, busyCrew);
+    await expect(disclosure).toHaveAccessibleName("Ada · Building · 2 · 7 working · 1 needs you");
+    const waiting = card.getByRole("button", { name: "Open Lee session · Waiting on you", exact: true });
+    await expect(waiting.locator(".bf-root")).toHaveAttribute("data-state", "waiting");
+    await expect(faces).toHaveCount(8);
+    await checkWidth();
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await emit(page, "update", 3, "resumed", false, busyCrew);
+    await expect(disclosure).toHaveAccessibleName("Ada · Building · 3 · 8 working");
+    await expect(card.getByRole("button", { name: "Open Lee session · Reviewing", exact: true }).locator(".bf-root"))
+      .toHaveAttribute("data-state", "working");
+    await expect(faces).toHaveCount(8);
+    await expect.poll(movingFaces).toBe(0);
+    expect(await reactions(page)).toEqual([]);
+    await checkWidth();
   });
 }

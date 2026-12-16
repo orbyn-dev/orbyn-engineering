@@ -27,13 +27,11 @@ async fn app(service: &Service) -> Value {
 }
 
 async fn until_can_apply(service: &Service) {
-    for _ in 0..500 {
-        if app(service).await["can_apply"] == true {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!("the shell's message never arrived");
+    support::poll_until(Duration::from_secs(5), || async {
+        (app(service).await["can_apply"] == true).then_some(())
+    })
+    .await
+    .expect("the shell's message never arrived");
 }
 
 #[tokio::test]
@@ -51,7 +49,11 @@ async fn shell_channel_survives_junk_and_install_holds_admission() {
     assert_eq!(app(&service).await["latest"], "99.0.0");
 
     let run = service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    support::poll_until(Duration::from_secs(5), || async {
+        (service.run_state(&thread).await == "running").then_some(())
+    })
+    .await
+    .expect("the run never started");
     let (code, body) = service
         .send(
             "/api/updates/app/download",
@@ -155,14 +157,9 @@ async fn a_check_failure_cannot_release_an_install_through_the_shell_channel() {
 }
 
 async fn wait_update_error(service: &Service, error: &str) -> Value {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let status = service.json("/api/updates").await;
-            if status["error"] == error || status["app"]["update_error"] == error {
-                return status;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    support::poll_until(Duration::from_secs(5), || async {
+        let status = service.json("/api/updates").await;
+        (status["error"] == error || status["app"]["update_error"] == error).then_some(status)
     })
     .await
     .expect("the shell's update failure never arrived")
@@ -204,13 +201,12 @@ async fn server_compares_a_release_manifest_and_keeps_it_when_it_disappears() {
         .await
         .expect("the manifest server never finished")
         .unwrap();
-    for _ in 0..500 {
-        if app(&service).await["latest"] == "99.0.0" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let status = app(&service).await;
+    let status = support::poll_until(Duration::from_secs(5), || async {
+        let status = app(&service).await;
+        (status["latest"] == "99.0.0").then_some(status)
+    })
+    .await
+    .expect("the manifest version never arrived");
     assert_eq!(status["latest"], "99.0.0");
     assert_eq!(status["notes"], "Big release");
     assert_eq!(status["can_apply"], false, "a server cannot replace itself");
@@ -279,7 +275,11 @@ async fn a_link_waits_for_the_window_and_arrives_as_a_route() {
         r#"{"type":"open_link","url":"orbyn://thread/t1"}"#,
     );
     say(&mut service, r#"{"type":"app_update_none"}"#);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    support::poll_until(Duration::from_secs(5), || async {
+        (app(&service).await["unconfigured"] == false).then_some(())
+    })
+    .await
+    .expect("the shell messages were not processed");
 
     let mut stream = service.get("/api/shell/events").send().await.unwrap();
     let mut seen = String::new();
@@ -308,14 +308,11 @@ async fn a_link_the_shell_took_is_acknowledged_once() {
 
     let line = json!({ "type": "open_link", "url": format!("orbyn://new/p1?ack={nonce}") });
     say(&mut service, &line.to_string());
-    let mut acknowledged = false;
-    for _ in 0..500 {
-        if service.json(&route).await["acknowledged"] == true {
-            acknowledged = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let acknowledged = support::poll_until(Duration::from_secs(5), || async {
+        (service.json(&route).await["acknowledged"] == true).then_some(())
+    })
+    .await
+    .is_some();
     assert!(acknowledged, "the shell's link never arrived");
     assert_eq!(service.json(&route).await, json!({ "acknowledged": false }));
 
@@ -469,12 +466,10 @@ async fn the_shell_hears_waiting_runs_and_leaves_archived_unread_out() {
         .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
     service.admit(&thread, "[approve]").await;
-    for _ in 0..500 {
-        if service.run_state(&thread).await == "awaiting_approval" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    support::poll_until(Duration::from_secs(5), || async {
+        (service.run_state(&thread).await == "awaiting_approval").then_some(())
+    })
+    .await;
     assert_eq!(service.run_state(&thread).await, "awaiting_approval");
     let seen = activity(&mut service, |line| {
         line["running"] == 1 && line["waiting"] == 1

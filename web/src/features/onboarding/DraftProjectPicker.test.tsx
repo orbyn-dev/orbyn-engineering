@@ -97,6 +97,16 @@ describe("DraftProjectPicker", () => {
     expect(option("Add project")).toBeVisible();
   });
 
+  it("distinguishes matching names by path, including for keyboard selection", () => {
+    const copy = { ...beta, name: alpha.name, path: "/work/second/alpha" };
+    const { input, onPick } = setup([alpha, copy]);
+    expect(screen.getAllByRole("option", { name: "Alpha" })[1]).toHaveAccessibleDescription(copy.path);
+    fireEvent.change(input, { target: { value: "second/alpha" } });
+    expect(input).toHaveAttribute("aria-activedescendant", option("Alpha").id);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onPick).toHaveBeenCalledWith(copy);
+  });
+
   it("moves the active row with the arrows and wraps around", () => {
     const { input } = setup();
     expect(option("Alpha")).toHaveAttribute("data-active", "true");

@@ -184,6 +184,8 @@
   opacity: 0;
 }
 .pd-hh.on .pd-ha,
+.pd-hh[data-hovered] .pd-ha,
+.pd-hh:hover .pd-ha,
 .pd-hh:focus-within .pd-ha {
   opacity: 1;
 }

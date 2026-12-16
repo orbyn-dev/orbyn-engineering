@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { applyCompletion, completeAt, resolveDir, type CompleteContext, type PathEntry } from "./completions";
 

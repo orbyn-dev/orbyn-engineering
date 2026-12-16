@@ -1,12 +1,10 @@
 # Account
 
 The optional Orbyn account's settings sync core: keeping a person's presentation and
-preference settings the same across their computers. `account/engine/` stages the local
-Engine device client (`ORBYN_ENGINE_URL` with the debug-only `engine-client` feature), and
-the Settings › Account UI lives in `web/src/features/account/`. In release builds the
-module stays inactive: `CoreConfig::account_gate` ships `Off`, under which
-`start_settings_sync` answers `account_disabled`, nothing is queued and no request goes
-anywhere. `LocalOnly` exists only in test and debug builds. The design is
+preference settings the same across their computers. The Settings › Account UI lives in
+`web/src/features/account/`. The release daemon with `engine-client` selects `On` and
+uses `ORBYN_ENGINE_URL` (default `https://api.orbyn.dev`). Under `Off` no settings
+sync runs. `LocalOnly` exists only in test and debug builds. The design is
 [docs/account.md](../../../../docs/account.md) and its
 [threat model](../../../../docs/account-threat-model.md); this group follows them exactly.
 
@@ -25,7 +23,7 @@ anywhere. `LocalOnly` exists only in test and debug builds. The design is
 | `changes` | The list of state-changing `/api/account` routes refused by Autopilot's N1 policy |
 | `codes` | The invite and emailed-code alphabet (30 symbols, no `0 O 1 I L U`) and input normalisation |
 | `digits` | Single-use, bounded-attempt, constant-time verification for the six-digit new-device sign-in code |
-| `engine` | Local Engine device client (`orbyn_device_client`, gated on `LocalOnly` and debug-only `engine-client`) |
+| `engine` | Engine device client (`orbyn_device_client`, gated on `engine-client`). `engine/compute` exchanges a trusted session for a read-only Compute snapshot |
 | `flow` | `AccountCenter`'s actions, the session, the one-use "Confirm it's you" confirmations (within ten minutes) and their `Confirmed` token |
 | `flow/approval` | A new device waiting for a trusted one (ten minutes on its own clock), the trusted side (list, refuse, let in), and the first-sync choice (combine, this computer's, the account's) |
 | `dev` | An in-memory stand-in for the Engine with throwaway accounts (debug and test builds only) |

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -17,6 +17,7 @@ let mock: MockApi;
 const prompts = () => wire().filter((call) => call.method === "POST" && call.path === `/api/threads/${THREAD}/runs`);
 const cancels = () => wire().filter((call) => call.method === "POST" && /^\/api\/runs\/[^/]+\/cancel$/.test(call.path));
 const write = vi.fn();
+const clear = vi.fn();
 let stop = () => undefined as void;
 
 const setup = () => {
@@ -30,16 +31,18 @@ const setup = () => {
 
 const chip = () => document.querySelector(".term-input-chip");
 const modeButton = (name: string) => within(screen.getByRole("group", { name: "Where Enter sends the line" })).getByRole("button", { name });
-const HINT_RUNS = "Enter runs · Shift+Enter new line · Tab complete · Ctrl+R history · Ctrl+/ mode";
-const HINT_SENDS = "Enter sends · Shift+Enter new line · Tab complete · Ctrl+R history · Ctrl+/ mode";
+const clearHint = () => (/mac/i.test(navigator.platform) ? "⌘K Clear" : "Ctrl+K Clear");
+const hintRuns = () => `↵ Run · ${clearHint()}`;
+const hintSends = () => `↵ Send · ${clearHint()}`;
 
 beforeEach(() => {
   write.mockReset();
+  clear.mockReset();
   // A long step keeps the run the editor starts alive, so Undo has a run to stop.
   mock = installMockFetch({ stepMs: 60_000 });
   useUi.setState({ toasts: [] });
   useConnection.setState({ offline: false, serviceDown: false });
-  stop = registerTerminal(KEY, { write, clear: vi.fn(), interrupt: vi.fn(), output: () => "", find: vi.fn(), onResults: () => () => undefined });
+  stop = registerTerminal(KEY, { write, clear, interrupt: vi.fn(), output: () => "", find: vi.fn(), onResults: () => () => undefined });
 });
 afterEach(() => {
   stop();
@@ -53,7 +56,7 @@ describe("plain English in the terminal input", () => {
     expect(field).toHaveAttribute("placeholder", "Type a command, or ask a question");
     expect(screen.getByRole("button", { name: /History/ })).toBeTruthy();
     expect(screen.getByText("Runs in the shell as typed. Nothing is sent to the engine.")).toBeTruthy();
-    expect(screen.getByText(HINT_RUNS)).toBeTruthy();
+    expect(screen.getByText(hintRuns())).toBeTruthy();
     expect(["Suggest", "Shell", "Engine"].map((name) => modeButton(name).getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
     // Ctrl+/ moves the switch on: Suggest, then Shell.
     fireEvent.keyDown(field, { key: "/", ctrlKey: true });
@@ -61,7 +64,7 @@ describe("plain English in the terminal input", () => {
     // A sentence in Shell mode is not offered to the engine: the note says so and Enter runs it as typed.
     await user.type(field, "why is it slow?");
     expect(screen.getByText("Runs in the shell as typed. Nothing is sent to Claude.")).toBeTruthy();
-    expect(chip()).toHaveTextContent("Shell");
+    expect(chip()).toBeNull();
     expect(document.querySelector(".term-input-prompt")).toHaveTextContent("$");
     await user.keyboard("{Enter}");
     expect(write).toHaveBeenCalledExactlyOnceWith("why is it slow?\r");
@@ -75,7 +78,7 @@ describe("plain English in the terminal input", () => {
     await user.type(field, "why does the npm test fail on the redirect test?");
     expect(chip()).toHaveTextContent("Prompt to Claude");
     expect(screen.getByText("Sending as a prompt to Claude (Sonnet). No command runs in the shell.")).toBeTruthy();
-    expect(screen.getByText(HINT_SENDS)).toBeTruthy();
+    expect(screen.getByText(hintSends())).toBeTruthy();
     // The sentence is set with a sparkle in place of the prompt character.
     expect(document.querySelector(".term-input-edit")).toHaveAttribute("data-engine", "true");
     expect(document.querySelector(".term-input-prompt svg")).not.toBeNull();
@@ -94,7 +97,7 @@ describe("plain English in the terminal input", () => {
     expect(field.value).toBe("why does the login test fail?");
     expect(screen.getByText("Reads like a question. Enter sends it as a prompt to Claude (Sonnet); Esc keeps it in the shell.")).toBeTruthy();
     expect(chip()).toHaveTextContent("Prompt to Claude");
-    expect(screen.getByText(HINT_SENDS)).toBeTruthy();
+    expect(screen.getByText(hintSends())).toBeTruthy();
     expect(prompts()).toHaveLength(0);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(prompts()).toHaveLength(1));
@@ -121,8 +124,7 @@ describe("plain English in the terminal input", () => {
   it("x-chat-suggest: offers one-click routing on the plain English suggestion chip vs Keep in shell, never auto-sending a shell command", async () => {
     const { field, user } = setup();
     await user.type(field, "git status");
-    expect(chip()?.tagName).toBe("SPAN");
-    expect(chip()).toHaveTextContent("Shell");
+    expect(chip()).toBeNull();
     expect(screen.queryByRole("button", { name: "Keep in shell" })).toBeNull();
 
     await user.clear(field);
@@ -132,8 +134,7 @@ describe("plain English in the terminal input", () => {
     expect(screen.getByRole("button", { name: "Keep in shell" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Keep in shell" }));
-    expect(chip()?.tagName).toBe("SPAN");
-    expect(chip()).toHaveTextContent("Shell");
+    expect(chip()).toBeNull();
     expect(prompts()).toHaveLength(0);
 
     await user.clear(field);
@@ -142,5 +143,22 @@ describe("plain English in the terminal input", () => {
     await waitFor(() => expect(prompts()).toHaveLength(1));
     expect(prompts()[0]?.body).toEqual({ prompt: "explain why login redirects home?", purpose: "terminal_proposal" });
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it("clears the terminal with Cmd+K on macOS and Ctrl+K elsewhere", () => {
+    const platform = vi.spyOn(navigator, "platform", "get");
+    platform.mockReturnValue("MacIntel");
+    const first = setup();
+    expect(screen.getByText("↵ Run · ⌘K Clear")).toBeTruthy();
+    fireEvent.keyDown(first.field, { key: "k", metaKey: true });
+    expect(clear).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    platform.mockReturnValue("Win32");
+    const second = setup();
+    expect(screen.getByText("↵ Run · Ctrl+K Clear")).toBeTruthy();
+    fireEvent.keyDown(second.field, { key: "k", ctrlKey: true });
+    expect(clear).toHaveBeenCalledTimes(2);
+    platform.mockRestore();
   });
 });

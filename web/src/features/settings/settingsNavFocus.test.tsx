@@ -27,7 +27,7 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
   it("reveals the chip that keyboard focus reaches, not only the open page", async () => {
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const last = within(nav).getByRole("link", { name: "Labs" });
+    const last = within(nav).getByRole("link", { name: "Account & usage" });
     vi.mocked(Element.prototype.scrollIntoView).mockClear();
     last.focus();
     // The browser scrolls a focused chip only when it is wholly outside the row; a chip the end of the row
@@ -36,21 +36,27 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
   });
 
-  it("shows every available destination once without a navigation disclosure", async () => {
-    render(<SettingsPage section="archive" onClose={() => undefined} />);
+  it("shows the six groups and the current group’s pages without mixing in history", async () => {
+    render(<SettingsPage section="chat" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).queryByRole("button", { name: "Advanced" })).toBeNull();
-    expect(within(nav).getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
-      "App & account", "Chat & history", "Projects & code review", "Agents & automation", "Connections & access", "Maintenance & experiments",
+    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
+      "General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage",
     ]);
-    const links = within(nav).getAllByRole("link").map((link) => link.textContent);
-    expect(new Set(links).size).toBe(links.length);
-    expect(links.filter((label) => label !== "Account" && label !== "Crew")).toEqual([
-      "General", "Appearance", "Keybindings", "About", "Chat", "Threads", "Archive", "Projects", "Source control",
-      "Diffs & pull requests", "Worktrees", "Providers", "Scheduled tasks", "Connections", "Tools and connectors",
-      "Browser", "Secrets", "Maintenance", "Labs",
-    ]);
-    expect(within(nav).getByRole("link", { name: "Archive" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Chat & Code" })).toHaveAttribute("aria-current", "page");
+    const details = screen.getByRole("navigation", { name: "Settings pages" });
+    expect(within(details).getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+    expect(within(details).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
+    expect(within(details).queryByRole("link", { name: "Worktrees" })).toBeNull();
+  });
+
+  it("opens Providers from Connections & access and keeps the Connections deep link", async () => {
+    render(<SettingsPage section="connections" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("link", { name: "Connections & access" })).toHaveAttribute("href", "#/settings/providers");
+    const pages = screen.getByRole("navigation", { name: "Settings pages" });
+    const connections = within(pages).getByRole("link", { name: "Connections" });
+    expect(connections).toHaveAttribute("href", "#/settings/connections");
+    expect(connections).toHaveAttribute("aria-current", "page");
   });
 
   it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {

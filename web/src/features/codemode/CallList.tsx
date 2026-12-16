@@ -2,6 +2,7 @@ import { Check, Loader2, Minus, X } from "lucide-react";
 import { useState } from "react";
 import "./codemode.css";
 import { callDuration } from "../../lib/format";
+import { NativeButton } from "../../ui/native";
 import { sizeLabel } from "./model";
 import type { CallStatus, CodeCall } from "./types";
 
@@ -74,7 +75,7 @@ export function CallList({ title, calls }: { title: string; calls: readonly Code
           <span className="ci" />
           <span className="cn">{HEAD + 1}</span>
           <span className="ct">…</span>
-          <button type="button" onClick={() => setAll(true)}>{rest} more calls · Show all</button>
+          <NativeButton variant="ghost" size="sm" className="cm-skip-btn" onClick={() => setAll(true)}>{rest} more calls · Show all</NativeButton>
           <span className="cd" />
         </div>
       ) : null}

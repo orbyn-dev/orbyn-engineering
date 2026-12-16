@@ -68,7 +68,8 @@ it("a second choice after the first answer, before the screen draws it, is not a
   await user.click(items[1]!);
   await act(async () => {
     answer();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.resolve();
+    await Promise.resolve();
     items[1]!.click();
   });
   await waitFor(() => expect(screen.getByRole("button", { name: "State: Closed" })).toBeVisible());

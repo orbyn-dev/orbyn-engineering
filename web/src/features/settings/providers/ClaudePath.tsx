@@ -5,7 +5,7 @@ import {
 } from "../../enginehost";
 import { toFailure } from "../../../lib/useAsync";
 import { useClaudeEnginePath, type ClaudeEnginePath } from "../../../product/engines/claudePath";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { HostChip } from "../engineHost/HostParts";
@@ -39,7 +39,7 @@ function PathChoice({ value, path, label, defaulted, disabled, choose }: {
       <span className={selected ? "set-radio on" : "set-radio"} aria-hidden />
       <span className="claude-path-label">
         <span className="setting-line-title">{label}</span>
-        {defaulted ? <span className="set-pill dot">Default</span> : null}
+        {defaulted ? <StatusPill tone="idle" label="Default" /> : null}
       </span>
     </div>
   );
@@ -146,11 +146,11 @@ export function ClaudePathBanner() {
 
   const actions: ReactNode[] = [];
   if (host.state === "version_mismatch" && update) {
-    actions.push(<Button key="update" small busy={busy} onClick={() => void updateApp()}>Update Orbyn</Button>);
+    actions.push(<NativeButton key="update" size="sm" busy={busy} onClick={() => void updateApp()}>Update Orbyn</NativeButton>);
   }
-  actions.push(<Button key="cli" small busy={busy} onClick={() => void switchToCli()}>Use Claude (CLI)</Button>);
+  actions.push(<NativeButton key="cli" size="sm" busy={busy} onClick={() => void switchToCli()}>Use Claude (CLI)</NativeButton>);
   if (host.state === "cant_start" && host.can_retry) {
-    actions.push(<Button key="retry" small busy={busy} onClick={() => void retry()}>Try again</Button>);
+    actions.push(<NativeButton key="retry" size="sm" busy={busy} onClick={() => void retry()}>Try again</NativeButton>);
   }
 
   return (

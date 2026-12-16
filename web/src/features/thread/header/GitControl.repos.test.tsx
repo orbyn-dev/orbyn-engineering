@@ -57,10 +57,10 @@ it("a multi-repository thread defaults to the primary and sends no repo_id for i
   const { branches, action } = spies();
   render(<GitActions thread={thread} />);
   expect(await chooser("app")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Git" }));
   await waitFor(() => expect(branches).toHaveBeenCalled());
   expect(branches.mock.calls.every((call) => call[2] === undefined)).toBe(true);
 
-  await user.click(screen.getByRole("button", { name: "Git" }));
   await user.click(screen.getByRole("menuitem", { name: "Commit" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Commit" }));
   await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
@@ -70,8 +70,8 @@ it("a multi-repository thread defaults to the primary and sends no repo_id for i
   await pickRepo(user, "app", "orbyn-planner");
   expect(await chooser("orbyn-planner")).toBeVisible();
   // The branch read for the Git menu is the chosen repository's: repo_id is the query of the read.
-  await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "planner")).toBe(true));
   await user.click(screen.getByRole("button", { name: "Git" }));
+  await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "planner")).toBe(true));
   await user.click(screen.getByRole("menuitem", { name: "Push" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Push" }));
   await waitFor(() => expect(action).toHaveBeenCalledTimes(2));

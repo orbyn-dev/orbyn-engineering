@@ -1,6 +1,10 @@
-/* The side panel's browser-style tab strip (Pass 582 #shell-right-tabs): 44px strip aligned with
-   the topbar, 30px tabs rising into the panel body, inline label and close button, and compact
+/* The side panel's floating pill tab strip (#eng2-right-sidebar): 44px rail aligned with
+   the topbar, 28px floating pill tabs, inline label and close button, and compact
    file-only title bar below. */
+.context,
+.tabpanel {
+  contain: layout style;
+}
 .ctx-strip {
   display: flex;
   flex: none;
@@ -9,24 +13,23 @@
   min-width: 0;
   height: var(--topbar-h);
   box-sizing: border-box;
-  padding: 0 8px;
+  padding: 0 6px;
   overflow: clip;
   background: var(--color-sidebar);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-divider);
 }
 .ctx-tabs {
   position: relative;
   display: flex;
   flex: 1 1 auto;
-  align-self: flex-end;
-  align-items: flex-end;
+  align-self: center;
+  align-items: center;
   gap: 2px;
   min-width: 0;
   height: 100%;
   box-sizing: border-box;
-  margin-bottom: -1px;
-  padding-top: 6px;
-  padding-bottom: 1px;
+  margin-bottom: 0;
+  padding: 0 2px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -38,44 +41,46 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex: 0 1 136px;
+  gap: 3px;
+  flex: 0 1 148px;
   min-width: 90px;
-  max-width: 164px;
-  height: clamp(26px, calc(var(--topbar-h) - 8px), 36px);
+  max-width: 176px;
+  height: 28px;
   box-sizing: border-box;
-  padding: 0 5px 0 9px;
+  padding: 0 4px 0 7px;
   border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 7px 7px 0 0;
+  border-radius: var(--radius-pill);
   color: var(--color-muted);
   font-size: var(--text-meta);
   white-space: nowrap;
   transition:
     background-color var(--m-fast) var(--m-io),
     border-color var(--m-fast) var(--m-io),
-    color var(--m-fast) var(--m-io);
+    color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io);
 }
 .ctx-tab:hover:not([data-selected]) {
+  border-color: var(--color-divider);
   background: var(--color-hover);
-  color: var(--color-textSoft);
+  color: var(--color-text);
 }
+/* Selection must keep the slot width used by overflow and drag positioning. */
 .ctx-tab[data-selected] {
   z-index: 1;
-  height: clamp(27px, calc(var(--topbar-h) - 7px), 37px);
-  margin-bottom: -1px;
-  border-color: var(--color-borderStrong);
-  background: var(--color-background);
+  border-color: var(--color-border);
+  background: var(--color-surface);
   color: var(--color-text);
+  font-weight: 500;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-shadow) 28%, transparent);
 }
 .ctx-tab-btn {
   display: inline-flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   height: 100%;
-  padding: 0 0 1px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -104,7 +109,7 @@
   height: 16px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
@@ -156,26 +161,44 @@
   cursor: pointer;
   transition:
     background-color var(--m-fast) var(--m-io),
+    border-color var(--m-fast) var(--m-io),
     color var(--m-fast) var(--m-io);
 }
 .ctx-add,
-.ctx-more,
 .ctx-end .icon-btn {
   flex-shrink: 0;
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   color: var(--color-muted);
 }
-.ctx-add:hover,
-.ctx-more:hover {
-  background: var(--color-hover);
+.ctx-more {
+  flex-shrink: 0;
+  height: 28px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-sunken);
   color: var(--color-textSoft);
+  font-weight: 500;
+}
+.ctx-add:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.ctx-more:hover {
+  border-color: var(--color-borderStrong);
+  background: var(--color-hover);
+  color: var(--color-text);
 }
 .ctx-add[data-open],
-.ctx-more[data-open],
 .ctx-end .icon-btn[data-open],
 .ctx-end .icon-btn[aria-pressed="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.ctx-more[data-open] {
+  border-color: var(--color-borderStrong);
   background: var(--color-selected);
   color: var(--color-text);
 }
@@ -209,7 +232,7 @@
   width: 1px;
   height: 14px;
   margin: 0 4px 0 2px;
-  background: var(--color-border);
+  background: var(--color-divider);
 }
 /* The compact title bar for open file tabs: subtitle, Read-only/Unsaved, and Save. */
 .ctx-title {
@@ -221,8 +244,8 @@
   height: 32px;
   padding: 0 8px 0 14px;
   overflow: hidden;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-background);
+  border-bottom: 1px solid var(--color-divider);
+  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-nav);
 }
@@ -246,6 +269,10 @@
   .ctx-strip,
   .ctx-end {
     gap: 8px;
+  }
+  .ctx-tab-close {
+    width: 22px;
+    height: 22px;
   }
   .ctx-add::after,
   .ctx-more::after,
@@ -274,49 +301,92 @@
 }
 .ctx-ins {
   position: absolute;
-  bottom: 3px;
+  top: 50%;
   width: 2px;
-  height: 24px;
+  height: 22px;
   border-radius: 2px;
   background: var(--color-text);
+  transform: translateY(-50%);
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ctx-tab[data-shifted] {
+  .ctx-tab,
+  .ctx-tab[data-shifted],
+  .ctx-tab-close,
+  .ctx-tab-close > svg,
+  .ctx-add,
+  .ctx-more {
     transition: none;
   }
 }
-/* The side panel with no tab open: what it is, how to add one, the three most used choices. */
+/* The side panel with no tab open: calm centered layout, subtle rounded icon badge, heading,
+   optional 1-line hint, and wrapping quick-open pill buttons. */
 .panel-empty {
   display: flex;
   flex: 1;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 24px;
+  gap: 10px;
+  padding: 28px 20px;
   color: var(--color-muted);
   font-size: var(--text-nav);
   text-align: center;
+}
+.panel-empty > svg {
+  width: 20px;
+  height: 20px;
+  padding: 10px;
+  box-sizing: content-box;
+  margin-bottom: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+  color: var(--color-muted);
 }
 .panel-empty h4 {
   margin: 0;
   color: var(--color-text);
   font-size: var(--text-body);
   font-weight: 600;
+  line-height: 1.35;
+}
+.panel-empty p {
+  margin: 0;
+  max-width: 260px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.panel-empty-hint {
+  margin: 0;
+  max-width: 280px;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  line-height: 1.45;
 }
 .panel-empty-choices {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   justify-content: center;
-  margin-top: 4px;
+  max-width: 280px;
+  margin-top: 6px;
 }
-/* A docked panel's strip (when not a reading floating drawer) or a maximised panel's strip sits under the floating
-   title bar's end (environment pill, waiting count): its buttons stop short of it, and when maximised under a
-   collapsed or reading floating title bar its tabs clear the leading title-bar buttons. */
-:is(:root:not([data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"], .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]):not(:has(> .drawer-head)) > .ctx-strip {
-  padding-right: max(8px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+.panel-empty-choices .btn {
+  border-color: var(--color-border);
+  background: var(--color-sunken);
+  font-weight: 500;
+}
+.panel-empty-choices .btn:hover:not(:disabled) {
+  border-color: var(--color-borderStrong);
+  background: var(--color-hover);
+}
+:root:not([data-window-frame="windows"], [data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"]:not([data-maximized]) {
+  margin-top: var(--titlebar-h);
+}
+.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
+  padding-right: max(6px, calc(var(--bar-end-w, 0px) + 14px + 6px));
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
   padding-left: max(8px, var(--bar-lead, 0px));

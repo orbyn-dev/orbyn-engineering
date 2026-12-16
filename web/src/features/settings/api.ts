@@ -15,6 +15,12 @@ import type {
   Thread,
 } from "../../api/types";
 import type { BrowserProfile } from "../../generated/BrowserProfile";
+import type { CodexAuthStartRequest } from "../../generated/CodexAuthStartRequest";
+import type { CodexAuthStatus } from "../../generated/CodexAuthStatus";
+import type { CodexManagedRuntimeStatus } from "../../generated/CodexManagedRuntimeStatus";
+import type { CodexMcpOauthRequest } from "../../generated/CodexMcpOauthRequest";
+import type { CodexMcpOauthResponse } from "../../generated/CodexMcpOauthResponse";
+import type { CustomEngine } from "../../generated/CustomEngine";
 import type { AcpNativeSessionImported } from "../../generated/AcpNativeSessionImported";
 import type { AcpNativeSessionPage } from "../../generated/AcpNativeSessionPage";
 import type { AcpSessionCapabilities } from "../../generated/AcpSessionCapabilities";
@@ -154,6 +160,90 @@ export function removeRegistryEntry(id: string) {
   return request("DELETE", `/api/acp/registry/${q(id)}`);
 }
 
+export interface AcpAuthVar {
+  name: string;
+  label?: string;
+  secret: boolean;
+  optional: boolean;
+}
+
+export interface AcpAuthMethod {
+  id: string;
+  name: string;
+  description?: string;
+  kind: "agent" | "terminal" | "env_var";
+  args?: string[];
+  vars?: AcpAuthVar[];
+}
+
+export interface AcpAgentAuthStatus {
+  agent_id: string;
+  methods: AcpAuthMethod[];
+  can_logout: boolean;
+  can_configure_providers: boolean;
+  saved_secret_keys: string[];
+}
+
+export type AcpAgentAuthLoginInput =
+  | { type: "env_var"; method_id?: string; vars: Record<string, string> }
+  | { type: "agent"; method_id: string }
+  | { type: "terminal"; method_id?: string };
+
+export interface AcpAgentAuthLoginResult {
+  agent_id: string;
+  status: string;
+  auth_url?: string;
+  message?: string;
+  command?: string;
+  args?: string[];
+  saved_secret_keys?: string[];
+}
+
+export interface AcpAgentAuthLogoutResult {
+  agent_id: string;
+  logged_out: boolean;
+  cleared_keys?: string[];
+}
+
+export interface AcpAgentProvider {
+  id: string;
+  name?: string | null;
+  enabled?: boolean;
+  configured?: boolean;
+}
+
+export interface AcpAgentProvidersResponse {
+  providers: AcpAgentProvider[];
+}
+
+export function updateRegistryEntry(id: string) {
+  return request<CustomEngine>("POST", `/api/acp/registry/${q(id)}/update`);
+}
+
+export function acpAgentAuthStatus(id: string, signal?: AbortSignal) {
+  return request<AcpAgentAuthStatus>("GET", `/api/acp/registry/${q(id)}/auth`, undefined, signal);
+}
+
+export function acpAgentAuthLogin(id: string, body: AcpAgentAuthLoginInput) {
+  return request<AcpAgentAuthLoginResult>("POST", `/api/acp/registry/${q(id)}/auth/login`, body);
+}
+
+export function acpAgentAuthLogout(id: string) {
+  return request<AcpAgentAuthLogoutResult>("POST", `/api/acp/registry/${q(id)}/auth/logout`);
+}
+
+export function listAcpAgentProviders(id: string, signal?: AbortSignal) {
+  return request<AcpAgentProvidersResponse>("GET", `/api/acp/registry/${q(id)}/providers`, undefined, signal);
+}
+
+export function setAcpAgentProvider(id: string, body: { provider_id: string; config?: Record<string, unknown> }) {
+  return request<AcpAgentProvidersResponse>("POST", `/api/acp/registry/${q(id)}/providers/set`, body);
+}
+
+export function disableAcpAgentProvider(id: string, body: { provider_id: string }) {
+  return request<AcpAgentProvidersResponse>("POST", `/api/acp/registry/${q(id)}/providers/disable`, body);
+}
+
 export function readTriagePlaybook() {
   return request<TriagePlaybook>("GET", "/api/triage/playbook");
 }
@@ -180,7 +270,7 @@ export function deleteNativeSession(engineId: string, body: { project_id: string
   return request("POST", `/api/engines/${q(engineId)}/native-sessions/delete`, body, signal);
 }
 
-export { ApiFailure, NETWORK_ERROR, api, authHeaders } from "../../api/client";
+export { ApiFailure, NETWORK_ERROR, api, authHeaders, request } from "../../api/client";
 export { serviceUrl } from "../../api/origin";
 export { semStatus } from "../../api/sem";
 export { inDesktopApp, onShellChange } from "../../api/shell";
@@ -254,4 +344,28 @@ export interface ResetAppResult {
 /** Erases local app data (threads, Crew teams, saved settings and caches) without touching code folders on disk. */
 export function resetAppData(confirm: string) {
   return request<ResetAppResult>("POST", "/api/settings/reset-app", { confirm });
+}
+
+export function codexAuthStatus(engineId: string, signal?: AbortSignal): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("GET", `/api/engines/${q(engineId)}/codex-auth`, undefined, signal);
+}
+
+export function startCodexAuth(engineId: string, body: CodexAuthStartRequest): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/start`, body);
+}
+
+export function cancelCodexAuth(engineId: string): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/cancel`);
+}
+
+export function logoutCodexAuth(engineId: string): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/logout`);
+}
+
+export function startCodexMcpOauth(engineId: string, body: CodexMcpOauthRequest): Promise<CodexMcpOauthResponse> {
+  return request<CodexMcpOauthResponse>("POST", `/api/engines/${q(engineId)}/codex-auth/mcp-oauth`, body);
+}
+
+export function installManagedCodex(engineId: string): Promise<CodexManagedRuntimeStatus> {
+  return request<CodexManagedRuntimeStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/install-managed`);
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { invoiceOutcomeLog } from "../../../../mock/fixtures";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../../api/types";

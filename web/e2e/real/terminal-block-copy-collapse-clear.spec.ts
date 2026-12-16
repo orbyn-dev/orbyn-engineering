@@ -132,20 +132,22 @@ test("Collapse and Collapse all fold the blocks and Expand opens them again", as
   const two = await card(page, "echo G17_FOLD_TWO");
   await expect(one.locator(".cb-out")).toContainText("G17_FOLD_ONE");
 
-  await one.getByRole("button", { name: "Collapse", exact: true }).click();
+  await menuItem(page, one, "Collapse");
   await expect(one.locator(".cb-out")).toHaveCount(0);
-  await expect(one.getByRole("button", { name: "Expand", exact: true })).toBeVisible();
   await expect(two.locator(".cb-out")).toContainText("G17_FOLD_TWO");
-  await one.getByRole("button", { name: "Expand", exact: true }).click();
+  await menuItem(page, one, "Expand");
   await expect(one.locator(".cb-out")).toContainText("G17_FOLD_ONE");
 
   await menuItem(page, two, "Collapse all");
   await expect(one.locator(".cb-out")).toHaveCount(0);
   await expect(two.locator(".cb-out")).toHaveCount(0);
-  await expect(one.getByRole("button", { name: "Expand", exact: true })).toBeVisible();
-  await expect(two.getByRole("button", { name: "Expand", exact: true })).toBeVisible();
   // The service keeps both blocks: collapsing is the page's own state.
   expect((await listBlocks()).blocks.map((kept) => kept.command)).toEqual(expect.arrayContaining(["echo G17_FOLD_ONE", "echo G17_FOLD_TWO"]));
+  await menuItem(page, one, "Expand");
+  await expect(one.locator(".cb-out")).toContainText("G17_FOLD_ONE");
+  await expect(two.locator(".cb-out")).toHaveCount(0);
+  await menuItem(page, two, "Expand");
+  await expect(two.locator(".cb-out")).toContainText("G17_FOLD_TWO");
 });
 
 test("Send to agent carries the hidden-value mark on its chip and neither key text", async ({ page }) => {

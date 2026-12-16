@@ -3,7 +3,6 @@ import type { BotSessionState } from "../../../generated/BotSessionState";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { FlowSubagentRow } from "../../../generated/FlowSubagentRow";
 import type { FlowSubagents } from "../../../generated/FlowSubagents";
-import type { ThreadPostRequest } from "../../../generated/ThreadPostRequest";
 
 export interface BotToolCallItem {
   id: string;
@@ -18,9 +17,6 @@ export interface BotToolCallItem {
  * `active_tool_calls`, `last_error`, `last_summary`).
  */
 export type DelegatedBotSummaryExt = DelegatedBotSummary;
-
-/** Additive direct-bot channel post payload with deterministic `target_bot_id` steering. */
-export type DirectBotPostRequest = ThreadPostRequest;
 
 export interface BotSessionPanelProps {
   bot: DelegatedBotSummaryExt;

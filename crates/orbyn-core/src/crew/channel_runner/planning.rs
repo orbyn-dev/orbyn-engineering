@@ -57,7 +57,8 @@ impl Core {
     ) -> Option<String> {
         let is_team_or_worker = self.chief_of_staff_context(thread).is_some()
             || self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .active_by_child
@@ -123,7 +124,8 @@ impl Core {
             (None, Vec::new(), prompt)
         } else {
             let runs = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let run = runs.active_by_child.get(&thread.id)?;
@@ -368,7 +370,8 @@ fn advice_with_stack(
     if let Some(model) = fixture(&text, &combined_paths) {
         result = replay(model, words(&text).any(|w| w == "offline"), &mut checks);
     }
-    // Use the 50-skill obligation manifest + RepoStackProfile + TaskComplexityTier token budget,
+    let requested = crate::crew::skills::requested_skills(&text, selected);
+    // Combine the current profile with reviewed obligations and the tier budget,
     // deduplicating by skill_name across changed_obligations and select_skill_obligations
     // while enforcing the active tier's max skill and token caps.
     let skill_plan = select_skill_obligations(&SkillSelectionInput {
@@ -377,7 +380,7 @@ fn advice_with_stack(
         owned_paths: paths,
         diff_paths,
         stack,
-        explicit_skills: &[],
+        explicit_skills: &requested,
     });
     let changed = changed_obligations(&combined_paths);
     let max_skills = skill_plan.tier.max_skills();
@@ -401,6 +404,21 @@ fn advice_with_stack(
             used_skills += 1;
             used_tokens = used_tokens.saturating_add(cost);
             checks.insert((skill, check));
+        }
+    }
+
+    // A new profile skill needs no compiled rule. Give it a bounded load hint
+    // without interpreting its frontmatter or injecting its prose.
+    for name in &requested {
+        if used_skills >= max_skills || used_tokens.saturating_add(300) > token_budget {
+            break;
+        }
+        if crate::crew::skills::lookup_skill(name).is_none() {
+            result.push_str("- ");
+            result.push_str(name);
+            result.push_str(" — load the current skill before applying its guidance.\n");
+            used_skills += 1;
+            used_tokens += 300;
         }
     }
 
@@ -438,6 +456,17 @@ fn advice_with_stack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn planning_discovers_only_current_profile_skills_and_caps_the_hints() {
+        let names: Vec<_> = (0..10).map(|i| format!("future-check-{i}")).collect();
+        let task = names.join(" ");
+        let message = advice(&task, None, &[], &names).unwrap();
+        assert!(message.contains("future-check-0"));
+        assert!(message.matches("load the current skill").count() <= 6);
+        let removed = advice(&task, None, &[], &[]).unwrap_or_default();
+        assert!(!removed.contains("future-check-"));
+    }
 
     #[test]
     fn replay_shows_computed_outcomes_and_only_names_allowed_skills() {

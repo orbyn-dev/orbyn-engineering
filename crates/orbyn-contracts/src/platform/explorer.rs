@@ -82,7 +82,19 @@ pub struct ExplorerDirty {
 }
 
 wire! {
+pub struct SetCheckoutStage {
+    /// One literal, checkout-relative file. Never a Git pathspec or a directory.
+    pub path: String,
+    pub staged: bool,
+}
+}
+
+wire! {
 pub struct ExplorerWorktree {
+    /// Opaque directory identity. Code echoes this on every request and reopens on change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checkout_revision: Option<String>,
     /// Opaque and stable for the path. The only way to name this worktree in a route.
     pub id: String,
     /// Absolute path, for display.

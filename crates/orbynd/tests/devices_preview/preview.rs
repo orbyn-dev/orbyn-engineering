@@ -125,21 +125,25 @@ fn slow_page(hold: Duration) -> u16 {
 
 const REFUSED: &str = "Nothing is listening on this port. The dev server may have stopped.";
 
-#[tokio::test]
-async fn a_page_nobody_answers_is_failed_with_its_reason_and_an_error_status_is_not() {
-    let Some(env) = support::browser_env(&[]) else {
-        return;
-    };
-    let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
+async fn setup_browser(dir: &TempDir, env: Vec<(String, String)>) -> (Service, String) {
+    setup(
+        dir,
         Options {
             env,
             ..Options::default()
         },
         "codex",
     )
-    .await;
+    .await
+}
+
+#[tokio::test]
+async fn a_page_nobody_answers_is_failed_with_its_reason_and_an_error_status_is_not() {
+    let Some(env) = support::browser_env(&[]) else {
+        return;
+    };
+    let dir = TempDir::new();
+    let (service, thread) = setup_browser(&dir, env).await;
     let port = serve_page();
     let base = format!("/api/threads/{thread}/previews");
     let (code, tab) = service
@@ -189,15 +193,7 @@ async fn an_agent_is_told_when_a_page_does_not_load() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let (code, _) = service
         .patch(&thread, json!({ "permission_mode": "full_access" }))
         .await;
@@ -266,15 +262,7 @@ async fn a_killed_service_leaves_no_browser_behind() {
         return;
     };
     let dir = TempDir::new();
-    let (mut service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (mut service, thread) = setup_browser(&dir, env).await;
     let port = serve_page();
     let (code, tab) = service
         .send(
@@ -298,15 +286,7 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let port = serve_page();
     let slow = slow_page(Duration::from_secs(2));
     // Held far longer than the stop is allowed to take, so only a real interruption can pass.
@@ -332,8 +312,12 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
     };
     // While the page is held, the tab says it is loading; once it answers, it is idle.
     let (answered, listed) = tokio::join!(go(slow, "answers"), async {
-        tokio::time::sleep(Duration::from_millis(800)).await;
-        service.json(&base).await
+        support::poll_until(Duration::from_secs(2), || async {
+            let listed = service.json(&base).await;
+            (listed[0]["load"] == "loading").then_some(listed)
+        })
+        .await
+        .unwrap_or_else(|| panic!("tab never entered loading state"))
     });
     assert_eq!(listed[0]["load"], "loading", "{listed}");
     assert_eq!(answered.0, 200);
@@ -342,7 +326,11 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
     // Stop ends a load that is still going and leaves the tab idle, with no error.
     let started = std::time::Instant::now();
     let (navigated, stopped) = tokio::join!(go(held, "again"), async {
-        tokio::time::sleep(Duration::from_millis(800)).await;
+        support::poll_until(Duration::from_secs(5), || async {
+            (service.json(&base).await[0]["load"] == "loading").then_some(())
+        })
+        .await
+        .expect("tab never entered loading state");
         let (code, body) = service.send(&format!("{base}/{id}/stop"), json!({})).await;
         assert_eq!(code, 200, "{body}");
         body
@@ -357,6 +345,23 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
     assert_eq!(stopped["load"], "idle", "{stopped}");
     assert!(stopped.get("load_error").is_none(), "{stopped}");
     service.stop().await;
+}
+
+async fn wait_first_recorded_frame(dir: &TempDir, tab_id: &str) {
+    let root = dir.path().join("data/browser-artifacts");
+    let prefix = format!("{tab_id}-");
+    support::poll_until(Duration::from_secs(10), || async {
+        std::fs::read_dir(&root)
+            .ok()?
+            .flatten()
+            .find(|entry| {
+                entry.file_name().to_string_lossy().starts_with(&prefix)
+                    && entry.path().join("000000.jpg").is_file()
+            })
+            .map(|_| ())
+    })
+    .await
+    .expect("no recorded frame was written");
 }
 
 async fn next_frame<S>(socket: &mut S) -> String
@@ -555,15 +560,7 @@ async fn a_tab_streams_frames_and_a_person_must_take_it_to_click() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let port = serve_page();
     let base = format!("/api/threads/{thread}/previews");
     let (code, tab) = service
@@ -604,7 +601,7 @@ async fn a_tab_streams_frames_and_a_person_must_take_it_to_click() {
     assert_eq!(code, 204, "{body}");
     let changed = next_frame(&mut socket).await;
     assert_ne!(changed, first, "the click changed the page");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_first_recorded_frame(&dir, id).await;
 
     let stop = service
         .client
@@ -688,12 +685,10 @@ async fn a_tab_streams_frames_and_a_person_must_take_it_to_click() {
     // The profile folder goes once the browser's process has ended, which a loaded
     // machine can put after the close request, so wait for it within a deadline.
     let profiles = dir.path().join("data/preview-profiles").join(id);
-    for _ in 0..300 {
-        if !profiles.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    support::poll_until(Duration::from_secs(30), || async {
+        (!profiles.exists()).then_some(())
+    })
+    .await;
     assert!(!profiles.exists(), "the profile goes with the tab");
     service.stop().await;
 }
@@ -704,15 +699,7 @@ async fn an_agent_records_a_page_in_its_own_tab() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let (code, _) = service
         .patch(&thread, json!({ "permission_mode": "full_access" }))
         .await;
@@ -744,7 +731,7 @@ async fn an_agent_records_a_page_in_its_own_tab() {
     let listed = call("orbyn_preview_list", json!({})).await;
     assert_eq!(listed[0]["id"], id.as_str());
     call("orbyn_preview_recording_start", json!({ "tab_id": id })).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    wait_first_recorded_frame(&dir, &id).await;
     let done = call("orbyn_preview_recording_stop", json!({ "tab_id": id })).await;
     assert!(done["frames"].as_u64().unwrap() >= 1, "{done}");
     let moved = call(
@@ -796,15 +783,7 @@ async fn a_page_is_read_and_driven_by_an_agent() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let (code, _) = service
         .patch(&thread, json!({ "permission_mode": "full_access" }))
         .await;
@@ -1131,14 +1110,12 @@ async fn servers_are_those_running_from_the_checkout_and_only_they_can_be_stoppe
             .find(|row| row["pid"] == pid)
             .cloned()
     };
-    let mut listed = serde_json::Value::Null;
-    for _ in 0..200 {
-        listed = service.json(&path).await;
-        if row_of(&listed, inside.id()).is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let listed = support::poll_until(Duration::from_secs(10), || async {
+        let listed = service.json(&path).await;
+        row_of(&listed, inside.id()).map(|_| listed)
+    })
+    .await
+    .expect("server did not appear");
     let row = row_of(&listed, inside.id()).unwrap_or_else(|| panic!("{listed}"));
     assert_eq!(row["in_checkout"], true);
     assert!(row_of(&listed, outside.id()).is_none(), "{listed}");
@@ -1164,15 +1141,7 @@ async fn a_tab_is_shown_as_asked_and_reads_an_element() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let port = serve_page();
     let base = format!("/api/threads/{thread}/previews");
     let (code, tab) = service
@@ -1232,15 +1201,7 @@ async fn a_named_profile_outlives_its_tab_and_holds_one_at_a_time() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let port = serve_page();
     let url = format!("http://127.0.0.1:{port}/");
     let base = format!("/api/threads/{thread}/previews");
@@ -1284,15 +1245,11 @@ async fn a_named_profile_outlives_its_tab_and_holds_one_at_a_time() {
     // ends, so a clear that races the close is retried inside a deadline: the route
     // answers 500 while the folder is still held.
     let clear = format!("/api/browser-profiles/{id}/clear");
-    let mut code = None;
-    for _ in 0..300 {
+    let code = support::poll_until(Duration::from_secs(30), || async {
         let (status, _) = service.send(&clear, json!({})).await;
-        code = Some(status);
-        if status == 204 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+        (status == 204).then_some(status)
+    })
+    .await;
     assert_eq!(code, Some(204), "the profile folder stayed held");
     assert!(!folder.exists());
     assert_eq!(
@@ -1317,15 +1274,7 @@ async fn a_crashed_browser_comes_back_on_its_page() {
         return;
     };
     let dir = TempDir::new();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env,
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
+    let (service, thread) = setup_browser(&dir, env).await;
     let port = serve_page();
     let base = format!("/api/threads/{thread}/previews");
     let (code, tab) = service
@@ -1342,17 +1291,14 @@ async fn a_crashed_browser_comes_back_on_its_page() {
     next_frame(&mut socket).await;
     kill_browser(id);
     // The page didn't change, so only a working browser proves it came back.
-    let mut working = false;
-    for _ in 0..300 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+    let working = support::poll_until(Duration::from_secs(60), || async {
         let (code, reloaded) = service
             .send(&format!("{base}/{id}/reload"), json!({}))
             .await;
-        if code == 200 {
-            working = reloaded["crashed"] == false;
-            break;
-        }
-    }
+        (code == 200).then(|| reloaded["crashed"] == false)
+    })
+    .await
+    .unwrap_or(false);
     assert!(working, "the browser never came back");
     service.stop().await;
 }

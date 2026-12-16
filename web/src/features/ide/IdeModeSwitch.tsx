@@ -1,72 +1,43 @@
-import { Maximize2 } from "lucide-react";
-import { useIdeMode } from "./ideModeStore";
+import { NativeButton } from "../../ui/native";
+import { effectiveMode, useIdeMode } from "./ideModeStore";
+import { chatDrop } from "./tools/chatDrop";
 import "./ideMode.css";
 
-const DEFAULT_UNAVAILABLE_NOTICE =
-  "IDE mode needs the Orbyn desktop IDE shell. Your ADE workspace stays ready here.";
-
-/** Top-chrome ADE | IDE mode switch, docked expand button, and unavailable fallback notice. */
+/** The bridge keeps its wire values. Both hosts use the same workspace labels. */
 export function IdeModeSwitch() {
-  const status = useIdeMode((state) => state.status);
-  const fallbackOpen = useIdeMode((state) => state.fallbackOpen);
+  const mode = useIdeMode(effectiveMode);
   const busy = useIdeMode((state) => state.busy);
   const setMode = useIdeMode((state) => state.setMode);
-  const dismissFallback = useIdeMode((state) => state.dismissFallback);
 
-  const inIde = Boolean(status?.available && status.mode === "ide");
-  const docked = Boolean(inIde && status?.dock === "docked");
-  const notice = status?.reason || DEFAULT_UNAVAILABLE_NOTICE;
-
+  const inIde = mode === "ide";
   return (
-    <>
-      {docked ? (
-        <button
-          type="button"
-          className="ide-expand-btn"
-          title="Expand to ADE"
-          disabled={busy}
-          onClick={() => void setMode("ade")}
-        >
-          <Maximize2 size={12} aria-hidden />
-          <span>Expand to ADE</span>
-        </button>
-      ) : null}
       <div className="ide-mode-switch" role="group" aria-label="Workspace mode">
-        <button
-          type="button"
+        <NativeButton
+          variant="ghost"
+          size="sm"
           className="ide-mode-btn"
           aria-pressed={!inIde}
           data-active={!inIde || undefined}
-          title="Switch workspace mode"
+          title="Switch to Chat"
+          onDragOver={inIde && !busy ? chatDrop : undefined}
+          onDrop={inIde && !busy ? chatDrop : undefined}
           disabled={busy}
           onClick={() => void setMode("ade")}
         >
-          ADE
-        </button>
-        <button
-          type="button"
+          Chat
+        </NativeButton>
+        <NativeButton
+          variant="ghost"
+          size="sm"
           className="ide-mode-btn"
           aria-pressed={inIde}
           data-active={inIde || undefined}
-          title="Switch workspace mode"
+          title="Switch to Code"
           disabled={busy}
           onClick={() => void setMode("ide")}
         >
-          IDE
-        </button>
+          Code
+        </NativeButton>
       </div>
-      {fallbackOpen ? (
-        <div className="ide-fallback-notice" role="status">
-          <p className="ide-fallback-text">{notice}</p>
-          <button
-            type="button"
-            className="ide-fallback-action"
-            onClick={dismissFallback}
-          >
-            Return to ADE
-          </button>
-        </div>
-      ) : null}
-    </>
   );
 }

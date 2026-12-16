@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startProject } from "./service";
+import { projectSettingsUrl, startProject } from "./service";
 import type { ProjectIconImage } from "../../src/generated/ProjectIconImage";
 
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>';
@@ -17,8 +17,8 @@ test("registered project images render through shared identities and missing fil
     writeFileSync(join(service.repo, "favicon.svg"), svg.replace("red", "blue"));
     const first = await service.api<ProjectIconImage>("GET", `/api/projects/${projectId}/icon`);
     expect(first.image).toMatchObject({ source: "project_file", relative_path: "assets/chosen.svg", media_type: "svg" });
-    await page.goto(`${service.page}#/new/${projectId}`);
-    const images = page.locator(".badge-image img");
+    await page.goto(await projectSettingsUrl(service, projectId));
+    const images = page.locator(".project-icon-control .badge-image img");
     await expect(images.first()).toBeVisible();
     await expect.poll(() => images.first().evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBe(16);
     const expected = `data:image/svg+xml;base64,${first.image!.data_base64}`;
@@ -32,11 +32,11 @@ test("registered project images render through shared identities and missing fil
     rmSync(join(service.repo, "favicon.svg"));
     await page.reload();
     await expect(page.locator(".settings-dialog")).toHaveCount(0);
-    await expect(page.locator(".badge").first()).toBeVisible();
+    await expect(page.locator(".project-icon-control .badge").first()).toBeVisible();
     await expect(images).toHaveCount(0);
     await service.api("PATCH", `/api/projects/${projectId}`, { name: "B24 Worker UI" });
     await page.reload();
-    await expect(page.locator(".project-monogram > span").first()).toHaveText("B2");
+    await expect(page.locator(".project-icon-control .project-monogram > span").first()).toHaveText("B2");
     await page.screenshot({ path: info.outputPath("automatic-badge.png") });
   } finally { await service.stop(); }
 });
@@ -50,8 +50,8 @@ test("project SVG image mode executes no script and fetches no external resource
   try {
     const external = `http://127.0.0.1:${port}/image-leak`;
     writeFileSync(join(service.repo, "favicon.svg"), `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="16" height="16" onload="fetch('${external}')"><script>parent.orbynImageScriptExecuted=true;fetch('${external}')</script><script xlink:href="${external}"/><image href="${external}"/><rect width="16" height="16" fill="red"/></svg>`);
-    await page.goto(`${service.page}#/new/${projectId}`);
-    const image = page.locator(".badge-image img").first();
+    await page.goto(await projectSettingsUrl(service, projectId));
+    const image = page.locator(".project-icon-control .badge-image img").first();
     await expect(image).toBeVisible();
     await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBe(16);
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));

@@ -23,7 +23,8 @@ test("the composer follows provider health reports and recovery", async ({ page 
   await page.goto(`${service.page}#/threads/${thread.id}`);
   const recheck = async () => {
     await page.getByRole("link", { name: "Settings", exact: true }).click();
-    await page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("link", { name: "Providers", exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("link", { name: "Connections & access", exact: true }).click();
+    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Providers", exact: true })).toHaveAttribute("aria-current", "page");
     const check = page.getByRole("button", { name: "Check again", exact: true });
     await check.click();
     await expect(check).toBeEnabled();

@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { send, settled, startProject, threadIdOf, type Service } from "./service";
 
-/** Side chats through the real service: asked beside a thread, then brought back. */
+/** Historical side chats remain readable, with handoffs to their parent. */
 
 interface Listed {
   id: string;
@@ -14,7 +16,7 @@ let service: Service;
 let projectId = "";
 
 const box = (page: Page) => page.getByRole("textbox", { name: /^Message/ }).first();
-const sideChat = (page: Page) => page.locator("[data-side-chat]");
+const sideChat = (page: Page) => page.getByRole("group", { name: "Side chat actions" });
 const sideOf = async (id: string) =>
   (await service.api<Listed[]>("GET", `/api/threads?project_id=${projectId}`)).filter((thread) => thread.lifecycle.parent_thread_id === id && thread.lifecycle.relation === "side");
 
@@ -31,54 +33,69 @@ test.beforeAll(async () => {
 test.afterAll(() => service.stop());
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1500, height: 900 }));
 
-test("/side asks in a tab while the row list stays as it was, and it can be found again", async ({ page }) => {
+
+async function historicalSide(page: Page) {
   const id = await started(page, "[scene:usage] main");
   await settled(service, id);
-  await box(page).fill("/side what did it find?");
-  await box(page).press("Enter");
-  await expect(page.getByRole("tab", { name: "Side chat" })).toBeVisible();
-  await expect(sideChat(page).getByText("what did it find?")).toBeVisible();
-  const [side] = await sideOf(id);
-  expect(side).toBeTruthy();
-  await settled(service, side?.id ?? "");
-  await expect(page.locator(`li[data-thread-item="${side?.id}"]`)).toHaveCount(0);
+  const child = await service.api<Listed>("POST", `/api/threads/${id}/fork`, { title: "Side chat" });
+  await service.api("POST", `/api/threads/${child.id}/runs`, { prompt: "What did it find?" });
+  await settled(service, child.id);
+  const db = new DatabaseSync(join(service.dataDir, "orbyn.sqlite3"));
+  try {
+    const marked = db.prepare("UPDATE threads SET relation = 'side' WHERE id = ? AND relation = 'fork'").run(child.id);
+    expect(marked.changes).toBe(1);
+  } finally {
+    db.close();
+  }
+  await page.goto(`${service.page}#/threads/${child.id}`);
   await page.reload();
   await expect(sideChat(page)).toBeVisible();
-  await page.getByRole("button", { name: "Close Side chat", exact: true }).click();
-  await expect(page.getByText("No side chat open")).toBeVisible();
-  await expect((await sideOf(id)).length).toBe(1);
-  // The chip carries the side chat's own title, or "Side chat N" while it has none.
-  const [kept] = await sideOf(id);
-  await expect(page.getByRole("group", { name: "Side chats" }).getByRole("button", { name: kept?.title?.trim() || "Side chat 1", exact: true })).toBeVisible();
-  // Side chats are listed in the Side chat tab itself, not in the details card.
-  await page.getByRole("group", { name: "Side chats" }).getByRole("button", { name: kept?.title?.trim() || "Side chat 1", exact: true }).click();
-  await expect(sideChat(page).getByText("what did it find?")).toBeVisible();
+  await expect(box(page)).toHaveCount(0);
+  return { id, side: child.id };
+}
+
+test("a historical side chat remains readable and deletable without a direct composer", async ({ page }) => {
+  const { id, side } = await historicalSide(page);
+  await expect(page.locator(".msg-user").getByText("What did it find?")).toBeVisible();
+  await expect(page.locator(`li[data-thread-item="${side}"]`)).toHaveCount(0);
   await sideChat(page).getByRole("button", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
   await expect.poll(async () => (await sideOf(id)).length).toBe(0);
 });
 
-test("a side chat opens from the launcher while the thread works, and an unused one goes with its tab", async ({ page }) => {
-  const id = await started(page, "[hang]");
-  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 15_000 });
-  await openPanelTab(page, "Side chat");
-  await page.getByRole("button", { name: "Start a side chat" }).click();
-  await expect(sideChat(page)).toBeVisible();
-  await expect.poll(async () => (await sideOf(id)).length).toBe(1);
-  await expect(sideChat(page).getByRole("button", { name: "Bring back" })).toBeDisabled();
+test("asking the Chief about history preserves the parent draft and attachment without sending", async ({ page }) => {
+  const { id, side } = await historicalSide(page);
   await page.getByRole("button", { name: "Close Side chat", exact: true }).click();
-  await expect.poll(async () => (await sideOf(id)).length).toBe(0);
-  await page.getByRole("button", { name: "Stop" }).click();
-  await settled(service, id);
+  await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
+  await box(page).fill("Keep this unsent draft");
+  await page.getByLabel("Attach files").first().setInputFiles({ name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("draft") });
+  const attachments = page.getByRole("list", { name: "Attachments" });
+  await expect(attachments).toContainText("draft.txt");
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "DELETE" || (request.method() === "POST" && /\/(runs|queue|steer)$/.test(new URL(request.url()).pathname))) writes.push(request.url());
+  });
+  await page.evaluate((side) => { location.hash = `#/threads/${side}`; }, side);
+  await expect(box(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Ask Chief of Staff", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
+  await expect(box(page)).toHaveValue("Keep this unsent draft");
+  await expect(attachments).toContainText("draft.txt");
+  expect(writes).toEqual([]);
+  expect((await sideOf(id)).map((child) => child.id)).toEqual([side]);
 });
 
-test("Bring back waits for an idle thread and reports what it did", async ({ page }) => {
-  const id = await started(page, "[scene:usage] base");
-  await settled(service, id);
-  await box(page).fill("/btw a note");
-  await box(page).press("Enter");
+test("Bring back waits for an idle parent and confirms the handoff", async ({ page }) => {
+  const { id } = await historicalSide(page);
+  const run = await service.api<{ id: string }>("POST", `/api/threads/${id}/runs`, { prompt: "[hang]" });
+  await page.reload();
   const button = sideChat(page).getByRole("button", { name: "Bring back" });
-  await expect(button).toBeEnabled({ timeout: 15_000 });
+  await expect(button).toBeDisabled();
+  await service.api("POST", `/api/runs/${run.id}/cancel`, {});
+  await settled(service, id);
+  await page.reload();
+  await expect(button).toBeEnabled();
   await button.click();
   await expect(page.getByText("The thread gets this with your next message")).toBeVisible();
 });

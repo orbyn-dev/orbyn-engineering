@@ -175,7 +175,8 @@ async fn reused_child_thread_drops_stale_queue_and_resets_session_after_failure(
         .unwrap();
 
     // 1. First task fails after recording engine_session `sess-failed-1`.
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(
             &parent.id,
             &profile,
@@ -218,7 +219,8 @@ async fn reused_child_thread_drops_stale_queue_and_resets_session_after_failure(
 
     // 2. Second task reuses `child_id`: must drop the stale queue entry, clear engine_session,
     // and send only the second task prompt without resuming the failed session.
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(
             &parent.id,
             &profile,
@@ -329,7 +331,7 @@ async fn rehydrates_persistent_child_thread_from_sqlite_across_restart() {
 
     // Now cached in memory too.
     let cached = {
-        let reg = core.crew_channel_runs.lock().unwrap();
+        let reg = core.crew.channel_runs.lock().unwrap();
         reg.persistent_child
             .get(&(parent.id.clone(), "builder".to_owned()))
             .cloned()

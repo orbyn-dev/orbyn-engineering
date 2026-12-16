@@ -41,7 +41,14 @@ function recordWrites(page: Page) {
   return writes;
 }
 
-const auto = (page: Page) => page.getByLabel("Run automatically", { exact: true });
+const auto = (page: Page) => page.getByRole("button", { name: "Run automatically", exact: true });
+const cadence = (page: Page) => page.getByRole("listbox", { name: "Run automatically", exact: true });
+
+async function expectSavedCadence(page: Page, label: string) {
+  await expect(auto(page)).toHaveText(label);
+  await auto(page).click();
+  await expect(cadence(page).getByRole("option", { selected: true })).toHaveText(label);
+}
 
 test("Off by default, Every 7 days saves and survives a reload", async ({ page }) => {
   const fresh = await cleanupRules();
@@ -53,10 +60,11 @@ test("Off by default, Every 7 days saves and survives a reload", async ({ page }
   await page.goto(`${service.page}#/settings/maintenance`);
   const select = auto(page);
   await expect(select).toBeEnabled();
-  await expect(select).toHaveValue("");
-  await expect(select.locator("option")).toHaveText(["Off", "Every 1 day", "Every 3 days", "Every 7 days", "Every 14 days", "Every 30 days"]);
+  await expect(select).toHaveText("Off");
+  await select.click();
+  await expect(cadence(page).getByRole("option")).toHaveText(["Off", "Every 1 day", "Every 3 days", "Every 7 days", "Every 14 days", "Every 30 days"]);
 
-  await select.selectOption({ label: "Every 7 days" });
+  await cadence(page).getByRole("option", { name: "Every 7 days", exact: true }).click();
   await expect.poll(async () => (await cleanupRules()).auto_every_days).toBe(7);
   expect(await cleanupRules()).toEqual({ logs_after_days: 5, auto_every_days: 7 });
   expect(writes).toHaveLength(1);
@@ -71,8 +79,7 @@ test("Off by default, Every 7 days saves and survives a reload", async ({ page }
   });
 
   await page.reload();
-  await expect(auto(page)).toHaveValue("7");
-  await expect(auto(page).locator("option:checked")).toHaveText("Every 7 days");
+  await expectSavedCadence(page, "Every 7 days");
 });
 
 test("Off clears the cadence, keeps the other rules and survives a reload", async ({ page }) => {
@@ -81,17 +88,16 @@ test("Off clears the cadence, keeps the other rules and survives a reload", asyn
   const writes = recordWrites(page);
   await page.goto(`${service.page}#/settings/maintenance`);
   const select = auto(page);
-  await expect(select).toHaveValue("7");
-
-  await select.selectOption({ label: "Off" });
+  await expect(select).toHaveText("Every 7 days");
+  await select.click();
+  await cadence(page).getByRole("option", { name: "Off", exact: true }).click();
   await expect.poll(async () => (await cleanupRules()).auto_every_days).toBeNull();
   expect(await cleanupRules()).toEqual({ logs_after_days: 5, auto_every_days: null });
   expect(writes).toHaveLength(1);
   expect(writes[0]!.body).toMatchObject({ edits: { storage_cleanup: { op: "set", value: { auto_every_days: null } } } });
 
   await page.reload();
-  await expect(auto(page)).toHaveValue("");
-  await expect(auto(page).locator("option:checked")).toHaveText("Off");
+  await expectSavedCadence(page, "Off");
 });
 
 test("the service refuses an out-of-range value and keeps the stored object", async () => {

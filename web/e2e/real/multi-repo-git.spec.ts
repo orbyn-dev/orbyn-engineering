@@ -189,7 +189,8 @@ test("the commit picker and the header Git menu follow the repository picked in 
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Git", exact: true }).click();
   const gitMenu = page.getByRole("menu", { name: "Git actions" });
-  await expect(gitMenu.locator(".menu-heading")).toHaveText(secondName);
+  // The loading footer shares the heading style. Wait for only the chosen repository to remain.
+  await expect(gitMenu.locator(".menu-heading")).toHaveText([secondName]);
   const publish = gitMenu.getByRole("menuitem", { name: "Publish repository", exact: true });
   await expect(publish).toHaveAttribute("aria-disabled", "true");
   await expect(publish).toHaveAttribute("title", "Publishing applies to the project's primary repository.");
@@ -203,7 +204,7 @@ test("the commit picker and the header Git menu follow the repository picked in 
   await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: primaryName, exact: true }).click();
   await page.getByRole("button", { name: "Git", exact: true }).click();
   const primaryMenu = page.getByRole("menu", { name: "Git actions" });
-  await expect(primaryMenu.locator(".menu-heading")).toHaveText(primaryName);
+  await expect(primaryMenu.locator(".menu-heading")).toHaveText([primaryName]);
   await expect(primaryMenu.getByRole("menuitem", { name: "Publish repository", exact: true })).not.toHaveAttribute("aria-disabled", "true");
 });
 
@@ -231,7 +232,7 @@ test("the branch dialog reads, creates and switches in the chosen repository", a
     return response.request().method() === "GET" && url.pathname === `/api/threads/${threadId}/branches` && url.searchParams.get("repo_id") === secondRepoId;
   });
   await repositoryChip(dialog, primaryName).click();
-  await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName, exact: true }).click();
+  await dialog.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName, exact: true }).click();
   expect((await secondRead).ok()).toBe(true);
   await expect(repositoryChip(dialog, secondName)).toBeVisible();
   await expect(dialog.getByRole("list", { name: "Branches" }).getByRole("button", { name: SECOND_BRANCH, exact: true })).toBeVisible();

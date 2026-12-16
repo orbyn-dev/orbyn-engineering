@@ -26,6 +26,9 @@ fn pi_driver(rig: &super::Rig) -> HostDriver {
 
 fn pi_spec(prompt: &str) -> RunSpec {
     let mut run = super::spec(prompt);
+    let dir = std::env::temp_dir().join(format!("orbyn-pi-att-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    run.run_dir = dir;
     run.mcp_url = None;
     run
 }

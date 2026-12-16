@@ -21,10 +21,11 @@ impl Core {
         if let Err(err) = self.stop_active_goal(thread_id) {
             tracing::warn!(%err, %thread_id, "could not close archived Crew goal");
         }
-        let retired = self.crew_channels.retire_thread(thread_id);
+        let retired = self.crew.channels.retire_thread(thread_id);
         let active_children: Vec<String> = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut children = Vec::new();
@@ -142,7 +143,8 @@ impl Core {
         let ids: HashSet<_> = goal.attempts.iter().map(|a| a.task_id.as_str()).collect();
         let children = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.goal_reminders.remove(&thread.id);
@@ -171,9 +173,9 @@ impl Core {
                 let _ = self.runs.cancel(&run.id);
             }
         }
-        self.crew_channels.discard_goal_routes(&thread.id, &ids);
-        for snap in self.crew_bot_drain.remove_goal_tasks(&thread.id, &ids)? {
-            self.crew_channels.sync_bot_finished(
+        self.crew.channels.discard_goal_routes(&thread.id, &ids);
+        for snap in self.crew.bot_drain.remove_goal_tasks(&thread.id, &ids)? {
+            self.crew.channels.sync_bot_finished(
                 &thread.id,
                 &snap.bot_id,
                 &snap,
@@ -199,7 +201,7 @@ impl Core {
     ) -> CoreResult<ThreadBotsResponse> {
         let needle = bot_id.trim();
         let canonical_bot_id = {
-            let current = self.crew_channels.thread_bots(thread_id);
+            let current = self.crew.channels.thread_bots(thread_id);
             current
                 .bots
                 .iter()
@@ -208,7 +210,8 @@ impl Core {
                 })
                 .map(|b| b.bot_id.clone())
                 .or_else(|| {
-                    self.crew_bot_drain
+                    self.crew
+                        .bot_drain
                         .thread_snapshots(thread_id)
                         .into_iter()
                         .find(|s| s.bot_id.eq_ignore_ascii_case(needle))
@@ -219,7 +222,8 @@ impl Core {
 
         let (stopped_child, stopped_active, fallback_child_id) = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let active_key = reg
@@ -263,7 +267,8 @@ impl Core {
             .as_ref()
             .map(|a| a.task_id.clone())
             .or_else(|| {
-                self.crew_bot_drain
+                self.crew
+                    .bot_drain
                     .snapshot(thread_id, &canonical_bot_id)
                     .and_then(|s| s.active_task_id)
             })
@@ -286,7 +291,7 @@ impl Core {
                 "A worker was stopped. Review its changes before resuming.",
             );
         }
-        let _ = self.crew_channels.pause_bot_task(
+        let _ = self.crew.channels.pause_bot_task(
             thread_id,
             &canonical_bot_id,
             &task_id,
@@ -329,11 +334,11 @@ impl Core {
                 },
             );
             self.kick_channel_drain(active.project_id);
-        } else if let Some(snap) = self.crew_bot_drain.snapshot(thread_id, &canonical_bot_id) {
+        } else if let Some(snap) = self.crew.bot_drain.snapshot(thread_id, &canonical_bot_id) {
             self.kick_channel_drain(snap.project_id);
         }
 
-        Ok(self.crew_channels.thread_bots(thread_id))
+        Ok(self.crew.channels.thread_bots(thread_id))
     }
 
     /// Cancels all active delegated bot runs on `thread_id`, clears queued tasks and pending
@@ -346,7 +351,8 @@ impl Core {
         self.stop_active_goal(thread_id)?;
         let (stopped_runs, persistent_children) = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.goal_reminders.remove(thread_id);
@@ -374,7 +380,8 @@ impl Core {
         };
 
         let mut affected_projects: BTreeSet<String> = self
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .thread_snapshots(thread_id)
             .into_iter()
             .map(|s| s.project_id)
@@ -399,7 +406,7 @@ impl Core {
             }
         }
 
-        self.crew_channels.stop_all(thread_id);
+        self.crew.channels.stop_all(thread_id);
 
         for (child_id, active) in stopped_runs {
             let handoff = self
@@ -434,6 +441,6 @@ impl Core {
             self.kick_channel_drain(project_id);
         }
 
-        Ok(self.crew_channels.thread_bots(thread_id))
+        Ok(self.crew.channels.thread_bots(thread_id))
     }
 }

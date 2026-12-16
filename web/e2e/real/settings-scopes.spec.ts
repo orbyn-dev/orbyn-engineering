@@ -31,7 +31,7 @@ test("logical project settings resolve Mixed and reset explicit overrides throug
     await page.goto(scopeUrl);
     const environment = await service.api<{ environment_label: string }>("GET", "/api/info");
     expect(environment.environment_label.trim()).not.toBe("");
-    await expect(page.getByRole("combobox", { name: "Device scope" })).toContainText(environment.environment_label);
+    await expect(page.getByRole("button", { name: "Device scope", exact: true })).toContainText(environment.environment_label);
     type Preference = { key: string; value: unknown; source: string };
     const pref = async (id: string, key: string) => (await service.api<Preference[]>("GET", `/api/preferences?project_id=${id}`)).find((entry) => entry.key === key);
     await page.getByRole("searchbox", { name: "Search settings" }).fill("Branch prefix");

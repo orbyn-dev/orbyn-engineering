@@ -4,6 +4,7 @@ import { projectPullsChanged } from "../model/pullTopics";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { pullsIn } from "../api";
 import { repoPart, usePullRepo } from "./pullRepo";
 
@@ -41,11 +42,16 @@ export function Stack({ projectId, number, onOpen }: { projectId: string; number
           #{layer.number}
         </button>
       ))}
-      <select aria-label="Stack merge method" value={method} onChange={(event) => setMethod(event.target.value)}>
-        <option value="squash">Squash</option>
-        <option value="merge">Merge</option>
-        <option value="rebase">Rebase</option>
-      </select>
+      <NativeSelect
+        ariaLabel="Stack merge method"
+        value={method}
+        options={[
+          { value: "squash", label: "Squash" },
+          { value: "merge", label: "Merge" },
+          { value: "rebase", label: "Rebase" },
+        ]}
+        onChange={setMethod}
+      />
       <Button small onClick={() => act("merge")}>
         Merge stack
       </Button>

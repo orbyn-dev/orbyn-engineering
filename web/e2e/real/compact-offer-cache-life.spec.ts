@@ -51,16 +51,18 @@ async function returnLater(page: Page, after: number) {
   await page.clock.resume();
   // The offer waits for the thread's commands, so every check below waits for them too.
   const commands = page.waitForResponse((response) => /\/api\/threads\/[^/]+\/commands$/.test(new URL(response.url()).pathname));
-  const usage = page.waitForResponse((response) => /\/api\/threads\/[^/]+\/usage$/.test(new URL(response.url()).pathname));
   await page.reload();
   expect((await commands).ok()).toBe(true);
-  expect((await usage).ok()).toBe(true);
   expect(await page.evaluate(() => Date.now())).toBeGreaterThanOrEqual(time);
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 }
 
 test("a one-hour cache write waits out the hour before compact is offered", async ({ page }) => {
-  await threadWithTurn(page, "claude");
+  const id = await threadWithTurn(page, "claude");
+  // A replayed usage event supplies the report without a second request on reload.
+  expect(await service.api("GET", `/api/threads/${id}/usage`)).toMatchObject({
+    raw: { cache_creation: { ephemeral_1h_input_tokens: 4 } },
+  });
   // Past the five-minute default, the hour the engine reported still holds.
   await returnLater(page, CACHE_MS + 60_000);
   await expect(page.locator(".msg-assistant").last()).toBeVisible();

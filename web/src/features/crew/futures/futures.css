@@ -1,5 +1,5 @@
 .dialog.futures-dialog {
-  width: min(610px, calc(100vw - 24px));
+  width: min(760px, calc(100vw - 24px));
 }
 .futures-dialog .dialog-body {
   gap: 16px;
@@ -69,9 +69,8 @@
   gap: 8px;
 }
 .futures-note {
-  background-color: var(--color-sunken);
-  border-radius: var(--radius-lg);
-  padding: 14px;
+  border-inline-start: 2px solid var(--color-borderStrong);
+  padding: 4px 16px;
 }
 .futures-heading { gap: 3px; }
 .futures-decision, .futures-history { padding-top: 12px; border-top: 1px solid var(--color-divider); }
@@ -312,3 +311,19 @@
 }
 .futures-properties dd { margin: 0; color: var(--color-text); }
 .futures-dialog textarea { width: 100%; margin-top: 8px; }
+
+.futures-dialog .futures-history { margin-top: 12px; padding-top: 22px; }
+.futures-history h3 { scroll-margin-top: 16px; }
+.futures-running { display: inline-flex; align-items: center; gap: 8px; }
+.futures-running::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--color-borderStrong);
+  border-top-color: var(--color-blue);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .futures-running::before { animation: futures-replay 1.2s linear 400ms infinite; }
+}
+@keyframes futures-replay { to { transform: rotate(1turn); } }

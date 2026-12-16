@@ -200,14 +200,15 @@ impl Core {
             );
         }
         let guard_body = guard.as_ref().map(guard_body);
-        let approvers = if self.crew_autopilot.engine_approvers.load(Ordering::Acquire)
+        let approvers = if self.crew.autopilot.engine_approvers.load(Ordering::Acquire)
             && mode != Mode::Off
             && tiered.need != Need::Nothing
             && (tiered.need != Need::Guarded || mode == Mode::Full)
         {
             self.engine_approvers(task, run, &brief, mode).await
         } else {
-            self.crew_autopilot
+            self.crew
+                .autopilot
                 .approvers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)

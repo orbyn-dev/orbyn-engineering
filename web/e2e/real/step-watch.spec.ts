@@ -31,7 +31,8 @@ test("an observed PR keeps one card through a failed check, a comment and recove
     await page.locator(".pr-chip").click();
     const popover = page.getByRole("dialog", { name: "Pull requests" });
     await popover.getByRole("button", { name: "Watch this step" }).click();
-    await popover.getByLabel("Plan step").selectOption({ label: "Verify CSV" });
+    await popover.getByRole("button", { name: "Plan step" }).click();
+    await page.getByRole("option", { name: "Verify CSV", exact: true }).click();
     await popover.getByRole("button", { name: "Watch this step" }).click();
     await expect.poll(async () => (await cards()).filter((card) => card.active).length).toBe(1);
     service.ghEdit(7, { issueComments: [{ id: 11, body: "Any update?", user: { login: "ada" }, created_at: "2026-10-01T00:00:00Z" }] });
@@ -99,10 +100,14 @@ test("the service timer observes a failure while the browser is away and never w
     const open = popover.getByRole("button", { name: "Watch this step" });
     await expect(open).toBeEnabled();
     await open.press("Enter");
-    const choice = popover.getByRole("combobox", { name: "Plan step" });
+    const choice = popover.getByRole("button", { name: "Plan step" });
     await expect(choice).toBeEnabled();
-    await choice.press("v");
-    await expect(choice).toHaveValue("rounding");
+    await choice.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(choice).toHaveText("Verify rounding");
+    await expect(choice).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(open).toBeFocused();
     await page.keyboard.press("Enter");

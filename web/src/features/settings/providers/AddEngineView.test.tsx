@@ -142,22 +142,22 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     const providersGroup = within(table).getByRole("rowgroup", { name: "Providers" });
     const rowOf = (name: string) => within(providersGroup).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
 
-    expect(within(rowOf("OpenCode")).getByText("Found", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("OpenCode")).getByText("Found", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(rowOf("OpenCode")).getByRole("button", { name: "Open" })).toBeVisible();
     expect(within(rowOf("OpenCode")).getByRole("button", { name: "Add instance for OpenCode" })).toBeVisible();
 
     const kiroRow = rowOf("Kiro");
-    expect(within(kiroRow).getByText("Needs sign-in", { selector: ".set-pill" })).toBeVisible();
+    expect(within(kiroRow).getByText("Needs sign-in", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(kiroRow).getByText("kiro-cli login")).toBeVisible();
     expect(within(kiroRow).getByText("Unmanaged")).toBeVisible();
     expect(within(kiroRow).getByText("Not verified")).toBeVisible();
 
     const vibeRow = rowOf("Mistral Vibe");
-    expect(within(vibeRow).getByText("Start failed", { selector: ".set-pill" })).toBeVisible();
+    expect(within(vibeRow).getByText("Start failed", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(vibeRow).getByRole("alert")).toHaveTextContent("Couldn't run Mistral Vibe. The agent did not open a session.");
 
     const glmRow = rowOf("GLM");
-    expect(within(glmRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
+    expect(within(glmRow).getByText("Not found", { selector: ".native-status-pill-label" })).toBeVisible();
 
     for (const family of ["Claude", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok", "Gemini", "DeepSeek"]) {
       expect(within(providersGroup).getByText(family, { selector: ".name" })).toBeVisible();
@@ -166,11 +166,11 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(geminiRow.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
     expect(within(geminiRow).getByText("brew install gemini-cli")).toBeVisible();
     expect(within(geminiRow).getByText(/Run gemini to sign in with Google; Orbyn never stores Google credentials\./)).toBeVisible();
-    expect(within(rowOf("DeepSeek")).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
-    expect(within(rowOf("Pi")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("DeepSeek")).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
+    expect(within(rowOf("Pi")).getByText("Not installed", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(rowOf("Pi")).queryByText(/brew install gemini-cli/)).toBeNull();
-    expect(within(rowOf("Muse")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
-    expect(within(rowOf("Custom local ACP command")).getByText("Custom", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("Muse")).getByText("Not installed", { selector: ".native-status-pill-label" })).toBeVisible();
+    expect(within(rowOf("Custom local ACP command")).getByText("Custom", { selector: ".native-status-pill-label" })).toBeVisible();
 
     expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
     expect(within(table).queryByText("Planned")).toBeNull();
@@ -199,11 +199,11 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     const table = await screen.findByRole("table", { name: "Add provider" });
     const registryGroup = await within(table).findByRole("rowgroup", { name: "ACP registry" });
     const kimiRow = within(registryGroup).getByText("Kimi Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-    expect(within(kimiRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
-    expect(within(kimiRow).getByText("Binary", { selector: ".set-pill" })).toBeVisible();
+    expect(within(kimiRow).getByText("Not found", { selector: ".native-status-pill-label" })).toBeVisible();
+    expect(within(kimiRow).getByText("Binary", { selector: ".native-status-pill-label" })).toBeVisible();
 
     const manualRow = within(registryGroup).getByText("Custom Agent", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-    expect(within(manualRow).getByText("Not available", { selector: ".set-pill" })).toBeVisible();
+    expect(within(manualRow).getByText("Not available", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(manualRow).queryByRole("button")).toBeNull();
 
     await user.click(within(kimiRow).getByRole("button", { name: "Install Kimi Code" }));
@@ -211,7 +211,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(await within(kimiRow).findByRole("alert")).toHaveTextContent(
       "That agent's archive does not match its digest, so it was not installed.",
     );
-    expect(within(kimiRow).getByText("Error", { selector: ".set-pill" })).toBeVisible();
+    expect(within(kimiRow).getByText("Error", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -358,7 +358,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
 
     held.release();
 
-    await waitFor(() => expect(within(rowOf("Antigravity")).getByText("Found", { selector: ".set-pill" })).toBeVisible());
+    await waitFor(() => expect(within(rowOf("Antigravity")).getByText("Found", { selector: ".native-status-pill-label" })).toBeVisible());
     expect(wireWrites()).toContainEqual({ method: "POST", path: "/api/engines/antigravity/install" });
     expect(within(rowOf("OpenCode")).getByRole("button", { name: "Install OpenCode" })).toBeEnabled();
 
@@ -366,7 +366,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     await user.click(within(rowOf("OpenCode")).getByRole("button", { name: "Install OpenCode" }));
 
     expect(await within(rowOf("OpenCode")).findByRole("alert")).toHaveTextContent("Installer exited with status 1.");
-    expect(within(rowOf("OpenCode")).getByText("Error", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("OpenCode")).getByText("Error", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(rowOf("OpenCode")).getByRole("button", { name: "Install OpenCode" })).toBeEnabled();
   });
 

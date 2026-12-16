@@ -1,14 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
+import { selectNative } from "../support/nativeSelect";
 import { createHmac } from "node:crypto";
 import { openDetails, startProject, type Service } from "./service";
 
-/** Webhook tasks and the after-thread trigger, set up in Settings and fired for real. */
+/** Webhook tasks and the after-thread trigger, set up on Scheduled tasks and fired for real. */
 
 let service: Service;
 let projectId = "";
 
 const tasksPage = async (page: Page) => {
-  await page.goto(`${service.page}#/settings/tasks`);
+  await page.goto(`${service.page}#/tasks`);
   await expect(newTask(page)).toBeVisible();
 };
 // The page bar and the empty list each offer one; the bar's comes first.
@@ -26,7 +27,7 @@ test("a webhook task filters, verifies, drops repeats and logs each delivery", a
   const dialog = page.getByRole("dialog", { name: "New scheduled task" });
   await dialog.getByLabel("Name").fill("On pushes");
   await dialog.getByLabel("What should the agent do?").fill("Look at {{body.action}}");
-  await dialog.getByLabel("Schedule").selectOption("webhook");
+  await selectNative(page, "Schedule", "From a webhook");
   await dialog.getByLabel("Header").fill("X-Sig");
   await dialog.getByLabel("Prefix").fill("sha256=");
   await dialog.getByLabel("Secret").fill("not-a-real-secret");
@@ -69,7 +70,7 @@ test("a webhook task filters, verifies, drops repeats and logs each delivery", a
   await page.getByRole("button", { name: "Open thread" }).click();
   await expect(page.getByText(/Look at <webhook-data-[0-9a-f]+>opened/)).toBeVisible();
 
-  await page.goto(`${service.page}#/settings/tasks`);
+  await page.goto(`${service.page}#/tasks`);
   await page.getByRole("button", { name: "Edit On pushes" }).click();
   const edit = page.getByRole("dialog", { name: "Edit scheduled task" });
   await expect(edit.getByText("Saved. Leave empty to keep it.")).toBeVisible();
@@ -95,10 +96,12 @@ test("an after-thread task names the thread it follows", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "New scheduled task" });
   await dialog.getByLabel("Name").fill("Review after");
   await dialog.getByLabel("What should the agent do?").fill("Review it");
-  await dialog.getByLabel("Schedule").selectOption("after_thread");
+  await selectNative(page, "Schedule", "After another thread");
   await expect(dialog.getByRole("button", { name: "Save task" })).toBeDisabled();
-  await dialog.getByLabel("Thread").selectOption(thread.id);
-  await dialog.getByLabel("Only when it succeeds").check();
+  await selectNative(page, "Thread", "Build it");
+  const onlySuccess = dialog.getByRole("switch", { name: "Only when it succeeds" });
+  if (!await onlySuccess.isChecked()) await onlySuccess.click();
+  await expect(onlySuccess).toBeChecked();
   await dialog.getByRole("button", { name: "Save task" }).click();
   await expect(dialog).toBeHidden();
   const tasks = await service.api<{ name: string; schedule: { after_thread: string; only_on_success: boolean } }[]>("GET", "/api/tasks");
@@ -190,20 +193,22 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   await expect.poll(async () => (await stored())?.last_status).toBe("started");
 
   await nightly().getByRole("button", { name: "Edit" }).click();
-  await expect(page).toHaveURL((url) => url.hash === `#/settings/tasks?task=${task.id}&edit=1`);
+  await expect(page).toHaveURL((url) => url.hash === `#/tasks?task=${task.id}&edit=1`);
   const edit = page.getByRole("dialog", { name: "Edit scheduled task" });
   await expect(edit.getByLabel("Name")).toHaveValue("Nightly review");
   await edit.getByLabel("Name").fill("Nightly check");
   await edit.getByRole("button", { name: "Save changes" }).click();
   await expect(edit).toBeHidden();
-  await expect(page).toHaveURL((url) => url.hash === `#/settings/tasks?task=${task.id}`);
+  await expect(page).toHaveURL((url) => url.hash === `#/tasks?task=${task.id}`);
   await expect(page.getByRole("heading", { name: "Nightly check" })).toBeVisible();
 
-  await page.keyboard.press("Escape");
+  // Task details replace the editor history entry, so Back returns to the originating thread.
+  await page.goBack();
   await expect(page).toHaveURL((url) => url.hash === `#/threads/${thread.id}`);
   details = await openDetails(page);
   await details.getByRole("button", { name: "Automations" }).click();
   await expect(automations()).toContainText("Nightly check");
   await details.getByRole("button", { name: "Manage scheduled tasks" }).click();
-  await expect(page).toHaveURL((url) => url.hash === "#/settings/tasks");
+  await expect(page).toHaveURL((url) => url.hash === "#/tasks");
+  await expect(page.getByRole("button", { name: "Open Nightly check" })).toBeVisible();
 });

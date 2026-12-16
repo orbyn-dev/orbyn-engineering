@@ -6,17 +6,7 @@ import { dataChanged } from "../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../lib/dataRefresh";
 import { LIMITS_STALE_MS, engineLimitsKey, limitsAnsweredAt, resetLimitsStore } from "../../lib/limitsStore";
 import { useWorkspace } from "../../product/state/workspace";
-import {
-  apiError,
-  codexLimits,
-  codexWindow,
-  createFakeUsageServer,
-  deferredResponse,
-  engine,
-  limitsOf,
-  report,
-  type FakeUsageServer,
-} from "./support/fakeUsageServer";
+import { apiError, codexLimits, codexWindow, createFakeUsageServer, deferredResponse, engine, limitsOf, report, type FakeUsageServer } from "./support/fakeUsageServer";
 import { LIMITS_WAIT_MS } from "./UsageLimits";
 import { UsagePage } from "./UsagePage";
 
@@ -298,13 +288,14 @@ it("does not restore a prior account's session-kept window when Limits remounts"
   await screen.findByRole("meter");
   first.unmount();
   // The account changed: the service says so, and the five-minute window is dropped with it.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const stop = startDataRefresh();
   try {
     act(() => { dataChanged("limits"); });
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((done) => setTimeout(done, COALESCE_MS + 50));
+    await act(async () => { await vi.advanceTimersByTimeAsync(COALESCE_MS + 50); });
   } finally {
     stop();
+    vi.useRealTimers();
   }
   render(<UsagePage />);
   expect(screen.queryByRole("meter")).toBeNull();
@@ -341,14 +332,13 @@ it("moves between the Usage and Limits tabs with the arrow keys and reads a mete
   expect(usage).toHaveAttribute("aria-selected", "true");
 });
 
-it("usage-claude-windows: reads Not reported for Claude Code even when its driver sends a window, with no bar and no figure", async () => {
+it("usage-claude-windows: renders Claude Code reported windows when available and falls back to Not reported otherwise", async () => {
   server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: "Personal", windows: [codexWindow({ used_percent: 41 })] }]));
   await openLimits();
   expect(await screen.findByRole("heading", { name: "Claude \u00b7 Personal" })).toBeVisible();
-  expect(screen.getByText("Not reported")).toBeVisible();
-  expect(screen.getByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
-  expect(screen.queryByRole("meter")).toBeNull();
-  expect(screen.queryByText(/% used/)).toBeNull();
+  expect(screen.getByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuenow", "41");
+  expect(screen.getByText("41% used")).toBeVisible();
+  expect(screen.queryByText("Not reported")).toBeNull();
 });
 
 it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {
@@ -442,7 +432,7 @@ it("keeps the retried engine's answer for the panel and details row that show it
 });
 
 it("checks limits again when the app comes back into view, but not while the answer is fresh", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const start = new Date("2026-11-05T12:00:00Z");
   vi.setSystemTime(start);
   server.setLimits(codexLimits(85));
@@ -453,8 +443,7 @@ it("checks limits again when the app comes back into view, but not while the ans
     await screen.findByRole("meter");
     expect(server.limitsCalls).toHaveLength(1);
     act(() => { window.dispatchEvent(new Event("focus")); });
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((done) => setTimeout(done, COALESCE_MS + 50));
+    await act(async () => { await vi.advanceTimersByTimeAsync(COALESCE_MS + 50); });
     expect(server.limitsCalls).toHaveLength(1);
     // A person away longer than the window: the click on the window reads again, as one event read.
     vi.setSystemTime(new Date(start.getTime() + LIMITS_STALE_MS));
@@ -483,10 +472,10 @@ it("usage-claude-windows-signedout: uses the short Claude Code line when Codex i
   expect(await screen.findByText("Claude Code doesn\u2019t report one.")).toBeVisible();
 });
 
-it("draws Cu for Cursor and X for Codex on the provider tiles", async () => {
+it("draws the Cursor provider logo on the provider row", async () => {
   setEngines(engine("cursor-agent", "Cursor Agent"));
   await openLimits();
-  expect(await screen.findByText("Cu")).toBeInTheDocument();
+  expect(((await screen.findByText("Cursor Agent")).closest(".limit-prow") as HTMLElement).querySelector('.provider-logo[data-provider="cursor"]')).not.toBeNull();
 });
 
 it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
@@ -601,46 +590,56 @@ it("usage-providers, usage-providers-unsupported: gives each provider a Not repo
   const group = await screen.findByRole("region", { name: "Reported by each engine" });
   expect(within(group).getByRole("heading", { name: "Reported by each engine" })).toBeVisible();
   expect(within(group).getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files or a provider\u2019s quota endpoint, so a provider with no such route says so\./)).toBeVisible();
-  for (const name of ["OpenCode Go", "Antigravity", "Cursor", "Grok"]) {
+  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
     const rowOf = within(group).getByText(name).closest(".limit-prow") as HTMLElement;
     expect(within(rowOf).getByText("No supported route yet")).toBeVisible();
     expect(within(rowOf).getByText("Not reported")).toBeVisible();
+    expect(rowOf.querySelector(`.provider-logo[data-provider="${brand}"]`)).not.toBeNull();
   }
-  for (const tile of ["O", "A", "Cu", "G"]) expect(within(group).getByText(tile)).toBeInTheDocument();
   expect(within(group).queryByRole("button")).toBeNull();
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText(/% used/)).toBeNull();
 });
 
 it("#2747: omits reset sub-line, reset clock, and placeholder text when resets_at is null", async () => {
-  server.setLimits(
-    limitsOf([
-      {
-        engine: "codex", checked_at: "", limits: {}, plan: null,
-        windows: [
-          codexWindow({ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }),
-          codexWindow({ id: "secondary", label: "7 days", used_percent: 93, window_minutes: 10080, resets_at: null }),
-        ],
-      },
-    ]),
-  );
+  server.setLimits(limitsOf([{
+    engine: "codex", checked_at: "", limits: {}, plan: null,
+    windows: [
+      codexWindow({ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }),
+      codexWindow({ id: "secondary", label: "7 days", used_percent: 93, window_minutes: 10080, resets_at: null }),
+    ],
+  }]));
   setEngines(engine("codex", "Codex"));
   await openLimits();
-
   const five = await screen.findByRole("group", { name: "5-hour window" });
   expect(within(five).getByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuenow", "42");
   expect(five).toHaveTextContent("42% used");
-  expect(five.querySelector("small")).toBeNull();
-  expect(five.querySelector(".limit-at")).toBeNull();
+  expect(five.querySelector("small")).toBeNull(); expect(five.querySelector(".limit-at")).toBeNull();
   expect(five).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
-
   const week = screen.getByRole("group", { name: "Weekly limit" });
   expect(within(week).getByRole("meter", { name: "Weekly limit" })).toHaveAttribute("aria-valuenow", "93");
-  expect(week).toHaveTextContent("93% used");
-  expect(week).toHaveTextContent("Near the limit");
-  expect(week.querySelector("small")).toBeNull();
-  expect(week.querySelector(".limit-at")).toBeNull();
+  expect(week).toHaveTextContent("93% used"); expect(week).toHaveTextContent("Near the limit");
+  expect(week.querySelector("small")).toBeNull(); expect(week.querySelector(".limit-at")).toBeNull();
   expect(week).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
+});
+
+it("renders Antigravity Gemini and Claude/GPT quota windows without overwriting labels", async () => {
+  server.setLimits(limitsOf([{
+    engine: "antigravity", checked_at: "", limits: {}, plan: "Google AI Pro",
+    windows: [
+      { id: "g5", label: "Gemini session", used_percent: 28, window_minutes: 300, resets_at: null },
+      { id: "gw", label: "Gemini weekly", used_percent: 19, window_minutes: 10080, resets_at: null },
+      { id: "c5", label: "Claude and GPT session", used_percent: 54, window_minutes: 300, resets_at: null },
+      { id: "cw", label: "Claude and GPT weekly", used_percent: 42, window_minutes: 10080, resets_at: null },
+    ],
+  }]));
+  setEngines(engine("antigravity", "Antigravity"));
+  await openLimits();
+  const section = await screen.findByRole("region", { name: "Antigravity · Google AI Pro" });
+  for (const [label, pct] of [["Gemini session", "28"], ["Gemini weekly", "19"], ["Claude and GPT session", "54"], ["Claude and GPT weekly", "42"]] as const)
+    expect(within(section).getByRole("meter", { name: label })).toHaveAttribute("aria-valuenow", pct);
+  expect(within(section).queryByRole("meter", { name: "5-hour window" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Reported by each engine" })).toBeNull();
 });
 
 it("renders Connected computers and switches device when clicking a peer PC row", async () => {

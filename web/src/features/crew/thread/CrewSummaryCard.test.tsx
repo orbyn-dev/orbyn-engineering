@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../api/types";
@@ -162,7 +162,11 @@ describe("CrewSummaryCard", () => {
   it("renders nothing and makes zero requests when Crew Preview is off", async () => {
     useConnection.setState({ crewPreview: false });
     const { container } = render(<CrewSummaryCard thread={makeThread()} />);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
@@ -171,7 +175,11 @@ describe("CrewSummaryCard", () => {
     stubCrewRoutes({ tasks: [] });
     const { container } = render(<CrewSummaryCard thread={makeThread()} />);
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
   });
 

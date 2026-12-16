@@ -24,6 +24,7 @@ use axum::routing::{get, post};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/shell/events", get(shell_events))
+        .route("/api/shell/aux-events", get(shell_aux_events))
         .route("/api/updates/events", get(update_events))
         .route("/api/environment/events", get(environment_events))
         .route("/api/threads/{id}/events", get(thread_events))
@@ -33,7 +34,6 @@ pub fn routes() -> Router<AppState> {
 
 const BATCH: u32 = 500;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
-const ENVIRONMENT_POLL: Duration = Duration::from_millis(750);
 /// The actor recorded for decisions arriving through the AG-UI endpoint.
 const AGUI_ACTOR: &str = "agui-client";
 
@@ -153,26 +153,25 @@ pub async fn update_events(
 pub(super) fn environment_stream(
     core: Arc<Core>,
 ) -> impl Stream<Item = orbyn_contracts::EnvironmentTheme> {
-    stream::unfold(None, move |last| {
-        let core = core.clone();
-        async move {
+    let rx = core.subscribe_environment_theme();
+    stream::unfold(
+        (rx, None::<orbyn_contracts::EnvironmentTheme>, true),
+        |(mut rx, mut last, mut first)| async move {
             loop {
-                let current = match core.environment_theme() {
-                    Ok(current) => current,
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read the environment theme");
-                        None
-                    }
-                };
+                if !first {
+                    rx.changed().await.ok()?;
+                }
+                first = false;
+                let current = rx.borrow_and_update().clone();
                 if let Some(theme) = current
                     && last.as_ref() != Some(&theme)
                 {
-                    return Some((theme.clone(), Some(theme)));
+                    last = Some(theme.clone());
+                    return Some((theme, (rx, last, false)));
                 }
-                tokio::time::sleep(ENVIRONMENT_POLL).await;
             }
-        }
-    })
+        },
+    )
 }
 
 /// `GET /api/environment/events`: the published theme, then each change. A viewer
@@ -209,8 +208,15 @@ pub async fn engine_update_events(
 
 /// What the shell sends the windows: the events held while no window was there, then each one. The counted watch lives as long as
 /// this stream.
-pub(super) fn shell_stream(core: &Core) -> impl Stream<Item = orbyn_contracts::ShellEvent> + use<> {
-    let mut watch = core.shell.watch();
+pub(super) fn shell_stream(
+    core: &Core,
+    auxiliary: bool,
+) -> impl Stream<Item = orbyn_contracts::ShellEvent> + use<> {
+    let mut watch = if auxiliary {
+        core.shell.watch_auxiliary()
+    } else {
+        core.shell.watch()
+    };
     let held = std::mem::take(&mut watch.held).into_iter();
     stream::unfold((watch, held), |(mut watch, mut held)| async move {
         let event = match held.next() {
@@ -231,7 +237,15 @@ pub(super) fn shell_stream(core: &Core) -> impl Stream<Item = orbyn_contracts::S
 pub async fn shell_events(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let frames = shell_stream(&state.core)
+    let frames = shell_stream(&state.core, false)
+        .filter_map(|event| async move { Event::default().json_data(&event).ok().map(Ok) });
+    Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+}
+
+pub async fn shell_aux_events(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let frames = shell_stream(&state.core, true)
         .filter_map(|event| async move { Event::default().json_data(&event).ok().map(Ok) });
     Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
 }
@@ -295,7 +309,6 @@ impl Projection {
                     }));
                 }
             }
-            // They carry the person's typed prompt text, which an external run never sees.
             // They carry the person's typed prompt text, which an external run never sees.
             AgUiEvent::Custom { name, .. } if name == "steer.failed" || name == "steer.state" => {}
             other => self.forward(other),
@@ -501,106 +514,5 @@ fn admit(core: &Arc<Core>, thread_id: &str, input: &Value) -> Result<i64, String
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prompt_is_the_last_user_message_in_either_shape() {
-        let input = json!({ "messages": [
-            { "role": "user", "content": "first" },
-            { "role": "assistant", "content": "x" },
-            { "role": "user", "content": [{ "type": "text", "text": "second" }] },
-        ]});
-        assert_eq!(prompt_of(&input).as_deref(), Some("second"));
-        assert_eq!(prompt_of(&json!({ "messages": [] })), None);
-    }
-
-    #[tokio::test]
-    async fn steer_markers_stay_out_of_an_external_run() {
-        let folder = super::super::fixture::TempDir::new("orbynd-stream");
-        let dir = folder.path().to_owned();
-        let core = Arc::new(
-            Core::open(orbyn_core::CoreConfig::new(
-                dir.join("data"),
-                "http://127.0.0.1:1".into(),
-            ))
-            .unwrap(),
-        );
-        let mut projection = Projection {
-            log: follower(&core, "t", 0),
-            run_id: "r".into(),
-            outgoing: VecDeque::new(),
-            own_words: std::collections::HashSet::new(),
-            finished: false,
-        };
-        let custom = |name: &str| ThreadEvent {
-            seq: 1,
-            thread_id: "t".into(),
-            run_id: None,
-            ts: String::new(),
-            event: AgUiEvent::Custom {
-                name: name.into(),
-                value: json!({ "message_id": "m", "prompt": "typed text" }),
-            },
-        };
-        for name in ["steer.failed", "steer.state"] {
-            projection.project(&custom(name));
-        }
-        assert!(projection.outgoing.is_empty(), "{:?}", projection.outgoing);
-        projection.project(&custom("other.marker"));
-        assert_eq!(projection.outgoing.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn thread_events_emits_resync_when_cursor_is_ahead_of_newest() {
-        let folder = super::super::fixture::TempDir::new("orbynd-stream-resync");
-        let dir = folder.path().to_owned();
-        let core = Arc::new(
-            Core::open(orbyn_core::CoreConfig::new(
-                dir.join("data"),
-                "http://127.0.0.1:1".into(),
-            ))
-            .unwrap(),
-        );
-        let dir_str = dir.to_string_lossy().into_owned();
-        let project = orbyn_core::crew::fixtures::project(&core, &dir_str, "p", false);
-        let thread = orbyn_core::crew::fixtures::thread(
-            &core,
-            orbyn_core::crew::fixtures::ThreadSeed::new(&project.id, "t", "codex", &dir_str),
-        );
-
-        let state = crate::http::AppState {
-            core,
-            access: Arc::new(crate::Access::new("token", vec![], None)),
-            remote: false,
-            ui_dir: None,
-            images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-        };
-        let app = routes().with_state(state);
-        let served = super::super::fixture::Server::start(app, folder);
-        let mut response = reqwest::Client::new()
-            .get(format!(
-                "http://127.0.0.1:{}/api/threads/{}/events?after=99",
-                served.port(),
-                thread.id
-            ))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), reqwest::StatusCode::OK);
-        let chunk = tokio::time::timeout(Duration::from_secs(2), response.chunk())
-            .await
-            .expect("first SSE chunk arrives")
-            .expect("chunk is ok")
-            .expect("stream yields bytes");
-        let text = String::from_utf8(chunk.to_vec()).unwrap();
-        assert!(
-            text.contains("event: resync"),
-            "expected resync event: {text}"
-        );
-        assert!(
-            text.contains("cursor_ahead"),
-            "expected cursor_ahead: {text}"
-        );
-    }
-}
+#[path = "stream_tests.rs"]
+mod tests;

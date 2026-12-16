@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import type { SessionPlanStep as Step } from "../../../generated/SessionPlanStep";

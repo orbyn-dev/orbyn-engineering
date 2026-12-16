@@ -57,10 +57,10 @@ test("picking a themed shell element selects its token, edits persist across rel
   await expect(inspectButton(page)).toBeVisible({ timeout: 30_000 });
 
   const initialToken = await rootToken(page, "--color-sidebar");
-  const initialBg = await sidebarBackground(page);
 
   await inspectButton(page).click();
   await expect(page.locator("html")).toHaveAttribute("data-inspecting", "true");
+  const initialBg = await sidebarBackground(page);
   await sidebar(page).click({ position: { x: 5, y: 200 } });
 
   await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", /.*/);
@@ -81,16 +81,17 @@ test("picking a themed shell element selects its token, edits persist across rel
 
   await expect(card.getByRole("button", { name: "Reset this colour", exact: true })).toBeEnabled();
   await expect.poll(() => rootToken(page, "--color-sidebar")).toBe("#d8e2ec");
+  await inspectButton(page).click();
   await expect.poll(() => sidebarBackground(page)).toBe("rgb(216, 226, 236)");
+  await page.keyboard.press("Escape");
 
   await page.reload();
   const reloadedField = settings(page).getByRole("textbox", { name: "Window", exact: true });
   await expect(reloadedField).toBeVisible({ timeout: 30_000 });
   await expect(reloadedField).toHaveValue("#d8e2ec");
   expect(await rootToken(page, "--color-sidebar")).toBe("#d8e2ec");
-  expect(await sidebarBackground(page)).toBe("rgb(216, 226, 236)");
-
   await inspectButton(page).click();
+  await expect.poll(() => sidebarBackground(page)).toBe("rgb(216, 226, 236)");
   await sidebar(page).click({ position: { x: 5, y: 200 } });
   const reset = pickedCard(page).getByRole("button", { name: "Reset this colour", exact: true });
   await expect(reset).toBeEnabled();
@@ -99,7 +100,9 @@ test("picking a themed shell element selects its token, edits persist across rel
   await expect(reset).toBeDisabled();
   await expect(settings(page).getByRole("textbox", { name: "Window", exact: true })).toHaveValue(initialToken);
   await expect.poll(() => rootToken(page, "--color-sidebar")).toBe(initialToken);
+  await inspectButton(page).click();
   await expect.poll(() => sidebarBackground(page)).toBe(initialBg);
+  await page.keyboard.press("Escape");
 });
 
 test("clicking inside a thread terminal during Inspect refuses content colours without closing inspection", async ({ page }) => {
@@ -116,7 +119,7 @@ test("clicking inside a thread terminal during Inspect refuses content colours w
   await expect(xterm).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await settings(page).getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Appearance", exact: true }).click();
+  await settings(page).getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Appearance", exact: true }).click();
   await settings(page).getByRole("button", { name: "Edit…", exact: true }).click();
   await expect(inspectButton(page)).toBeVisible();
 

@@ -1,5 +1,5 @@
-//! Reviewed, non-executable, deterministic obligation manifest covering all 50 catalog
-//! skills plus language sub-guides. Skill prose is never executed; each entry declares
+//! Reviewed obligation overrides and language sub-guides. The live profile owns
+//! discovery, so adding a skill does not require a new entry here. Skill prose is never executed; each entry declares
 //! triggers, concise verifiable obligations, non-conclusions, and a token-cost hint.
 
 use super::stack::{StackLanguage, StackMarker};

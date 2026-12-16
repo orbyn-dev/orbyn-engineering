@@ -84,13 +84,15 @@ async fn fixture(dir: &TempDir) -> (Service, String, String, PathBuf) {
     fixture_with_async(dir, false).await
 }
 async fn attempt(cwd: &Path, n: u32) {
-    for _ in 0..1000 {
-        if std::fs::read_to_string(cwd.join("attempt")).ok().as_deref() == Some(&n.to_string()) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("setup attempt {n} did not start");
+    let want = n.to_string();
+    support::poll_until(Duration::from_secs(10), || {
+        std::future::ready(
+            (std::fs::read_to_string(cwd.join("attempt")).ok().as_deref() == Some(&want))
+                .then_some(()),
+        )
+    })
+    .await
+    .unwrap_or_else(|| panic!("setup attempt {n} did not start"));
 }
 fn release(cwd: &Path, n: u32, code: i32) {
     std::fs::write(cwd.join(format!("release-{n}")), code.to_string()).unwrap();
@@ -352,16 +354,13 @@ async fn stopping_the_model_keeps_started_async_setup_alive() {
         let dir = TempDir::new();
         let (service, _, thread, cwd) = fixture_with_async(&dir, true).await;
         let run = service.admit(&thread, "[hang]").await;
-        let mut released = false;
-        for _ in 0..1000 {
-            let state = service.json(&format!("/api/threads/{thread}")).await;
-            if state["active_run"]["state"] == "running" {
-                released = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(released, "model never passed preparation");
+        support::poll_until(Duration::from_secs(10), || async {
+            (service.json(&format!("/api/threads/{thread}")).await["active_run"]["state"]
+                == "running")
+                .then_some(())
+        })
+        .await
+        .expect("model never passed preparation");
         let path = if force {
             format!("/api/threads/{thread}/force-stop")
         } else {
@@ -382,15 +381,11 @@ async fn stopping_the_model_keeps_started_async_setup_alive() {
             "model Stop must leave released async setup running"
         );
         release(&cwd, 1, 0);
-        let mut finished = false;
-        for _ in 0..1000 {
-            if cwd.join("finished-1").exists() {
-                finished = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(finished, "model Stop killed the real async setup process");
+        support::poll_until(Duration::from_secs(10), || {
+            std::future::ready(cwd.join("finished-1").exists().then_some(()))
+        })
+        .await
+        .expect("model Stop killed the real async setup process");
     }
 }
 

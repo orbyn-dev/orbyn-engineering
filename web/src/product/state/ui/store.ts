@@ -7,6 +7,7 @@ import {
   RIGHT_TAB_IDS,
   defaultOrder,
   isDynamicTab,
+  isFileTab,
   withTab,
   type ContextTab,
   type PaletteStart,
@@ -38,6 +39,9 @@ const rememberClosed = (layoutKey: string, tabs: RightTab[]) => {
 };
 
 interface UiState extends Prefs {
+  /** True while the integrated web IDE workspace owns the file editor and terminal panes. Never persisted. */
+  ideIntegrated: boolean;
+  setIdeIntegrated(on: boolean): void;
   /** Counts saved server preferences, so a mounted reader can read them again. Never persisted. */
   preferencesRevision: number;
   bumpPreferencesRevision(): void;
@@ -242,7 +246,7 @@ export const useUi = create<UiState>((set, get) => {
       const state = get();
       set(
         state.panelOpen === true && state.panelTab === tab
-          ? { panelOpen: false }
+          ? { panelOpen: false, panelMaximized: false }
           : {
               ...focusTabFields(state, tab),
               terminalOpen: false,
@@ -316,20 +320,21 @@ export const useUi = create<UiState>((set, get) => {
       savePrefs();
     },
     closePanel() {
-      set({ panelOpen: false });
+      set({ panelOpen: false, panelMaximized: false });
       savePrefs();
     },
     desktopPanelOpen: null,
     setPanelNarrow(narrow) {
       const { desktopPanelOpen, panelOpen } = get();
       if (narrow && desktopPanelOpen === null) {
-        set({ desktopPanelOpen: panelOpen, panelOpen: false });
+        set({ desktopPanelOpen: panelOpen, panelOpen: false, panelMaximized: false });
       } else if (!narrow && desktopPanelOpen !== null) {
         set({ panelOpen: desktopPanelOpen, desktopPanelOpen: null });
       }
     },
     setPanelOpen(open) {
-      set({ panelOpen: open });
+      if (!open) return get().closePanel();
+      set({ panelOpen: true });
       savePrefs();
     },
     setPanelAnimationMs(ms) {
@@ -356,8 +361,22 @@ export const useUi = create<UiState>((set, get) => {
       const state = get();
       if (state.layoutKey !== DRAFT_LAYOUT) return;
       const { [DRAFT_LAYOUT]: _draft, ...others } = state.layouts;
-      set({ layouts: others, layoutKey: threadId });
+      // The draft can hold previews for several checkouts. Never turn one of those or a legacy
+      // ownerless path into an editable tab on the newly created thread.
+      const hasFiles = state.panelTabOrder.some(isFileTab);
+      set({
+        layouts: hasFiles ? withLayout(others, DRAFT_LAYOUT, currentLayout(state)) : others,
+        layoutKey: threadId,
+        ...(hasFiles ? {
+          panelTabOrder: state.panelTabOrder.filter((id) => !isFileTab(id)),
+          panelTab: isFileTab(state.panelTab) ? null : state.panelTab,
+        } : {}),
+      });
       savePrefs();
+    },
+    ideIntegrated: false,
+    setIdeIntegrated(ideIntegrated) {
+      set({ ideIntegrated });
     },
     preferencesRevision: 0,
     bumpPreferencesRevision() {
@@ -401,13 +420,13 @@ export const useUi = create<UiState>((set, get) => {
 // Navigation cancellation must outlive a closed/unmounted surface. These intents
 // are transient and are never written by savePrefs.
 const cancelPathNavigation = () => useUi.setState({ fileReveal: null, diffReveal: null });
-window.addEventListener("hashchange", cancelPathNavigation);
+if (typeof window !== "undefined") window.addEventListener("hashchange", cancelPathNavigation);
 const unsubscribePathNavigation = useWorkspace.subscribe((state) => {
   const { fileReveal, diffReveal, consumeFileReveal, consumeDiffReveal } = useUi.getState();
   if (fileReveal && state.threads[fileReveal.threadId]?.cwd !== fileReveal.cwd) consumeFileReveal(fileReveal.nonce);
   if (diffReveal && state.threads[diffReveal.threadId]?.cwd !== diffReveal.cwd) consumeDiffReveal(diffReveal.nonce);
 });
 import.meta.hot?.dispose(() => {
-  window.removeEventListener("hashchange", cancelPathNavigation);
+  if (typeof window !== "undefined") window.removeEventListener("hashchange", cancelPathNavigation);
   unsubscribePathNavigation();
 });

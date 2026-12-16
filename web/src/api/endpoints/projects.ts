@@ -1,4 +1,4 @@
-import { request } from "./transport";
+import { request } from "./transport.ts";
 import type { ChangeProjectIcon } from "../../generated/ChangeProjectIcon";
 import type { ChangeProjectImage } from "../../generated/ChangeProjectImage";
 import type { ChooseProjectImage } from "../../generated/ChooseProjectImage";

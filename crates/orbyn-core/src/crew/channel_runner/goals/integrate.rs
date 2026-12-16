@@ -65,7 +65,7 @@ pub(super) async fn apply(
     core.store
         .invalidate_crew_goal_revision(&thread.id, id, &head)
         .map_err(public_error)?;
-    core.crew_channels.notify_goal(&thread.id);
+    core.crew.channels.notify_goal(&thread.id);
     Ok(json!({"goal":current_goal(core,&thread.id,id)?, "head":head}))
 }
 

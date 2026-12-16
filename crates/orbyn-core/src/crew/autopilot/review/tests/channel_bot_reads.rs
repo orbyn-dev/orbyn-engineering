@@ -30,7 +30,8 @@ async fn channel_bot_auto_approves_safe_read_only_commands_and_passes_unsafe() {
         .unwrap();
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.persistent_child.insert(
@@ -147,7 +148,8 @@ async fn autopilot_approves_sem_read_tools_inside_worktree_and_rejects_escaped_f
         .unwrap();
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.active_by_child.insert(

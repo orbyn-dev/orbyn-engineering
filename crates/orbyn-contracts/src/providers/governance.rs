@@ -187,6 +187,10 @@ pub struct DecideApproval {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub feedback: Option<String>,
+    /// Optional persistence scope (`once`, `session`, `permanent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub persistence: Option<String>,
 }
 }
 

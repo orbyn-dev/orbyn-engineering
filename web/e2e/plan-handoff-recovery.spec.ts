@@ -49,8 +49,9 @@ for (const width of [375, 1440]) {
       await page.getByRole("button", { name: "Thread menu", exact: true }).click();
       await page.getByRole("menuitem", { name: "Session", exact: true }).click();
     } else await page.getByRole("button", { name: "Session", exact: true }).click();
-    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
-    await session.getByLabel("Open step for Crew").selectOption(first.id);
+    const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
+    await session.getByRole("button", { name: "Open step for Crew" }).click();
+    await page.getByRole("option", { name: first.title, exact: true }).click();
     await session.getByRole("button", { name: "Hand off to Crew" }).click();
     const preview = page.getByRole("dialog", { name: "Start a crew" });
     const start = preview.getByRole("button", { name: "Start crew", exact: true });

@@ -101,7 +101,7 @@ describe("workflow-env-apply", () => {
     const dialog = await screen.findByRole("dialog", { name: "Run “Test one package”" });
     await waitFor(() => expect(within(dialog).getByTestId("rendered")).toHaveTextContent("npm test"));
 
-    const checkbox = within(dialog).getByRole("checkbox", { name: /work-laptop/ });
+    const checkbox = within(dialog).getByRole("switch", { name: /work-laptop/ });
     expect(checkbox).not.toBeChecked();
     await user.click(checkbox);
 
@@ -138,7 +138,7 @@ describe("workflow-env-apply", () => {
 
     await user.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit workflow" });
-    expect(within(dialog).getByRole("checkbox", { name: /work-laptop \(API_BASE, API_TOKEN\)/ })).toBeChecked();
+    expect(within(dialog).getByRole("switch", { name: /work-laptop \(API_BASE, API_TOKEN\)/ })).toBeChecked();
   });
 });
 

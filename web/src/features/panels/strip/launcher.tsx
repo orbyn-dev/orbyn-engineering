@@ -1,5 +1,4 @@
-import { Smartphone, Users } from "lucide-react";
-import type { CrewPanelView } from "../../crew";
+import { Smartphone } from "lucide-react";
 import { Pill } from "../../../ui/controls";
 import type { MenuItem } from "../../../ui/Menu";
 
@@ -17,23 +16,5 @@ export function deviceLauncherItem(enabled: boolean, reason: string): MenuItem {
       </span>
     ),
     onSelect: () => {},
-  };
-}
-
-/**
- * Crew views, drawn in the "+" launcher while Crew Preview is on, after the tabs. Its submenu lists the live views
- * (Background, Merge queue, Dashboard, Capacity, and Coverage) and choosing one opens or focuses the one Crew tab on that view.
- */
-export function crewViewsItem(onOpen: (view: CrewPanelView) => void): MenuItem {
-  return {
-    label: "Crew views",
-    icon: <Users size={14} aria-hidden />,
-    children: [
-      { label: "Background", onSelect: () => onOpen("background") },
-      { label: "Merge queue", onSelect: () => onOpen("merge-queue") },
-      { label: "Dashboard", onSelect: () => onOpen("dashboard") },
-      { label: "Capacity", onSelect: () => onOpen("capacity") },
-      { label: "Coverage", onSelect: () => onOpen("coverage") },
-    ],
   };
 }

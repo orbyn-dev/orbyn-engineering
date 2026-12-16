@@ -19,9 +19,11 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use url::Url;
 
+mod limiter;
 mod page_js;
 mod policy;
 
+pub use limiter::shutdown;
 pub use policy::is_loopback;
 
 /// The most one image may weigh: the service's own limit, repeated here so an oversized capture
@@ -207,20 +209,19 @@ fn needs_page(request: &Request, serves_page_reads: bool) -> bool {
             && (request.console_ms.is_some() || request.metrics || request.probe.is_some()))
 }
 
-/// Loads one page for the service and answers it. The work runs on a thread of its own: a webview
-/// hands its callbacks to the thread that owns it, so the caller never waits here.
+/// Loads one page for the service and answers it. The work runs on a bounded worker thread:
+/// a webview hands its callbacks to the thread that owns it, so the caller never waits here,
+/// while `limiter` caps simultaneous active checks and queued waiters so bursts shed load
+/// immediately without spawning unbounded threads or WebViews.
 pub fn on_request(app: &AppHandle, request: Request) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let answer = run(&app, &request);
-        crate::tell_core(&app, answer.line(&request.request_id));
-    });
+    let limit = deadline(request.allowed_ms);
+    limiter::dispatch(app, request, limit, run);
 }
 
 /// One job, from the address to the answer: refuse anything that is not this machine, then read
 /// the answer from one navigation — the image's own when one was asked for, and a plain document
 /// read when only the status was.
-fn run(app: &AppHandle, request: &Request) -> Answer {
+fn run(app: &AppHandle, request: &Request, deadline: Instant) -> Answer {
     let url = match Url::parse(&request.url) {
         Ok(url) => url,
         Err(_) => return Answer::Failed("The page's address is not a URL.".to_owned()),
@@ -228,10 +229,9 @@ fn run(app: &AppHandle, request: &Request) -> Answer {
     if !is_loopback(&url) {
         return Answer::Failed("The page's address is not on this machine.".to_owned());
     }
-    let Some(left) = time_left(deadline(request.allowed_ms)) else {
+    if time_left(deadline).is_none() {
         return Answer::Failed(TIMEOUT.to_owned());
-    };
-    let deadline = Instant::now() + left;
+    }
     // The status is the one the page's own navigation was answered with. When an image or a page
     // read is asked for, that navigation is the capture's: a second load of the same address could
     // answer with another status and describe a page that is not the one in the image or the read.
@@ -358,6 +358,7 @@ fn socket_time(left: Duration) -> Duration {
 /// True for a window this module made for a page check. The window-state plugin keeps application
 /// windows' state and must leave these alone: its restore ends in `show()` and `set_focus()`, which
 /// is exactly what a hidden check window must never do.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn is_check_window(label: &str) -> bool {
     label.starts_with(CHECK_WINDOW)
 }
@@ -408,46 +409,40 @@ fn document_status(url: &Url, deadline: Instant) -> Result<u16, String> {
     // and the size bound hold across every block.
     let mut head = Vec::with_capacity(512);
     let mut block = 0;
-    let mut byte = [0u8; 1];
+    let mut chunk = [0u8; 1024];
     loop {
-        while !head[block..].ends_with(b"\r\n\r\n") {
-            if head.len() >= MAX_HEAD_BYTES {
-                return Err("The page's answer had no status.".to_owned());
+        if let Some(len) = head[block..]
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|pos| pos + 4)
+        {
+            let end = block + len;
+            let status = status_of(&head[block..end])?;
+            if (100..200).contains(&status) {
+                block = end;
+                continue;
             }
-            // The limit is the job's own, not the socket's: no read may outlive it, and a peer
-            // that trickles one byte at a time cannot stretch the loop past it.
-            let left = time_left(deadline).ok_or_else(|| TIMEOUT.to_owned())?;
-            let _ = stream.set_read_timeout(Some(socket_time(left)));
-            match stream.read(&mut byte) {
-                Ok(1) => head.push(byte[0]),
-                // A socket timer is not the job's limit. Windows can fire one a moment before the
-                // `Instant` deadline passes, and the answer belongs to the deadline: asking again
-                // leaves the decision to the check above, which no timer can move. Nothing is
-                // pushed, so a read that ran out reads as if it never happened.
-                Err(waited)
-                    if matches!(waited.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                {
-                    continue;
-                }
-                // The peer finished, or the connection broke: nothing final came.
-                _ => break,
+            return in_time(status, deadline);
+        }
+        if head.len() >= MAX_HEAD_BYTES {
+            return Err("The page's answer had no status.".to_owned());
+        }
+        let left = time_left(deadline).ok_or_else(|| TIMEOUT.to_owned())?;
+        let _ = stream.set_read_timeout(Some(socket_time(left)));
+        let limit = chunk.len().min(MAX_HEAD_BYTES - head.len());
+        match stream.read(&mut chunk[..limit]) {
+            Ok(read) if read > 0 => head.extend_from_slice(&chunk[..read]),
+            Err(waited) if matches!(waited.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                continue;
+            }
+            Ok(_) | Err(_) => {
+                return Err(if time_left(deadline).is_none() {
+                    TIMEOUT.to_owned()
+                } else {
+                    "The page's answer had no status.".to_owned()
+                });
             }
         }
-        if !head[block..].ends_with(b"\r\n\r\n") {
-            // The peer stopped, or a read ran out with the job's limit: nothing final came.
-            return Err(if time_left(deadline).is_none() {
-                TIMEOUT.to_owned()
-            } else {
-                "The page's answer had no status.".to_owned()
-            });
-        }
-        let status = status_of(&head[block..])?;
-        if (100..200).contains(&status) {
-            // An informational block is not the answer: the final block follows it.
-            block = head.len();
-            continue;
-        }
-        return in_time(status, deadline);
     }
 }
 

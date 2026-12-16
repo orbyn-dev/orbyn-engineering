@@ -14,18 +14,20 @@ afterEach(() => {
 
 it("shows the last report for a period at once on revisit, then the fresh one", async () => {
   const read = vi.spyOn(api, "usage");
-  read.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(report("first")), 5000)));
+  let resolveFirst!: (value: UsageReport) => void;
+  read.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
   const first = renderHook(() => useUsageReport(7));
   expect(first.result.current.data).toBeNull();
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => { resolveFirst(report("first")); });
   expect(first.result.current.data?.scanned_at).toBe("first");
   first.unmount();
 
-  read.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(report("second")), 5000)));
+  let resolveSecond!: (value: UsageReport) => void;
+  read.mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
   const revisit = renderHook(() => useUsageReport(7));
   expect(revisit.result.current).toMatchObject({ pending: true });
   expect(revisit.result.current.data?.scanned_at).toBe("first");
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => { resolveSecond(report("second")); });
   expect(revisit.result.current.data?.scanned_at).toBe("second");
   expect(revisit.result.current.pending).toBe(false);
 

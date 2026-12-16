@@ -134,8 +134,7 @@ describe("CrewHome", () => {
     expect(within(tabs).getAllByRole("tab")).toHaveLength(3);
     expect(within(tabs).getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
 
-    const picker = screen.getByRole("combobox", { name: "Project" });
-    expect(picker).toHaveValue("p-app");
+    expect(screen.getByRole("button", { name: "Project" })).toHaveTextContent("orbyn-engineering");
 
     const team = screen.getByRole("list", { name: "Crew team" });
     const cards = within(team).getAllByRole("listitem");
@@ -148,8 +147,10 @@ describe("CrewHome", () => {
     ]);
     expect(screen.getByRole("heading", { name: "Your crew" })).toBeVisible();
     for (const card of cards) {
-      expect(card.querySelector("details")).not.toHaveAttribute("open");
-      await userEvent.click(within(card).getByText("Bot details"));
+      expect(card.querySelector("details")).toBeNull();
+      expect(within(card).getByRole("button", { name: "Edit" })).toBeVisible();
+      expect(within(card).queryByRole("button", { name: "New chat" }) !== null).toBe(card === cards[0]);
+      expect(card.querySelector(".native-status-pill")).toHaveAttribute("data-tone", "idle");
     }
     expect(within(cards[0]!).getByText("Claude SDK · Default")).toBeVisible();
     expect(within(cards[1]!).getByText("Codex · Default")).toBeVisible();
@@ -160,7 +161,6 @@ describe("CrewHome", () => {
         card.querySelector(".ch-model-pill svg.provider-logo")?.getAttribute("data-provider"),
       ),
     ).toEqual(["claude", "codex", "claude", "opencode"]);
-
     // Global flow counts have no project or assignment identity.
     expect(within(team).getAllByText("Idle")).toHaveLength(4);
     expect(screen.queryByRole("region", { name: "Working now" })).toBeNull();
@@ -171,11 +171,11 @@ describe("CrewHome", () => {
     const { rerender } = render(
       <CrewHome initialTab="team" initialProjectId="p-app" />,
     );
-    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("p-app");
+    expect(screen.getByRole("button", { name: "Project" })).toHaveTextContent("orbyn-engineering");
     expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
 
     rerender(<CrewHome initialTab="activity" initialProjectId="p-notes" />);
-    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("p-notes");
+    expect(screen.getByRole("button", { name: "Project" })).toHaveTextContent("local-notes");
     expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -285,8 +285,8 @@ describe("CrewHome", () => {
     const user = userEvent.setup();
     render(<CrewHome />);
 
-    const builderCard = screen.getByRole("listitem", { name: "Builder" });
-    await user.click(within(builderCard).getByRole("button", { name: "New thread" }));
+    expect(within(screen.getByRole("listitem", { name: "Builder" })).queryByRole("button", { name: "New chat" })).toBeNull();
+    await user.click(within(screen.getByRole("listitem", { name: "Chief of Staff" })).getByRole("button", { name: "New chat" }));
     expect(window.location.hash).toBe("#/new/p-app");
   });
 
@@ -354,7 +354,6 @@ describe("CrewHome", () => {
     const initialCount = useCrewProfiles.getState().global.roles.length;
 
     const firstCard = screen.getByRole("listitem", { name: "Chief of Staff" });
-    await user.click(within(firstCard).getByText("Bot details"));
     await user.click(within(firstCard).getByRole("button", { name: "Edit" }));
     expect(window.location.hash).toBe("#/crew/setup?project=p-app");
 
@@ -391,13 +390,14 @@ describe("CrewHome", () => {
   it("keeps a picked project in shareable links across all three tabs", async () => {
     const user = userEvent.setup();
     render(<CrewHome />);
-    const picker = screen.getByRole("combobox", { name: "Project" });
-    await user.selectOptions(picker, "p-notes");
+    const picker = screen.getByRole("button", { name: "Project" });
+    await user.click(picker);
+    await user.click(within(screen.getByRole("listbox", { name: "Project" })).getByRole("option", { name: "local-notes" }));
     expect(window.location.hash).toBe("#/crew/team?project=p-notes");
     for (const tab of ["Activity", "Inbox", "Team"]) {
       await user.click(screen.getByRole("tab", { name: new RegExp("^" + tab) }));
       expect(window.location.hash).toBe(`#/crew/${tab.toLowerCase()}?project=p-notes`);
-      expect(picker).toHaveValue("p-notes");
+      expect(picker).toHaveTextContent("local-notes");
     }
   });
 
@@ -406,15 +406,13 @@ describe("CrewHome", () => {
     render(<CrewHome />);
 
     const activityTab = screen.getByRole("tab", { name: /^Activity/ });
-    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*\d+/));
+    // Activity fetching is deferred while on Team; switching to Activity loads rows. Only Inbox counts decisions.
     await user.click(activityTab);
     expect(window.location.hash).toBe("#/crew/activity");
 
     const list = await screen.findByRole("list", { name: "Crew activity" });
     expect(await within(list).findByText("Use next in the auth redirect")).toBeVisible();
-    // Activity tab badge count matches the exact rendered activity rows.
-    const renderedRows = within(list).getAllByRole("listitem").length;
-    expect(activityTab).toHaveTextContent(new RegExp(`Activity\\s*${renderedRows}`));
+    expect(activityTab).toHaveAccessibleName("Activity");
     expect(within(list).getAllByText("Working").length).toBeGreaterThan(0);
     expect(within(list).getAllByText("Waiting on you").length).toBeGreaterThan(0);
     expect(within(list).getAllByText("Failed").length).toBeGreaterThan(0);
@@ -1169,7 +1167,7 @@ describe("CrewHome", () => {
     });
   });
 
-  it("includes settled and failed channel bots in Activity with last_error and syncs Activity tab badge count", async () => {
+  it("includes settled and failed channel bots without giving Activity a second count", async () => {
     const parent = makeThread("t-settled", "p-app", "Ship login fix");
     useWorkspace.setState({ threads: { [parent.id]: parent } });
     mock.reset("crew-empty");
@@ -1268,11 +1266,11 @@ describe("CrewHome", () => {
     const user = userEvent.setup();
     render(<CrewHome />);
     const activityTab = screen.getByRole("tab", { name: /^Activity/ });
-    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*3/));
-
     await user.click(activityTab);
+    expect(activityTab).toHaveAccessibleName("Activity");
+
     const list = await screen.findByRole("list", { name: "Crew activity" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(3));
     expect(within(list).getByText("Codex auth expired")).toBeVisible();
   });
 

@@ -1,5 +1,5 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
@@ -10,10 +10,12 @@ import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
+import { NoProjects } from "./NoProjects";
 import { WELCOME_STEPS } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button } from "../../ui/controls";
+import { ProviderLogo } from "../../product/ui/ProviderLogo";
+import { NativeButton, StatusPill } from "../../ui/native";
 import "./onboarding.css";
 
 /**
@@ -51,7 +53,7 @@ function Overview() {
       </ol>
       {!count ? null : (
         <p className="welcome-note">
-          <Check size={14} aria-hidden />
+          <Check size={14} strokeWidth={1.5} aria-hidden />
           Orbyn skills library ready · {count} {count === 1 ? "skill" : "skills"}
         </p>
       )}
@@ -61,19 +63,35 @@ function Overview() {
 
 function CopyAction({ command, name }: { command: string; name: string }) {
   const [copied, setCopied] = useState(false);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(resetTimer.current);
+    };
+  }, []);
+
   const copy = async () => {
+    clearTimeout(resetTimer.current);
     try {
       await navigator.clipboard.writeText(command);
+      if (!mounted.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      resetTimer.current = setTimeout(() => {
+        resetTimer.current = undefined;
+        setCopied(false);
+      }, 1500);
     } catch {
-      setCopied(false);
+      if (mounted.current) setCopied(false);
     }
   };
   return (
-    <Button small aria-label={copied ? "Copied" : `Copy the ${name} command`} icon={copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} onClick={() => void copy()}>
+    <NativeButton size="sm" aria-label={copied ? "Copied" : `Copy the ${name} command`} icon={copied ? <Check size={14} strokeWidth={1.5} aria-hidden /> : <Copy size={14} strokeWidth={1.5} aria-hidden />} onClick={() => void copy()}>
       {copied ? "Copied" : "Copy"}
-    </Button>
+    </NativeButton>
   );
 }
 
@@ -95,7 +113,7 @@ function AgentsStep() {
           return (
             <li key={engine.id}>
               <span className="welcome-avatar" aria-hidden>
-                {engine.name.slice(0, 1).toUpperCase()}
+                <ProviderLogo engine={engine} size={16} decorative />
               </span>
               <span className="welcome-agent-name">
                 <b>{engine.name}</b>
@@ -104,10 +122,7 @@ function AgentsStep() {
               {ready.next ? <code className="welcome-agent-next">{ready.next}</code> : null}
               <span className="welcome-agent-act">
                 {ready.label === "Ready" ? (
-                  <span className="welcome-ready">
-                    <Check size={14} aria-hidden />
-                    Ready
-                  </span>
+                  <StatusPill tone="done" label="Ready" />
                 ) : ready.next ? (
                   <CopyAction command={ready.next} name={engine.name} />
                 ) : null}
@@ -117,7 +132,7 @@ function AgentsStep() {
         })}
         <li>
           <span className="welcome-avatar" aria-hidden>
-            A
+            <ProviderLogo provider="custom" size={16} decorative />
           </span>
           <span className="welcome-agent-name">
             <b>ACP registry</b>
@@ -125,7 +140,7 @@ function AgentsStep() {
           </span>
           <span className="welcome-agent-next welcome-agent-text">In Settings · Providers</span>
           <span className="welcome-agent-act">
-            <a className="btn btn-small" href={routeHref({ name: "settings", section: "providers" })}>
+            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>
               Open
             </a>
           </span>
@@ -378,38 +393,38 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
       <div className="welcome-wizard-actions">
         {first ? null : step === 1 ? (
           missing ? (
-            <Button small icon={<RefreshCw size={14} aria-hidden />} onClick={() => void refresh()}>
+            <NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} onClick={() => void refresh()}>
               Check again
-            </Button>
+            </NativeButton>
           ) : (
             <span />
           )
         ) : (
-          <Button small disabled={saving} onClick={() => setStep(step - 1)}>
+          <NativeButton size="sm" disabled={saving} onClick={() => setStep(step - 1)}>
             Back
-          </Button>
+          </NativeButton>
         )}
         <span className="welcome-actions-end">
-          {first ? <Button small onClick={finish}>Skip for now</Button> : null}
+          {first ? <NativeButton size="sm" variant="ghost" onClick={finish}>Skip for now</NativeButton> : null}
           {step === 1 ? (
-            <Button small onClick={() => setStep(0)}>
+            <NativeButton size="sm" variant="ghost" onClick={() => setStep(0)}>
               Back
-            </Button>
+            </NativeButton>
           ) : null}
           {step === 2 && added.length === 0 ? (
-            <Button small onClick={() => setStep(3)}>
+            <NativeButton size="sm" variant="ghost" onClick={() => setStep(3)}>
               Skip for now
-            </Button>
+            </NativeButton>
           ) : null}
-          <Button
-            small
-            tone="primary"
+          <NativeButton
+            size="sm"
+            variant="primary"
             busy={saving}
             disabled={step === 2 && added.length === 0}
             onClick={() => (last ? void done() : setStep(step + 1))}
           >
             {first ? "Start" : "Continue"}
-          </Button>
+          </NativeButton>
         </span>
       </div>
     </section>
@@ -423,11 +438,6 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
  */
 export function WelcomeHost({ needsProject }: { needsProject: boolean }) {
   const step = useUi((state) => state.welcomeStep);
-  const welcomeDone = useUi((state) => state.welcomeDone);
-  const setWelcomeStep = useUi((state) => state.setWelcomeStep);
-  // A new device with nothing to work on opens the steps once.
-  useEffect(() => {
-    if (needsProject && !welcomeDone && useUi.getState().welcomeStep === null) setWelcomeStep(0);
-  }, [needsProject, welcomeDone, setWelcomeStep]);
-  return step === null ? null : <WelcomeWizard onClose={() => undefined} />;
+  if (step !== null) return <WelcomeWizard onClose={() => undefined} />;
+  return needsProject ? <NoProjects /> : null;
 }

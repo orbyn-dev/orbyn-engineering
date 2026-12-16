@@ -50,38 +50,34 @@ async fn put_preferences(service: &Service, values: Value) {
 
 async fn poll_watch_state(service: &Service, crew_id: &str, expected_total: u64) -> Value {
     let path = format!("/api/crew/background/{crew_id}/watch/changes?offset=0&limit=20");
-    let deadline = tokio::time::Instant::now() + TICK_WAIT;
-    loop {
+    if let Some(changes) = support::poll_until(TICK_WAIT, || async {
         let changes = service.json(&path).await;
-        if changes["total"].as_u64() == Some(expected_total) {
-            return changes;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "watch changes did not reach total {expected_total} in time: {changes}"
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        (changes["total"].as_u64() == Some(expected_total)).then_some(changes)
+    })
+    .await
+    {
+        return changes;
     }
+    let last = service.json(&path).await;
+    panic!("watch changes did not reach total {expected_total} in time: {last}");
 }
 
 async fn poll_background_run_running(service: &Service, crew_id: &str, run_id: &str) -> Value {
     let path = format!("/api/crew/background/{crew_id}/runs");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    loop {
+    if let Some(run) = support::poll_until(Duration::from_secs(30), || async {
         let body = service.json(&path).await;
-        if let Some(run) = body["runs"]
+        body["runs"]
             .as_array()
             .and_then(|runs| runs.iter().find(|run| run["id"] == run_id))
-            && run["state"] == "running"
-        {
-            return run.clone();
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "background run {run_id} did not report running: {body}"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+            .filter(|run| run["state"] == "running")
+            .cloned()
+    })
+    .await
+    {
+        return run;
     }
+    let last = service.json(&path).await;
+    panic!("background run {run_id} did not report running: {last}");
 }
 
 fn watch_options(checkout: &Path) -> Options {

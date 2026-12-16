@@ -50,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   useThreadPulls.setState({ byThread: {} });
 });
 
@@ -313,12 +314,13 @@ describe("pull request cache", () => {
     const chip = render(<PullChip thread={thread} />);
     const row = render(<PullsRow thread={thread} />);
     await screen.findAllByRole("button", { name: "Pull requests" });
+    vi.useFakeTimers();
     chip.unmount();
-    // Real wait: the entry must stay while the row still shows the thread, and a drop would come after a pause.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(useThreadPulls.getState().byThread["t1"]?.pulls).toHaveLength(3);
     row.unmount();
-    await waitFor(() => expect(useThreadPulls.getState().byThread["t1"]).toBeUndefined());
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(useThreadPulls.getState().byThread["t1"]).toBeUndefined();
   });
 });
 
@@ -373,7 +375,7 @@ describe("the link dialog inside the details card", () => {
   it("keeps the 404 when the card renders again between opening the dialog and pressing Link", async () => {
     // The shared cleanup resets the route after every test, and a route change closes open popovers.
     // Let that queued change land before the card opens; nothing is open yet, so it closes nothing.
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     serve([]);
     server.fail("POST", "/api/threads/t1/pulls", 404, "not_found", "gone");
     const user = userEvent.setup();
@@ -393,7 +395,7 @@ describe("the link dialog inside the details card", () => {
   });
 
   it("keeps the 404 when a read of the same list lands after it", async () => {
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     serve([]);
     server.once("GET", "/api/threads/t1/pulls", () => jsonResponse([]));
     const late = server.defer("GET", "/api/threads/t1/pulls", { once: true });

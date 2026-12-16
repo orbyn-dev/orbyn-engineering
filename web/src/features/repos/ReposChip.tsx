@@ -1,14 +1,12 @@
 import { Check, Copy, FolderGit2, Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { useUi } from "../../product/state/ui";
-import { IconButton, Pill } from "../../ui/controls";
+import { ContextMenu, NativeButton, StatusPill } from "../../ui/native";
 import { ActionDialog } from "./ActionDialog";
 import { chooseRepo } from "./choice";
-import { Menu } from "../../ui/Menu";
-import { Presence } from "../../ui/Presence";
 import { ToolbarPopover } from "../pulls";
 import { reposApi, useRepos, useTaskFolder, useThreadRepos } from "./api";
 import type { ThreadRepo } from "./contract";
@@ -31,7 +29,15 @@ function TaskFolderLine({ root, branch, count, max }: { root: string; branch: st
     <div className="repos-task" aria-label="Task folder">
       <span className="repos-task-label">Task folder</span>
       <code className="repos-path" title={plain(root)}>{plain(root)}</code>
-      <IconButton label={copied ? "Copied" : "Copy task folder path"} onClick={() => void copy()}>{copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}</IconButton>
+      <NativeButton
+        variant="ghost"
+        size="sm"
+        className="icon-btn"
+        aria-label={copied ? "Copied" : "Copy task folder path"}
+        title={copied ? "Copied" : "Copy task folder path"}
+        icon={copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+        onClick={() => void copy()}
+      />
       <span className="field-hint repos-task-branch">
         <span className="repos-task-branch-label">One branch for every repository:</span>{" "}
         <code className="repos-branch" title={plain(branch)}>{plain(branch)}</code>
@@ -47,7 +53,8 @@ function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; 
   // The folder is read again after an add: its repository count is the service's.
   const [added, setAdded] = useState(0);
   const task = useTaskFolder(thread.id, added);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState<ThreadRepo | null>(null);
   // The project's own repository is the primary; when the list does not hold it, the first is.
@@ -77,18 +84,35 @@ function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; 
             <span className="repos-name" title={plain(entry.name)}>{plain(entry.name)}</span>
             <span className="repos-counts"><span aria-label={`${entry.added} added`}>+{entry.added}</span> <span aria-label={`${entry.deleted} deleted`}>−{entry.deleted}</span></span>
             <code className="repos-branch" title={plain(entry.branch)}>{plain(entry.branch)}</code>
-            <Pill tone={entry.trusted ? "accent" : "warn"}>{entry.trusted ? "Trusted" : "Not trusted"}</Pill>
+            <StatusPill tone={entry.trusted ? "done" : "waiting"} label={entry.trusted ? "Trusted" : "Not trusted"} />
             {entry.repo_id === primaryId ? null : (
-              <IconButton label={`Remove ${plain(entry.name)} from this thread`} onClick={() => setLeaving(entry)}><X size={14} aria-hidden /></IconButton>
+              <NativeButton
+                variant="ghost"
+                size="sm"
+                className="icon-btn"
+                aria-label={`Remove ${plain(entry.name)} from this thread`}
+                title={`Remove ${plain(entry.name)} from this thread`}
+                icon={<X size={14} aria-hidden />}
+                onClick={() => setLeaving(entry)}
+              />
             )}
           </li>
         ))}
       </ul>
-      <button type="button" className="repos-pop-add" disabled={busy || candidates.length === 0 || repos.length >= limit} aria-haspopup="menu"
+      <NativeButton
+        ref={addButtonRef}
+        variant="ghost"
+        size="sm"
+        className="repos-pop-add"
+        disabled={busy || candidates.length === 0 || repos.length >= limit}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
         title={candidates.length === 0 ? "Every trusted repository of the project is already in this thread." : undefined}
-        onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ x: box.left, y: box.top - 4 }); }}>
-        <Plus size={14} aria-hidden />Add a repository to this thread…
-      </button>
+        icon={<Plus size={14} aria-hidden />}
+        onClick={() => setMenuOpen(true)}
+      >
+        Add a repository to this thread…
+      </NativeButton>
       <p className="field-hint">Each repository has its own branch for this thread</p>
       {leaving ? (
         <ActionDialog title={`Remove ${plain(leaving.name)} from this thread?`} confirmLabel="Remove" tone="danger" cancelFocus onClose={() => setLeaving(null)}
@@ -102,9 +126,20 @@ function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; 
           <p className="field-hint">If it holds changes, commit or discard them first.</p>
         </ActionDialog>
       ) : null}
-      <Presence>
-        {menu ? <Menu x={menu.x} y={menu.y} origin="bottom left" label="Repositories" items={candidates.map((row) => ({ label: plain(row.name), onSelect: () => { void add(row.id); } }))} onClose={() => setMenu(null)} /> : null}
-      </Presence>
+      <ContextMenu
+        anchorRef={addButtonRef}
+        open={menuOpen}
+        ariaLabel="Repositories"
+        sections={[{
+          id: "candidates",
+          items: candidates.map((row) => ({
+            id: row.id,
+            label: plain(row.name),
+            onSelect: () => { void add(row.id); },
+          })),
+        }]}
+        onClose={() => setMenuOpen(false)}
+      />
     </div>
   );
 }
@@ -120,17 +155,25 @@ export function ReposChip({ thread }: { thread: Thread }) {
   if (!repos || repos.length < 2) return null;
   return (
     <>
-      <button type="button" className="repos-chip" aria-label={`Repos ${repos.length}`} aria-haspopup="dialog" aria-expanded={open !== null}
-        onClick={(event) => setOpen(open ? null : { anchor: event.currentTarget, sheet })}>
-        <FolderGit2 size={14} aria-hidden />Repos {repos.length}
-      </button>
+      <NativeButton
+        variant="ghost"
+        size="sm"
+        className="repos-chip"
+        aria-label={`Repos ${repos.length}`}
+        aria-haspopup="dialog"
+        aria-expanded={open !== null}
+        icon={<FolderGit2 size={14} aria-hidden />}
+        onClick={(event) => setOpen(open ? null : { anchor: event.currentTarget, sheet })}
+      >
+        Repos {repos.length}
+      </NativeButton>
       {open ? (
         <ToolbarPopover anchor={open.anchor} label="Repositories" layout={open.sheet ? "sheet" : "popover"} width={392} closeNow={open.sheet && !sheet} onClose={() => setOpen(null)}>
           {(dismiss) => open.sheet ? (
             <>
               <div className="pulls-sheet-top" data-sheet-handle>
                 <span className="pulls-grab" aria-hidden />
-                <div className="pulls-sheet-head"><b>Repositories</b><IconButton label="Close" onClick={dismiss}><X size={14} aria-hidden /></IconButton></div>
+                <div className="pulls-sheet-head"><b>Repositories</b><NativeButton variant="ghost" size="sm" className="icon-btn" aria-label="Close" title="Close" icon={<X size={14} aria-hidden />} onClick={dismiss} /></div>
               </div>
               <div className="pulls-sheet-body"><List thread={thread} repos={repos} reload={reload} /></div>
             </>

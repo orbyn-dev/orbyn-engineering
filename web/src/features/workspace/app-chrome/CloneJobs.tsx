@@ -3,7 +3,7 @@ import { api } from "../api";
 import type { CloneJob, Project } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { cloneFailure } from "./cloneFailure";
 
 const POLL_MS = 1000;
@@ -16,7 +16,10 @@ interface Tracked {
 const useClones = create<{ tracked: Tracked[] }>(() => ({ tracked: [] }));
 
 const put = (tracked: Tracked[]) => useClones.setState({ tracked });
-const running = () => useClones.getState().tracked.some(({ job }) => job.state === "running");
+// A fast clone can already be done in the initial response. Reconcile that
+// result once, after the picker closes, before choosing its destination.
+const pending = (job: CloneJob) => job.state === "running" || job.state === "done";
+const running = () => useClones.getState().tracked.some(({ job }) => pending(job));
 const fail = (cause: unknown) => useUi.getState().pushToast(toFailure(cause).message);
 
 function take(jobs: CloneJob[]) {
@@ -31,16 +34,66 @@ function take(jobs: CloneJob[]) {
 
 let polling = false;
 
+/** Waits POLL_MS while visible; pauses timers while hidden and wakes immediately on visibilitychange. */
+function waitPollDelay(): Promise<void> {
+  if (typeof document === "undefined") {
+    return new Promise((done) => setTimeout(done, POLL_MS));
+  }
+  return new Promise((done) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const cleanups: (() => void)[] = [];
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      document.removeEventListener("visibilitychange", onVisibility);
+      while (cleanups.length > 0) cleanups.pop()?.();
+      done();
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      } else {
+        finish();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    cleanups.push(
+      useClones.subscribe(() => {
+        if (!running()) finish();
+      }),
+    );
+    if (!running()) {
+      finish();
+      return;
+    }
+    if (!document.hidden) {
+      timer = setTimeout(finish, POLL_MS);
+    }
+  });
+}
+
 async function follow() {
   if (polling) return;
   polling = true;
-  // At least once, since a clone can end before its first answer reaches here.
-  do {
-    await new Promise((done) => setTimeout(done, POLL_MS));
-    const jobs = await api.clones().catch(() => null);
-    if (jobs) take(jobs);
-  } while (running());
-  polling = false;
+  try {
+    // At least once, since a clone can end before its first answer reaches here.
+    do {
+      await waitPollDelay();
+      if (!running()) break;
+      const jobs = await api.clones().catch(() => null);
+      if (jobs) take(jobs);
+    } while (running());
+  } finally {
+    polling = false;
+  }
 }
 
 /** A clone runs in the background and lands wherever the person is by then. */
@@ -72,12 +125,12 @@ export function CloneJobs() {
     <div className="clone-jobs" role="group" aria-label="Project clones">
       {tracked.map(({ job }) => (
         <div key={job.id} className="toast clone-job">
-          {job.state === "running" ? (
+          {pending(job) ? (
             <>
               <span className="clone-job-text">Cloning {job.name ?? job.url}</span>
-              <Button small onClick={() => void api.cancelClone(job.id).catch(fail)}>
+              <NativeButton size="sm" onClick={() => void api.cancelClone(job.id).catch(fail)}>
                 Cancel
-              </Button>
+              </NativeButton>
             </>
           ) : (
             <>
@@ -85,12 +138,12 @@ export function CloneJobs() {
                 <strong>Clone failed</strong>
                 {job.error ? ` ${cloneFailure(job.error)}` : null}
               </span>
-              <Button small onClick={() => void retry(job.id)}>
+              <NativeButton size="sm" onClick={() => void retry(job.id)}>
                 Retry
-              </Button>
-              <Button small onClick={() => dismiss(job.id)}>
+              </NativeButton>
+              <NativeButton size="sm" onClick={() => dismiss(job.id)}>
                 Dismiss
-              </Button>
+              </NativeButton>
             </>
           )}
         </div>

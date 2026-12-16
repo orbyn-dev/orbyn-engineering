@@ -1,11 +1,14 @@
-//! Deterministic 50-skill obligation routing, stack auto-detection, and tiered
+//! Deterministic live-profile obligation routing, stack auto-detection, and tiered
 //! token-cost gating for Crew planning and verification.
 //!
 //! Zero LLM calls. Skill prose is never executed; only reviewed obligation metadata
 //! enters engine context, bounded by `TaskComplexityTier`.
 
+mod discovery;
 pub mod manifest;
 pub mod stack;
+
+pub(crate) use discovery::requested_skills;
 
 #[cfg(test)]
 mod tests;

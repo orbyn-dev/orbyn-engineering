@@ -70,7 +70,8 @@ pub(super) async fn commit_if_pending(
         let worker = core.store.thread(child)?;
         let goal = core.store.crew_goal(&lead.id)?.ok_or_else(refused)?;
         let lease = core
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .snapshot(&lead.id, &active.bot_id)
             .ok_or_else(refused)?;
         if lease.state != BotSessionState::Executing

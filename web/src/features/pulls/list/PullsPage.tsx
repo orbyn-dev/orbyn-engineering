@@ -1,15 +1,15 @@
 import { RefreshCw, Search, X } from "lucide-react";
 import "../pulls.css";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { PullList } from "../../../api/types";
+import "../pullsWorkspace.css";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agoWords, relativeTime } from "../../../lib/format";
-import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
+import { useQueuePlace, useQueuePreview, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
 import { ApiFailure } from "../api";
 import { topics } from "../../../lib/dataRefresh";
-import { toFailure, useAsync, type LoadContext } from "../../../lib/useAsync";
-import { useLayoutWidth } from "../../../lib/useLayout";
+import { toFailure, useAsync } from "../../../lib/useAsync";
+import { isWide, useLayoutWidth } from "../../../lib/useLayout";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects } from "../../../product/state/workspace";
@@ -19,11 +19,11 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { PageBar } from "../../../product/ui/PageBar";
 import { ErrorState } from "../../../product/ui/states";
 import { BranchNoPull } from "../detail/BranchNoPull";
-import { PullDetail } from "../detail/PullDetail";
-import { PullRepoScope } from "../detail/pullRepo";
+import { ReviewWorkspace } from "../rail/ReviewWorkspace";
 import { RowMergeDialog } from "../detail/MergeDialog";
 import { PullsToolbar } from "./PullsToolbar";
 import type { ToolbarRepository } from "./toolbarTypes";
+import { matchesRail } from "../rail/PullListRail";
 import { PullRows, PullsHead, PullsSkeleton } from "./PullRows";
 import { DetailsBanner, NoPulls, NoRepoPulls, OfflineBanner, RateLimitBanner, RepoReadFailedBanner, SignedOut, Unreachable } from "./PullStates";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
@@ -48,30 +48,17 @@ import {
   emptyColumns,
 } from "../model/pullModel";
 import { pullsApi } from "../api";
-/** One request per state the service is asked for, merged into one list. */
-async function loadPulls(states: readonly string[], query: string, signal: AbortSignal, how: LoadContext): Promise<PullList> {
-  // The shown list is the visible screen's own read; one an event started is background work.
-  const options = how.background ? undefined : { priority: "foreground" as const };
-  const lists = await Promise.all(states.map((state) => pullsApi.list(state, query, signal, options, how.force)));
-  const seen = new Set<string>();
-  const pulls = lists.flatMap((list) => list.pulls).filter((entry) => {
-    const key = `${entry.project_id}:${entry.pull.number}`;
-    return seen.has(key) ? false : (seen.add(key), true);
-  });
-  const failed = lists.flatMap((list) => list.failed).filter((one, at, all) => all.findIndex((other) => other.project_id === one.project_id) === at);
-  return { pulls, failed };
-}
-
-const sentence = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
+import { joinSentence, loadPulls } from "../rail/loadPulls";
 
 interface PullPlace {
   row: { current: QueueBookmark | null };
   query?: { text: string; tokens: string[]; submitted: string; sort: PullSort; filters: PullFilters; repoByProject: Record<string, string | null> };
 }
 
+const noRunRows: readonly PullRowEntry[] = [];
 const createPullPlace = (): PullPlace => ({ row: { current: null } });
 
-export function PullsPage() {
+export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews" | "table" }) {
   const place = useQueuePlace(createPullPlace);
   const [text, setText] = useState(place.query?.text ?? "");
   const [tokens, setTokens] = useState<string[]>(place.query?.tokens ?? []);
@@ -79,10 +66,9 @@ export function PullsPage() {
   const [sort, setSort] = useState<PullSort>(place.query?.sort ?? defaultSort);
   const [filters, setFilters] = useState<PullFilters>(place.query?.filters ?? noFilters);
   const route = useRoute();
-  const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number, repo: route.repo } : null;
-  // A row's Crew run marker names the Run tab in the address, because the shell keys the page by that address and the
-  // navigation remounts it: a state held here would be gone by the time the detail page mounts. Every other way in
-  // names no tab, so it opens the page on its first one.
+  const [table, setTable] = useState(initialView === "table");
+  const [needle, setNeedle] = useState("");
+  const addressed = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number, repo: route.repo } : null;
   const openOnRun = route.name === "pulls" && route.run === true;
   const setSelected = (next: { project: string; number: number; run?: boolean; repo?: string } | null) =>
     navigate(next ? { name: "pulls", project: next.project, number: next.number, ...(next.run ? { run: true } : {}), ...(next.repo ? { repo: next.repo } : {}) } : { name: "pulls" });
@@ -92,16 +78,18 @@ export function PullsPage() {
   const [repoByProject, setRepoByProject] = useState<Record<string, string | null>>(place.query?.repoByProject ?? {});
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
-  const phone = useLayoutWidth() === "phone";
+  const layoutWidth = useLayoutWidth();
+  const phone = layoutWidth === "phone";
+  const threeCol = isWide(layoutWidth);
   const connection = useConnectionKind();
   const asked = useMemo(() => statesToAsk(filters.states), [filters.states]);
   const projectReposRead = useAsync(
     filters.project ? `pulls:project-repos:${filters.project}` : "pulls:project-repos:none",
-    (signal) => (filters.project ? pullsApi.projectRepos(filters.project, signal) : Promise.resolve([])),
+    async (signal) => ({ project: filters.project, repos: filters.project ? await pullsApi.projectRepos(filters.project, signal) : [] }),
     { keep: true },
   );
   const projectRepos = useMemo(
-    () => (filters.project ? (projectReposRead.data ?? []) : []),
+    () => (filters.project && projectReposRead.data?.project === filters.project ? projectReposRead.data.repos : []),
     [filters.project, projectReposRead.data],
   );
   const multiRepo = filters.project !== null && projectRepos.length > 1;
@@ -125,8 +113,8 @@ export function PullsPage() {
     [repoPulls.active, repoPulls.pulls, list.data],
   );
   const details = usePullDetails(all);
-  // Which rows a crew run made, from the run link read: no marker for a pull request no local ledger names.
-  const runs = usePullRuns(all);
+  // Only the table draws run markers. The split opens a single run link for the selected detail.
+  const runs = usePullRuns(table && !addressed ? all : noRunRows);
   const signedIn = (forges.data ?? []).filter((forge) => forge.signed_in);
   const viewers = useMemo(() => (forges.data ?? []).flatMap((forge) => (forge.signed_in && forge.viewer ? [forge.viewer] : [])), [forges.data]);
   const forgeLabel = signedIn[0]?.name ?? (forges.data ?? []).find((forge) => forge.installed)?.name ?? "GitHub";
@@ -167,7 +155,7 @@ export function PullsPage() {
   };
   // Coming back from a pull request, by any way, reads the list again: what it did may have changed a row.
   const wasOpen = useRef(false);
-  const open = selected !== null;
+  const open = addressed !== null;
   useEffect(() => {
     if (wasOpen.current && !open) refresh();
     wasOpen.current = open;
@@ -200,8 +188,8 @@ export function PullsPage() {
   const partialLoading = repoPulls.active && repoPulls.anyReady && repoPulls.loadingRepos > 0;
   const refreshing = repoPulls.active ? repoPulls.refreshing : list.status === "ready" && list.refreshing;
   // Until repository discovery settles, the general list can show the same number in a different repository.
-  const scopeReady = !filters.project || (projectReposRead.status === "ready" && !projectReposRead.refreshing);
-  const rememberRow = useQueueReturn(".pull-rows .pull-open", scopeReady && !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
+  const scopeReady = !filters.project || (projectReposRead.status === "ready" && projectReposRead.data.project === filters.project && !projectReposRead.refreshing);
+  const rememberRow = useQueueReturn(table ? ".pull-rows .pull-open" : ".pulls-rail-item", scopeReady && !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
   const openRow = (entry: PullRowEntry, run = false) => {
     place.query = { text, tokens, submitted, sort, filters, repoByProject };
     rememberRow(detailsKey(entry.project_id, entry.pull.number, entry.repo_id));
@@ -218,9 +206,12 @@ export function PullsPage() {
   const loadedAt = repoPulls.active ? repoPulls.loadedAt : listLoadedAt;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+    if (open) return;
+    const tick = () => { if (!document.hidden) setNow(Date.now()); };
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [open]);
   const quick = (work: Promise<unknown>, done: string) => {
     work.then(
       () => {
@@ -255,7 +246,7 @@ export function PullsPage() {
       pushToast(`Couldn't close those. ${toFailure(failure).message}`);
     }
   };
-  const nameOf = (id: string) => projects?.find((project) => project.id === id)?.name ?? "";
+  const nameOf = useCallback((id: string) => projects?.find((project) => project.id === id)?.name ?? "", [projects]);
   const count = (test: (pull: PullRowEntry["pull"]) => boolean) => all.filter(({ pull }) => test(pull)).length;
   const toolbarRepositories = useMemo<ToolbarRepository[] | undefined>(
     () =>
@@ -327,6 +318,8 @@ export function PullsPage() {
         ? filters.states[0]!
         : "open";
 
+  const matches = needle.trim() ? rows.filter((entry) => matchesRail(entry, needle, nameOf)) : rows;
+  const preview = useQueuePreview(matches, (entry) => JSON.stringify([entry.project_id, entry.repo_id, entry.pull.number]));
   if (route.name === "pulls" && route.project !== undefined && route.branch !== undefined) {
     return (
       <div className="pulls-page">
@@ -334,19 +327,27 @@ export function PullsPage() {
       </div>
     );
   }
-  if (selected) {
+  // A plain Reviews address previews the first match without adding a history entry.
+  // Direct links keep their exact repository even when the list is still arriving.
+  const split = threeCol && (!table || open);
+  const first = split && scopeReady && !signedOut ? preview : undefined;
+  const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
+  if (selected || !table) {
     return (
-      <div className="pulls-page">
-        <PullRepoScope repoId={selected.repo} key={`${selected.project}:${selected.repo ?? ""}:${selected.number}`}>
-          <PullDetail
-            layout="page"
-            projectId={selected.project}
-            number={selected.number}
-            initialTab={openOnRun ? "run" : undefined}
-            onOpen={(number) => setSelected({ project: selected.project, number, repo: selected.repo })}
-          />
-        </PullRepoScope>
-      </div>
+      <ReviewWorkspace
+        wide={threeCol} selected={selected} run={openOnRun}
+        onOpen={(number) => { if (selected) setSelected({ ...selected, number }); }}
+        signedOut={signedOut} forge={forgeLabel} checking={forges.status === "loading"}
+        unfiltered={!needle.trim() && !criteria.length && filters.states.includes("open")}
+        rows={scopeReady && !signedOut ? rows : []} needle={needle} onNeedle={setNeedle}
+        onTable={() => { setTable(true); if (open) setSelected(null); }}
+        onRefresh={refreshByPerson} refreshing={refreshing} filters={filters}
+        onFilters={(next) => { setFilters(next); setTable(false); if (open) setSelected(null); }}
+        openCount={count((pull) => pull.state === "open")}
+        draftCount={count((pull) => pull.state === "open" && pull.draft)}
+        loading={loading || !scopeReady} onRetry={failure || unreachable ? refreshByPerson : undefined}
+        projectName={nameOf} onSelect={(entry) => openRow(entry)}
+      />
     );
   }
 
@@ -354,8 +355,9 @@ export function PullsPage() {
     <div className="pulls-page">
       <PageBar
         actions={
-          phone ? undefined : (
+          phone ? <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Reviews</button> : (
             <>
+              <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Back to Reviews</button>
               {details.status === "failed" ? (
                 <span className="pulls-upd pulls-upd-details">
                   Details unavailable {"\u00b7"}{" "}
@@ -510,7 +512,7 @@ export function PullsPage() {
                 <p>
                   {filters.project
                     ? `No pull requests in ${activeRepo ? activeRepo.name : nameOf(filters.project)} match these filters.`
-                    : `Nothing in ${sentence(filters.states.map((state) => state[0]!.toUpperCase() + state.slice(1)))} matches ${sentence(criteria)}.`}
+                    : `Nothing in ${joinSentence(filters.states.map((state) => state[0]!.toUpperCase() + state.slice(1)))} matches ${joinSentence(criteria)}.`}
                 </p>
                 <Button icon={<X size={14} aria-hidden />} tone="primary" onClick={clearAll}>
                   Clear filters
@@ -568,24 +570,10 @@ export function PullsPage() {
         if (!repoPulls.active) return nameOf(entry.project_id);
         return effectiveRepoId !== null ? null : (entry.repo_name ?? nameOf(entry.project_id));
       },
-      onPick: (entry: PullRowEntry) =>
-        setPicked(
-          picked.some(
-            (one) =>
-              one.project_id === entry.project_id &&
-              one.pull.number === entry.pull.number &&
-              (one.repo_id ?? null) === (entry.repo_id ?? null),
-          )
-            ? picked.filter(
-                (one) =>
-                  !(
-                    one.project_id === entry.project_id &&
-                    one.pull.number === entry.pull.number &&
-                    (one.repo_id ?? null) === (entry.repo_id ?? null)
-                  ),
-              )
-            : [...picked, entry],
-        ),
+      onPick: (entry: PullRowEntry) => {
+        const same = (one: PullRowEntry) => one.project_id === entry.project_id && one.pull.number === entry.pull.number && (one.repo_id ?? null) === (entry.repo_id ?? null);
+        setPicked(picked.some(same) ? picked.filter((one) => !same(one)) : [...picked, entry]);
+      },
       onOpen: (entry: PullRowEntry) => openRow(entry),
       onOpenRun: (entry: PullRowEntry) => openRow(entry, true),
       onReopen: (entry: PullRowEntry) =>

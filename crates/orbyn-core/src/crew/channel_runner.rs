@@ -18,6 +18,7 @@ mod planning;
 mod prompts;
 mod retire;
 mod run_ended;
+mod session_plan_sync;
 mod verification;
 mod wake;
 
@@ -43,7 +44,6 @@ use crate::agents::permission_modes::{effective, never_asks};
 use crate::agents::provider_facts::Unavailable;
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
-use crate::error::Result as CoreResult;
 use crate::store::Store;
 
 /// True when `bot` represents the parent Chief of Staff coordinator entry stored in `roster`
@@ -207,7 +207,8 @@ impl Core {
     pub(crate) fn is_channel_bot_thread(&self, thread_id: &str) -> bool {
         let in_memory = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child.contains_key(thread_id)
@@ -243,7 +244,8 @@ impl Core {
     ) {
         let child_ids: BTreeSet<String> = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.persistent_child
@@ -288,64 +290,13 @@ impl Core {
 
     fn active_channel_bot_key(&self, child_thread_id: &str) -> Option<(String, String)> {
         let reg = self
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.active_by_child
             .get(child_thread_id)
             .map(|entry| (entry.parent_thread_id.clone(), entry.bot_id.clone()))
-    }
-
-    /// Attempts to steer an actively executing channel bot turn on `parent_thread_id` matching
-    /// `target_bot` (by id or case-insensitive name), returning `Ok(Some(bot_id))` when
-    /// delivered live or `Ok(None)` when no active run can take live input.
-    pub(crate) fn try_steer_channel_bot(
-        &self,
-        parent_thread_id: &str,
-        target_bot: &str,
-        text: &str,
-    ) -> CoreResult<Option<String>> {
-        self.crew_bot_drain
-            .allow_goal_task(parent_thread_id, None)?;
-        let target = {
-            let reg = self
-                .crew_channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.active_by_child
-                .iter()
-                .find_map(|(child_thread_id, run)| {
-                    let target_compact: String = target_bot
-                        .split_whitespace()
-                        .collect::<String>()
-                        .to_ascii_lowercase();
-                    let name_compact: String = run
-                        .bot_name
-                        .split_whitespace()
-                        .collect::<String>()
-                        .to_ascii_lowercase();
-                    if run.parent_thread_id == parent_thread_id
-                        && (run.bot_id.eq_ignore_ascii_case(target_bot)
-                            || run.bot_name.eq_ignore_ascii_case(target_bot)
-                            || (!target_compact.is_empty() && name_compact == target_compact))
-                    {
-                        Some((child_thread_id.clone(), run.bot_id.clone()))
-                    } else {
-                        None
-                    }
-                })
-        };
-        let Some((worker_thread_id, bot_id)) = target else {
-            return Ok(None);
-        };
-        if self
-            .runs
-            .steer_live(&worker_thread_id, text, "user", |_| {})?
-        {
-            Ok(Some(bot_id))
-        } else {
-            Ok(None)
-        }
     }
 
     fn effective_thread_crew_mode(
@@ -356,7 +307,8 @@ impl Core {
     ) -> CrewThreadMode {
         let parent_id = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child
@@ -370,7 +322,8 @@ impl Core {
                 })
         };
         let thread_id = parent_id.as_deref().unwrap_or(thread_id);
-        self.crew_channels
+        self.crew
+            .channels
             .thread_mode(thread_id)
             .or_else(|| self.store.crew_thread_mode(thread_id).ok().flatten())
             .or(profile.default_thread_mode)
@@ -412,7 +365,7 @@ impl Core {
     /// `crew_note` auto-wake runs on it are judged by work rather than failing as "No reply".
     pub(crate) fn is_crew_channel_parent_thread(&self, thread: &Thread) -> bool {
         self.ready_team_profile_for_thread(thread).is_some()
-            || !self.crew_channels.thread_bots(&thread.id).bots.is_empty()
+            || !self.crew.channels.thread_bots(&thread.id).bots.is_empty()
     }
 
     /// Returns the enabled specialist writer bot IDs when `thread` is a Ready Team-mode

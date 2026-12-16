@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
@@ -107,4 +107,51 @@ it("dialog-switch-branch-create: a name that matches no branch ends the list in 
   expect(row).toHaveTextContent("Create branch “fix/login-2”Enter");
   expect(dialog.getByText("Press Enter to create and switch.")).toBeVisible();
   expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
+});
+
+it("does not read branches until opening Git and rechecks every time", async () => {
+  const user = userEvent.setup();
+  const list = vi.spyOn(api, "branches").mockResolvedValue([]);
+  render(<GitActions thread={thread} />);
+  const button = screen.getByRole("button", { name: "Git" });
+  expect(list).not.toHaveBeenCalled();
+  await user.click(button);
+  expect(list).toHaveBeenCalledTimes(1);
+  await user.keyboard("{Escape}");
+  await user.click(button);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it("keeps keyboard focus in Git through loading, cancellation, failure and retry", async () => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  vi.spyOn(api, "branches")
+    .mockImplementation(() => new Promise(() => {}))
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve([]); }));
+  render(<GitActions thread={thread} />);
+  const trigger = screen.getByRole("button", { name: "Git" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("menu")).toHaveFocus();
+  expect(screen.getByText("Checking branches…")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Git isn't available in this repository.")).toBeVisible();
+  expect(screen.getByRole("menu")).toHaveFocus();
+  await user.keyboard("{Escape}{Enter}");
+  expect(screen.getByRole("menu")).toHaveFocus();
+  finish();
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: "Commit" })).toHaveFocus());
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "Commit" })).not.toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("menu")).toHaveFocus();
+  expect(screen.getByRole("menuitem", { name: "Commit" })).toBeDisabled();
+  await user.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
 });

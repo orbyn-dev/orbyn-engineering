@@ -414,3 +414,10 @@
 .fhit[aria-current] {
   box-shadow: 0 0 0 1px var(--color-text);
 }
+
+.diff-placeholder {
+  height: 10px;
+  margin: 7px 8px;
+  border-radius: 5px;
+  background: var(--color-selected);
+}

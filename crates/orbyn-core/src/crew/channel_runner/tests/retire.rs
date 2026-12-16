@@ -250,17 +250,20 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
     // Put `builder` in Executing on `parent` with a live running child turn, and `reviewer`
     // in Executing/Dormant with `wt_shared`.
     let (task_b, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation(&parent.id, &profile, &builder, "build work", Vec::new(), 0)
         .unwrap();
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .try_acquire(&parent.id, "builder", 4)
         .unwrap();
     let snap_b = core
-        .crew_bot_drain
+        .crew
+        .bot_drain
         .grant_execution(&parent.id, "builder")
         .unwrap();
-    core.crew_channels.sync_bot_executing(
+    core.crew.channels.sync_bot_executing(
         &parent.id,
         "builder",
         &snap_b,
@@ -269,17 +272,20 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
         Vec::new(),
         None,
     );
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&parent.id, &profile, &reviewer, "review", Vec::new(), 0)
         .unwrap();
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .try_acquire(&parent.id, "reviewer", 4)
         .unwrap();
     let snap_r = core
-        .crew_bot_drain
+        .crew
+        .bot_drain
         .grant_execution(&parent.id, "reviewer")
         .unwrap();
-    core.crew_channels.sync_bot_executing(
+    core.crew.channels.sync_bot_executing(
         &parent.id,
         "reviewer",
         &snap_r,
@@ -290,7 +296,7 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
     );
 
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.persistent_child
             .insert((parent.id.clone(), "builder".into()), child.id.clone());
         reg.active_by_child.insert(
@@ -359,7 +365,8 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
     // 1. Both Executing bot sessions were stopped then retired via stop_thread + retire_session.
     for bot_id in ["builder", "reviewer"] {
         assert_eq!(
-            core.crew_bot_drain
+            core.crew
+                .bot_drain
                 .snapshot(&parent.id, bot_id)
                 .unwrap()
                 .state,
@@ -367,9 +374,9 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
             "{bot_id} must transition to Retired"
         );
     }
-    assert!(core.crew_channels.active_bots(&parent.id).is_empty());
+    assert!(core.crew.channels.active_bots(&parent.id).is_empty());
     {
-        let reg = core.crew_channel_runs.lock().unwrap();
+        let reg = core.crew.channel_runs.lock().unwrap();
         assert!(!reg.active_by_child.contains_key(&child.id));
         assert!(
             !reg.persistent_child
@@ -422,17 +429,20 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
             scratch: false,
         })
         .unwrap();
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&keep_parent.id, &no_clean, &builder, "work", Vec::new(), 0)
         .unwrap();
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .try_acquire(&keep_parent.id, "builder", 4)
         .unwrap();
     let snap_k = core
-        .crew_bot_drain
+        .crew
+        .bot_drain
         .grant_execution(&keep_parent.id, "builder")
         .unwrap();
-    core.crew_channels.sync_bot_executing(
+    core.crew.channels.sync_bot_executing(
         &keep_parent.id,
         "builder",
         &snap_k,
@@ -446,6 +456,40 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
     assert!(
         wt_keep.exists(),
         "worktree must remain when cleanup_worktrees is false"
+    );
+
+    // 5. lifecycle_tick prunes retired sessions, and delete_thread removes sessions immediately.
+    assert!(core.crew_bot_drain().session_count() >= 3);
+    core.lifecycle_tick(crate::util::unix_now()).unwrap();
+    assert_eq!(
+        core.crew_bot_drain().session_count(),
+        0,
+        "lifecycle_tick must prune retired bot sessions"
+    );
+
+    let live_parent = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "delete-parent".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: wt_keep.to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    core.crew_bot_drain()
+        .register_dormant(&live_parent.id, &project.id, "builder");
+    assert_eq!(core.crew_bot_drain().session_count(), 1);
+    core.delete_thread(&live_parent.id, "test").unwrap();
+    assert_eq!(
+        core.crew_bot_drain().session_count(),
+        0,
+        "delete_thread must remove bot drain sessions for the deleted thread"
     );
 
     core.runs.shutdown().await;

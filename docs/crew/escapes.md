@@ -73,7 +73,7 @@ counts, checks added, being written and failed, and a per-week series, grouped b
 against the engine, model and area copied from the merge **when logged**. A hard-deleted lead thread drops out, as for 4j.
 
 **As built: the report.** `GET /api/crew/escapes/report?project=<id>&days=<30|60|90>` (core: `crew/escapes/report.rs`; wire types
-`EscapeReport` and its parts in `crates/orbyn-contracts/src/crew_escapes.rs`, generated to `web/src/generated/EscapeReport.ts`). `days`
+`EscapeReport` and its parts in `crates/orbyn-contracts/src/crew/reviews/crew_escapes.rs`, generated to `web/src/generated/EscapeReport.ts`). `days`
 defaults to 60; any other value is `400 invalid_input`; an unknown project is refused (404), never served as an empty report. A read:
 class **Local**, in `READS`, writes nothing, and **display only** (the Router and every gate ignore it). Answer, snake_case:
 
