@@ -336,3 +336,138 @@ describe("Chief plan dock mount", () => {
     expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
   });
 });
+
+describe("keyboard, focus and accessible names", () => {
+  const cancelDialog = (name: string) => {
+    const dialog = screen.getByRole("dialog", { name });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  };
+  const lastListAction = () => screen.getByRole("button", { name: "Delete workflow “Release”" });
+
+  it("names the Include step prompts checkbox with a real label and aria-label, and toggles it by label", async () => {
+    const user = userEvent.setup();
+    render(<WorkflowPlanActions threadId="lead" projectId="p1" plan={plan} />);
+    await user.click(screen.getByRole("button", { name: "Save as workflow" }));
+    const box = await screen.findByRole("checkbox", { name: "Include step prompts" });
+    expect(box).toBeChecked();
+    expect(box).toHaveAttribute("aria-label", "Include step prompts");
+    expect(screen.getByLabelText("Include step prompts")).toBe(box);
+    expect(document.getElementById(box.id)).toBe(box);
+    await user.click(screen.getByText("Include step prompts"));
+    expect(box).not.toBeChecked();
+  });
+
+  it("list dialog: starts on Close, wraps Tab and Shift+Tab without a document stop, and Escape returns focus to Workflows", async () => {
+    const user = userEvent.setup();
+    render(<WorkflowPlanActions threadId="lead" projectId="p1" plan={plan} />);
+    const trigger = screen.getByRole("button", { name: "Workflows" });
+    await user.click(trigger);
+    expect(await screen.findByText("Bug fix")).toBeInTheDocument();
+    const close = screen.getByRole("button", { name: "Close" });
+    const last = lastListAction();
+    expect(close).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    last.focus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(last).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    cancelDialog("Workflows");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("save dialog: starts on the name field, wraps Tab through the checkbox and footer without a document stop, and Escape returns focus to Save as workflow", async () => {
+    const user = userEvent.setup();
+    render(<WorkflowPlanActions threadId="lead" projectId="p1" plan={plan} />);
+    const trigger = screen.getByRole("button", { name: "Save as workflow" });
+    await user.click(trigger);
+    const name = await screen.findByLabelText("Workflow name");
+    const ask = screen.getByRole("button", { name: "Ask Chief to save" });
+    await waitFor(() => expect(ask).toBeEnabled());
+    expect(name).toHaveFocus();
+    name.focus();
+    await user.tab();
+    expect(screen.getByRole("checkbox", { name: "Include step prompts" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.tab();
+    expect(ask).toHaveFocus();
+    await user.tab();
+    expect(name).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    await user.tab({ shift: true });
+    expect(ask).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    cancelDialog("Save as workflow");
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("delete confirm: starts on Cancel, cycles Cancel/Delete, and Escape returns focus to the row action", async () => {
+    const user = userEvent.setup();
+    render(<WorkflowPlanActions threadId="lead" projectId="p1" plan={plan} />);
+    await openList(user);
+    await screen.findByText("Release");
+    const rowDelete = screen.getByRole("button", { name: "Delete workflow “Release”" });
+    await user.click(rowDelete);
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    const confirm = screen.getByRole("button", { name: "Delete workflow" });
+    expect(cancel).toHaveFocus();
+    await user.tab();
+    expect(confirm).toHaveFocus();
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(confirm).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(cancel).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    cancelDialog("Delete workflow “Release”?");
+    await waitFor(() => expect(rowDelete).toHaveFocus());
+  });
+
+  it("use dialog: starts on Objective, wraps through Cancel and the primary, and Cancel/Escape return to the reopened list", async () => {
+    const user = userEvent.setup();
+    render(<WorkflowPlanActions threadId="lead" projectId="p1" plan={plan} />);
+    const listTrigger = screen.getByRole("button", { name: "Workflows" });
+    await user.click(listTrigger);
+    await user.click(await screen.findByRole("button", { name: "Use workflow “Bug fix”" }));
+    const objective = await screen.findByLabelText("Objective");
+    expect(objective).toHaveFocus();
+    await user.type(objective, "Fix the timeout");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const primary = screen.getByRole("button", { name: "Put request in Chief composer" });
+    expect(primary).toBeEnabled();
+    objective.focus();
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.tab();
+    expect(primary).toHaveFocus();
+    await user.tab();
+    expect(objective).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(primary).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    cancelDialog("Use workflow");
+    expect(await screen.findByRole("dialog", { name: "Workflows" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Close" })).toHaveFocus());
+    cancelDialog("Workflows");
+    await waitFor(() => expect(listTrigger).toHaveFocus());
+  });
+
+  it("placing a use request returns focus to the Workflows trigger", async () => {
+    const user = userEvent.setup();
+    render(<WorkflowPlanActions threadId="lead" projectId="p1" plan={plan} />);
+    const listTrigger = screen.getByRole("button", { name: "Workflows" });
+    await user.click(listTrigger);
+    await user.click(await screen.findByRole("button", { name: "Use workflow “Bug fix”" }));
+    await user.type(await screen.findByLabelText("Objective"), "Fix the timeout");
+    await user.click(screen.getByRole("button", { name: "Put request in Chief composer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(listTrigger).toHaveFocus();
+    expect(useUi.getState().drafts["lead"]).toContain("Use the saved workflow");
+    expect(nonGetCalls()).toHaveLength(0);
+  });
+});
