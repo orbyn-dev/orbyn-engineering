@@ -431,6 +431,7 @@ fn slash_path(path: &Path) -> String {
         .join("/")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_skill(
     origin: SkillOrigin,
     name: &str,

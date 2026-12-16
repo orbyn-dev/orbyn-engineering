@@ -6,10 +6,12 @@ pub mod fx_skills;
 pub mod inspect_artifact;
 pub mod local_skills;
 pub mod mcp;
+pub mod output_reduction;
 pub mod pi_skills;
 pub mod security_review;
 pub mod skills;
 pub mod skills_index;
+pub mod skills_pin;
 pub mod workflow_scripts;
 
 pub use mcp::apps as mcp_apps;

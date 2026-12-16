@@ -21,7 +21,7 @@ export function turnSkills(events: readonly WireThreadEvent[], threadId: string)
     const seen = new Set<string>();
     const skills: TurnSkill[] = [];
     for (const { skill, seq } of receipts) {
-      const key = JSON.stringify([skill.id, skill.source, skill.revision, skill.digest]);
+      const key = JSON.stringify([skill.id, skill.source, skill.revision, skill.digest, skill.file ?? ""]);
       if (seen.has(key)) continue;
       seen.add(key);
       skills.push({ ...skill, seq });
@@ -64,7 +64,8 @@ export function TurnSkills({ threadId, runId, skills }: Placement & { threadId: 
     const log = state.logs[threadId];
     const same = log && turnSkills(log.events, threadId).get(runId)?.some((row) =>
       row.seq === skill.seq && row.id === skill.id && row.source === skill.source &&
-      row.digest === skill.digest && row.revision === skill.revision);
+      row.digest === skill.digest && row.revision === skill.revision &&
+      (row.file ?? "") === (skill.file ?? ""));
     if (same) openActivityAt(threadId, runId, skill.seq);
   };
   return <details className="turn-skills" data-find-skip open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>

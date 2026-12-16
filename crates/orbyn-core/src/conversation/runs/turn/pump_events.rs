@@ -312,8 +312,10 @@ impl PumpState {
             let _ = task.await;
         }
         if let Some(base) = stalled_base {
+            runs.skills.forget_run(&scope.run_id);
             EngineOutcome::Failed(stall_failure_message(base, thread, &self.last_step).await)
         } else {
+            runs.skills.forget_run(&scope.run_id);
             outcome
         }
     }

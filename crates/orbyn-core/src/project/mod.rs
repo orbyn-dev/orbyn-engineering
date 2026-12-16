@@ -3,6 +3,7 @@
 pub mod explorer;
 pub mod file_bytes;
 pub mod files;
+pub mod instructions;
 pub mod outside_files;
 pub mod project_file;
 pub mod project_icon_override;

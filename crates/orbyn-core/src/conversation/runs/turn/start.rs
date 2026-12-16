@@ -44,6 +44,10 @@ impl RunManager {
             &descriptor.capabilities.skill_delivery,
             thread.skill_profile.as_deref(),
         )?;
+        // Pin the attempt's skills before anything is dispatched. An explicit profile
+        // selection must resolve in full, or this run stops here before any write.
+        let tool_skills = self.skills.tool_selection(&route)?;
+        self.skills.pin_run(&scope.run_id, &tool_skills, route.limited)?;
         std::fs::create_dir_all(run_dir)?;
         // A native engine discovers the library's skills through its own route; the
         // approved device-local ones are laid out for it in the run's private folder,
@@ -105,7 +109,7 @@ impl RunManager {
             let binding = McpBinding {
                 scope: scope.clone(),
                 permission_prompt: driver.family() == "claude",
-                skills: self.skills.tool_selection(&route)?,
+                skills: tool_skills.clone(),
             };
             // A warm process already holds its token, which now answers for this run.
             let reused = warm
@@ -161,6 +165,14 @@ impl RunManager {
             .store
             .crew_task_for_worker(&thread.id)?
             .map(|(task, _)| task.id);
+        // One revision-change notice per ordinary (Chief/person) thread when the
+        // inventory changed since that thread last ran. Workers keep their own pins.
+        if crew_task.is_none()
+            && let Some(change) = self.skills.note_inventory_change(&thread.id)
+        {
+            self.store
+                .note_thread_event(&thread.id, "skill.inventory", change)?;
+        }
         // A worker's identity is set when its process starts, which a process started ahead of the turn missed.
         let warm = if confine.is_some() || crew_task.is_some() {
             None
@@ -328,6 +340,44 @@ impl RunManager {
         let is_compact = sent_kind == RunKind::Compact;
         let codex_resumed = driver.family() == "codex" && resume.is_some();
         let driver_mode = self.coordinator_driver_mode(thread, driver.as_ref(), scope.mode);
+        // Record what Orbyn assembled for this attempt: resolved instruction files and
+        // their scopes/digests, the run context and brief digests, the selected skill
+        // inventory and provider confirmation (unknown on this path). Never content.
+        let scope_hints: Vec<String> = crew
+            .as_ref()
+            .map(|core| {
+                core.crew
+                    .channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .last_owned_paths_by_child
+                    .get(&thread.id)
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let pin = self.skills.pinned(&scope.run_id);
+        let explicit_skills: Option<&[String]> = route
+            .limited
+            .then_some(route.selection.as_slice());
+        let sender = if crew_task.is_some() { "crew" } else { "person" };
+        super::super::context_sources::record_for_run(
+            &self.store,
+            &scope.run_id,
+            &super::super::context_sources::Injection {
+                worker: &thread.id,
+                attempt: &scope.run_id,
+                task: crew_task.as_deref(),
+                engine: &thread.engine,
+                sender,
+                checkout: &checkout,
+                scope_hints: &scope_hints,
+                brief: &sent_prompt,
+                context: &context,
+                skills: pin.as_deref(),
+                explicit_skills,
+            },
+        )?;
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),

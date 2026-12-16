@@ -20,6 +20,7 @@ use crate::conversation::questions::QuestionDesk;
 use crate::error::Result;
 use crate::governance::approvals::{ActionAsk, ApprovalGate, RunScope, Verdict};
 use crate::governance::computer::{Caller, ComputerGateway};
+use crate::tools::output_reduction::reduce;
 use crate::tools::skills::SkillService;
 use crate::util::{random_token, sha256_hex};
 
@@ -69,7 +70,7 @@ const _: () = {
     assert!(GATED_BUDGET.as_secs() == 240);
 };
 /// The largest reply a tool sends back, in bytes.
-const MAX_RESULT_BYTES: usize = 256 * 1024;
+pub(super) const MAX_RESULT_BYTES: usize = 256 * 1024;
 /// The largest request accepted, in bytes. A prompt can be 120,000 characters.
 pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
 
@@ -285,7 +286,10 @@ impl McpService {
                     .and_then(Value::as_u64)
                     .unwrap_or(crate::tools::skills_index::DISCOVERY_MAX_SUGGESTIONS as u64)
                     as usize;
-                match self.skills.discover(&query, &binding.skills, offset, limit) {
+                match self
+                    .skills
+                    .search_for_run(&binding.scope, &query, offset, limit, &binding.skills)
+                {
                     Ok(found) => Ok(text_result(&found.to_string(), false)),
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
@@ -300,14 +304,14 @@ impl McpService {
                     .load_for_run(&binding.scope, &skill, file.as_deref(), &binding.skills)
                     .await
                 {
-                    Ok(text) => {
+                    Ok(served) => {
                         if let Some(core) = self.host.get().and_then(Weak::upgrade) {
-                            let revision = sha256_hex(text.as_bytes());
                             if let Err(error) = core.record_mcp_skill_read(
                                 &binding.scope.run_id,
                                 &binding.scope.project_id,
                                 &skill,
-                                &revision,
+                                &served.delivered_digest,
+                                served.truncated,
                             ) {
                                 tracing::debug!(
                                     %error,
@@ -316,7 +320,10 @@ impl McpService {
                                 );
                             }
                         }
-                        Ok(text_result(&text, false))
+                        // The service already capped the delivered bytes and hashed
+                        // exactly them for the receipt; capping again would deliver a
+                        // different string from the one the receipt accounts for.
+                        Ok(text_result_exact(&served.text, false))
                     }
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
@@ -506,7 +513,20 @@ pub(super) fn capped(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 fn text_result(text: &str, is_error: bool) -> Value {
-    let mut result = json!({ "content": [{ "type": "text", "text": capped(text) }] });
+    if text.len() > MAX_RESULT_BYTES {
+        // Where Orbyn controls tool output, shorten a long diagnostic before broader
+        // compaction with a marked reduction that keeps the beginning, end and error
+        // markers. Replaying the same output produces the same reduction.
+        let reduced = reduce(text, MAX_RESULT_BYTES, None);
+        return text_result_exact(&reduced.text, is_error);
+    }
+    text_result_exact(text, is_error)
+}
+
+/// A result whose text is already the exact delivered string (for example a skill
+/// response the service capped and receipted itself). Never caps a second time.
+fn text_result_exact(text: &str, is_error: bool) -> Value {
+    let mut result = json!({ "content": [{ "type": "text", "text": text }] });
     if is_error {
         result["isError"] = json!(true);
     }
@@ -622,7 +642,7 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
         }),
         json!({
             "name": "skill_load",
-            "description": "Read a skill's SKILL.md, or a file it references.",
+            "description": "Read a skill's SKILL.md, or a file it references, from this attempt's pinned revision. A result over the MCP result limit is shortened and clearly marked partial; never treat a partial response as the full file.",
             "inputSchema": object(
                 json!({ "name": { "type": "string" }, "file": { "type": "string" } }),
                 json!(["name"]),
@@ -724,12 +744,16 @@ mod tests {
     }
 
     #[test]
-    fn a_long_reply_is_cut_on_a_character_boundary_and_says_so() {
+    fn a_long_reply_is_reduced_on_a_character_boundary_with_a_marked_digest() {
         let text = "é".repeat(MAX_RESULT_BYTES);
         let result = text_result(&text, false);
         let shown = result["content"][0]["text"].as_str().unwrap();
-        assert!(shown.len() < MAX_RESULT_BYTES + 64);
-        assert!(shown.ends_with("bytes]"));
+        assert!(shown.len() <= MAX_RESULT_BYTES, "{}", shown.len());
+        assert!(shown.starts_with(crate::tools::output_reduction::REDUCED_PREFIX));
+        assert!(shown.contains("original unavailable (not retained)"));
+        assert!(shown.contains(&crate::util::sha256_hex(text.as_bytes())));
+        assert!(shown.ends_with("same reduction]\n"));
+        assert!(!shown.contains('\u{FFFD}'));
         assert_eq!(text_result("short", false)["content"][0]["text"], "short");
     }
 

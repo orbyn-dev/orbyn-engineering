@@ -3,6 +3,7 @@
 //! progress, and cleanup runs on every path out of it.
 
 pub(crate) mod link_scan;
+pub(crate) mod context_sources;
 mod shape;
 
 use std::collections::{HashMap, HashSet};
