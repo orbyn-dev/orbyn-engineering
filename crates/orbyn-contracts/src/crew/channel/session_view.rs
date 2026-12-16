@@ -426,7 +426,7 @@ pub struct SessionTask {
     pub id: String,
     pub title: String,
     pub kind: String,
-    /// `completed` | `in_progress` | `blocked` | `pending`.
+    /// `completed` | `in_progress` | `needs_person` | `blocked` | `pending`.
     pub state: String,
     #[serde(default)]
     pub depends_on: Vec<String>,

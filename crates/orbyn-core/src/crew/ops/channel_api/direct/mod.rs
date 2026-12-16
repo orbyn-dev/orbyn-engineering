@@ -4,7 +4,7 @@ mod reconcile;
 
 pub(crate) use reconcile::settle_after_restart;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use orbyn_contracts::{
     BotSessionState, CrewBotConfig, DelegationOrigin, DirectBotAction, DirectBotMessage,
@@ -21,6 +21,19 @@ use crate::store::{DIRECT_MESSAGES_LIMIT, NewDirectBotMessage};
 use attachments::validate_direct_attachments;
 
 const MAX_CLIENT_MESSAGE_ID_CHARS: usize = 200;
+
+/// Serialises direct-message row transitions in this process: a send/retry's begin, dispatch and
+/// task write, a queued edit, a DELETE and orphan reconciliation never interleave. Without it a
+/// DELETE that read the old queued row could settle it after a same-id retry reset and re-dispatched
+/// it, leaving the recreated queue item orphaned; or a retry could recreate a row while a stale
+/// DELETE overwrote it. Durable state stays in the rows and queue; a restart has no in-flight transition.
+static DIRECT_SETTLE_LOCK: Mutex<()> = Mutex::new(());
+
+pub(super) fn settle_guard() -> MutexGuard<'static, ()> {
+    DIRECT_SETTLE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 const MAX_REASON_CHARS: usize = 300;
 
 fn clipped(reason: &str) -> String {
@@ -136,6 +149,10 @@ impl Core {
             validate_direct_attachments(&stored, &request.attachment_ids, &capabilities)?
         };
 
+        // One direct settle at a time: from begin through dispatch and the task write, a DELETE or a
+        // same-id retry cannot observe a half-created row, and this send cannot recreate one that a
+        // concurrent DELETE already settled.
+        let _settle = settle_guard();
         // 3. One durable message id per client id and target. An already queued/later record replays.
         let (message, replayed) = self.store.begin_direct_bot_message_with_attachments(
             NewDirectBotMessage {

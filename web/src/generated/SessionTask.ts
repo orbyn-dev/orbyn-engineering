@@ -6,7 +6,7 @@ import type { SessionAttempt } from "./SessionAttempt";
  */
 export type SessionTask = { id: string, title: string, kind: string, 
 /**
- * `completed` | `in_progress` | `blocked` | `pending`.
+ * `completed` | `in_progress` | `needs_person` | `blocked` | `pending`.
  */
 state: string, depends_on: Array<string>, 
 /**
