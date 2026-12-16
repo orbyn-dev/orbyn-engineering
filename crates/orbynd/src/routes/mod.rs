@@ -102,9 +102,9 @@ mod preview;
 mod profiles;
 #[path = "scm/projects.rs"]
 mod projects;
-#[path = "engines/provider_config.rs"]
+#[path = "engines/providers/provider_config.rs"]
 mod provider_config;
-#[path = "engines/provider_connections.rs"]
+#[path = "engines/providers/provider_connections.rs"]
 mod provider_connections;
 #[path = "scm/pulls.rs"]
 mod pulls;
