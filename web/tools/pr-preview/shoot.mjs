@@ -75,7 +75,8 @@ async function route(page, spec) {
       replyIndex += 1;
       return request.fulfill({ json: reply });
     }
-    if (spec.json !== undefined) return request.fulfill({ json: spec.json });
+    // A JSON body may carry an error status (e.g. an upload failure fixture), so both can be given together.
+    if (spec.json !== undefined) return request.fulfill({ json: spec.json, ...(spec.status ? { status: spec.status } : {}) });
     if (spec.delay) await new Promise((resolve) => setTimeout(resolve, spec.delay));
     if (spec.status) return request.fulfill({ status: spec.status, contentType: "application/json", body: JSON.stringify({ code: spec.code ?? "bad_gateway", message: "The forge did not answer." }) });
     return request.continue();
@@ -182,10 +183,13 @@ async function run(page, step) {
       const content = step.sessionDraft
         ? JSON.stringify({ ...step.sessionDraft, origin: new URL(page.url()).origin })
         : step.content ?? "";
+      // base64 lets a frame attach real image bytes; padTo makes its reported size match the design value.
+      const raw = step.base64 ? Buffer.from(step.base64, "base64") : Buffer.from(content);
+      const buffer = step.padTo && raw.length < step.padTo ? Buffer.concat([raw, Buffer.alloc(step.padTo - raw.length)]) : raw;
       await page
         .locator(step.selector ?? 'input[data-transcript-file]')
         .first()
-        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer: Buffer.from(content) });
+        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer });
       await page.waitForTimeout(600);
       return;
     }

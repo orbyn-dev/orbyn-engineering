@@ -35,7 +35,7 @@ const parent: Thread = {
 };
 
 interface PostRecord {
-  body: { project_id: string; client_message_id: string; text: string; action: DirectBotAction };
+  body: { project_id: string; client_message_id: string; text: string; action: DirectBotAction; attachment_ids?: string[] };
 }
 
 interface EditRecord {
@@ -420,5 +420,52 @@ describe("queued message edit and remove", () => {
     expect(within(removedRow).getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(getDirectFailures("lead:U2").map((entry) => entry.clientMessageId)).toEqual(["cmsg-q2"]);
+  });
+
+  it("shows metadata-only attachment chips on queued, edited, removed and failed rows and keeps them on retry", async () => {
+    const user = userEvent.setup();
+    const snapshot = [
+      { id: "att-1", name: "keyboard-spec.png", mime: "image/png", size: 245_760, kind: "image" },
+      { id: "att-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" },
+    ];
+    serverMessages = [{
+      ...queuedMessage({ id: "m-q1", client_message_id: "cmsg-q1", queued_text: "Review the attached spec", action: "queue" }),
+      attachments: snapshot,
+    } as DirectBotMessage];
+    setup();
+    const row = (await screen.findByText("Review the attached spec")).closest("[role='listitem']") as HTMLElement;
+    const chips = within(row).getByRole("list", { name: "Attachments on the queued message" });
+    expect(within(chips).getByText("keyboard-spec.png")).toBeInTheDocument();
+    expect(within(chips).getByText("Image · 240 KB")).toBeInTheDocument();
+    expect(within(chips).getByText("focus-trace.log")).toBeInTheDocument();
+    expect(within(chips).getByText("File · 18 KB")).toBeInTheDocument();
+    expect(within(chips).queryByRole("button")).toBeNull();
+
+    // Editing keeps the attachment snapshot on the row and in the inline editor.
+    await user.click(within(row).getByRole("button", { name: "Edit queued message: Review the attached spec" }));
+    const editor = screen.getByLabelText("Edit queued message to U2");
+    expect(within(screen.getByRole("list", { name: "Attachments on this queued message" })).getByText("keyboard-spec.png")).toBeInTheDocument();
+    await user.clear(editor);
+    await user.type(editor, "Review the attached spec now");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(edits).toHaveLength(1));
+    expect(edits[0]!.body.text).toBe("Review the attached spec now");
+    const editedRow = (await screen.findByText("Review the attached spec now")).closest("[role='listitem']") as HTMLElement;
+    expect(within(editedRow).getByRole("list", { name: "Attachments on the queued message" })).toHaveTextContent("keyboard-spec.png");
+
+    // Removing keeps the snapshot on the declined history row and the local failed entry, with no request.
+    await user.click(within(editedRow).getByRole("button", { name: /^Remove queued message:/ }));
+    await waitFor(() => expect(deletes).toEqual(["m-q1"]));
+    const failed = (await screen.findAllByRole("listitem")).find((item) => item.getAttribute("data-status") === "declined") as HTMLElement;
+    const failedChips = within(failed).getByRole("list", { name: "Attachments on the failed message" });
+    expect(within(failedChips).getByText("keyboard-spec.png")).toBeInTheDocument();
+    expect(within(failedChips).getByText("focus-trace.log")).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+
+    // Retry carries the same attachment ids under the same durable client id.
+    postHandler = (body) => json({ message: messageFor(body, "delivered"), replayed: false, delegated_bots: [] });
+    await user.click(within(failed).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body.attachment_ids).toEqual(["att-1", "att-2"]);
   });
 });
