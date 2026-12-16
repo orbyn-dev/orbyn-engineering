@@ -35,9 +35,37 @@ const SHAPES: readonly BotShape[] = ["diamond", "block", "squircle", "shield", "
 
 const cssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/botFaces.css"), "utf8");
 
+type FakeIntersectionState = { callback: IntersectionObserverCallback; targets: Set<Element> };
+const fakeObservers: FakeIntersectionState[] = [];
+class FakeIntersectionObserver implements IntersectionObserver {
+  readonly root = null;
+  readonly rootMargin = "0px";
+  readonly scrollMargin = "0px";
+  readonly thresholds = [0];
+  private readonly state: FakeIntersectionState;
+  constructor(callback: IntersectionObserverCallback) {
+    this.state = { callback, targets: new Set() };
+    fakeObservers.push(this.state);
+  }
+  observe(node: Element) { this.state.targets.add(node); }
+  unobserve(node: Element) { this.state.targets.delete(node); }
+  disconnect() { this.state.targets.clear(); }
+  takeRecords(): IntersectionObserverEntry[] { return []; }
+}
+function setFaceIntersecting(node: Element, isIntersecting: boolean) {
+  for (const state of fakeObservers) {
+    if (!state.targets.has(node)) continue;
+    state.callback(
+      [{ target: node, isIntersecting, intersectionRatio: isIntersecting ? 1 : 0 } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  }
+}
+
 beforeEach(() => {
   localStorage.clear();
   window.location.hash = "";
+  vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
   useUi.setState({ botAnimations: true, botAnimMode: "subtle" });
   useBotSessionFocus.getState().clear();
   useConnection.setState({ crewPreview: false });
@@ -45,6 +73,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("BotFace", () => {
@@ -167,7 +196,7 @@ describe("BotFace", () => {
     expect(face).not.toHaveAttribute("data-reaction");
     const success = { id: "fresh-task", kind: "success" } as const;
     rerender(<BotFace role="builder" state="idle" reaction={success} />);
-    expect(face).toHaveAttribute("data-reaction", "success");
+    expect(face).toHaveAttribute("data-reaction", "verified");
     expect(container.querySelector(".bf-smile")).toBeInTheDocument();
     rerender(<BotFace role="builder" state="failed" reaction={success} />);
     expect(face).not.toHaveAttribute("data-reaction");
@@ -176,13 +205,16 @@ describe("BotFace", () => {
     expect(face).not.toHaveAttribute("data-reaction");
     rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "look-up" }} />);
     expect(face).not.toHaveAttribute("data-reaction");
+    expect(face).not.toHaveAttribute("data-reaction-static");
   });
 
-  it("keeps explicit reactions still under reduced motion", () => {
+  it("uses the static alternative and no animation under reduced motion", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     try {
       const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "look-up" }} />);
-      expect(container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+      const face = container.querySelector(".bf-root");
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).toHaveAttribute("data-reaction-static", "waiting");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -259,6 +291,223 @@ describe("BotFace", () => {
   });
 });
 
+describe("Playful bot reactions", () => {
+  const canonical = [
+    ["assigned", "working", undefined, 320],
+    ["reading", "working", undefined, 600],
+    ["building", "working", undefined, 480],
+    ["waiting", "waiting", undefined, 350],
+    ["handoff", "idle", "sender", 420],
+    ["handoff", "idle", "recipient", 420],
+    ["verified", "idle", undefined, 450],
+    ["failure", "failed", undefined, 180],
+  ] as const;
+
+  it.each(canonical)("plays %s once for its design duration", (kind, state, side, duration) => {
+    vi.useFakeTimers();
+    try {
+      const id = `canonical-${kind}-${side ?? "single"}`;
+      const { container } = render(
+        <BotFace role="builder" state={state as BotState} reaction={{ id, kind, side: side ?? undefined }} />,
+      );
+      const face = container.querySelector(".bf-root")!;
+      expect(face).toHaveAttribute("data-reaction", kind);
+      if (side) expect(face).toHaveAttribute("data-reaction-side", side);
+      act(() => vi.advanceTimersByTime(duration - 1));
+      expect(face).toHaveAttribute("data-reaction", kind);
+      act(() => vi.advanceTimersByTime(1));
+      expect(face).not.toHaveAttribute("data-reaction");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["look-up", "waiting", "waiting", undefined],
+    ["focus", "working", "building", undefined],
+    ["success", "idle", "verified", undefined],
+    ["send", "idle", "handoff", "sender"],
+    ["receive", "idle", "handoff", "recipient"],
+  ] as const)("maps legacy %s onto the canonical %s reaction", (legacy, state, expected, side) => {
+    const { container } = render(
+      <BotFace role="researcher" state={state as BotState} reaction={{ id: `legacy-${legacy}`, kind: legacy }} />,
+    );
+    const face = container.querySelector(".bf-root")!;
+    expect(face).toHaveAttribute("data-reaction", expected);
+    if (side) expect(face).toHaveAttribute("data-reaction-side", side);
+    if (expected === "verified") expect(container.querySelector(".bf-smile")).toBeInTheDocument();
+  });
+
+  it("shows a static alternative and no animation under reduced motion or Off", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    for (const kind of ["assigned", "reading", "building", "waiting", "handoff", "verified", "failure"] as const) {
+      const state = kind === "waiting" ? "waiting" : kind === "verified" ? "idle" : kind === "failure" ? "failed" : "working";
+      const view = render(<BotFace role="builder" state={state} reaction={{ id: `reduced-${kind}`, kind }} />);
+      const face = view.container.querySelector(".bf-root")!;
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).toHaveAttribute("data-reaction-static", kind);
+      if (kind === "verified") expect(view.container.querySelector(".bf-smile")).toBeInTheDocument();
+      view.unmount();
+    }
+    vi.unstubAllGlobals();
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    useUi.setState({ botAnimations: false });
+    for (const kind of ["assigned", "reading", "building", "waiting", "handoff", "verified", "failure"] as const) {
+      const state = kind === "waiting" ? "waiting" : kind === "verified" ? "idle" : kind === "failure" ? "failed" : "working";
+      const view = render(<BotFace role="builder" state={state} reaction={{ id: `off-${kind}`, kind }} />);
+      const face = view.container.querySelector(".bf-root")!;
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).toHaveAttribute("data-reaction-static", kind);
+      expect(face).toHaveAttribute("data-anim-mode", "off");
+      view.unmount();
+    }
+  });
+
+  it("keeps small icons still with no static pose", () => {
+    for (const size of [16, 24] as const) {
+      const view = render(<BotFace role="builder" size={size} state="working" reaction={{ id: `small-${size}`, kind: "assigned" }} />);
+      const face = view.container.querySelector(".bf-root")!;
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).not.toHaveAttribute("data-reaction-static");
+      view.unmount();
+    }
+  });
+
+  it("keeps expressive amplitude and identity, and falls back to Off static alternatives", () => {
+    useUi.setState({ botAnimMode: "expressive" });
+    const { container, rerender } = render(
+      <BotFace role="designer" state="working" phaseSeed="designer-1" reaction={{ id: "expressive-assigned", kind: "assigned" }} />,
+    );
+    const face = container.querySelector(".bf-root")!;
+    expect(face).toHaveAttribute("data-anim-mode", "expressive");
+    expect(face).toHaveAttribute("data-role", "designer");
+    expect(face).toHaveAttribute("data-reaction", "assigned");
+    expect(container.querySelector("svg")).toHaveAttribute("viewBox", "0 0 64 64");
+
+    rerender(
+      <BotFace role="designer" state="working" phaseSeed="designer-1" animated={false} reaction={{ id: "expressive-off", kind: "assigned" }} />,
+    );
+    expect(face).toHaveAttribute("data-anim-mode", "off");
+    expect(face).not.toHaveAttribute("data-reaction");
+    expect(face).toHaveAttribute("data-reaction-static", "assigned");
+  });
+
+  it("dedupes by event and attempt through remounts, reconnect and replay", () => {
+    const reaction = { id: "assign-1", kind: "assigned" as const, attempt: "attempt-1" };
+    const first = render(<BotFace role="builder" state="working" reaction={reaction} />);
+    expect(first.container.querySelector(".bf-root")).toHaveAttribute("data-reaction", "assigned");
+    first.unmount();
+
+    const second = render(<BotFace role="builder" state="working" reaction={reaction} />);
+    expect(second.container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+    second.rerender(<BotFace role="builder" state="working" reaction={{ ...reaction }} />);
+    expect(second.container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+
+    second.rerender(<BotFace role="builder" state="working" reaction={{ ...reaction, attempt: "attempt-2" }} />);
+    expect(second.container.querySelector(".bf-root")).toHaveAttribute("data-reaction", "assigned");
+  });
+
+  it("does not restart reading per tool event, but plays a new meaningful phase", () => {
+    vi.useFakeTimers();
+    try {
+      const reading = { id: "task-1", kind: "reading" as const, attempt: "task-1", phase: "read" };
+      const view = render(<BotFace role="researcher" state="working" reaction={reading} />);
+      const face = view.container.querySelector(".bf-root")!;
+      expect(face).toHaveAttribute("data-reaction", "reading");
+      act(() => vi.advanceTimersByTime(600));
+      expect(face).not.toHaveAttribute("data-reaction");
+
+      view.rerender(<BotFace role="researcher" state="working" reaction={{ ...reading }} />);
+      expect(face).not.toHaveAttribute("data-reaction");
+      view.rerender(
+        <BotFace role="researcher" state="working" reaction={{ id: "task-1", kind: "building", attempt: "task-1", phase: "edit" }} />,
+      );
+      expect(face).toHaveAttribute("data-reaction", "building");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the reaction timer in a hidden pane and never replays on return", () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = "visible";
+    const spy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibilityState);
+    try {
+      const { container } = render(<BotFace role="builder" state="working" reaction={{ id: "hidden-1", kind: "assigned" }} />);
+      const face = container.querySelector(".bf-root")!;
+      expect(face).toHaveAttribute("data-reaction", "assigned");
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+      visibilityState = "hidden";
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).toHaveAttribute("data-background");
+      expect(vi.getTimerCount()).toBe(0);
+
+      visibilityState = "visible";
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(face).not.toHaveAttribute("data-background");
+      expect(face).not.toHaveAttribute("data-reaction");
+      act(() => vi.advanceTimersByTime(1000));
+      expect(face).not.toHaveAttribute("data-reaction");
+    } finally {
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops an active reaction when its face leaves the viewport and consumes it", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<BotFace role="builder" state="working" reaction={{ id: "offscreen-1", kind: "reading" }} />);
+      const face = container.querySelector(".bf-root")!;
+      expect(face).toHaveAttribute("data-reaction", "reading");
+      act(() => setFaceIntersecting(face, false));
+      expect(face).toHaveAttribute("data-offscreen");
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => setFaceIntersecting(face, true));
+      expect(face).not.toHaveAttribute("data-offscreen");
+      expect(face).not.toHaveAttribute("data-reaction");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start a reaction for an offscreen face and never replays it later", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(<BotFace role="builder" state="working" />);
+      const face = container.querySelector(".bf-root")!;
+      act(() => setFaceIntersecting(face, false));
+      expect(face).toHaveAttribute("data-offscreen");
+      rerender(<BotFace role="builder" state="working" reaction={{ id: "offscreen-2", kind: "building" }} />);
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => setFaceIntersecting(face, true));
+      rerender(<BotFace role="builder" state="working" reaction={{ id: "offscreen-2", kind: "building" }} />);
+      expect(face).not.toHaveAttribute("data-reaction");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps reduced-motion static alternatives free of timers or animations", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    try {
+      const { container } = render(<BotFace role="qa" state="idle" reaction={{ id: "reduced-static", kind: "verified" }} />);
+      const face = container.querySelector(".bf-root")!;
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).toHaveAttribute("data-reaction-static", "verified");
+      expect(container.querySelector(".bf-smile")).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("BotStatusPill", () => {
   it.each(STATES)("renders default label and indicator for %s", (state) => {
     const { container } = render(<BotStatusPill state={state} role="builder" />);
@@ -309,7 +558,10 @@ describe("botFaces.css animation and token rules", () => {
     const expected = [
       "type", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
       "scan", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
-      "focus", "nod", "smile", "send",
+      "rx-assigned", "rx-assigned-eyes", "rx-reading", "rx-reading-eyes",
+      "rx-building", "rx-building-eyes", "rx-waiting", "rx-waiting-eyes",
+      "rx-handoff-send", "rx-handoff-send-eyes", "rx-handoff-receive", "rx-handoff-receive-eyes",
+      "rx-verified", "rx-verified-eyes", "rx-verified-smile", "rx-failure", "rx-halo",
     ];
     expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
     for (const [, name, body = ""] of keyframeBlocks) {
@@ -319,6 +571,28 @@ describe("botFaces.css animation and token rules", () => {
         expect(["transform", "opacity"], `${name} uses ${prop}`).toContain(prop);
       }
     }
+  });
+
+  it("matches the Pass 618 reaction timings, easing and static alternatives", () => {
+    const timings: Record<string, [number, string]> = {
+      assigned: [320, "cubic-bezier(0.22, 1, 0.36, 1)"],
+      reading: [600, "cubic-bezier(0.4, 0, 0.2, 1)"],
+      building: [480, "cubic-bezier(0.4, 0, 0.2, 1)"],
+      waiting: [350, "cubic-bezier(0.22, 1, 0.36, 1)"],
+      handoff: [420, "cubic-bezier(0.22, 1, 0.36, 1)"],
+      verified: [450, "cubic-bezier(0.22, 1, 0.36, 1)"],
+      failure: [180, "ease-out"],
+    };
+    for (const [kind, [ms, easing]] of Object.entries(timings)) {
+      expect(cssText).toContain(`[data-reaction="${kind}"]`);
+      expect(cssText).toContain(`--bf-rx-duration: ${ms}ms`);
+      expect(cssText).toContain(`--bf-rx-ease: ${easing}`);
+    }
+    for (const kind of ["assigned", "reading", "building", "waiting", "verified"]) {
+      expect(cssText).toContain(`[data-reaction-static="${kind}"]`);
+    }
+    expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*no-preference\)[\s\S]*\[data-reaction="assigned"\]/);
+    expect(cssText).toMatch(/\[data-anim-mode="expressive"\]\[data-reaction\]/);
   });
 
   it("halts animations under [data-animated='false'], prefers-reduced-motion: reduce, and keeps failed static", () => {
@@ -424,25 +698,40 @@ describe("BotFacesPreview and preview route", () => {
   it("replays the preview’s sample events only on demand", () => {
     const { container } = render(<BotFacesPreview />);
     expect(container.querySelector("[data-reaction]")).toBeNull();
+    expect(container.querySelector("[data-reaction-static]")).toBeNull();
+    expect(container.querySelectorAll("[data-bot-load-face]")).toHaveLength(20);
+    expect(container.querySelectorAll(".bfp-identity .bf-root")).toHaveLength(6);
     fireEvent.click(screen.getByRole("button", { name: "Replay reactions" }));
-    for (const kind of ["look-up", "focus", "success", "send", "receive"]) {
+    for (const kind of ["assigned", "reading", "building", "waiting", "handoff", "verified", "failure"]) {
       expect(container.querySelector(`[data-reaction="${kind}"]`)).toBeInTheDocument();
+      expect(container.querySelector(`[data-reaction-static="${kind}"]`)).toBeInTheDocument();
     }
-    fireEvent.click(screen.getByRole("button", { name: /Bot animations:/i }));
+    expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="sender"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="recipient"]')).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-bot-load-face] [data-reaction]")).toHaveLength(20);
+    expect(container.querySelectorAll(".bfp-mini [data-reaction], .bfp-mini [data-reaction-static]")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(container.querySelector("[data-reaction]")).toBeNull();
+    // The static cards keep their Off alternative while the replay event is held.
+    expect(container.querySelector('[data-reaction-static="assigned"]')).toBeInTheDocument();
   });
 
-  it("resolves dev preview routes for bot-faces and renders interactive animation toggle", () => {
+  it("resolves dev preview routes for bot-faces and renders the Subtle, Expressive and Off controls", () => {
     expect(crewPreviewRoute("#/preview/crew/bot-faces")).toBe("bot-faces");
     expect(crewPreviewRoute("#/preview/crew/crew-bot-faces")).toBe("crew-bot-faces");
 
     const { container } = render(<BotFacesPreview />);
     expect(container.querySelector("#crew-bot-faces")).not.toBeNull();
-    const toggle = screen.getByRole("button", { name: /Bot animations:/i });
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radiogroup", { name: "Bot face animations" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Subtle" })).toBeChecked();
 
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(useUi.getState().botAnimations).toBe(false);
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("radio", { name: "Off" })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Expressive" }));
+    expect(useUi.getState().botAnimations).toBe(true);
+    expect(useUi.getState().botAnimMode).toBe("expressive");
+    expect(screen.getByRole("radio", { name: "Expressive" })).toBeChecked();
   });
 });

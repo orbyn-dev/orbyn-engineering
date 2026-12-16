@@ -1,20 +1,35 @@
 import { useEffect, useRef } from "react";
+import { consumeBotReaction, reactionFitsState, resolveBotReaction } from "./reactions";
 import type { BotReaction, BotState } from "./types";
 
 let visibility: IntersectionObserver | undefined;
 const visibleFaces = new Set<HTMLElement>();
+/** Animated reactions holding a timer, so an offscreen face or hidden pane can stop them. */
+const activeStops = new WeakMap<HTMLElement, () => void>();
 function syncWindowVisibility() {
   for (const node of visibleFaces) node.toggleAttribute("data-background", document.visibilityState === "hidden");
 }
+function stopAnimated(node: HTMLElement) {
+  activeStops.get(node)?.();
+}
 
 /** One observer per window, including long transcript and sidebar lists. */
-export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotReaction) {
+export function useFaceMotion(
+  enabled: boolean,
+  state: BotState,
+  reaction?: BotReaction,
+  staticWhenStill = false,
+) {
   const root = useRef<HTMLSpanElement>(null);
-  const consumed = useRef(new Set<string>());
-  const id = reaction?.id;
-  const kind = reaction?.kind;
-  // A queued recipient can start work during the paired gesture. Keep both halves in sync.
-  const motionState = (kind === "send" || kind === "receive") && state !== "waiting" && state !== "failed" ? "idle" : state;
+  const resolved = resolveBotReaction(reaction);
+  const key = resolved?.key;
+  const kind = resolved?.kind;
+  const side = resolved?.side;
+  const durationMs = resolved?.durationMs;
+  // State changes that keep the reaction compatible (for example a handoff recipient starting
+  // work) must not interrupt the in-flight gesture; only a state that stops fitting ends it.
+  const stateFits = kind !== undefined && reactionFitsState(kind, state);
+
   useEffect(() => {
     const node = root.current;
     if (!node || !enabled) return;
@@ -26,7 +41,8 @@ export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotR
         for (const entry of entries) {
           const target = entry.target as HTMLElement;
           target.toggleAttribute("data-offscreen", !entry.isIntersecting);
-          if (!entry.isIntersecting) delete target.dataset.reaction;
+          // Leaving the viewport stops the event: no timer keeps running offscreen.
+          if (!entry.isIntersecting) stopAnimated(target);
         }
       });
       visibility.observe(node);
@@ -42,25 +58,52 @@ export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotR
 
   useEffect(() => {
     const node = root.current;
-    if (!node || !kind || !id) return;
-    const key = JSON.stringify([id, kind]);
-    if (consumed.current.has(key)) return;
-    consumed.current.add(key);
-    if (consumed.current.size > 64) consumed.current.delete(consumed.current.values().next().value!);
-    if (!enabled || motionState === "failed" || node.hasAttribute("data-offscreen")
-      || document.visibilityState === "hidden" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    if (kind === "look-up" ? motionState !== "waiting" : motionState === "waiting") return;
-    if (kind === "success" && motionState !== "idle") return;
-    if (kind === "focus" && motionState !== "working") return;
-    node.dataset.reaction = kind;
-    const stop = () => { delete node.dataset.reaction; };
-    const timer = window.setTimeout(stop, kind === "send" || kind === "receive" ? 360 : 700);
-    document.addEventListener("visibilitychange", stop);
-    return () => {
-      stop();
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", stop);
+    if (!node || !kind || !key || durationMs === undefined) return;
+    // Consume before every guard: a hidden, offscreen, tiny, reduced-motion, Off or wrong-state
+    // event never replays when the face later becomes visible, larger or animated.
+    if (!consumeBotReaction(key)) return;
+    const clear = () => {
+      delete node.dataset.reaction;
+      delete node.dataset.reactionStatic;
+      delete node.dataset.reactionSide;
     };
-  }, [enabled, motionState, id, kind]);
+    if (document.visibilityState === "hidden" || node.hasAttribute("data-offscreen")) return;
+    if (!stateFits) return;
+    if (side) node.dataset.reactionSide = side;
+    else delete node.dataset.reactionSide;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    if (enabled && !reduced) {
+      delete node.dataset.reactionStatic;
+      node.dataset.reaction = kind;
+      let timer: number | null = null;
+      const stop = () => {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        if (activeStops.get(node) === stop) activeStops.delete(node);
+        delete node.dataset.reaction;
+        delete node.dataset.reactionSide;
+      };
+      const onVisibility = () => {
+        if (document.visibilityState === "hidden") stop();
+      };
+      activeStops.set(node, stop);
+      timer = window.setTimeout(stop, durationMs);
+      document.addEventListener("visibilitychange", onVisibility);
+      return () => {
+        document.removeEventListener("visibilitychange", onVisibility);
+        stop();
+      };
+    }
+    // Off, reduced motion and deliberately still rows keep the static alternative and never
+    // animate. It lasts while the parent holds the event; no timer runs.
+    if (staticWhenStill) {
+      delete node.dataset.reaction;
+      node.dataset.reactionStatic = kind;
+      return clear;
+    }
+  }, [enabled, stateFits, key, kind, side, durationMs, staticWhenStill]);
+
   return root;
 }
