@@ -65,7 +65,7 @@ export function noticeCopyOf(notice: SessionNotice, view: Pick<ThreadSessionView
       body = `${reason} Moving active work would need a checkpoint, reconciled changes and release of the old claim first; the Chief decides within the approved plan.`;
       break;
     case "checkpoint_requested": {
-      const checkpoint = sessionCheckpointOf((notice as SessionNotice & { checkpoint?: unknown }).checkpoint);
+      const checkpoint = sessionCheckpointOf(notice.checkpoint);
       const at = checkpoint ? shortClock(checkpoint.requested_at) : null;
       title = "Checkpoint requested" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
       body = at
@@ -74,7 +74,7 @@ export function noticeCopyOf(notice: SessionNotice, view: Pick<ThreadSessionView
       break;
     }
     case "checkpoint_acknowledged": {
-      const checkpoint = sessionCheckpointOf((notice as SessionNotice & { checkpoint?: unknown }).checkpoint);
+      const checkpoint = sessionCheckpointOf(notice.checkpoint);
       const at = checkpoint?.state === "acknowledged" ? shortClock(checkpoint.acknowledged_at) : null;
       title = "Checkpoint acknowledged" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
       body = at ? "Checkpoint acknowledged at " + at + " · Work continues." : "Checkpoint acknowledged. Work continues.";

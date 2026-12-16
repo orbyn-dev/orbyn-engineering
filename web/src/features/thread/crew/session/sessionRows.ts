@@ -114,8 +114,7 @@ export function buildWorkerRows(
       failureEventId: worker.failure_event_id?.trim() || null,
       verifiedResult: worker.verified_result ?? null,
       candidateRevision: worker.candidate_revision?.trim() || null,
-      checkpoint: sessionCheckpointOf((worker as SessionWorker & { checkpoint?: unknown }).checkpoint)
-        ?? sessionCheckpointOf((attempt?.attempt as { checkpoint?: unknown } | undefined)?.checkpoint),
+      checkpoint: sessionCheckpointOf(worker.checkpoint) ?? sessionCheckpointOf(attempt?.attempt.checkpoint),
     };
   });
 }
