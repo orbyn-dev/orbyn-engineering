@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub(crate) mod code;
+mod computer;
 mod flight;
 pub mod tools;
 
@@ -11,7 +12,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use orbyn_contracts::{ActionKind, ComputerAction, Question, QuestionOption};
+use orbyn_contracts::{ActionKind, Question, QuestionOption};
 use serde_json::{Value, json};
 
 use crate::agents::driver::MCP_SERVER_NAME;
@@ -242,6 +243,7 @@ impl McpService {
                 if self.code_mode_enabled(&binding.scope.engine) {
                     tools.extend(code::specs());
                 }
+                tools.extend(computer::computer_tool_specs(&self.computer.config()));
                 Ok(json!({ "tools": tools }))
             }
             "tools/call" => {
@@ -349,7 +351,9 @@ impl McpService {
                 {
                     return Ok(text_result(&why, true));
                 }
-                let Some(action) = computer_action(other, &args) else {
+                let Some(action) =
+                    computer::computer_action_for_config(&self.computer.config(), other, &args)?
+                else {
                     return Err((METHOD_NOT_FOUND, format!("Unknown tool {other}.")));
                 };
                 match self.computer.act(Caller::Run(&binding.scope), action).await {
@@ -582,28 +586,6 @@ pub fn classify_tool(tool: &str, input: &Value) -> ActionAsk {
     }
 }
 
-fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction> {
-    let field = |key: &str| {
-        args.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let (action, target) = match tool {
-        "computer_browser_navigate" => ("browser.navigate".to_owned(), field("url")),
-        "computer_browser_text" => ("browser.text".to_owned(), String::new()),
-        "computer_browser_screenshot" => ("browser.screenshot".to_owned(), String::new()),
-        "computer_browser_click" => ("browser.click".to_owned(), field("selector")),
-        "computer_desktop" => (format!("desktop.{}", field("command")), field("target")),
-        _ => return None,
-    };
-    Some(ComputerAction {
-        action,
-        target,
-        args: args.get("args").cloned().unwrap_or(Value::Null),
-    })
-}
-
 fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
     let object = |properties: Value, required: Value| json!({ "type": "object", "properties": properties, "required": required });
     let mut tools: Vec<Value> = crate::tools::mcp_tools::tool_specs(devices_available).collect();
@@ -619,38 +601,6 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
             "inputSchema": object(
                 json!({ "name": { "type": "string" }, "file": { "type": "string" } }),
                 json!(["name"]),
-            ),
-        }),
-        json!({
-            "name": "computer_browser_navigate",
-            "description": "Open a URL in the governed browser. Requires approval by policy.",
-            "inputSchema": object(json!({ "url": { "type": "string" } }), json!(["url"])),
-        }),
-        json!({
-            "name": "computer_browser_text",
-            "description": "Read the current page's text. Requires approval by policy.",
-            "inputSchema": object(json!({}), json!([])),
-        }),
-        json!({
-            "name": "computer_browser_screenshot",
-            "description": "Capture the current page. Requires approval by policy.",
-            "inputSchema": object(json!({}), json!([])),
-        }),
-        json!({
-            "name": "computer_browser_click",
-            "description": "Click a CSS selector on the current page. Requires approval by policy.",
-            "inputSchema": object(json!({ "selector": { "type": "string" } }), json!(["selector"])),
-        }),
-        json!({
-            "name": "computer_desktop",
-            "description": "Run one agent-desktop command. Requires approval by policy.",
-            "inputSchema": object(
-                json!({
-                    "command": { "type": "string" },
-                    "target": { "type": "string" },
-                    "args": { "type": "array", "items": { "type": "string" } },
-                }),
-                json!(["command"]),
             ),
         }),
     ]);
@@ -674,6 +624,8 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
     tools
 }
 
+#[cfg(test)]
+mod computer_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

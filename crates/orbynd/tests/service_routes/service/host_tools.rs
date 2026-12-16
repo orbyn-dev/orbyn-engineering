@@ -475,7 +475,35 @@ async fn desktop_action_passes_through_the_sidecar_envelope() {
         )
         .await;
     assert_eq!(code, 201);
-    let (code, result) = service.send(&path, action).await;
+    let (code, _) = service.send(&path, action.clone()).await;
+    assert_eq!(code, 403);
+    assert!(!log.exists(), "Computer Use Off must not reach the sidecar");
+    let put = |sub: &str, body: Value| {
+        let req = service
+            .client
+            .put(format!("{}{sub}", service.url))
+            .bearer_auth(&service.token)
+            .json(&body);
+        async move { req.send().await.unwrap().status() }
+    };
+    assert_eq!(
+        put(
+            "/api/computer/config",
+            json!({ "enabled": true, "mode": "controlled", "pointer_pause": true, "double_esc_abort": true }),
+        )
+        .await,
+        200
+    );
+    assert_eq!(
+        put(
+            "/api/computer/grants",
+            json!({ "app_id": "com.example.App", "bundle_or_aumid": "com.example.App", "display_name": "App", "decision": "always_allow" }),
+        )
+        .await,
+        200
+    );
+    let consented = json!({ "action": "desktop.click", "target": "@s1:e2", "args": { "app_id": "com.example.App" } });
+    let (code, result) = service.send(&path, consented).await;
     assert_eq!(code, 200, "{result}");
     assert_eq!(result["data"]["action"], "click");
     assert_eq!(

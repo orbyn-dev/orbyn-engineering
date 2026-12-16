@@ -34,9 +34,15 @@ fn assert_gemini_safe_schema(tool: &str, value: &Value, path: &str) {
 
 #[test]
 fn all_mcp_tool_schemas_declare_array_items_and_non_empty_enums() {
+    let controlled = orbyn_contracts::ComputerUseConfig {
+        enabled: true,
+        mode: orbyn_contracts::ComputerMode::Controlled,
+        ..Default::default()
+    };
     let tools = super::tool_list(true, true)
         .into_iter()
-        .chain(super::code::specs());
+        .chain(super::code::specs())
+        .chain(super::computer::computer_tool_specs(&controlled));
     for spec in tools {
         let name = spec["name"].as_str().unwrap_or("<unnamed>");
         let schema = &spec["inputSchema"];

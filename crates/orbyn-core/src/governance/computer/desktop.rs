@@ -46,6 +46,7 @@ const COMMANDS: &[&str] = &[
     "list-apps",
     "list-windows",
     "list-displays",
+    "observe-window",
     "focus-window",
     "resize-window",
     "move-window",

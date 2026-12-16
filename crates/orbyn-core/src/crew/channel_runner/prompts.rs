@@ -349,6 +349,27 @@ impl Core {
         }
 
         self.append_goal_context(thread, &profile, &mut text);
+        if let Ok(cu) = self.store.computer_use_config()
+            && cu.enabled
+            && cu.mode != orbyn_contracts::ComputerMode::Off
+        {
+            let mode_label = match cu.mode {
+                orbyn_contracts::ComputerMode::GuideOnly => {
+                    "Guide-only (read desktop state, inspect windows, and draw click-through overlay annotations; physical input clicks and typing are disabled)"
+                }
+                orbyn_contracts::ComputerMode::Controlled => {
+                    "Controlled (full desktop and browser control subject to per-app consent and approvals)"
+                }
+                orbyn_contracts::ComputerMode::Off => unreachable!(),
+            };
+            text.push_str(&format!(
+                "\n<computer_use>\nActive mode: {mode_label}\n\
+                 Priority 1 — Code, files, Git, tests, APIs: Always use normal code, terminal, MCP, and Crew tools; never drive a GUI for tasks a CLI or API can perform.\n\
+                 Priority 2 — Localhost & web checks: Prefer headless/CDP browser tools over moving the physical cursor.\n\
+                 Priority 3 — Native GUI apps & visual guidance: Use `computer_*` tools only when the user explicitly references a desktop app or visible screen, or when a task requires a GUI app with no CLI/API.\n\
+                 </computer_use>\n"
+            ));
+        }
         text.push_str("</chief_of_staff_coordinator>");
         Some(text)
     }

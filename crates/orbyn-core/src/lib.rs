@@ -16,6 +16,7 @@ pub mod issues;
 pub mod library;
 pub mod memory;
 pub mod operations;
+pub mod plugins;
 pub mod profiles;
 pub mod project;
 pub mod redaction;

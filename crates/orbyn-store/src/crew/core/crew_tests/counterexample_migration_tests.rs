@@ -40,7 +40,7 @@ fn fresh_database_records_counterexamples_at_132_and_133() {
     let path = dir.path().join("fresh.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&store);
-    assert_eq!(versions.last(), Some(&133));
+    assert!(versions.last().copied().is_some_and(|v| v >= 133));
     assert!(versions.contains(&127), "prior migrations apply");
     assert!(versions.contains(&132) && versions.contains(&133));
     for table in COUNTEREXAMPLE_TABLES {

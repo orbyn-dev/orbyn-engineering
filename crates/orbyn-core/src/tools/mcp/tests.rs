@@ -119,14 +119,14 @@ fn approve_is_listed_only_for_the_permission_prompt() {
 
 #[test]
 fn computer_tools_become_gateway_actions() {
-    let action = computer_action(
+    let action = computer::computer_action(
         "computer_desktop",
         &json!({ "command": "click", "target": "@s1:e2" }),
     )
     .unwrap();
     assert_eq!(action.action, "desktop.click");
     assert_eq!(action.target, "@s1:e2");
-    assert!(computer_action("computer_unknown", &json!({})).is_none());
+    assert!(computer::computer_action("computer_unknown", &json!({})).is_none());
 }
 
 #[tokio::test]
