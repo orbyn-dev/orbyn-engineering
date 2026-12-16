@@ -106,6 +106,9 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Prepare offline voice models
+        shell: bash
+        run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice
       - name: Stage the bundled DeepSeek runtime
         working-directory: desktop
         shell: bash
@@ -361,6 +364,9 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Prepare offline voice models
+        shell: bash
+        run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice
       - name: Stage the bundled DeepSeek runtime
         working-directory: desktop
         shell: bash

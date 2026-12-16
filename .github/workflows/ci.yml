@@ -782,7 +782,7 @@ jobs:
           done
       - name: Release script tests
         shell: bash
-        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs
+        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs scripts/voice/stage-voice-models.test.mjs
       - name: Load the packaged service
         shell: bash
         run: node scripts/smoke-package.mjs
@@ -839,7 +839,7 @@ jobs:
         shell: bash
         run: |
           triple=$(rustc -vV | sed -n 's/^host: //p')
-          mkdir -p desktop/src-tauri/binaries build/ui build/library build/sdk
+          mkdir -p desktop/src-tauri/binaries build/ui build/library build/sdk build/models
           for name in orbynd orbyn orbyn-engine-host; do : > "desktop/src-tauri/binaries/$name-$triple"; done
           echo '<!doctype html>' > build/ui/index.html
       - name: Lint the shell

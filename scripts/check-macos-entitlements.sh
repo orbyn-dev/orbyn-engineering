@@ -70,7 +70,7 @@ while IFS= read -r -d '' file; do
     grep -Eq 'flags=0x[0-9a-f]+\(([a-z,]*,)?runtime(,[a-z,]*)?\)' <<<"$details" \
       || fail "$name has no hardened runtime flag"
   fi
-done < <(find "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/sdk" "$app/Contents/Resources/deepseek" -type f -print0 2>/dev/null)
+done < <(find "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/sdk" "$app/Contents/Resources/deepseek" "$app/Contents/Resources/models" -type f -print0 2>/dev/null)
 
 # Control 7: the bundle's signature must verify as a whole, so a replaced or edited binary fails. Where the app sits
 # (not a folder a process of the same user can rewrite) is the OS's rule, App Management, and is not checked here.

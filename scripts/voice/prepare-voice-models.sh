@@ -59,25 +59,55 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -z "${DEST_DIR}" ]]; then
+  echo "Error: --dest must not be empty" >&2
+  exit 2
+fi
+if [[ -z "${MANIFEST_PATH}" ]]; then
+  echo "Error: --manifest must not be empty" >&2
+  exit 2
+fi
 if [[ ! -f "${MANIFEST_PATH}" ]]; then
   echo "Error: manifest not found at ${MANIFEST_PATH}" >&2
   exit 1
 fi
 
-command -v python3 >/dev/null 2>&1 || { echo "Error: python3 is required" >&2; exit 1; }
+PYTHON_BIN=""
+if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+else
+  echo "Error: python3 is required" >&2
+  exit 1
+fi
 if [[ "${VERIFY_ONLY}" -eq 0 ]]; then
   command -v curl >/dev/null 2>&1 || { echo "Error: curl is required for downloads" >&2; exit 1; }
 fi
 
+to_native_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
 sha256_of() {
   local file="$1"
+  local digest=""
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "${file}" | awk '{print tolower($1)}'
+    digest="$(sha256sum "${file}" | awk '{print tolower($1)}')"
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "${file}" | awk '{print tolower($1)}'
+    digest="$(shasum -a 256 "${file}" | awk '{print tolower($1)}')"
   else
-    python3 -c 'import hashlib, sys; h = hashlib.sha256(); f = open(sys.argv[1], "rb"); [h.update(c) for c in iter(lambda: f.read(65536), b"")]; print(h.hexdigest())' "${file}"
+    digest="$("${PYTHON_BIN}" -c 'import hashlib, sys; h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(65536), b""):
+        h.update(chunk)
+sys.stdout.buffer.write((h.hexdigest() + "\n").encode("ascii"))' "$(to_native_path "${file}")")"
   fi
+  printf '%s' "${digest%$'\r'}"
 }
 
 TMP_DIR="$(mktemp -d)"
@@ -87,11 +117,14 @@ cleanup() {
 trap cleanup EXIT
 
 # Emit tab-separated rows: pack_id \t relative_path \t url \t expected_sha256
-PACK_ROWS="$(python3 - "${MANIFEST_PATH}" "${INCLUDE_BILINGUAL}" "${DEST_DIR}" <<'PY'
+PACK_ROWS="$("${PYTHON_BIN}" - "$(to_native_path "${MANIFEST_PATH}")" "${INCLUDE_BILINGUAL}" "$(to_native_path "${DEST_DIR}")" <<'PY'
 import json
 import os
 import re
 import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(newline="\n")
 
 manifest_path = sys.argv[1]
 include_bilingual = sys.argv[2] == "1"
@@ -155,10 +188,12 @@ FAILURES=0
 VERIFIED=0
 
 while IFS=$'\t' read -r pack_id rel_path url expected_sha; do
+  expected_sha="${expected_sha%$'\r'}"
   target_path="${DEST_DIR}/${rel_path}"
 
   if [[ -f "${target_path}" ]]; then
     actual_sha="$(sha256_of "${target_path}")"
+    actual_sha="${actual_sha%$'\r'}"
     if [[ "${actual_sha}" == "${expected_sha}" ]]; then
       echo "[ok] ${pack_id}: ${rel_path}"
       VERIFIED=$((VERIFIED + 1))
@@ -179,11 +214,12 @@ while IFS=$'\t' read -r pack_id rel_path url expected_sha; do
   fi
 
   mkdir -p "$(dirname "${target_path}")"
-  staged_path="${TMP_DIR}/$(basename "${rel_path}").part"
+  staged_path="${TMP_DIR}/${pack_id}-$(basename "${rel_path}").part"
   echo "[fetch] ${pack_id}: ${rel_path}"
-  curl --proto '=https' -fL --retry 3 --retry-delay 2 --progress-bar "${url}" -o "${staged_path}"
+  curl --proto '=https' --proto-redir '=https' -fL --retry 3 --retry-delay 2 --progress-bar "${url}" -o "${staged_path}"
 
   actual_sha="$(sha256_of "${staged_path}")"
+  actual_sha="${actual_sha%$'\r'}"
   if [[ "${actual_sha}" != "${expected_sha}" ]]; then
     echo "[fail] ${pack_id}: downloaded file failed SHA-256 check for ${rel_path}" >&2
     echo "       expected: ${expected_sha}" >&2
