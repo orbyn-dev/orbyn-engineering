@@ -15,6 +15,7 @@ use crate::error::CoreError;
 
 fn bot(id: &str, name: &str, role: CrewBotRole) -> CrewBotConfig {
     CrewBotConfig {
+        face_style: Default::default(),
         id: id.to_owned(),
         name: name.to_owned(),
         role,

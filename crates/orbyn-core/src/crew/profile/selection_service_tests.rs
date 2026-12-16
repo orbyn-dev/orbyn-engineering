@@ -27,6 +27,7 @@ fn catalog(engine: &str, model: &str, values: &[(&str, &str)]) -> EngineModels {
 
 fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
     CrewBotConfig {
+        face_style: Default::default(),
         id: id.into(),
         name: id.into(),
         role: Default::default(),

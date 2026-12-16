@@ -2,10 +2,11 @@ import { Check, ChevronRight, TriangleAlert } from "lucide-react";
 import { useContext } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { botReviewNotice } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Markdown } from "../../content";
-import { BotFace, useBotSessionFocus } from "../../crew";
+import { BotFace, resolveConfiguredFaceStyle, resolveEffectiveRoles, useBotSessionFocus, useCrewProfiles } from "../../crew";
 import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { AskChief } from "./AskChief";
@@ -60,7 +61,15 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const parentThreadId = useContext(TimelineThread);
   const openPanelTab = useUi((state) => state.openPanelTab);
   const threadId = useThreadOfTimeline();
+  const projectId = useWorkspace((state) => (threadId ? state.threads[threadId]?.project_id : undefined));
   const role = botFaceRoleOf(toCrewBotRole(item.role), item.botId);
+  const faceStyle = useCrewProfiles((state) => {
+    const profile = projectId ? state.projects[projectId] : undefined;
+    const match = resolveEffectiveRoles(state.global, profile).find(
+      (entry) => entry.id === item.botId || entry.name.toLowerCase() === item.botName.toLowerCase(),
+    );
+    return match?.faceStyle ?? resolveConfiguredFaceStyle(state.global, profile, role, item.botId);
+  });
   const worktree = worktreeLabel(item.worktree);
   const cardClass =
     item.status === "Failed"
@@ -78,6 +87,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
       useBotSessionFocus.getState().focus({
         id: item.botId,
         role,
+        ...(faceStyle ? { faceStyle } : {}),
         label: item.botName,
         threadId: parentThreadId,
         parentThreadId: parentThreadId ?? undefined,
@@ -96,6 +106,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         <div className="crew-rwho">
           <BotFace
             role={role}
+            faceStyle={faceStyle}
             phaseSeed={item.botId}
             state={item.status === "Failed" ? "failed" : "idle"}
             size={24}

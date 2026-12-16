@@ -494,7 +494,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       id: "bot-qa",
       parentThreadId: "t1",
       threadId: "t1",
-      role: "qa",
+      role: "qa", faceStyle: "mochi",
       name: "QA",
       state: "waiting",
       statusLabel: "Waiting on you",
@@ -519,7 +519,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       id: "bot-arch",
       parentThreadId: "t1",
       threadId: "t1",
-      role: "custom",
+      role: "custom", faceStyle: "mochi",
       name: "custom",
       state: "idle",
       statusLabel: "Queued",
@@ -545,7 +545,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       id: "bot-custom",
       parentThreadId: "t1",
       threadId: null,
-      role: "custom",
+      role: "custom", faceStyle: "mochi",
       name: "SecOps",
       state: "idle",
       statusLabel: "Idle",
@@ -560,10 +560,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(withWorker?.workerThreadId).toBe("w-123");
     const withExactWorker = mapWireDelegatedBot("t1", makeWire({ worker_thread_id: "w-123" }));
     expect(withExactWorker?.workerThreadId).toBe("w-123");
+    expect(mapWireDelegatedBot("t1", makeWire({ face_style: "ahoge" }))?.faceStyle).toBe("ahoge");
     for (const blank of [undefined, null, "", "   "] as const) {
       const bot = mapWireDelegatedBot("t1", makeWire({ worker_thread_id: blank }));
-      expect(bot).not.toBeNull();
-      expect("workerThreadId" in bot!).toBe(false);
+      expect(bot).not.toBeNull(); expect("workerThreadId" in bot!).toBe(false);
     }
   });
 
@@ -1335,7 +1335,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
               {
                 id: "bot-qa",
                 parentThreadId: "parent",
-                role: "qa",
+                role: "qa", faceStyle: "mochi",
                 name: "QA",
                 state: "working",
                 statusLabel: "Testing",

@@ -90,8 +90,9 @@ describe("lost-connection trigger in the Team tab", () => {
     expect(face).toHaveAttribute("data-reaction", "failure");
     // A lost connection never invents a failed face: the durable face stays last-known/idle.
     expect(face).toHaveAttribute("data-state", "idle");
-    expect(face.querySelectorAll(".bf-eyes rect")).toHaveLength(2);
-    expect(face.querySelectorAll(".bf-eyes path")).toHaveLength(0);
+    // Baby-Founder faces keep the resting face: no error lenses and no crooked failed shades.
+    expect(face.querySelectorAll('[data-lens-mark="error"]')).toHaveLength(0);
+    expect(face.querySelector('[data-shades-failed="true"]')).toBeNull();
     expect(screen.getByText("Disconnected")).toBeVisible();
     expect(screen.getByText(DISCONNECTED_SECONDARY)).toBeVisible();
     const row = screen.getByText("Build login").closest(".ch-summary-row") as HTMLElement;

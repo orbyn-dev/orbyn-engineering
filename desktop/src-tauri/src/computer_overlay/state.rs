@@ -1,0 +1,228 @@
+//! Pure Rust state machine for `DesktopDrawingOverlay`.
+//!
+//! Kept free of Tauri window handles so mode transitions, command retention, and `Clear`
+//! dismissal behavior are 100% unit-tested on every OS.
+
+use super::types::{DesktopOverlayCommand, OverlayMode, OverlayStateSnapshot};
+
+/// Upper bound on retained overlay commands so burst dispatches cannot grow unboundedly.
+const MAX_ACTIVE_COMMANDS: usize = 256;
+
+/// Window-level action produced by applying a command to `OverlayModel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayAction {
+    /// Ensure the transparent click-through overlay is shown and emit the command.
+    ShowAndEmit,
+    /// Emit `Clear` and immediately hide the overlay window.
+    HideAndEmit,
+}
+
+/// In-memory model for the active desktop drawing overlay.
+#[derive(Debug, Default, Clone)]
+pub struct OverlayModel {
+    mode: OverlayMode,
+    visible: bool,
+    active_commands: Vec<DesktopOverlayCommand>,
+}
+
+impl OverlayModel {
+    pub fn set_mode(&mut self, mode: OverlayMode) -> OverlayStateSnapshot {
+        self.mode = mode;
+        self.snapshot()
+    }
+
+    /// Applies one overlay command in either `GuideOnly` or `Controlled` mode.
+    pub fn apply(
+        &mut self,
+        command: DesktopOverlayCommand,
+    ) -> Result<(OverlayAction, OverlayStateSnapshot), &'static str> {
+        command.validate()?;
+        let action = match command {
+            DesktopOverlayCommand::Clear => {
+                self.active_commands.clear();
+                self.visible = false;
+                OverlayAction::HideAndEmit
+            }
+            DesktopOverlayCommand::Landmarks { .. } => {
+                self.active_commands.retain(|existing| {
+                    !matches!(existing, DesktopOverlayCommand::Landmarks { .. })
+                });
+                self.push_bounded(command);
+                self.visible = true;
+                OverlayAction::ShowAndEmit
+            }
+            DesktopOverlayCommand::PreClickRipple { .. } => {
+                // Transient visual effect: emit live without retaining in snapshot hydration.
+                self.visible = true;
+                OverlayAction::ShowAndEmit
+            }
+            other => {
+                self.push_bounded(other);
+                self.visible = true;
+                OverlayAction::ShowAndEmit
+            }
+        };
+        Ok((action, self.snapshot()))
+    }
+
+    /// Clears all active annotations and marks the overlay hidden.
+    pub fn clear(&mut self) -> OverlayStateSnapshot {
+        self.active_commands.clear();
+        self.visible = false;
+        self.snapshot()
+    }
+
+    pub fn snapshot(&self) -> OverlayStateSnapshot {
+        OverlayStateSnapshot {
+            mode: self.mode,
+            visible: self.visible,
+            active_commands: self.active_commands.clone(),
+        }
+    }
+
+    fn push_bounded(&mut self, command: DesktopOverlayCommand) {
+        if self.active_commands.len() >= MAX_ACTIVE_COMMANDS {
+            let overflow = self.active_commands.len() + 1 - MAX_ACTIVE_COMMANDS;
+            self.active_commands.drain(0..overflow);
+        }
+        self.active_commands.push(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::computer_overlay::types::{OverlayLandmark, OverlayPoint, OverlayRect};
+
+    fn sample_rect() -> OverlayRect {
+        OverlayRect {
+            x: 100.0,
+            y: 120.0,
+            width: 200.0,
+            height: 48.0,
+        }
+    }
+
+    #[test]
+    fn clear_dismisses_identically_in_guide_only_and_controlled_modes() {
+        for mode in [OverlayMode::GuideOnly, OverlayMode::Controlled] {
+            let mut model = OverlayModel::default();
+            model.set_mode(mode);
+
+            let (action, state) = model
+                .apply(DesktopOverlayCommand::Mark {
+                    rect: sample_rect(),
+                    label: Some("Click here".to_owned()),
+                })
+                .unwrap();
+            assert_eq!(action, OverlayAction::ShowAndEmit);
+            assert!(state.visible);
+            assert_eq!(state.mode, mode);
+            assert_eq!(state.active_commands.len(), 1);
+
+            let (clear_action, cleared) = model.apply(DesktopOverlayCommand::Clear).unwrap();
+            assert_eq!(clear_action, OverlayAction::HideAndEmit);
+            assert!(!cleared.visible);
+            assert_eq!(cleared.mode, mode);
+            assert!(cleared.active_commands.is_empty());
+        }
+    }
+
+    #[test]
+    fn landmarks_replace_previous_landmarks_while_preserving_other_commands() {
+        let mut model = OverlayModel::default();
+        model
+            .apply(DesktopOverlayCommand::Arrow {
+                from: OverlayPoint { x: 1.0, y: 2.0 },
+                to: OverlayPoint { x: 3.0, y: 4.0 },
+                label: None,
+            })
+            .unwrap();
+        model
+            .apply(DesktopOverlayCommand::Landmarks {
+                items: vec![OverlayLandmark {
+                    id: 1,
+                    rect: sample_rect(),
+                    label: Some("Old".to_owned()),
+                }],
+            })
+            .unwrap();
+        let (_, state) = model
+            .apply(DesktopOverlayCommand::Landmarks {
+                items: vec![OverlayLandmark {
+                    id: 2,
+                    rect: sample_rect(),
+                    label: Some("New".to_owned()),
+                }],
+            })
+            .unwrap();
+
+        assert_eq!(state.active_commands.len(), 2);
+        assert!(matches!(
+            &state.active_commands[0],
+            DesktopOverlayCommand::Arrow { .. }
+        ));
+        assert!(matches!(
+            &state.active_commands[1],
+            DesktopOverlayCommand::Landmarks { items } if items.len() == 1 && items[0].id == 2
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_command_without_mutating_state() {
+        let mut model = OverlayModel::default();
+        let err = model
+            .apply(DesktopOverlayCommand::PreClickRipple {
+                x: f64::NAN,
+                y: 10.0,
+            })
+            .unwrap_err();
+        assert_eq!(err, "invalid_point");
+        let snapshot = model.snapshot();
+        assert!(!snapshot.visible);
+        assert!(snapshot.active_commands.is_empty());
+    }
+
+    #[test]
+    fn pre_click_ripple_is_transient_and_not_retained_in_snapshot() {
+        let mut model = OverlayModel::default();
+        let (action, state) = model
+            .apply(DesktopOverlayCommand::PreClickRipple { x: 42.0, y: 84.0 })
+            .unwrap();
+        assert_eq!(action, OverlayAction::ShowAndEmit);
+        assert!(state.visible);
+        assert!(state.active_commands.is_empty());
+    }
+
+    #[test]
+    fn caps_retained_commands_at_max_limit() {
+        let mut model = OverlayModel::default();
+        for idx in 0..(MAX_ACTIVE_COMMANDS + 20) {
+            model
+                .apply(DesktopOverlayCommand::Mark {
+                    rect: OverlayRect {
+                        x: idx as f64,
+                        y: 1.0,
+                        width: 10.0,
+                        height: 10.0,
+                    },
+                    label: None,
+                })
+                .unwrap();
+        }
+        let snapshot = model.snapshot();
+        assert_eq!(snapshot.active_commands.len(), MAX_ACTIVE_COMMANDS);
+        assert_eq!(
+            snapshot.active_commands.first(),
+            Some(&DesktopOverlayCommand::Mark {
+                rect: OverlayRect {
+                    x: 20.0,
+                    y: 1.0,
+                    width: 10.0,
+                    height: 10.0,
+                },
+                label: None,
+            })
+        );
+    }
+}

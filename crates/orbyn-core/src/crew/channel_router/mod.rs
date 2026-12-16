@@ -226,6 +226,10 @@ impl ThreadChannelService {
             .crew_global_settings()
             .map(|settings| settings.default_roster)
             .unwrap_or_default();
+        let default_face_style = store
+            .crew_global_settings()
+            .map(|g| g.default_face_style)
+            .unwrap_or_default();
         let mut profiles: HashMap<String, ProjectCrewProfile> = HashMap::new();
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
         for item in queued_items {
@@ -248,6 +252,7 @@ impl ThreadChannelService {
                 name: item.bot_id.clone(),
                 role: CrewBotRole::Custom,
                 face_shape: orbyn_contracts::BotFaceShape::Circle,
+                face_style: default_face_style,
                 face_color: "#64748B".to_owned(),
                 provider: item.provider.clone().unwrap_or_default(),
                 model: item.model.clone().unwrap_or_else(|| "default".to_owned()),

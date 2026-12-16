@@ -23,6 +23,7 @@ const role = (overrides: Partial<CrewRoleConfig> = {}): CrewRoleConfig => ({
   effort: "Extra high",
   isolatedWorktree: false,
   enabled: true,
+  faceStyle: "mochi",
   ...overrides,
 });
 

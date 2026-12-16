@@ -210,6 +210,7 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         name: "Chief of Staff".into(),
         role: CrewBotRole::Architect,
         face_shape: BotFaceShape::Diamond,
+        face_style: Default::default(),
         face_color: "amber".into(),
         provider: "alpha".into(),
         model: "alpha-chief-v2".into(),

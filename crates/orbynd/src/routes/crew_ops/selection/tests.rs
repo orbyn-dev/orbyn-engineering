@@ -139,6 +139,7 @@ pub(super) fn serve(remote: bool) -> fixture::Served {
 
 pub(super) fn bot(provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
     CrewBotConfig {
+        face_style: Default::default(),
         id: "chief".into(),
         name: "Chief".into(),
         role: CrewBotRole::Architect,

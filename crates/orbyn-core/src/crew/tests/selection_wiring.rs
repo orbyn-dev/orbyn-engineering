@@ -17,6 +17,7 @@ use super::support::harness::{Turn, World};
 
 fn builder(model: &str) -> CrewBotConfig {
     CrewBotConfig {
+        face_style: Default::default(),
         id: "builder".into(),
         name: "Builder".into(),
         role: CrewBotRole::Builder,

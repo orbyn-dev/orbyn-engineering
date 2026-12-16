@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use orbyn_contracts::{
-    BotSessionState, CrewBotConfig, DelegatedBotSummary, FlowSubagents, RunState, Thread,
-    ThreadBotsResponse, ThreadChannelEvent,
+    BotFaceStyle, BotSessionState, CrewBotConfig, DelegatedBotSummary, FlowSubagents, RunState,
+    Thread, ThreadBotsResponse, ThreadChannelEvent,
 };
 use tokio::sync::broadcast;
 
@@ -15,7 +15,10 @@ use crate::crew::guard::redact;
 use crate::error::Result;
 
 impl Core {
-    fn rosters_for_thread(&self, thread_id: &str) -> (Vec<CrewBotConfig>, Vec<CrewBotConfig>) {
+    fn rosters_for_thread(
+        &self,
+        thread_id: &str,
+    ) -> (Vec<CrewBotConfig>, Vec<CrewBotConfig>, BotFaceStyle) {
         let crew_store = self.project_crew_store();
         let parent_project_id = self.store.thread(thread_id).ok().map(|t| t.project_id);
         let project_roster = parent_project_id
@@ -23,12 +26,13 @@ impl Core {
             .and_then(|pid| crew_store.profile(pid).ok())
             .map(|p| p.roster)
             .unwrap_or_default();
-        let global_roster = crew_store
-            .global_settings()
-            .ok()
-            .map(|g| g.default_roster)
-            .unwrap_or_default();
-        (project_roster, global_roster)
+        let global = crew_store.global_settings().ok();
+        let default_face_style = global
+            .as_ref()
+            .map(|g| g.default_face_style)
+            .unwrap_or(BotFaceStyle::Mochi);
+        let global_roster = global.map(|g| g.default_roster).unwrap_or_default();
+        (project_roster, global_roster, default_face_style)
     }
 
     pub(super) fn persisted_channel_bots(&self, thread_id: &str) -> Vec<DelegatedBotSummary> {
@@ -38,7 +42,8 @@ impl Core {
         if child_ids.is_empty() {
             return Vec::new();
         }
-        let (project_roster, global_roster) = self.rosters_for_thread(thread_id);
+        let (project_roster, global_roster, default_face_style) =
+            self.rosters_for_thread(thread_id);
 
         let mut best_by_key: HashMap<String, (String, Thread)> = HashMap::new();
         for child_id in child_ids {
@@ -67,8 +72,13 @@ impl Core {
 
         let mut summaries = Vec::with_capacity(best_by_key.len());
         for (_, (raw_id, child)) in best_by_key {
-            let (bot_id, bot_name, role, face_shape, face_color) =
-                resolve_persisted_bot_identity(&raw_id, &project_roster, &global_roster);
+            let (bot_id, bot_name, role, face_shape, face_style, face_color) =
+                resolve_persisted_bot_identity(
+                    &raw_id,
+                    &project_roster,
+                    &global_roster,
+                    default_face_style,
+                );
             let latest_run = self.store.latest_run(&child.id).ok().flatten();
             let latest_error = latest_run
                 .as_ref()
@@ -124,6 +134,7 @@ impl Core {
                 bot_name,
                 role,
                 face_shape,
+                face_style,
                 face_color,
                 state,
                 status_label,
@@ -153,7 +164,7 @@ impl Core {
         if bots.is_empty() {
             return Ok(());
         }
-        let (project_roster, global_roster) = self.rosters_for_thread(thread_id);
+        let (project_roster, global_roster, _) = self.rosters_for_thread(thread_id);
         let mut engines = Vec::with_capacity(bots.len());
         let mut reported = Vec::with_capacity(bots.len());
         let mut all_worker_ids = Vec::new();

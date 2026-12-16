@@ -343,6 +343,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         name: "Builder".into(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: "codex".into(),
         model: "DeepSeek V4".into(),

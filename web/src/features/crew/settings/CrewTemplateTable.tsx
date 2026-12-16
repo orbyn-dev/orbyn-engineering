@@ -1,7 +1,7 @@
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
-import { BotFace } from "../bot-faces";
+import { BotFaceStyleButton } from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -69,7 +69,15 @@ export function CrewTemplateTable({
           <div key={roleEntry.id} className="crew-template-row" role="row">
             <div className="crew-template-cell" role="cell" data-label="Role">
               <div className="crew-role-cell">
-                <BotFace role={toCanonicalBotRole(roleEntry.role)} phaseSeed={roleEntry.id} size={24} halo animated={false} />
+                <BotFaceStyleButton
+                  role={toCanonicalBotRole(roleEntry.role)}
+                  value={roleEntry.faceStyle}
+                  botName={roleLabel}
+                  size={24}
+                  phaseSeed={roleEntry.id}
+                  animated={false}
+                  onChange={(faceStyle) => onUpdateRole(roleEntry.id, { faceStyle })}
+                />
                 <span className="crew-role-dot" data-role={roleEntry.role} aria-hidden />
                 <div className="crew-role-meta">
                   <input

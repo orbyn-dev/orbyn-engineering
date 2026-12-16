@@ -2,23 +2,26 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { NativeButton, StatusPill } from "../../../ui/native";
-import { BotFace, useBotSessionFocus, type BotReaction, type BotRole } from "../bot-faces";
+import { BotFace, useBotSessionFocus, type BotFaceStyle, type BotReaction, type BotRole } from "../bot-faces";
 import { ledgerTime, when } from "../flow/live/model";
 import { botRoleOf, scrubFrom, statusKeyOf } from "../needsyou/NeedsYou";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { botStateForPlainStatus, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
+import { resolveConfiguredFaceStyle } from "./crewProfileModel";
+import { useCrewProfiles } from "./crewProfileStore";
 import type { LiveTeamSession, TeamSnapshot } from "./useCrewTeamPresence";
 
 function openThread(id: string) {
   navigate({ name: "thread", id });
 }
 
-function openSession(session: { threadId: string; botId: string; role: BotRole; workerThreadId?: string | null }) {
+function openSession(session: { threadId: string; botId: string; role: BotRole; faceStyle?: BotFaceStyle; workerThreadId?: string | null }) {
   const focus = useBotSessionFocus.getState();
   if (session.role === "chief_of_staff") focus.clear();
   else focus.focus({
     id: session.botId,
     role: session.role,
+    ...(session.faceStyle ? { faceStyle: session.faceStyle } : {}),
     threadId: session.threadId,
     parentThreadId: session.threadId,
     workerThreadId: session.workerThreadId,
@@ -66,6 +69,8 @@ export function TeamRequests({ needs, onReview }: {
   onReview(id?: string): void;
 }) {
   const fresh = useFreshRequests(needs);
+  const global = useCrewProfiles((state) => state.global);
+  const projects = useCrewProfiles((state) => state.projects);
   if (!needs || needs.status === "loading") return null;
   if (needs.status === "error") {
     return (
@@ -88,7 +93,7 @@ export function TeamRequests({ needs, onReview }: {
         const isFresh = fresh.has(item.id);
         return (
         <div className="ch-summary-row ch-request cr-request-card" key={item.id}>
-          <BotFace role={botRoleOf(item)} phaseSeed={item.workerRole ?? botRoleOf(item)} state={botStateForPlainStatus(statusKey)} size={32} halo
+          <BotFace role={botRoleOf(item)} faceStyle={resolveConfiguredFaceStyle(global, item.project ? projects[item.project] : undefined, botRoleOf(item), item.workerRole)} phaseSeed={item.workerRole ?? botRoleOf(item)} state={botStateForPlainStatus(statusKey)} size={32} halo
             reaction={isFresh
               ? statusKey === "waiting"
                 ? { id: JSON.stringify(["waiting", item.id]), kind: "waiting", attempt: item.thread, phase: item.kind }
@@ -152,7 +157,7 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
     const reaction = reactionFor?.(session);
     return (
     <div className="ch-summary-row" key={JSON.stringify([session.threadId, session.botId])}>
-      <BotFace role={session.role} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state}
+      <BotFace role={session.role} faceStyle={session.faceStyle} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state}
         animated={stale && !reaction ? false : undefined} reaction={reaction} />
       <div className="ch-summary-copy">
         <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>

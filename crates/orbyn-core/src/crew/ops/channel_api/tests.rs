@@ -86,6 +86,7 @@ fn reconciles_persisted_subagent_bots_across_restart_with_names_worker_ids_and_s
             name: "SecOps".to_owned(),
             role: CrewBotRole::Custom,
             face_shape: BotFaceShape::Arch,
+            face_style: Default::default(),
             face_color: "#EF4444".to_owned(),
             provider: "claude".to_owned(),
             model: "default".to_owned(),
@@ -286,4 +287,116 @@ fn reconciles_persisted_subagent_bots_across_restart_with_names_worker_ids_and_s
     // SSE initial snapshot returns the exact same reconciled bots.
     let snapshot = restarted.crew_thread_channel_snapshot(&parent_id).unwrap();
     assert_eq!(snapshot.bots, resp.bots);
+}
+
+#[tokio::test]
+async fn persisted_channel_bots_resolves_face_style_from_project_global_and_default() {
+    use orbyn_contracts::{
+        BotFaceStyle, CrewWorkMode, ProjectCrewProfile, ProjectCrewProfileState,
+    };
+
+    let dir = TempDir::new();
+    let project_dir = dir.path().join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project_path = project_dir.to_string_lossy().into_owned();
+
+    let core = test_core(dir.path());
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: &project_path,
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+
+    // Global default face style is PeekABoo, and global roster sets Ahoge on `@secops`.
+    let global = CrewGlobalSettings {
+        default_face_style: BotFaceStyle::PeekABoo,
+        default_roster: vec![CrewBotConfig {
+            id: "secops".to_owned(),
+            name: "SecOps".to_owned(),
+            role: CrewBotRole::Custom,
+            face_shape: BotFaceShape::Arch,
+            face_style: BotFaceStyle::Ahoge,
+            face_color: "#EF4444".to_owned(),
+            provider: "claude".to_owned(),
+            model: "default".to_owned(),
+            effort: BotEffort::Default,
+            worktree_isolated: false,
+            enabled: true,
+        }],
+        ..CrewGlobalSettings::default()
+    };
+    core.crew_save_global_settings(&global).unwrap();
+
+    // Project roster overrides `@build` with CoffeeHoodie; `@review` is omitted so it inherits default_face_style.
+    core.store
+        .save_project_crew_profile(
+            &ProjectCrewProfile {
+                project_id: project.id.clone(),
+                state: ProjectCrewProfileState::Ready,
+                stale_reasons: Vec::new(),
+                default_thread_mode: None,
+                work_mode: CrewWorkMode::Isolated,
+                roster: vec![CrewBotConfig {
+                    id: "build".to_owned(),
+                    name: "Builder".to_owned(),
+                    role: CrewBotRole::Builder,
+                    face_shape: BotFaceShape::Squircle,
+                    face_style: BotFaceStyle::CoffeeHoodie,
+                    face_color: "#4F8EF7".to_owned(),
+                    provider: "claude".to_owned(),
+                    model: "default".to_owned(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: true,
+                    enabled: true,
+                }],
+                max_parallel_bots: 4,
+                turn_budget: 20,
+                cleanup_worktrees: true,
+                max_depth: 1,
+                checks: Vec::new(),
+                detected_stack: Vec::new(),
+                updated_at: None,
+            },
+            "test",
+        )
+        .unwrap();
+
+    let parent = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "Lead thread".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: project_path.clone(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+
+    for title in ["Crew @build", "Crew @secops", "Crew @review"] {
+        create_child(
+            &core,
+            &project.id,
+            &project_path,
+            &parent.id,
+            title,
+            "subagent",
+        );
+    }
+
+    let bots = core.persisted_channel_bots(&parent.id);
+    let style_for = |id: &str| bots.iter().find(|b| b.bot_id == id).unwrap().face_style;
+    assert_eq!(style_for("build"), BotFaceStyle::CoffeeHoodie);
+    assert_eq!(style_for("secops"), BotFaceStyle::Ahoge);
+    assert_eq!(style_for("review"), BotFaceStyle::PeekABoo);
 }
