@@ -288,6 +288,44 @@ impl EngineManager {
             };
             return self.custom_driver_for(engine, "deepseek");
         }
+        // The connection's non-secret environment and bound keychain secrets, released only
+        // while its endpoint binding matches. Native Claude and Codex attach these to their
+        // CLI process; ACP connections get them in their launch environment.
+        let launch_env = self.instance_launch_env(instance);
+        // An OpenCode connection that declares an external server URL runs through the
+        // engine host's native OpenCode family, which attaches to that server. `opencode acp`
+        // always starts its own private server and cannot be pointed at another one, so
+        // without the host this fails plainly instead of quietly using the local default.
+        if instance.driver == "opencode"
+            && crate::agents::providers::instance_store::declared_endpoint(instance).is_some()
+        {
+            let Some(hub) = self
+                .host
+                .as_ref()
+                .filter(|hub| hub.runs_on_host("opencode"))
+            else {
+                return Err(CoreError::EngineUnavailable(
+                    "This OpenCode connection uses a server URL, which needs Orbyn's engine host. The engine host is not active here, so Orbyn will not silently use the local OpenCode server. Start the app with the engine host enabled, or clear the server URL on this connection."
+                        .into(),
+                ));
+            };
+            let known = known_engine("opencode")
+                .ok_or_else(|| CoreError::Internal("OpenCode is not a known engine.".into()))?;
+            let program = self
+                .executable_override_for(&instance.id, &instance.driver)?
+                .or_else(|| instance.program.clone());
+            let mut engine = program
+                .as_deref()
+                .map_or_else(|| known.as_custom(), |program| known.as_custom_for(program));
+            engine.id.clone_from(&instance.id);
+            engine.name = instance.name.clone().unwrap_or_else(|| instance.id.clone());
+            engine.args.extend(instance.args.iter().cloned());
+            engine.args.extend(instance.launch_args.iter().cloned());
+            let inner: Arc<dyn EngineDriver> = Arc::new(
+                AcpDriver::known(engine.clone(), known).with_launch_env(launch_env.clone()),
+            );
+            return Ok(hub.wrap_opencode(inner, engine.target.clone()));
+        }
         // An executable override for this connection (or its family) wins over the
         // instance's own program field and the engine default.
         if let Some(program) = self.executable_override_for(&instance.id, &instance.driver)?
@@ -295,7 +333,7 @@ impl EngineManager {
         {
             let mut plain = instance.clone();
             plain.program = None;
-            if let Some(driver) = native.instance(&plain) {
+            if let Some(driver) = native.instance_with_env(&plain, launch_env.clone()) {
                 return Ok(driver);
             }
         }
@@ -319,14 +357,13 @@ impl EngineManager {
                 target,
                 args,
             };
-            let launch_env = self.instance_launch_env(instance);
             let rust: Arc<dyn EngineDriver> =
                 Arc::new(AcpDriver::new(engine.clone()).with_launch_env(launch_env.clone()));
             return Ok(self.hosted_with_env(rust, &engine, None, launch_env));
         }
         let base =
             base.ok_or_else(|| CoreError::NotFound(format!("engine {}", instance.driver)))?;
-        if let Some(driver) = base.instance(instance) {
+        if let Some(driver) = base.instance_with_env(instance, launch_env.clone()) {
             return Ok(driver);
         }
         let custom = self
@@ -350,7 +387,6 @@ impl EngineManager {
         args.extend(instance.launch_args.iter().cloned());
         let target = instance.program.clone().unwrap_or(custom.target);
         let name = instance.name.clone().unwrap_or(custom.name);
-        let launch_env = self.instance_launch_env(instance);
         self.custom_driver_for_with_env(
             CustomEngine {
                 id: instance.id.clone(),
@@ -362,23 +398,6 @@ impl EngineManager {
             &instance.driver,
             launch_env,
         )
-    }
-
-    /// The environment for a named connection's ACP engine: its non-secret variables and the
-    /// keychain secrets whose persisted binding still matches the connection's current endpoint.
-    fn instance_launch_env(&self, instance: &ProviderInstance) -> Vec<(String, String)> {
-        let mut env: Vec<(String, String)> = instance
-            .environment
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        let endpoint = crate::agents::providers::instance_store::declared_endpoint(instance);
-        let secrets =
-            lock(&self.instance_secrets).take_for_spawn_bound(&instance.id, endpoint.as_deref());
-        for (key, secret) in secrets {
-            env.push((key, secret.expose().to_owned()));
-        }
-        env
     }
 
     pub(in crate::agents::engines) fn instances(&self) -> Result<Vec<ProviderInstance>> {

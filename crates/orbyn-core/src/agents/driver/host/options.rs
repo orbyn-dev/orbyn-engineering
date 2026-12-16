@@ -17,6 +17,9 @@ pub struct ClaudeAccountOptions<'a> {
     /// Router auth token (`ANTHROPIC_AUTH_TOKEN`); injected into `sdk.env` only
     /// for unconfined runs and never serialized into `settings.json` or logs.
     pub router_token: Option<&'a str>,
+    /// The named connection's non-secret environment and bound keychain secrets (for example
+    /// `ANTHROPIC_API_KEY`); injected into `sdk.env` only, never into profile files or logs.
+    pub extra_env: &'a [(String, String)],
 }
 
 /// Claude: the Agent SDK's `query()` options under `sdk`, and the person's own `claude` path.
@@ -142,6 +145,12 @@ pub fn claude_with(
             env.insert("ANTHROPIC_AUTH_TOKEN".into(), token.to_owned());
         }
     }
+    // The connection's own environment and bound keychain secrets come after the account
+    // defaults, so an explicit instance secret (for example ANTHROPIC_API_KEY) reaches the
+    // SDK child process. Orbyn's own runtime variables below stay authoritative.
+    for (name, value) in account.extra_env {
+        env.insert(name.clone(), value.clone());
+    }
     for (name, value) in crate::agents::agent_access::env(spec) {
         env.insert(name, value);
     }
@@ -196,6 +205,16 @@ pub fn muse(spec: &RunSpec) -> Value {
 /// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
 pub fn opencode(spec: &RunSpec) -> Value {
     let mut options = Map::new();
+    // A connection that declares a server URL attaches to that running server; an unbound
+    // connection leaves this out so the host starts OpenCode's own local server.
+    if let Some(url) = spec
+        .server_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        options.insert("serverUrl".into(), json!(url));
+    }
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
     }

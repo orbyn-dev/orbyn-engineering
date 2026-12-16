@@ -30,6 +30,8 @@ use pi::{extension as pi_extension, one_shot as pi_one_shot, session as pi_sessi
 use transport::{confinement, connection, frames, pool, process, state};
 
 #[cfg(test)]
+mod opencode_tests;
+#[cfg(test)]
 mod path_tests;
 #[cfg(test)]
 mod support;
@@ -278,7 +280,25 @@ impl HostHub {
                 None,
             ))
         };
-        let slots = vec![claude, acp, cursor, pi, muse];
+        // OpenCode runs its own local server by default; a connection with a declared server
+        // URL attaches through this native family instead. Like Muse it needs no flag: the
+        // family exists whenever the host does, and only a run naming a server URL uses it.
+        let opencode = if !platform_supported() {
+            Slot::NotUsed("opencode", NotUsed::UnsupportedPlatform)
+        } else {
+            Slot::Pool(Pool::new(
+                "opencode",
+                HostSpec {
+                    program: config.program.clone(),
+                    args: vec!["opencode".into()],
+                    env: Vec::new(),
+                    instance: "opencode-default".into(),
+                },
+                config.timings.clone(),
+                None,
+            ))
+        };
+        let slots = vec![claude, acp, cursor, pi, muse, opencode];
         Self {
             slots,
             core,
@@ -426,6 +446,25 @@ impl HostHub {
                 && pool.family == "acp"
             {
                 return Arc::new(HostDriver::for_acp(inner, pool.clone(), agent));
+            }
+        }
+        inner
+    }
+
+    /// `inner` run through the host's native OpenCode family. The run's `open` options carry
+    /// `serverUrl` when the connection declares one, attaching to that running server;
+    /// without one the host starts OpenCode's own local server.
+    pub fn wrap_opencode(
+        &self,
+        inner: Arc<dyn EngineDriver>,
+        program: String,
+    ) -> Arc<dyn EngineDriver> {
+        for slot in &self.slots {
+            if let Slot::Pool(pool) = slot
+                && pool.family == "opencode"
+            {
+                pool.mark_wrapped();
+                return Arc::new(HostDriver::new(inner, pool.clone(), program));
             }
         }
         inner

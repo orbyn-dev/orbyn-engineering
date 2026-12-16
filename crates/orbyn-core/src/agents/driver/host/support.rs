@@ -25,6 +25,7 @@ pub fn run_spec() -> RunSpec {
         options: std::collections::BTreeMap::new(),
         resume: None,
         mcp_url: Some("http://127.0.0.1:1/mcp/x".into()),
+        server_url: None,
         run_dir: PathBuf::from("/run"),
         confine: None,
         crew_task: None,

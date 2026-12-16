@@ -36,6 +36,17 @@ pub(crate) fn declared_endpoint(instance: &ProviderInstance) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The declared external server URL for a run's engine: an OpenCode connection's
+/// `server_url`; the base OpenCode engine has none (it runs its own local server).
+pub(crate) fn run_server_url(store: &Store, engine_id: &str) -> Result<Option<String>> {
+    Ok(list(store)?
+        .into_iter()
+        .find(|instance| instance.id == engine_id && instance.driver == "opencode")
+        .and_then(|instance| instance.server_url)
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty()))
+}
+
 /// The saved connection list with the revision and membership version a write must present.
 pub(crate) struct InstancesRow {
     pub revision: String,
