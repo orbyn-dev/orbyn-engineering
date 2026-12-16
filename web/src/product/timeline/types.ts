@@ -123,6 +123,27 @@ export interface BotResultItem extends ItemBase {
   reviewDecision?: string | null;
 }
 
+export type CounterexampleConfidence = "repeatable" | "unstable" | "inconclusive";
+
+/** One Counterexample finding reported inline in the Chief thread, from `crew.counterexample_finding`. */
+export interface CounterexampleFindingItem extends ItemBase {
+  kind: "counterexample_finding";
+  findingId: string;
+  digest: string;
+  projectId: string;
+  scenarioId: string | null;
+  scenarioVersion: number | null;
+  runId: string;
+  title: string;
+  summary: string;
+  violation: string | null;
+  confidence: CounterexampleConfidence | null;
+  reducedSteps: number | null;
+  ownerBotId: string | null;
+  verifierBotId: string | null;
+  fallbackMessageId: string | null;
+}
+
 export type ThreadItem =
   | MessageItem
   | ReasoningItem
@@ -133,7 +154,8 @@ export type ThreadItem =
   | ActivityItem
   | NoticeItem
   | StoppedItem
-  | BotResultItem;
+  | BotResultItem
+  | CounterexampleFindingItem;
 
 export interface TimelineEntry {
   seq: number;

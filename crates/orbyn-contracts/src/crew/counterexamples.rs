@@ -4,7 +4,6 @@
 //! script or executable skill; scenario prose is display text only.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use ts_rs::TS;
 
 wire! {
@@ -52,14 +51,72 @@ pub struct ScenarioItem {
 }
 }
 
-wire! {
 /// Allowlisted actions. A scenario can only open its surface, select an existing item or wait for one.
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+///
+/// Deserialization is manual so a closed step cannot smuggle fields: `open` takes no other key and
+/// `select`/`waitFor` take only `item` (serde's internally tagged unit variant would ignore extras).
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "../../../web/src/generated/")]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ScenarioStep {
     Open,
     Select { item: String },
     WaitFor { item: String },
 }
+
+impl<'de> Deserialize<'de> for ScenarioStep {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let object = value.as_object().ok_or_else(|| {
+            <D::Error as serde::de::Error>::custom("a scenario step must be an object")
+        })?;
+        let kind = object
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                <D::Error as serde::de::Error>::custom("a scenario step needs a kind")
+            })?;
+        match kind {
+            "open" => {
+                if object.len() != 1 {
+                    return Err(<D::Error as serde::de::Error>::custom(
+                        "an open step takes no other fields",
+                    ));
+                }
+                Ok(Self::Open)
+            }
+            "select" | "waitFor" => {
+                if object.len() != 2 {
+                    return Err(<D::Error as serde::de::Error>::custom(
+                        "a select or waitFor step takes only an item",
+                    ));
+                }
+                let item = object
+                    .get("item")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        <D::Error as serde::de::Error>::custom(
+                            "a select or waitFor step needs an item",
+                        )
+                    })?;
+                Ok(if kind == "select" {
+                    Self::Select {
+                        item: item.to_owned(),
+                    }
+                } else {
+                    Self::WaitFor {
+                        item: item.to_owned(),
+                    }
+                })
+            }
+            _ => Err(<D::Error as serde::de::Error>::custom(
+                "unknown scenario step kind",
+            )),
+        }
+    }
 }
 
 wire! {
@@ -296,6 +353,10 @@ pub struct ReducedFailure {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earliest: Option<CounterexampleSample>,
+    /// The observed redacted frames of the first failing fresh repeat, bounded; the inline replay
+    /// plays these recorded states rather than inventing frames.
+    #[serde(default)]
+    pub timeline: Vec<CounterexampleSample>,
 }
 }
 

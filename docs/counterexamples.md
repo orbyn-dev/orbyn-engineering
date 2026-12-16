@@ -80,9 +80,17 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   A runner that is missing, unverified, fails, times out or reports another fixture cannot yield a
   pass: the run is inconclusive.
 - The runner is configured by the person or a test, never by scenario content. The repository's
-  browser runner lives under `web/e2e/counterexamples/` and uses the same real service + stand-in
-  forge + Playwright harness as the real specs, with synthetic accounts and no production
-  credentials.
+  browser runner lives under `web/e2e/counterexamples/runner/` and uses the same real service +
+  stand-in forge + Playwright harness as the real specs, with synthetic accounts and no production
+  credentials. It advertises `reviews.switch-identity.v1` only today; an Issues scenario is
+  refused instead of passing.
+- The runner starts a disposable real service with its own data directory, a stand-in forge and
+  synthetic pull requests built from the scenario's items (titles are display text only). It needs
+  Node 22+, installed `web/node_modules`, the Playwright headless shell, a built `web/dist` and the
+  `orbynd` binary (`ORBYN_BIN` is passed through to the nested service). Configure it on `orbynd`:
+  `ORBYN_COUNTEREXAMPLES_RUNNER='{"program":"/path/to/node","args":["/path/to/checkout/web/e2e/counterexamples/runner/runner.mjs"],"cwd":"/path/to/checkout/web"}'`.
+  The end-to-end check is `output/real-spec-remote.sh e2e/real/counterexamples-runner.spec.ts`
+  from the worktree.
 
 ## Run and evidence contract
 
@@ -96,6 +104,9 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - Schedules are deterministic from the scenario and its seed. The persisted report contains each
   schedule's label, reply order and outcome, the earliest violating frame, the reduced failing
   sequence, repeat count and confidence (`repeatable`, `unstable`, `inconclusive`).
+- A repeatable failure also records the observed, redacted frames of the first failing fresh
+  repeat in `ReducedFailure.timeline` (bounded), so the inline replay plays recorded states rather
+  than invented ones; a pass keeps no timeline.
 - A finding is created only for a failing run, once per run. The base version's failure is labelled
   pre-existing when four-version evidence is available, not attributed to a bot.
 
@@ -108,6 +119,14 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
 - Evidence is redacted by default; raw captures are not retained unless explicitly kept. Deleting
   a linked source invalidates dependent evidence and yields `needs replay`, never a stale pass.
+- A finding in a Chief thread is delivered as a persisted `crew.counterexample_finding` timeline
+  event plus a plain fallback message; reopening or compacting the thread redraws the same card
+  from the Local finding and run reads. The card renders a replay with a text equivalent, the
+  reduced sequence and evidence, repair ownership and escalation, and a person-only dismissal.
+- Routes: `GET /api/crew/projects/{id}/counterexamples` (project view), `GET .../scenarios/{scenario}`,
+  `GET .../runs/{run}`, `GET .../findings/{finding}`; Person writes `POST .../scenarios`,
+  `POST .../scenarios/{scenario}/revise|accept|retire|run`, `POST .../runs/{run}/cancel`,
+  `POST .../findings/{finding}/assign|verify|dismiss`.
 
 ## Scope and limits
 

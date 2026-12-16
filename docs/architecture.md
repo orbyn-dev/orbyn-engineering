@@ -3537,9 +3537,10 @@ hardcoding `"unknown"`.
 
 **Counterexamples.** A trusted project can record executable engineering scenarios and run
 bounded counterexample discovery (migration 128: `crew_counterexample_scenarios`,
-`crew_counterexample_runs`, `crew_counterexample_findings`), exposed under
-`/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation, revision,
-acceptance and retirement are `Person` routes that check project trust and write an append-only
+`crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`),
+exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation,
+revision, acceptance and retirement, run start and cancellation, and finding assignment,
+verification and dismissal are `Person` routes that check project trust and write an append-only
 audit row (`crew.counterexamples.*`). A scenario is a closed declarative record over a
 code-owned fixture (`reviews.switch-identity.v1`, `issues.switch-identity.v1`), 2 to 4 synthetic
 items, allowlisted steps and an identity or completion rule; it never carries a program, path,
@@ -3558,8 +3559,14 @@ substitutes for a browser observation. At most one live run exists per project, 
 restart marks a lost running run inconclusive. A failing run shrinks to the smallest failing
 sequence found within budget and repeats it from fresh state; only a repeatable failure becomes a
 finding, with one repair owner and a different independent verifier, a failed-verification
-attempt limit that escalates to the person, and evidence redacted by default. The full contract
-is in [docs/counterexamples.md](counterexamples.md).
+attempt limit that escalates to the person, and evidence redacted by default. A repeatable
+failure records the redacted observed frames of its first failing fresh repeat for the inline
+replay; a pass records none. In a Chief thread the finding is a persisted
+`crew.counterexample_finding` event with a plain fallback message, projected in the timeline and
+hydrated from the Local finding and run reads; opening or compacting the thread redraws the same
+card, its replay with a text equivalent, its reduced sequence and evidence, repair ownership and
+escalation, and a person-only dismissal. The full contract is in
+[docs/counterexamples.md](counterexamples.md).
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving

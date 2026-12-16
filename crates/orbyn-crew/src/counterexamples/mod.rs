@@ -1,21 +1,37 @@
-//! Pure Counterexamples engine: bounded schedules, frame-rule judging, shrinking and
-//! four-version classification. No IO, no clock, no subprocess, no store, no model.
-//! A scenario is allowlisted declarative data; this module only reads it and never executes it.
+//! Pure Counterexamples scenario engine.
+//!
+//! The engine is deterministic and IO-free: it validates declarative scenarios,
+//! generates a bounded set of replay schedules, judges observed frames against
+//! the scenario's rule, reduces a failing schedule while the failure persists
+//! and classifies four-version comparisons and product differences. A runner
+//! supplied by the caller owns every observation; nothing here starts a process,
+//! reads a file, calls a model or depends on a clock. Futures stays separate.
 
 mod compare;
+mod explore;
 mod judge;
-mod schedule;
+mod scenario;
 mod shrink;
+
 #[cfg(test)]
 mod tests;
 
 pub use compare::{
-    ChangeScope, FourVersionClass, candidate_pairs, classify_four, decision_needed,
-    first_divergence, pairs_relevant,
+    CandidateChange, Classification, ComparisonReport, DecisionOutcome, DecisionQuestion,
+    DecisionReport, FixRun, FourVersion, MAX_PAIR_SELECTIONS, ObservableDifference, PairSelection,
+    SelectedPair, Trace, Version, VersionResult, VersionStatus, VersionStatuses, VisibleFrame,
+    compare_versions, decision_needed, select_pairs, visible_trace,
 };
-pub use judge::{VerificationVerdict, confidence_for_repeat, judge, violation_in};
-pub use schedule::{
-    Budget, DEFAULT_MAX_SCHEDULES, DEFAULT_REPEATS, DEFAULT_REPLAY_MS, PlannedSchedule,
-    generate_schedules,
+pub use explore::{
+    HOLD_QUICK_MS, HOLD_SLOW_MS, ReplyPlan, Schedule, Variation, generate_schedules,
 };
-pub use shrink::{MAX_REDUCTION_CANDIDATES, reduction_candidates};
+pub use judge::{Observation, Sample, ScheduleResult, Terminal, Verdict, ViolationKind, judge};
+pub use scenario::{
+    Budget, CacheMode, DEFAULT_BUDGET_MS, FixtureKind, ITEM_KEY_MAX_CHARS, ITEM_TEXT_MAX_CHARS,
+    MAX_BUDGET_MS, MAX_ITEMS, MAX_REPEATS, MAX_SCHEDULES, MAX_STEPS, MIN_BUDGET_MS, MIN_ITEMS,
+    MIN_REPEATS, Rule, ScenarioError, ScenarioItem, ScenarioSpec, ScenarioStep, TITLE_MAX_CHARS,
+};
+pub use shrink::{
+    Confidence, MAX_SHRINK_ATTEMPTS, Reduction, STABILITY_REPEATS, Stability, reduce,
+    reduce_with_limit, reduction_candidates, stability,
+};

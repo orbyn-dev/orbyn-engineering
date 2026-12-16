@@ -1,5 +1,6 @@
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
 import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult } from "./botResult";
+import { readCounterexampleFinding } from "./counterexampleFinding";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
@@ -310,6 +311,16 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       } else if (event.name === "engine.retrying") {
         const message = record(event.value)?.message;
         log("Engine retrying", typeof message === "string" ? message : null, "attention");
+      } else if (event.name === "crew.counterexample_finding") {
+        const finding = readCounterexampleFinding(event.value, base);
+        if (finding) {
+          put(fold, finding);
+          if (finding.fallbackMessageId) {
+            fold.suppressedMessages.add(finding.fallbackMessageId);
+            removeItemByKey(fold, scoped("msg", finding.fallbackMessageId));
+          }
+          log(`Counterexample: ${finding.title}`, finding.summary, "attention");
+        }
       } else if (event.name === "pi.notify") {
         const notice = readPiNotify(event.value);
         if (notice) {

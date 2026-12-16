@@ -32,6 +32,34 @@ pub fn routes() -> Router<AppState> {
             "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
             post(retire),
         )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+            post(start),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/runs/{run}",
+            get(run_inspect),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+            post(run_cancel),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+            get(finding_inspect),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+            post(assign),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+            post(verify),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+            post(dismiss),
+        )
 }
 
 async fn project_view(
@@ -100,4 +128,70 @@ async fn retire(
             .core
             .crew_counterexample_retire(&project, &scenario, input)?,
     ))
+}
+
+async fn start(
+    State(state): State<AppState>,
+    Path((project, scenario)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ScenarioRunStart>,
+) -> ApiResult<Json<wire::CounterexampleRun>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_start(&project, &scenario, input)
+            .await?,
+    ))
+}
+
+async fn run_inspect(
+    State(state): State<AppState>,
+    Path((project, run)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleRun>> {
+    Ok(Json(state.core.crew_counterexample_run(&project, &run)?))
+}
+
+async fn run_cancel(
+    State(state): State<AppState>,
+    Path((project, run)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleRun>> {
+    Ok(Json(state.core.crew_counterexample_cancel(&project, &run)?))
+}
+
+async fn finding_inspect(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(
+        state.core.crew_counterexample_finding(&project, &finding)?,
+    ))
+}
+
+async fn assign(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::AssignRepairRequest>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(state.core.crew_counterexample_assign_repair(
+        &project, &finding, input,
+    )?))
+}
+
+async fn verify(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::FindingVerdict>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(state.core.crew_counterexample_verify_finding(
+        &project, &finding, input,
+    )?))
+}
+
+async fn dismiss(
+    State(state): State<AppState>,
+    Path((project, finding)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::FindingDecision>,
+) -> ApiResult<Json<wire::CounterexampleFinding>> {
+    Ok(Json(state.core.crew_counterexample_dismiss_finding(
+        &project, &finding, input,
+    )?))
 }

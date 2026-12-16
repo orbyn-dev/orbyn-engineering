@@ -132,6 +132,26 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
     ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",

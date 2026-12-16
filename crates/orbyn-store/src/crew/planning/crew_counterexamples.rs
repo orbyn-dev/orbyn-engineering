@@ -312,6 +312,18 @@ impl Store {
                     "Delete an older Counterexample run before adding another.".into(),
                 ));
             }
+            // At most one live experiment per project; a finished, stale or cancelled row does not block.
+            let live: i64 = tx.query_row(
+                "SELECT count(*) FROM crew_counterexample_runs
+                 WHERE project_id=?1 AND json_extract(record, '$.status') IN ('proposed', 'running')",
+                [project],
+                |row| row.get(0),
+            )?;
+            if live > 0 {
+                return Err(CoreError::Invalid(
+                    "Finish or cancel the running Counterexample before starting another.".into(),
+                ));
+            }
             tx.execute(
                 "INSERT INTO crew_counterexample_runs(id, project_id, scenario_id, scenario_version, record, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

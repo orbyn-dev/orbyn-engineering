@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
+  CounterexamplesAction,
   FuturesAction,
   postThreadChannel,
   useCrewFlag,
@@ -177,7 +178,12 @@ export function useComposerCrew(
     <SetupTeamBanner projectId={thread.project_id} status={profileStatus} staleReasons={storedProfile?.staleReasons} />
   ) : null;
   const modeToggle = crewEnabled && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at
-    ? <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} /> : null;
+    ? (
+      <>
+        <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} />
+        <CounterexamplesAction key={`counterexamples-${thread.id}`} projectId={thread.project_id} threadId={thread.id} />
+      </>
+    ) : null;
 
   // The channel checks admission only. The parent composer starts exactly one run with the original prompt and attachments.
   const routeChannelPost = async (text: string, _hasAttachments = false): Promise<ChannelRouteOutcome> => {

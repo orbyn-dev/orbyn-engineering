@@ -383,7 +383,10 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     ? standInGh(dir, options.forge === true ? [{ number: 42, title: "Fix the login" }, { number: 77, title: "Tidy the docs" }] : options.forge, options.starred)
     : null;
   const inherited: NodeJS.ProcessEnv = {};
-  for (const name of ["PATH", "Path", "SystemRoot", "SystemDrive", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]) {
+  // ORBYN_BIN and the headless-shell override are the harness's own binary choices: a nested
+  // launcher (the Counterexamples browser runner starts its own real service) must run the same
+  // built service, not fall back to a default path.
+  for (const name of ["PATH", "Path", "SystemRoot", "SystemDrive", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "ORBYN_BIN", "ORBYN_E2E_HEADLESS_SHELL"]) {
     if (process.env[name] !== undefined) inherited[name] = process.env[name];
   }
   const profile = {
