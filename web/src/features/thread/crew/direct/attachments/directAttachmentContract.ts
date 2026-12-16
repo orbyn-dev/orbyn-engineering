@@ -2,24 +2,15 @@
  * Adapter for W2's direct bot-message attachment contract (v1). The capability read, DTO metadata,
  * caps and server refusal copy live here; no per-provider gating is guessed in the UI.
  */
+import type { DirectAttachmentCapabilities } from "../../../../../generated/DirectAttachmentCapabilities";
+import type { DirectAttachmentKind } from "../../../../../generated/DirectAttachmentKind";
+import type { DirectBotAttachment } from "../../../../../generated/DirectBotAttachment";
 import type { DirectAttachmentMeta } from "./directAttachments";
 
-export type DirectAttachmentKind = "file" | "image";
+export type { DirectAttachmentCapabilities, DirectAttachmentKind };
 
-/**
- * `GET /api/crew/threads/{id}/bots/{bot_id}/attachments` — local mirror of W2's generated
- * `DirectAttachmentCapabilities` until the contract lands in `web/src/generated`.
- */
-export interface DirectAttachmentCapabilities {
-  supported: boolean;
-  kinds: DirectAttachmentKind[];
-  max_count: number;
-  max_image_bytes: number;
-  max_file_bytes: number;
-  max_total_bytes: number;
-  /** W2's real reason when a kind is unavailable (e.g. a file-only engine); shown verbatim. */
-  reason?: string | null;
-}
+/** W2's exact 422 copy when an attachment would ride a text-only steer. */
+export const DIRECT_ATTACHMENT_STEER_COPY = "Attachments can't ride a steer. Send or queue the message instead.";
 
 const finish = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
 const reasonText = (reason: string | null | undefined): string => (reason ?? "").trim();
@@ -65,6 +56,7 @@ export function directAttachmentTotalLimitCopy(bytes: number): string {
 /** A W2 pre-enqueue refusal code and whether it means the message was not accepted (never uncertain). */
 export const DIRECT_ATTACHMENT_REFUSAL_CODES: readonly string[] = [
   "unsupported_attachment_kind",
+  "attachments_unsupported",
   "attachment_limit",
   "invalid_request",
   "invalid_input",
@@ -92,21 +84,14 @@ export function normalizeDirectAttachmentCapabilities(raw: unknown): DirectAttac
   };
 }
 
-const metaOf = (raw: unknown): DirectAttachmentMeta | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const entry = raw as Record<string, unknown>;
-  const id = typeof entry.id === "string" ? entry.id : null;
-  const name = typeof entry.name === "string" ? entry.name : null;
-  const mime = typeof entry.mime === "string" ? entry.mime : "";
-  const size = typeof entry.size === "number" && Number.isFinite(entry.size) ? Math.max(0, entry.size) : null;
-  if (!id || !name || size === null) return null;
-  return { id, name, mime, size, ...(isKind(entry.kind) ? { kind: entry.kind } : {}) };
+const metaOf = (raw: DirectBotAttachment | null | undefined): DirectAttachmentMeta | null => {
+  if (!raw || typeof raw.id !== "string" || typeof raw.name !== "string" || !isKind(raw.kind)) return null;
+  if (typeof raw.mime !== "string" || typeof raw.size !== "number" || !Number.isFinite(raw.size)) return null;
+  return { id: raw.id, name: raw.name, mime: raw.mime, size: Math.max(0, raw.size), kind: raw.kind };
 };
 
 /** Metadata-only attachments on a durable direct-message row (queued, edited, removed, declined): W2's snapshot. */
-export function directMessageAttachments(message: object | null | undefined): DirectAttachmentMeta[] {
-  if (!message) return [];
-  const raw = (message as { attachments?: unknown }).attachments;
-  if (!Array.isArray(raw)) return [];
-  return raw.map(metaOf).filter((entry): entry is DirectAttachmentMeta => entry !== null);
+export function directMessageAttachments(message: { attachments?: readonly DirectBotAttachment[] } | null | undefined): DirectAttachmentMeta[] {
+  if (!message?.attachments) return [];
+  return message.attachments.map(metaOf).filter((entry): entry is DirectAttachmentMeta => entry !== null);
 }

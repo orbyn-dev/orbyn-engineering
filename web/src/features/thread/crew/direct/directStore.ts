@@ -158,7 +158,9 @@ function readAttachmentMeta(raw: unknown): DirectAttachmentMeta | null {
   if (typeof entry.mime !== "string" || entry.mime.length > MAX_ATTACHMENT_MIME || CONTROL.test(entry.mime)) return null;
   if (typeof entry.size !== "number" || !Number.isFinite(entry.size) || entry.size < 0) return null;
   if (!(entry.kind === undefined || entry.kind === "file" || entry.kind === "image")) return null;
-  return { id: entry.id, name: entry.name, mime: entry.mime, size: entry.size, ...(entry.kind ? { kind: entry.kind } : {}) };
+  // Older local drafts predate W2's kind snapshot; derive it from the mime so the generated shape holds.
+  const kind: "file" | "image" = entry.kind ?? (entry.mime.startsWith("image/") ? "image" : "file");
+  return { id: entry.id, name: entry.name, mime: entry.mime, size: entry.size, kind };
 }
 
 function readAttachmentList(raw: unknown): DirectAttachmentMeta[] {

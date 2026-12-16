@@ -197,7 +197,7 @@ async fn direct_send_persists_attachment_metadata_and_refuses_bad_attachments_be
         .add_attachment(&other_thread, "other.txt", "text/plain", b"other")
         .unwrap();
     let base = format!("/api/crew/threads/{thread}/bots");
-    let send = |bot: &str, client: &str, ids: Vec<String>| {
+    let send = |_bot: &str, client: &str, ids: Vec<String>| {
         json!({
             "project_id": app.core.store.thread(&thread).unwrap().project_id,
             "client_message_id": client,

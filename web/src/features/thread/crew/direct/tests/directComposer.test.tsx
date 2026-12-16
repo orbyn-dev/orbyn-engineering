@@ -58,10 +58,10 @@ function messageFor(body: PostRecord["body"], status: DirectBotMessageStatus, re
     client_message_id: body.client_message_id,
     action: body.action,
     status,
+    attachments: [],
     task_id: null,
     worker_thread_id: null,
     reason,
-    attachments: [],
     created_at: "2026-12-16T10:00:00Z",
     updated_at: "2026-12-16T10:00:00Z",
   };

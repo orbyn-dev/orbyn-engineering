@@ -19,9 +19,13 @@ use crate::agents::driver::{
     ModelCatalog, RunHandle, RunSpec, SteerMessage,
 };
 use crate::app::Core;
-use crate::crew::tests::support::fake::{caps, model, with_service_tier};
+use crate::crew::tests::support::fake::{caps, model, with_image, with_service_tier};
 use crate::error::Result;
 use crate::governance::approvals::RunScope;
+
+/// Every run's native attachment paths: `(thread, paths)` (shared by the harness records).
+type AttachmentPaths = Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>;
+
 use crate::store::Store;
 use crate::testing::{TempDir, run_git};
 use crate::tools::mcp::McpBinding;
@@ -115,7 +119,7 @@ pub struct Fake {
     /// Every prompt any thread was sent: `(thread, text)`.
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
     /// Every run's native attachment paths: `(thread, paths)`.
-    pub attachments: Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>,
+    pub attachments: AttachmentPaths,
     /// What `crew_report` answered each time.
     pub answers: Arc<Mutex<Vec<String>>>,
     /// The restriction each worker run was started under: `(thread, rules)`.
@@ -268,11 +272,11 @@ impl EngineDriver for Fake {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        let mut models: Vec<ModelInfo> = vec![with_service_tier(model(
-            &format!("{}-model", self.id),
-            &self.id,
-            true,
-        ))];
+        let mut first = with_service_tier(model(&format!("{}-model", self.id), &self.id, true));
+        if self.id.contains("image") {
+            first = with_image(first);
+        }
+        let mut models: Vec<ModelInfo> = vec![first];
         if self.tiered {
             // The review tests assign each fake's default `-model` to the lead tier (see `world_tiered`); a nondefault `-lead`
             // model stays listed to show that an assignment does not promote it. A lead-tier approver run asks for
@@ -566,7 +570,7 @@ pub struct World {
     pub lead_token: String,
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
     /// Every run's native attachment paths: `(thread, paths)`.
-    pub attachments: Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>,
+    pub attachments: AttachmentPaths,
     /// Read only by the Unix-only leak test, so it is dead code on Windows.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub answers: Arc<Mutex<Vec<String>>>,

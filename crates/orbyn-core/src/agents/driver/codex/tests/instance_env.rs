@@ -151,11 +151,13 @@ async fn a_declared_server_url_wins_over_an_environment_endpoint_and_confined_en
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::testing::TempDir::new();
     let capture = dir.path().join("env.txt");
+    let args_capture = dir.path().join("args.txt");
     let script = dir.path().join("fake-codex");
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf '%s|%s|%s' \"$OPENAI_BASE_URL\" \"$OPENAI_API_KEY\" \"$PLAIN_SETTING\" > '{}'\nexit 0\n",
+            "#!/bin/sh\nprintf '%s' \"$*\" > '{}'\nprintf '%s|%s|%s' \"$OPENAI_BASE_URL\" \"$OPENAI_API_KEY\" \"$PLAIN_SETTING\" > '{}'\nexit 0\n",
+            args_capture.display(),
             capture.display()
         ),
     )
@@ -196,9 +198,13 @@ async fn a_declared_server_url_wins_over_an_environment_endpoint_and_confined_en
             .any(|(k, v)| k == "PLAIN_SETTING" && v == "plain-value")
     );
     assert!(
-        confined
-            .iter()
-            .any(|(k, v)| k == "OPENAI_BASE_URL" && v == "https://codex.example")
+        !confined.iter().any(|(k, _)| k == "OPENAI_BASE_URL"),
+        "Codex ignores OPENAI_BASE_URL, so the endpoint is never an environment variable"
+    );
+    assert_eq!(
+        driver.base_url.as_deref(),
+        Some("https://codex.example"),
+        "the declared endpoint stays on the driver for its launch configuration"
     );
     let unconfined = driver.instance_spawn_env(false);
     assert!(
@@ -206,6 +212,7 @@ async fn a_declared_server_url_wins_over_an_environment_endpoint_and_confined_en
             .iter()
             .any(|(k, v)| k == "OPENAI_API_KEY" && v == "sk-codex-bound")
     );
+    assert!(!unconfined.iter().any(|(k, _)| k == "OPENAI_BASE_URL"));
 
     let mut run = super::protocol_and_sandbox::turn_spec();
     run.cwd = dir.path().to_path_buf();
@@ -214,8 +221,13 @@ async fn a_declared_server_url_wins_over_an_environment_endpoint_and_confined_en
     std::fs::create_dir_all(&run.run_dir).unwrap();
     assert_eq!(
         run_once(driver, run, &capture).await,
-        "https://codex.example|sk-codex-bound|plain-value",
-        "the declared endpoint wins and the bound key reaches only it"
+        "|sk-codex-bound|plain-value",
+        "the declared endpoint is not passed as an environment variable"
+    );
+    let args = std::fs::read_to_string(&args_capture).unwrap();
+    assert!(
+        args.contains("-c") && args.contains("openai_base_url=\"https://codex.example\""),
+        "the declared endpoint reaches the Codex spawn as config: {args}"
     );
 }
 
@@ -225,11 +237,13 @@ async fn one_shot_gets_the_connections_environment_endpoint_and_bound_secret() {
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::testing::TempDir::new();
     let capture = dir.path().join("env.txt");
+    let args_capture = dir.path().join("args.txt");
     let script = dir.path().join("fake-codex");
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\ncat >/dev/null\nprintf '%s|%s|%s' \"$OPENAI_API_KEY\" \"$OPENAI_BASE_URL\" \"$PLAIN_SETTING\" > '{}'\nexit 0\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s' \"$*\" > '{}'\nprintf '%s|%s|%s' \"$OPENAI_API_KEY\" \"$OPENAI_BASE_URL\" \"$PLAIN_SETTING\" > '{}'\nexit 0\n",
+            args_capture.display(),
             capture.display()
         ),
     )
@@ -253,8 +267,13 @@ async fn one_shot_gets_the_connections_environment_endpoint_and_bound_secret() {
     let _ = driver.one_shot("title prompt", None).await.unwrap();
     assert_eq!(
         wait_for(&capture),
-        "sk-codex-bound|https://codex.example|plain-value",
-        "one-shot title generation uses the selected connection's account and endpoint"
+        "sk-codex-bound||plain-value",
+        "one-shot title generation uses the selected connection's account, not an environment endpoint"
+    );
+    let args = std::fs::read_to_string(&args_capture).unwrap();
+    assert!(
+        args.contains("-c") && args.contains("openai_base_url=\"https://codex.example\""),
+        "one-shot carries the declared endpoint as Codex config: {args}"
     );
 }
 
@@ -292,8 +311,8 @@ exit 0
     let probe = driver.probe().await;
     assert_eq!(
         wait_for(&capture),
-        "sk-codex-bound|https://codex.example|plain-value",
-        "the login-status probe uses the selected connection's account and declared endpoint"
+        "sk-codex-bound||plain-value",
+        "the login-status probe uses the selected connection's account, not an environment endpoint"
     );
     let text = format!("{probe:?}");
     assert!(
@@ -350,8 +369,8 @@ done
     assert_eq!(status.account.as_deref(), Some("API key"));
     assert_eq!(
         wait_for(&capture),
-        "sk-codex-bound|https://codex.example|plain-value",
-        "the auth status app-server uses the selected connection's account and endpoint"
+        "sk-codex-bound||plain-value",
+        "the auth status app-server uses the selected connection's account, not an environment endpoint"
     );
     let text = format!("{status:?}");
     assert!(

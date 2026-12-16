@@ -367,7 +367,14 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                 |row| row.get(0),
             )?;
             if !applied {
-                tx.execute_batch(sql)?;
+                // Migration 139 adds a column with ALTER TABLE, which SQLite cannot reapply over an
+                // existing column. A repair/rewind path can replay it over a table that already has
+                // the snapshot column; keep the column and its data and only record the migration.
+                let already_added =
+                    *version == 139 && has_column(&tx, "crew_direct_messages", "attachments")?;
+                if !already_added {
+                    tx.execute_batch(sql)?;
+                }
                 tx.execute(
                     "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
                     params![version, now()],
@@ -383,6 +390,18 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
             to: after,
         }),
     )
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn insert_event(

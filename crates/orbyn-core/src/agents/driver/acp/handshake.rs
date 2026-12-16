@@ -4,7 +4,8 @@ use orbyn_contracts::EngineStartIssueKind;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::models::{enforce_kiro_autopilot, require_offered, select_effort, select_model};
+use super::efforts::select_effort;
+use super::models::{enforce_kiro_autopilot, require_offered, select_model};
 use super::replay::{RestoreFailure, resume_without_replay};
 use super::sessions;
 use super::sign_in::{SignInSlot, known_sign_in};

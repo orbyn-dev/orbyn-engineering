@@ -156,18 +156,53 @@ impl Core {
     pub async fn provider_config(&self, engine_id: &str) -> Result<ProviderConfigView> {
         let plan = match self.resolve_profile(engine_id)? {
             Resolution::Supported(plan) => plan,
-            Resolution::Unsupported(view) => return Ok(*view),
+            Resolution::Unsupported(view) => {
+                return Ok(self.with_codex_endpoint_note(engine_id, *view));
+            }
         };
         let raw = match atomic::read_profile(&plan.path) {
             Ok(raw) => raw,
             Err(reason) => {
-                return Ok(read_failure_view(&plan, &reason, true));
+                return Ok(self
+                    .with_codex_endpoint_note(engine_id, read_failure_view(&plan, &reason, true)));
             }
         };
         match read_snapshot(&plan, &raw) {
-            Ok(snapshot) => Ok(build_view(&plan, &raw, &snapshot)),
-            Err(reason) => Ok(read_failure_view(&plan, &reason, raw.exists)),
+            Ok(snapshot) => {
+                Ok(self.with_codex_endpoint_note(engine_id, build_view(&plan, &raw, &snapshot)))
+            }
+            Err(reason) => Ok(self.with_codex_endpoint_note(
+                engine_id,
+                read_failure_view(&plan, &reason, raw.exists),
+            )),
         }
+    }
+
+    /// A Codex connection's declared `server_url` is passed to Codex as `openai_base_url`
+    /// launch configuration and wins over any `openai_base_url` in this profile. Say so in the
+    /// config readback so the file view and the launch configuration do not contradict each other.
+    fn with_codex_endpoint_note(
+        &self,
+        engine_id: &str,
+        mut view: ProviderConfigView,
+    ) -> ProviderConfigView {
+        let Ok(instances) = instance_store::list(&self.store) else {
+            return view;
+        };
+        let target = view.connection.as_deref().unwrap_or(engine_id);
+        let Some(instance) = instances
+            .into_iter()
+            .find(|instance| instance.id == target && instance.driver == "codex")
+        else {
+            return view;
+        };
+        if instance_store::declared_endpoint(&instance).is_some() {
+            view.notes.push(
+                "This Codex connection declares a server URL; Orbyn passes it to Codex as `openai_base_url` launch configuration, which overrides any `openai_base_url` in this profile for model turns."
+                    .to_owned(),
+            );
+        }
+        view
     }
 
     /// Previews managed-key edits against the current profile. Writes nothing.

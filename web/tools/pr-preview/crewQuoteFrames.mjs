@@ -11,6 +11,16 @@ const quoteBotsRoute = {
       : bot),
   },
 };
+// Running U2 for the steer-refusal frame: attachments cannot ride the text-only Steer, Queue still carries them.
+const attachmentRunningBotsRoute = {
+  route: "**/api/crew/threads/t-approval/bots",
+  json: {
+    ...quoteBotsRoute.json,
+    bots: quoteBotsRoute.json.bots.map((bot) => bot.bot_id === "build"
+      ? { ...bot, state: "executing", status_label: "Working", active_task_id: "T-controls", queue_depth: 0 }
+      : bot),
+  },
+};
 // A short, finished direct conversation: U2's reply at 10:41 with no pending approval or plan dock in the way.
 const quoteSessionRoute = {
   route: "**/api/crew/threads/t-approval/session",
@@ -87,7 +97,7 @@ const attachmentFileOnlyCapabilityRoute = {
   route: "**/api/crew/threads/t-approval/bots/build/attachments",
   json: {
     supported: true, kinds: ["file"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800,
-    max_total_bytes: 83_886_080, reason: "This bot's engine can't take image attachments; it receives files as readable paths.",
+    max_total_bytes: 83_886_080, reason: "This bot's engine can't take image attachments; files are delivered as readable paths.",
   },
 };
 const attachmentUploadErrorRoute = {
@@ -194,6 +204,20 @@ export const crewQuoteFrames = {
       attachFileStep("focus-trace.log", "text/plain", 18_432),
     ],
     wait: 1400,
+  },
+  // Running bot: attachments cannot ride a text-only Steer — Steer disabled, exact W2 refusal, Queue still enabled.
+  "crew-direct-attachment-steer": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [quoteSessionRoute, attachmentRunningBotsRoute, workerThreadRoute, quoteWorkerEventsRoute, directMessagesRoute, attachmentCapabilityRoute],
+    steps: [
+      ...openBotPane,
+      { do: "fill", label: "Message U2", value: "Keep the Escape check in the same fixture." },
+      attachFileStep("keyboard-focus.png", "image/png", 245_760),
+      attachFileStep("focus-trace.log", "text/plain", 18_432),
+      { ...click("button", "Quote to U2", { exact: true }), within: "U2 bot session" },
+    ],
+    wait: 1600,
   },
   // Queued row with metadata-only attachment chips (name · size · kind), no bytes or remove controls.
   "crew-direct-queued-attachments": {
