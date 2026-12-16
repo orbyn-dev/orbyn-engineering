@@ -5,7 +5,8 @@ import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useUi } from "../../../product/state/ui";
-import { Button } from "../../../ui/controls";
+import { routeHref } from "../../../product/state/route";
+import { Button, LinkButton } from "../../../ui/controls";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { BaseDirectoryDialog } from "../projects/BaseDirectoryDialog";
@@ -14,7 +15,6 @@ import { Presence } from "../../../ui/Presence";
 import { DETAIL_ROWS, detailsMenuItems } from "../../../product/ui/details";
 import { DesktopApp } from "./DesktopApp";
 import { QuickLauncherSettingsSection } from "../../launcher";
-import { SnapshotSettingsSection } from "../../snapshot";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { Toggle } from "./parts";
@@ -222,7 +222,11 @@ export function GeneralSection() {
         <BackgroundPauseBlock state={background} macos={macos} />
         <DesktopApp />
         <QuickLauncherSettingsSection />
-        <SnapshotSettingsSection />
+        <SettingGroup>
+          <SettingRow title="Snap Shot" description="Instant screen & window capture. Configured in Plugins.">
+            <LinkButton href={routeHref({ name: "plugins", plugin: "snap_shot" })}>Configure in Plugins</LinkButton>
+          </SettingRow>
+        </SettingGroup>
       </AdvancedGroup>
     </>
   );

@@ -45,7 +45,7 @@ const chunkGroups = [
   { name: "app-foundation", test: /[\\/]src[\\/]features[\\/](?:account|codemode|content|cursorthread|devices|enginehost|library|platform|profiles|snapshot|usage)[\\/]/ },
   { name: "app-crew", test: /[\\/]src[\\/]features[\\/]crew[\\/]/ },
   // Source-control and workspace pages, built on the chunks above.
-  { name: "app-pages", test: /[\\/]src[\\/]features[\\/](?:family|issues|pulls|repos|skills|tools|workspace)[\\/]/ },
+  { name: "app-pages", test: /[\\/]src[\\/]features[\\/](?:family|issues|plugins|pulls|repos|skills|tools|workspace)[\\/]/ },
   { name: "app-panels", test: /[\\/]src[\\/]features[\\/]panels[\\/]/ },
   { name: "app-thread", test: /[\\/]src[\\/]features[\\/]thread[\\/]/ },
   // Settings reaches every feature; onboarding reaches thread and workspace. They stay apart so the

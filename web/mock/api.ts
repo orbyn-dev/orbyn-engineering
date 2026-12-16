@@ -91,6 +91,16 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (parsed.pathname.startsWith("/api/account")) return ctx.accountMock.handle(method, parsed.pathname, body);
       if (parsed.pathname.startsWith("/api/settings/secrets")) return ctx.secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
+      if (
+        parsed.pathname === "/api/plugins" ||
+        parsed.pathname.startsWith("/api/plugins/") ||
+        parsed.pathname === "/api/computer" ||
+        parsed.pathname.startsWith("/api/computer/") ||
+        parsed.pathname.startsWith("/api/voice/")
+      ) {
+        const answered = ctx.pluginsMock.handle(method, parsed.pathname, parsed.searchParams, body);
+        if (answered) return answered;
+      }
       const goalStart = /^\/api\/crew\/threads\/([^/]+)\/goal\/start$/.exec(parsed.pathname);
       if (method === "POST" && goalStart) {
         const thread = ctx.threads.find((item) => item.id === decodeURIComponent(goalStart[1] ?? ""));
@@ -133,6 +143,7 @@ export function createMockApi(options: MockOptions = {}) {
     folders: ctx.foldersMock,
     deviceTools: ctx.deviceToolsMock,
     codeMode: ctx.codeModeMock,
+    plugins: ctx.pluginsMock,
     setCleanupPreview(preview: CleanupPreview) {
       ctx.cleanupPreviewOverride = preview;
     },

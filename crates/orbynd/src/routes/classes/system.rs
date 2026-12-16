@@ -183,6 +183,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/start",
+        "starting streaming voice capture activates the local microphone",
+    ),
+    (
+        "POST",
+        "/api/voice/stop",
+        "stopping an active streaming voice capture session",
+    ),
+    (
+        "POST",
         "/api/workspace/rollback",
         "rolls back the skills workspace",
     ),

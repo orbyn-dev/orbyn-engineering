@@ -322,3 +322,129 @@ async fn computer_history_redacts_secrets_from_desktop_type_action() {
 
     service.stop().await;
 }
+
+#[tokio::test]
+async fn voice_runtime_start_stop_stream_and_person_key_enforcement() {
+    use futures_util::StreamExt;
+    use std::time::Duration;
+
+    let dir = TempDir::new();
+    let service = Service::start(
+        &dir.path().join("data"),
+        Options {
+            args: vec!["--parent-stdin".into()],
+            env: vec![("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into())],
+        },
+    );
+    let key = service.person_key.clone().expect("person key enabled");
+
+    // 1. POST /api/voice/start and /api/voice/stop reject missing person key with 403.
+    for path in ["/api/voice/start", "/api/voice/stop"] {
+        let resp = service
+            .client
+            .post(format!("{}{path}", service.url))
+            .bearer_auth(&service.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status().as_u16(),
+            403,
+            "{path} must require person key"
+        );
+    }
+
+    // 2. GET /api/voice/stream (local) emits an initial `status` SSE event.
+    let sse_resp = service
+        .client
+        .get(format!("{}/api/voice/stream", service.url))
+        .bearer_auth(&service.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status().as_u16(), 200);
+    let content_type = sse_resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        content_type.contains("text/event-stream"),
+        "unexpected content-type: {content_type}"
+    );
+    let mut chunks = sse_resp.bytes_stream();
+    let first_chunk = tokio::time::timeout(Duration::from_secs(3), chunks.next())
+        .await
+        .expect("initial SSE status frame timed out")
+        .expect("SSE stream ended prematurely")
+        .expect("SSE chunk bytes");
+    let frame_text = String::from_utf8_lossy(&first_chunk);
+    assert!(
+        frame_text.contains("event: status"),
+        "expected status event in SSE frame, got: {frame_text}"
+    );
+    assert!(
+        frame_text.contains("\"engine\":\"builtin_sherpa\""),
+        "expected voice status JSON in SSE frame, got: {frame_text}"
+    );
+
+    // 3. POST /api/voice/start with person key starts a session (optional/empty body).
+    let start_resp = service
+        .client
+        .post(format!("{}/api/voice/start", service.url))
+        .bearer_auth(&service.token)
+        .header("x-orbyn-person", &key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start_resp.status().as_u16(), 200);
+    let started: Value = start_resp.json().await.unwrap();
+    assert!(
+        started["session_id"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert_eq!(started["listening"], true);
+    assert_eq!(started["engine"], "builtin_sherpa");
+
+    // 4. POST /api/voice/stop with person key stops the session.
+    let stop_resp = service
+        .client
+        .post(format!("{}/api/voice/stop", service.url))
+        .bearer_auth(&service.token)
+        .header("x-orbyn-person", &key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stop_resp.status().as_u16(), 200);
+    let stopped: Value = stop_resp.json().await.unwrap();
+    assert!(stopped["stopped"].is_boolean());
+
+    // 5. Disabling voice config causes POST /api/voice/start to return 400.
+    let (cfg_status, _) = send_json(
+        &service,
+        Method::PUT,
+        "/api/voice/config",
+        json!({
+            "enabled": false,
+            "engine": "builtin_sherpa",
+            "hotkey": "Option+Space",
+            "floating_pill": true,
+            "tts_replies": false,
+            "include_active_window_default": false,
+        }),
+    )
+    .await;
+    assert_eq!(cfg_status, 200);
+
+    let (disabled_status, _) = send_json(
+        &service,
+        Method::POST,
+        "/api/voice/start",
+        json!({ "locale": "en-US" }),
+    )
+    .await;
+    assert_eq!(disabled_status, 400);
+
+    service.stop().await;
+}

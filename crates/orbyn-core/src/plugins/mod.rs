@@ -1,7 +1,7 @@
 //! Plugin catalog, Computer Use settings/grants/history, and Streaming Voice facade on [`Core`].
 
 mod discovery;
-mod voice;
+pub mod voice;
 
 #[cfg(test)]
 mod tests;
@@ -160,7 +160,8 @@ impl Core {
 
     /// Reports the current Streaming Voice readiness and model status.
     pub fn voice_status(&self) -> Result<VoiceStatus> {
-        voice::voice_status(self)
+        let config = self.voice_config()?;
+        Ok(self.voice.status(&config))
     }
 
     fn catalog_plugins(

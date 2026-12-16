@@ -246,7 +246,7 @@
     "desktop/src-tauri/src/browser/mod.rs": 1040,
     "desktop/src-tauri/src/browser/windows.rs": 1274,
     "desktop/src-tauri/src/core_process.rs": 622,
-    "desktop/src-tauri/src/desktop_origin.rs": 672,
+    "desktop/src-tauri/src/desktop_origin.rs": 657,
     "desktop/src-tauri/src/main.rs": 672,
     "desktop/src-tauri/src/presence.rs": 1330,
     "desktop/src-tauri/src/quick_launcher/mod.rs": 728,

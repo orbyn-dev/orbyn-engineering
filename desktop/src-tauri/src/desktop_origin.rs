@@ -406,7 +406,8 @@ mod tests {
             allow-restart-core allow-reveal-saved-run-page allow-save-run-page \
             allow-show-core-log allow-snapshot-capture allow-snapshot-configure \
             allow-snapshot-discard allow-snapshot-setup allow-snapshot-state \
-            allow-snapshot-take allow-window-menu-run allow-window-set-maximize-rect \
+            allow-snapshot-take allow-voice-list-models allow-voice-start allow-voice-status \
+            allow-voice-stop allow-window-menu-run allow-window-set-maximize-rect \
             allow-window-set-theme core:event:allow-listen core:event:allow-unlisten"
             .split_whitespace()
             .collect();
@@ -434,7 +435,8 @@ mod tests {
             computer_safety::computer_permissions_status \
             computer_safety::computer_permissions_open_pane \
             computer_safety::computer_permissions_start_poll \
-            computer_safety::computer_permissions_stop_poll"
+            computer_safety::computer_permissions_stop_poll \
+            voice::voice_status voice::voice_start voice::voice_stop voice::voice_list_models"
             .split_whitespace()
             .collect();
         assert_eq!(handlers, expected_handlers);
@@ -567,32 +569,15 @@ mod tests {
         // The commands are listed in the build script, so no other capability file or
         // plugin default can grant them silently.
         let build = include_str!("../build.rs");
-        for command in [
-            "restart_core",
-            "show_core_log",
-            "quit_core",
-            "code_quit_guard",
-            "crew_presence",
-            "person_key",
-            "pick_folder",
-            "save_run_page",
-            "reveal_saved_run_page",
-            "snapshot_state",
-            "snapshot_configure",
-            "snapshot_capture",
-            "snapshot_take",
-            "snapshot_discard",
-            "snapshot_setup",
-            "quick_launcher_state",
-            "quick_launcher_configure",
-            "quick_launcher_setup",
-            "quick_launcher_open",
-            "quick_launcher_hide",
-            "menubar_action",
-            "window_menu_run",
-            "window_set_maximize_rect",
-            "window_set_theme",
-        ] {
+        for command in "\
+            restart_core show_core_log quit_core code_quit_guard crew_presence person_key \
+            pick_folder save_run_page reveal_saved_run_page snapshot_state snapshot_configure \
+            snapshot_capture snapshot_take snapshot_discard snapshot_setup quick_launcher_state \
+            quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
+            menubar_action window_menu_run window_set_maximize_rect window_set_theme \
+            voice_status voice_start voice_stop voice_list_models"
+            .split_whitespace()
+        {
             assert!(build.contains(&format!("\"{command}\"")), "{command}");
         }
     }

@@ -44,6 +44,7 @@ import { createWorkflowsMock } from "./routesWorkflows.ts";
 import type { UploadedAttachment } from "../crew/directAttachments.ts";
 import { createOracleMock } from "../oracle.ts";
 import { preferenceCatalog } from "../preferenceCatalog.ts";
+import { createPluginsMock } from "./plugins.ts";
 import { createQuestionsMock } from "../questions.ts";
 import { createReviewControlsMock } from "../reviewControls.ts";
 import { createSecretsMock } from "../secrets.ts";
@@ -155,6 +156,7 @@ export function createMockContext(options: MockOptions = {}) {
     workflowsMock: null as unknown as ReturnType<typeof createWorkflowsMock>,
     deviceToolsMock: createDeviceToolsMock(),
     semMock: createSemMock(),
+    pluginsMock: createPluginsMock(),
 
     // Wired below after `ctx` exists so closures see live `ctx.projects` / `ctx.threads`.
     explorerRoute: null as unknown as ReturnType<typeof createExplorerMock>,

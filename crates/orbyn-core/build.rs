@@ -9,6 +9,11 @@
 use std::process::Command;
 
 fn main() {
+    // `orbyn-computer` links Swift libraries via `screencapturekit` on macOS;
+    // dependency link-args do not propagate to downstream test/bin targets.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    }
     println!("cargo:rerun-if-env-changed=ORBYN_SOURCE_REVISION");
     if std::env::var_os("ORBYN_SOURCE_REVISION").is_some() {
         // `option_env!` reads the same variable, so nothing is re-exported.
