@@ -40,7 +40,7 @@ async fn register_feature(
     Path(project): Path<String>,
     ApiJson(req): ApiJson<wire::RegisterFeatureHealthRequest>,
 ) -> ApiResult<(StatusCode, Json<wire::CrewFeatureHealth>)> {
-    let feature = state.core.register_feature_health(&project, req)?;
+    let feature = state.core.register_feature_watcher(&project, req)?;
     Ok((StatusCode::CREATED, Json(feature)))
 }
 

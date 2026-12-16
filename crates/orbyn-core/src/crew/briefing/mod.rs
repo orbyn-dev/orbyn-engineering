@@ -274,6 +274,21 @@ impl Core {
             );
         }
 
+        // Dispatched work is a proposal, never a claim that an action completed.
+        for receipt in self.store.list_crew_routine_receipts_by_status(
+            project_id,
+            RoutineReceiptStatus::Dispatched,
+        )? {
+            if let Some(routine) = routines.iter().find(|r| r.enabled && r.id == receipt.routine_id) {
+                next_actions.insert(format!(
+                    "{} · {} at {}",
+                    routine.name,
+                    routine.action_kind.as_str().replace('_', " "),
+                    receipt.source_revision
+                ));
+            }
+        }
+
         // 6. Deterministic recommended next actions (0 LLM calls)
         if !decisions_needing_attention.is_empty() {
             next_actions.insert(format!(

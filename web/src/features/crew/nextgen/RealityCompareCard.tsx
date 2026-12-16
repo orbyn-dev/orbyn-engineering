@@ -62,7 +62,7 @@ export function RealityCompareCard({
           </div>
         </div>
         <p className="cng-body">
-          All candidates ran against the same base revision and fixture digest. {run.requirement}
+          Compare the reported results for this base revision and fixture. {run.requirement}
         </p>
       </div>
 

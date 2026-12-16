@@ -215,3 +215,63 @@ fn hop_limit_dedup_quiet_hours_and_approval_gate_enforced() {
         RoutineTriggerOutcome::Dispatched
     );
 }
+
+#[test]
+fn observation_feeds_the_briefing_once_and_respects_the_approval_boundary() {
+    use orbyn_contracts::{AlwaysOnObservationKind, RecordObservationRequest};
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+    let register = |name: &str, action_kind, next_routine_id| {
+        core.create_crew_routine_chain(
+            &project_id,
+            CreateRoutineChainRequest {
+                name: name.into(),
+                trigger_kind: RoutineTriggerKind::CiFailure,
+                next_routine_id,
+                action_kind,
+                requires_approval: Some(false),
+                quiet_hours_start: None,
+                quiet_hours_end: None,
+                enabled: Some(true),
+            },
+            "person",
+        )
+        .unwrap()
+    };
+    let final_step = register("Review patch", RoutineActionKind::IndependentReview, None);
+    let correction = register(
+        "Prepare patch",
+        RoutineActionKind::PrepareCorrection,
+        Some(final_step.id),
+    );
+    register(
+        "Verify feature",
+        RoutineActionKind::RevalidateFeature,
+        Some(correction.id),
+    );
+    for revision in ["rev-1", "rev-1", "rev-2"] {
+        core.record_always_on_observation(
+            &project_id,
+            RecordObservationRequest {
+                kind: AlwaysOnObservationKind::CiFailure,
+                source_key: "pr-1".into(),
+                revision: revision.into(),
+                dedup_key: "pr-1-check".into(),
+                summary: "Check failed".into(),
+                owned_paths: vec![],
+                evidence_uri: None,
+                status: None,
+            },
+            None,
+        )
+        .unwrap();
+    }
+    let briefing = core.crew_return_briefing(&project_id).unwrap();
+    assert_eq!(
+        briefing.unresolved_blockers.iter().filter(|item| item.source == "routine").count(),
+        2
+    );
+    let actions = briefing.recommended_next_actions.join(" ");
+    assert!(actions.contains("Verify feature"));
+    assert!(!actions.contains("Review patch"));
+}

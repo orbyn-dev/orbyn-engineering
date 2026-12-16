@@ -50,15 +50,7 @@ export function WorkspacesCard({
 }: WorkspacesCardProps): JSX.Element {
   const activeWorkspaces = state.workspaces.filter((ws) => ws.status !== "torn_down");
   const activeGrants = state.grants.filter((grant) => !grant.revokedAt);
-  const takeovers: BrowserTakeoverStatus[] =
-    state.takeovers.length > 0
-      ? state.takeovers
-      : activeWorkspaces.slice(0, 1).map((ws) => ({
-          workspaceId: ws.id,
-          active: ws.status === "paused_for_takeover",
-          epoch: 1n,
-          secretInDom: false,
-        }));
+  const takeovers: BrowserTakeoverStatus[] = state.takeovers;
 
   return (
     <section className="cng-section" aria-label="Role-scoped workspaces and browser takeover">
@@ -149,12 +141,11 @@ export function WorkspacesCard({
         return (
           <div key={takeover.workspaceId} className="cng-card cng-card-surface">
             <div className="cng-line">
-              <strong className="cng-lead">Live browser · Epoch {epochLabel}</strong>
-              <span className="cng-tag">SecretGuard active</span>
+              <strong className="cng-lead">Browser control · Epoch {epochLabel}</strong>
+              {takeover.secretInDom && <span className="cng-tag cng-tag-amber">Sensitive content detected</span>}
             </div>
             <p className="cng-muted">
-              SecretGuard active: session cookies, bearer tokens and .env values are redacted before stream frames
-              render.
+              Only the recorded control state appears here. No browser frames are displayed.
             </p>
             <div className="cng-grid2">
               <div className={takeover.active ? "cng-card" : "cng-card cng-card-surface"}>
@@ -186,7 +177,7 @@ export function WorkspacesCard({
                   </span>
                 </div>
                 <p className="cng-muted">
-                  Agent browser actions are epoch-gated while you inspect or complete authentication.
+                  A control lease expires when the viewer stops responding.
                 </p>
                 <div className="cng-actions">
                   <button

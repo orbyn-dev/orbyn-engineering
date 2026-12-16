@@ -22,6 +22,8 @@ use crate::error::{CoreError, Result};
 use crate::store::crew_maintenance::{RegisterFeatureParams, RevalidateFeatureParams};
 use crate::util::now;
 
+mod verification;
+
 #[cfg(test)]
 mod tests;
 
@@ -115,7 +117,23 @@ impl Core {
         })
     }
 
-    pub fn register_feature_health(
+    /// A person can register a watcher, but only a code-decided checks gate
+    /// may assert that a particular revision passed.
+    pub fn register_feature_watcher(
+        &self,
+        project_id: &str,
+        req: RegisterFeatureHealthRequest,
+    ) -> Result<CrewFeatureHealth> {
+        self.maintenance_access(project_id)?;
+        if req.verified_revision.is_some() || req.evidence_uri.is_some() {
+            return Err(CoreError::Invalid(
+                "Register the watcher without evidence. Crew records the checked revision after verification.".into(),
+            ));
+        }
+        self.register_feature_health(project_id, req)
+    }
+
+    pub(super) fn register_feature_health(
         &self,
         project_id: &str,
         req: RegisterFeatureHealthRequest,
@@ -242,7 +260,7 @@ impl Core {
     /// - `passed == false` transitions the feature to `Invalidated`.
     /// - `passed == true` requires non-empty `evidence_uri` (model confidence is never proof)
     ///   and transitions the feature to `Restored` for `revision`, resetting repair attempts.
-    pub fn record_feature_revalidation(
+    pub(super) fn record_feature_revalidation(
         &self,
         project_id: &str,
         feature_id: &str,

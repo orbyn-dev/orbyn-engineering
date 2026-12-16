@@ -10,6 +10,7 @@
 //!   or the action is mutating (`PrepareCorrection`, `PrepareLinkedPr`) and `!has_approval`.
 
 pub mod dag;
+mod observations;
 
 use orbyn_contracts::{CreateRoutineChainRequest, CrewRoutineChain, RoutineTriggerOutcome};
 use serde_json::json;

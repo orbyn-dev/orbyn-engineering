@@ -1,3 +1,4 @@
+import { ActivityRecords } from "./ActivityRecords";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -226,7 +227,8 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     expect(screen.getByText("Read")).toBeVisible();
     expect(screen.getByText("Write")).toBeVisible();
     expect(screen.getByText("Deploy preview")).toBeVisible();
-    expect(screen.getAllByText("SecretGuard active").length).toBeGreaterThan(0);
+    expect(screen.getByText("Browser control · Epoch 7")).toBeVisible();
+    expect(screen.queryByText("SecretGuard active")).toBeNull();
 
     await user.click(screen.getAllByRole("button", { name: "Revoke" })[2]!);
     expect(onRevoke).toHaveBeenCalledWith(sampleWorkspaces.grants[2]);
@@ -305,4 +307,18 @@ describe("Pass 614 Next-Gen Crew cards", () => {
       { enabled: false },
     );
   });
+});
+
+it("reads only the requested Activity record and hides it after project change", async () => {
+  const user = userEvent.setup();
+  const read = vi.spyOn(client, "request").mockResolvedValue(sampleMaintenance);
+  const view = render(<ActivityRecords key="p1" projectId="p1" />);
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByText("Feature health"));
+  expect(await screen.findByText("Workspace theme persistence")).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith("GET", "/api/crew/projects/p1/maintenance", undefined, expect.any(AbortSignal));
+  view.rerender(<ActivityRecords key="p2" projectId="p2" />);
+  expect(screen.queryByText("Workspace theme persistence")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
 });

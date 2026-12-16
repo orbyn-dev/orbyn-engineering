@@ -251,8 +251,19 @@ impl Core {
             Some(u) => Some(validate_safe_text(&u, 256, false, "evidenceUri")?),
             None => None,
         };
-        self.store
-            .attach_decision_evidence(project_id, decision_id, &req)
+        let decision = self.store.attach_decision_evidence(project_id, decision_id, &req)?;
+        if req.result != orbyn_contracts::DecisionEvidenceResult::Pass
+            && decision.current_version_id.is_some()
+            && (req.version_id.is_none() || req.version_id == decision.current_version_id)
+        {
+            self.mark_features_at_risk_for_change(project_id, &[], &[], &[decision_id.to_owned()])?;
+            self.route_routines(
+                project_id,
+                orbyn_contracts::RoutineTriggerKind::DecisionChallenged,
+                &req.tested_revision,
+            )?;
+        }
+        Ok(decision)
     }
 
     pub fn crew_delete_decision(&self, project_id: &str, decision_id: &str) -> Result<()> {

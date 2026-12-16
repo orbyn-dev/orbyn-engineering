@@ -110,12 +110,21 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
         403
     );
 
-    // Person register succeeds.
+    // Person authority alone cannot turn a supplied revision and URI into proof.
+    let (status, _) = served.call("POST", &features_url, true, Some(payload)).await;
+    assert!((400..500).contains(&status));
+    let payload = json!({
+        "featureKey": "checkout",
+        "title": "Checkout Flow",
+        "boundPaths": ["src/checkout"],
+        "boundCheckIds": ["checkout-test"]
+    });
+    // A fresh watcher starts at risk until the matching checks gate runs.
     let (status, created) = served
         .call("POST", &features_url, true, Some(payload))
         .await;
     assert_eq!(status, 201, "{created}");
-    assert_eq!(created["healthState"], json!("verified"));
+    assert_eq!(created["healthState"], json!("at_risk"));
     let feature_id = created["id"].as_str().unwrap().to_owned();
 
     let watcher_url = format!("{features_url}/{feature_id}/watcher");
@@ -133,7 +142,7 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
         403
     );
 
-    // Person watcher disable succeeds and preserves evidenceUri + verifiedRevision.
+    // Person watcher disable succeeds and does not manufacture evidence.
     let (status, toggled) = served
         .call(
             "POST",
@@ -144,6 +153,6 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
         .await;
     assert_eq!(status, 200, "{toggled}");
     assert_eq!(toggled["watcherEnabled"], json!(false));
-    assert_eq!(toggled["verifiedRevision"], json!("rev-1"));
-    assert_eq!(toggled["evidenceUri"], json!("artifact://checkout-v1"));
+    assert!(toggled["verifiedRevision"].is_null());
+    assert!(toggled["evidenceUri"].is_null());
 }

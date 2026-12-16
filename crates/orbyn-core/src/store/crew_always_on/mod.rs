@@ -175,7 +175,7 @@ impl Store {
     pub fn upsert_always_on_observation(
         &self,
         input: &UpsertObservationParams<'_>,
-    ) -> Result<AlwaysOnObservation> {
+    ) -> Result<(AlwaysOnObservation, bool)> {
         let affected_json = serde_json::to_string(input.affected_decision_ids)
             .map_err(|e| CoreError::Internal(format!("serialize affected_decision_ids: {e}")))?;
 
@@ -199,9 +199,12 @@ impl Store {
                 && (current.status == AlwaysOnObservationStatus::Dismissed
                     || ts_gt(&current.last_seen_at, input.observed_at))
             {
-                return Ok(current.clone());
+                return Ok((current.clone(), false));
             }
 
+            let changed = existing.as_ref().is_none_or(|old| {
+                old.revision != input.revision || old.status != input.status || old.kind != input.kind
+            });
             let resolved_at = match input.status {
                 AlwaysOnObservationStatus::Resolved => Some(input.observed_at.to_owned()),
                 AlwaysOnObservationStatus::Open | AlwaysOnObservationStatus::UnknownCoverage => {
@@ -286,7 +289,7 @@ impl Store {
                 (new_obs_id, input.observed_at.to_owned())
             };
 
-            Ok(AlwaysOnObservation {
+            Ok((AlwaysOnObservation {
                 id,
                 project_id: input.project_id.to_owned(),
                 kind: input.kind,
@@ -300,7 +303,7 @@ impl Store {
                 first_seen_at,
                 last_seen_at: input.observed_at.to_owned(),
                 resolved_at,
-            })
+            }, changed))
         })
     }
 

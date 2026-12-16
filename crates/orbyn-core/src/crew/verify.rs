@@ -361,9 +361,9 @@ impl Core {
             deadline: std::time::Instant::now() + left,
             base: run.base_commit.as_deref(),
         };
-        let dirty = crate::source_control::git::git_hardened(worktree, &["status", "--porcelain"])
+        let dirty = !crate::source_control::git::git_hardened(worktree, &["status", "--porcelain"])
             .await
-            .is_ok_and(|out| !out.is_empty());
+            .is_ok_and(|out| out.is_empty());
         let commit = head(worktree)
             .await
             .unwrap_or_else(|| CrewCommit::new(ZERO_COMMIT).expect("a fixed commit"));
@@ -639,6 +639,13 @@ impl Core {
             && !verdict.waiting()
         {
             self.store_checks_gate(task, key, &run_id, &verdict)?;
+            if !dirty && commit.as_str() != ZERO_COMMIT
+                && head(worktree).await.as_ref() == Some(&commit)
+                && crate::source_control::git::git_hardened(worktree, &["status", "--porcelain"])
+                    .await.is_ok_and(|out| out.is_empty())
+            {
+                self.apply_feature_checks(&task.id, &verdict).map_err(internal)?;
+            }
         }
         Ok(verdict)
     }
