@@ -433,6 +433,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "core crew_reset_project_profile: Preview, person transport, known project, deletes the saved profile so the project reads global defaults again, audited in the same transaction; local only",
     ),
     (
+        "PUT",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "core crew_save_bot_selection: Preview, person transport, local only, known project and bot, version 2 record with non-empty provider, model/effort/options validated against the provider's authoritative live list (422 unsupported_option names offered values), legacy provider/model/effort mirrored for older readers and rollback, audited profile save; no agent tool",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "core crew_clear_bot_selection: Preview, person transport, local only, known project and bot, clears only the version 2 record so the legacy fields resolve again; no agent tool",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/profile/probe",
         "core crew_probe_project_profile: Preview, person transport, known project, probes installed/signed-in providers and repo stack into Proposed state, audited in same transaction; local only",

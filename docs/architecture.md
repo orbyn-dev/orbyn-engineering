@@ -504,7 +504,18 @@ profile, connection, backend, model and configuration generation. A legacy six-l
 effort migrates only when the exact provider and model advertise exactly one matching
 value; an unmatched or ambiguous label keeps its original and stores no effort, so the
 person replaces it before a run instead of it being silently remapped. Default means no
-explicit effort; Off and Minimal are never invented from a legacy label.
+explicit effort; Off and Minimal are never invented from a legacy label. The per-bot selection
+route `GET /api/crew/projects/{project_id}/bots/{bot_id}/selection` (`Local`) returns the stored
+record (or null while only legacy fields exist) and the resolved provider, model, effort, options,
+`ambiguous` and `legacy_original`; `PUT` (`Person`, local only) requires version 2, a non-empty
+provider and, when the engine's own model list is authoritative, a model, effort and options it
+offers — refusals are `422 unsupported_option` naming the offered values — then mirrors the
+legacy provider/model/effort beside the record (Off, Minimal and named variants mirror as
+`Default`, and a record whose effort is not one of the six legacy labels treats that `Default`
+as its placeholder while a legacy edit to any label still wins); `DELETE` clears only the record
+so the legacy fields resolve again. A stored effort the model no longer offers is kept visible and
+blocks a send instead of being dropped. All three require Crew Preview and answer `404` for an
+unknown project or bot.
 
 After a busy resume, only an explicit choice retries the failed run. The
 local recovery route checks the latest failed run, saved session and event
