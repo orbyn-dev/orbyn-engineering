@@ -175,10 +175,10 @@ impl Fingerprint {
         if self.library_root.as_deref() != library_root {
             return false;
         }
-        if let Some((path, expected)) = &self.catalog {
-            if !stamp_matches(path, *expected) {
-                return false;
-            }
+        if let Some((path, expected)) = &self.catalog
+            && !stamp_matches(path, *expected)
+        {
+            return false;
         }
         if self
             .library_files
@@ -832,7 +832,7 @@ fn ranked<'a>(
             skill,
         ));
     }
-    matched.sort_by(|left, right| right.0.cmp(&left.0));
+    matched.sort_by_key(|left| std::cmp::Reverse(left.0));
     matched.into_iter().map(|(_, skill)| skill).collect()
 }
 

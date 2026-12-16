@@ -308,20 +308,20 @@ impl McpService {
                     .await
                 {
                     Ok(served) => {
-                        if let Some(core) = self.host.get().and_then(Weak::upgrade) {
-                            if let Err(error) = core.record_mcp_skill_read(
+                        if let Some(core) = self.host.get().and_then(Weak::upgrade)
+                            && let Err(error) = core.record_mcp_skill_read(
                                 &binding.scope.run_id,
                                 &binding.scope.project_id,
                                 &skill,
                                 &served.delivered_digest,
                                 served.truncated,
-                            ) {
-                                tracing::debug!(
-                                    %error,
-                                    skill = %skill,
-                                    "could not record MCP skill read telemetry"
-                                );
-                            }
+                            )
+                        {
+                            tracing::debug!(
+                                %error,
+                                skill = %skill,
+                                "could not record MCP skill read telemetry"
+                            );
                         }
                         // The service already capped the delivered bytes and hashed
                         // exactly them for the receipt; capping again would deliver a
