@@ -51,6 +51,8 @@ pub struct GateMetricsCommand {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GateProfile {
+    /// The person confirms both the comparison and its checks use no paid services.
+    pub unmetered: bool,
     pub tests: GateCommand,
     pub migration: GateCommand,
     pub security: GateCommand,
@@ -189,6 +191,11 @@ fn validate_common(
 
 impl GateProfile {
     pub fn validate(&self) -> Result<()> {
+        if !self.unmetered {
+            return Err(CoreError::Invalid(
+                "Metered verification requires spend receipts and is unavailable.".into(),
+            ));
+        }
         validate_common(
             &self.tests.program,
             &self.tests.args,

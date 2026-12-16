@@ -264,6 +264,7 @@ pub(super) fn passing_profile() -> GateProfile {
         timeout_secs: 30,
     };
     GateProfile {
+        unmetered: true,
         tests: command(&["status", "--porcelain"]),
         migration: command(&["rev-parse", "HEAD"]),
         // `{tree}` is a gate placeholder, so a literal `HEAD^{tree}` would be rendered; this

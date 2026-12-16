@@ -3674,7 +3674,24 @@ inconclusive or unconfirmed outcomes, and supplies `Measurements` to the in-proc
 `orbyn://counterexample/comparison/<id>@<digest>`). Exactly two measured candidates are supported;
 import is atomic, leaves the run proposed on any failure, writes no candidate rows on refusal and
 never merges or moves candidate branches. No HTTP route or model tool exposes the binding, gate
-receipts or import; the existing Reality Compare card renders the imported matrix with no new UI.
+receipts or import. The existing Reality Compare card renders the imported matrix.
+
+The measured pair must declare two canonical Git checkout roots before any gate starts.
+The first merge on the combined first-parent chain must have exactly A and B as its ordered
+parents. Any later resolution commits must have one parent. These checks establish checkout
+identity only. They confer no permission to use a Crew workspace or invoke tools on its behalf.
+
+Only person-approved, unmetered comparisons and gate profiles qualify for this producer.
+The command runner assumes trusted tooling. It does not sandbox repository code. Commands
+share the remaining run budget after comparison time. Losing project trust, cancellation
+or expiry stops verification. An interrupted batch cannot publish partial gate receipts.
+The importer rechecks the evidence in the write transaction. Older comparison digests
+remain readable for history but require a fresh comparison for Reality.
+
+The migration ledger must identify the Crew schema for versions 128 through 131. The
+usage preview used those numbers independently. An incompatible database must stay
+untouched until it has a supported migration path. Version 133 requires both the
+Reality schema at 130 and the Counterexamples schema at 132.
 
 In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
 `<crew-counterexample trust="data">` section with the latest active scenarios and unresolved

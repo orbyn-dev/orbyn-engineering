@@ -51,6 +51,7 @@ fn object_and_digest_shapes_are_strict() {
 #[test]
 fn gate_profile_validates_placeholders_and_cwd() {
     let good = GateProfile {
+        unmetered: true,
         tests: gates::GateCommand {
             program: "git".into(),
             args: vec![
@@ -79,6 +80,9 @@ fn gate_profile_validates_placeholders_and_cwd() {
         metrics: None,
     };
     good.validate().unwrap();
+    let mut metered = good.clone();
+    metered.unmetered = false;
+    assert!(metered.validate().is_err());
     let first = good.digest();
     assert_eq!(first.len(), 64);
     assert_eq!(first, good.digest());

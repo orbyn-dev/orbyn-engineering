@@ -433,3 +433,95 @@ async fn a_reverse_merge_is_refused_as_the_wrong_frozen_merge_order() {
     );
     assert_no_candidate_evaluations(&fixture);
 }
+
+#[tokio::test]
+async fn verification_requires_declared_checkouts_and_a_live_run() {
+    let missing = build_fixture(RealityEvaluationCriteria::default(), 900, false);
+    let view = run_comparison(&missing, Mode::TwoValidFixes).await;
+    bind(&missing, &view).await;
+    let verify = |f: &Fixture, id: &str| f.core.crew_counterexample_gate_receipts(&f.project, id);
+    let err = missing.core.crew_counterexample_verify_gates(
+        &missing.project, &view.comparison.id, &passing_profile(),
+    ).await.unwrap_err();
+    assert!(matches!(err, CoreError::Stale(_)));
+    assert!(verify(&missing, &view.comparison.id).unwrap().is_empty());
+
+    let (fixture, view) = bound_fixture(RealityEvaluationCriteria::default(), 900).await;
+    bind(&fixture, &view).await;
+    fixture.core.cancel_reality_run(&fixture.project, &fixture.run.id, "person").unwrap();
+    let err = fixture.core.crew_counterexample_verify_gates(
+        &fixture.project, &view.comparison.id, &passing_profile(),
+    ).await.unwrap_err();
+    assert!(matches!(err, CoreError::Stale(_)));
+    assert!(verify(&fixture, &view.comparison.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_changed_result_cannot_reuse_a_comparison_digest() {
+    use crate::crew::reality::measured::MeasurementSource;
+
+    let (fixture, view) = bound_fixture(RealityEvaluationCriteria::default(), 900).await;
+    import_ready(&fixture, &view).await;
+    let source = fixture.core.counterexample_measurement_source(&fixture.run.id);
+    let id = &view.comparison.id;
+    source.load(&fixture.project, id).unwrap();
+    fixture
+        .core
+        .store
+        .counterexample_transition_comparison(&fixture.project, id, "test.changed", |record| {
+            let candidate = &mut record.versions[1];
+            candidate.status = ComparisonVersionStatus::ConfirmedFailure;
+            candidate.failures = 4;
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        source.load(&fixture.project, id),
+        Err(CoreError::Stale(_))
+    ));
+    assert_no_candidate_evaluations(&fixture);
+}
+
+#[tokio::test]
+async fn deleting_a_receipt_after_the_second_load_aborts_the_write() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::crew::reality::measured::{MeasurementSource, Measurements, sealed};
+
+    struct RemoveAfterLoad<'a>(&'a Fixture, AtomicUsize);
+
+    impl sealed::TrustedStorage for RemoveAfterLoad<'_> {}
+
+    impl MeasurementSource for RemoveAfterLoad<'_> {
+        fn load(&self, project: &str, comparison: &str) -> crate::error::Result<Measurements> {
+            let fixture = self.0;
+            let snapshot = fixture
+                .core
+                .counterexample_measurement_source(&fixture.run.id)
+                .load(project, comparison)?;
+            if self.1.fetch_add(1, Ordering::SeqCst) == 1 {
+                fixture
+                    .core
+                    .store
+                    .counterexample_delete_gate_receipts(project, comparison)?;
+            }
+            Ok(snapshot)
+        }
+    }
+
+    let (fixture, view) = bound_fixture(RealityEvaluationCriteria::default(), 900).await;
+    import_ready(&fixture, &view).await;
+    let source = RemoveAfterLoad(&fixture, AtomicUsize::new(0));
+    let result = fixture
+        .core
+        .import_reality_measurements(
+            &fixture.project,
+            &fixture.run.id,
+            &view.comparison.id,
+            &source,
+        )
+        .await;
+    assert_eq!(source.1.load(Ordering::SeqCst), 2);
+    assert!(matches!(result, Err(CoreError::Stale(_))));
+    assert_no_candidate_evaluations(&fixture);
+}

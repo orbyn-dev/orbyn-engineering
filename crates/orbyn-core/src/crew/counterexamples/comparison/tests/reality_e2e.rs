@@ -296,6 +296,7 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
         };
     let security_script = tooling.join("scripts/counterexamples/security_gate.py");
     let profile = GateProfile {
+        unmetered: true,
         tests: gate_command(
             "/usr/bin/node",
             &[

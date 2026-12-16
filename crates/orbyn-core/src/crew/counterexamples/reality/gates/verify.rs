@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::time::Duration;
+use crate::util::{parse_time, unix_now_ms};
 
 use orbyn_contracts::RealityEvaluationCriteria;
 use orbyn_store::{GateReceipt, gate_receipt_digest};
@@ -11,6 +13,47 @@ use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 
 use super::{Placeholders, verify_workspace_unchanged, workspace_state};
+
+/// Use both the run deadline and the budget left after the recorded comparison.
+/// Retrying verification cannot restart either clock.
+struct GateWindow<'a> {
+    core: &'a Core,
+    project: &'a str,
+    run: &'a str,
+    deadline_ms: i64,
+}
+
+impl GateWindow<'_> {
+    fn remaining(&self) -> Result<Duration> {
+        self.core.counterexample_access(self.project)?;
+        let run = self.core.store.get_reality_run(self.project, self.run)?;
+        let left = self.deadline_ms.saturating_sub(unix_now_ms());
+        if run.status != orbyn_contracts::RealityRunStatus::Proposed || left <= 0 {
+            return Err(CoreError::Stale("Reality verification cancelled or expired.".into()));
+        }
+        Ok(Duration::from_millis(left as u64))
+    }
+
+    async fn guard<T>(&self, command: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+        let deadline = tokio::time::Instant::now() + self.remaining()?;
+        tokio::pin!(command);
+        loop {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => {
+                    return Err(CoreError::Stale("Reality verification exceeded its time budget.".into()));
+                }
+                result = &mut command => {
+                    self.remaining()?;
+                    return result;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                    self.remaining()?;
+                }
+            }
+        }
+    }
+}
 
 /// Runs the configured independent gates for every mapped candidate and stores one receipt per
 /// candidate. A command failure is recorded as false evidence; a missing receipt blocks import.
@@ -31,10 +74,26 @@ pub async fn verify_gates(
     let run = core
         .store
         .get_reality_run(project, &binding.identity.reality_run_id)?;
-    if run.status != orbyn_contracts::RealityRunStatus::Proposed {
-        return Err(CoreError::Stale(
-            "The Reality run is no longer proposed; gates cannot be attached.".into(),
-        ));
+    let budget = i64::from(run.time_budget_secs) * 1000;
+    let deadline = |start: &str| {
+        parse_time(start)
+            .and_then(|s| s.checked_mul(1000))
+            .and_then(|ms| ms.checked_add(budget))
+            .ok_or_else(|| CoreError::Stale("Invalid Reality deadline.".into()))
+    };
+    let elapsed = i64::try_from(binding.identity.elapsed_ms).unwrap_or(i64::MAX);
+    let window = GateWindow {
+        core,
+        project,
+        run: &run.id,
+        deadline_ms: deadline(&run.created_at)?
+            .min(deadline(&binding.created_at)?.saturating_sub(elapsed)),
+    };
+    window.remaining()?;
+    if binding.identity.mapping.iter().any(|entry| {
+        entry.declared_worktree_path.as_deref() != Some(entry.workspace.as_str())
+    }) {
+        return Err(CoreError::Stale("Declare each verified checkout before running gates.".into()));
     }
     // Refuse a profile that cannot satisfy the run's declared required criteria before running
     // anything, so a missing optional gate does not leave a bound comparison half-verified.
@@ -103,7 +162,7 @@ pub async fn verify_gates(
                 ("security", &profile.security),
             ] {
                 let (receipt, _) =
-                    run_command(workspace, &temp_root, command, gate, &values).await?;
+                    window.guard(run_command(workspace, &temp_root, command, gate, &values)).await?;
                 commands.push(receipt);
                 let after = workspace_state(workspace).await?;
                 verify_workspace_unchanged(&after, entry)?;
@@ -111,7 +170,7 @@ pub async fn verify_gates(
             let mut offline = None;
             if let Some(command) = &profile.offline {
                 let (receipt, _) =
-                    run_command(workspace, &temp_root, command, "offline", &values).await?;
+                    window.guard(run_command(workspace, &temp_root, command, "offline", &values)).await?;
                 offline = Some(passed(&receipt));
                 commands.push(receipt);
                 verify_workspace_unchanged(&workspace_state(workspace).await?, entry)?;
@@ -119,7 +178,7 @@ pub async fn verify_gates(
             let mut accessibility = None;
             if let Some(command) = &profile.accessibility {
                 let (receipt, _) =
-                    run_command(workspace, &temp_root, command, "accessibility", &values).await?;
+                    window.guard(run_command(workspace, &temp_root, command, "accessibility", &values)).await?;
                 accessibility = Some(passed(&receipt));
                 commands.push(receipt);
                 verify_workspace_unchanged(&workspace_state(workspace).await?, entry)?;
@@ -134,7 +193,7 @@ pub async fn verify_gates(
                     timeout_secs: command.timeout_secs,
                 };
                 let (receipt, stdout) =
-                    run_command(workspace, &temp_root, &as_gate, "metrics", &values).await?;
+                    window.guard(run_command(workspace, &temp_root, &as_gate, "metrics", &values)).await?;
                 if passed(&receipt)
                     && let Some(parsed) = parse_metrics(&stdout)
                 {
@@ -180,6 +239,7 @@ pub async fn verify_gates(
     .await;
     let _ = std::fs::remove_dir_all(&temp_root);
     outcome?;
+    window.remaining()?;
     // One transaction for the whole batch: a failure or interruption stores no partial evidence.
     core.store.counterexample_record_gate_receipts(&receipts)?;
     Ok(receipts)
