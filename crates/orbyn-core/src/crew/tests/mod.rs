@@ -9,6 +9,7 @@ mod autopilot;
 mod background;
 mod bus;
 mod capacity;
+mod checkpoint;
 mod checks;
 mod chief_selection;
 mod classes;

@@ -140,7 +140,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (131, sql!("crew_routines_and_maintenance.sql")),
     (132, sql!("crew_planning/crew_counterexamples.sql")),
     (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
-    // 128–131 Next-Gen; 132–133 Counterexamples (db::migrate repairs a legacy 128 row); 134–137 our reconciled stack.
+    // 128–131 Next-Gen; 132–133 Counterexamples (db::migrate repairs a legacy 128 row); 134–138 our reconciled stack.
     (134, sql!("threads/usage_requests.sql")),
     (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
     (
@@ -150,6 +150,10 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (
         137,
         sql!("crew_planning/deliverables/crew_deliverables.sql"),
+    ),
+    (
+        138,
+        sql!("crew_planning/checkpoints/crew_checkpoint_requests.sql"),
     ),
 ];
 

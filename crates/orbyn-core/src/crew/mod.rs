@@ -42,6 +42,7 @@ mod session_view;
 pub mod skills;
 mod start;
 mod task_lifecycle;
+mod tool_groups;
 mod verification;
 mod workspace;
 pub mod workspaces;

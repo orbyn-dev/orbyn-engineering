@@ -85,12 +85,12 @@ pub(crate) fn delegate_tool_spec() -> Value {
 /// bot and prompt schema separate from the lead's plan and receipt calls.
 pub(in crate::crew) fn enable_goal_actions(spec: &mut Value) {
     spec["description"] = json!(
-        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Present selected final files with action=present, goal_id, step_id and path (observed changed files or files inside the step's write scope only). Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
+        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Present selected final files with action=present, goal_id, step_id and path (observed changed files or files inside the step's write scope only). Ask a running step's worker once for a progress checkpoint with action=checkpoint, goal_id, step_id and optional note (up to 500 characters): this never cancels, stops or restarts work, and a real report or progress acknowledges it. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
     );
     let schema = &mut spec["inputSchema"];
     schema["required"] = json!([]);
     let fields = &mut schema["properties"];
-    fields["action"] = json!({"type":"string", "enum":["plan","status","ask","integrate","deliver","present","complete"]});
+    fields["action"] = json!({"type":"string", "enum":["plan","status","ask","integrate","deliver","present","checkpoint","complete"]});
     fields["steps"] = json!({"type":"array","minItems":3,"maxItems":24,"items":{
         "type":"object","additionalProperties":false,
         "properties":{
@@ -105,6 +105,7 @@ pub(in crate::crew) fn enable_goal_actions(spec: &mut Value) {
     fields["step_id"] = json!({"type":"string"});
     fields["reason"] = json!({"type":"string","maxLength":500});
     fields["summary"] = json!({"type":"string"});
+    fields["note"] = json!({"type":"string","maxLength":500,"description":"Optional plain-text note from the Chief, shown to the worker and kept on the request; up to 500 characters, one line, and no secrets."});
     fields["path"] = json!({"type":"string", "maxLength":500, "description":"Workspace-relative path of one selected final file; it must be an observed changed file of the step or inside its write scope."});
     fields["delivery"] = json!({"type":"object","additionalProperties":false,
         "properties":{"pull":{"type":"integer","minimum":1},"head":{"type":"string"},"task_id":{"type":"string","description":"Reviewed Autopilot task for merge delivery"}},
