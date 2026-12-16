@@ -156,6 +156,8 @@ test("pi_compaction: /compact runs Pi's compaction as its own run; a refusal fai
   assert.equal(refused.done.error.cause.kind, "engine");
   assert.deepEqual(refused.deltas.map((u) => u.type), ["compaction_start", "compaction_end"]);
   assert.equal(refused.deltas[1].errorMessage, "Compaction failed: Nothing to compact (session too small)");
+  assert.equal(refused.deltas[1].result, undefined, "a refused compaction carries no result and no count");
+  assert.equal("coveredItems" in refused.deltas[1], false);
   assert.equal(refused.turnId, undefined, "a compaction is not a turn");
 
   const second = await run(ctx, prompts[1]);
@@ -170,6 +172,11 @@ test("pi_compaction: /compact runs Pi's compaction as its own run; a refusal fai
   assert.equal(end.reason, "manual");
   assert.equal(typeof end.result.summary, "string");
   assert.match(end.result.summary, /compaction-marker-4Z7Q/);
+  // Derived from the active branch: 8 entries precede the retained entry 70c802be (model/thinking/session/message entries).
+  assert.equal(end.result.firstKeptEntryId, "70c802be");
+  assert.equal(end.result.coveredItems, 8);
+  assert.equal(end.result.coveredItemsSource, "derived");
+  assert.equal("coveredTokens" in end.result, false, "Pi reports no covered tokens and none is derived");
 
   const last = await run(ctx, prompts[3]);
   assert.match(last.text, /compaction-marker-4Z7Q/);
@@ -272,4 +279,3 @@ test("deltas are Pi's own events untouched (only agent_end loses its message lis
   assert.deepEqual(first.message.content, [{ type: "text", text: "Respond with the following text: fixture simple ok" }]);
   for (const u of r.deltas.filter((x) => x.type === "message_update")) assert.equal(typeof u.assistantMessageEvent.type, "string");
 });
-
