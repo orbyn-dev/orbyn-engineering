@@ -75,6 +75,13 @@ Each keeps its own login and license.
   `dsh-v0.3.0-rc.3` (`181d6850adc0aee018af2e4d66def7f42f23e3be`, 16 Dec 2026) and `master` is
   `d87fa15ef2c744cab21b4684eb7bd3d882c36a39`; the shipped candidate pin remains
   `dsh-v0.3.0-rc.2` until a reviewed upgrade changes the pin and its `upstreamCheck` block.
+  **Privacy overlay.** Orbyn launches the runtime with `--profile acp --patch <data-dir>/deepseek/privacy.patch.yml`.
+  The overlay is Orbyn-owned, written on every resolve/preflight (atomic, read back, and
+  rewritten when missing or altered), and Orbyn fails closed rather than launching without it.
+  It disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
+  `session-telemetry-otel` (`disabled: true`); the shipped ACP profile is otherwise intact, and
+  `DSH_TELEMETRY_DISABLED` is not relied on because it covers OTel only. The overlay sits
+  outside the profile snapshot, so rollback and profile cleanup never remove or restore it.
   The runtime's own data lives in Orbyn's data folder under
   `deepseek/dsh-home`, isolated from any `~/.dsh`. Never pull a moving branch at app
   startup. The source archive and lockfile checksums are re-verified with

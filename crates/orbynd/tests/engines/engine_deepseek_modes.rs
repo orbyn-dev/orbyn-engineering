@@ -6,6 +6,7 @@
 
 use crate::support;
 
+use orbyn_core::agents::deepseek::runtime::{PRIVACY_PATCH, PRIVACY_PATCH_FILE};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -281,6 +282,9 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         .to_owned();
     let data = dir.path().join("data");
     let expected_home = data.join("deepseek/dsh-home");
+    let policy = data.join("deepseek").join(PRIVACY_PATCH_FILE);
+    let policy_text = policy.to_string_lossy().into_owned();
+    let entry_text = runtime.join(ENTRY).to_string_lossy().into_owned();
     let thread = service.thread(&project, "deepseek").await;
     for (mode, expected_env) in [
         ("supervised", "workspace-write"),
@@ -299,7 +303,7 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
             .rfind(|entry| entry["mode"] == "acp")
             .unwrap_or_else(|| panic!("no ACP launch for {mode}"));
         let args = record["args"].as_array().unwrap();
-        assert_eq!(args.len(), 3, "{record}");
+        assert_eq!(args.len(), 5, "{record}");
         assert_eq!(
             Path::new(args[0].as_str().unwrap()),
             runtime.join(ENTRY).as_path(),
@@ -307,6 +311,12 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         );
         assert_eq!(args[1], "--profile");
         assert_eq!(args[2], "acp");
+        assert_eq!(args[3], "--patch");
+        assert_eq!(
+            Path::new(args[4].as_str().unwrap()),
+            policy.as_path(),
+            "Orbyn's privacy overlay is passed with --patch"
+        );
         assert_eq!(record["dsh_permission_mode"], expected_env, "{mode}");
         assert_eq!(
             record["dsh_home"].as_str().unwrap().to_owned(),
@@ -321,8 +331,16 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
             "the process starts in the project folder: {record}"
         );
     }
+    assert_eq!(
+        std::fs::read_to_string(&policy).unwrap(),
+        PRIVACY_PATCH,
+        "Orbyn's privacy overlay is written for the bundled runtime"
+    );
 
-    // The instance launches the same bundled entry, ignoring its stored program.
+    // The instance launches the same bundled entry, ignoring its stored program. A
+    // damaged overlay is repaired before the next launch, so the runtime never starts
+    // without Orbyn's policy.
+    std::fs::write(&policy, "# tampered overlay\n").unwrap();
     let work = service.thread(&project, "ds-work").await;
     service.admit(&work, "hello").await;
     assert_eq!(service.finished(&work).await, "completed");
@@ -330,9 +348,18 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
         .into_iter()
         .rfind(|entry| entry["mode"] == "acp")
         .expect("the instance launched");
+    let args = record["args"].as_array().unwrap();
+    assert_eq!(args.len(), 5, "{record}");
     assert_eq!(
-        Path::new(record["args"][0].as_str().unwrap()),
+        Path::new(args[0].as_str().unwrap()),
         runtime.join(ENTRY).as_path()
+    );
+    assert_eq!(args[3], "--patch");
+    assert_eq!(Path::new(args[4].as_str().unwrap()), policy.as_path());
+    assert_eq!(
+        std::fs::read_to_string(&policy).unwrap(),
+        PRIVACY_PATCH,
+        "a damaged overlay is rewritten before the next launch"
     );
 
     // Nothing ever started the conflicting dsh on PATH.
@@ -348,6 +375,28 @@ async fn bundled_runtime_launches_by_absolute_path_with_an_isolated_home() {
     let codex = service.thread(&project, "codex").await;
     service.admit(&codex, "hello").await;
     assert_eq!(service.finished(&codex).await, "completed");
+
+    // Only Orbyn's bundled DeepSeek runtime gets the privacy overlay; an external
+    // engine's launch arguments stay untouched.
+    for entry in launches_at(&launch) {
+        let args = entry["args"].as_array().cloned().unwrap_or_default();
+        if args.first().and_then(Value::as_str) == Some(entry_text.as_str()) {
+            assert_eq!(args.len(), 5, "{entry}");
+            assert_eq!(args[3], "--patch", "{entry}");
+            assert_eq!(args[4].as_str(), Some(policy_text.as_str()), "{entry}");
+        } else {
+            assert!(
+                !args.iter().any(|arg| arg.as_str() == Some("--patch")),
+                "an external launch must not get Orbyn's overlay: {entry}"
+            );
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.as_str() == Some(policy_text.as_str())),
+                "an external launch must not get Orbyn's overlay: {entry}"
+            );
+        }
+    }
     service.stop().await;
 }
 

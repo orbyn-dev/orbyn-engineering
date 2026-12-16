@@ -4,10 +4,17 @@
 //! Orbyn ships this runtime inside its own package resources. It is resolved from
 //! the staged folder the package carries, verified file by file against the pin's
 //! sha256 manifest before every use, and launched as the bundled Node executable
-//! running the built entry with --profile acp. It never searches PATH, inspects
-//! another installation, reads a settings override or falls back to a global CLI; a
-//! missing, altered or incompatible runtime is reported so Orbyn can offer repair.
+//! running the built entry with --profile acp and Orbyn's privacy overlay passed
+//! with --patch. It never searches PATH, inspects another installation, reads a
+//! settings override or falls back to a global CLI; a missing, altered or
+//! incompatible runtime is reported so Orbyn can offer repair.
 //! Existing external DeepSeek installations and their data are never touched.
+//!
+//! Orbyn's privacy overlay is Orbyn-owned and rewritten before every launch and
+//! profile preflight: it disables upstream's default-on session-log upload and its
+//! OpenTelemetry feedback export, leaving the shipped ACP profile otherwise intact.
+//! It lives under <data-dir>/deepseek beside dsh-home, outside the profile files an
+//! upgrade snapshots, so rollback never restores or removes it.
 //!
 //! The user data the runtime writes lives under Orbyn's data folder:
 //! <data-dir>/deepseek/dsh-home (passed as DSH_HOME) and
@@ -69,6 +76,26 @@ pub const MISSING_MESSAGE: &str =
 /// The first failing step for a runtime whose files or pin do not match.
 pub const DAMAGED_MESSAGE: &str =
     "Orbyn's bundled DeepSeek runtime is damaged. Repair Orbyn to restore it.";
+/// Orbyn's privacy policy overlay, passed to the runtime with `--patch`.
+pub const PRIVACY_PATCH_FILE: &str = "privacy.patch.yml";
+/// The policy applied after the shipped ACP profile layer. Upstream's base bundle
+/// enables incremental session-log upload (`session-log-deepseek`) and can export
+/// OpenTelemetry feedback; Orbyn disables both on the person's behalf and never
+/// sends the session log or OTel feedback itself.
+pub const PRIVACY_PATCH: &str = r#"# Orbyn-owned DeepSeek privacy policy overlay for the bundled runtime.
+# Applied with --patch after the ACP profile layer; rewritten by Orbyn before each launch.
+# Disables upstream defaults Orbyn does not enable on the person's behalf:
+# - session-log-deepseek: incremental session-event upload to the official DeepSeek API
+# - session-telemetry-otel: OpenTelemetry feedback export
+- id: session-log-deepseek
+  config:
+    enabled: false
+- id: session-telemetry-otel
+  disabled: true
+"#;
+/// First failing step when Orbyn cannot write its privacy overlay. Orbyn never
+/// launches the runtime without it.
+pub const PRIVACY_PROBLEM: &str = "Orbyn could not apply its DeepSeek privacy policy overlay. Check the data folder permissions and repair Orbyn.";
 
 /// The expected upstream facts for a staged runtime. Production uses PIN;
 /// tests use synthetic pins to exercise upgrades and rollbacks.
@@ -149,6 +176,8 @@ pub struct Launch {
     pub profile: String,
     pub dsh_home: PathBuf,
     pub profile_dir: PathBuf,
+    /// Orbyn's privacy overlay, passed after `--profile acp` with `--patch`.
+    pub overlay: PathBuf,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
 }
@@ -472,13 +501,15 @@ pub fn launch(verified: &Verified, data_dir: &Path) -> Result<Launch, String> {
         return Err(MISSING_MESSAGE.to_owned());
     }
     let deepseek_dir = data_dir.join(RUNTIME_DIR_NAME);
+    let overlay = ensure_policy_overlay(&deepseek_dir)?;
     let dsh_home = deepseek_dir.join("dsh-home");
     let profile_dir = dsh_home.join("profiles").join(PROFILE);
     let node = verified.node.to_string_lossy().into_owned();
     let entry = verified.entry.to_string_lossy().into_owned();
     let dsh_home_text = dsh_home.to_string_lossy().into_owned();
     let agents_home = dsh_home.join("agents").to_string_lossy().into_owned();
-    if node.is_empty() || entry.is_empty() || dsh_home_text.is_empty() {
+    let overlay_text = overlay.to_string_lossy().into_owned();
+    if node.is_empty() || entry.is_empty() || dsh_home_text.is_empty() || overlay_text.is_empty() {
         return Err(MISSING_MESSAGE.to_owned());
     }
     Ok(Launch {
@@ -489,12 +520,45 @@ pub fn launch(verified: &Verified, data_dir: &Path) -> Result<Launch, String> {
         profile: PROFILE.to_owned(),
         dsh_home,
         profile_dir,
-        args: vec![entry, "--profile".to_owned(), PROFILE.to_owned()],
+        overlay,
+        args: vec![
+            entry,
+            "--profile".to_owned(),
+            PROFILE.to_owned(),
+            "--patch".to_owned(),
+            overlay_text,
+        ],
         env: vec![
             ("DSH_HOME".to_owned(), dsh_home_text),
             ("DSH_AGENTS_HOME".to_owned(), agents_home),
         ],
     })
+}
+
+/// The path of Orbyn's privacy overlay under the DeepSeek data folder.
+pub(crate) fn policy_patch_path(deepseek_dir: &Path) -> PathBuf {
+    deepseek_dir.join(PRIVACY_PATCH_FILE)
+}
+
+/// Writes Orbyn's privacy overlay and returns its path. Called on every resolve and
+/// launch, so a missing, emptied or altered overlay is repaired before the runtime
+/// starts. The write is atomic (a temporary file beside it, then rename) and read
+/// back; Orbyn never launches DeepSeek when the overlay cannot be written.
+pub(crate) fn ensure_policy_overlay(deepseek_dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(deepseek_dir).map_err(|_| PRIVACY_PROBLEM.to_owned())?;
+    let path = policy_patch_path(deepseek_dir);
+    let pending = deepseek_dir.join(format!("{PRIVACY_PATCH_FILE}.tmp"));
+    let _ = std::fs::remove_file(&pending);
+    std::fs::write(&pending, PRIVACY_PATCH).map_err(|_| PRIVACY_PROBLEM.to_owned())?;
+    if std::fs::rename(&pending, &path).is_err() {
+        let _ = std::fs::remove_file(&pending);
+        return Err(PRIVACY_PROBLEM.to_owned());
+    }
+    let written = std::fs::read_to_string(&path).map_err(|_| PRIVACY_PROBLEM.to_owned())?;
+    if written != PRIVACY_PATCH {
+        return Err(PRIVACY_PROBLEM.to_owned());
+    }
+    Ok(path)
 }
 
 /// The engine Orbyn's manager launches for the bundled runtime. The target is the

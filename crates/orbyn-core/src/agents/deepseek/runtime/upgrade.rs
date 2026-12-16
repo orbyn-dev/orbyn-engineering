@@ -10,6 +10,12 @@
 //! newer ones) and sessions are left untouched. Normal startup never passes
 //! --from-default-profile: the runtime alone initializes or migrates its shipped
 //! profile template, preserving user overlays and disabled plugins.
+//!
+//! Orbyn's own privacy policy overlay (<data-dir>/deepseek/privacy.patch.yml) is
+//! written before any probe or preflight and passed to the runtime with --patch by
+//! both the launch and the composed-config preflight. It is outside the profile files
+//! snapshotted here, so rollback and profile cleanup never remove or restore it; the
+//! next resolve rewrites it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -191,7 +197,16 @@ fn preflight(verified: &Verified, dsh_home: &Path) -> Result<(), String> {
         .map(|(name, value)| (*name, value.as_str()))
         .collect();
     let entry = verified.entry.to_string_lossy().into_owned();
-    let args = [entry.as_str(), "--profile", PROFILE, "--dump-config"];
+    let overlay = runtime::policy_patch_path(dsh_home.parent().unwrap_or(dsh_home.as_path()));
+    let overlay_text = overlay.to_string_lossy().into_owned();
+    let args = [
+        entry.as_str(),
+        "--profile",
+        PROFILE,
+        "--patch",
+        overlay_text.as_str(),
+        "--dump-config",
+    ];
     let probe = run_bounded(
         &verified.node,
         &args,
@@ -348,6 +363,10 @@ pub(crate) fn ensure_against(
     let dsh_home = root.join("dsh-home");
     let profile = dsh_home.join("profiles").join(PROFILE);
     std::fs::create_dir_all(&root).map_err(|_| STATE_PROBLEM.to_owned())?;
+    // Orbyn's privacy overlay is part of the launch contract: write it before the
+    // version probe and the composed-config preflight, and fail closed if it cannot
+    // be written. A missing or altered overlay is restored here on every resolve.
+    runtime::ensure_policy_overlay(&root)?;
     let current = RuntimeId {
         commit: verified.manifest.upstream.commit.clone(),
         version: verified.manifest.upstream.version.clone(),
