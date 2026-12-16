@@ -8,11 +8,13 @@ import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Callout, Facts, SummaryStrip } from "./providerReadinessUi";
 import { familyOf, formatProbeTime, relativeFrom } from "./providerWorkspaceData";
 import { useCustomModels } from "./ProviderParts";
+import type { MatrixEntry } from "./providerWorkspaceData";
 
 export interface ModelsAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
   instances: readonly ProviderInstanceRecord[];
+  matrix: MatrixEntry | null;
   onOpenConnections(): void;
   onOpenBehavior(): void;
   onOpenShared(): void;
@@ -30,7 +32,7 @@ function effortText(model: ModelInfo | null): { values: string; note: string; ad
   };
 }
 
-export function ModelsArea({ engine, engines, instances, onOpenConnections, onOpenBehavior, onOpenShared }: ModelsAreaProps) {
+export function ModelsArea({ engine, engines, instances, matrix, onOpenConnections, onOpenBehavior, onOpenShared }: ModelsAreaProps) {
   const family = familyOf(engine);
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
@@ -57,6 +59,9 @@ export function ModelsArea({ engine, engines, instances, onOpenConnections, onOp
   const effortSource = rememberedModel ?? defaultModel;
   const offeredEffortIds = effortSource ? (effortOption(effortSource)?.values ?? []).map((value) => value.id) : [];
   const savedEffortMissing = savedEffort !== null && effortSource !== null && !offeredEffortIds.includes(savedEffort);
+  const savedEffortLabel = savedEffort === null ? null
+    : effortSource ? (effortOption(effortSource)?.values.find((value) => value.id === savedEffort)?.label ?? matrix?.reasoning.values?.find((value) => value.id === savedEffort)?.label ?? savedEffort)
+      : savedEffort;
   const note = effortText(defaultModel);
   const sourceText = models
     ? models.fallback || models.error ? "Stand-in list" : models.source === "engine" ? "Live list" : models.source === "documented" ? "Documented list" : "No list"
@@ -202,12 +207,12 @@ export function ModelsArea({ engine, engines, instances, onOpenConnections, onOp
       ) : null}
       {savedEffortMissing ? (
         <Callout
-          title={`Saved choice ${savedEffort} isn’t offered for ${effortSource?.label ?? "this model"}`}
+          title={`Saved choice ${savedEffortLabel ?? savedEffort} isn’t offered for ${effortSource?.label ?? "this model"}`}
           tone="warn"
           actions={<NativeButton size="sm" variant="primary" onClick={onOpenBehavior}>Review behavior</NativeButton>}
         >
           <p>
-            {savedEffort} stays preserved and visible. Orbyn will not downgrade it to another level. Choose a replacement before
+            {savedEffortLabel ?? savedEffort} stays preserved and visible. Orbyn will not downgrade it to another level. Choose a replacement before
             sending, or move to a model that offers it. The choice is kept until you change it.
           </p>
         </Callout>

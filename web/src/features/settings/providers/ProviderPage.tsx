@@ -234,7 +234,7 @@ export function ProviderPage(props: ProviderPageProps) {
   };
 
   const runtimeKind = record?.runtime.source === "bundled" ? "Bundled runtime" : family === "opencode" ? "External server" : "External CLI";
-  const version = record?.runtime.version ?? engine.version;
+  const version = engine.version ?? record?.runtime.version;
   const path = record?.runtime.path ?? engine.path;
   let subtitle: string;
   if (limited) {
@@ -355,6 +355,7 @@ export function ProviderPage(props: ProviderPageProps) {
             engine={engine}
             engines={engines}
             instances={instances}
+            matrix={entry}
             onOpenConnections={() => onTab("Connections")}
             onOpenBehavior={() => onTab("Behavior")}
             onOpenShared={() => onOpenShared(engine.id)}

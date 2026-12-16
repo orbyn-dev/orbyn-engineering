@@ -18,7 +18,7 @@ type Openable = { onOpen(id: string): void };
 
 function runtimeCell(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"]): string {
   if (!engine) return "—";
-  const version = record?.runtime.version ?? engine.version ?? "—";
+  const version = engine.version ?? record?.runtime.version ?? "—";
   if (!engine.installed) return `${version} · not found`;
   if (record?.runtime.source === "bundled") return `${version} · bundled`;
   const first = record?.first_failing_step;

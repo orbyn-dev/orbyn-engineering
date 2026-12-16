@@ -293,6 +293,9 @@ export function workspaceModelLists(scenario: string): Record<string, EngineMode
     opencode_work: opencodeModels("opencode_work", true, variant),
     opencode_personal: opencodeModels("opencode_personal", false, false),
     "acme-agent": customAdapterModels(),
+    ...(scenario === "providers-behavior"
+      ? { deepseek: { ...deepseekModels(), remembered: { model: "deepseek-chat", effort: "high" } } }
+      : {}),
   };
 }
 
@@ -327,6 +330,9 @@ const genericAcpRow = (engineId: string): EngineControlMatrixEntry => matrixEntr
   billing: "unknown",
   missing: ["numeric_budget"],
 });
+
+/** Known ACP engines keep the generic ACP row; any other adapter is unknown and claims nothing (W2 ce4e4a498). */
+const KNOWN_ACP_FAMILIES = new Set(["gemini", "cursor", "kiro", "muse", "fx", "cline", "grok", "glm", "devin", "kimi", "kilo", "hermes", "omp", "mistral-vibe", "commandcode", "droid"]);
 
 /** The matrix as Core serves it: priority declarations always, every registered engine has a row. */
 export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
@@ -378,7 +384,7 @@ export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
       if (base) rows.push({ ...base, engine: entry.id });
       continue;
     }
-    rows.push(entry.tier === "acp" ? genericAcpRow(entry.id) : unknownRow(entry.id));
+    rows.push(entry.tier === "acp" && KNOWN_ACP_FAMILIES.has(family) ? genericAcpRow(entry.id) : unknownRow(entry.id));
   }
   return { entries: rows };
 }

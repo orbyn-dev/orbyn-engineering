@@ -71,8 +71,9 @@ function reasoningRow(matrix: MatrixEntry | null, model: ModelInfo | null, remem
   const reasoning = matrix?.reasoning;
   const modelOption = findReasoningOption(model, matrix);
   const controlValues = modelOption && modelOption.values.length > 0 ? modelOption.values : reasoning?.values ?? [];
+  const declaredValues = reasoning?.values ?? [];
   const offeredIds = controlValues.map((value) => value.id);
-  const labelOf = (id: string) => controlValues.find((value) => value.id === id)?.label ?? id;
+  const labelOf = (id: string) => controlValues.find((value) => value.id === id)?.label ?? declaredValues.find((value) => value.id === id)?.label ?? id;
   const declaredId = reasoning?.option_id;
   const payloadId = declaredId ?? modelOption?.id ?? "effort";
   const requestedId = rawRequest(remembered, declaredId, modelOption);
@@ -100,7 +101,7 @@ function reasoningRow(matrix: MatrixEntry | null, model: ModelInfo | null, remem
     key: "reasoning",
     label,
     offered: offered.join(", "),
-    requested: requestedId === null ? "Default" : requestedOffered ? labelOf(requestedId) : `${requestedId} (not offered)`,
+    requested: requestedId === null ? "Default" : requestedOffered ? labelOf(requestedId) : `${labelOf(requestedId)} (not offered)`,
     sent,
     confirmed,
     applies: "Next turn",
@@ -162,6 +163,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const savedEffort = remembered?.effort ?? remembered?.options?.effort ?? null;
   const offeredEffortIds = currentModel ? (effortOption(currentModel)?.values ?? []).map((value) => value.id) : [];
   const savedEffortMissing = savedEffort !== null && currentModel !== null && !offeredEffortIds.includes(savedEffort);
+  const savedEffortLabel = savedEffort === null ? null
+    : currentModel ? (effortOption(currentModel)?.values.find((value) => value.id === savedEffort)?.label ?? effectiveMatrix?.reasoning.values?.find((value) => value.id === savedEffort)?.label ?? savedEffort)
+      : savedEffort;
   const modelLabel = currentModel?.label ?? remembered?.model ?? "No model selected";
   const reasoning = reasoningRow(effectiveMatrix, currentModel, remembered);
   const tier = serviceTierRow(effectiveMatrix, currentModel, remembered);
@@ -271,7 +275,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
       ) : null}
       {savedEffortMissing ? (
         <Callout
-          title={`Saved choice ${savedEffort} isn’t offered for ${modelLabel}`}
+          title={`Saved choice ${savedEffortLabel ?? savedEffort} isn’t offered for ${modelLabel}`}
           tone="warn"
           actions={<>
             <NativeButton size="sm" variant="primary" onClick={onOpenModels}>Choose a replacement</NativeButton>
@@ -279,8 +283,16 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           </>}
         >
           <p>
-            {savedEffort} stays preserved and visible. Orbyn will not downgrade it to another level, and it is not sent until you
+            {savedEffortLabel ?? savedEffort} stays preserved and visible. Orbyn will not downgrade it to another level, and it is not sent until you
             choose a replacement or move to a model that offers it. The choice is kept until you change it.
+          </p>
+        </Callout>
+      ) : null}
+      {!savedEffortMissing && (list.length > 1 || (effectiveMatrix?.reasoning.values?.length ?? 0) > 0) ? (
+        <Callout title="Model switch invalidates effort">
+          <p>
+            Switching models recomputes the offered values before anything is sent. A saved value the new model does not offer stays
+            visible and asks for a replacement before sending; it is never silently clamped, downgraded or sent as a different level.
           </p>
         </Callout>
       ) : null}

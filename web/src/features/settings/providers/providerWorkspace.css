@@ -4,7 +4,7 @@
 
 /* The provider workspace needs the room the five-column frames use; other Settings pages keep their 680px column. */
 .settings-body:has(.provider-workspace) {
-  max-width: 1040px;
+  max-width: 1120px;
 }
 
 .provider-workspace {
@@ -14,8 +14,8 @@
 
 .pw-layout {
   display: grid;
-  grid-template-columns: 188px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: 164px minmax(0, 1fr);
+  gap: 20px;
   align-items: start;
 }
 
@@ -953,3 +953,52 @@
   flex-direction: column;
   gap: 6px;
 }
+
+/* The index table keeps its version, account and default-model columns readable before it scrolls. */
+.pw-table[aria-label="Providers"] td:nth-child(2),
+.pw-table[aria-label="Other providers"] td:nth-child(2) {
+  white-space: nowrap;
+}
+.pw-table[aria-label="Providers"] td:nth-child(4),
+.pw-table[aria-label="Other providers"] td:nth-child(4) {
+  min-width: 150px;
+}
+.pw-table[aria-label="Providers"] td:nth-child(5),
+.pw-table[aria-label="Other providers"] td:nth-child(5) {
+  min-width: 140px;
+}
+.pw-table[aria-label="Providers"] td:nth-child(6),
+.pw-table[aria-label="Other providers"] td:nth-child(6) {
+  width: 64px;
+}
+
+
+.pw-link-button {
+  white-space: nowrap;
+}
+.pw-table[aria-label^="Models for"] td:last-child {
+  width: 86px;
+  white-space: nowrap;
+}
+
+
+/* Narrow provider navigation wraps so no provider is hidden off the row; the six tabs stay compact enough to fit a 420 px shell. */
+@container (max-width: 800px) {
+  .pw-nav {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .pw-nav-sep {
+    display: none;
+  }
+}
+@container (max-width: 560px) {
+  .pw-tabs {
+    gap: 0;
+  }
+  .pw-tabs button {
+    padding: 6px 5px;
+    font-size: var(--text-caption);
+  }
+}
+

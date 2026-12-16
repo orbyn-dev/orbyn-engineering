@@ -125,7 +125,8 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
     const parts: string[] = [];
     if (record.runtime.path) parts.push(`Executable ${shortenHome(record.runtime.path)}.`);
     if (first) {
-      parts.push(`${STEP_LABELS[first]}: ${failed?.detail ?? (failed?.status === "unknown" ? "not verified" : "not ready")}.`);
+      const detail = (failed?.detail ?? (failed?.status === "unknown" ? "not verified" : "not ready")).replace(/\.+$/, "");
+      parts.push(`${STEP_LABELS[first]}: ${detail}.`);
       const later = readinessStagePlan(record).filter((stage) => stage.status === "not_checked").length;
       if (later > 0) parts.push(`${later} later step${later === 1 ? "" : "s"} not checked.`);
     } else {
@@ -173,21 +174,23 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
             <section className="pw-shared-card" aria-label="Crew setup readiness">
               <div className="pw-account-head">
                 <h3>Reviewer · Crew setup</h3>
-                <TonePill tone="wait" label="Not wired yet" />
+                <TonePill tone="good" label="Same record" />
               </div>
               <p>
-                Crew setup still reads engine status directly; it is not wired to this readiness record in this build. When wired, this
-                card will show the same failure, timestamp, role capability and next action as Settings, and keep the unsent draft.
+                {candidate
+                  ? <>Crew setup reads this same record through the shared readiness hook. A role assigned to {candidate.name} shows {status.label}{first ? ` at ${STEP_LABELS[first]}` : ""} with the action above; the unsent draft is kept and roles on other providers continue.</>
+                  : "No provider is registered yet."}
               </p>
             </section>
             <section className="pw-shared-card" aria-label="Chat model picker readiness">
               <div className="pw-account-head">
                 <h3>New chat · model picker</h3>
-                <TonePill tone="wait" label="Not wired yet" />
+                <TonePill tone="good" label="Same record" />
               </div>
               <p>
-                The chat picker still reads engine status and model lists directly; it is not wired to this readiness record in this
-                build. When wired, it will keep the failure and its action and never reroute to another provider silently.
+                {candidate
+                  ? <>The chat picker reads this same record: {candidate.name} is listed as {status.label}{first ? ` (${STEP_LABELS[first]})` : ""} with the same action. Orbyn never reroutes to another provider silently.</>
+                  : "No provider is registered yet."}
               </p>
             </section>
           </div>
@@ -212,8 +215,7 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
         <p>
           The record carries runtime source, version, execution host, last probe, first failing step and role capabilities. One
           in-flight probe is shared across views; late responses for a previous account are discarded after an account change.
-          Installed alone never reads Ready. Settings and this page read the same endpoint and cache; Crew setup and the chat picker
-          are not wired to it in this build.
+          Installed alone never reads Ready. Settings, this page, Crew setup and the chat picker read the same endpoint and cache.
         </p>
       </Callout>
       <p className="pw-muted">

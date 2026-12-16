@@ -5,7 +5,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { NativeButton } from "../../../ui/native";
 import { CodeModeSetting } from "../../codemode";
-import { api } from "../api";
+import { api, ApiFailure } from "../api";
 import { EngineHostCard } from "../engineHost/HostCard";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { NativeSessions } from "../maintenance/NativeSessions";
@@ -72,7 +72,7 @@ export function RuntimeExtras({ engine, store, onRecheck, onRemoved }: RuntimeEx
           onConfirm={async () => {
             if (instance) {
               const reason = await store.save(store.raw.filter((value) => (value as { id?: string } | null)?.id !== instance.id));
-              if (reason) throw new Error(reason);
+              if (reason) throw new ApiFailure("invalid_input", reason, 400);
             } else {
               await api.removeCustomEngine(engine.id);
             }

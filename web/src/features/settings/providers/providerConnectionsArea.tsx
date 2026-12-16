@@ -7,6 +7,7 @@ import { useEngineModels } from "../../../product/state/modelStore";
 import { CopyCommand } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { NativeButton, ToggleSwitch } from "../../../ui/native";
+import { ApiFailure } from "../api";
 import { AntigravityCard } from "./antigravity/AntigravityCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
 import { ClaudeRouterTokenRow } from "./claude/ClaudeRouterTokenRow";
@@ -189,7 +190,7 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
           onClose={() => setConfirming(false)}
           onConfirm={async () => {
             const reason = await store.save(store.raw.filter((value) => (value as { id?: string } | null)?.id !== instance.id));
-            if (reason) throw new Error(reason);
+            if (reason) throw new ApiFailure("invalid_input", reason, 400);
             await refreshEngines();
             pushToast(`${account.name} removed`);
             setConfirming(false);
@@ -302,36 +303,38 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
       {limited ? (
         <Callout title="This adapter declares no login">
           <p>
-            This adapter reports no authentication state and no native login, so Orbyn shows no Sign in action and no accounts.
-            Locate executable and Recheck remain in the Runtime area because the adapter is external.
+            This adapter reports no authentication state and no native login, so Orbyn shows no Sign in action and no native-login
+            methods. Named accounts added for it stay listed here with their endpoint and credential; Locate executable and Recheck
+            remain in the Runtime area because the adapter is external.
           </p>
         </Callout>
-      ) : (
+      ) : null}
+      {!limited && (instances.length > 0 || family === "opencode") ? (
+        <Callout title="Accounts are separate choices">
+          <p>
+            The same model ID on two accounts can expose different variants, controls and prices. Orbyn keys capabilities by
+            account, backend, endpoint, model and configuration generation; switching accounts never copies a default, variant or price.
+          </p>
+        </Callout>
+      ) : null}
+      <h3 className="pw-h">Accounts</h3>
+      {accountEngines.length === 0 ? <p className="pw-muted">No account is recorded yet.</p> : null}
+      {accountEngines.map((account) => {
+        const instance = instances.find((candidate) => candidate.id === account.id) ?? null;
+        return (
+          <AccountRow
+            key={account.id}
+            account={account}
+            base={engine}
+            instance={instance}
+            store={store}
+            onEdit={() => onEditInstance(account.id)}
+            inUse={inUse}
+          />
+        );
+      })}
+      {limited ? null : (
         <>
-          {instances.length > 0 || family === "opencode" ? (
-            <Callout title="Accounts are separate choices">
-              <p>
-                The same model ID on two accounts can expose different variants, controls and prices. Orbyn keys capabilities by
-                account, backend, endpoint, model and configuration generation; switching accounts never copies a default, variant or price.
-              </p>
-            </Callout>
-          ) : null}
-          <h3 className="pw-h">Accounts</h3>
-          {accountEngines.length === 0 ? <p className="pw-muted">No account is recorded yet.</p> : null}
-          {accountEngines.map((account) => {
-            const instance = instances.find((candidate) => candidate.id === account.id) ?? null;
-            return (
-              <AccountRow
-                key={account.id}
-                account={account}
-                base={engine}
-                instance={instance}
-                store={store}
-                onEdit={() => onEditInstance(account.id)}
-                inUse={inUse}
-              />
-            );
-          })}
           <SignInSection
             engine={engine}
             onRecheck={onRecheck}

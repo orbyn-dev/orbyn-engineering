@@ -1,4 +1,5 @@
 /** Settings → Providers → Runtime: readiness steps, role capabilities, runtime facts and the repair state (frames provider-deepseek, provider-deepseek-repair, provider-antigravity, provider-unknown, provider-narrow). */
+import { CopyCommand } from "../../../ui/controls";
 import { NativeButton } from "../../../ui/native";
 import type { EngineModels, EngineStatus } from "../../../api/types";
 import {
@@ -133,7 +134,7 @@ function LimitedRuntime({ engine, record, matrix, callbacks }: {
         <div className="pw-cap"><small>Stop</small><b>{rolePill(caps.stop)}</b></div>
         <div className="pw-cap"><small>Resume</small><b>{rolePill(caps.resume)}</b></div>
         <div className="pw-cap"><small>Skills</small><b>{rolePill(caps.skills)}</b></div>
-        <div className="pw-cap"><small>Readback</small><b><TonePill tone={declaredReadback === "None" ? "muted" : "good"} label={declaredReadback} /></b></div>
+        <div className="pw-cap"><small>Readback</small><b><TonePill tone={declaredReadback === "Confirmed" ? "good" : declaredReadback === "Unconfirmed" ? "wait" : "muted"} label={declaredReadback} /></b></div>
         <div className="pw-cap"><small>Billing mode</small><b><TonePill tone={billing === "Unknown" ? "muted" : "good"} label={billing} /></b></div>
         <div className="pw-cap"><small>Usage</small><b><TonePill tone="muted" label="Unavailable" /></b></div>
       </div>
@@ -252,15 +253,20 @@ export function RuntimeArea(props: RuntimeAreaProps) {
       </Callout>
       <h3 className="pw-h">Runtime</h3>
       <Facts items={[
-        ["Version", record?.runtime.version ?? engine.version ?? "Unknown"],
+        ["Version", engine.version ?? record?.runtime.version ?? "Unknown"],
         ["Execution host", record ? (record.host === "local" ? "Local service · this Mac" : record.host) : "Local service · this Mac"],
         ["Profile", engine.instance_of ? (record?.profile ?? engine.id) : record?.runtime.source === "bundled" ? "Orbyn-owned ACP profile, preserved across upgrades" : "Default profile"],
         ["Runtime source", record ? runtimeSourceText(record) : "Not read yet"],
         ["Last probe", record ? `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""} · ${evidenceText(record)}` : "Not read yet"],
         ["Auth", authText(engine, record)],
         ...(record?.runtime.path ? [["Executable", shortenHome(record.runtime.path)] as const] : []),
-        ...(engine.compatibility ? [["Compatibility", engine.compatibility.message] as const] : []),
       ]} />
+      {engine.sign_in_command ? (
+        <div className="pw-row-actions">
+          <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
+          <span className="pw-muted">Orbyn shows the provider’s own sign-in command and never runs it.</span>
+        </div>
+      ) : null}
       {engine.update_command || engine.compatibility?.recommended_command ? (
         <div className="pw-row-actions">
           <span className="pw-muted">An update is applied through the installer that owns this binary; no engine is reinstalled for an authentication failure.</span>

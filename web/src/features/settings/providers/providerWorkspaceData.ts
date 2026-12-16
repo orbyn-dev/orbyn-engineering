@@ -221,22 +221,40 @@ export function useProviderUsage(engine: EngineStatus | null, enabled: boolean) 
   const family = engine ? familyOf(engine) : "";
   const state = useAsync<ProviderUsageData>(
     `provider-usage:${engine?.id ?? "none"}:${family}`,
-    async (signal) => {
+    async (signal, context) => {
       if (!engine) throw new Error("No provider selected.");
-      const all = await api.usage(7, signal);
+      const all = context.force ? await api.refreshUsage(7) : await api.usage(7, signal);
       const self = all.devices?.find((device) => device.is_self);
-      const report = self && all.selected_device !== self.device_id ? await api.usage(7, signal, self.device_id) : all;
+      const report = self && all.selected_device !== self.device_id
+        ? (context.force ? await api.refreshUsage(7, self.device_id) : await api.usage(7, signal, self.device_id))
+        : all;
       const row = report.engines.find((entry) => entry.engine === engine.id) ?? report.engines.find((entry) => entry.engine === family);
-      let tokenTotal = 0; let input = 0; let cacheRead = 0; let cacheWrite = 0; let unpriced = 0;
+      let tokenTotal = 0; let input = 0; let cacheRead = 0; let cacheWrite = 0; let unpriced = 0; let unknown = 0;
+      let modelEstimated: number | null = null; let modelEstimatedCurrency: string | null = null;
+      let modelReported: number | null = null; let modelReportedCurrency: string | null = null;
       for (const model of row?.models ?? []) {
         input += model.input_tokens;
         cacheRead += model.cache_read_tokens;
         cacheWrite += model.cache_write_tokens;
         tokenTotal += model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens;
         unpriced += model.unpriced_tokens;
+        unknown += model.unknown_tokens ?? 0;
+        if (model.estimated_cost !== null && model.estimated_cost !== undefined) {
+          modelEstimated = (modelEstimated ?? 0) + model.estimated_cost;
+          modelEstimatedCurrency = modelEstimatedCurrency ?? model.cost_currency ?? null;
+        }
+        if (model.reported_cost !== undefined && model.reported_cost !== null) {
+          modelReported = (modelReported ?? 0) + model.reported_cost;
+          modelReportedCurrency = modelReportedCurrency ?? model.reported_currency ?? null;
+        }
       }
+      // The service may aggregate cost on the engine row; when it does not, the model rows are the same evidence.
+      const estimatedCost = row?.estimated_cost ?? modelEstimated;
+      const estimatedCurrency = row?.cost_currency ?? modelEstimatedCurrency;
+      const reportedCost = row?.reported_cost ?? modelReported;
+      const reportedCurrency = row?.reported_currency ?? modelReportedCurrency;
       const denominator = input + cacheRead + cacheWrite;
-      const limits = await api.limits(false, signal).catch(() => null);
+      const limits = await api.limits(context.force, signal).catch(() => null);
       const own = limits?.engines.find((entry) => entry.engine === engine.id) ?? limits?.engines.find((entry) => entry.engine === family) ?? null;
       const unavailable = limits?.unavailable.find((entry) => entry.engine === engine.id || entry.engine === family) ?? null;
       return {
@@ -245,13 +263,13 @@ export function useProviderUsage(engine: EngineStatus | null, enabled: boolean) 
         scannedAt: report.scanned_at,
         measuredTokens: row && row.models.length > 0 ? tokenTotal : null,
         cacheHitPct: denominator > 0 ? Math.round((cacheRead / denominator) * 100) : null,
-        unknownTokens: row?.unknown_tokens ?? 0,
+        unknownTokens: row?.unknown_tokens ?? unknown,
         unpricedTokens: unpriced,
         modelNames: (row?.models ?? []).map((model) => model.model ?? "Unknown model"),
-        reportedCost: row?.reported_cost ?? null,
-        estimatedCost: row?.estimated_cost ?? null,
-        reportedCurrency: row?.reported_currency ?? null,
-        estimatedCurrency: row?.cost_currency ?? null,
+        reportedCost,
+        estimatedCost,
+        reportedCurrency,
+        estimatedCurrency,
         coverage: row?.coverage ?? [],
         limits: own ? {
           windows: own.windows.map((entry) => ({ label: entry.label, used_percent: entry.used_percent, resets_at: entry.resets_at })),
@@ -364,6 +382,8 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
     actions.add("recheck");
   }
   if (source === "bundled") actions.delete("locate_executable");
+  // External providers can pick a path whenever a step fails; a ready provider shows Locate in the Runtime callout.
+  if (source === "external" && record.first_failing_step) actions.add("locate_executable");
   if (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(engine ? familyOf(engine) : "")) {
     actions.delete("sign_in");
   }
