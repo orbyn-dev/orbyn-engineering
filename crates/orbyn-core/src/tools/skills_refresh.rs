@@ -12,13 +12,14 @@ mod validate;
 mod walk;
 
 #[cfg(test)]
+mod pin_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;
 
 use crate::error::Result;
 
-pub(crate) use fetch::SkillLibraryFetcher;
 pub use store::SkillLibraryStore;
 pub use types::{
     LIBRARY_CACHE_DIR, SkillLibraryCurrent, SkillLibraryRefresh, SkillLibraryRefreshOutcome,
