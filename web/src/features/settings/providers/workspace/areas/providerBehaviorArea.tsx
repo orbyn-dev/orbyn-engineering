@@ -251,25 +251,6 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
             ]} />
           ) : null}
 
-          <h3 className="pw-h">Selection layers</h3>
-          <div className="pw-table-wrap">
-            <table className="pw-table pw-behavior-table" aria-label="Selection layers">
-              <thead>
-                <tr><th scope="col">Layer</th><th scope="col">Applied</th><th scope="col">Selection</th><th scope="col">Note</th></tr>
-              </thead>
-              <tbody>
-                {view.layers.map((layer) => (
-                  <tr key={layer.layer}>
-                    <th scope="row"><b>{LAYER_LABEL[layer.layer] ?? layer.layer}</b></th>
-                    <td><TonePill tone={layer.applied ? "good" : "muted"} label={layer.applied ? "Applied" : "Not applied"} /></td>
-                    <td>{layer.selection ? `${layer.selection.model || "no model"}${layer.selection.effort?.id ? ` · ${layer.selection.effort.id}` : ""}` : "—"}</td>
-                    <td>{layer.note ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
           <h3 className="pw-h">Requested, sent and confirmed</h3>
           <div className="pw-table-wrap">
             <table className="pw-table pw-behavior-table" aria-label="Requested, sent and confirmed values">
@@ -295,6 +276,25 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
             absent until a turn has run. Confirmed follows the engine’s declared readback; Unconfirmed means the provider did not report the
             applied value. {view.notes && view.notes.length > 0 ? `Service notes: ${view.notes.join(" ")}` : ""}
           </p>
+
+          <h3 className="pw-h">Selection layers</h3>
+          <div className="pw-table-wrap">
+            <table className="pw-table pw-behavior-table" aria-label="Selection layers">
+              <thead>
+                <tr><th scope="col">Layer</th><th scope="col">Applied</th><th scope="col">Selection</th><th scope="col">Note</th></tr>
+              </thead>
+              <tbody>
+                {view.layers.map((layer) => (
+                  <tr key={layer.layer}>
+                    <th scope="row"><b>{LAYER_LABEL[layer.layer] ?? layer.layer}</b></th>
+                    <td><TonePill tone={layer.applied ? "good" : "muted"} label={layer.applied ? "Applied" : "Not applied"} /></td>
+                    <td>{layer.selection ? `${layer.selection.model || "no model"}${layer.selection.effort?.id ? ` · ${layer.selection.effort.id}` : ""}` : "—"}</td>
+                    <td>{layer.note ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
           {unavailable.length > 0 ? (
             <Callout
