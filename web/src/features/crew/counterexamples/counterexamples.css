@@ -22,7 +22,7 @@
 .ce-pill.is-warn { background: var(--color-warnSoft, var(--color-rowHover)); color: var(--color-warnText); }
 .ce-pill.is-ok { background: var(--color-successSoft, var(--color-rowHover)); color: var(--color-successText, var(--color-text)); }
 .ce-pill.is-idle { background: var(--color-rowHover); color: var(--color-muted); }
-.ce-title { font-size: 16.5px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; margin: 9px 0 4px; color: var(--color-text); }
+.ce-title { font-size: var(--text-title); font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; margin: 9px 0 4px; color: var(--color-text); }
 .ce-lede { font-size: var(--text-body); line-height: 1.6; color: var(--color-text); margin: 0 0 10px; }
 .ce-note { font-size: var(--text-meta); line-height: 1.55; color: var(--color-muted); margin: 8px 0 0; }
 .ce-note.is-warn { color: var(--color-warnText); }
