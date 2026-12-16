@@ -27,8 +27,8 @@ mod workers;
 use jobs::{JobTrack, fold_jobs};
 #[allow(unused_imports)]
 pub(crate) use monitor::{ProgressScan, QuietPolicy, notice_of_progress, scan_progress};
-pub(crate) use tasks::task_verification;
 use tasks::step_passed;
+pub(crate) use tasks::task_verification;
 use workers::{attempt_group, bot_role, channel_group, group_rank, mode_of};
 
 /// How many events of each thread the read folds. A longer history keeps its newest page.
