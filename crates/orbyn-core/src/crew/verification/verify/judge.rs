@@ -346,7 +346,8 @@ impl Core {
                     .is_ok_and(|out| out.is_empty());
             self.store_checks_gate(task, key, &run_id, &verdict, attributable)?;
             if attributable {
-                self.apply_feature_checks(&task.id, &verdict).map_err(internal)?;
+                self.apply_feature_checks(&task.id, &verdict)
+                    .map_err(internal)?;
             }
         }
         Ok(verdict)

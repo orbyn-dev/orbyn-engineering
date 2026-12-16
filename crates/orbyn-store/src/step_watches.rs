@@ -202,7 +202,11 @@ pub(super) fn pause_bound(tx: &Transaction<'_>, thread: &str) -> Result<()> {
 
 /// A watch id belongs to exactly one head. The generation check and this
 /// projection commit together, so a stopped watch cannot publish a late result.
-fn project_failure(tx: &Transaction<'_>, card: &StepWatch, affected: &[String]) -> Result<Option<AlwaysOnObservation>> {
+fn project_failure(
+    tx: &Transaction<'_>,
+    card: &StepWatch,
+    affected: &[String],
+) -> Result<Option<AlwaysOnObservation>> {
     use super::crew_always_on::UpsertObservationParams;
     use orbyn_contracts::{AlwaysOnObservationKind, AlwaysOnObservationStatus as Status};
     let Some(head) = card.head.as_deref() else {
@@ -342,7 +346,8 @@ impl Store {
         row: Observation,
         crew: Option<&[String]>,
     ) -> Result<StepWatch> {
-        self.record_step_and_observation(row, crew).map(|(card, _)| card)
+        self.record_step_and_observation(row, crew)
+            .map(|(card, _)| card)
     }
 
     pub fn record_step_and_observation(

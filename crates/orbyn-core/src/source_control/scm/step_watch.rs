@@ -344,7 +344,9 @@ impl Core {
         if !self.step_polling() {
             return Err(changed());
         }
-        let (card, event) = self.store.record_step_and_observation(row, crew.as_deref())?;
+        let (card, event) = self
+            .store
+            .record_step_and_observation(row, crew.as_deref())?;
         if let Some(event) = event {
             self.route_observation(&event, &[])?;
         }

@@ -293,21 +293,24 @@ impl Store {
             (new_obs_id, input.observed_at.to_owned())
         };
 
-        Ok((AlwaysOnObservation {
-            id,
-            project_id: input.project_id.to_owned(),
-            kind: input.kind,
-            source_key: input.source_key.to_owned(),
-            revision: input.revision.to_owned(),
-            dedup_key: input.dedup_key.to_owned(),
-            summary: input.summary.to_owned(),
-            affected_decision_ids: input.affected_decision_ids.to_vec(),
-            evidence_uri: input.evidence_uri.map(str::to_owned),
-            status: input.status,
-            first_seen_at,
-            last_seen_at: input.observed_at.to_owned(),
-            resolved_at,
-        }, changed))
+        Ok((
+            AlwaysOnObservation {
+                id,
+                project_id: input.project_id.to_owned(),
+                kind: input.kind,
+                source_key: input.source_key.to_owned(),
+                revision: input.revision.to_owned(),
+                dedup_key: input.dedup_key.to_owned(),
+                summary: input.summary.to_owned(),
+                affected_decision_ids: input.affected_decision_ids.to_vec(),
+                evidence_uri: input.evidence_uri.map(str::to_owned),
+                status: input.status,
+                first_seen_at,
+                last_seen_at: input.observed_at.to_owned(),
+                resolved_at,
+            },
+            changed,
+        ))
     }
 
     pub fn resolve_always_on_observation(
