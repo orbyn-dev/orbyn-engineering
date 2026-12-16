@@ -4,6 +4,7 @@ pub mod acp_registry;
 pub mod antigravity;
 pub(crate) mod attention;
 pub(crate) mod cursor_usage;
+pub mod deepseek;
 pub mod driver;
 pub mod earlier;
 pub mod engines;

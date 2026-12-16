@@ -162,7 +162,7 @@ In this repository at `aa909eee`:
 
 | Already there | Where |
 | --- | --- |
-| Drivers for Claude (native), Codex (app-server), ACP (OpenCode, Cursor, Kimi, Copilot, DeepSeek (`dsh --profile acp`) and others), AG-UI and terminal, all normalised to `EngineEvent` | `crates/orbyn-core/src/agents/driver/` |
+| Drivers for Claude (native), Codex (app-server), ACP (OpenCode, Cursor, Kimi, Copilot, DeepSeek (bundled runtime, `--profile acp`) and others), AG-UI and terminal, all normalised to `EngineEvent` | `crates/orbyn-core/src/agents/driver/` |
 | Orbyn MCP served to every engine, including ACP agents through a stdio bridge | `tools/mcp/`, `agents/acp_mcp_bridge.rs` |
 | `orbyn_delegate_task` with an `engine` field: one engine can already start a thread on another | `conversation/automations.rs:742`, `orbyn-contracts/src/automations.rs:194` |
 | `orbyn_thread_send`, `orbyn_thread_wait`, `orbyn_thread_read`, `orbyn_orchestrator_capabilities`, `orbyn_worktree_handoff` | `tools/mcp/tools/definitions.rs` |

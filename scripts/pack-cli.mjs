@@ -4,7 +4,7 @@
 // Usage: node scripts/pack-cli.mjs <target> <out-dir>
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +20,12 @@ export function packCli({ target, binaries, build, out }) {
     for (const program of ["orbyn", "orbynd"]) {
       cpSync(join(binaries, `${program}${suffix}`), join(stage, `${program}${suffix}`));
     }
-    for (const folder of ["ui", "library"]) {
+    for (const folder of ["ui", "library", "deepseek"]) {
+      if (!existsSync(join(build, folder))) continue;
       cpSync(join(build, folder), join(stage, folder), { recursive: true });
+    }
+    if (process.env.ORBYN_REQUIRE_DEEPSEEK === "1" && !existsSync(join(build, "deepseek", "runtime.json"))) {
+      throw new Error("No bundled DeepSeek runtime was staged in build/deepseek; run scripts/deepseek/build-runtime.mjs first (see UPSTREAM.md).");
     }
     mkdirSync(out, { recursive: true });
     const archive = join(out, `orbyn-cli-${target}.tar.gz`);
