@@ -173,9 +173,7 @@ fn monitoring_block(context: &str) -> Option<(&str, usize, String)> {
         return None;
     }
     let at = header_attribute(header, "at")?.to_owned();
-    if crate::util::parse_time(&at).is_none() {
-        return None;
-    }
+    crate::util::parse_time(&at)?;
     Some((block, count, at))
 }
 
