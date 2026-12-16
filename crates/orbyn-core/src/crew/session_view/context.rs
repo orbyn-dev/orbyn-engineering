@@ -4,7 +4,9 @@
 //! levels. This read keeps only that metadata, capped and redacted; it never reads a file body,
 //! prompt text, hidden context or credentials.
 
-use orbyn_contracts::{AgUiEvent, SessionContext, SessionContextSource, ThreadEvent};
+use orbyn_contracts::{
+    AgUiEvent, SessionContext, SessionContextAttempt, SessionContextSource, ThreadEvent,
+};
 use serde_json::Value;
 
 use crate::crew::guard::redact;
@@ -61,49 +63,135 @@ fn source(value: &Value) -> Option<SessionContextSource> {
     })
 }
 
-/// The newest well-formed `context.injection` record in `events`, if any. A malformed record is
-/// ignored rather than partially reported, and older records are never merged in.
-pub(super) fn latest_context(events: &[ThreadEvent]) -> Option<SessionContext> {
-    let row = events
+/// Most earlier context-injection attempts kept in `SessionContext.attempts`.
+const MAX_ATTEMPTS: usize = 5;
+
+fn count(value: &Value, key: &str) -> u32 {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .and_then(|items| u32::try_from(items.len()).ok())
+        .unwrap_or(0)
+}
+
+fn digest_of(sources: &[SessionContextSource], kind: &str) -> Option<String> {
+    sources
         .iter()
-        .rev()
-        .find(|row| matches!(&row.event, AgUiEvent::Custom { name, .. } if name == EVENT))?;
+        .find(|source| source.kind == kind)
+        .and_then(|source| source.version.clone())
+}
+
+/// Parse one `context.injection` event into the latest record plus its bounded attempt summary.
+/// Malformed records (missing/invalid sources, non-array instructions, wrong field types) return
+/// `None`; nothing is partially reported.
+fn parse_record(row: &ThreadEvent) -> Option<(SessionContext, SessionContextAttempt)> {
     let AgUiEvent::Custom { value, .. } = &row.event else {
         return None;
     };
-    let sources = value.get("sources").and_then(Value::as_array)?;
+    let sources_value = value.get("sources").and_then(Value::as_array)?;
     let instructions = value.get("instructions");
     let restore = value.get("restore");
-    Some(SessionContext {
+    let sources: Vec<SessionContextSource> = sources_value
+        .iter()
+        .filter_map(source)
+        .take(MAX_SOURCES)
+        .collect();
+    let attempt_id = text(value, "attempt").or_else(|| row.run_id.clone());
+    let engine = text(value, "engine");
+    let context_sent = value
+        .get("context_sent")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let after_compaction = value
+        .get("after_compaction")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let instructions_state = instructions.and_then(|item| text(item, "state"));
+    let instructions_complete = instructions
+        .and_then(|item| item.get("complete"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let omitted = instructions
+        .map(|item| names(item, "omitted"))
+        .unwrap_or_default();
+    let required_restored = restore
+        .map(|item| names(item, "required_restored"))
+        .unwrap_or_default();
+    let (added_count, changed_count, removed_count) = match instructions {
+        Some(item) => (
+            count(item, "added"),
+            count(item, "changed"),
+            count(item, "removed"),
+        ),
+        None => (0, 0, 0),
+    };
+    let attempt = SessionContextAttempt {
+        attempt_id: attempt_id.clone(),
+        at: row.ts.clone(),
+        engine: engine.clone(),
+        context_sent,
+        after_compaction,
+        instructions_state: instructions_state.clone(),
+        instructions_complete,
+        added_count,
+        changed_count,
+        removed_count,
+        omitted: omitted.clone(),
+        required_restored: required_restored.clone(),
+        source_count: u32::try_from(sources.len()).unwrap_or(u32::MAX),
+        brief_digest: digest_of(&sources, "brief"),
+        inventory_digest: digest_of(&sources, "skills"),
+    };
+    let context = SessionContext {
         at: row.ts.clone(),
         schema: value.get("schema").and_then(Value::as_u64).unwrap_or(1) as u32,
-        attempt_id: text(value, "attempt").or_else(|| row.run_id.clone()),
-        engine: text(value, "engine"),
-        context_sent: value
-            .get("context_sent")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        after_compaction: value
-            .get("after_compaction")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        instructions_state: instructions.and_then(|item| text(item, "state")),
-        instructions_complete: instructions
-            .and_then(|item| item.get("complete"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        omitted: instructions
-            .map(|item| names(item, "omitted"))
-            .unwrap_or_default(),
-        required_restored: restore
-            .map(|item| names(item, "required_restored"))
-            .unwrap_or_default(),
-        sources: sources
-            .iter()
-            .filter_map(source)
-            .take(MAX_SOURCES)
-            .collect(),
-    })
+        attempt_id,
+        engine,
+        context_sent,
+        after_compaction,
+        instructions_state,
+        instructions_complete,
+        omitted,
+        required_restored,
+        sources,
+        attempts: Vec::new(),
+        history_complete: false,
+        attempts_omitted: 0,
+    };
+    Some((context, attempt))
+}
+
+/// The newest well-formed `context.injection` record in `events`, if any, plus the thread's own
+/// newest five earlier attempts (oldest first; never merged across threads or workers). A malformed
+/// latest record makes the context unavailable rather than partially reported; malformed earlier
+/// records are skipped in the history. `history_complete` is true only when the event tail reaches
+/// the thread's first event.
+pub(super) fn latest_context(events: &[ThreadEvent]) -> Option<SessionContext> {
+    let latest = events
+        .iter()
+        .rev()
+        .find(|row| matches!(&row.event, AgUiEvent::Custom { name, .. } if name == EVENT))?;
+    let (mut context, _) = parse_record(latest)?;
+    let mut attempts_newest_first = Vec::new();
+    let mut attempts_omitted = 0u32;
+    for row in events.iter().rev() {
+        if !matches!(&row.event, AgUiEvent::Custom { name, .. } if name == EVENT) {
+            continue;
+        }
+        let Some((_, attempt)) = parse_record(row) else {
+            continue;
+        };
+        if attempts_newest_first.len() < MAX_ATTEMPTS {
+            attempts_newest_first.push(attempt);
+        } else {
+            attempts_omitted = attempts_omitted.saturating_add(1);
+        }
+    }
+    attempts_newest_first.reverse();
+    context.attempts = attempts_newest_first;
+    context.attempts_omitted = attempts_omitted;
+    context.history_complete = events.first().is_none_or(|row| row.seq <= 1);
+    Some(context)
 }
 
 #[cfg(test)]
@@ -227,5 +315,131 @@ mod tests {
                 .as_deref()
                 .is_some_and(|origin| origin.chars().count() <= MAX_CHARS)
         );
+    }
+    fn attempt_record(index: usize) -> Value {
+        let added: Vec<String> = (0..index).map(|n| format!("added-{n}")).collect();
+        let changed = vec!["changed-0".to_owned()];
+        let removed = vec!["removed-0".to_owned()];
+        serde_json::json!({
+            "schema": 1,
+            "attempt": format!("run-{index}"),
+            "engine": format!("alpha-{index}"),
+            "sources": [
+                { "kind": "instruction", "name": "AGENTS.md", "origin": "repo", "version": "agents", "bytes": 10, "evidence": "included_by_orbyn" },
+                { "kind": "brief", "name": "attempt_brief", "origin": "person", "version": format!("brief-{index}"), "bytes": 10, "evidence": "included_by_orbyn" },
+                { "kind": "skills", "name": "selected_skills", "origin": "skills_inventory", "version": format!("inv-{index}"), "count": 2, "evidence": "selected" }
+            ],
+            "instructions": {
+                "state": "complete",
+                "complete": true,
+                "added": added,
+                "changed": changed,
+                "removed": removed,
+                "omitted": ["docs/skip.md"]
+            },
+            "context_sent": true,
+            "after_compaction": index % 2 == 0,
+            "restore": { "required_restored": ["instructions", "worker_plan"] }
+        })
+    }
+
+    #[test]
+    fn newest_five_attempts_are_summarized_oldest_first_with_counts_and_digests() {
+        let events: Vec<ThreadEvent> = (0..7)
+            .map(|index| {
+                at(
+                    index as i64 + 1,
+                    &format!("2026-12-16T10:0{index}:00Z"),
+                    attempt_record(index),
+                )
+            })
+            .collect();
+        let context = latest_context(&events).expect("the latest attempt");
+        assert_eq!(context.attempt_id.as_deref(), Some("run-6"));
+        assert_eq!(context.engine.as_deref(), Some("alpha-6"));
+        assert!(context.after_compaction);
+        assert!(
+            context.history_complete,
+            "the tail starts at the first event"
+        );
+        assert_eq!(
+            context.attempts_omitted, 2,
+            "two older valid attempts are not listed"
+        );
+        let ids: Vec<&str> = context
+            .attempts
+            .iter()
+            .map(|attempt| attempt.attempt_id.as_deref().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["run-2", "run-3", "run-4", "run-5", "run-6"]);
+        let oldest = &context.attempts[0];
+        assert_eq!(oldest.at, "2026-12-16T10:02:00Z");
+        assert_eq!(oldest.engine.as_deref(), Some("alpha-2"));
+        assert_eq!(oldest.added_count, 2);
+        assert_eq!(oldest.changed_count, 1);
+        assert_eq!(oldest.removed_count, 1);
+        assert_eq!(oldest.source_count, 3);
+        assert_eq!(oldest.brief_digest.as_deref(), Some("brief-2"));
+        assert_eq!(oldest.inventory_digest.as_deref(), Some("inv-2"));
+        assert_eq!(oldest.omitted, vec!["docs/skip.md".to_owned()]);
+        assert_eq!(
+            oldest.required_restored,
+            vec!["instructions".to_owned(), "worker_plan".to_owned()]
+        );
+        assert!(
+            oldest.after_compaction,
+            "index 2 records the after-compaction flag"
+        );
+        assert!(oldest.context_sent);
+        let newest = context.attempts.last().unwrap();
+        assert_eq!(newest.attempt_id.as_deref(), Some("run-6"));
+        assert_eq!(
+            newest.brief_digest,
+            context
+                .sources
+                .iter()
+                .find(|s| s.kind == "brief")
+                .and_then(|s| s.version.clone())
+        );
+    }
+
+    #[test]
+    fn truncated_tail_is_marked_incomplete_and_malformed_older_records_are_skipped() {
+        // A synthetic tail that starts at seq 100: events before it are outside the read window.
+        let events = [
+            at(100, "2026-12-16T10:00:00Z", attempt_record(0)),
+            at(
+                101,
+                "2026-12-16T10:01:00Z",
+                serde_json::json!({ "schema": 1 }),
+            ),
+            at(102, "2026-12-16T10:02:00Z", attempt_record(2)),
+        ];
+        let context = latest_context(&events).expect("the latest valid attempt");
+        assert!(
+            !context.history_complete,
+            "the tail did not reach the first event"
+        );
+        assert_eq!(context.attempts_omitted, 0);
+        let ids: Vec<&str> = context
+            .attempts
+            .iter()
+            .map(|attempt| attempt.attempt_id.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["run-0", "run-2"],
+            "the malformed middle record is skipped"
+        );
+        // A malformed latest record still makes the whole context unavailable (existing rule).
+        let events = [
+            at(1, "2026-12-16T10:00:00Z", attempt_record(0)),
+            at(
+                2,
+                "2026-12-16T10:01:00Z",
+                serde_json::json!({ "schema": 1 }),
+            ),
+        ];
+        assert!(latest_context(&events).is_none());
     }
 }

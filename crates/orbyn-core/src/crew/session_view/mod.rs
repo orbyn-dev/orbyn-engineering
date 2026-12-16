@@ -30,6 +30,7 @@ mod motion;
 mod notices;
 mod questions;
 mod redistribute;
+mod skills;
 mod tasks;
 mod workers;
 mod writes;
@@ -300,18 +301,17 @@ impl Core {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
         );
+        let selected_events = events_by_thread
+            .get(thread_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
 
         Ok(ThreadSessionView {
             thread_id: thread_id.to_owned(),
             project_id: thread.project_id.clone(),
             generated_at: now(),
             goal_acceptance: goal_acceptance(goal.as_ref()),
-            context: latest_context(
-                events_by_thread
-                    .get(thread_id)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]),
-            ),
+            context: latest_context(selected_events),
             questions: question_outline(self, thread_id, &threads_to_read, &task_workers),
             deliverables: deliverable_rows(self, &thread, goal.as_ref()),
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
@@ -320,6 +320,7 @@ impl Core {
             background_jobs: with_ids,
             notices,
             monitoring: (!monitoring.is_empty()).then_some(monitoring),
+            skill_inventory: skills::latest_skill_inventory(selected_events),
         })
     }
 }
