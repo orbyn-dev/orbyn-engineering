@@ -121,7 +121,7 @@ export function WorkflowsDialog({ projectId, pendingSaveName, onClose, onUse, on
   };
   return (
     <>
-      <Dialog title="Workflows" onClose={onClose} className="crew-workflow-dialog crew-workflows-dialog">
+      <Dialog title="Workflows" onClose={onClose} className="crew-workflow-dialog">
         <p className="crew-workflow-dialog-sub">Reusable plans saved in this project.</p>
         {confirmedSave ? <p className="crew-workflow-notice" role="status">Saved workflow “{confirmedSave}”.</p> : null}
         {notice ? <p className="crew-workflow-notice" role="status">{notice}</p> : null}
