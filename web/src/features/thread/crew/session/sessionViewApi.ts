@@ -1,4 +1,5 @@
 import { request } from "../../../../api/client";
+import type { DirectBotMessageEditRequest } from "../../../../generated/DirectBotMessageEditRequest";
 import type { DirectBotMessageRequest } from "../../../../generated/DirectBotMessageRequest";
 import type { DirectBotMessageResponse } from "../../../../generated/DirectBotMessageResponse";
 import type { DirectBotMessagesResponse } from "../../../../generated/DirectBotMessagesResponse";
@@ -46,6 +47,37 @@ export function postDirectBotMessage(
     "POST",
     `/api/crew/threads/${q(threadId)}/bots/${q(botId)}/messages`,
     body,
+    signal,
+  );
+}
+
+/** Edits one queued direct message's prompt while its queue item is still waiting. Person route. */
+export function editDirectBotMessage(
+  threadId: string,
+  botId: string,
+  messageId: string,
+  body: DirectBotMessageEditRequest,
+  signal?: AbortSignal,
+): Promise<DirectBotMessageResponse> {
+  return request<DirectBotMessageResponse>(
+    "PATCH",
+    `/api/crew/threads/${q(threadId)}/bots/${q(botId)}/messages/${q(messageId)}`,
+    body,
+    signal,
+  );
+}
+
+/** Removes one queued direct message before it starts; idempotent by message id. Person route. */
+export function removeDirectBotMessage(
+  threadId: string,
+  botId: string,
+  messageId: string,
+  signal?: AbortSignal,
+): Promise<DirectBotMessageResponse> {
+  return request<DirectBotMessageResponse>(
+    "DELETE",
+    `/api/crew/threads/${q(threadId)}/bots/${q(botId)}/messages/${q(messageId)}`,
+    undefined,
     signal,
   );
 }

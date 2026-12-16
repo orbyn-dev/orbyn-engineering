@@ -379,7 +379,9 @@ const deliverablesSessionRoute = {
     background_jobs: [],
     notices: [],
     // Three selected files as in the design frame: verified, changed and missing; moved/presented are covered by tests.
-    deliverables: sessionFixture.deliverables.filter((deliverable) => ["verified", "changed", "missing"].includes(deliverable.state)),
+    // One selected file plus the full guarantee callout fit the 760 px frame; changed/missing/moved/presented
+    // states are covered by tests and the task-detail frame (presented).
+    deliverables: sessionFixture.deliverables.filter((deliverable) => ["verified"].includes(deliverable.state)),
   },
 };
 // The task-detail frame keeps one worker, one task and one presented deliverable, and lists the task's observed changes.
@@ -399,26 +401,61 @@ const taskDeliverablesSessionRoute = {
     deliverables: sessionFixture.deliverables.filter((deliverable) => deliverable.path.endsWith("keyboard.ts")),
   },
 };
-// The guarantee frame uses two rows so the guarantee callout fits in the 760 px window.
-const deliverablesGuaranteeRoute = {
-  route: "**/api/crew/threads/t-approval/session",
-  json: {
-    ...sessionFixture,
-    context: null,
-    questions: undefined,
-    workers: [],
-    shared_tasks: [],
-    background_jobs: [],
-    notices: [],
-    deliverables: sessionFixture.deliverables.filter((deliverable) => ["verified"].includes(deliverable.state)),
-  },
-};
 const workerDiffRoute = {
   route: "**/api/threads/w-build/diff*",
   json: [
     { path: "src/features/settings/controls/keyboard.ts", status: "modified", additions: 18, deletions: 4, patch: "" },
     { path: "docs/shared-controls.md", status: "added", additions: 22, deletions: 0, patch: "" },
   ],
+};
+
+// Queue edit/remove fixtures for the direct bot pane (Pass 621): queued rows carry the waiting prompt.
+const directQueuedMessages = [
+  {
+    id: "msg-queued-1", thread_id: "t-approval", project_id: "p-app", bot_id: "build", client_message_id: "cmsg-q1",
+    action: "queue", status: "queued", queued_text: "Focus the dialog when it opens.", task_id: "task-q1",
+    worker_thread_id: null, reason: null, created_at: minutesAgo(4), updated_at: minutesAgo(4),
+  },
+  {
+    id: "msg-queued-2", thread_id: "t-approval", project_id: "p-app", bot_id: "build", client_message_id: "cmsg-q2",
+    action: "queue", status: "queued", queued_text: "Also check Escape returns focus to the trigger.", task_id: "task-q2",
+    worker_thread_id: null, reason: null, created_at: minutesAgo(3), updated_at: minutesAgo(3),
+  },
+  {
+    id: "msg-delivered-1", thread_id: "t-approval", project_id: "p-app", bot_id: "build", client_message_id: "cmsg-d1",
+    action: "steer", status: "delivered", queued_text: null, task_id: "task-d1",
+    worker_thread_id: null, reason: null, created_at: minutesAgo(6), updated_at: minutesAgo(5),
+  },
+];
+const directMessagesRoute = {
+  route: "**/api/crew/threads/t-approval/bots/build/messages",
+  json: { thread_id: "t-approval", bot_id: "build", messages: directQueuedMessages },
+};
+// One message already removed (from another window): the server row is declined with the removal reason and no prompt.
+const directRemovedMessagesRoute = {
+  route: "**/api/crew/threads/t-approval/bots/build/messages",
+  json: {
+    thread_id: "t-approval", bot_id: "build",
+    messages: [
+      directQueuedMessages[0],
+      {
+        id: "msg-removed-1", thread_id: "t-approval", project_id: "p-app", bot_id: "build", client_message_id: "cmsg-r1",
+        action: "queue", status: "declined", queued_text: null, task_id: "task-r1", worker_thread_id: null,
+        reason: "Removed before it started.", created_at: minutesAgo(5), updated_at: minutesAgo(2),
+      },
+      directQueuedMessages[2],
+    ],
+  },
+};
+// Stopped bot with waiting messages: Continue + the queued rows with Edit/Remove (park is deferred and not shown).
+const stoppedBotsRoute = {
+  route: "**/api/crew/threads/t-approval/bots",
+  json: {
+    ...botsFixture,
+    bots: botsFixture.bots.map((bot) => bot.bot_id === "build"
+      ? { ...bot, state: "dormant", status_label: "Stopped · changes kept", queue_depth: 2 }
+      : bot),
+  },
 };
 
 const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
@@ -488,14 +525,6 @@ export const crewSessionFrames = {
     steps: [click("button", "Session panel")],
     wait: 1200,
   },
-  // crew-deliverables-guarantee: two files plus the "What a deliverable guarantees" callout.
-  "crew-deliverables-guarantee": {
-    route: "#/threads/t-approval",
-    scenario: "crew",
-    pre: [deliverablesGuaranteeRoute],
-    steps: [click("button", "Session panel")],
-    wait: 1200,
-  },
   // crew-task-deliverables: task detail lists observed changed files, presents one and removes a presented file.
   "crew-task-deliverables": {
     route: "#/threads/t-approval",
@@ -507,20 +536,36 @@ export const crewSessionFrames = {
     ],
     wait: 1600,
   },
+  // crew-direct-stopped: stopped bot with two waiting messages, queued rows offering Edit/Remove and Continue.
+  "crew-direct-stopped": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, stoppedBotsRoute, workerThreadRoute, workerEventsRoute, directMessagesRoute],
+    steps: [...openBotPane],
+    wait: 1400,
+  },
+  // crew-direct-edit: inline editing of a queued message, prefilled from the waiting prompt, with Save/Cancel.
+  "crew-direct-edit": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute, directMessagesRoute],
+    steps: [...openBotPane, click("button", "Edit queued message: Focus the dialog when it opens.", { prefix: true })],
+    wait: 1400,
+  },
+  // crew-direct-removed: a message already removed elsewhere reads declined with "Removed before it started.".
+  "crew-direct-removed": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute, directRemovedMessagesRoute],
+    steps: [...openBotPane],
+    wait: 1400,
+  },
   // crew-progress-report: the loaded-records "Since previous checkpoint" card in the Explain Timeline tab.
   "crew-progress-report": {
     route: "#/threads/t-approval",
     scenario: "crew",
     pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
     steps: [...openBotPane, click("button", "Explain execution", { prefix: true }), click("tab", "Timeline")],
-    wait: 1400,
-  },
-  // crew-compaction: committed checkpoint whose affected history items read "Not reported by this provider".
-  "crew-compaction": {
-    route: "#/threads/t-approval",
-    scenario: "crew",
-    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
-    steps: [...openBotPane, click("button", "Explain execution", { prefix: true }), click("tab", "Compaction")],
     wait: 1400,
   },
 };

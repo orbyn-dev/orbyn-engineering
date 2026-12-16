@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { botDirectModel, directDraftKey, directStatusCopy, newClientMessageId } from "../directModel";
+import type { DirectBotMessage } from "../../../../../generated/DirectBotMessage";
+import {
+  botDirectModel,
+  directDraftKey,
+  directStatusCopy,
+  isEditableQueuedMessage,
+  mergeConfirmedMessage,
+  newClientMessageId,
+  REMOVED_BEFORE_START_REASON,
+} from "../directModel";
 
 describe("direct bot model", () => {
   it("offers steer with explicit queue and Stop while a bot is running", () => {
@@ -63,5 +72,33 @@ describe("direct bot model", () => {
     const second = newClientMessageId();
     expect(first).toMatch(/^cmsg-/);
     expect(first).not.toBe(second);
+  });
+});
+
+describe("queued message helpers", () => {
+  const message = (over: Partial<DirectBotMessage> = {}): DirectBotMessage => ({
+    id: "m-q1", thread_id: "lead", project_id: "p1", bot_id: "U2", client_message_id: "cmsg-q1",
+    action: "queue", status: "queued", queued_text: "Original prompt", task_id: "task-q1",
+    worker_thread_id: null, reason: null, created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:00:00Z", ...over,
+  });
+
+  it("marks only a queued row with a readable waiting prompt as editable", () => {
+    expect(isEditableQueuedMessage(message())).toBe(true);
+    expect(isEditableQueuedMessage(message({ queued_text: null }))).toBe(false);
+    expect(isEditableQueuedMessage(message({ queued_text: "   " }))).toBe(false);
+    expect(isEditableQueuedMessage(message({ status: "accepted" }))).toBe(false);
+    expect(isEditableQueuedMessage(message({ status: "delivered", queued_text: "old" }))).toBe(false);
+    expect(isEditableQueuedMessage(message({ status: "declined", reason: REMOVED_BEFORE_START_REASON, queued_text: null }))).toBe(false);
+  });
+
+  it("merges a server-confirmed copy over the polled row by timestamp, letting a newer polled state win", () => {
+    const polled = message({ updated_at: "2026-12-16T10:00:00Z" });
+    const confirmed = message({ queued_text: "Edited prompt", updated_at: "2026-12-16T10:01:00Z" });
+    expect(mergeConfirmedMessage(polled, confirmed).queued_text).toBe("Edited prompt");
+    // A later polled accepted state supersedes an older queued confirmation.
+    expect(mergeConfirmedMessage(message({ status: "accepted", queued_text: null, updated_at: "2026-12-16T10:02:00Z" }), confirmed).status).toBe("accepted");
+    // Equal timestamps: confirmed wins except when the polled state already moved beyond queued.
+    expect(mergeConfirmedMessage(polled, message({ queued_text: "Same tick edit" })).queued_text).toBe("Same tick edit");
+    expect(mergeConfirmedMessage(message({ status: "delivered", updated_at: confirmed.updated_at }), confirmed).status).toBe("delivered");
   });
 });

@@ -1,5 +1,6 @@
 import type { BotSessionState } from "../../../../generated/BotSessionState";
 import type { DirectBotAction } from "../../../../generated/DirectBotAction";
+import type { DirectBotMessage } from "../../../../generated/DirectBotMessage";
 import type { DirectBotMessageStatus } from "../../../../generated/DirectBotMessageStatus";
 
 /** Which route the bot pane's composer is addressed to. */
@@ -135,6 +136,35 @@ export function directDraftKey(input: {
     input.workerThreadId || "no-session",
     input.attemptId || "no-attempt",
   ].join("|");
+}
+
+/** The reason a removed queued message carries from the service. */
+export const REMOVED_BEFORE_START_REASON = "Removed before it started.";
+
+/**
+ * True only while a queued message is still waiting in the FIFO with its current prompt readable.
+ * A queued row without queued_text has been picked up (or its queue item cannot be read), so it
+ * offers no Edit/Remove controls.
+ */
+export function isEditableQueuedMessage(message: DirectBotMessage): boolean {
+  return message.status === "queued" && typeof message.queued_text === "string" && message.queued_text.trim().length > 0;
+}
+
+/**
+ * Merges a server-confirmed message (from the PATCH/DELETE response) over the polled copy. The
+ * newer timestamp wins; on equal timestamps a non-queued polled state (for example accepted)
+ * supersedes a queued confirmed copy, and otherwise the confirmed copy wins.
+ */
+export function mergeConfirmedMessage(live: DirectBotMessage, confirmed: DirectBotMessage): DirectBotMessage {
+  const liveAt = Date.parse(live.updated_at);
+  const confirmedAt = Date.parse(confirmed.updated_at);
+  if (!Number.isFinite(confirmedAt) || !Number.isFinite(liveAt)) return { ...live, ...confirmed };
+  if (confirmedAt > liveAt) return { ...live, ...confirmed };
+  if (confirmedAt === liveAt) {
+    if (live.status !== "queued" && confirmed.status === "queued") return live;
+    return { ...live, ...confirmed };
+  }
+  return live;
 }
 
 export interface StatusCopy {

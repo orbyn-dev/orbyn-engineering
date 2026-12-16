@@ -2,26 +2,33 @@ import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "r
 import { ApiFailure } from "../../../../api/client";
 import type { BotSessionState } from "../../../../generated/BotSessionState";
 import type { DirectBotAction } from "../../../../generated/DirectBotAction";
+import type { DirectBotMessage } from "../../../../generated/DirectBotMessage";
 import type { DirectBotMessageRequest } from "../../../../generated/DirectBotMessageRequest";
 import { panelOverlays, useLayoutWidth } from "../../../../lib/useLayout";
 import { useConnectionKind } from "../../../../product/state/connection";
 import { Button } from "../../../../ui/controls";
-import { postDirectBotMessage } from "../session/sessionViewApi";
+import { editDirectBotMessage, postDirectBotMessage, removeDirectBotMessage } from "../session/sessionViewApi";
 import { addToChiefDraft } from "./chiefDraft";
 import {
   botDirectModel,
   directActionLabel,
   directDraftKey,
   directStatusCopy,
+  isEditableQueuedMessage,
+  mergeConfirmedMessage,
   newClientMessageId,
+  REMOVED_BEFORE_START_REASON,
   type DirectRecipient,
 } from "./directModel";
 import {
   addDirectFailure,
+  clearQueueEdit,
   directFailureKey,
   getDirectDraft,
+  getQueueEdit,
   removeDirectFailure,
   setDirectDraft,
+  setQueueEdit,
   useDirectDraft,
   useDirectFailures,
   type DirectFailure,
@@ -76,11 +83,49 @@ export function DirectComposer({
   const failures = useDirectFailures(failureStoreKey);
   const deliveries = useDirectMessages(threadId, botId, botState + ":" + (workerThreadId ?? ""));
 
+  // Queue edit/remove state. Nothing is applied to a row until the service answers; confirmed
+  // copies from the PATCH/DELETE response are merged over the polled row by timestamp.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [queueBusy, setQueueBusy] = useState<{ op: "edit" | "remove"; id: string } | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueOverrides, setQueueOverrides] = useState<Record<string, DirectBotMessage>>({});
+
   useEffect(() => {
     setRecipient("direct");
     setNotice(null);
     setSending(false);
+    setEditingId(null);
+    setEditText("");
+    setQueueBusy(null);
+    setQueueError(null);
+    setQueueOverrides({});
   }, [botId, threadId]);
+
+  const effectiveMessages = useMemo(
+    () => deliveries.messages.map((message) => (queueOverrides[message.id] ? mergeConfirmedMessage(message, queueOverrides[message.id]!) : message)),
+    [deliveries.messages, queueOverrides],
+  );
+
+  // An external transition (the queued item started, or another window removed it) closes the
+  // editor. The typed edit is never dropped: it moves into an empty composer draft when possible
+  // and is otherwise kept in the persisted per-message edit draft.
+  useEffect(() => {
+    if (!editingId) return;
+    const row = effectiveMessages.find((message) => message.id === editingId);
+    if (row && isEditableQueuedMessage(row)) return;
+    const pendingEdit = getQueueEdit(editingId);
+    setEditingId(null);
+    setEditText("");
+    if (!pendingEdit) return;
+    if (getDirectDraft(draftKey) === "") {
+      setDirectDraft(draftKey, pendingEdit);
+      clearQueueEdit(editingId);
+      setNotice("The queued message is no longer editable. Your edited text is in the draft.");
+    } else {
+      setNotice("The queued message is no longer editable. Your edited text was kept, and your draft was not changed.");
+    }
+  }, [editingId, effectiveMessages, draftKey]);
 
   const trimmed = draft.trim();
   const chief = recipient === "chief";
@@ -208,10 +253,115 @@ export function DirectComposer({
     if (canSubmit && model.primary) submit(model.primary);
   };
 
-  const serverRows = deliveries.messages
-    .filter((message) => !failures.some((entry) => entry.clientMessageId === message.client_message_id))
-    .slice(-4)
-    .reverse();
+  // Newest four rows, plus any older queued rows so a waiting message's Edit/Remove stays reachable.
+  const serverMessages = effectiveMessages.filter((message) => !failures.some((entry) => entry.clientMessageId === message.client_message_id));
+  const recentRows = serverMessages.slice(-4).reverse();
+  const olderQueued = serverMessages
+    .slice(0, Math.max(0, serverMessages.length - 4))
+    .filter((message) => message.status === "queued")
+    .reverse()
+    .filter((message) => !recentRows.some((row) => row.id === message.id));
+  const serverRows = [...recentRows, ...olderQueued];
+
+  const beginEdit = useCallback((message: DirectBotMessage) => {
+    if (queueBusy || offline || !isEditableQueuedMessage(message)) return;
+    setEditingId(message.id);
+    setEditText(getQueueEdit(message.id) || message.queued_text || "");
+    setQueueError(null);
+  }, [offline, queueBusy]);
+
+  const changeEditText = useCallback((message: DirectBotMessage, text: string) => {
+    setEditText(text);
+    setQueueEdit(message.id, text);
+    setQueueError(null);
+  }, []);
+
+  const cancelEdit = useCallback((messageId: string) => {
+    clearQueueEdit(messageId);
+    setEditingId((current) => (current === messageId ? null : current));
+    setEditText("");
+    setQueueError(null);
+  }, []);
+
+  const saveEdit = useCallback(async (message: DirectBotMessage) => {
+    if (queueBusy || offline) return;
+    const text = editText.trim();
+    if (!text) {
+      setQueueError("Enter a message before saving the edit.");
+      return;
+    }
+    const original = message.queued_text ?? "";
+    setQueueBusy({ op: "edit", id: message.id });
+    setQueueError(null);
+    try {
+      const response = await editDirectBotMessage(threadId, botId, message.id, { text });
+      setQueueOverrides((previous) => ({ ...previous, [message.id]: response.message }));
+      clearQueueEdit(message.id);
+      setEditingId((current) => (current === message.id ? null : current));
+      setEditText("");
+      deliveries.refresh();
+      onRefreshBots?.();
+    } catch (failure) {
+      const api = failure instanceof ApiFailure ? failure : null;
+      const detail = api ? api.message : "Couldn't reach the Orbyn service.";
+      setQueueError("Couldn't save the edit · " + detail);
+      deliveries.refresh();
+      const noLongerEditable = api?.code === "task_busy" || api?.code === "not_found";
+      if (noLongerEditable) {
+        setEditingId((current) => (current === message.id ? null : current));
+        setEditText("");
+        if (text !== original) {
+          if (getDirectDraft(draftKey) === "") {
+            setDirectDraft(draftKey, text);
+            clearQueueEdit(message.id);
+            setNotice("The message was no longer waiting in the queue. Your edited text is in the draft.");
+          } else {
+            setNotice("The message was no longer waiting in the queue. Your edited text was kept, and your draft was not changed.");
+          }
+        }
+      }
+    } finally {
+      setQueueBusy(null);
+    }
+  }, [botId, deliveries, draftKey, editText, offline, onRefreshBots, queueBusy, threadId]);
+
+  const removeQueued = useCallback(async (message: DirectBotMessage) => {
+    if (queueBusy || offline) return;
+    const text = message.queued_text ?? "";
+    setQueueBusy({ op: "remove", id: message.id });
+    setQueueError(null);
+    try {
+      const response = await removeDirectBotMessage(threadId, botId, message.id);
+      if (text && message.client_message_id) {
+        // Removal records declined with a readable reason and stores no prompt. Keep the prompt as a
+        // local declined entry so it can be retried with the same durable client id (also across reloads).
+        addDirectFailure(failureStoreKey, {
+          key: message.client_message_id,
+          clientMessageId: message.client_message_id,
+          text,
+          action: message.action,
+          status: "declined",
+          reason: response.message.reason?.trim() || REMOVED_BEFORE_START_REASON,
+          retry: "same-id",
+        });
+      } else {
+        setQueueOverrides((previous) => ({ ...previous, [message.id]: response.message }));
+      }
+      clearQueueEdit(message.id);
+      setEditingId((current) => (current === message.id ? null : current));
+      setEditText("");
+      deliveries.refresh();
+      onRefreshBots?.();
+    } catch (failure) {
+      const api = failure instanceof ApiFailure ? failure : null;
+      const detail = api ? api.message : "Couldn't reach the Orbyn service.";
+      setQueueError("Couldn't remove the queued message · " + detail);
+      // A refusal never marks the row removed locally; refresh so it shows the service's real state.
+      deliveries.refresh();
+    } finally {
+      setQueueBusy(null);
+    }
+  }, [botId, deliveries, failureStoreKey, offline, onRefreshBots, queueBusy, threadId]);
 
   const recipientSwitch = (
     <div className="crew-recipient" role="radiogroup" aria-label={"Recipient for this message"}>
@@ -275,18 +425,81 @@ export function DirectComposer({
               })}
               {serverRows.map((message) => {
                 const copy = directStatusCopy(message.status, message.action, botName, message.reason);
+                const editable = isEditableQueuedMessage(message);
+                const editing = editable && editingId === message.id;
+                const busyRemove = queueBusy?.op === "remove" && queueBusy.id === message.id;
+                const busyEdit = queueBusy?.op === "edit" && queueBusy.id === message.id;
+                const excerpt = (message.queued_text ?? "").slice(0, 48);
                 return (
                   <div key={message.id} role="listitem" className="crew-delivery-row" data-status={message.status}>
                     <span className={"crew-direct-pill " + copy.tone}>{copy.label}</span>
-                    <span className="crew-delivery-text">
-                      {directActionLabel(message.action)}{message.status === "declined" && message.reason ? " · " + message.reason : ""}
-                    </span>
-                    <small>{copy.detail}</small>
+                    {editing ? (
+                      <div className="crew-delivery-edit">
+                        <textarea
+                          className="crew-delivery-edit-input"
+                          aria-label={"Edit queued message to " + botName}
+                          rows={2}
+                          value={editText}
+                          disabled={busyEdit || offline}
+                          onChange={(event) => changeEditText(message, event.target.value)}
+                        />
+                        <div className="crew-delivery-edit-actions">
+                          <button
+                            type="button"
+                            className="crew-direct-link"
+                            disabled={busyEdit || offline || editText.trim().length === 0}
+                            onClick={() => { void saveEdit(message); }}
+                          >
+                            {busyEdit ? "Saving…" : "Save"}
+                          </button>
+                          <button type="button" className="crew-direct-link" disabled={busyEdit} onClick={() => cancelEdit(message.id)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {editable ? (
+                          <>
+                            <span className="crew-delivery-text">{message.queued_text}</span>
+                            <span className="crew-delivery-actions">
+                              <button
+                                type="button"
+                                className="crew-direct-link"
+                                aria-label={"Edit queued message: " + excerpt}
+                                disabled={Boolean(queueBusy) || offline}
+                                onClick={() => beginEdit(message)}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="crew-direct-link"
+                                aria-label={"Remove queued message: " + excerpt}
+                                disabled={Boolean(queueBusy) || offline}
+                                onClick={() => { void removeQueued(message); }}
+                              >
+                                {busyRemove ? "Removing…" : "Remove"}
+                              </button>
+                            </span>
+                            <small>Queued · not sent · editable</small>
+                          </>
+                        ) : (
+                          <>
+                            <span className="crew-delivery-text">
+                              {directActionLabel(message.action)}{message.status === "declined" && message.reason ? " · " + message.reason : ""}
+                            </span>
+                            <small>{copy.detail}</small>
+                          </>
+                        )}
+                      </>
+                    )}
                   </div>
                 );
               })}
             </div>
           ) : null}
+          {queueError ? <p className="crew-direct-error" role="alert">{queueError}</p> : null}
           {notice ? <p className="crew-direct-notice" role="status" aria-live="polite">{notice}</p> : null}
           {offlineCopy ? <p className="crew-direct-offline" role="status">{offlineCopy}</p> : null}
           <div className="composer-box crew-direct-box">

@@ -199,6 +199,49 @@
 .crew-direct-pill.wait { background: var(--color-warnSoft); color: var(--color-warnText); }
 .crew-direct-pill.info { background: var(--color-blueSoft); color: var(--color-blue); }
 .crew-direct-pill.bad { background: var(--color-dangerSoft); color: var(--color-danger); }
+.crew-delivery-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+}
+.crew-delivery-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.crew-delivery-edit-input {
+  width: 100%;
+  min-height: 46px;
+  resize: vertical;
+  padding: 4px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+}
+.crew-delivery-edit-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.crew-delivery-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.crew-direct-error {
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--color-dangerBorder);
+  border-radius: var(--radius-sm);
+  background: var(--color-dangerSoft);
+  color: var(--color-dangerText);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
 .crew-direct-link {
   border: 0;
   background: transparent;
