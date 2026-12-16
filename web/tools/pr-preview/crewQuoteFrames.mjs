@@ -104,7 +104,7 @@ const attachmentQueuedMessagesRoute = {
       client_message_id: "cmsg-qa-att", action: "queue", status: "queued", queued_text: "Review the attached spec",
       task_id: "task-qa-att", worker_thread_id: null, reason: null,
       attachments: [
-        { id: "att-qa-1", name: "keyboard-spec.png", mime: "image/png", size: 245_760, kind: "image" },
+        { id: "att-qa-3", name: "keyboard-spec.png", mime: "image/png", size: 245_760, kind: "image" },
         { id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" },
       ],
       created_at: after(10, 39, 0), updated_at: after(10, 39, 0),
