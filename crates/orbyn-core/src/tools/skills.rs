@@ -17,13 +17,14 @@ use crate::redaction::Redactor;
 use crate::store::Store;
 use crate::tools::local_skills::{LocalSkill, LocalSkillWrite, LocalSkills};
 use crate::tools::skills_index::{SkillIndex, SkillIndexStore, SkillOrigin, discovery, search_all};
-use crate::tools::skills_pin::{PinnedSkill, RunSkills, SkillPinStore};
+use crate::tools::skills_pin::SkillPinStore;
 use crate::tools::skills_refresh::{
     SkillLibraryRefresh, SkillLibraryRefreshOutcome, SkillLibraryStore,
 };
 
 mod inventory;
 mod load;
+mod pins;
 
 pub const DEFAULT_PROFILE: &str = "default";
 
@@ -342,76 +343,6 @@ impl SkillService {
             limit,
             index.complete,
         ))
-    }
-
-    /// Resolve and pin the allowed skills for one attempt before dispatch. A running
-    /// attempt keeps this snapshot; a new attempt resolves the latest inventory. When
-    /// `require_all` is true (an explicit profile selection), every selected name must
-    /// resolve or the attempt stops before it starts.
-    pub fn pin_run(&self, run_id: &str, allowed: &[String], require_all: bool) -> Result<()> {
-        self.ensure_pin(run_id, allowed, require_all).map(|_| ())
-    }
-
-    /// The attempt's pinned inventory, when one was resolved at assignment.
-    pub fn pinned(&self, run_id: &str) -> Option<Arc<RunSkills>> {
-        self.pins.get(run_id)
-    }
-
-    /// Drop the pinned inventory of an attempt that has ended.
-    pub fn forget_run(&self, run_id: &str) {
-        self.pins.forget(run_id);
-    }
-
-    fn ensure_pin(
-        &self,
-        run_id: &str,
-        allowed: &[String],
-        require_all: bool,
-    ) -> Result<Arc<RunSkills>> {
-        // A retried start of the same run keeps the assignment's original pin.
-        if let Some(pin) = self.pins.get(run_id) {
-            return Ok(pin);
-        }
-        let index = self.index()?;
-        let generation = self.revisions.generation();
-        let mut skills = BTreeMap::new();
-        let mut missing = Vec::new();
-        for name in allowed {
-            match index.find(name) {
-                Some(entry) => {
-                    skills.insert(name.clone(), PinnedSkill::from_indexed(entry));
-                }
-                None => missing.push(name.clone()),
-            }
-        }
-        if require_all && !missing.is_empty() {
-            return Err(CoreError::Invalid(format!(
-                "Selected skill{} unavailable: {}. Update the skill profile or the library before sending.",
-                if missing.len() == 1 { " is" } else { "s are" },
-                missing.join(", ")
-            )));
-        }
-        let pin = Arc::new(
-            RunSkills::new(
-                run_id,
-                allowed,
-                skills,
-                index.inventory_digest(),
-                index.complete,
-            )
-            .with_library_generation(generation),
-        );
-        self.pins.insert(pin.clone());
-        // A closed run's pin is no longer useful; keep active attempts only (and this
-        // new one, which may be a warm-process placeholder not yet in the store).
-        let active: Vec<String> = self
-            .store
-            .active_runs()
-            .map(|runs| runs.into_iter().map(|run| run.id).collect())
-            .unwrap_or_default();
-        self.pins
-            .retain(|pin_run| pin_run == run_id || active.iter().any(|id| id == pin_run));
-        Ok(pin)
     }
 
     /// The allowed names for a thread's current policy, from the current index.

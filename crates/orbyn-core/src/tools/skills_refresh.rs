@@ -7,12 +7,15 @@
 
 mod fetch;
 mod store;
+mod store_cache;
 mod types;
 mod validate;
 mod walk;
 
 #[cfg(test)]
 mod pin_tests;
+#[cfg(test)]
+mod prune_tests;
 #[cfg(test)]
 mod tests;
 
