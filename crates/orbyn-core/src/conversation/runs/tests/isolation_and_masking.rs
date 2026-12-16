@@ -266,7 +266,7 @@ async fn a_queued_follow_up_reaches_the_engine_masked_and_stays_queued_as_typed(
         until_terminal(&f.core, &first.id).await,
         RunState::Completed
     );
-    poll_until(Duration::from_secs(5), || {
+    poll_until(HANG_GUARD, || {
         (seen.lock().unwrap().len() == 2).then_some(())
     })
     .await
@@ -315,7 +315,7 @@ async fn a_steer_reaches_the_engine_masked_and_the_timeline_keeps_it_as_typed() 
         .runs
         .steer(&f.thread, Some("s1"), &format!("also {secret}"))
         .unwrap();
-    poll_until(Duration::from_secs(5), || {
+    poll_until(HANG_GUARD, || {
         (!log.lock().unwrap().is_empty()).then_some(())
     })
     .await

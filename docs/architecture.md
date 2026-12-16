@@ -506,6 +506,14 @@ value; an unmatched or ambiguous label keeps its original and stores no effort, 
 person replaces it before a run instead of it being silently remapped. Default means no
 explicit effort; Off and Minimal are never invented from a legacy label.
 
+After a busy resume, only an explicit choice retries the failed run. The
+local recovery route checks the latest failed run, saved session and event
+sequence again at admission. It uses that run's stored prompt, attachments
+and Crew flag, bypassing message routing. Retrying keeps the saved session.
+Continuing fresh uses the same Orbyn thread with a bounded history handoff
+that omits the rejected pending message and any trailing repeated copies of it.
+The original Codex session is left alone. Cancel dismisses the offer without starting a run.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing
@@ -2949,7 +2957,7 @@ and subscribes topics with plain POSTs. The old routes stay.
   subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
-- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
+- Topics: `environment`, `shell`, `shell-auxiliary`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
   `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
   `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `crew-channel:` sends, first and on each
   change, `{kind: "snapshot"|"update", event}` with the same `ThreadChannelEvent` the separate
@@ -3938,7 +3946,10 @@ checks and ordinary local-web Origin checks remain in force.
 
 The window stays on bundled product/startup documents and the running service.
 Other `http`, `https` and `mailto` links go to the system browser. Other schemes are
-refused, so pages cannot start arbitrary registered programs.
+refused, so pages cannot start arbitrary registered programs. When the system opener
+returns an error for a permitted link, the shell shows a fixed native error dialog parented
+to the originating window without depending on the service. It does not expose the URL or
+the OS error. If that window has already closed, no other window receives the error.
 
 `orbyn://` links come from outside the app, so they only move a window, and only to a
 place spelled as a route: `thread/<id>`, `new[/<project>]`, `settings[/<section>]`,
@@ -3963,7 +3974,9 @@ nothing. The service drops anything that isn't a short `http` or `https` URL, an
 at most eight waiting links. It opens a link only when `open_web_links_in_app` is on, which
 is off by default, and only in a preview tab of the live thread in a trusted project that
 changed last. The audit actor for that tab is `desktop_link`. The window is then told to
-show that tab. A refusal, such as no trusted thread or the setting being off, reaches the
+show that tab. A pending preview intent waits for a main window even if an auxiliary
+preview or launcher window subscribes first. A client connected to an older service that has no auxiliary stream falls
+back to the original shell stream, with that service's original first-subscriber delivery. A refusal, such as no trusted thread or the setting being off, reaches the
 window as a toast. A web link is never handed back to the system browser, because when
 this app is the default that would return it here.
 Windows declares no web links: a default browser there needs registered capabilities
@@ -5154,6 +5167,7 @@ every method, path and which routes need a credential.
 | `GET /api/storage/cleanup/preview` | `CleanupPreview`: counts and bytes per kind that a run now would remove, and what it would hold back (uncommitted or shared worktrees). Changes and records nothing |
 | `GET /api/shell` | `ShellStatus` |
 | `GET /api/shell/events` | SSE `ShellEvent`, with events held for the first window |
+| `GET /api/shell/aux-events` | SSE `ShellEvent` for an auxiliary window; held preview intents wait for a main window |
 | `POST /api/shell/actions` | `ShellRequest` (`202`, `422` with no shell) |
 | `GET /api/updates`, `POST /api/updates/check` | `UpdateStatus`; a check only reads |
 | `GET /api/updates/events` | SSE `UpdateStatus` on each change |

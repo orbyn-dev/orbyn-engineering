@@ -27,6 +27,28 @@ describe("followShell", () => {
     vi.unstubAllGlobals();
   });
 
+  it("uses the auxiliary stream for an auxiliary window", async () => {
+    vi.useFakeTimers();
+    const fetches = vi.fn(async (_input: RequestInfo | URL) => { throw new Error("down"); });
+    vi.stubGlobal("fetch", fetches);
+    const stop = followShell(() => undefined, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(String(fetches.mock.calls[0]?.[0])).toContain("/api/shell/aux-events");
+    stop();
+  });
+
+  it("falls back to the original stream when the auxiliary route is absent", async () => {
+    vi.useFakeTimers();
+    const fetches = vi.fn(async (_input: RequestInfo | URL) => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetches);
+    const stop = followShell(() => undefined, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(String(fetches.mock.calls[0]?.[0])).toContain("/api/shell/aux-events");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(String(fetches.mock.calls[1]?.[0])).toContain("/api/shell/events");
+    stop();
+  });
+
   it("retries a dropped stream within 250 ms, then backs off, so a menu command is not lost for seconds", async () => {
     vi.useFakeTimers();
     const fetches = vi.fn(async () => {
