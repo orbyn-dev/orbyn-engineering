@@ -346,6 +346,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/threads/{id}/bots/{bot_id}/messages"),
     ("GET", "/api/crew/threads/{id}/channel/stream"),
     ("GET", "/api/crew/threads/{id}/session"),
+    ("GET", "/api/crew/threads/{id}/tool-groups"),
 ];
 
 const PREFIX: &str = "/api/crew";

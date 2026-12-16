@@ -4030,6 +4030,23 @@ label is surfaced; typed free-text answers and secret answers (masked as `[hidde
 never leave the store through this view. Question text, labels and options are capped and redacted;
 at most 100 rows, 10 prompts and 20 options are returned.
 
+**Trusted tool groups.** `GET /api/crew/threads/{id}/tool-groups` (`Local`, Crew Preview
+only, `404` for an unknown thread) returns the Explain read model for grouping Code Mode calls
+without guessing: `ThreadToolGroups { thread_id, groups: ToolCallGroup[] }`. A group is
+`{ parent_tool_call_id, parent_tool_name, parent_description, run_id, trusted: true, child_count,
+children }` and its children are `{ tool_call_id, index, tool, status, duration_ms? }`; child ids
+are service-minted `code-run:<run_id>:<index>`, since inner calls record no provider event ids.
+A group is emitted only when a recorded `code_runs` row of the requested thread has non-empty
+valid `code_run_calls`, and a recorded `ToolCallStart` of that same thread names Orbyn's
+`orbyn_code_run` (bare or behind `mcp__orbyn_engineering__` / `orbyn_engineering.`) whose
+matching `ToolCallResult` reply carries that run's run id — or, when no reply run id parses, a
+resume call's recorded `run_id` argument does. The earliest matching parent call owns the run, so a
+paused/resumed run never duplicates its children; `parent_description` is the safe label
+`Code Mode run`. Runs without a matching parent, parent calls without a matching recorded run,
+zero-call runs and malformed events/replies/call rows are omitted rather than guessed; only the
+requested thread's records and events are read (no parent/worker leakage). Bounds: newest 20 runs,
+newest 2,000 tool events, at most 200 children per group (first valid calls by index).
+
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
 and `verdict`. A verdict of `request_changes` sends the findings back.
