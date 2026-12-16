@@ -1,6 +1,6 @@
 /** Addressed attachments for one direct recipient's draft: key, metadata, restored chips and validation helpers. */
-import type { ShownAttachment } from "../../composer/attachments/AttachmentStrip";
-import type { DirectRecipient } from "./directModel";
+import type { ShownAttachment } from "../../../composer/attachments/AttachmentStrip";
+import type { DirectRecipient } from "../directModel";
 
 export interface DirectAttachmentMeta {
   id: string;

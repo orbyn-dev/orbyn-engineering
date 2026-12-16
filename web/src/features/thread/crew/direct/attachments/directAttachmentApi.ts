@@ -1,5 +1,5 @@
 /** W2's direct-attachment capability read: GET /api/crew/threads/{id}/bots/{bot_id}/attachments. */
-import { request } from "../../../../api/client";
+import { request } from "../../../../../api/client";
 import { normalizeDirectAttachmentCapabilities, type DirectAttachmentCapabilities } from "./directAttachmentContract";
 
 const q = encodeURIComponent;
