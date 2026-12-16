@@ -7,6 +7,7 @@ import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
 import { defaultModel, effortOption } from "../../../product/state/modelStore";
+import { DEFAULT_BOT_FACE_STYLE, isBotFaceStyle } from "../bot-faces";
 import {
   BOT_ROLE_RESPONSIBILITY,
   isWriterBotRole,
@@ -16,6 +17,7 @@ import {
 } from "./botRole";
 import type {
   BotAnimMode,
+  BotFaceStyle,
   CrewEffort,
   CrewGlobalDefaults,
   CrewRoleConfig,
@@ -198,6 +200,7 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
     name: role.name,
     role: toWireRole(role.role),
     face_shape: BOT_ROLE_SHAPE[role.role],
+    face_style: role.faceStyle,
     face_color: BOT_ROLE_COLOR[role.role],
     provider: toWireProvider(role.provider),
     model:
@@ -210,11 +213,16 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
   };
 }
 
-export function fromWireBot(bot: CrewBotConfig, existing?: CrewRoleConfig): CrewRoleConfig {
+export function fromWireBot(
+  bot: CrewBotConfig,
+  existing?: CrewRoleConfig,
+  fallbackStyle: BotFaceStyle = DEFAULT_BOT_FACE_STYLE,
+): CrewRoleConfig {
   const role = fromWireRole(bot.role, bot.id);
   return {
     id: bot.id,
     role,
+    faceStyle: isBotFaceStyle(bot.face_style) ? bot.face_style : fallbackStyle,
     name: bot.name,
     responsibility: existing?.responsibility || BOT_ROLE_RESPONSIBILITY[role],
     provider: fromWireProvider(bot.provider),
@@ -230,6 +238,7 @@ export function toWireGlobalSettings(global: CrewGlobalDefaults): CrewGlobalSett
     default_thread_mode: global.defaultThreadMode,
     auto_setup_new_projects: global.autoSetupProjects,
     bot_animations: toWireAnim(global.botAnimations),
+    default_face_style: global.defaultFaceStyle,
     default_roster: global.roles.map(toWireBot),
     max_parallel_bots: global.maxParallelBots,
     turn_budget: global.turnLimit,
@@ -241,15 +250,19 @@ export function fromWireGlobalSettings(
   wire: CrewGlobalSettings,
   current: CrewGlobalDefaults,
 ): CrewGlobalDefaults {
+  const defaultFaceStyle = isBotFaceStyle(wire.default_face_style)
+    ? wire.default_face_style
+    : DEFAULT_BOT_FACE_STYLE;
   const existingById = new Map(current.roles.map((r) => [r.id, r]));
   const roles =
     wire.default_roster.length > 0
-      ? wire.default_roster.map((bot) => fromWireBot(bot, existingById.get(bot.id)))
+      ? wire.default_roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), defaultFaceStyle))
       : current.roles.map((r) => ({ ...r }));
   return {
     defaultThreadMode: wire.default_thread_mode,
     autoSetupProjects: wire.auto_setup_new_projects,
     botAnimations: fromWireAnim(wire.bot_animations),
+    defaultFaceStyle,
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
     turnLimit: Math.max(1, Math.round(wire.turn_budget)),
     worktreeCleanup: fromWireCleanup(wire.cleanup_worktrees, current.worktreeCleanup),
@@ -402,11 +415,13 @@ export function buildCustomCrewRole(
   provider: string,
   model: string,
   effort: CrewEffort,
+  faceStyle: BotFaceStyle = DEFAULT_BOT_FACE_STYLE,
 ): CrewRoleConfig {
   const index = existingRoles.length + 1;
   return {
     id: `role-${Date.now()}-${index}`,
     role,
+    faceStyle,
     name: nextUniqueRoleName(
       role,
       existingRoles.map((entry) => entry.name),
@@ -470,6 +485,7 @@ function wireMatchesDefaults(
       && bot.effort === ref.effort
       && bot.worktree_isolated === ref.worktree_isolated
       && bot.enabled === ref.enabled
+      && (bot.face_style ?? DEFAULT_BOT_FACE_STYLE) === (ref.face_style ?? DEFAULT_BOT_FACE_STYLE)
     );
   });
 }
@@ -483,7 +499,7 @@ export function fromWireProjectProfile(
   const existingById = new Map((existing?.roles ?? global.roles).map((r) => [r.id, r]));
   const roles =
     wire.roster.length > 0
-      ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id)))
+      ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), global.defaultFaceStyle))
       : global.roles.map((r) => ({ ...r }));
   const matchesGlobal = wireMatchesDefaults(
     wire,

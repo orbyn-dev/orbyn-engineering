@@ -1,12 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
 import { useConnection } from "../../../../../product/state/connection";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { installMockFetch } from "../../../../../test-support";
 import { wire, wireWrites } from "../../../../../wire.test-support";
 import { ProvidersSection } from "../../Providers";
+import { readProviderDraft } from "../state/providerDrafts";
 
 /** Pass 620 P0 draft preservation: unsent Config, Behavior/role, executable and Connections endpoint edits survive Recheck,
  * Recheck all, model refresh and window refocus; nothing is auto-written. */
@@ -164,6 +165,19 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     const reopened = await screen.findByRole("dialog", { name: "Locate executable" });
     expect(within(reopened).getByRole("textbox", { name: "Executable path" })).toHaveValue("/Users/dev/.local/bin/agy");
     expect(mutations()).toEqual([]);
+
+    // A successful save commits the path and clears the draft; a successful clear does the same.
+    const persisted = within(reopened).getByRole("textbox", { name: "Executable path" });
+    await user.clear(persisted);
+    await user.type(persisted, "/Users/dev/bin/agy-custom");
+    expect(readProviderDraft("executable-path:antigravity")).toBe("/Users/dev/bin/agy-custom");
+    await user.click(within(reopened).getByRole("button", { name: "Save executable" }));
+    expect(await within(reopened).findByText("Executable saved")).toBeVisible();
+    expect(readProviderDraft("executable-path:antigravity")).toBeUndefined();
+    await user.click(within(reopened).getByRole("button", { name: "Use default" }));
+    await waitFor(() => expect(within(reopened).getByText("No override")).toBeVisible());
+    expect(readProviderDraft("executable-path:antigravity")).toBeUndefined();
+    expect(mutations().filter((call) => call.path.includes("/executable"))).toHaveLength(2);
   });
 
   it("keeps a Connections endpoint edit and its binding confirmation across window refocus, with no write until Bind", async () => {
@@ -199,5 +213,61 @@ describe("unsent provider workspace drafts survive refreshes", () => {
     await user.click(await screen.findByRole("button", { name: "Edit OpenCode · Work" }));
     const reopened = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     expect(within(reopened).getByRole("textbox", { name: "Server URL" })).toHaveValue("https://api.example.com/v1");
+    expect(readProviderDraft("instance-draft:opencode_work")).toBeUndefined();
+
+    // A confirmed binding commits the endpoint and clears the connection draft.
+    const url2 = within(reopened).getByRole("textbox", { name: "Server URL" });
+    await user.clear(url2);
+    await user.type(url2, "https://gateway.example.com/v1");
+    await waitFor(() => expect(within(reopened).getByRole("button", { name: "Save" })).toBeEnabled());
+    await user.click(within(reopened).getByRole("button", { name: "Save" }));
+    const bind2 = await screen.findByRole("dialog", { name: "Send OPENAI_API_KEY to a new endpoint?" });
+    await user.click(within(bind2).getByRole("button", { name: "Bind OPENAI_API_KEY to gateway.example.com" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(readProviderDraft("instance-draft:opencode_work")).toBeUndefined();
+    expect(mutations().filter((call) => call.path.endsWith("/opencode_work/endpoint"))).toHaveLength(1);
+  });
+
+  it("blocks an endpoint save when the binding read fails, names the failure, and confirms the binding after a retry", async () => {
+    const user = userEvent.setup();
+    mock.reset("providers-binding");
+    await useWorkspace.getState().refreshEngines();
+    const realHandle = mock.handle.bind(mock);
+    let failing = true;
+    vi.spyOn(mock, "handle").mockImplementation((method, url, body, confirm) => {
+      // Only the binding read fails; the secret list still answers, so an incomplete alias set must not be used.
+      if (failing && method === "GET" && url === "/api/settings/provider-instances/opencode_work/binding") {
+        return { status: 503, body: { code: "engine_unreachable", message: "The service did not answer." } };
+      }
+      return realHandle(method, url, body, confirm);
+    });
+    render(<ProvidersSection />);
+    await openProvider(user, "OpenCode");
+    await openTab(user, "Connections");
+    await user.click(await screen.findByRole("button", { name: "Edit OpenCode · Work" }));
+    const editor = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
+    const url = within(editor).getByRole("textbox", { name: "Server URL" });
+    await user.clear(url);
+    await user.type(url, "https://gateway.example.com/v1");
+
+    // The alias list is unknown: Save is blocked and the dialog says why instead of moving the credential unconfirmed.
+    const alert = (await within(editor).findByText("Couldn’t read the saved credential binding")).closest(".pw-callout") as HTMLElement;
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent(/Saving is paused so a saved credential never moves to a new endpoint/);
+    expect(within(editor).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(mutations()).toEqual([]);
+
+    // Retry once the binding read answers: Save unlocks and still goes through the explicit binding confirmation.
+    failing = false;
+    await user.click(within(editor).getByRole("button", { name: "Retry binding read" }));
+    await waitFor(() => expect(within(editor).getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(within(editor).queryByText("Couldn’t read the saved credential binding")).toBeNull();
+    await user.click(within(editor).getByRole("button", { name: "Save" }));
+    const bind = await screen.findByRole("dialog", { name: "Send OPENAI_API_KEY to a new endpoint?" });
+    expect(mutations()).toEqual([]);
+    await user.click(within(bind).getByRole("button", { name: /Cancel · keep api\.example\.com/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mutations()).toEqual([]);
+    expect(readProviderDraft("instance-draft:opencode_work")).toBeUndefined();
   });
 });

@@ -45,6 +45,9 @@ export function useDraftValue<T>(slot: string, initial: T | (() => T)): [T, Disp
       return resolved;
     });
   }, [slot]);
-  const clear = useCallback(() => { drafts.delete(slot); }, [slot]);
+  const clear = useCallback(() => {
+    drafts.delete(slot);
+    setValue(typeof initialRef.current === "function" ? (initialRef.current as () => T)() : initialRef.current);
+  }, [slot]);
   return [value, set, clear];
 }

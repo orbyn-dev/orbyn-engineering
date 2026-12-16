@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    ProviderConfigResetRequest, ProviderConfigView, ProviderConfigWriteRequest, SelectionRecord,
+    ProviderConfigResetRequest, ProviderConfigRestoreRequest, ProviderConfigView,
+    ProviderConfigWriteRequest, SelectionRecord,
 };
 
 use super::*;
@@ -117,6 +118,7 @@ impl Core {
                     path,
                     orbyn_defaults,
                     managed_policy: None,
+                    data_dir: self.config.data_dir.clone(),
                 }))
             }
             "claude" => {
@@ -136,6 +138,7 @@ impl Core {
                     path,
                     orbyn_defaults,
                     managed_policy: paths.claude_managed_settings(),
+                    data_dir: self.config.data_dir.clone(),
                 }))
             }
             _ => Ok(unsupported_external(
@@ -204,6 +207,21 @@ impl Core {
         if !result.unchanged {
             self.engines.invalidate().await;
         }
+        Ok(result)
+    }
+
+    /// Restores the prior profile version kept from the last successful write or reset.
+    /// Requires the current generation (`409 config_conflict` when the file changed), refuses
+    /// a missing/expired snapshot (`404 no_previous_version`) or an unreadable one
+    /// (`422 previous_unreadable`), and honours current managed policy locks.
+    pub async fn restore_provider_config(
+        &self,
+        engine_id: &str,
+        request: &ProviderConfigRestoreRequest,
+    ) -> Result<ProviderConfigApplyResult> {
+        let plan = self.supported_plan(engine_id)?;
+        let result = plan.restore(&request.expected_generation)?;
+        self.engines.invalidate().await;
         Ok(result)
     }
 

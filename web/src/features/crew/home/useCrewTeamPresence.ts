@@ -6,8 +6,10 @@ import type { SessionWorker } from "../../../generated/SessionWorker";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import {
+  isBotFaceStyle,
   readCrewThreadBotsSafe,
   resolveBotFaceState,
+  type BotFaceStyle,
   type BotRole,
   type BotState,
 } from "../bot-faces";
@@ -27,6 +29,7 @@ export interface LiveTeamSession {
   workerThreadId?: string | null;
   botName: string;
   role: BotRole;
+  faceStyle?: BotFaceStyle;
   state: BotState;
   label: string;
   updatedAt: string;
@@ -102,6 +105,7 @@ function botSessionOf(thread: Thread, bot: DelegatedBotSummary): LiveTeamSession
     workerThreadId: bot.worker_thread_id,
     botName: bot.bot_name.trim() || role,
     role,
+    faceStyle: isBotFaceStyle(bot.face_style) ? bot.face_style : "mochi",
     state,
     label: trimmed || (bot.state === "queued" ? "Queued" : actionLabelForRole(role, state)),
     updatedAt: thread.updated_at || thread.created_at,
@@ -396,14 +400,14 @@ export async function readPresenceBots(
 }
 
 /** A result needs a terminal label. An idle or retired session alone proves nothing. */
-export function recentTeamResults(threads: readonly Thread[], bots: BotRead) {
+export function recentTeamResults(threads: readonly Thread[], bots: BotRead): Array<{ threadId: string; botId: string; role: BotRole; faceStyle?: BotFaceStyle; workerThreadId: string | null | undefined; name: string; title: string; label: string; updatedAt: string; reason: string | null }> {
   return threads.flatMap((thread) => (bots[thread.id] ?? []).flatMap((bot) => {
     if (bot.state !== "dormant" && bot.state !== "retired") return [];
     const label = bot.status_label.trim();
     if (!["Done", "Stopped", "Failed"].includes(label)) return [];
     const role = mapWireBotRole(bot.role, bot.bot_id);
     return [{
-      threadId: thread.id, botId: bot.bot_id, role, workerThreadId: bot.worker_thread_id, name: friendlyBotName(bot.bot_name, role),
+      threadId: thread.id, botId: bot.bot_id, role, faceStyle: (isBotFaceStyle(bot.face_style) ? bot.face_style : "mochi") as BotFaceStyle | undefined, workerThreadId: bot.worker_thread_id, name: friendlyBotName(bot.bot_name, role),
       title: friendlyTaskTitle(thread.title, "Untitled thread"), label, updatedAt: thread.updated_at,
       reason: label === "Failed" ? formatScrubbedError(bot.last_error) : null,
     }];

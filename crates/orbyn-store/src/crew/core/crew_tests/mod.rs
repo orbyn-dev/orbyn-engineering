@@ -20,6 +20,8 @@ macro_rules! example {
         ))
     };
 }
+mod comparison_tests;
+mod counterexample_migration_tests;
 mod forge_tests;
 mod lifecycle_tests;
 mod objects_and_migrations_tests;

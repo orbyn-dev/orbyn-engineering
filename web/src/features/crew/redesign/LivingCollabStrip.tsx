@@ -80,6 +80,7 @@ export function LivingCollabStrip({
               >
                 <BotFace
                   role={card.canonical}
+                  faceStyle={card.role.faceStyle}
                   state={card.state}
                   size={24}
                   halo={false}

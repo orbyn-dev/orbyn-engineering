@@ -160,6 +160,8 @@ fn off_and_minimal_are_never_invented_from_a_legacy_label() {
 
 fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
+        face_style: Default::default(),
         id: id.into(),
         name: id.into(),
         role: Default::default(),
@@ -257,12 +259,12 @@ fn chief_defaults_and_bot_overrides_resolve_independently() {
     let build = bot("build", "Codex", "m", BotEffort::Low);
     let chief_stored = stored_record("codex", "m", ("high", "High"), "0.166.0");
     let build_stored = stored_record("codex", "m", ("low", "Low"), "0.166.0");
-    let chief_resolved = new_chat_selection(&chief, Some(&chief_stored), Some(&engine));
+    let chief_resolved = new_chat_selection(&chief, Some(&chief_stored), None, Some(&engine));
     assert_eq!(chief_resolved.effort.as_deref(), Some("high"));
     let build_resolved = resolve_bot_selection(&build, Some(&build_stored), Some(&engine));
     assert_eq!(build_resolved.effort.as_deref(), Some("low"));
     assert_eq!(
-        new_chat_selection(&chief, Some(&chief_stored), Some(&engine)),
+        new_chat_selection(&chief, Some(&chief_stored), None, Some(&engine)),
         chief_resolved,
         "a bot override never changes the Chief default a new chat inherits"
     );
@@ -375,13 +377,13 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
     assert_eq!(saved_project_chief.as_ref(), Some(&project_chief));
 
     // A new global Chief conversation inherits the Chief record, not a bot override.
-    let chief_new = new_chat_selection(&chief, saved_chief.as_ref(), Some(&engine));
+    let chief_new = new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine));
     assert_eq!(chief_new.effort.as_deref(), Some("high"));
     assert_eq!(chief_new.record, chief_record);
     let build_run = resolve_bot_selection(&build, saved_build.as_ref(), Some(&engine));
     assert_eq!(build_run.effort.as_deref(), Some("low"));
     assert_eq!(
-        new_chat_selection(&chief, saved_chief.as_ref(), Some(&engine)),
+        new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine)),
         chief_new,
         "the bot override leaves the Chief default unchanged"
     );
@@ -392,6 +394,7 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
     let project_new = new_chat_selection(
         &project_chief_bot,
         saved_project_chief.as_ref(),
+        saved_chief.as_ref(),
         Some(&engine),
     );
     assert_eq!(project_new.effort.as_deref(), Some("low"));
@@ -400,157 +403,70 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
         Some(chief_record)
     );
     assert_eq!(
-        new_chat_selection(&chief, saved_chief.as_ref(), Some(&engine))
+        new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine))
             .effort
             .as_deref(),
         Some("high")
     );
 }
+
 #[test]
-fn selection_store_save_is_atomic_audited_and_prunes_stale_keys() {
-    use crate::error::CoreError;
-    use crate::store::Store;
-    use orbyn_contracts::{
-        CrewGlobalSettings, CrewThreadMode, CrewWorkMode, ProjectCrewProfile,
-        ProjectCrewProfileState,
-    };
+fn scoped_precedence_prefers_project_then_global_then_legacy() {
+    let engine = catalog("codex", "m", &[("low", "Low"), ("high", "High")]);
+    let project_bot = bot("builder", "Codex", "m", BotEffort::Low);
+    let mut global = stored_record("codex", "m", ("high", "High"), "0.166.0");
+    global
+        .options
+        .insert("service_tier".into(), "priority".into());
 
-    let dir = crate::testing::TempDir::new();
-    let store = Store::open(&dir.path().join("selection.sqlite3"), "selection-store").unwrap();
-    let work = dir.path().join("project");
-    std::fs::create_dir_all(&work).unwrap();
-    let project = store
-        .add_project(crate::store::NewProject {
-            path: work.to_str().unwrap(),
-            name: "p1",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap()
-        .id;
-    let subject = format!("project:{project}");
-    let chief = bot("chief", "Claude SDK", "m0", BotEffort::High);
-    let build = bot("build", "Codex", "m", BotEffort::Low);
-    let profile = ProjectCrewProfile {
-        project_id: project.as_str().into(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        work_mode: CrewWorkMode::Isolated,
-        roster: vec![chief.clone(), build.clone()],
-        max_parallel_bots: 4,
-        turn_budget: 20,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        updated_at: None,
-    };
-    store.save_project_crew_profile(&profile, "person").unwrap();
+    // Legacy fallback: neither record exists, so the project bot's fields migrate.
+    let legacy = resolve_bot_selection_scoped(&project_bot, None, None, Some(&engine));
+    assert_eq!(legacy.effort.as_deref(), Some("low"));
+    assert!(!legacy.from_stored);
 
-    let record = stored_record("claude", "m", ("off", "Off"), "1.0.0");
-    store
-        .save_project_crew_selection(
-            project.as_str(),
-            "chief",
-            Some(&record),
-            Some(("Claude SDK", "m", BotEffort::Default)),
-            "person",
-        )
-        .unwrap();
+    // Global only: the global record applies even though the project copy's legacy fields differ;
+    // the global save never mirrored them into this project.
+    let global_resolved =
+        resolve_bot_selection_scoped(&project_bot, None, Some(&global), Some(&engine));
+    assert_eq!(global_resolved.model.as_deref(), Some("m"));
+    assert_eq!(global_resolved.effort.as_deref(), Some("high"));
     assert_eq!(
-        store.crew_bot_selection(subject.as_str(), "chief").unwrap(),
-        Some(record.clone())
+        global_resolved
+            .record
+            .options
+            .get("service_tier")
+            .map(String::as_str),
+        Some("priority")
     );
-    let mirrored = store
-        .project_crew_profile(project.as_str())
-        .unwrap()
-        .unwrap();
-    assert_eq!(mirrored.roster[0].model, "m");
-    assert_eq!(mirrored.roster[0].effort, BotEffort::Default);
-    let actions: Vec<String> = store
-        .list_audit(None, 10)
-        .unwrap()
-        .into_iter()
-        .map(|event| event.action)
-        .collect();
-    assert!(actions.contains(&"crew.bot_selection.save".to_owned()));
-    assert!(actions.contains(&"crew.project_profile.save".to_owned()));
+    assert!(global_resolved.from_stored);
+    assert!(!global_resolved.ambiguous);
 
-    // A mirror that cannot find its bot rolls the whole write back and keeps the prior record.
-    let other = stored_record("codex", "m", ("high", "High"), "1.0.0");
-    let error = store
-        .save_project_crew_selection(
-            project.as_str(),
-            "ghost",
-            Some(&other),
-            Some(("Codex", "m", BotEffort::High)),
-            "person",
-        )
-        .unwrap_err();
-    assert!(matches!(error, CoreError::NotFound(_)), "{error:?}");
-    assert_eq!(
-        store.crew_bot_selection(subject.as_str(), "chief").unwrap(),
-        Some(record.clone())
-    );
-    assert_eq!(
-        store.crew_bot_selection(subject.as_str(), "ghost").unwrap(),
-        None
-    );
-
-    // Removing a bot from the roster prunes its stale record; reset prunes the rest.
-    store
-        .set_crew_bot_selection(subject.as_str(), "build", Some(&other))
-        .unwrap();
-    let mut trimmed = mirrored;
-    trimmed.roster.retain(|bot| bot.id == "chief");
-    store.save_project_crew_profile(&trimmed, "person").unwrap();
-    assert_eq!(
-        store.crew_bot_selection(subject.as_str(), "build").unwrap(),
-        None
-    );
-    assert!(
-        store
-            .delete_project_crew_profile(project.as_str(), "person")
-            .unwrap()
-    );
-    assert_eq!(
-        store.crew_bot_selection(subject.as_str(), "chief").unwrap(),
-        None
-    );
-
-    // The global default roster follows the same pruning rules.
-    let mut settings = CrewGlobalSettings {
-        default_roster: vec![chief.clone(), build.clone()],
-        ..Default::default()
-    };
-    store
-        .save_crew_global_settings(&settings, "person")
-        .unwrap();
-    store
-        .set_crew_bot_selection("global", "chief", Some(&record))
-        .unwrap();
-    store
-        .set_crew_bot_selection("global", "build", Some(&other))
-        .unwrap();
-    settings.default_roster = vec![chief];
-    store
-        .save_crew_global_settings(&settings, "person")
-        .unwrap();
-    assert_eq!(store.crew_bot_selection("global", "build").unwrap(), None);
-    assert_eq!(
-        store.crew_bot_selection("global", "chief").unwrap(),
-        Some(record)
-    );
-
-    // Corrupt stored JSON fails closed instead of silently reading as absent.
-    store
-        .set_setting("crew_selection:global:chief", "{not json")
-        .unwrap();
-    let error = store.crew_bot_selection("global", "chief").unwrap_err();
-    assert!(
-        matches!(error, CoreError::StoredDataDamaged(_)),
-        "{error:?}"
-    );
+    // Project overrides global: its record wins, including its own options.
+    let mut project = stored_record("codex", "m", ("low", "Low"), "1.0.0");
+    project
+        .options
+        .insert("service_tier".into(), "standard".into());
+    let project_resolved =
+        resolve_bot_selection_scoped(&project_bot, Some(&project), Some(&global), Some(&engine));
+    assert_eq!(project_resolved.record, project);
+    assert_eq!(project_resolved.effort.as_deref(), Some("low"));
+    assert!(project_resolved.from_stored);
 }
+
+#[test]
+fn a_global_record_whose_effort_is_no_longer_offered_is_ambiguous() {
+    let engine = catalog("codex", "m", &[("low", "Low")]);
+    let project_bot = bot("builder", "Codex", "m", BotEffort::Default);
+    let global = stored_record("codex", "m", ("high", "High"), "0.166.0");
+    let resolved = resolve_bot_selection_scoped(&project_bot, None, Some(&global), Some(&engine));
+    assert!(resolved.ambiguous);
+    assert!(
+        resolved.effort.is_none(),
+        "an unoffered global effort is never sent"
+    );
+    assert!(resolved.from_stored);
+    assert_eq!(resolved.record.legacy_original.as_deref(), Some("High"));
+}
+
+#[path = "selection_tests/store.rs"]
+mod store;

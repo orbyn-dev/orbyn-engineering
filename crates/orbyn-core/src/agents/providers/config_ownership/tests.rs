@@ -21,6 +21,7 @@ fn codex_plan(dir: &TempDir, orbyn_defaults: &[(&str, &str)]) -> ProfilePlan {
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect(),
         managed_policy: None,
+        data_dir: dir.path().join("data"),
     }
 }
 
@@ -32,6 +33,7 @@ fn claude_plan(dir: &TempDir) -> ProfilePlan {
         path: dir.path().join("settings.json"),
         orbyn_defaults: BTreeMap::new(),
         managed_policy: Some(dir.path().join("managed-settings.json")),
+        data_dir: dir.path().join("data"),
     }
 }
 

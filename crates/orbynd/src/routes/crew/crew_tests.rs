@@ -12,7 +12,7 @@ use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::{self, merge_record};
 use serde_json::{Value, json};
 
-use super::crew::GUARDS;
+use super::crew::guards;
 use super::fixture;
 use orbyn_core::crew::changes::{READS, STATE_CHANGING, changes_crew_state};
 
@@ -236,12 +236,12 @@ async fn the_route_table_agrees_with_the_core_marker_and_every_change_names_its_
         }
     }
     // Every change names a guard, and every guard is for a marked change.
-    let guarded: BTreeSet<(String, String)> = GUARDS
+    let guarded: BTreeSet<(String, String)> = guards()
         .iter()
         .map(|(m, p, _)| ((*m).to_owned(), (*p).to_owned()))
         .collect();
     assert_eq!(guarded, changes, "each change has exactly one guard");
-    for (_, _, guard) in GUARDS {
+    for (_, _, guard) in guards() {
         assert!(guard.len() > 20, "a change route names its guard");
         assert!(guard.contains("local only"), "a change route is local only");
     }

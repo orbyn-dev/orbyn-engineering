@@ -35,6 +35,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "crew-default-new-thread-mode", "title": "Default mode for new threads", "section": "crew", "keywords": "chief of staff team solo default new thread mode"},
   {"id": "crew-auto-setup-new-projects", "title": "Auto-setup new projects", "section": "crew", "keywords": "chief of staff scan detect propose"},
   {"id": "crew-bot-face-animations", "title": "Bot face animations", "section": "crew", "keywords": "agent agents bots motion subtle expressive reduced"},
+  {"id": "crew-default-bot-face-style", "title": "Default bot face style", "section": "crew", "keywords": "avatar face style mochi baby boss peek a boo cap hoodie doodle pixel ahoge"},
   {"id": "crew-default-team-template", "title": "Default team template", "section": "crew", "keywords": "roles agents bots chief of staff builder reviewer researcher provider model"},
   {"id": "crew-per-project-teams", "title": "Per-project teams", "section": "crew", "keywords": "overrides repository setup custom"},
   {"id": "crew-max-parallel-bots", "title": "Max parallel bots", "section": "crew", "keywords": "agents concurrency workers limit advanced"},

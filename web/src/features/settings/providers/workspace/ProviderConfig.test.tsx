@@ -194,4 +194,55 @@ describe("config ownership and conflict", () => {
     await waitFor(() => expect(within(after).getAllByText("gpt-6-max").length).toBeGreaterThan(0));
   });
 
+  it("provider-config-conflict: a conflict is transient across leaving and returning; the unsent edit stays", async () => {
+    mock.reset("providers-config-conflict");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    await user.clear(model);
+    await user.type(model, "gpt-6-max");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "Preview changes" });
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    await screen.findByText("Conflict: model differs");
+
+    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    // The unsent edit stays, but the stale conflict and its preview from the previous mount do not.
+    expect(await screen.findByRole("textbox", { name: "Model value" })).toHaveValue("gpt-6-max");
+    expect(screen.queryByText("Conflict: model differs")).toBeNull();
+    expect(screen.queryByText(/changed on disk/)).toBeNull();
+    expect(screen.queryByText("Not written")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Preview changes" })).toBeNull();
+  });
+
+  it("provider-config: a write notice is transient and not restored after leaving the provider", async () => {
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    await user.click(await screen.findByRole("radio", { name: /Edit supported profile/ }));
+    const model = await screen.findByRole("textbox", { name: "Model value" });
+    await user.clear(model);
+    await user.type(model, "gpt-6-max");
+    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("table", { name: "Preview changes" });
+    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    expect(await screen.findByText("Written · 1 change")).toBeVisible();
+
+    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await openProvider(user, "Codex");
+    await openTab(user, "Config");
+    expect(await screen.findByText("Ownership is an explicit choice")).toBeVisible();
+    expect(screen.queryByText("Written · 1 change")).toBeNull();
+    expect(screen.queryByText(/Prior generation:/)).toBeNull();
+    expect(screen.queryByRole("table", { name: "Preview changes" })).toBeNull();
+  });
+
 });

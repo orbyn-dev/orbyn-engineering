@@ -243,7 +243,8 @@ async fn an_oversized_multibyte_skill_records_delivered_and_original_bytes_separ
     assert_eq!(text, expected);
     assert!(text.contains('é'));
 
-    let events = custom_events(&f.core, &thread.id, "skill.loaded");
+    // A capped root read is partial: the loaded event is reserved for a whole root SKILL.md.
+    let events = custom_events(&f.core, &thread.id, "skill.partial");
     assert_eq!(events.len(), 1);
     let event = &events[0];
     assert_eq!(event["skill_id"], "big-file");
@@ -284,7 +285,8 @@ async fn a_referenced_file_load_is_pinned_identified_and_not_part_of_a_newer_rev
     let (text, failed) = load(&f.core, &token, "how", Some("references/guide.md")).await;
     assert!(!failed, "{text}");
     assert_eq!(text, guide);
-    let events = custom_events(&f.core, &thread.id, "skill.loaded");
+    // A supporting file is not the whole skill: it is a pinned partial read, never verified.
+    let events = custom_events(&f.core, &thread.id, "skill.partial");
     assert_eq!(events.len(), 1);
     let event = &events[0];
     assert_eq!(event["file"], "references/guide.md");
@@ -302,7 +304,7 @@ async fn a_referenced_file_load_is_pinned_identified_and_not_part_of_a_newer_rev
         &json!(reads[0].skill_revision),
         &sha256_hex(guide.as_bytes()),
     );
-    assert_eq!(reads[0].observed_read_state, SkillReadState::VerifiedMcp);
+    assert_eq!(reads[0].observed_read_state, SkillReadState::PartialMcp);
 
     // A file that was not part of the pinned revision is refused, not read live.
     std::fs::write(f.lib_root.join("skills/how/extra.md"), "added later\n").unwrap();

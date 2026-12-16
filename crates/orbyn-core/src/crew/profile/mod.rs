@@ -17,9 +17,9 @@ mod validation;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use models::{
-    ResolvedBotModel, bot_effort_wire, custom_models_for_engine, resolve_bot_model,
-};
+#[cfg(test)]
+pub(crate) use models::bot_effort_wire;
+pub(crate) use models::{ResolvedBotModel, custom_models_for_engine, resolve_bot_model};
 #[cfg(test)]
 use models::{bot_effort_from_wire, resolve_proposed_bot_effort};
 pub use prober::SetupProber;

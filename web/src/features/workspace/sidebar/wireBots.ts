@@ -4,7 +4,9 @@ import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import {
   DEFAULT_BOT_STATUS_LABEL,
+  isBotFaceStyle,
   resolveBotFaceState,
+  type BotFaceStyle,
   type BotRole,
   type BotShape,
   type BotState,
@@ -16,6 +18,7 @@ export interface DelegatedBotSummary {
   threadId?: string | null;
   workerThreadId?: string | null;
   role: BotRole;
+  faceStyle?: BotFaceStyle;
   name: string;
   state: BotState;
   statusLabel: string;
@@ -83,6 +86,7 @@ export function mapWireDelegatedBot(
     parentThreadId,
     threadId: wire.thread_id || null,
     role,
+    faceStyle: isBotFaceStyle(wire.face_style) ? wire.face_style : "mochi",
     name,
     state: effectiveState,
     statusLabel,

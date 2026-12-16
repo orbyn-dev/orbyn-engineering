@@ -164,10 +164,14 @@ impl CodexDriver {
             args.extend(codex_home_launch_args(sh));
             env_home = Some(sh.to_string_lossy().into_owned());
         }
-        let env: Vec<(&str, &str)> = env_home
-            .as_deref()
-            .map(|h| ("CODEX_HOME", h))
-            .into_iter()
+        let mut owned: Vec<(String, String)> = Vec::new();
+        if let Some(h) = &env_home {
+            owned.push(("CODEX_HOME".into(), h.clone()));
+        }
+        owned.extend(self.instance_spawn_env(false));
+        let env: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         let process = spawn_engine_with(&command, &args, cwd, &env)?;
         let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, false);

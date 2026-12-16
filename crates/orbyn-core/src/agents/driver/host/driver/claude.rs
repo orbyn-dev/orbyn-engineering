@@ -10,7 +10,7 @@ use super::super::{HostHub, Slot};
 use super::{HostDriver, PathSetting, RouterTokenLookup, refused};
 use crate::agents::driver::host::connection::RequestError;
 use crate::agents::driver::host::options;
-use crate::agents::driver::{EngineDriver, RunSpec};
+use crate::agents::driver::{EngineDriver, InstanceEnv, RunSpec};
 use crate::error::{CoreError, Result};
 
 impl HostHub {
@@ -132,7 +132,7 @@ impl HostDriver {
         &self,
         inner: Arc<dyn EngineDriver>,
         instance: &orbyn_contracts::ProviderInstance,
-        env: Vec<(String, String)>,
+        env: InstanceEnv,
     ) -> Arc<dyn EngineDriver> {
         let program = instance
             .program
@@ -194,7 +194,8 @@ impl HostDriver {
                 config_dir: config_dir.as_deref(),
                 base_url: self.claude_base_url.as_deref(),
                 router_token: router_secret.as_ref().map(|secret| secret.expose()),
-                extra_env: &self.instance_env,
+                extra_env: &self.instance_env.plain,
+                extra_secrets: &self.instance_env.secrets,
             },
         )
     }

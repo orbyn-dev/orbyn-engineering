@@ -1,6 +1,7 @@
 use orbyn_contracts::{
-    BotDrainSnapshot, BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, CrewThreadMode,
-    DelegatedBotSummary, DelegationOrigin, ProjectCrewProfile, ThreadChannelState,
+    BotDrainSnapshot, BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole,
+    CrewGlobalSettings, CrewThreadMode, DelegatedBotSummary, DelegationOrigin, ProjectCrewProfile,
+    ThreadChannelState,
 };
 
 use crate::conversation::automations::rfc3339;
@@ -67,9 +68,22 @@ impl ThreadChannelService {
         &self,
         thread_id: &str,
         profile: &ProjectCrewProfile,
+        global: &CrewGlobalSettings,
         recorded_mode: CrewThreadMode,
         filter_bot_id: Option<&str>,
     ) -> Result<Option<(String, String, Vec<DelegatedBotSummary>)>> {
+        let configured_bot = |bot_id: &str| {
+            profile
+                .roster
+                .iter()
+                .find(|b| b.id == bot_id && b.enabled)
+                .or_else(|| {
+                    global
+                        .default_roster
+                        .iter()
+                        .find(|b| b.id == bot_id && b.enabled)
+                })
+        };
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
         let rec = threads.entry(thread_id.to_owned()).or_default();
         rec.sync_roles_from(profile);
@@ -90,7 +104,7 @@ impl ThreadChannelService {
             if existing.state == BotSessionState::Paused {
                 self.scheduler
                     .requeue_paused(thread_id, &bot_id, Some(resume_prompt))?
-            } else if let Some(cfg) = profile.roster.iter().find(|b| b.id == bot_id && b.enabled) {
+            } else if let Some(cfg) = configured_bot(&bot_id) {
                 self.enqueue_for_bot(
                     thread_id,
                     &profile.project_id,
@@ -103,7 +117,7 @@ impl ThreadChannelService {
                     "bot '{bot_id}' for paused task '{task_id}' is disabled or removed"
                 )));
             }
-        } else if let Some(cfg) = profile.roster.iter().find(|b| b.id == bot_id && b.enabled) {
+        } else if let Some(cfg) = configured_bot(&bot_id) {
             self.enqueue_for_bot(
                 thread_id,
                 &profile.project_id,
@@ -139,7 +153,7 @@ impl ThreadChannelService {
             summary.last_error = None;
         }
         rec.last_mode = Some(recorded_mode);
-        if let Some(cfg) = profile.roster.iter().find(|b| b.id == bot_id) {
+        if let Some(cfg) = configured_bot(&bot_id) {
             if is_builder_writer(cfg) {
                 rec.begin_builder_work();
             }
@@ -289,9 +303,11 @@ impl ThreadChannelService {
             depth: 0,
             origin: DelegationOrigin::Human,
             batch_run_id: None,
-            provider: Some(cfg.provider.clone()),
-            model: Some(cfg.model.clone()),
-            effort: Some(cfg.effort),
+            // The bot's saved/global selection is resolved in drain from the current profile, so
+            // a human/resume/reply dispatch carries no copied legacy fields as an override.
+            provider: None,
+            model: None,
+            effort: None,
             enqueued_at: rfc3339(unix_now()).unwrap_or_default(),
         })
     }
@@ -463,6 +479,7 @@ impl ThreadChannelService {
             thread_id,
             failed_bot_id,
             reassign_to,
+            Some(target_bot),
             override_cfg,
         )?;
         let (state, bots) = {

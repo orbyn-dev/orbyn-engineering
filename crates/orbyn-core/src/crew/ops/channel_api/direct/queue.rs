@@ -40,9 +40,13 @@ impl Core {
             .bot_drain
             .edit_queued_prompt(&message.thread_id, &message.bot_id, task_id, &request.text)
             .map_err(|error| self.queue_change_refusal(&message, error))?;
+        // Bump updated_at without touching the acknowledged state, so the server-confirmed edit
+        // supersedes a polled row; a concurrent accept/delivery keeps its newer state and omits
+        // queued_text instead of the response carrying a stale prompt.
+        let updated = self.store.touch_direct_bot_message(&message.id)?;
         let bots = self.crew_thread_bots(thread_id)?.bots;
         Ok(DirectBotMessageResponse {
-            message: self.decorate_direct_message(message),
+            message: self.decorate_direct_message(updated),
             replayed: false,
             delegated_bots: bots,
         })
@@ -78,11 +82,44 @@ impl Core {
                 CoreError::CrewTaskBusy("This message is no longer waiting in the queue.".into())
             })?
             .to_owned();
-        let snapshots = self
-            .crew
-            .bot_drain
-            .remove_queued_item(&message.thread_id, &message.bot_id, &task_id)
-            .map_err(|error| self.queue_change_refusal(&message, error))?;
+        let snapshots = match self.crew.bot_drain.remove_queued_item(
+            &message.thread_id,
+            &message.bot_id,
+            &task_id,
+        ) {
+            Ok(snapshots) => snapshots,
+            // A queued row whose item already vanished (a partial removal or crash) can still be
+            // cleared: nothing is waiting and nothing is active, so settle it as removed instead of
+            // leaving a stuck queued row. An active task stays a plain refusal.
+            Err(CoreError::NotFound(_)) if !self.direct_task_is_active(&message, &task_id) => {
+                let updated = self.store.set_direct_bot_message(
+                    &message.id,
+                    DirectBotMessageStatus::Declined,
+                    None,
+                    None,
+                    Some(REMOVED_BEFORE_START),
+                )?;
+                if let Some(snapshot) = self
+                    .crew
+                    .bot_drain
+                    .snapshot(&message.thread_id, &message.bot_id)
+                {
+                    self.crew.channels.sync_bot_queue_removed(
+                        &message.thread_id,
+                        &message.bot_id,
+                        &task_id,
+                        &snapshot,
+                    );
+                }
+                let bots = self.crew_thread_bots(thread_id)?.bots;
+                return Ok(DirectBotMessageResponse {
+                    message: self.decorate_direct_message(updated),
+                    replayed: false,
+                    delegated_bots: bots,
+                });
+            }
+            Err(error) => return Err(self.queue_change_refusal(&message, error)),
+        };
         let updated = self.store.set_direct_bot_message(
             &message.id,
             DirectBotMessageStatus::Declined,
@@ -138,6 +175,15 @@ impl Core {
         Ok(message)
     }
 
+    /// Whether `task_id` is the session's active item (started, paused or compacting); never true
+    /// for a row that is merely missing from the queue.
+    fn direct_task_is_active(&self, message: &DirectBotMessage, task_id: &str) -> bool {
+        self.crew
+            .bot_drain
+            .peek_active_item(&message.thread_id, &message.bot_id)
+            .is_some_and(|item| item.task_id == task_id)
+    }
+
     /// Turns a scheduler refusal into a plain 409: a started item is reported as started; a
     /// queued row that vanished is reported as no longer waiting.
     fn queue_change_refusal(&self, message: &DirectBotMessage, error: CoreError) -> CoreError {
@@ -146,12 +192,10 @@ impl Core {
                 "This message already started; it can no longer be edited or removed.".into(),
             ),
             CoreError::NotFound(_) => {
-                let active = message.task_id.as_deref().is_some_and(|task_id| {
-                    self.crew
-                        .bot_drain
-                        .peek_active_item(&message.thread_id, &message.bot_id)
-                        .is_some_and(|item| item.task_id == task_id)
-                });
+                let active = message
+                    .task_id
+                    .as_deref()
+                    .is_some_and(|task_id| self.direct_task_is_active(message, task_id));
                 if active {
                     CoreError::CrewTaskBusy(
                         "This message already started; it can no longer be edited or removed."

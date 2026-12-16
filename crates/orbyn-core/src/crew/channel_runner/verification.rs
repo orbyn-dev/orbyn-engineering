@@ -254,10 +254,7 @@ impl Core {
         let proof = self
             .check_review_proof(active, review_id, builders, task.as_str(), &commit)
             .await?;
-        self.crew
-            .channels
-            .record_verified_review(lead, proof)
-            .map_err(|err| err.public_message())?;
+        self.record_review_only(lead, proof)?;
         Ok(format!(
             "Independent review approved. Crew task {task} passed all keyed checks at {commit}. {summary}"
         ))

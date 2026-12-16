@@ -25,6 +25,9 @@ pub struct HostAcpAgent {
     pub args: Vec<String>,
     /// Environment set for this engine alone, never a credential.
     pub env: Vec<(String, String)>,
+    /// The selected connection's bound keychain secrets; sent in an agent only for an
+    /// unconfined run, never for a confined one.
+    pub secret_env: Vec<(String, String)>,
     /// The known engine this was made from, which names a program that must not run.
     pub known: Option<&'static KnownEngine>,
 }
@@ -42,6 +45,7 @@ impl HostAcpAgent {
             command: command.into(),
             args,
             env,
+            secret_env: Vec::new(),
             known,
         }
     }
@@ -74,6 +78,7 @@ impl HostAcpAgent {
             command: engine.target.clone(),
             args,
             env,
+            secret_env: Vec::new(),
             known,
         }
     }
@@ -86,10 +91,21 @@ impl HostAcpAgent {
     /// The `agent` object of an `open` or `models` request: the resolved binary, the
     /// arguments, the environment and the host's agent id.
     pub fn json(&self) -> Result<Value> {
+        self.json_for(true)
+    }
+
+    /// The agent JSON; `include_secrets` is false for a confined run, which gets the plain
+    /// environment only.
+    pub fn json_for(&self, include_secrets: bool) -> Result<Value> {
         let command = self.resolved()?;
         let env: serde_json::Map<String, Value> = self
             .env
             .iter()
+            .chain(if include_secrets {
+                self.secret_env.iter()
+            } else {
+                [].iter()
+            })
             .map(|(name, value)| (name.clone(), json!(value)))
             .collect();
         Ok(json!({

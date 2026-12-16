@@ -101,6 +101,7 @@ const role: CrewRoleConfig = {
   effort: "Extra high",
   isolatedWorktree: false,
   enabled: true,
+  faceStyle: "mochi",
 };
 
 describe("Crew selection in the role table", () => {

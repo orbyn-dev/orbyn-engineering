@@ -1,0 +1,251 @@
+//! Reading one allowed skill file: pinned MCP loads with delivery receipts, and the
+//! plain reads the bootstrap list and settings use.
+
+use std::path::{Component, Path};
+
+use orbyn_contracts::Thread;
+use serde_json::json;
+
+use crate::error::{CoreError, Result};
+use crate::tools::skills_index::SkillOrigin;
+use crate::tools::skills_pin::{
+    RunSkills, ServedSkill, SkillUnavailable, SkillUnavailableReason, normalize_skill_file,
+};
+use crate::util::canonicalize;
+
+use super::SkillService;
+
+struct ReadPinned {
+    text: String,
+    source: &'static str,
+    file: String,
+    digest: String,
+}
+
+impl SkillService {
+    /// Record only bytes actually served through the authenticated MCP binding. The
+    /// attempt's pin decides origin, path and expected content; the original and
+    /// delivered (capped) digests/bytes and truncation stay separate. Native discovery
+    /// and search have no such proof.
+    pub(in crate::tools) async fn load_for_run(
+        &self,
+        scope: &crate::governance::approvals::RunScope,
+        name: &str,
+        file: Option<&str>,
+        allowed: &[String],
+    ) -> Result<ServedSkill> {
+        if self.store.run(&scope.run_id)?.thread_id != scope.thread_id {
+            return Err(CoreError::RunClosed);
+        }
+        let thread = self.store.thread(&scope.thread_id)?;
+        let pin = self.ensure_pin(&scope.run_id, allowed, false)?;
+        let before = self.workspace.identity().await.ok();
+        let read = match self.read_pinned(&pin, &thread, name, file, allowed) {
+            Ok(read) => read,
+            Err(unavailable) => {
+                let source = pin.get(name).map(|skill| skill.origin.as_str());
+                let normalized = normalize_skill_file(file);
+                let _ = self.store.append_run_event(
+                    &scope.run_id,
+                    &orbyn_contracts::AgUiEvent::Custom {
+                        name: "skill.unavailable".into(),
+                        value: json!({
+                            "skill_id": name,
+                            "source": source,
+                            "file": normalized,
+                            "reason": unavailable.reason.as_str(),
+                            "pinned": true,
+                        }),
+                    },
+                );
+                return Err(CoreError::Invalid(unavailable.message()));
+            }
+        };
+        let original_digest = crate::util::sha256_hex(read.text.as_bytes());
+        let capped = crate::tools::mcp::capped(&read.text);
+        let truncated = capped.as_ref() != read.text.as_str();
+        let delivered_digest = crate::util::sha256_hex(capped.as_bytes());
+        let revision = match before {
+            Some((rev, false))
+                if read.source == "library"
+                    && self.workspace.identity().await.ok() == Some((rev.clone(), false))
+                    && matches!(rev.len(), 40 | 64)
+                    && rev.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                Some(rev)
+            }
+            _ => None,
+        };
+        let original_bytes = read.text.len() as u64;
+        let delivered_bytes = capped.len() as u64;
+        let delivered = capped.into_owned();
+        self.store.append_run_event(
+            &scope.run_id,
+            &orbyn_contracts::AgUiEvent::Custom {
+                name: if crate::tools::mcp::complete_skill(file, &read.text) {
+                    "skill.loaded".into()
+                } else {
+                    "skill.partial".into()
+                },
+                value: json!({
+                    "skill_id": name,
+                    "source": read.source,
+                    "digest": delivered_digest,
+                    "library_revision": revision,
+                    "file": read.file,
+                    "original_digest": original_digest,
+                    "original_bytes": original_bytes,
+                    "delivered_bytes": delivered_bytes,
+                    "truncated": truncated,
+                    "pinned": true,
+                    "body_digest": read.digest,
+                }),
+            },
+        )?;
+        Ok(ServedSkill {
+            text: delivered,
+            original_bytes,
+            delivered_bytes,
+            original_digest,
+            delivered_digest,
+            truncated,
+            source: read.source,
+            file: read.file,
+            body_digest: read.digest,
+            pinned: true,
+        })
+    }
+
+    /// Verify a pinned identity against the current inventory and the thread's current
+    /// policy, then read the exact file and compare its digest to the pinned digest.
+    /// A changed body or removed entry refuses this attempt; it never switches to a
+    /// same-named skill from another source or to a newer revision.
+    fn read_pinned(
+        &self,
+        pin: &RunSkills,
+        thread: &Thread,
+        name: &str,
+        file: Option<&str>,
+        allowed: &[String],
+    ) -> std::result::Result<ReadPinned, SkillUnavailable> {
+        let fail = |reason| SkillUnavailable::new(reason, name);
+        if !allowed.iter().any(|skill| skill == name) {
+            return Err(fail(SkillUnavailableReason::NotAllowed));
+        }
+        let pinned = pin
+            .get(name)
+            .ok_or_else(|| fail(SkillUnavailableReason::NotInInventory))?;
+        let index = self
+            .index()
+            .map_err(|_| fail(SkillUnavailableReason::InventoryUnavailable))?;
+        match index.find(name) {
+            Some(entry)
+                if entry.origin == pinned.origin && entry.body_digest == pinned.body_digest => {}
+            Some(entry) if entry.origin != pinned.origin => {
+                return Err(fail(SkillUnavailableReason::SourceChanged));
+            }
+            Some(_) => return Err(fail(SkillUnavailableReason::RevisionChanged)),
+            None => return Err(fail(SkillUnavailableReason::Missing)),
+        }
+        let current = self.current_allowed(thread.skill_profile.as_deref(), &index);
+        if !current.iter().any(|skill| skill == name) {
+            return Err(fail(SkillUnavailableReason::Revoked));
+        }
+        let relative = normalize_skill_file(file)
+            .ok_or_else(|| fail(SkillUnavailableReason::NotPartOfPinnedRevision))?;
+        let expected = pinned
+            .expected_digest(&relative)
+            .ok_or_else(|| fail(SkillUnavailableReason::NotPartOfPinnedRevision))?
+            .to_owned();
+        let folder = match pinned.origin {
+            SkillOrigin::Library => {
+                let root = self
+                    .library_root()
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| fail(SkillUnavailableReason::InventoryUnavailable))?;
+                canonicalize(&root.join(&pinned.folder))
+                    .map_err(|_| fail(SkillUnavailableReason::Missing))?
+            }
+            SkillOrigin::Device => canonicalize(&self.local.root().join(&pinned.folder))
+                .map_err(|_| fail(SkillUnavailableReason::Missing))?,
+        };
+        let path = canonicalize(&folder.join(&relative))
+            .map_err(|_| fail(SkillUnavailableReason::Missing))?;
+        if !path.starts_with(&folder) {
+            return Err(fail(SkillUnavailableReason::NotPartOfPinnedRevision));
+        }
+        if pinned.origin == SkillOrigin::Device && relative == "SKILL.md" {
+            let size = std::fs::metadata(&path)
+                .map_err(|_| fail(SkillUnavailableReason::Unreadable))?
+                .len();
+            if size > crate::tools::local_skills::MAX_SKILL_BYTES as u64 {
+                return Err(fail(SkillUnavailableReason::TooLarge));
+            }
+        }
+        let bytes = std::fs::read(&path).map_err(|_| fail(SkillUnavailableReason::Unreadable))?;
+        if crate::util::sha256_hex(&bytes) != expected {
+            // Record the new state for later assignments; this attempt still refuses
+            // rather than switching to a different revision mid-attempt.
+            let root = self.library_root().ok().flatten();
+            let _ = self.index.refresh(root.as_deref(), &self.local);
+            return Err(fail(SkillUnavailableReason::RevisionChanged));
+        }
+        let text =
+            String::from_utf8(bytes).map_err(|_| fail(SkillUnavailableReason::Unreadable))?;
+        Ok(ReadPinned {
+            text,
+            source: pinned.origin.as_str(),
+            file: relative,
+            digest: expected,
+        })
+    }
+
+    /// Reads an allowed file without attributing it to an engine run.
+    pub fn load(&self, name: &str, file: Option<&str>, allowed: &[String]) -> Result<String> {
+        self.read_skill(name, file, allowed).map(|(text, _)| text)
+    }
+
+    /// Reads a file of an allowed skill. The resolved path must stay inside that
+    /// skill's folder, so neither `..` nor a symlink can reach anything else. A name the
+    /// shared library holds is read from the library; a local skill is only read when the
+    /// library does not hold that name.
+    fn read_skill(
+        &self,
+        name: &str,
+        file: Option<&str>,
+        allowed: &[String],
+    ) -> Result<(String, &'static str)> {
+        if !allowed.iter().any(|skill| skill == name)
+            || name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains(['/', '\\', ':'])
+            || name.chars().any(char::is_control)
+        {
+            return Err(CoreError::NotFound(format!("skill {name}")));
+        }
+        let relative = Path::new(file.unwrap_or("SKILL.md"));
+        if !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(CoreError::NotFound("skill file".into()));
+        }
+        // A name the library catalog lists is always the library's, even when its
+        // entry could not be read this scan: a device skill of that name never shadows
+        // it and a removed entry never silently switches to the device copy.
+        let library_holds = self.index()?.library_listed(name);
+        if !library_holds && self.local.contains(name) {
+            return self.local.read(name, file).map(|text| (text, "device"));
+        }
+        let root = canonicalize(&self.workspace.root()?.join("skills").join(name))
+            .map_err(|_| CoreError::NotFound(format!("skill {name}")))?;
+        let path = canonicalize(&root.join(relative))
+            .map_err(|_| CoreError::NotFound("skill file".into()))?;
+        if !path.starts_with(&root) {
+            return Err(CoreError::NotFound("skill file".into()));
+        }
+        Ok((crate::crew::skills::read_bounded(&path)?, "library"))
+    }
+}

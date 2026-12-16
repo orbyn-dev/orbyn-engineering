@@ -8,6 +8,7 @@ import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { clearProviderDraft, useDraftValue } from "./workspace/state/providerDrafts";
+import { Callout } from "./workspace/providerReadinessUi";
 import {
   accentColor,
   formatArgs,
@@ -171,21 +172,31 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const [savedAliases, setSavedAliases] = useState<string[] | null>(null);
   const [binding, setBinding] = useState<{ oldEndpoint: string; newEndpoint: string; oldHost: string; newHost: string; aliases: string[] } | null>(null);
   // Saving an endpoint edit waits for the binding read: a credential must never move before Orbyn knows its aliases.
+  // A failed binding read keeps Save blocked (never an empty alias list) and offers an honest retry.
   const [bindingLoaded, setBindingLoaded] = useState(false);
+  const [bindingError, setBindingError] = useState<string | null>(null);
+  const [bindingAttempt, setBindingAttempt] = useState(0);
   useEffect(() => {
     if (create) return;
     const controller = new AbortController();
+    setBindingLoaded(false);
+    setBindingError(null);
     api.instanceSecretKeys(instance.id, controller.signal).then(
       (answer) => { if (!controller.signal.aborted) setSecretKeys(answer.keys); },
       () => { if (!controller.signal.aborted) setSecretKeys([]); },
     );
     // The binding lists every saved credential alias, including a Claude router token; it is authoritative.
     api.providerInstanceBinding(instance.id, controller.signal).then(
-      (answer) => { if (!controller.signal.aborted) { setSavedAliases(answer.saved_credential_aliases); setBindingLoaded(true); } },
-      () => { if (!controller.signal.aborted) { setSavedAliases(null); setBindingLoaded(true); } },
+      (answer) => { if (!controller.signal.aborted) { setSavedAliases(answer.saved_credential_aliases); setBindingError(null); setBindingLoaded(true); } },
+      (cause) => {
+        if (controller.signal.aborted) return;
+        setSavedAliases(null);
+        setBindingLoaded(false);
+        setBindingError(toFailure(cause).message || "Couldn’t read the saved credential binding.");
+      },
     );
     return () => controller.abort();
-  }, [create, instance.id]);
+  }, [create, instance.id, bindingAttempt]);
   const set = (patch: Partial<typeof first>) => { setDraft({ ...draft, ...patch }); setReason(null); };
   const changed = create
     ? true
@@ -263,6 +274,8 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   });
   /** A stored credential never moves to a changed endpoint silently: bind it explicitly or keep the saved endpoint. */
   const submit = async () => {
+    // Without the binding read the alias list is unknown; refuse rather than move a credential unconfirmed.
+    if (!aliasesReady) return;
     if (endpointChanged && aliases.length > 0) {
       setBinding({ oldEndpoint, newEndpoint, oldHost: parseHost(oldEndpoint), newHost: parseHost(newEndpoint), aliases });
       return;
@@ -306,6 +319,19 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     <>
     <Dialog title={create?.title ?? `Edit ${driver?.name ?? instance.driver}${instance.name ? ` · ${instance.name}` : ""}`} onClose={close} busy={saving} className="provider-dialog"
       footer={<><NativeButton data-dialog-focus onClick={close} disabled={saving}>Cancel</NativeButton><NativeButton variant="primary" disabled={!ready} onClick={() => void submit()}>Save</NativeButton></>}>
+      {bindingError ? (
+        <Callout
+          title="Couldn’t read the saved credential binding"
+          tone="alert"
+          role="alert"
+          actions={<NativeButton size="sm" onClick={() => setBindingAttempt((value) => value + 1)}>Retry binding read</NativeButton>}
+        >
+          <p>
+            {bindingError} Saving is paused so a saved credential never moves to a new endpoint without the explicit binding
+            confirmation. Retry the binding read, or Cancel.
+          </p>
+        </Callout>
+      ) : null}
       <div className="fld">
         <label htmlFor="instance-name">Display name</label>
         <input id="instance-name" value={draft.name} spellCheck={false} onChange={(event) => set({ name: event.target.value })} />

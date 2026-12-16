@@ -89,6 +89,8 @@ fn competing_writes_are_reported_but_reviewers_and_disjoint_scopes_are_not() {
 
 fn bot(id: &str, name: &str, role: CrewBotRole, provider: &str, enabled: bool) -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
+        face_style: Default::default(),
         id: id.to_owned(),
         name: name.to_owned(),
         role,

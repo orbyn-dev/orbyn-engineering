@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use orbyn_contracts::{
@@ -31,6 +32,9 @@ pub(super) struct AcquiredBotLaunch<'a> {
     pub(super) resolved_model: Option<String>,
     /// The saved selection's effort id; `None` is the engine default, not the lead's effort.
     pub(super) effort: Option<String>,
+    /// The saved selection's other model-scoped options (for example a service tier), forwarded to
+    /// the engine launch and merged over any options an inherited child thread or lead carried.
+    pub(super) options: BTreeMap<String, String>,
     pub(super) parent_thread: &'a Thread,
     pub(super) caller_thread_id: Option<String>,
     pub(super) worktree_path: Option<String>,
@@ -52,6 +56,7 @@ impl Core {
             driver,
             resolved_model,
             effort,
+            options,
             parent_thread,
             caller_thread_id,
             worktree_path,
@@ -96,7 +101,7 @@ impl Core {
         let wanted = ModelSelection {
             model: resolved_model.clone(),
             effort: effort.clone(),
-            options: Default::default(),
+            options: options.clone(),
         };
 
         let mut worker_prompt =
@@ -153,7 +158,7 @@ impl Core {
         };
 
         let reusable_child =
-            self.find_reusable_child_thread(thread_id, bot_id, provider, &expected_cwd);
+            self.find_reusable_bot_child(parent_thread, bot_cfg, provider, &expected_cwd);
 
         let start_result: CoreResult<String> = if let Err(error) = self
             .start_goal_attempt(
@@ -174,12 +179,15 @@ impl Core {
                 .as_ref()
                 .is_none_or(|l| l.permission_mode != desired_mode);
             let clear_effort = wanted.effort.is_none() && child_thread.effort.is_some();
-            let prep = if needs_mode || clear_effort {
+            let model_change =
+                selection_model_change(&resolved_model, child_thread.model.as_deref());
+            let prep = if needs_mode || clear_effort || model_change.is_some() {
                 self.store
                     .update_thread(
                         &child_id,
                         &UpdateThread {
                             permission_mode: needs_mode.then_some(desired_mode),
+                            model: model_change,
                             effort: clear_effort.then(String::new),
                             ..Default::default()
                         },
@@ -229,9 +237,14 @@ impl Core {
                             FlowSubagents::NotReported
                         }),
                     );
+                    // The reused child keeps its old options map; clear every key this selection no
+                    // longer carries so the run sends exactly the resolved record's options.
+                    let mut queued = wanted.clone();
+                    queued.options =
+                        selection_options_with_clears(&options, child_thread.options.keys());
                     match self
                         .runs
-                        .enqueue_delegated(&child_id, &worker_prompt, &wanted)
+                        .enqueue_delegated(&child_id, &worker_prompt, &queued)
                     {
                         Ok(_) => Ok(child_id),
                         Err(err) => {
@@ -248,27 +261,37 @@ impl Core {
                 Err(err) => Err(err),
             }
         } else {
+            // A new child inherits a same-engine lead's options inside delegate_then; clear every
+            // key this selection does not name so only the resolved record's options reach the run.
+            let delegate_options =
+                selection_options_with_clears(&options, parent_thread.options.keys());
             let delegate_task = DelegateTask {
                 prompt: worker_prompt,
                 title: Some(format!("Crew @{}", bot_cfg.id)),
                 engine: Some(provider.to_owned()),
-                model: resolved_model,
+                model: resolved_model.clone(),
                 // Pass `Some("")` when `BotEffort::Default` is configured (`wanted.effort` is
                 // `None`) so `delegation.rs` / `selection::merged` / `apply_selection` use the
                 // engine/model default instead of inheriting the lead thread's effort.
                 effort: Some(wanted.effort.clone().unwrap_or_default()),
-                options: Default::default(),
+                options: delegate_options,
+                skill_profile: bot_cfg.skill_profile.clone(),
+                ..Default::default()
             };
             let before_start = |child: &Thread| -> CoreResult<()> {
-                if child
+                let needs_mode = child
                     .lifecycle
                     .as_ref()
-                    .is_none_or(|l| l.permission_mode != desired_mode)
-                {
+                    .is_none_or(|l| l.permission_mode != desired_mode);
+                // A new child inherits the lead's model when the selection names none; clear it so
+                // the engine default applies instead of a silent model change.
+                let model_change = selection_model_change(&resolved_model, child.model.as_deref());
+                if needs_mode || model_change.is_some() {
                     self.store.update_thread(
                         &child.id,
                         &UpdateThread {
-                            permission_mode: Some(desired_mode),
+                            permission_mode: needs_mode.then_some(desired_mode),
+                            model: model_change,
                             ..Default::default()
                         },
                         "crew",
@@ -454,4 +477,29 @@ impl Core {
             );
         }
     }
+}
+
+/// The model update a child thread needs so the resolved selection's model (or the engine default)
+/// applies instead of the model it inherited from an earlier turn or the lead.
+fn selection_model_change(selected: &Option<String>, current: Option<&str>) -> Option<String> {
+    match (selected, current) {
+        (Some(new), current) if current != Some(new.as_str()) => Some(new.clone()),
+        (None, Some(current)) if !current.trim().is_empty() => Some(String::new()),
+        _ => None,
+    }
+}
+
+/// The resolved selection's options plus an empty value for each option the base map carries and
+/// the selection does not, because `merge_options` removes a key set to an empty value.
+fn selection_options_with_clears<'a>(
+    selected: &BTreeMap<String, String>,
+    inherited: impl Iterator<Item = &'a String>,
+) -> BTreeMap<String, String> {
+    let mut options = selected.clone();
+    for key in inherited {
+        if !options.contains_key(key) {
+            options.insert(key.clone(), String::new());
+        }
+    }
+    options
 }

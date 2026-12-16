@@ -126,6 +126,7 @@ pub(super) fn summary_from_config(
         bot_name: bot.name.clone(),
         role: bot.role,
         face_shape: bot.face_shape,
+        face_style: bot.face_style,
         face_color: bot.face_color.clone(),
         state,
         status_label: status_label_for(state),

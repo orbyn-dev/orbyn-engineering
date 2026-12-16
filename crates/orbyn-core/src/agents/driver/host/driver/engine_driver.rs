@@ -135,7 +135,7 @@ impl EngineDriver for HostDriver {
     fn instance_with_env(
         &self,
         instance: &orbyn_contracts::ProviderInstance,
-        env: Vec<(String, String)>,
+        env: InstanceEnv,
     ) -> Option<Arc<dyn EngineDriver>> {
         if self.pool.family == "cursor" {
             return Some(self.cursor_instance(instance));
@@ -238,7 +238,7 @@ impl EngineDriver for HostDriver {
             "claude" => self.claude_options(&spec, claude_path.as_deref(), &engine),
             "cursor" => self.cursor_open_options(&spec),
             "muse" => options::muse(&spec),
-            "opencode" => options::opencode(&spec),
+            "opencode" => options::opencode(&spec, &self.instance_env),
             "pi" => options::pi(&spec, &self.program, &self.args)?,
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,

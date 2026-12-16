@@ -260,10 +260,42 @@ pub fn resolve_bot_selection(
         bot.effort,
         catalog.unwrap_or(&fallback),
     );
-    let (mut record, from_stored) = match stored {
+    let (record, from_stored) = match stored {
         Some(record) if legacy_agrees(bot, record, &migrated) => (record.clone(), true),
         _ => (migrated, false),
     };
+    finish_selection(record, from_stored, catalog)
+}
+
+/// Resolve one Crew bot's selection with scope precedence: a project-scope record wins over a
+/// global default-roster record, and both win over the bot's legacy fields. A project record keeps
+/// the legacy-rollback rule (an older writer's legacy edit can win over it); a global record applies
+/// to a project that has no project-scope record for the bot without comparing the project copy's
+/// legacy fields, which the global save never mirrored. Only with neither record do the legacy
+/// fields migrate. The selected effort is still checked against the authoritative live catalog, so
+/// an unoffered global effort becomes `ambiguous` and holds instead of sending.
+pub fn resolve_bot_selection_scoped(
+    bot: &CrewBotConfig,
+    project: Option<&SelectionRecord>,
+    global: Option<&SelectionRecord>,
+    catalog: Option<&EngineModels>,
+) -> ResolvedBotSelection {
+    if let Some(record) = project {
+        return resolve_bot_selection(bot, Some(record), catalog);
+    }
+    if let Some(record) = global {
+        return finish_selection(record.clone(), true, catalog);
+    }
+    resolve_bot_selection(bot, None, catalog)
+}
+
+/// Reduces one chosen record to what a run sends, keeping an unmatched or no-longer-offered effort
+/// visible as `ambiguous` rather than dropping or remapping it.
+fn finish_selection(
+    mut record: SelectionRecord,
+    from_stored: bool,
+    catalog: Option<&EngineModels>,
+) -> ResolvedBotSelection {
     let mut ambiguous = record.legacy_original.is_some();
     // A stored effort that the engine's own list no longer offers must not be sent or dropped
     // silently: keep the record visible and ask for a replacement.
@@ -292,14 +324,16 @@ pub fn resolve_bot_selection(
     }
 }
 
-/// The selection a new Chief conversation inherits: the Chief's saved record (or migrated legacy
-/// selection). Bot overrides never touch it.
+/// The selection a new Chief conversation inherits, with the same project > global > legacy
+/// precedence as a bot run. Bot overrides never touch it, and `resolve_crew_bot_selection` calls
+/// this for every project-scoped resolution (including the new-thread path).
 pub fn new_chat_selection(
     chief: &CrewBotConfig,
-    stored: Option<&SelectionRecord>,
+    project: Option<&SelectionRecord>,
+    global: Option<&SelectionRecord>,
     catalog: Option<&EngineModels>,
 ) -> ResolvedBotSelection {
-    resolve_bot_selection(chief, stored, catalog)
+    resolve_bot_selection_scoped(chief, project, global, catalog)
 }
 
 /// The settings subject a Crew selection belongs to: `global` for the default roster, or the
@@ -315,8 +349,17 @@ impl Core {
         project_id: Option<&str>,
         bot_id: &str,
     ) -> Result<Option<SelectionRecord>> {
+        // A project inherits the global default-roster record for a bot until it saves its own:
+        // project scope > global scope > legacy fields.
+        if let Some(project_id) = project_id
+            && let Some(record) = self
+                .store
+                .crew_bot_selection(&crew_selection_subject(Some(project_id)), bot_id)?
+        {
+            return Ok(Some(record));
+        }
         self.store
-            .crew_bot_selection(&crew_selection_subject(project_id), bot_id)
+            .crew_bot_selection(&crew_selection_subject(None), bot_id)
     }
 
     /// Save (or clear with `None`) one Crew bot's version 2 selection record.
@@ -338,14 +381,29 @@ impl Core {
         project_id: Option<&str>,
         bot: &CrewBotConfig,
     ) -> Result<ResolvedBotSelection> {
-        let stored = self.crew_bot_selection(project_id, &bot.id)?;
+        let project_record = match project_id {
+            Some(project_id) => self
+                .store
+                .crew_bot_selection(&crew_selection_subject(Some(project_id)), &bot.id)?,
+            None => None,
+        };
+        let global_record = self
+            .store
+            .crew_bot_selection(&crew_selection_subject(None), &bot.id)?;
         let engine = provider_wire_id(&bot.provider);
         let catalog = self.engines.models(&engine, false).await.ok();
-        Ok(resolve_bot_selection(
-            bot,
-            stored.as_ref(),
-            catalog.as_ref(),
-        ))
+        let resolved = if project_id.is_none() {
+            // The global view keeps the legacy-rollback agreement rule for its own default-roster bot.
+            resolve_bot_selection(bot, global_record.as_ref(), catalog.as_ref())
+        } else {
+            new_chat_selection(
+                bot,
+                project_record.as_ref(),
+                global_record.as_ref(),
+                catalog.as_ref(),
+            )
+        };
+        Ok(resolved)
     }
 }
 
