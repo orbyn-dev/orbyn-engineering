@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { UsageSessionPage, UsageSessionRow } from "../../api/types";
 import { ErrorState } from "../../product/ui/states";
 import type { ApiFailure } from "./api";
-import { formatClock, formatCount, formatHit, formatWindow } from "./usageReadings";
+import { formatClock, formatCount, formatHit, formatWindow, readSessionPage } from "./usageReadings";
 import type { UsageDays, UsageMetric } from "./usageModel";
 
 function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
@@ -95,7 +95,18 @@ export function UsageSessions({
   }
   if (!page) return null;
 
-  const rows = page.sessions.filter((row) => !only || row.engine.split(", ").includes(only));
+  const reading = readSessionPage(page);
+  if (!reading) {
+    return (
+      <div className="usage-reading">
+        <div className="usage-callout usage-callout-warn" role="alert">
+          <b>Session usage could not be read</b>
+          <p>The service answered with an unexpected shape for per-session usage. Nothing is shown as zero; reopen the page to try the read again.</p>
+        </div>
+      </div>
+    );
+  }
+  const rows = reading.sessions.filter((row) => !only || row.engine.split(", ").includes(only));
   const selected = rows.find((row) => row.thread_id === chosen) ?? rows[0] ?? null;
   const selectedTurns = selected && selected.turns !== null ? selected.turns : null;
   const contextValue = selected
@@ -241,11 +252,11 @@ export function UsageSessions({
           <li>Unknown is not zero: a provider that reported no usage reads Unknown; a session that has not started is a measured zero.</li>
         </ul>
       </div>
-      {page.coverage.length > 0 ? (
+      {reading.coverage.length > 0 ? (
         <div className="usage-callout usage-callout-warn" role="note">
           <b>Coverage notes</b>
           <ul className="usage-key-list">
-            {page.coverage.map((note) => (
+            {reading.coverage.map((note) => (
               <li key={note}>{note}</li>
             ))}
           </ul>
