@@ -507,7 +507,7 @@ impl Workspace {
             let prior_matches_root = checkpoint
                 .current
                 .as_ref()
-                .map_or(true, |current| current.revision == rollback.to);
+                .is_none_or(|current| current.revision == rollback.to);
             if actual == rollback.to && prior_matches_root {
                 match self.skill_library.restore_overlay(checkpoint) {
                     Ok(()) => return Err(error),

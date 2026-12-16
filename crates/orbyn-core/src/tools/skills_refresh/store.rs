@@ -109,10 +109,10 @@ impl SkillLibraryStore {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if generation == state.generation {
-            if let Some(current) = &state.current {
-                return Some(current.root.clone());
-            }
+        if generation == state.generation
+            && let Some(current) = &state.current
+        {
+            return Some(current.root.clone());
         }
         state.previous_roots.get(&generation).cloned()
     }
@@ -122,10 +122,10 @@ impl SkillLibraryStore {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if generation == state.generation {
-            if let Some(current) = &state.current {
-                return Some(current.revision.clone());
-            }
+        if generation == state.generation
+            && let Some(current) = &state.current
+        {
+            return Some(current.revision.clone());
         }
         state.previous_revisions.get(&generation).cloned()
     }
