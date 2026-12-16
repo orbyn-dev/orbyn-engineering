@@ -173,7 +173,7 @@ test("the issue page shows the Linked threads card, and Unlink removes this thre
   const card = page.getByRole("group", { name: "Linked threads" });
   await expect(card).toContainText(threadTitle);
   await expect(card.locator(`a[href="#/threads/${threadId}"]`)).toBeVisible();
-  await expect(card.getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
 
   // Unlink from the Details row: one write, this thread's link only.
   const row = await threadWithDetails(page);

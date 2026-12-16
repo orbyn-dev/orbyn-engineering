@@ -447,11 +447,8 @@ async fn compact_validation_rejects_fx_and_empty_history_and_allows_queued_behin
         id: "fx-inst".into(),
         driver: "fx".into(),
         name: Some("FX Inst".into()),
-        accent: None,
-        enabled: true,
         program: Some("/nonexistent/fx-inst".into()),
-        args: Vec::new(),
-        auto_compact_window: None,
+        ..Default::default()
     }];
     f.core
         .store

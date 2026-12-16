@@ -9,7 +9,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   "chat.new": "New thread",
   "chat.newLocal": "New local thread",
   "chat.newWithoutProject": "New thread without a project",
-  "commandPalette.toggle": "Command palette",
+  "commandPalette.toggle": "Search chats",
   "composer.branch": "Choose branch",
   "composer.effort": "Choose effort",
   "composer.mode": "Choose permissions",

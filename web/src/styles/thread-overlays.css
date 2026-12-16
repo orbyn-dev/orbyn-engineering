@@ -238,3 +238,26 @@
   border-radius: var(--radius-14);
   background: var(--color-chip);
 }
+.minimap-track {
+  height: 100%;
+  background: repeating-linear-gradient(to bottom, var(--color-textSoft) 0 3px, transparent 3px 8px);
+}
+.minimap-track > span {
+  position: absolute;
+  width: 100%;
+  height: 8px;
+  background: var(--color-text);
+  transform: translateY(-50%);
+}
+.minimap input[type="range"] {
+  position: absolute;
+  inset: 0 auto 0 -7px;
+  width: 20px;
+  height: 100%;
+  writing-mode: vertical-lr;
+  direction: ltr;
+  cursor: pointer;
+  opacity: 0;
+  margin: 0;
+}
+.minimap:has(input:focus-visible) { outline: 2px solid var(--color-text); outline-offset: 3px; }

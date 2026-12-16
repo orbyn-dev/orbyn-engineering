@@ -2,6 +2,7 @@ import type { EngineStatus } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
 import { navigate } from "../../../../product/state/route";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { reviewChatChoice } from "./reviewChatChoice";
 import type { pullsApi, pullsIn } from "../../api";
 
 export interface UsePullActionsArgs {
@@ -48,14 +49,11 @@ export function createPullActions({
   };
   const update = (change: Parameters<typeof pullsApi.update>[2], done: string) => run(api.update(projectId, number, change), done);
   const act = (action: string, done: string) => run(api.action(projectId, number, action), done);
-  const engine = engines?.find((entry) => entry.installed)?.id;
   const work = async () => {
-    if (!engine) {
-      pushToast("Install an engine first.");
-      return;
-    }
     try {
-      const thread = await api.work(projectId, number, engine);
+      const choice = await reviewChatChoice(projectId, engines, pushToast);
+      if (!choice) return;
+      const thread = await api.work(projectId, number, choice.engine);
       await refreshAll();
       navigate({ name: "thread", id: thread.id });
     } catch (failure) {

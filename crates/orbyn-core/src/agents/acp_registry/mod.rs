@@ -44,7 +44,7 @@ pub(super) struct RegistryCache {
 }
 
 impl RegistryCache {
-    fn get_fresh(&self, url: &str, now: Instant) -> Option<Vec<Agent>> {
+    pub(super) fn get_fresh(&self, url: &str, now: Instant) -> Option<Vec<Agent>> {
         let entries = self
             .entries
             .lock()
@@ -54,7 +54,7 @@ impl RegistryCache {
             .then(|| entry.agents.clone())
     }
 
-    fn get_stale(&self, url: &str, now: Instant) -> Option<Vec<Agent>> {
+    pub(super) fn get_stale(&self, url: &str, now: Instant) -> Option<Vec<Agent>> {
         let entries = self
             .entries
             .lock()
@@ -293,8 +293,24 @@ pub(super) fn fetchable(url: &str) -> bool {
 }
 
 mod archive;
+pub mod auth;
+mod auth_types;
 mod core;
+pub mod tool_dirs;
+pub mod updates;
 use archive::*;
+
+pub use auth::{
+    AcpAuthEnvVar, AcpAuthLoginRequest, AcpAuthLoginResponse, AcpAuthLogoutResponse, AcpAuthMethod,
+    AcpAuthMethodKind, AcpAuthStatus, AcpProviderDisableRequest, AcpProviderSetRequest,
+};
+pub use tool_dirs::{
+    InstallReceipt, PinnedPackage, parse_pinned_npm_package, parse_pinned_python_package,
+};
+pub use updates::AcpRegistryUpdate;
+pub(crate) use updates::{
+    cached_latest_version, installed_version_for_engine, spawn_background_update_check,
+};
 
 fn has_whole_word(haystack: &str, word: &str) -> bool {
     haystack
@@ -344,7 +360,7 @@ pub(super) fn rank_agents(mut agents: Vec<Agent>, query: &str) -> Vec<Agent> {
     agents
 }
 
-async fn fetch_registry_agents(http: &reqwest::Client, url: &str) -> Result<Vec<Agent>> {
+pub(super) async fn fetch_registry_agents(http: &reqwest::Client, url: &str) -> Result<Vec<Agent>> {
     let unreachable =
         || CoreError::EngineUnavailable("The ACP registry could not be reached.".into());
     let response = http
@@ -372,5 +388,7 @@ async fn fetch_registry_agents(http: &reqwest::Client, url: &str) -> Result<Vec<
     Ok(parse_agents(registry))
 }
 
+#[cfg(test)]
+mod auth_tests;
 #[cfg(test)]
 mod tests;

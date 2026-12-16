@@ -375,7 +375,7 @@ impl McpService {
         }
         let ask = classify_tool(&tool, &input);
         match self.gate.request(&binding.scope, ask).await {
-            Verdict::Allow => allow_json(&input),
+            Verdict::Allow | Verdict::AllowWith(_) => allow_json(&input),
             Verdict::Deny(reason) => deny_json(&reason),
         }
     }

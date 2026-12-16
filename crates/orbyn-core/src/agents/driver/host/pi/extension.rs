@@ -25,15 +25,19 @@ const ENDPOINT_FILE_ENV: &str = "ORBYN_PI_MCP_ENDPOINT_FILE";
 pub struct PiExtension {
     pub path: PathBuf,
     pub sha256: String,
-    endpoint_file: PathBuf,
+    endpoint_file: Option<PathBuf>,
 }
 
 impl PiExtension {
-    /// Writes the extension and the endpoint file into `run_dir`, owner-only.
-    pub fn install(run_dir: &Path, endpoint: &str) -> Result<Self> {
+    /// Writes the extension into `run_dir` owner-only, and writes the MCP endpoint file only when
+    /// `endpoint` is present.
+    pub fn install(run_dir: &Path, endpoint: Option<&str>) -> Result<Self> {
         let path = run_dir.join(FILE);
         write_private(&path, SOURCE.as_bytes()).map_err(unavailable)?;
-        let endpoint_file = write_endpoint(run_dir, endpoint).map_err(unavailable)?;
+        let endpoint_file = match endpoint {
+            Some(url) => Some(write_endpoint(run_dir, url).map_err(unavailable)?),
+            None => None,
+        };
         Ok(Self {
             path,
             sha256: sha256_hex(SOURCE.as_bytes()),
@@ -41,13 +45,19 @@ impl PiExtension {
         })
     }
 
-    /// The `open` option fields: the file, the hash the host checks, and the one variable the extension reads.
+    /// The `open` option fields: the file, the hash the host checks, and (when an MCP endpoint
+    /// was provided) the one variable the extension reads.
     pub fn fields(&self) -> Value {
-        json!({
-            "extensionPath": self.path,
-            "extensionSha256": self.sha256,
-            "extensionEnv": { (ENDPOINT_FILE_ENV): self.endpoint_file },
-        })
+        let mut fields = serde_json::Map::new();
+        fields.insert("extensionPath".into(), json!(self.path));
+        fields.insert("extensionSha256".into(), json!(self.sha256));
+        if let Some(endpoint_file) = &self.endpoint_file {
+            fields.insert(
+                "extensionEnv".into(),
+                json!({ (ENDPOINT_FILE_ENV): endpoint_file }),
+            );
+        }
+        Value::Object(fields)
     }
 }
 

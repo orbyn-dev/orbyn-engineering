@@ -33,7 +33,7 @@ export function useCrewGoalEntry({
   const blocked = remote
     ? "Start a Crew goal on the computer running Orbyn."
     : !teamReady || thread.lifecycle?.parent_thread_id || thread.scratch
-      ? "Choose Team and finish project setup in a main thread to run a Crew goal."
+      ? "Finish project setup in a main thread to run a Crew goal."
       : waiting
         ? "Finish the current turn and any pending approvals before starting a goal."
         : hasContext

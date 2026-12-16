@@ -55,7 +55,19 @@ impl RunManager {
         attachments: &[String],
         wanted: &ModelSelection,
     ) -> Result<QueuedMessage> {
+        check_person_thread(&self.store.thread(thread_id)?)?;
         self.enqueue_asked(thread_id, prompt, attachments, wanted, false)
+    }
+
+    /// Initial work, follow-ups and verification retries from the coordinator.
+    /// The person transport must use enqueue_with, which checks the recipient.
+    pub(crate) fn enqueue_delegated(
+        self: &Arc<Self>,
+        thread_id: &str,
+        prompt: &str,
+        wanted: &ModelSelection,
+    ) -> Result<QueuedMessage> {
+        self.enqueue_asked(thread_id, prompt, &[], wanted, false)
     }
 
     /// Queues a message Crew itself asks the lead to read: a task's result, a review, or a start
@@ -116,6 +128,7 @@ impl RunManager {
 
     /// Sends one queued message next. A running turn is stopped for it.
     pub fn send_now(self: &Arc<Self>, id: &str) -> Result<()> {
+        check_person_thread(&self.store.thread(&self.store.queued(id)?.thread_id)?)?;
         let message = self.store.mark_urgent(id)?;
         match self.store.thread(&message.thread_id)?.active_run {
             Some(run) => self.cancel(&run.id),
@@ -127,7 +140,7 @@ impl RunManager {
     }
 
     pub fn resume_queue(self: &Arc<Self>, thread_id: &str) -> Result<()> {
-        self.store.thread(thread_id)?;
+        check_person_thread(&self.store.thread(thread_id)?)?;
         self.store.release_queue(thread_id)?;
         self.drain(thread_id);
         Ok(())

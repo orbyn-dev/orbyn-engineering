@@ -68,9 +68,23 @@ async function watchNames(items: NeedsYouItem[], signal?: AbortSignal): Promise<
   return Object.fromEntries(crews.map((crew) => [crew.id, crew.name]));
 }
 
+// The device-wide list already reports every waiting kind, up to its 200-item cap.
+// Join the in-flight Inbox read only. A capped, missing or failed index cannot
+// rule out a decision, so keep the independent detail reads in those cases.
+async function needsDetails(kind: "could_not_start" | "background_review", signal?: AbortSignal): Promise<boolean> {
+  try {
+    const { items, count } = await fetchNeedsYouList(signal, { maxAgeMs: 0 });
+    return count !== items.length || count >= 200 || items.some((item) => item.kind === kind);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return true;
+  }
+}
+
 export const needsApi = {
   /** The tasks refused at their start: the Needs you column of every crew's board, the cards that say so. */
   async couldNotStart(signal?: AbortSignal): Promise<FlowCard[]> {
+    if (!await needsDetails("could_not_start", signal)) return [];
     const crews = await pages<FlowCrewList, string>((offset) => `/api/crew/flow/crews?limit=${PAGE}&offset=${offset}`, (page) => page.crews.map((crew) => crew.id), signal);
     const boards = await Promise.all(crews.map((crew) => get<FlowBoard>(`/api/crew/flow/board?crew=${encodeURIComponent(crew)}&column=needs_you&limit=50&offset=0`, signal)));
     return boards.flatMap((board) => board.columns.flatMap((column) => column.cards)).filter((card) => card.could_not_start);
@@ -168,6 +182,7 @@ export const needsApi = {
   },
   /** The background crews that have a run waiting for review, each with its runs. */
   async backgroundWaiting(signal?: AbortSignal): Promise<{ crew: BackgroundCrew; runs: BackgroundRun[] }[]> {
+    if (!await needsDetails("background_review", signal)) return [];
     const crews = await pages<BackgroundCrewList, BackgroundCrew>((offset) => `/api/crew/background?limit=${PAGE}&offset=${offset}`, (page) => page.crews, signal);
     return Promise.all(
       crews

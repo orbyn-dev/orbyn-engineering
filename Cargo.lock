@@ -2201,8 +2201,13 @@ dependencies = [
  "orbyn-code-sandbox",
  "orbyn-contracts 0.1.0",
  "orbyn-core",
+ "orbyn-crew",
  "orbyn-device-client",
+ "orbyn-devices",
  "orbyn-host",
+ "orbyn-issues",
+ "orbyn-redaction",
+ "orbyn-scm",
  "orbyn-store",
  "orbyn-util",
  "portable-pty",
@@ -2228,6 +2233,31 @@ dependencies = [
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "orbyn-crew"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "boon",
+ "image",
+ "orbyn-contracts 0.1.0",
+ "orbyn-host",
+ "orbyn-redaction",
+ "orbyn-scm",
+ "orbyn-store",
+ "orbyn-util",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2 0.11.1",
+ "time",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2273,6 +2303,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbyn-devices"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "libc",
+ "orbyn-contracts 0.1.0",
+ "orbyn-host",
+ "orbyn-redaction",
+ "orbyn-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "orbyn-engineering"
 version = "0.1.0"
 source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
@@ -2302,6 +2352,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbyn-issues"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "futures-util",
+ "orbyn-contracts 0.1.0",
+ "orbyn-scm",
+ "orbyn-store",
+ "orbyn-util",
+ "reqwest",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "orbyn-planner"
 version = "0.1.0"
 source = "git+https://github.com/orbyn-dev/orbyn-engine?rev=194ddb75f1169c424ab40087dda370ce3aa3dfe3#194ddb75f1169c424ab40087dda370ce3aa3dfe3"
@@ -2311,6 +2379,34 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "orbyn-redaction"
+version = "0.1.0"
+dependencies = [
+ "orbyn-contracts 0.1.0",
+ "orbyn-store",
+ "orbyn-util",
+ "regex",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "orbyn-scm"
+version = "0.1.0"
+dependencies = [
+ "orbyn-contracts 0.1.0",
+ "orbyn-host",
+ "orbyn-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

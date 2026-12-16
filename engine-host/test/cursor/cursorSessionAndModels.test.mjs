@@ -209,14 +209,28 @@ test("respond has nothing to answer: it is logged and ignored", async () => {
   assert.equal(h.all.some((x) => x.type === "log" && x.event.type === "lateRespond"), true);
 });
 
-test("capabilities list steer, models and usage; nothing else is claimed", async () => {
+test("capabilities list Cursor SDK 1.5.5 features; unknown requests are refused", async () => {
   const h = boot(fakeSdk().sdk);
   await h.ready;
   const hello = h.all.find((f) => f.type === "hello");
   assert.equal(hello.family, "cursor");
   assert.equal(hello.sdk.name, "@cursor/sdk");
-  assert.deepEqual(hello.capabilities, ["steer", "models", "usage"]);
-  const { response } = await h.call("rollback", { sessionId: "a", toTurn: "t" });
+  assert.deepEqual(hello.capabilities, [
+    "steer",
+    "models",
+    "usage",
+    "limits",
+    "rollback",
+    "stopTask",
+    "backgroundReport",
+    "one_shot",
+    "skills",
+    "auth/login",
+    "auth/status",
+    "auth/logout",
+    "auth/cancel",
+  ]);
+  const { response } = await h.call("fork", { sessionId: "a" });
   assert.equal(response.error.cause.name, "UnsupportedRequest");
 });
 
@@ -415,14 +429,14 @@ test("the key reaches Agent.resume too", async () => {
   assert.equal(f.calls.resumes[0].o.apiKey, key);
 });
 
-test("attachments are unsupported, an empty message and a duplicate session are invalid_request", async () => {
+test("unreadable image attachments, an empty message and a duplicate session are invalid_request", async () => {
   const f = fakeSdk();
   const h = boot(f.sdk);
   await h.ready;
   const first = await h.call("open", { operation: "create", sessionId: "a", cwd: "/w", options: basicOptions });
   assert.equal(first.response.ok, true);
-  const attachments = await h.call("send", { sessionId: "a", message: { text: "look", attachments: [{ path: "/tmp/a.png", mimeType: "image/png" }] } });
-  assert.equal(attachments.response.error.cause.kind, "unsupported");
+  const attachments = await h.call("send", { sessionId: "a", message: { text: "look", attachments: [{ path: "/nonexistent/a.png", mimeType: "image/png" }] } });
+  assert.equal(attachments.response.error.cause.kind, "invalid_request");
   const empty = await h.call("send", { sessionId: "a", message: "" });
   assert.equal(empty.response.error.cause.kind, "invalid_request");
   const duplicate = await h.call("open", { operation: "create", sessionId: "a", cwd: "/w", options: basicOptions });

@@ -1,7 +1,9 @@
 //! Diff-derived text for a Git action the person explicitly confirmed.
 //! Context collection never stages files, runs filters, or contacts a forge.
 
+mod branch_name;
 mod candidate;
+mod review_guide;
 mod style;
 
 use std::path::Path;
@@ -71,6 +73,30 @@ impl PreparedWriting {
 }
 
 impl Core {
+    pub(super) async fn resolve_writing_text_model(
+        &self,
+        engine: &str,
+        project_id: &str,
+        thread_model: Option<&str>,
+    ) -> Result<Option<String>> {
+        let global_models = self.preference("text_generation_models", None)?;
+        let project_views = self.preferences(Some(project_id))?;
+        let per_engine =
+            crate::util::text_models::effective_text_model_map(global_models, &project_views);
+        let legacy_val = self.preference("text_generation_model", Some(project_id))?;
+        let legacy = legacy_val.as_str().unwrap_or_default();
+        let models = self
+            .engines
+            .models(engine, false)
+            .await
+            .map(|catalog| catalog.models)
+            .unwrap_or_default();
+        Ok(
+            crate::util::text_models::choose(engine, &per_engine, legacy, &models, thread_model)
+                .map(|choice| choice.model),
+        )
+    }
+
     /// Resolves every missing field before staging, pushing or opening a PR.
     pub(crate) async fn prepare_git_writing(
         &self,

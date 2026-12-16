@@ -116,7 +116,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * The frame's one-time migration: the previous default sidebar width (exactly 208) becomes
- * 224 and project folders turn on. It records itself under its own key, and only after the
+ * the current default and project folders turn on. It records itself under its own key, and only after the
  * migrated prefs were saved: a failed write leaves it to run again, without a notice.
  */
 function migratePrefs(saved: Partial<Prefs>): Partial<Prefs> {
@@ -125,7 +125,6 @@ function migratePrefs(saved: Partial<Prefs>): Partial<Prefs> {
   } catch {
     return saved;
   }
-  const existing = Object.keys(saved).length > 0;
   const next: Partial<Prefs> = { ...saved, projectFolders: true };
   if (saved.sidebarWidth === OLD_SIDEBAR_WIDTH) next.sidebarWidth = DEFAULT_SIDEBAR_WIDTH;
   try {
@@ -134,8 +133,8 @@ function migratePrefs(saved: Partial<Prefs>): Partial<Prefs> {
   } catch {
     return saved;
   }
-  // A first run starts on the new defaults; only someone with saved prefs is told.
-  foldersMigrated = existing && saved.projectFolders !== true;
+  // Only a previous explicit choice needs an undo. Partial first-run settings also live here.
+  foldersMigrated = saved.projectFolders === false;
   return next;
 }
 

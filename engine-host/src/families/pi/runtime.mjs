@@ -2,14 +2,17 @@ import { lstat, open as openFile, readFile, realpath, stat, unlink } from "node:
 import { basename, dirname, extname } from "node:path";
 import { resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
-  IMAGE_TYPES, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, NATIVE_IMAGES, PROBE_ATTEMPTS, PROBE_RETRY_MS, THINKING_LEVELS,
-  hostError, owned, sameFile, verifyLaunch, withoutToolAndExtensionArgs,
+  EXTENSION_PATH_ENV, IMAGE_TYPES, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, NATIVE_IMAGES, PROBE_ATTEMPTS, PROBE_RETRY_MS,
+  COMPACTION_POINT_COMMAND, PREPARED_COMPACTION_COMMAND, RUNTIME_MODE_COMMAND, RUNTIME_MODE_ENV, SERVICE_TIER_COMMAND,
+  T3_RUNTIME_MODE_ENV, THINKING_LEVELS, hostError, normalizeRuntimeMode, owned, sameFile, t3RuntimeMode, verifyLaunch,
+  withoutToolAndExtensionArgs,
 } from "./launch.mjs";
 import {
   delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, usageOf,
 } from "./protocol.mjs";
+import { createPiUiBridge } from "./ui.mjs";
 
-export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeTimeoutMs, settleFallbackMs }) {
+export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeTimeoutMs, settleFallbackMs, asyncWakeGraceMs }) {
   // Frames for a run wait until the send response is written, so a fast engine never lets a delta or runDone overtake the
   // response that announces the run.
   const emit = (run, frame) => (run.open ? ctx.send(frame) : run.buffer.push(frame));
@@ -88,6 +91,8 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     if (!run || run.done) return;
     run.done = true;
     clearTimeout(run.settleTimer);
+    ui.cancelPendingAsks(session, run);
+    ui.clearAsyncSubagents(session, run);
     session.run = null;
     const usage = run.compactUsage ?? usageOf(run.usage, session.contextWindow);
     const withUsage = usage && frame.result ? { ...frame, result: { ...frame.result, usage } } : frame;
@@ -109,6 +114,8 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     if (session.closing || session.broken) return;
     session.broken = true;
     ctx.log({ type: "piLost", message: String(cause?.message ?? cause) });
+    ui.cancelPendingAsks(session);
+    ui.clearAsyncSubagents(session);
     failPending(session, error);
     if (session.run) finish(session, failFrame(error, { threadDisposition: "broken" }));
     void Promise.resolve(session.proc.kill()).catch(() => {});
@@ -191,6 +198,10 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
           run.settleWhenAcked = run.pendingPrompts > 0; // otherwise the next agent_settled probes again
           return;
         }
+        if (ui.hasPendingAsyncSubagents(session, run)) {
+          run.waitingForAsyncSubagents = true;
+          return;
+        }
         return void (await finalize(session, run));
       }
     } finally {
@@ -198,11 +209,19 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     }
   };
 
+  const ui = createPiUiBridge({
+    ctx,
+    write,
+    emit,
+    asyncWakeGraceMs,
+    onWakeGraceExpired: (session, run) => void settle(session, run),
+  });
+
   // ---- events -------------------------------------------------------------------------------------------------------
   const handleEvent = (session, event) => {
     const type = str(event, "type");
     if (type === "response") return onResponse(session, event);
-    if (type === "extension_ui_request") return onExtensionUi(session, event);
+    if (type === "extension_ui_request") return ui.onExtensionUi(session, event);
     const run = session.run;
     if (type === "compaction_start") session.compacting = true;
     if (type === "compaction_end") session.compacting = false;
@@ -236,6 +255,12 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       run.sawActivity = true;
       run.nativeAborted = false;
       clearTimeout(run.settleTimer);
+      clearTimeout(run.asyncWakeTimer);
+      run.asyncWakeTimer = undefined;
+      run.waitingForAsyncSubagents = false;
+    }
+    if (type === "tool_execution_update" || type === "tool_execution_end") {
+      ui.trackAsyncSubagentTool(session, run, event);
     }
     if (type === "message_end" && str(event.message, "role") === "assistant") {
       const u = event.message.usage;
@@ -265,24 +290,6 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       if (event.aborted === true) run.nativeAborted = true;
       if (run.kind === "prompt") void settle(session, run);
     }
-  };
-
-  // Dialogs wait for an answer from a person; this host has none to ask, so they are cancelled and never auto-confirmed.
-  const onExtensionUi = (session, event) => {
-    const method = str(event, "method");
-    if (method === "select" || method === "confirm" || method === "input" || method === "editor") {
-      ctx.log({ type: "extensionDialogCancelled", method });
-      const id = str(event, "id");
-      if (id !== undefined) {
-        try {
-          write(session, { type: "extension_ui_response", id, cancelled: true });
-        } catch {
-          // the exit path reports the loss
-        }
-      }
-      return;
-    }
-    if (method === "notify" && session.run) emit(session.run, { type: "delta", sendId: session.run.sendId, update: event });
   };
 
   const pump = async (session) => {
@@ -326,8 +333,15 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const fromCore = confinement?.env !== undefined;
     const env = {};
     for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
-    // The extension's own variable (the path of its endpoint file); a fork runs no extension.
-    if (!forking) Object.assign(env, launched.extensionEnv);
+    // The extension's own variables (endpoint file, path, runtime mode); a fork or ephemeral process runs no extension.
+    if (!forking && !session.ephemeral) {
+      Object.assign(env, launched.extensionEnv);
+      if (launched.extensionPath !== undefined) env[EXTENSION_PATH_ENV] = launched.extensionPath;
+      if (session.runtimeMode !== undefined) {
+        env[RUNTIME_MODE_ENV] = session.runtimeMode;
+        env[T3_RUNTIME_MODE_ENV] = t3RuntimeMode(session.runtimeMode);
+      }
+    }
     const binary = request.options?.piPath ?? "pi";
     const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
     const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
@@ -376,30 +390,78 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     return chain.reverse().filter(isUserEntry).map((e) => e.id);
   };
 
-  /** Makes Pi use the model and thinking level asked for, comparing with what Pi reports now (an extension can change either). */
+  const sendExtensionCommand = async (session, commandLine) => {
+    try {
+      await call(session, { type: "prompt", message: commandLine });
+    } catch (cause) {
+      if (session.broken || session.closing) throw cause;
+      ctx.log({ type: "extensionCommandIgnored", command: commandLine.split(" ")[0] });
+    }
+  };
+
+  const applyRuntimeMode = async (session, requested) => {
+    const nextMode = normalizeRuntimeMode(requested);
+    if (nextMode === undefined || nextMode === session.runtimeMode) return;
+    session.runtimeMode = nextMode;
+    await sendExtensionCommand(session, `/${RUNTIME_MODE_COMMAND} ${nextMode}`);
+  };
+
+  const applyServiceTier = async (session, requested) => {
+    const raw = typeof requested === "string" ? requested.trim() : "";
+    const nextTier = raw.length > 0 && raw.toLowerCase() !== "standard" ? raw : undefined;
+    if (nextTier === undefined && !session.serviceTierMayBeSet) return;
+    if (nextTier === session.serviceTier && (nextTier !== undefined || !session.serviceTierMayBeSet)) return;
+    session.serviceTierMayBeSet = true;
+    await sendExtensionCommand(session, nextTier ? `/${SERVICE_TIER_COMMAND} ${nextTier}` : `/${SERVICE_TIER_COMMAND}`);
+    session.serviceTier = nextTier;
+    session.serviceTierMayBeSet = nextTier !== undefined;
+  };
+
+  const setPreparedCompaction = async (session, compaction) => {
+    if (compaction === undefined || compaction === null) {
+      await sendExtensionCommand(session, `/${PREPARED_COMPACTION_COMMAND}`);
+      return;
+    }
+    if (!isObject(compaction)) throw hostError("InvalidCompaction", "compaction must be an object or null.", "invalid_request");
+    const encoded = Buffer.from(JSON.stringify(compaction), "utf8").toString("base64");
+    await sendExtensionCommand(session, `/${PREPARED_COMPACTION_COMMAND} ${encoded}`);
+  };
+
+  const setCompactionPointReporting = async (session, enabled) => {
+    await sendExtensionCommand(session, enabled ? `/${COMPACTION_POINT_COMMAND}` : `/${COMPACTION_POINT_COMMAND} off`);
+  };
+
+  /** Makes Pi use the model, thinking level, service tier, and runtime mode asked for. */
   const applySelection = async (session, selection = {}, known) => {
     const model = selection.model ?? session.options.model;
     const effort = selection.effort ?? session.options.effort;
-    if (model === undefined && effort === undefined) return;
-    if (effort !== undefined && !THINKING_LEVELS.has(effort)) throw hostError("InvalidEffort", `Pi does not know the thinking level '${effort}'.`, "invalid_request");
-    const state = known ?? (await call(session, { type: "get_state" }));
-    recordContextWindow(session, state?.model);
-    let resetThinking = false;
-    if (model !== undefined) {
-      const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
-      if (live !== model) {
-        let parsed = resolveModelSlug(model, session.models);
-        if (parsed === null || !session.models?.some((m) => `${str(m, "provider")}/${str(m, "id")}` === model)) {
-          session.models = (await call(session, { type: "get_available_models" }))?.models;
-          parsed = resolveModelSlug(model, session.models);
-        }
-        if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
-        const selected = await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
-        recordContextWindow(session, selected);
-        resetThinking = true; // Pi resets thinking to the new model's default (T3)
-      }
+    const hasServiceTier = "serviceTier" in selection || session.options.serviceTier !== undefined;
+    const serviceTier = "serviceTier" in selection ? selection.serviceTier : session.options.serviceTier;
+    if ("runtimeMode" in selection && selection.runtimeMode !== undefined) {
+      await applyRuntimeMode(session, selection.runtimeMode);
     }
-    if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
+    if (model !== undefined || effort !== undefined) {
+      if (effort !== undefined && !THINKING_LEVELS.has(effort)) throw hostError("InvalidEffort", `Pi does not know the thinking level '${effort}'.`, "invalid_request");
+      const state = known ?? (await call(session, { type: "get_state" }));
+      recordContextWindow(session, state?.model);
+      let resetThinking = false;
+      if (model !== undefined) {
+        const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
+        if (live !== model) {
+          let parsed = resolveModelSlug(model, session.models);
+          if (parsed === null || !session.models?.some((m) => `${str(m, "provider")}/${str(m, "id")}` === model)) {
+            session.models = (await call(session, { type: "get_available_models" }))?.models;
+            parsed = resolveModelSlug(model, session.models);
+          }
+          if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
+          const selected = await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
+          recordContextWindow(session, selected);
+          resetThinking = true; // Pi resets thinking to the new model's default (T3)
+        }
+      }
+      if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
+    }
+    if (hasServiceTier) await applyServiceTier(session, serviceTier);
   };
 
   /**
@@ -443,7 +505,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const launched = await verifyLaunch(request.options);
     const session = {
       id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
-      closing: false, broken: false, ...flags,
+      closing: false, broken: false, asyncSubagents: new Map(), latestAsyncSnapshotRuns: [], ...flags,
     };
     session.proc = startProcess(request, session, launched);
     void pump(session);
@@ -486,6 +548,8 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
 
   const closeProcess = async (session) => {
     session.closing = true;
+    ui.cancelPendingAsks(session);
+    ui.clearAsyncSubagents(session);
     failPending(session, hostError("PiServerLost", "Pi was closed.", "session_lost"));
     await Promise.resolve(session.proc.kill()).catch(() => {});
   };
@@ -506,7 +570,9 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
 
   return {
     sessionOf, runOf, call, failPending, failFrame, finish, lose, finalize, settle,
-    startProcess, spawnError, readEntries, branchTurns, applySelection, promptPayload,
-    throwaway, removeUncutCopy, closeProcess, promptAck, pump,
+    startProcess, spawnError, readEntries, branchTurns, applySelection, applyRuntimeMode,
+    applyServiceTier, setPreparedCompaction, setCompactionPointReporting, promptPayload,
+    throwaway, removeUncutCopy, closeProcess, promptAck, pump, respond: ui.respond,
+    cancelPendingAsks: ui.cancelPendingAsks, clearAsyncSubagents: ui.clearAsyncSubagents,
   };
 }

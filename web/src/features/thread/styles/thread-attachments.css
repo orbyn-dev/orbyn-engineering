@@ -250,3 +250,11 @@
     max-width: 100%;
   }
 }
+@media (max-width: 319px) {
+  /* At high zoom the wrapped header and composer can exhaust the viewport. Let the
+     whole conversation scroll while keeping room for an actionable message. */
+  .thread-main:has(.transcript) { overflow-y: auto; }
+  .thread-main > .thread-stage:has(.transcript) { flex: 1 0 auto; }
+  .thread-main .transcript-wrap { flex: 1 0 max(192px, 45dvh); }
+  .thread-main .transcript { overscroll-behavior-y: auto; }
+}

@@ -63,7 +63,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     },
     KnownEngine {
         id: "cursor",
-        name: "Cursor",
+        name: "Grok Build (Cursor)",
         programs: &["cursor-agent"],
         args: &["acp"],
         env: &[],
@@ -235,8 +235,8 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         programs: &["pi"],
         args: &[],
         env: &[],
-        // Pi has no approval gate, and the host injects none: it runs its tools unattended.
-        asks: false,
+        // Pi routes extension UI permission/question requests through Orbyn's host bridge.
+        asks: true,
         not_from: &[],
     },
 ];
@@ -411,7 +411,9 @@ pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
 }
 
 pub fn known_engine(id: &str) -> Option<&'static KnownEngine> {
-    KNOWN_ENGINES.iter().find(|engine| engine.id == id)
+    KNOWN_ENGINES
+        .iter()
+        .find(|engine| engine.id == id || (id == "grok-build" && engine.id == "cursor"))
 }
 
 /// A lowercase id from a name: runs of anything but letters and digits become one `-`.
@@ -581,10 +583,7 @@ mod tests {
             .filter(|e| !e.asks)
             .map(|e| e.id)
             .collect();
-        assert_eq!(
-            silent,
-            ["droid", "glm", "kiro", "mistral-vibe", "omp", "pi"]
-        );
+        assert_eq!(silent, ["droid", "glm", "kiro", "mistral-vibe", "omp"]);
     }
 
     #[test]
@@ -679,7 +678,8 @@ mod tests {
         assert_eq!(grok.name, "Grok");
         assert_eq!(grok.not_from, ["@vibe-kit/grok-cli"]);
         let cursor = known_engine("cursor").unwrap();
-        assert_eq!(cursor.name, "Cursor");
+        assert_eq!(cursor.name, "Grok Build (Cursor)");
+        assert_eq!(known_engine("grok-build").unwrap().id, "cursor");
         assert_ne!(cursor.name, grok.name);
     }
 }

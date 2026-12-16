@@ -127,6 +127,16 @@ pub fn scan_codex(reader: impl BufRead) -> FileTotals {
 /// One inference from a Muse session log: its identity, day, model and tokens.
 pub(super) type Inference = (String, String, String, Tokens);
 
+/// One inference with optional provider-reported USD cost (`usage.cost.total`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CostedInference {
+    pub(super) key: String,
+    pub(super) day: String,
+    pub(super) model: String,
+    pub(super) tokens: Tokens,
+    pub(super) reported_cost: Option<f64>,
+}
+
 /// Muse records each finished inference as a `runtime.session` event whose
 /// counters are inclusive: the cached part is already inside `input_tokens` and
 /// reasoning is already inside `output_tokens`. A runtime envelope can be copied
@@ -216,16 +226,20 @@ fn muse_row(entry: &Value) -> Option<Inference> {
     ))
 }
 
-/// Pi writes JSONL session files where `"type": "message"` entries with
-/// `"message": { "role": "assistant", "usage": ... }` carry token counts.
-/// Forked session files copy parent entries with the same `entry.id`, so each
-/// inference keeps `entry.id` (falling back to `(file_stem, line_idx)`) and is
-/// counted once across the scanned history.
+/// Pi writes JSONL session files where assistant messages, tool results,
+/// standalone `usage` entries, `compaction`, and `branch_summary` entries can
+/// carry token counts and optional `usage.cost.total`. Forked session files
+/// copy parent entries with the same `entry.id`, so each inference uses the
+/// composite dedupe key `["pi", id, timestamp, model]` and is counted once
+/// across the scanned history.
 pub fn scan_pi(reader: impl BufRead) -> Vec<Inference> {
-    scan_pi_with_stem(reader, "pi")
+    scan_pi_records_with_stem(reader, "pi")
+        .into_iter()
+        .map(|row| (row.key, row.day, row.model, row.tokens))
+        .collect()
 }
 
-pub(super) fn scan_pi_with_stem(reader: impl BufRead, stem: &str) -> Vec<Inference> {
+pub(super) fn scan_pi_records_with_stem(reader: impl BufRead, stem: &str) -> Vec<CostedInference> {
     let mut rows = Vec::new();
     for (line_idx, line) in reader.lines().map_while(Result::ok).enumerate() {
         if !line.contains("\"usage\"") {
@@ -234,7 +248,7 @@ pub(super) fn scan_pi_with_stem(reader: impl BufRead, stem: &str) -> Vec<Inferen
         let Ok(entry) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if let Some(row) = pi_row(&entry, stem, line_idx) {
+        if let Some(row) = pi_record(&entry, stem, line_idx) {
             rows.push(row);
         }
     }
@@ -247,15 +261,49 @@ fn first_number(value: &Value, keys: &[&str]) -> u64 {
         .unwrap_or(0)
 }
 
-fn pi_row(entry: &Value, stem: &str, line_idx: usize) -> Option<Inference> {
-    if entry.get("type").and_then(Value::as_str) != Some("message") {
-        return None;
+fn trimmed_text(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn pi_model(source: &Value, fallback: &str) -> String {
+    let rate_model = trimmed_text(source.get("responseModel"))
+        .or_else(|| trimmed_text(source.get("model")))
+        .or_else(|| trimmed_text(source.pointer("/model/id")));
+    let provider = trimmed_text(source.get("provider"));
+    match (provider, rate_model) {
+        (Some(provider), Some(rate_model)) => {
+            if rate_model
+                .strip_prefix(provider)
+                .is_some_and(|rest| rest.starts_with('/'))
+            {
+                rate_model.to_owned()
+            } else {
+                format!("{provider}/{rate_model}")
+            }
+        }
+        (None, Some(rate_model)) => rate_model.to_owned(),
+        (_, None) => fallback.to_owned(),
     }
-    let message = entry.get("message")?;
-    if message.get("role").and_then(Value::as_str) != Some("assistant") {
-        return None;
-    }
-    let usage = message.get("usage")?;
+}
+
+fn pi_record(entry: &Value, stem: &str, line_idx: usize) -> Option<CostedInference> {
+    let (source, fallback_model) = match entry.get("type").and_then(Value::as_str)? {
+        "message" => {
+            let message = entry.get("message")?;
+            match message.get("role").and_then(Value::as_str)? {
+                "assistant" => (message, "unknown"),
+                "toolResult" => (message, "Tools/summaries"),
+                _ => return None,
+            }
+        }
+        "usage" => (entry, "unknown"),
+        "compaction" | "branch_summary" => (entry, "Tools/summaries"),
+        _ => return None,
+    };
+    let usage = source.get("usage")?;
     let tokens = Tokens {
         input: first_number(usage, &["input", "inputTokens", "input_tokens"]),
         output: first_number(usage, &["output", "outputTokens", "output_tokens"]),
@@ -277,34 +325,41 @@ fn pi_row(entry: &Value, stem: &str, line_idx: usize) -> Option<Inference> {
             ],
         ),
     };
-    if tokens.total() == 0 {
+    let reported_cost = usage
+        .pointer("/cost/total")
+        .and_then(Value::as_f64)
+        .filter(|cost| cost.is_finite() && *cost > 0.0);
+    if tokens.total() == 0 && reported_cost.is_none() {
         return None;
     }
-    let model = message
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .or_else(|| {
-            message
-                .pointer("/model/id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-        })
-        .unwrap_or("unknown")
-        .to_owned();
-    let day = entry
+    let model = pi_model(source, fallback_model);
+    let timestamp = entry
         .get("timestamp")
-        .or_else(|| message.get("timestamp"))
+        .or_else(|| source.get("timestamp"))
         .and_then(Value::as_str)
-        .and_then(|stamp| stamp.get(..10))
+        .unwrap_or("");
+    let day = timestamp
+        .get(..10)
+        .filter(|day| day.len() == 10)
         .unwrap_or("unknown")
         .to_owned();
-    let key = text(entry.get("id"))
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{stem}:{line_idx}"));
-    Some((key, day, model, tokens))
+    let fallback_id;
+    let id = match text(entry.get("id")) {
+        Some(id) => id,
+        None => {
+            fallback_id = format!("{stem}:{line_idx}");
+            fallback_id.as_str()
+        }
+    };
+    let key = serde_json::to_string(&["pi", id, timestamp, &model])
+        .unwrap_or_else(|_| format!("pi:{id}:{timestamp}:{model}"));
+    Some(CostedInference {
+        key,
+        day,
+        model,
+        tokens,
+        reported_cost,
+    })
 }
 
 /// Muse's `recorded_at` is microseconds from the Unix epoch. A value that names

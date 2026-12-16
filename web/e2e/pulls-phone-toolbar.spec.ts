@@ -4,6 +4,9 @@ for (const width of [320, 375]) test(`pull request toolbar stays within the ${wi
   await page.setViewportSize({ width, height: 640 });
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/pulls");
+  await expect(page.getByRole("heading", { name: "Reviews" })).toBeVisible();
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
   const main = page.locator("#main");
   await expect(main).toBeVisible();

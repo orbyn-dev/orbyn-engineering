@@ -115,3 +115,31 @@ it.each(["removed", "moved", "offline", "untrusted"] as const)("drops visible pl
   });
   expect(screen.queryByText(summary.title)).toBeNull();
 });
+
+it("shows recent primary chats before projects and commands and opens a project without starting a draft", async () => {
+  const user = userEvent.setup();
+  const child = { ...invoice, id: "worker", title: "Worker evidence", lifecycle: { ...invoice.lifecycle!, relation: "crew" } };
+  useWorkspace.setState({ threads: { ...useWorkspace.getState().threads, worker: child } });
+  render(<CommandPalette start="root" onClose={vi.fn()} />);
+  expect(screen.getByRole("dialog", { name: "Search chats" })).toBeVisible();
+  expect(screen.getByText("Recent chats")).toBeVisible();
+  expect(screen.queryByText("Worker evidence")).toBeNull();
+  expect(screen.getByText("Commands")).toBeVisible();
+  const field = screen.getByRole("combobox");
+  expect(field).toHaveAttribute("aria-activedescendant", "palette-entry-0");
+  await user.type(field, "marketing-site");
+  await user.click(screen.getByRole("button", { name: /^marketing-site / }));
+  expect(window.location.hash).toBe("#/projects/p-site");
+});
+
+it("distinguishes equal chat titles even in projects with the same name", async () => {
+  const duplicated = projects.map((project) => ({ ...project, name: "checkout" }));
+  useWorkspace.setState({ projects: ready(duplicated) });
+  await search("invoice dates");
+  const rows = screen.getAllByRole("button", { name: /Check invoice dates checkout/ });
+  expect(rows).toHaveLength(2);
+  for (const item of [site, invoice]) {
+    const path = duplicated.find((project) => project.id === item.project_id)!.path;
+    expect(rows.some((row) => row.textContent?.includes(path))).toBe(true);
+  }
+});

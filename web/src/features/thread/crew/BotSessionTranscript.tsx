@@ -30,9 +30,9 @@ const MemoTimelineRow = memo(TimelineRow);
 function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
   if ((bot.state === "queued" || bot.state === "dormant") && bot.queue_depth > 0) {
     const noun = bot.queue_depth === 1 ? "task" : "tasks";
-    return `Queued behind ${bot.queue_depth} ${noun} — or message ${bot.bot_name} directly below.`;
+    return `Queued behind ${bot.queue_depth} ${noun}.`;
   }
-  return `No messages yet — message ${bot.bot_name} directly below.`;
+  return `No messages yet.`;
 }
 
 function emptyLiveCopyOf(bot: DelegatedBotSummaryExt): string {

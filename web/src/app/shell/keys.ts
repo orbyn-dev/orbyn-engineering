@@ -95,7 +95,9 @@ export function useGlobalKeys(route: Route) {
             }
           }
         }
-        if (!code && route.name === "thread" && !document.querySelector("dialog[open]")) {
+        const live = ":not([data-closing]):not([inert])";
+        if (!code && !event.isComposing && route.name === "thread" &&
+          !document.querySelector(`dialog[open], [aria-modal='true'], [data-menu-root]${live}, [data-popover-root]${live}`)) {
           const { panelOpen, closePanel } = useUi.getState();
           if (panelOpen === true) closePanel();
         }

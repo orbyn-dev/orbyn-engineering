@@ -168,7 +168,7 @@ fn unquote(text: &str) -> String {
 /// The library's subagents (`.claude/agents/*.md`) as the `--agents` JSON, since `--add-dir` loads skills and
 /// nothing else. Only the fields that option takes are carried over. At most 64 agents of 64 KiB each, 256 KiB of
 /// prompts in all; anything past that is left out rather than failing the run.
-pub(super) fn library_agents(library: &Path) -> Option<Value> {
+pub(crate) fn library_agents(library: &Path) -> Option<Value> {
     let mut files: Vec<_> = std::fs::read_dir(library.join(".claude/agents"))
         .ok()?
         .flatten()
@@ -274,7 +274,7 @@ pub(super) fn rule_name(server: &str) -> String {
 /// (checked live on 2.1.318, as were the per-server and `mcp__claude_ai_*` forms); the
 /// per-server rules cover a CLI that does not read the wildcard. Our own tools answer
 /// themselves in `approve`, so they pass through the guard unchanged.
-pub(super) fn launch_settings(spec: &RunSpec, window: Option<u32>) -> Option<Value> {
+pub(crate) fn launch_settings(spec: &RunSpec, window: Option<u32>) -> Option<Value> {
     let mut settings = match run_settings(spec, window) {
         Some(Value::Object(map)) => map,
         _ => serde_json::Map::new(),

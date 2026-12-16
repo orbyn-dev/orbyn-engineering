@@ -27,7 +27,7 @@ it("s-keys: lists the shortcuts under a Find a shortcut field and names the two 
   expect(screen.getByPlaceholderText("Find a shortcut")).toBeVisible();
   expect(await screen.findByText(/^Find in thread and Search projects both use .+ when the terminal isn’t focused\.$/)).toBeVisible();
   const table = screen.getByRole("table", { name: "Keybindings" });
-  for (const name of ["Toggle sidebar", "Command palette", "Toggle side panel", "Toggle terminal", "Toggle Changes", "Toggle Browser", "Find in thread", "Search projects"]) {
+  for (const name of ["Toggle sidebar", "Search chats", "Toggle side panel", "Toggle terminal", "Toggle Changes", "Toggle Browser", "Find in thread", "Search projects"]) {
     expect(within(table).getByText(name)).toBeVisible();
   }
 });

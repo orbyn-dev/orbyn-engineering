@@ -148,7 +148,7 @@ describe("the narrow card of a task that could not start", () => {
   it("reads kind, the task's name as the title, then the reason, and never the engine in the name's place", () => {
     const [one] = couldNotStartItems([card({ name: "Rename returnTo to next", reason: REFUSED, engine: "codex" })]);
     const { container } = render(<ul><NeedsCard item={one!} handlers={{ act: () => undefined }} /></ul>);
-    const parts = [...container.querySelectorAll("li .ny-k, li > span")].map((node) => node.textContent);
+    const parts = [...container.querySelectorAll("li .ny-k, li .ny-t, li > span")].map((node) => node.textContent);
     expect(parts).toEqual(["Could not start", "Rename returnTo to next", REFUSED]);
     expect(container.querySelector(".ny-status-pill")).toHaveTextContent("Failed");
     expect(container).not.toHaveTextContent("codex");
@@ -295,7 +295,7 @@ describe("a task that could not start in the Needs you inbox", () => {
   });
 
   it("names the source when the tasks that could not start cannot be read, and keeps the rest", async () => {
-    mock.reset("crew");
+    mock.reset("crew-could-not-start");
     mock.fail("/api/crew/flow/crews", 1, 503, "unavailable");
     render(<NeedsYouInbox />);
     expect(await screen.findByText("Can’t read tasks that could not start. The rest is shown.")).toBeVisible();

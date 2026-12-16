@@ -6,6 +6,7 @@ import type { StashedPrompt } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
 import { ContextMeter } from "./view/ComposerExtras";
 import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
+import { toolbarModel } from "./composerConstants";
 import { ModelPickerTrigger } from "./models/ModelPicker";
 
 /** The row under the field: attach, stash, model, effort, access and send or stop. */
@@ -119,7 +120,7 @@ export function ComposerBar({
           onPick={(next) => void pickModel(next)}
         />
       ) : (
-        <span className="composer-control">{thread.model ?? engineName}</span>
+        <span className="composer-control">{toolbarModel(thread.model ?? engineName)}</span>
       )}
       <EffortTrigger
         model={model}

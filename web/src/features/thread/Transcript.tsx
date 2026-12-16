@@ -14,9 +14,10 @@ import { TurnSkills, useTurnSkills } from "./messages/TurnSkills";
 import { TimelineThread } from "./timeline/timelineThread";
 import { Minimap, type MinimapItem } from "./view/Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
-import { rowOfItems, rowWhere } from "./view/threadSearch";
+import { createTranscriptRows } from "./timeline/transcriptRows";
+import { rowWhere } from "./view/threadSearch";
 import { liveRunTools } from "../../product/timeline/liveRunTools";
-import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
+import { entryForMessage, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
 import { registerTranscript } from "./timeline/transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
@@ -27,7 +28,7 @@ import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
 import { useAnnounce } from "./timeline/useAnnounce";
 import { useHeldRows } from "./timeline/useHeldRows";
-import { useRowWindow, type Anchor } from "./timeline/useRowWindow";
+import { NEAR_BOTTOM, useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
 function entryHasTool(entry: TimelineEntry): boolean {
   if (entry.kind === "work") return entry.items.some((item) => item.kind === "tool");
@@ -37,7 +38,6 @@ function entryHasTool(entry: TimelineEntry): boolean {
 
 /** Farther than this many viewports from the end, a scroll has left it, whatever was last seen. */
 const FAR_FROM_END = 2;
-const NEAR_BOTTOM = 80;
 const NO_RUNS = {};
 const NO_ITEMS: readonly ThreadItem[] = [];
 const NO_PROMPTS: readonly LocalPrompt[] = [];
@@ -47,10 +47,7 @@ const REVEAL_MS = 2000;
 const scrollMemory = new Map<string, Anchor>();
 const Row = memo(TimelineRow);
 
-const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
-const indexByKeyCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
-const entryKeysCache = new WeakMap<readonly TimelineEntry[], string[]>();
-
+const turnPromptsCache = new WeakMap<ReadonlyMap<string, number>, MinimapItem[]>();
 export { isCrewWakePrompt };
 
 function isOmittedInternalPrompt(item: ThreadItem): boolean {
@@ -61,8 +58,9 @@ function isOmittedInternalPrompt(item: ThreadItem): boolean {
   );
 }
 
-function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
-  const cached = turnPromptsCache.get(items);
+// The row index survives only a pure assistant-tail edit. Prompt text, failures and decisions stay unchanged.
+function cachedTurnPrompts(items: readonly ThreadItem[], index: ReadonlyMap<string, number>): MinimapItem[] {
+  const cached = turnPromptsCache.get(index);
   if (cached) return cached;
   const out: MinimapItem[] = [];
   for (const item of items) {
@@ -75,25 +73,8 @@ function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
       out.push({ key: item.key, text: item.approval.summary, kind: "ask" });
     }
   }
-  turnPromptsCache.set(items, out);
+  turnPromptsCache.set(index, out);
   return out;
-}
-
-function cachedIndexByKey(entries: readonly TimelineEntry[]): Map<string, number> {
-  const cached = indexByKeyCache.get(entries);
-  if (cached) return cached;
-  const map = new Map<string, number>();
-  for (let at = 0; at < entries.length; at++) map.set(entries[at]!.key, at);
-  indexByKeyCache.set(entries, map);
-  return map;
-}
-
-function cachedEntryKeys(entries: readonly TimelineEntry[]): string[] {
-  const cached = entryKeysCache.get(entries);
-  if (cached) return cached;
-  const keys = entries.map((entry) => entry.key);
-  entryKeysCache.set(entries, keys);
-  return keys;
 }
 
 /** Shows accepted prompts the log hasn't echoed, at the start of their run. Bare `/compact` prompts are omitted. */
@@ -165,14 +146,11 @@ export function Transcript({
     [localItems, steerMarks],
   );
 
-  const entries = useMemo(
-    () => {
-      const rows = arrangeTimeline(items, logRuns, activeRunId ?? null);
-      return statusInFooter || thread?.active_run?.state === "awaiting_approval"
-        ? rows.filter((row) => row.kind !== "working")
-        : rows;
-    },
-    [items, logRuns, activeRunId, statusInFooter, thread?.active_run?.state],
+  const [buildRows] = useState(createTranscriptRows);
+  const hideWorking = Boolean(statusInFooter || thread?.active_run?.state === "awaiting_approval");
+  const { entries, indexes: { indexByKey, entryKeys, rowOfItem } } = useMemo(
+    () => buildRows(items, logRuns, activeRunId ?? null, hideWorking),
+    [buildRows, items, logRuns, activeRunId, hideWorking],
   );
   const skillsByRow = useTurnSkills(threadId, stream?.status === "failed" ? undefined : log?.skillEvents ?? log?.events, entries);
   const firstToolEntryKey = useMemo(() => {
@@ -184,12 +162,12 @@ export function Transcript({
   const run = thread?.id === threadId ? thread.active_run : null;
   const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
     [active, activeRunId, log, run, threadId]);
-  const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
+  const turnPrompts = cachedTurnPrompts(items, indexByKey);
 
   const [arrivedAt] = useState(() => new Date().toISOString());
   const spoken = useAnnounce(items, arrivedAt);
   const newKey = useMemo(() => firstUnread(items, readUpTo ?? null, arrivedAt), [items, readUpTo, arrivedAt]);
-  const newAt = useMemo(() => (newKey ? entryIndexOf(entries, newKey) : -1), [entries, newKey]);
+  const newAt = newKey ? rowOfItem.get(newKey) ?? -1 : -1;
 
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -202,9 +180,6 @@ export function Transcript({
   }, []);
   const unpin = useCallback(() => setPinned(false), [setPinned]);
 
-  const indexByKey = useMemo(() => cachedIndexByKey(entries), [entries]);
-  const entryKeys = useMemo(() => cachedEntryKeys(entries), [entries]);
-  const rowOfItem = useMemo(() => rowOfItems(entries), [entries]);
   const held = useHeldRows(scroller, indexByKey, entryKeys);
   const win = useRowWindow({ threadId, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
   const { scrollToIndex, offsetOfRow, onScroll: windowScrolled } = win;
@@ -319,7 +294,7 @@ export function Transcript({
     const element = scroller.current;
     if (!element) return;
     setPinned(true);
-    stickToEnd();
+    stickToEnd(true);
   };
 
   const locate = useCallback(

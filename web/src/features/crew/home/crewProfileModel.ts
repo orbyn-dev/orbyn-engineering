@@ -25,7 +25,7 @@ export const PROVIDER_MODELS: Record<string, readonly string[]> = {
   "Claude SDK": [],
   Codex: [],
   OpenCode: [],
-  "Gemini CLI": [],
+  Antigravity: [],
   DeepSeek: [],
 };
 
@@ -150,6 +150,7 @@ export function normalizeProviderName(input: EngineProbeInput): string {
   if (key.includes("claude")) return "Claude SDK";
   if (key.includes("codex")) return "Codex";
   if (key.includes("opencode")) return "OpenCode";
+  if (key.includes("antigravity") || /\bagy\b/.test(key)) return "Antigravity";
   if (key.includes("gemini")) return "Gemini CLI";
   if (key.includes("deepseek") || key === "dsh") return "DeepSeek";
   return typeof input === "string" ? input : input.name || input.id;

@@ -29,9 +29,9 @@ impl RunManager {
         prompt: &str,
     ) -> Result<SteerResult> {
         check_prompt(prompt)?;
-        let run = self
-            .store
-            .thread(thread_id)?
+        let thread = self.store.thread(thread_id)?;
+        check_person_thread(&thread)?;
+        let run = thread
             .active_run
             .ok_or_else(|| CoreError::Invalid("Nothing is running to steer.".into()))?;
         if RunKind::parse(prompt) == RunKind::Compact {

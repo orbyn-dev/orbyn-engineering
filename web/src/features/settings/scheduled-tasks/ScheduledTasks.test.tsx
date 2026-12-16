@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { wireWrites } from "../../../wire.test-support";
 import { installMockFetch } from "../../../test-support";
 import { ScheduledTaskDefaults, ScheduledTasksPage, ScheduledTasksSection } from "./ScheduledTasks";
+import * as settingsApi from "../api";
 import { cadence, nextFiring } from "./scheduleTime";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -526,4 +527,36 @@ it("task-new: switching Schedule to At a time reveals the Time input and Days ch
   expect(within(days).getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual([
     "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
   ]);
+});
+
+it("uses the offset at each interval firing across the repeated hour, while fixed schedules keep their own offset", () => {
+  const prior = "2026-11-01T05:30:00Z";
+  const after = "2026-11-01T06:30:00Z";
+  vi.spyOn(Date.prototype, "getTimezoneOffset").mockImplementation(function (this: Date) {
+    return this.getTime() < Date.parse("2026-11-01T06:00:00Z") ? 240 : 300;
+  });
+  const task = fixtures.scheduledTasks().find((entry) => entry.schedule.kind === "interval")!;
+  expect(nextFiring({ ...task, next_run_at: prior })).toBe("2026-11-01 01:30 UTC−04:00");
+  expect(nextFiring({ ...task, next_run_at: after })).toBe("2026-11-01 01:30 UTC−05:00");
+  const fixed = { ...task.schedule, kind: "fixed_time" as const, time: "02:30", utc_offset_minutes: -240 };
+  expect(nextFiring({ ...task, schedule: fixed, next_run_at: after })).toBe("2026-11-01 02:30 UTC−04:00");
+});
+
+it("shows the reason for a skipped firing, then keeps the schedule paused in its details without firing it", async () => {
+  ready();
+  window.location.hash = "#/tasks";
+  installMockFetch();
+  const tasks = fixtures.scheduledTasks();
+  tasks.find((task) => task.id === "task-review")!.last_status = "skipped: near the usage limit";
+  vi.spyOn(settingsApi, "listScheduledTasks").mockResolvedValueOnce(tasks);
+  const user = userEvent.setup();
+  render(<ScheduledTasksPage />);
+  expect(await screen.findByText("Skipped · near the usage limit")).toBeVisible();
+  const toggle = screen.getByRole("switch", { name: "Enable Daily review" });
+  await user.click(toggle);
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Enable Daily review" })).not.toBeChecked());
+  await user.click(screen.getByRole("button", { name: "Open Daily review" }));
+  const next = await screen.findByText("Next run");
+  expect(next.parentElement).toHaveTextContent("Paused");
+  expect(wireWrites()).toEqual([{ method: "POST", path: "/api/tasks/task-review/enabled", body: { enabled: false } }]);
 });
