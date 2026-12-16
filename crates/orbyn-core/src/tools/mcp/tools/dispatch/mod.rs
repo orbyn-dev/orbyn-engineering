@@ -155,7 +155,8 @@ impl Core {
         if is_device_tool(name) {
             return Box::pin(self.run_device_tool(binding, name, args)).await;
         }
-        self.run_orbyn_tool(binding, name, args, permit.as_ref()).await
+        self.run_orbyn_tool(binding, name, args, permit.as_ref())
+            .await
     }
 
     /// A new thread in the caller's project with a first message.
@@ -215,7 +216,9 @@ impl Core {
                     "Agents can't use the browser here. It's turned off in Settings.".into(),
                 ));
             }
-            return self.run_preview_tool(&own, &actor, name, args, permit).await;
+            return self
+                .run_preview_tool(&own, &actor, name, args, permit)
+                .await;
         }
         if let Some(permit) = permit {
             permit.recheck(self)?;

@@ -476,7 +476,7 @@ fn migration_127_to_128_upgrade_preserves_existing_tables_and_passes_integrity_c
     let store = Store::open(&db_path, "epoch-upgrade").unwrap();
     let upgrade = store.upgrade().expect("expected upgrade from 127 to 128");
     assert_eq!(upgrade.from, 127);
-    assert_eq!(upgrade.to, 128);
+    assert_eq!(upgrade.to, MIGRATIONS.last().unwrap().0);
 
     // Pre-existing row preserved.
     let sentinel: String = store
