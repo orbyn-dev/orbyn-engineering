@@ -282,6 +282,12 @@
 }
 
 /* Addressed quote from a bot reply: a chip beside the draft, matching the Crew quote design. */
+/* Inside the composer box the chip needs no outer margin and must shrink with the pane. */
+.crew-direct-quote {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
 .quote-chip {
   display: flex;
   gap: 8px;

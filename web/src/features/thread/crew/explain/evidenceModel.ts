@@ -353,6 +353,42 @@ export function timelineOf(
     } else if (name === "context.compaction_failed" || name === "context.compaction_stopped") {
       const cancelled = name === "context.compaction_stopped" || body.cancelled === true;
       rows.push({ key: "ev:" + wire.seq, seq: wire.seq, clock: shortClock(wire.ts), label: cancelled ? "Compaction cancelled" : "Compaction failed", detail: cancelled ? "Stopped before commit; history remains readable." : (asText(body.message) ?? "No reason reported."), tone: cancelled ? "attention" : "error" });
+    } else if (name === "crew.monitoring" && body.schema === 1) {
+      // W5's Chief monitoring notice delivery/clear record: what was handed to the Chief's run
+      // context as data and what resolved. Nothing here claims the model acted on it or that any
+      // work was cancelled, stopped or retried.
+      const at = asText(body.at) ?? wire.ts;
+      const clock = shortClock(at) ?? shortClock(wire.ts);
+      const delivered = Array.isArray(body.delivered) ? body.delivered : [];
+      const cleared = Array.isArray(body.cleared) ? body.cleared : [];
+      const noSideEffects = body.no_side_effects === true;
+      for (let index = 0; index < delivered.length; index++) {
+        const entry = asRecord(delivered[index]);
+        if (!entry) continue;
+        const title = asText(entry.title) ?? "Monitoring notice";
+        const reason = asText(entry.reason) ?? "No reason reported.";
+        rows.push({
+          key: "ev:" + wire.seq + ":delivered:" + index,
+          seq: wire.seq,
+          clock,
+          label: "Monitoring notice delivered to Chief · " + clip(title, 120),
+          detail: reason + " Delivered to the Chief's run context at " + (clock ?? "Unknown") + " as data. Nothing was cancelled, stopped or retried" + (noSideEffects ? "; no auto-cancel." : "."),
+          tone: entry.tone === "warning" ? "attention" : "neutral",
+        });
+      }
+      for (let index = 0; index < cleared.length; index++) {
+        const entry = asRecord(cleared[index]);
+        if (!entry) continue;
+        const title = asText(entry.title) ?? "Monitoring notice";
+        rows.push({
+          key: "ev:" + wire.seq + ":cleared:" + index,
+          seq: wire.seq,
+          clock,
+          label: "Monitoring notice cleared · " + clip(title, 120),
+          detail: "No longer active; Orbyn did not cancel, stop or retry anything. It resolved on its own or through the worker's progress.",
+          tone: "neutral",
+        });
+      }
     }
   }
   for (const item of items) {

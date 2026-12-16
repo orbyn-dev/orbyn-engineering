@@ -101,6 +101,13 @@ export function handlePostDeleteRoutes(
         ctx.threads = [...ctx.threads, fork];
         return { status: 201, body: fork };
       }
+      if (seg[1] === "threads" && seg[3] === "queue" && seg[4] === "resume") {
+        const thread = ctx.threads.find((t) => t.id === seg[2]);
+        if (!thread) return err(404, "not_found", "Thread not found.");
+        // The mock releases held queued messages; it has no engine drain to start them.
+        ctx.queued = ctx.queued.map((item) => (item.thread_id === thread.id ? { ...item, held: false } : item));
+        return { status: 204 };
+      }
       if (seg[1] === "queue" && seg[3] === "send-now") {
         ctx.queued = ctx.queued.filter((item) => item.id !== seg[2]);
         return { status: 202 };

@@ -257,6 +257,20 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
     },
 
     seedInvoice(ids: string[], withAssignments = true) {
+      if (withAssignments) {
+        // QA direct-message fixture: the seeded invoice workers dates/fixture are thread bots
+        // (not in the default roster), so make p-app ready and name both in its roster. Sends to
+        // roster bots keep their ordinary behaviour.
+        const profile = getProfile("p-app");
+        profile.state = "ready";
+        for (const botId of ["dates", "fixture"]) {
+          if (profile.roster.some((bot) => bot.id === botId)) continue;
+          profile.roster.push({
+            id: botId, name: "Reviewer", role: "reviewer", face_shape: "arch", face_color: "emerald",
+            provider: "claude", model: "default", effort: "medium", worktree_isolated: false, enabled: true,
+          });
+        }
+      }
       for (const thread_id of ids) {
         const bots: DelegatedBotSummary[] = withAssignments && thread_id === "t-done" ? ["dates", "fixture"].map((id) => ({
           thread_id, bot_id: id, bot_name: "Reviewer", role: "reviewer", face_shape: "arch", face_color: "emerald",
