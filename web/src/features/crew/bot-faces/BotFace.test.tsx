@@ -313,10 +313,13 @@ describe("Playful bot reactions", () => {
       const face = container.querySelector(".bf-root")!;
       expect(face).toHaveAttribute("data-reaction", kind);
       if (side) expect(face).toHaveAttribute("data-reaction-side", side);
+      if (kind === "handoff") expect(face).toHaveAttribute("data-reaction-direction", "right");
       act(() => vi.advanceTimersByTime(duration - 1));
       expect(face).toHaveAttribute("data-reaction", kind);
       act(() => vi.advanceTimersByTime(1));
       expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).not.toHaveAttribute("data-reaction-side");
+      expect(face).not.toHaveAttribute("data-reaction-direction");
     } finally {
       vi.useRealTimers();
     }
@@ -390,6 +393,23 @@ describe("Playful bot reactions", () => {
     expect(face).toHaveAttribute("data-anim-mode", "off");
     expect(face).not.toHaveAttribute("data-reaction");
     expect(face).toHaveAttribute("data-reaction-static", "assigned");
+  });
+
+  it("points the handoff glance down in a vertical strip and right by default", () => {
+    const down = render(
+      <BotFace role="builder" state="working" reaction={{ id: "handoff-down", kind: "handoff", side: "sender", direction: "down" }} />,
+    );
+    expect(down.container.querySelector(".bf-root")).toHaveAttribute("data-reaction-direction", "down");
+    down.unmount();
+
+    const right = render(
+      <BotFace role="builder" state="working" reaction={{ id: "handoff-right", kind: "handoff", side: "sender" }} />,
+    );
+    expect(right.container.querySelector(".bf-root")).toHaveAttribute("data-reaction-direction", "right");
+    right.unmount();
+
+    const legacy = render(<BotFace role="builder" state="working" reaction={{ id: "handoff-legacy", kind: "send" }} />);
+    expect(legacy.container.querySelector(".bf-root")).toHaveAttribute("data-reaction-direction", "right");
   });
 
   it("dedupes by event and attempt through remounts, reconnect and replay", () => {
@@ -561,6 +581,7 @@ describe("botFaces.css animation and token rules", () => {
       "rx-assigned", "rx-assigned-eyes", "rx-reading", "rx-reading-eyes",
       "rx-building", "rx-building-eyes", "rx-waiting", "rx-waiting-eyes",
       "rx-handoff-send", "rx-handoff-send-eyes", "rx-handoff-receive", "rx-handoff-receive-eyes",
+      "rx-handoff-send-down", "rx-handoff-send-down-eyes",
       "rx-verified", "rx-verified-eyes", "rx-verified-smile", "rx-failure", "rx-halo",
     ];
     expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
@@ -593,6 +614,12 @@ describe("botFaces.css animation and token rules", () => {
     }
     expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*no-preference\)[\s\S]*\[data-reaction="assigned"\]/);
     expect(cssText).toMatch(/\[data-anim-mode="expressive"\]\[data-reaction\]/);
+    // Pass 619: reading leans 2° subtle / 4° expressive with a 2 px shift, and handoff follows layout.
+    expect(cssText).toContain("--bf-rx-lean: 2deg");
+    expect(cssText).toContain("--bf-rx-shift: 2px");
+    expect(cssText).toMatch(/\[data-anim-mode="expressive"\]\[data-reaction="reading"\]\s*\{\s*--bf-rx-lean:\s*4deg/);
+    expect(cssText).toContain('data-reaction-direction="down"');
+    expect(cssText).toContain("bf-rx-handoff-send-down");
   });
 
   it("halts animations under [data-animated='false'], prefers-reduced-motion: reduce, and keeps failed static", () => {
@@ -708,6 +735,8 @@ describe("BotFacesPreview and preview route", () => {
     }
     expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="sender"]')).toBeInTheDocument();
     expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="recipient"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="right"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="down"]')).toBeInTheDocument();
     expect(container.querySelectorAll("[data-bot-load-face] [data-reaction]")).toHaveLength(20);
     expect(container.querySelectorAll(".bfp-mini [data-reaction], .bfp-mini [data-reaction-static]")).toHaveLength(0);
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));

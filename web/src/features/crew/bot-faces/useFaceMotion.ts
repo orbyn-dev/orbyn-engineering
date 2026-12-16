@@ -25,6 +25,7 @@ export function useFaceMotion(
   const key = resolved?.key;
   const kind = resolved?.kind;
   const side = resolved?.side;
+  const direction = resolved?.direction;
   const durationMs = resolved?.durationMs;
   // State changes that keep the reaction compatible (for example a handoff recipient starting
   // work) must not interrupt the in-flight gesture; only a state that stops fitting ends it.
@@ -66,11 +67,14 @@ export function useFaceMotion(
       delete node.dataset.reaction;
       delete node.dataset.reactionStatic;
       delete node.dataset.reactionSide;
+      delete node.dataset.reactionDirection;
     };
     if (document.visibilityState === "hidden" || node.hasAttribute("data-offscreen")) return;
     if (!stateFits) return;
     if (side) node.dataset.reactionSide = side;
     else delete node.dataset.reactionSide;
+    if (direction) node.dataset.reactionDirection = direction;
+    else delete node.dataset.reactionDirection;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
     if (enabled && !reduced) {
       delete node.dataset.reactionStatic;
@@ -84,6 +88,7 @@ export function useFaceMotion(
         if (activeStops.get(node) === stop) activeStops.delete(node);
         delete node.dataset.reaction;
         delete node.dataset.reactionSide;
+        delete node.dataset.reactionDirection;
       };
       const onVisibility = () => {
         if (document.visibilityState === "hidden") stop();
@@ -103,7 +108,7 @@ export function useFaceMotion(
       node.dataset.reactionStatic = kind;
       return clear;
     }
-  }, [enabled, stateFits, key, kind, side, durationMs, staticWhenStill]);
+  }, [enabled, stateFits, key, kind, side, direction, durationMs, staticWhenStill]);
 
   return root;
 }

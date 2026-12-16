@@ -338,6 +338,19 @@
   font-size: 12px;
 }
 
+.bfp-slot-strip {
+  width: auto;
+  height: auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding: 2px 5px;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1;
+}
+
 .bfp-react-note {
   font-size: 11.5px;
   line-height: 1.45;

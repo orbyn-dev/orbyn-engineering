@@ -480,13 +480,15 @@
 
 .bf-root[data-reaction] { --bf-rx-amp: 1; }
 .bf-root[data-reaction="assigned"] { --bf-rx-duration: 320ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
-.bf-root[data-reaction="reading"] { --bf-rx-duration: 600ms; --bf-rx-ease: cubic-bezier(0.4, 0, 0.2, 1); }
+.bf-root[data-reaction="reading"] { --bf-rx-duration: 600ms; --bf-rx-ease: cubic-bezier(0.4, 0, 0.2, 1); --bf-rx-lean: 2deg; --bf-rx-shift: 2px; }
 .bf-root[data-reaction="building"] { --bf-rx-duration: 480ms; --bf-rx-ease: cubic-bezier(0.4, 0, 0.2, 1); }
 .bf-root[data-reaction="waiting"] { --bf-rx-duration: 350ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
 .bf-root[data-reaction="handoff"] { --bf-rx-duration: 420ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
 .bf-root[data-reaction="verified"] { --bf-rx-duration: 450ms; --bf-rx-ease: cubic-bezier(0.22, 1, 0.36, 1); }
 .bf-root[data-reaction="failure"] { --bf-rx-duration: 180ms; --bf-rx-ease: ease-out; }
 .bf-root[data-anim-mode="expressive"][data-reaction] { --bf-rx-amp: 1.45; }
+/* Reading leans 2 degrees subtle, 4 degrees expressive, and shifts 2 px either way (Pass 619). */
+.bf-root[data-anim-mode="expressive"][data-reaction="reading"] { --bf-rx-lean: 4deg; }
 
 /* Assigned: eyes brighten, quick lift and eager nod, once per new assignment. */
 @keyframes bf-rx-assigned {
@@ -501,7 +503,7 @@
 /* Reading or searching: head lean toward the work and two eye scans, then settle. */
 @keyframes bf-rx-reading {
   0%, 100% { transform: none; }
-  40%, 72% { transform: rotate(calc(2deg * var(--bf-rx-amp, 1))) translateX(calc(2px * var(--bf-rx-amp, 1))); }
+  40%, 72% { transform: rotate(var(--bf-rx-lean, 2deg)) translateX(var(--bf-rx-shift, 2px)); }
 }
 @keyframes bf-rx-reading-eyes {
   0%, 100% { transform: none; }
@@ -539,6 +541,15 @@
 @keyframes bf-rx-handoff-send-eyes {
   0%, 100% { transform: none; }
   40%, 65% { transform: translateX(2.6px); }
+}
+/* Vertical thread strip: the sender glances down toward the recipient row (Pass 619). */
+@keyframes bf-rx-handoff-send-down {
+  0%, 100% { transform: none; }
+  40%, 65% { transform: translateY(calc(2px * var(--bf-rx-amp, 1))); }
+}
+@keyframes bf-rx-handoff-send-down-eyes {
+  0%, 100% { transform: none; }
+  40%, 65% { transform: translateY(2.6px); }
 }
 @keyframes bf-rx-handoff-receive {
   0%, 38%, 100% { transform: none; }
@@ -583,8 +594,10 @@
   .bf-root[data-reaction="building"] .bf-eyes { animation: bf-rx-building-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="waiting"] .bf-head { animation: bf-rx-waiting var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="waiting"] .bf-eyes { animation: bf-rx-waiting-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
-  .bf-root[data-reaction="handoff"][data-reaction-side="sender"] .bf-head { animation: bf-rx-handoff-send var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
-  .bf-root[data-reaction="handoff"][data-reaction-side="sender"] .bf-eyes { animation: bf-rx-handoff-send-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
+  .bf-root[data-reaction="handoff"][data-reaction-side="sender"]:not([data-reaction-direction="down"]) .bf-head { animation: bf-rx-handoff-send var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
+  .bf-root[data-reaction="handoff"][data-reaction-side="sender"]:not([data-reaction-direction="down"]) .bf-eyes { animation: bf-rx-handoff-send-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
+  .bf-root[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="down"] .bf-head { animation: bf-rx-handoff-send-down var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
+  .bf-root[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="down"] .bf-eyes { animation: bf-rx-handoff-send-down-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="handoff"][data-reaction-side="recipient"] .bf-head { animation: bf-rx-handoff-receive var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="handoff"][data-reaction-side="recipient"] .bf-eyes { animation: bf-rx-handoff-receive-eyes var(--bf-rx-duration) var(--bf-rx-ease) both !important; }
   .bf-root[data-reaction="verified"] .bf-head { animation: bf-rx-verified var(--bf-rx-duration) var(--bf-rx-ease) both !important; }

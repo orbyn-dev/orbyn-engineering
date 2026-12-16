@@ -1,6 +1,7 @@
 import type {
   BotLegacyReactionKind,
   BotReaction,
+  BotReactionDirection,
   BotReactionKind,
   BotReactionSide,
   BotState,
@@ -27,6 +28,7 @@ export const BOT_REACTION_SPECS: Readonly<Record<BotReactionKind, BotReactionSpe
 export interface ResolvedBotReaction {
   kind: BotReactionKind;
   side?: BotReactionSide;
+  direction?: BotReactionDirection;
   /** Event + attempt + phase + revision identity; the consume set is keyed by it. */
   key: string;
   durationMs: number;
@@ -53,6 +55,7 @@ export function resolveBotReaction(reaction?: BotReaction): ResolvedBotReaction 
   const kind = legacy?.kind ?? (isCanonicalKind(reaction.kind) ? reaction.kind : undefined);
   if (!kind) return undefined;
   const side = kind === "handoff" ? legacy?.side ?? reaction.side ?? "sender" : undefined;
+  const direction = kind === "handoff" ? reaction.direction ?? "right" : undefined;
   const key = JSON.stringify([
     reaction.id,
     kind,
@@ -61,7 +64,7 @@ export function resolveBotReaction(reaction?: BotReaction): ResolvedBotReaction 
     reaction.phase ?? "",
     reaction.revision ?? "",
   ]);
-  return { kind, side, key, durationMs: BOT_REACTION_SPECS[kind].durationMs };
+  return { kind, side, direction, key, durationMs: BOT_REACTION_SPECS[kind].durationMs };
 }
 
 /**
