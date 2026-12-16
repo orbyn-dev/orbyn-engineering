@@ -120,6 +120,10 @@ function installFetch(handler?: (url: string, method: string, body?: unknown) =>
     if (input === "/api/crew/threads/lead/session") {
       return new Response(JSON.stringify(sampleView()), { status: 200 });
     }
+    // Observed changed files for a task's attempts; tests that need files override this handler.
+    if (method === "GET" && /^\/api\/threads\/[^/]+\/diff(?:\?.*)?$/.test(input)) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
     if (method === "POST" && input.includes("/background-tasks/")) {
       return new Response(null, { status: 204 });
     }
@@ -143,14 +147,17 @@ const panel = (props: { threadId?: string; goal?: CrewGoal | null } = {}) =>
   render(<SessionPanel thread={thread(props.threadId ?? "lead")} goal={props.goal === undefined ? goal : props.goal} />);
 
 describe("SessionPanel", () => {
-  it("renders Environment, Workers, Shared tasks and Background jobs in order, folding 23 rows to ten", async () => {
+  it("renders Environment, Workers, Shared tasks, Deliverables and Background jobs in order, folding 23 rows to ten", async () => {
     panel();
     expect(await screen.findByText("Shared controls")).toBeInTheDocument();
     const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
-    // Environment, Workers, Shared tasks, Background jobs, Monitoring notices, Deliverables (in that order).
-    expect(sections.slice(0, 4)).toEqual(["Environment", "Workers", "Shared tasks", "Background jobs"]);
+    // Environment, Workers, Shared tasks, Deliverables, Background jobs, Monitoring notices (in that order).
+    expect(sections.slice(0, 6)).toEqual(["Environment", "Workers", "Shared tasks", "Deliverables", "Background jobs", "Monitoring notices"]);
     // A pre-R4 payload carries no questions field: no Questions section is drawn, and none is claimed.
     expect(sections).not.toContain("Questions");
+    // A pre-R9 payload carries no deliverables field: the section says Unavailable and claims no files.
+    expect(screen.getByRole("region", { name: "Deliverables" })).toHaveTextContent("did not report deliverables (older service payload)");
+    expect(screen.getByRole("region", { name: "Deliverables" })).not.toHaveTextContent("What a deliverable guarantees");
     const tasksSection = screen.getByRole("region", { name: "Shared tasks" });
     expect(within(tasksSection).getByText("8 · 2 complete · 1 in progress · 5 blocked")).toBeInTheDocument();
     expect(within(tasksSection).getByRole("button", { name: /Show 4 more · 2 blocked, 2 complete/ })).toBeInTheDocument();
@@ -545,4 +552,5 @@ describe("SessionPanel", () => {
     await user.click(within(section).getByRole("button", { name: "Worker U2 · Builder" }));
     expect(useUi.getState().panelTab).toBe("bot:U2");
   });
+
 });

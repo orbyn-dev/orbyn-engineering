@@ -9,6 +9,8 @@ import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
+import { DeliverablesSection } from "../deliverables/DeliverablesSection";
+import { deliverableCountSummary, deliverableOutlineOf } from "../deliverables/deliverablesModel";
 import { ContextEvidenceView } from "../explain/ContextEvidenceView";
 import { contextEvidenceFromSession } from "../explain/contextEvidence";
 import { JobSection } from "./JobSection";
@@ -132,6 +134,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
   );
   const recovery = useMemo(() => (view ? recoveryRowsOf(view) : []), [view]);
   const questionOutline = useMemo(() => questionOutlineOf(view?.questions), [view?.questions]);
+  const deliverableOutline = useMemo(() => deliverableOutlineOf(view?.deliverables), [view?.deliverables]);
   const taskIds = useMemo(() => new Set(view?.shared_tasks.map((task) => task.id) ?? []), [view]);
   const workerByThread = useMemo(() => {
     const map = new Map<string, { botId: string; name: string }>();
@@ -267,6 +270,9 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
                   expandedTaskId={expandedTaskId}
                   onToggleTask={setExpandedTaskId}
                   onOpenBot={openBot}
+                  threadId={thread.id}
+                  deliverables={view.deliverables}
+                  onRefresh={refresh}
                 />
                 <FoldControl
                   folded={fold.tasks.folded}
@@ -278,6 +284,13 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
                 />
               </SpSection>
             ) : null}
+
+            <SpSection
+              label="Deliverables"
+              count={deliverableOutline.rows.length > 0 ? deliverableCountSummary(deliverableOutline) : undefined}
+            >
+              <DeliverablesSection deliverables={view.deliverables} threadId={thread.id} onRefresh={refresh} />
+            </SpSection>
 
             {view.background_jobs.length > 0 ? (
               <SpSection label="Background jobs" count={jobCountSummary(view.background_jobs)}>
@@ -320,12 +333,6 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
             ) : null}
 
             <RecoverySection rows={recovery} goalState={env.goal_state} onOpenBot={openBot} />
-
-            <SpSection label="Deliverables">
-              <p className="crew-sp-note">
-                Unavailable · this service version has no deliverables store or selection model yet, so none are claimed. A deliverable will name the producing bot, its revision, and whether the file moved, is missing or changed since verification.
-              </p>
-            </SpSection>
           </>
         ) : null}
       </div>

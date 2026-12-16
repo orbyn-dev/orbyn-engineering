@@ -2,6 +2,9 @@ import { request } from "../../../../api/client";
 import type { DirectBotMessageRequest } from "../../../../generated/DirectBotMessageRequest";
 import type { DirectBotMessageResponse } from "../../../../generated/DirectBotMessageResponse";
 import type { DirectBotMessagesResponse } from "../../../../generated/DirectBotMessagesResponse";
+import type { PresentDeliverableRequest } from "../../../../generated/PresentDeliverableRequest";
+import type { RemoveDeliverableRequest } from "../../../../generated/RemoveDeliverableRequest";
+import type { SessionDeliverable } from "../../../../generated/SessionDeliverable";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 
 const q = encodeURIComponent;
@@ -53,6 +56,38 @@ export function stopBackgroundJob(threadId: string, taskId: string, signal?: Abo
     "POST",
     `/api/threads/${q(threadId)}/background-tasks/${q(taskId)}/stop`,
     undefined,
+    signal,
+  );
+}
+
+/**
+ * Presents one selected final file for a Crew task. Person/local-only route: the transport sends
+ * the person key (x-orbyn-person) for this exact path; an unsafe, out-of-scope, absent or
+ * unfinished file is refused by the service with a readable message.
+ */
+export function presentDeliverable(
+  threadId: string,
+  body: PresentDeliverableRequest,
+  signal?: AbortSignal,
+): Promise<SessionDeliverable> {
+  return request<SessionDeliverable>(
+    "POST",
+    `/api/crew/threads/${q(threadId)}/session/deliverables`,
+    body,
+    signal,
+  );
+}
+
+/** Removes one presented path from this conversation's session view; idempotent by path. Person-route only. */
+export function removeDeliverable(
+  threadId: string,
+  body: RemoveDeliverableRequest,
+  signal?: AbortSignal,
+): Promise<void> {
+  return request<void>(
+    "POST",
+    `/api/crew/threads/${q(threadId)}/session/deliverables/remove`,
+    body,
     signal,
   );
 }
