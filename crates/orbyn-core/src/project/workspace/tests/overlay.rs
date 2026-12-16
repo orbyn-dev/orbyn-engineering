@@ -1,6 +1,7 @@
 use super::super::WorkspaceState;
 use super::super::boundary::head;
 use super::*;
+use crate::error::CoreError;
 
 fn append_skill_marker(upstream: &Path, marker: &str) {
     let skill = upstream.join("skills/how/SKILL.md");
@@ -157,4 +158,121 @@ async fn without_a_published_revision_the_workspace_root_is_still_the_fallback()
     assert_eq!(incoming.incoming.len(), 1);
     assert_eq!(workspace.skill_library_current_revision(), None);
     assert_eq!(head(&root).await.unwrap(), old_head);
+}
+
+#[tokio::test]
+async fn rollback_publication_failure_keeps_root_and_overlay_unchanged_and_retries() {
+    let dir = TempDir::new();
+    let (workspace, upstream) = cloned(&dir).await;
+    let root = workspace.root().unwrap();
+    let old = head(&root).await.unwrap();
+    upstream_commit(&upstream, "after-update");
+    let updated = head(&upstream).await.unwrap();
+    let result = workspace.update(true).await.unwrap();
+    assert!(result.applied);
+    assert_eq!(head(&root).await.unwrap(), updated);
+    assert_eq!(
+        workspace.skill_library_current_revision().as_deref(),
+        Some(updated.as_str())
+    );
+    let overlay = workspace.skill_library_current_root().unwrap();
+
+    // A publication failure before the reset leaves root, pointer and rollback state
+    // untouched: nothing silently disagrees, and the rollback can be retried.
+    workspace
+        .skill_library()
+        .fail_next_refresh_for_test("injected rollback publication failure");
+    let error = workspace.rollback().await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("injected rollback publication failure"),
+        "{error:?}"
+    );
+    assert_eq!(head(&root).await.unwrap(), updated);
+    assert_eq!(
+        workspace.skill_library_current_revision().as_deref(),
+        Some(updated.as_str())
+    );
+    assert_eq!(
+        workspace.skill_library_current_root().as_deref(),
+        Some(overlay.as_path())
+    );
+    assert_eq!(
+        workspace
+            .compute_status(&[])
+            .await
+            .unwrap()
+            .library
+            .unwrap()
+            .revision,
+        updated
+    );
+
+    // The failure was consumed; the next rollback succeeds and both root and pointer
+    // move to the rollback target.
+    let back = workspace.rollback().await.unwrap();
+    assert_eq!(back.revision, old);
+    assert_eq!(head(&root).await.unwrap(), old);
+    assert_eq!(
+        workspace.skill_library_current_revision().as_deref(),
+        Some(old.as_str())
+    );
+    assert!(matches!(
+        workspace.rollback().await,
+        Err(CoreError::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn rollback_reset_failure_restores_the_previous_overlay_and_retries() {
+    let dir = TempDir::new();
+    let (workspace, upstream) = cloned(&dir).await;
+    let root = workspace.root().unwrap();
+    let old = head(&root).await.unwrap();
+    upstream_commit(&upstream, "after-update");
+    let updated = head(&upstream).await.unwrap();
+    workspace.update(true).await.unwrap();
+    let overlay = workspace.skill_library_current_root().unwrap();
+
+    // The reset fails after the overlay already published the target. The prior
+    // overlay pointer is restored so root and pointer stay on the same revision.
+    workspace
+        .fail_next_rollback_reset
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = workspace.rollback().await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("injected rollback reset failure"),
+        "{error:?}"
+    );
+    assert_eq!(head(&root).await.unwrap(), updated);
+    assert_eq!(
+        workspace.skill_library_current_revision().as_deref(),
+        Some(updated.as_str())
+    );
+    assert_eq!(
+        workspace.skill_library_current_root().as_deref(),
+        Some(overlay.as_path())
+    );
+    assert!(overlay.join("skills/how/SKILL.md").is_file());
+    assert_eq!(
+        workspace
+            .compute_status(&[])
+            .await
+            .unwrap()
+            .library
+            .unwrap()
+            .revision,
+        updated
+    );
+
+    let back = workspace.rollback().await.unwrap();
+    assert_eq!(back.revision, old);
+    assert_eq!(head(&root).await.unwrap(), old);
+    assert_eq!(
+        workspace.skill_library_current_revision().as_deref(),
+        Some(old.as_str())
+    );
 }

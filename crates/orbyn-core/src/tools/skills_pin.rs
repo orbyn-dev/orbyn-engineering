@@ -168,18 +168,27 @@ impl SkillPinStore {
             .insert(run.run_id().to_owned(), run);
     }
 
-    pub fn forget(&self, run_id: &str) {
+    pub fn forget(&self, run_id: &str) -> Option<Arc<RunSkills>> {
         self.pins
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(run_id);
+            .remove(run_id)
     }
 
-    pub fn retain(&self, keep: impl Fn(&str) -> bool) {
-        self.pins
+    /// Keeps only pins the caller still wants and returns the removed ones so the
+    /// library store can release their generations.
+    pub fn retain(&self, keep: impl Fn(&str) -> bool) -> Vec<Arc<RunSkills>> {
+        let mut pins = self
+            .pins
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|run_id, _| keep(run_id));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let removed: Vec<Arc<RunSkills>> = pins
+            .iter()
+            .filter(|(run_id, _)| !keep(run_id))
+            .map(|(_, pin)| pin.clone())
+            .collect();
+        pins.retain(|run_id, _| keep(run_id));
+        removed
     }
 
     pub fn len(&self) -> usize {

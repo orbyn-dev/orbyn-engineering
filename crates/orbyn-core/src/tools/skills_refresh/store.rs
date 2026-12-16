@@ -12,23 +12,34 @@ use crate::project::workspace::remove_path_no_follow;
 use crate::util::new_id;
 
 use super::fetch::{SkillLibraryFetcher, copy_tree, fetcher_for};
+use super::store_cache::{Staging, prune_unkept, recover, write_current};
 use super::types::{
-    CURRENT_FILE, CURRENT_TMP_PREFIX, LIBRARY_CACHE_DIR, PersistedCurrent, RETAINED_DIR,
-    REVISIONS_DIR, STAGING_PREFIX, SkillLibraryCurrent, SkillLibraryRefresh,
+    CURRENT_FILE, CURRENT_TMP_PREFIX, LIBRARY_CACHE_DIR, OverlayCheckpoint, RECENT_REVISIONS,
+    RETAINED_DIR, REVISIONS_DIR, STAGING_PREFIX, SkillLibraryCurrent, SkillLibraryRefresh,
     SkillLibraryRefreshOutcome, outcome,
 };
 use super::validate::{
-    MANIFEST_NAME, MANIFEST_SCHEMA, Manifest, ValidatedLibrary, expected_digest_ok, valid_revision,
+    MANIFEST_NAME, MANIFEST_SCHEMA, Manifest, ValidatedLibrary, expected_digest_ok,
     validate_library_tree, validate_published,
 };
 
 #[derive(Default)]
-struct State {
-    generation: u64,
-    current: Option<SkillLibraryCurrent>,
-    previous_roots: BTreeMap<u64, PathBuf>,
-    previous_revisions: BTreeMap<u64, String>,
-    active_staging: BTreeSet<String>,
+pub(super) struct State {
+    pub(super) generation: u64,
+    pub(super) current: Option<SkillLibraryCurrent>,
+    pub(super) previous_roots: BTreeMap<u64, PathBuf>,
+    pub(super) previous_revisions: BTreeMap<u64, String>,
+    pub(super) active_staging: BTreeSet<String>,
+    /// Recently published revisions, newest first, bounded by `RECENT_REVISIONS`.
+    pub(super) recent: Vec<String>,
+    /// Active pin generations and the revision each mapped to when first pinned.
+    pub(super) pinned: BTreeMap<u64, PinnedGeneration>,
+}
+
+#[derive(Default)]
+pub(super) struct PinnedGeneration {
+    pub(super) count: usize,
+    pub(super) revision: Option<String>,
 }
 
 struct InFlight {
@@ -39,10 +50,12 @@ struct InFlight {
 /// sees the same current revision and every concurrent refresh of the same pinned
 /// revision shares one download and one publication.
 pub struct SkillLibraryStore {
-    cache_dir: PathBuf,
-    state: Mutex<State>,
+    pub(super) cache_dir: PathBuf,
+    pub(super) state: Mutex<State>,
     inflight: Mutex<HashMap<String, Arc<InFlight>>>,
     publish: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    fail_next_refresh: Mutex<Option<String>>,
 }
 
 impl SkillLibraryStore {
@@ -54,12 +67,16 @@ impl SkillLibraryStore {
         if let Err(error) = recover(&cache_dir, &mut state) {
             tracing::warn!(%error, "could not recover the published skill library revision; using the workspace library");
         }
-        Self {
+        let store = Self {
             cache_dir,
             state: Mutex::new(state),
             inflight: Mutex::new(HashMap::new()),
             publish: tokio::sync::Mutex::new(()),
-        }
+            #[cfg(test)]
+            fail_next_refresh: Mutex::new(None),
+        };
+        store.prune_published();
+        store
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -93,7 +110,9 @@ impl SkillLibraryStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if generation == state.generation {
-            return state.current.as_ref().map(|current| current.root.clone());
+            if let Some(current) = &state.current {
+                return Some(current.root.clone());
+            }
         }
         state.previous_roots.get(&generation).cloned()
     }
@@ -104,12 +123,117 @@ impl SkillLibraryStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if generation == state.generation {
+            if let Some(current) = &state.current {
+                return Some(current.revision.clone());
+            }
+        }
+        state.previous_revisions.get(&generation).cloned()
+    }
+
+    fn revision_locked(state: &State, generation: u64) -> Option<String> {
+        if generation == state.generation {
             return state
                 .current
                 .as_ref()
                 .map(|current| current.revision.clone());
         }
         state.previous_revisions.get(&generation).cloned()
+    }
+
+    /// Count one active attempt pinned to `generation`, remembering the revision it
+    /// resolved so pruning never removes a directory an active pin still reads.
+    pub(crate) fn pin_generation(&self, generation: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let revision = Self::revision_locked(&state, generation);
+        let entry = state.pinned.entry(generation).or_default();
+        entry.count += 1;
+        if entry.revision.is_none() {
+            entry.revision = revision;
+        }
+    }
+
+    /// Release one active attempt; when the last attempt for a generation ends, prune
+    /// older unreferenced revisions.
+    pub(crate) fn unpin_generation(&self, generation: u64) {
+        {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(entry) = state.pinned.get_mut(&generation) {
+                entry.count = entry.count.saturating_sub(1);
+                if entry.count == 0 {
+                    state.pinned.remove(&generation);
+                }
+            }
+        }
+        self.prune_published();
+    }
+
+    /// The overlay state before a publication, for restoring the previous pointer when
+    /// a later root move fails.
+    pub(crate) fn checkpoint(&self) -> OverlayCheckpoint {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        OverlayCheckpoint {
+            generation: state.generation,
+            current: state.current.clone(),
+            recent: state.recent.clone(),
+            previous_roots: state.previous_roots.clone(),
+            previous_revisions: state.previous_revisions.clone(),
+        }
+    }
+
+    /// Put back a checkpoint's pointer and generation mappings, then prune what no
+    /// longer belongs to the restored state. Pins and active stages are untouched.
+    pub(crate) fn restore_overlay(&self, checkpoint: OverlayCheckpoint) -> Result<()> {
+        match &checkpoint.current {
+            Some(current) => write_current(
+                &self.cache_dir,
+                &current.revision,
+                &current.tree_digest,
+                &checkpoint.recent,
+            )?,
+            None => remove_path_no_follow(&self.cache_dir.join(CURRENT_FILE))?,
+        }
+        {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.generation = checkpoint.generation;
+            state.current = checkpoint.current;
+            state.recent = checkpoint.recent;
+            state.previous_roots = checkpoint.previous_roots;
+            state.previous_revisions = checkpoint.previous_revisions;
+        }
+        self.prune_published();
+        Ok(())
+    }
+
+    /// Delete published revision directories not needed by the current revision, the
+    /// recent set, a retained generation-0 root or an active pin, and forget their
+    /// generation mappings. Safe to call at any time under the publish order.
+    pub(crate) fn prune_published(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        prune_unkept(&self.cache_dir, &mut state);
+    }
+
+    /// Test-only deterministic refresh failure, used by rollback/update failure tests.
+    #[cfg(test)]
+    pub(crate) fn fail_next_refresh_for_test(&self, message: &str) {
+        *self
+            .fail_next_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message.to_owned());
     }
 
     /// Keep a private copy of the workspace library for generation 0 pins before the
@@ -142,16 +266,25 @@ impl SkillLibraryStore {
     /// Forget the overlay and fall back to the workspace library. Used when a different
     /// library is installed, adopted or reset; active pins cannot survive that move.
     pub(crate) fn clear_overlay(&self) -> Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        remove_path_no_follow(&self.cache_dir.join(CURRENT_FILE))?;
-        remove_path_no_follow(&self.cache_dir.join(RETAINED_DIR))?;
-        state.generation = 0;
-        state.current = None;
-        state.previous_roots.clear();
-        state.previous_revisions.clear();
+        {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let keep_retained = state.pinned.contains_key(&0);
+            remove_path_no_follow(&self.cache_dir.join(CURRENT_FILE))?;
+            if !keep_retained {
+                remove_path_no_follow(&self.cache_dir.join(RETAINED_DIR))?;
+            }
+            state.generation = 0;
+            state.current = None;
+            state.recent.clear();
+            state.previous_roots.clear();
+            state.previous_revisions.clear();
+        }
+        // Active pins keep their revision directories and any retained generation-0
+        // copy; everything else older than the recent set goes.
+        self.prune_published();
         Ok(())
     }
 
@@ -160,6 +293,15 @@ impl SkillLibraryStore {
         &self,
         request: SkillLibraryRefresh,
     ) -> Result<SkillLibraryRefreshOutcome> {
+        #[cfg(test)]
+        if let Some(message) = self
+            .fail_next_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            return Err(CoreError::Invalid(message));
+        }
         let fetcher = fetcher_for(&request.source);
         self.refresh_with_fetcher(
             fetcher,
@@ -316,7 +458,9 @@ impl SkillLibraryStore {
                 }
             }
         }
-        self.record_current(revision, &validated, &target, published_now)
+        let outcome = self.record_current(revision, &validated, &target, published_now)?;
+        self.prune_published();
+        Ok(outcome)
     }
 
     /// Reuse an already published revision after validating its manifest and files.
@@ -338,8 +482,9 @@ impl SkillLibraryStore {
                         "The published skill library revision {revision} does not match the pinned digest (hash mismatch)."
                     )));
                 }
-                self.record_current(revision, &validated, &target, false)
-                    .map(Some)
+                let outcome = self.record_current(revision, &validated, &target, false)?;
+                self.prune_published();
+                Ok(Some(outcome))
             }
             Err(error) => {
                 tracing::warn!(%error, revision, "discarding a damaged published skill library revision");
@@ -376,7 +521,16 @@ impl SkillLibraryStore {
                 !published,
             ));
         }
-        write_current(&self.cache_dir, revision, &validated.tree_digest)?;
+        let mut recent = state.recent.clone();
+        if let Some(old) = state.current.as_ref() {
+            recent.retain(|entry| entry != &old.revision);
+            if old.revision != revision {
+                recent.insert(0, old.revision.clone());
+            }
+        }
+        recent.retain(|entry| entry != revision);
+        recent.truncate(RECENT_REVISIONS);
+        write_current(&self.cache_dir, revision, &validated.tree_digest, &recent)?;
         let old_generation = state.generation;
         if let Some(old) = state.current.take() {
             state.previous_roots.insert(old_generation, old.root);
@@ -384,6 +538,7 @@ impl SkillLibraryStore {
                 .previous_revisions
                 .insert(old_generation, old.revision);
         }
+        state.recent = recent;
         state.generation = old_generation + 1;
         state.current = Some(SkillLibraryCurrent {
             revision: revision.to_owned(),
@@ -440,137 +595,4 @@ impl Drop for InFlightGuard<'_> {
             map.remove(&self.key);
         }
     }
-}
-
-struct Staging<'a> {
-    store: &'a SkillLibraryStore,
-    path: PathBuf,
-    name: String,
-    active: bool,
-}
-
-impl<'a> Staging<'a> {
-    fn new(store: &'a SkillLibraryStore, path: PathBuf) -> Result<Self> {
-        std::fs::create_dir_all(&path).map_err(|_| {
-            CoreError::Invalid("The skill library staging folder could not be created.".into())
-        })?;
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .to_owned();
-        store
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .active_staging
-            .insert(name.clone());
-        Ok(Self {
-            store,
-            path,
-            name,
-            active: true,
-        })
-    }
-
-    fn disarm(&mut self) {
-        self.active = false;
-        self.store
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .active_staging
-            .remove(&self.name);
-    }
-}
-
-impl Drop for Staging<'_> {
-    fn drop(&mut self) {
-        if self.active {
-            self.store
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .active_staging
-                .remove(&self.name);
-            if let Err(error) = remove_path_no_follow(&self.path) {
-                tracing::warn!(%error, path = %self.path.display(), "could not remove a skill library staging folder");
-            }
-        }
-    }
-}
-
-fn write_current(cache_dir: &Path, revision: &str, tree_digest: &str) -> Result<()> {
-    std::fs::create_dir_all(cache_dir).map_err(|_| {
-        CoreError::Invalid("The skill library cache folder could not be created.".into())
-    })?;
-    let current = PersistedCurrent {
-        revision: revision.to_owned(),
-        tree_digest: tree_digest.to_owned(),
-    };
-    let text = serde_json::to_vec_pretty(&current).map_err(|_| {
-        CoreError::Invalid("The skill library current pointer could not be written.".into())
-    })?;
-    let temp = cache_dir.join(format!("{CURRENT_TMP_PREFIX}{}", new_id()));
-    let destination = cache_dir.join(CURRENT_FILE);
-    std::fs::write(&temp, text).map_err(|_| {
-        CoreError::Invalid("The skill library current pointer could not be written.".into())
-    })?;
-    if std::fs::rename(&temp, &destination).is_err() {
-        // Windows cannot replace an existing file by rename; the pointer is only a hint
-        // and an interrupted swap falls back to the workspace root on the next start.
-        let _ = std::fs::remove_file(&destination);
-        if let Err(error) = std::fs::rename(&temp, &destination) {
-            let _ = std::fs::remove_file(&temp);
-            return Err(CoreError::Invalid(format!(
-                "The skill library current pointer could not be saved: {error}."
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Remove stale staging folders and temporary pointers, and load a still-valid current
-/// revision. A partial stage or damaged revision is never made current.
-fn recover(cache_dir: &Path, state: &mut State) -> Result<()> {
-    let entries = match std::fs::read_dir(cache_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name == RETAINED_DIR
-            || name.starts_with(STAGING_PREFIX)
-            || name.starts_with(CURRENT_TMP_PREFIX)
-        {
-            let _ = remove_path_no_follow(&entry.path());
-        }
-    }
-    let Ok(bytes) = std::fs::read(cache_dir.join(CURRENT_FILE)) else {
-        return Ok(());
-    };
-    let Ok(current) = serde_json::from_slice::<PersistedCurrent>(&bytes) else {
-        tracing::warn!("ignoring an unreadable skill library current pointer");
-        return Ok(());
-    };
-    if !valid_revision(&current.revision) || !expected_digest_ok(&current.tree_digest) {
-        tracing::warn!(revision = %current.revision, "ignoring an invalid skill library current pointer");
-        return Ok(());
-    }
-    let root = cache_dir.join(REVISIONS_DIR).join(&current.revision);
-    match validate_published(&root, &current.revision, Some(&current.tree_digest)) {
-        Ok(_) => {
-            state.generation = 1;
-            state.current = Some(SkillLibraryCurrent {
-                revision: current.revision,
-                tree_digest: current.tree_digest,
-                root,
-            });
-        }
-        Err(error) => {
-            tracing::warn!(%error, revision = %current.revision, "ignoring a damaged published skill library revision");
-        }
-    }
-    Ok(())
 }

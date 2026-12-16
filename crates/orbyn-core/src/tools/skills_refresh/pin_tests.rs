@@ -483,3 +483,86 @@ async fn a_real_update_keeps_an_active_pin_old_and_revokes_a_removed_skill() {
     );
     assert_eq!(f.core.run_skill_reads(&run_a.id).unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn active_pin_revisions_survive_pruning_until_the_pin_ends() {
+    let f = cloned_fixture().await;
+    let (thread_a, run_a) = thread_and_run(&f).await;
+    let token_a = register(&f, &run_a, &thread_a, allowed_for(&f));
+    let (old_text, failed) = load(&f.core, &token_a, "how", None).await;
+    assert!(!failed, "{old_text}");
+    let revisions = f.dir.path().join("skill-library/revisions");
+    let entries = |path: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(path)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+
+    // Revision 2: the new attempt pins generation 1 (the rev-2 commit).
+    append_upstream_marker(&f.upstream, "REV-2");
+    let rev2 = upstream_head(&f.upstream).await;
+    let error = f.core.workspace.update(true).await.unwrap_err();
+    assert!(matches!(error, CoreError::RunsActive), "{error:?}");
+    let (thread_b, run_b) = thread_and_run(&f).await;
+    let token_b = register(&f, &run_b, &thread_b, allowed_for(&f));
+    let (pinned_text, failed) = load(&f.core, &token_b, "how", None).await;
+    assert!(!failed, "{pinned_text}");
+    assert!(pinned_text.contains("REV-2"), "{pinned_text}");
+
+    // Revisions 3..7 advance past the three-revision recent window. rev-3 is unpinned
+    // and pruned; rev-2 stays because generation 1 is pinned; the retained generation-0
+    // copy for the old attempt stays too.
+    let mut commits = Vec::new();
+    for number in 3..=7 {
+        append_upstream_marker(&f.upstream, &format!("REV-{number}"));
+        commits.push(upstream_head(&f.upstream).await);
+        let error = f.core.workspace.update(true).await.unwrap_err();
+        assert!(matches!(error, CoreError::RunsActive), "{error:?}");
+    }
+    let dirs = entries(&revisions);
+    let mut expected = vec![
+        rev2.clone(),
+        commits[1].clone(),
+        commits[2].clone(),
+        commits[3].clone(),
+        commits[4].clone(),
+    ];
+    expected.sort();
+    assert_eq!(
+        dirs, expected,
+        "pinned rev-2 + recent rev-4..6 + current rev-7; rev-3 pruned"
+    );
+    assert!(!dirs.contains(&commits[0]), "rev-3 was unpinned and pruned");
+
+    let (still_old, failed) = load(&f.core, &token_b, "how", None).await;
+    assert!(!failed, "{still_old}");
+    assert!(
+        still_old.contains("REV-2") && !still_old.contains("REV-7"),
+        "{still_old}"
+    );
+    let (still_old_a, failed) = load(&f.core, &token_a, "how", None).await;
+    assert!(!failed, "{still_old_a}");
+    assert_eq!(still_old_a, old_text);
+
+    let (thread_c, run_c) = thread_and_run(&f).await;
+    let token_c = register(&f, &run_c, &thread_c, allowed_for(&f));
+    let (fresh, failed) = load(&f.core, &token_c, "how", None).await;
+    assert!(!failed, "{fresh}");
+    assert!(fresh.contains("REV-7"), "{fresh}");
+
+    // Ending the pinned attempt releases generation 1; rev-2 then falls outside the
+    // recent set and is pruned.
+    f.core.skills.forget_run(&run_b.id);
+    let dirs = entries(&revisions);
+    assert!(!dirs.contains(&rev2), "{dirs:?}");
+    let mut expected = commits[1..].to_vec();
+    expected.sort();
+    assert_eq!(dirs, expected);
+}

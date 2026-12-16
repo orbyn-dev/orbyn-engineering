@@ -1,5 +1,6 @@
 //! Public request/outcome types and persisted cache shapes for skill library refresh.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,9 @@ pub(crate) const RETAINED_DIR: &str = "retained";
 pub(crate) const CURRENT_FILE: &str = "current.json";
 pub(crate) const STAGING_PREFIX: &str = ".staging-";
 pub(crate) const CURRENT_TMP_PREFIX: &str = "current.json.tmp-";
+/// Published revisions kept beyond the current one, newest first. Pinned generations
+/// and the retained generation-0 copy are kept in addition to this small recent set.
+pub(crate) const RECENT_REVISIONS: usize = 3;
 
 /// Where a pinned library revision is fetched from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +90,20 @@ pub struct SkillLibraryCurrent {
 pub(super) struct PersistedCurrent {
     pub(super) revision: String,
     pub(super) tree_digest: String,
+    /// Recently published revisions, newest first, kept bounded by `RECENT_REVISIONS`.
+    #[serde(default)]
+    pub(super) recent: Vec<String>,
+}
+
+/// The overlay state just before a publication, so a failed root move can put the
+/// previous pointer and generation mappings back instead of clearing them.
+#[derive(Clone, Debug)]
+pub(crate) struct OverlayCheckpoint {
+    pub(crate) generation: u64,
+    pub(crate) current: Option<SkillLibraryCurrent>,
+    pub(crate) recent: Vec<String>,
+    pub(crate) previous_roots: BTreeMap<u64, PathBuf>,
+    pub(crate) previous_revisions: BTreeMap<u64, String>,
 }
 
 pub(super) fn outcome(
