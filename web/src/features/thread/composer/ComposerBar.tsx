@@ -1,9 +1,10 @@
-import { ArrowUp, Archive, ListPlus, Paperclip, SlidersHorizontal, Square } from "lucide-react";
+import { ArrowUp, Archive, ListPlus, SlidersHorizontal, Square } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import type { EngineStatus, ModelInfo, PermissionMode, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
+import { AttachFilesButton } from "./attachments/AttachFilesButton";
 import { ContextMeter } from "./view/ComposerExtras";
 import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
 import { toolbarModel } from "./composerConstants";
@@ -77,20 +78,7 @@ export function ComposerBar({
   const unmanaged = isUnmanaged(engine);
   return (
     <div ref={bar} className="composer-bar">
-      <input
-        ref={filePicker}
-        type="file"
-        multiple
-        hidden
-        aria-label="Attach files"
-        onChange={(event) => upload(event.target.files)}
-      />
-      <IconButton
-        label="Attach files"
-        onClick={() => filePicker.current?.click()}
-      >
-        <Paperclip size={16} aria-hidden />
-      </IconButton>
+      <AttachFilesButton filePicker={filePicker} onPick={upload} />
       {snapshotButton}
       {modeToggle}
       {stashes.length > 0 ? (
