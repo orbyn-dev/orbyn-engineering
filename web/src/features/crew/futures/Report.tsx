@@ -165,10 +165,12 @@ export function Report({ record }: { record: FuturesExperiment }) {
   </>;
 }
 
-function skillReadBadge(skill: Data): { label: "Verified read" | "Unobserved" | "Unavailable"; tone: "ink" | "amber" | "muted" } {
+function skillReadBadge(skill: Data): { label: "Verified read" | "Partial read" | "Unobserved" | "Unavailable"; tone: "ink" | "amber" | "muted" } {
   const read = text(skill.read);
   const state = text(skill.state);
   if (read === "verified_mcp" || read === "verified_fs") return { label: "Verified read", tone: "ink" };
+  // A capped MCP response delivered only part of the file: never a full verified-read badge.
+  if (read === "partial_mcp") return { label: "Partial read", tone: "amber" };
   if (read === "unavailable" || state === "unavailable" || state === "explicitOnly") return { label: "Unavailable", tone: "muted" };
   return { label: "Unobserved", tone: "amber" };
 }

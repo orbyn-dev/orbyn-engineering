@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use serde_json::Value;
 
@@ -9,6 +8,7 @@ use super::*;
 mod scale;
 use crate::store::Store;
 use crate::testing::TempDir;
+use crate::tools::local_skills::LocalSkills;
 use crate::util::sha256_hex;
 
 const CATALOG_HEAD: &str = "{\"skills\":[";
