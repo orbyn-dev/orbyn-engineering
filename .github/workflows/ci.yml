@@ -112,7 +112,7 @@ jobs:
         run: node --test scripts/macos-signing-config.test.mjs
       # The bundled DeepSeek runtime pin and its build/stage verifier: pure node, no network.
       - if: env.RUST == 'true'
-        run: node --test scripts/deepseek/pin.test.mjs scripts/deepseek/smoke.test.mjs
+        run: node --test scripts/deepseek/pin.test.mjs scripts/deepseek/smoke.test.mjs scripts/deepseek/sbom.test.mjs scripts/deepseek/release-workflow.test.mjs
       - if: env.ENGINE_HOST == 'true' && env.WEB != 'true'
         run: node web/scripts/arch-check.mjs
       - if: env.WEB == 'true'

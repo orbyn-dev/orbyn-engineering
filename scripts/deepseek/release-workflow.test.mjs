@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { readPin } from "./lib.mjs";
+
+// The release workflow is maintainer-only and cannot run in pull request CI, so this
+// guard keeps its DeepSeek wiring tied to the pin and keeps the heavy build out of CI.
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (...parts) => readFileSync(join(root, ...parts), "utf8").replaceAll("\r\n", "\n");
+const release = read(".github", "workflows", "release.yml");
+const ci = read(".github", "workflows", "ci.yml");
+const { active } = readPin(join(root, "scripts", "deepseek-pin.json"));
+
+test("the release workflow builds and stages the bundled runtime for every matrix target", () => {
+  assert.ok(release.includes("node-version: " + active.toolchain.node.build), "release.yml builds the runtime with the pinned Node");
+  assert.ok(release.includes("npm install -g pnpm@" + active.toolchain.pnpm.build), "release.yml builds the runtime with the pinned pnpm");
+  assert.equal((release.match(/name: Build the bundled DeepSeek runtime/g) ?? []).length, 2, "one build step in each package job");
+  assert.equal((release.match(/name: Stage the bundled DeepSeek runtime/g) ?? []).length, 2, "one stage step in each package job");
+  assert.ok(release.includes('--out "build/deepseek-runtime/${{ matrix.target }}"'), "each target stages its own runtime");
+  assert.ok(release.includes("--label local-verified"), "the release checks run on the built runtime");
+  assert.equal((release.match(/ORBYN_REQUIRE_DEEPSEEK: "1"/g) ?? []).length, 6, "staging, CLI packing and evidence all require the runtime");
+  for (const target of ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]) {
+    assert.ok(release.includes("- target: " + target), "release matrix keeps " + target);
+  }
+  for (const runner of ["macos-15", "macos-15-intel", "windows-2022", "windows-11-arm"]) {
+    assert.ok(release.includes("runner: " + runner), "release matrix runs the runtime build on a matching runner: " + runner);
+  }
+});
+
+test("release evidence carries the runtime SBOM and its provenance", () => {
+  assert.ok(
+    release.includes("https://raw.githubusercontent.com/nodejs/node/v" + active.toolchain.node.build + "/LICENSE"),
+    "the Node license comes from the pinned Node tag",
+  );
+  assert.ok(release.includes("xargs -0 node scripts/release-evidence.mjs release-evidence < assets"), "release evidence runs after staging");
+  assert.ok(release.includes('cp "build/deepseek-release-checks-${{ matrix.target }}.json" release-evidence/'), "the release checks report ships beside the SBOM");
+  assert.ok(release.includes('cp "build/deepseek-runtime/${{ matrix.target }}.tar.gz.sha256" "release-evidence/deepseek-runtime-${{ matrix.target }}.sha256"'), "the runtime archive digest ships beside the SBOM");
+});
+
+test("routine pull request CI checks the DeepSeek scripts without building the runtime", () => {
+  assert.ok(ci.includes("scripts/deepseek/pin.test.mjs scripts/deepseek/smoke.test.mjs scripts/deepseek/sbom.test.mjs"));
+  assert.ok(!ci.includes("build-runtime.mjs"), "pull request CI must not build the DeepSeek runtime");
+  assert.ok(!ci.includes("release-checks.mjs"), "pull request CI must not run the real-runtime release checks");
+});
