@@ -243,7 +243,7 @@ export function DirectComposer({
   );
 
   return (
-    <div className="crew-direct-composer" role="group" aria-label={"Message " + botName}>
+    <div className="crew-direct-composer" role="group" aria-label={"Direct message to " + botName}>
       {recipientSwitch}
       {directReadOnly ? (
         <div className="crew-direct-readonly" role="note">
@@ -338,7 +338,7 @@ export function DirectComposer({
             <span>{enterHint}</span>
           </div>
           <p className="crew-direct-note">
-            Attachments stay in the Chief composer; direct messages cannot carry files yet. Changing the recipient never moves a draft or attachment.
+            Attachments stay in the Chief composer; changing the recipient never moves a draft or attachment.
           </p>
         </>
       )}
