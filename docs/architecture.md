@@ -3586,7 +3586,7 @@ Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and
 a custom engine of the same id wins (never for a bundled engine: a stored custom row or an instance's program override cannot replace DeepSeek's runtime). A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
 with no ACP mode. Grok is started with `--permission-mode default`,
-OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp`) with
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp` and Orbyn's privacy overlay) with
 `DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
 (`--ask` for Supervised), since each can otherwise act without asking.
 Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
@@ -3599,7 +3599,14 @@ package. `agents/deepseek` resolves the package's `deepseek/` folder, verifies
 `runtime.json` and every file against `runtime.files.sha256` and the compiled pin (kept in
 agreement with `scripts/deepseek-pin.json`), and launches the staged
 `app/node_modules/@deepseek-ai/dsh/lib/bin.js` through the staged Node executable with
-`--profile acp` in the project folder. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
+`--profile acp --patch <data-dir>/deepseek/privacy.patch.yml` in the project folder.
+Orbyn writes that privacy overlay on every resolve and launch (atomically, read back,
+and rewritten if missing or altered) and refuses to launch without it. The overlay
+disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
+the `session-telemetry-otel` feedback export (`disabled: true`), so Orbyn's DeepSeek
+runs do not send upstream's incremental session log or OpenTelemetry feedback while
+the shipped ACP profile stays otherwise intact; `DSH_TELEMETRY_DISABLED` is not relied
+on because it covers OTel only. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
 `DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
 not read or written. The launch never consults `PATH`, an installer, a path override or a
 global CLI; a missing or altered runtime reports installed=false with the first failing
@@ -3608,8 +3615,11 @@ Normal startup never passes `--from-default-profile`: the runtime initializes or
 its shipped `acp` profile itself, preserving user overlays and disabled plugins. When the
 runtime revision changes, Orbyn snapshots the profile's `package.json`,
 `cordis.patch.yml` and `pnpm-workspace.yaml`, runs the new runtime's version check and a
-`--dump-config` preflight before recording it active, and on an Orbyn rollback restores the
-pre-upgrade profile files (after backing up the newer ones) without touching sessions.
+`--dump-config` preflight with the same `--patch` overlay before recording it active, and
+on an Orbyn rollback restores the pre-upgrade profile files (after backing up the newer
+ones) without touching sessions. The privacy overlay lives beside `dsh-home`, outside the
+profile files snapshotted for rollback, so profile rollback and cleanup neither restore nor
+remove it; the next resolve writes it back.
 The pin, build and verification scripts, notices and source manifest live in
 `scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
 `LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
