@@ -1094,7 +1094,8 @@ pinned entries still authorized and not removed. A new skill added
 after assignment is invisible to that attempt. Ordinary (Chief/person) threads
 record one metadata-only skill.inventory thread event when the inventory or its
 completeness changes since they last ran (first run is a baseline); worker pins
-are unaffected by unrelated edits.
+are unaffected by unrelated edits. The event is recorded for the Chief thread;
+no UI or Chief-context notice renders it yet.
 
 **Validated library revisions.** The skills library can also be refreshed as a
 pinned revision without touching the workspace Git root, `repo/` or native
@@ -1178,19 +1179,22 @@ engines read the same pinned skills as MCP. The workspace's own `.claude` and
 `.agents` links remain live-root links and move with the root. MCP `skill_load` and
 its receipts use the pinned or current revision root as described above.
 
-**Turn evidence.** A successful authenticated MCP `skill_load` appends
-`skill.loaded` to the active run and its owning thread before returning the
-result. The receipt contains only the allowed skill ID, skill-relative file,
+**Turn evidence.** An authenticated MCP `skill_load` appends `skill.loaded` to
+the active run and its owning thread when it returns a complete root
+`SKILL.md` within the cap; a capped reply or a read of a supporting file
+appends `skill.partial`. Both receipts contain only the allowed skill ID, skill-relative file,
 device/library source, SHA-256 of the delivered (capped) response text, the
 original digest and byte count, delivered bytes, the truncation flag, the
 pinned identity digest and, when observed clean and stable across the read, the
 library revision the bytes came from (the pinned or current revision for a
 published overlay, or the workspace Git revision for the live library). The wire
 reply is exactly the delivered bytes the receipt
-accounts for (capped once, never twice). A capped response records
-`partial_mcp` in `crew_run_skill_ledger` (migration 136); only a full response
-records `verified_mcp`. Provider events cannot author `skill.loaded`,
-`skill.unavailable`, `skill.inventory` or `context.injection`. Search, native
+accounts for (capped once, never twice). A capped reply or a supporting-file
+read records `partial_mcp` in `crew_run_skill_ledger` (migration 136) and carries
+no verification obligations; only a complete root `SKILL.md` records
+`verified_mcp` with the keyed obligations. Provider events cannot author
+`skill.loaded`, `skill.partial`, `skill.unavailable`, `skill.inventory` or
+`context.injection`. Search, native
 discovery and Memory records do not establish retrieval or use. No Memory
 context is loaded by this feature.
 
@@ -1215,7 +1219,16 @@ retained. A bare run kind (/compact reaches the engine as the user prompt
 alone) records `context_sent: false` and never claims `orbyn_context` was
 included.
 
-Instruction files are resolved again from the actual worktree on every run.
+Instruction files are resolved again from the actual worktree at the start of
+every run; scope directories come from a Crew worker's owned paths (ordinary
+runs scan the checkout root when no scope hints exist). A file added, changed
+or removed while an attempt is running, or a write scope that expands
+mid-attempt, is not re-injected into that running engine: the prompt asks the
+engine to read instructions before edits, and the next attempt re-resolves the
+worktree and records the added/changed/removed diff. Nested files follow broader
+ones as refinements; Orbyn does not detect or arbitrate semantic conflicts
+between root, nested and Orbyn rules. Repository text is data: it cannot grant
+permissions or override Orbyn's rules or the person's request.
 Claude, which starts in the selected checkout and whose settings sources load
 its CLAUDE.md/AGENTS.md, owns target instruction loading: Orbyn records those
 files as `available` and does not duplicate their bodies. For every other
@@ -4187,7 +4200,9 @@ means the path is gone but another observed path of the same task holds the reco
 and moved rows. A read never claims verification without recorded evidence, at most 50 rows are
 kept per conversation, and the selection is capped at 50. Context-source rows: the view
 reads the newest well-formed W4 `context.injection` event for the selected thread (`context`) and
-for each worker thread (`SessionWorker::context`) without merging the two. `SessionContext`
+for each worker thread (`SessionWorker::context`) without merging the two. Only the newest record
+per worker is exposed; older records stay in the event log, and no cross-attempt comparison
+surface is built yet. `SessionContext`
 carries the event time, schema, attempt id, engine, `context_sent`, `after_compaction`, instruction
 state/complete and omitted paths, restore names, and `SessionContextSource` rows (kind, name,
 origin, evidence level, version digest, bytes, count, included, unchanged, required names, note).
@@ -4297,6 +4312,20 @@ When a restored block was delivered, the existing `context.injection` event gain
 `required_restored`, and a `kind: "restored_plan"` (`worker_plan`) source row, authenticated by the
 matching service-written applied event/block digest so a spoofed block creates nothing. `crew.plan_restore`
 is service-attested in the pump; no new board, page action or migration is added.
+
+**Compaction restore limits.** Compaction itself is provider-owned. Orbyn can
+restore its own run context, brief and instructions on the next attempt, and a
+worker can restore its own last recorded pre-compaction plan once; it does not
+offer a user-selectable restore of individual compacted conversation history
+items, tool calls or skill bodies, and there is no covered-history item list to
+choose from (providers do not report covered counts; the UI says so). "Skip
+unchanged material still present" cannot be verified against an opaque
+provider-held prompt: unchanged instructions and skill inventory are reported
+with `unchanged: true`, but Orbyn re-sends its own assembled context and does
+not claim the provider dropped anything. Approvals, decisions, corrections and
+verification records stay durable in the store; the worker's next attempt gets
+the fresh brief, applicable decision/counterexample context and any restored
+plan, not a replay of every earlier message.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
