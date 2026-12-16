@@ -172,7 +172,7 @@ impl Store {
             if let Some(rule) = rule {
                 let evidence = InitialEvidence {
                     check_id: rule.check_id,
-                    check_kind: orbyn_contracts::DecisionEvidenceCheckKind::CounterexampleComparison,
+                    check_kind: orbyn_contracts::DecisionEvidenceCheckKind::ProjectTest,
                     tested_revision: rule.tested_revision,
                     config_digest: rule.config_digest,
                     result: DecisionEvidenceResult::Pass,

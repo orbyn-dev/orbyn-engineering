@@ -255,7 +255,7 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     );
     let version = decision.current_version.as_ref().expect("a current version");
     assert_eq!(version.choice_kind, "custom");
-    assert_eq!(version.source_kind, DecisionSourceKind::CounterexampleComparison);
+    assert_eq!(version.source_kind, DecisionSourceKind::PersonDirect);
     assert_eq!(version.source_ref_id.as_deref(), Some("cmp-1"));
     assert_eq!(version.approved_by, "person");
     assert_eq!(saved.answer.as_ref().unwrap().rule_decision_id.as_deref(), Some(decision.id.as_str()));
@@ -265,7 +265,7 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     );
     let evidence = &version.evidence;
     assert_eq!(evidence.len(), 1);
-    assert_eq!(evidence[0].check_kind, DecisionEvidenceCheckKind::CounterexampleComparison);
+    assert_eq!(evidence[0].check_kind, DecisionEvidenceCheckKind::ProjectTest);
     assert_eq!(evidence[0].result, DecisionEvidenceResult::Pass);
     assert_eq!(evidence[0].check_id, "counterexample:cmp-1");
     assert_eq!(evidence[0].tested_revision, record.revision);

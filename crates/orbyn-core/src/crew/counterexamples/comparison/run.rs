@@ -263,7 +263,8 @@ impl Core {
             };
             next.state = ComparisonState::Inconclusive;
             next.error = Some(reason.into());
-            next.digest = support::comparison_digest(&next);
+            let digest = support::comparison_digest(&next);
+            next.digest = digest;
         } else if failed.is_some() || !complete {
             let reason =
                 failed.unwrap_or_else(|| "The four versions were not all observed.".into());
@@ -271,7 +272,8 @@ impl Core {
             next.error = Some(reason.clone());
             next.classification = Some(ComparisonClassification::Inconclusive);
             next.classification_reason = Some(reason);
-            next.digest = support::comparison_digest(&next);
+            let digest = support::comparison_digest(&next);
+            next.digest = digest;
         } else {
             let base = results[0].clone().expect("base was observed");
             let a = results[1].clone().expect("A was observed");
@@ -320,7 +322,8 @@ impl Core {
             } else {
                 ComparisonState::NoQuestion
             };
-            next.digest = support::comparison_digest(&next);
+            let digest = support::comparison_digest(&next);
+            next.digest = digest;
         }
         let project = next.project_id.clone();
         let id = next.id.clone();

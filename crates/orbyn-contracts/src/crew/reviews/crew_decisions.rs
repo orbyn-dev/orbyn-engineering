@@ -109,7 +109,6 @@ pub enum DecisionSourceKind {
     TeamDecision,
     AdrImport,
     PersonDirect,
-    CounterexampleComparison,
 }
 }
 
@@ -120,7 +119,6 @@ impl DecisionSourceKind {
             Self::TeamDecision => "team_decision",
             Self::AdrImport => "adr_import",
             Self::PersonDirect => "person_direct",
-            Self::CounterexampleComparison => "counterexample_comparison",
         }
     }
 
@@ -130,7 +128,6 @@ impl DecisionSourceKind {
             "team_decision" => Some(Self::TeamDecision),
             "adr_import" => Some(Self::AdrImport),
             "person_direct" => Some(Self::PersonDirect),
-            "counterexample_comparison" => Some(Self::CounterexampleComparison),
             _ => None,
         }
     }
@@ -143,7 +140,6 @@ pub enum DecisionEvidenceCheckKind {
     ReviewVerdict,
     DesignCheck,
     WatchObservation,
-    CounterexampleComparison,
 }
 }
 
@@ -155,7 +151,6 @@ impl DecisionEvidenceCheckKind {
             Self::ReviewVerdict => "review_verdict",
             Self::DesignCheck => "design_check",
             Self::WatchObservation => "watch_observation",
-            Self::CounterexampleComparison => "counterexample_comparison",
         }
     }
 
@@ -166,7 +161,6 @@ impl DecisionEvidenceCheckKind {
             "review_verdict" => Some(Self::ReviewVerdict),
             "design_check" => Some(Self::DesignCheck),
             "watch_observation" => Some(Self::WatchObservation),
-            "counterexample_comparison" => Some(Self::CounterexampleComparison),
             _ => None,
         }
     }
