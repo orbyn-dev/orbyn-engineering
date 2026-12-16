@@ -55,7 +55,7 @@ pub(super) struct Fingerprint {
 }
 
 impl Fingerprint {
-    fn matches(&self, library_root: Option<&Path>, local: &LocalSkills) -> bool {
+    pub(super) fn matches(&self, library_root: Option<&Path>, local: &LocalSkills) -> bool {
         if self.library_root.as_deref() != library_root {
             return false;
         }
