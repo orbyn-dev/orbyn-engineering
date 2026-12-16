@@ -419,8 +419,12 @@ fn render_monitoring_block(
         if delivered.len() >= MAX_DELIVERED_NOTICES {
             break;
         }
-        let title = escape_data(&clip_chars(&entry.title, MAX_TITLE_CHARS));
-        let reason = escape_data(&clip_chars(&entry.reason, MAX_REASON_CHARS));
+        // Scrub again at the render edge, even though candidates are already scrubbed when built:
+        // a raw or stale entry can never put a secret in the Chief context or the recorded event.
+        let title_text = clip_chars(&redact(&entry.title), MAX_TITLE_CHARS);
+        let reason_text = safe_reason(&entry.reason);
+        let title = escape_data(&title_text);
+        let reason = escape_data(&reason_text);
         let line = format!(
             "- [{}] {title} | {reason} | {time}",
             escape_data(&entry.code)
@@ -431,7 +435,10 @@ fn render_monitoring_block(
         }
         used += cost;
         lines.push(line);
-        delivered.push((*entry).clone());
+        let mut record = (*entry).clone();
+        record.title = title_text;
+        record.reason = reason_text;
+        delivered.push(record);
     }
     if delivered.is_empty() {
         return (None, Vec::new());
