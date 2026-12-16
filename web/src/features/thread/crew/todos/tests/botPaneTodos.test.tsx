@@ -159,6 +159,14 @@ describe("BotSessionPanel execution view", () => {
         verified_result: true,
         candidate_revision: "e421c7abcdef",
         last_known_at: new Date(2026, 11, 16, 10, 41).toISOString(),
+        context: {
+          at: new Date(2026, 11, 16, 10, 40).toISOString(), schema: 1, attempt_id: "run-1", engine: "claude",
+          context_sent: true, after_compaction: false, instructions_complete: true, omitted: [],
+          sources: [
+            { kind: "instruction", name: "worker-notes.md", origin: "checkout", evidence: "available", bytes: 640, included: true },
+            { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", bytes: 1200, included: true },
+          ],
+        },
       }],
     };
     const base = globalThis.fetch;
@@ -189,5 +197,14 @@ describe("BotSessionPanel execution view", () => {
     await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
     expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
     expect(screen.getByText(/Elapsed 12 min · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+    // The selected worker's session-view context record feeds the Explain Context tab (no raw event here).
+    const explain = screen.getByRole("button", { name: /Explain execution/ });
+    expect(explain).toHaveTextContent("Context · 2 sources");
+    await userEvent.setup().click(explain);
+    const contextPanel = screen.getByRole("tabpanel", { name: "Context" });
+    expect(within(contextPanel).getByText("worker-notes.md")).toBeInTheDocument();
+    expect(within(contextPanel).getByText(/640 bytes/)).toBeInTheDocument();
+    expect(within(contextPanel).getByText(/Instruction discovery: complete/)).toBeInTheDocument();
+    expect(within(contextPanel).getAllByText(/Recorded delivery does not prove the model used or followed it/).length).toBeGreaterThan(0);
   });
 });

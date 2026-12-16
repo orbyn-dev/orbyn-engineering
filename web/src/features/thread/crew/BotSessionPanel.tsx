@@ -289,6 +289,7 @@ export function BotSessionPanel({
         cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
         trusted={evidenceAllowed}
         workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
+        sessionContext={worker?.context ?? null}
       />
 
       <ToDoDock steps={todoSteps} title="To-dos" />

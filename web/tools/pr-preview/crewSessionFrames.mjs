@@ -17,11 +17,50 @@ const planSteps = [
   { title: "Report evidence and open questions to Chief", status: "pending" },
 ];
 
+const threadContext = {
+  at: minutesAgo(4),
+  schema: 1,
+  attempt_id: "run-chief",
+  engine: "claude",
+  context_sent: true,
+  after_compaction: false,
+  instructions_complete: true,
+  omitted: [],
+  required_restored: [],
+  sources: [
+    { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "included_by_orbyn", version: "9f2c00000000000041be", bytes: 4200, included: true },
+    { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", version: "c14d0000000000005a78", bytes: 2000, included: true },
+    { kind: "provider", name: "provider_context", origin: "claude", evidence: "unknown", note: "The provider owns its prompt and reports no delivery receipt; inclusion by Orbyn is not confirmation that a provider delivered or the model applied it." },
+  ],
+};
+
+const workerContext = {
+  at: after(10, 8, 15),
+  schema: 1,
+  attempt_id: "run-1",
+  engine: "claude",
+  context_sent: true,
+  after_compaction: true,
+  instructions_complete: false,
+  omitted: ["docs/CLAUDE.md"],
+  required_restored: ["instructions", "brief", "orbyn_context"],
+  sources: [
+    { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", version: "9f2c00000000000041be", bytes: 1200, included: true },
+    { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", version: "4b81000000000000cd2f", bytes: 800, included: true },
+    { kind: "instruction", name: "CLAUDE.md", origin: "checkout", evidence: "unknown", version: "1234567890abcdef", bytes: 900, included: false },
+    { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", version: "c14d0000000000005a78", bytes: 1600, included: true },
+    { kind: "brief", name: "attempt_brief", origin: "crew", evidence: "included_by_orbyn", version: "7e0a00000000000092f1", bytes: 900, included: true },
+    { kind: "skills", name: "selected_skills", origin: "skills_inventory", evidence: "selected", version: "0d3f0000000000008b64", count: 12, required: ["orbyn-ui-design"] },
+    { kind: "provider", name: "provider_context", origin: "claude", evidence: "unknown", note: "The provider owns its prompt and reports no delivery receipt; inclusion by Orbyn is not confirmation that a provider delivered or the model applied it." },
+  ],
+};
+
 const sessionFixture = {
   thread_id: "t-approval",
   project_id: "p-app",
   generated_at: minutesAgo(0),
   goal_acceptance: "Escape closes the dialog and returns focus to the trigger.",
+  context: threadContext,
   environment: {
     project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef0123456789",
     goal_state: "active", execution_host: "local_service", execution_host_os: "macos",
@@ -42,6 +81,7 @@ const sessionFixture = {
       attempt_id: "T-controls", attempt_number: 2, elapsed_secs: 720,
       plan: planSteps, plan_revision: 3, plan_updated_at: minutesAgo(1), last_known_at: minutesAgo(1),
       verified_result: false, candidate_revision: "e421c7abcdef0123456789",
+      context: workerContext,
     },
     {
       bot_id: "research", bot_name: "U4", role: "researcher", group: "waiting", status_label: "Waiting for U2",
@@ -155,25 +195,34 @@ const workerEvents = [
   runEvent(10, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
   runEvent(11, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "I'm checking the focus order in the settings dialog. Escape currently lands on the dialog container instead of the trigger." }),
   runEvent(12, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
-  runEvent(13, {
+  runEvent(13, { type: "CUSTOM", name: "context.compacting", value: { trigger: "auto" } }),
+  runEvent(14, { type: "CUSTOM", name: "context.compacted", value: { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 } }),
+  runEvent(15, {
     type: "CUSTOM", name: "context.injection",
     value: {
       schema: 1, worker: "w-build", attempt: "run-1", task: "T-controls", engine: "claude",
       sources: [
         { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available", included: true },
         { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available", included: true },
+        { kind: "instruction", name: "CLAUDE.md", origin: "checkout", path: "docs/CLAUDE.md", scope: "docs", version: "1234567890abcdef", bytes: 900, evidence: "unknown", state: "omitted", included: false, reason: "unreadable" },
         { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", bytes: 1600, evidence: "included_by_orbyn", included: true },
         { kind: "brief", origin: "crew", version: "7e0a00000000000092f1", bytes: 900, evidence: "included_by_orbyn" },
         { kind: "skills", origin: "skills_inventory", version: "0d3f0000000000008b64", count: 12, inventory_complete: true, evidence: "selected", required: ["orbyn-ui-design"] },
         { kind: "provider", origin: "claude", evidence: "unknown" },
       ],
-      instructions: { complete: true, added: [], changed: [], removed: [], omitted: [] },
-      after_compaction: false,
+      instructions: { complete: false, added: [], changed: ["web/AGENTS.md"], removed: [], omitted: ["docs/CLAUDE.md"] },
+      after_compaction: true,
+      context_sent: true,
       provider_confirmation: "unknown",
+      restore: {
+        required_restored: ["instructions", "brief", "orbyn_context"],
+        instruction_paths: ["AGENTS.md", "web/AGENTS.md"],
+        tool_calls_replayed: 0,
+        skill_bodies_redelivered: 0,
+        note: "Orbyn re-sent its own run context after a compaction; unchanged provider-held material is not assumed retained and no tool call or skill body is replayed.",
+      },
     },
   }),
-  runEvent(14, { type: "CUSTOM", name: "context.compacting", value: { trigger: "auto" } }),
-  runEvent(15, { type: "CUSTOM", name: "context.compacted", value: { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 } }),
   runEvent(16, {
     type: "CUSTOM", name: "skill.loaded",
     value: {

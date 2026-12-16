@@ -6,7 +6,7 @@ import { shortClock } from "../session/sessionFormat";
 import { stripDelegationPreamble } from "../useBotSessionTranscript";
 import { asNumber, asRecord, asText } from "./evidenceFormat";
 
-export { contextEvidenceOf, type ContextEvidence, type ContextSourceRow } from "./contextEvidence";
+export { contextEvidenceFromSession, contextEvidenceOf, type ContextEvidence, type ContextSourceRow } from "./contextEvidence";
 export { EVIDENCE_LEVEL_LABEL, type EvidenceLevel, type EvidenceTone } from "./evidenceFormat";
 
 // ---------------------------------------------------------------- compaction checkpoints

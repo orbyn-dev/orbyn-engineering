@@ -99,6 +99,17 @@ export function WorkerSection({
           {focused.approvalId ? <small>Waiting on approval · {focused.approvalId}</small> : null}
           {focused.questionId ? <small>Waiting on an answer · {focused.questionId}</small> : null}
           {focused.failureEventId ? <small>Latest failure event · {focused.failureEventId}</small> : null}
+          {focused.worker.context ? (
+            <small>
+              Context: {(focused.worker.context.sources ?? []).length} source{(focused.worker.context.sources ?? []).length === 1 ? "" : "s"}
+              {" · "}instructions {focused.worker.context.instructions_complete ? "complete" : "partial"}
+              {" · assembled " + (shortClock(focused.worker.context.at) ?? "Unknown")}
+              {focused.worker.context.context_sent === false ? " · context not sent" : ""}
+              {focused.worker.context.after_compaction ? " · restored after compaction" : ""}
+              {(focused.worker.context.omitted ?? []).length > 0 ? " · " + (focused.worker.context.omitted ?? []).length + " omitted" : ""}
+              {" · open Explain execution for sources, byte counts and evidence"}
+            </small>
+          ) : null}
           <small>
             Session cumulative tokens are the worker session's total, never the cost of one attempt. Other workers' usage stays Unknown.
           </small>
