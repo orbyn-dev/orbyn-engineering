@@ -1,7 +1,9 @@
 import type { DeviceUsageSummary, EngineUsage, ModelUsage } from "../../api/types";
 import type { TokenCosts } from "../../generated/TokenCosts";
 
-export type UsageMetric = "tokens" | "cost" | "limits" | "billing";
+export type UsageMetric = "tokens" | "cost" | "limits" | "billing" | "session";
+/** Where the Usage page keeps the person's period, reading and environment. */
+export const USAGE_PREFS_KEY = "orbyn.usage.v1";
 export const USAGE_PERIODS = [
   { days: 1, label: "Past 24h" },
   { days: 7, label: "7 days" },

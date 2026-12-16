@@ -30,6 +30,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/usage/refresh", post(refresh_usage))
         .route("/api/usage/scan", get(scan_progress))
         .route("/api/usage/requests", get(usage_requests))
+        .route("/api/usage/sessions", get(usage_sessions))
         .route("/api/limits", get(limits_overview))
         .route("/api/threads/{id}/limits", get(thread_limits))
         .route("/api/engines/{id}/limits", get(engine_limits))
@@ -157,6 +158,22 @@ async fn usage_requests(
 
 fn forced(query: &HashMap<String, String>) -> bool {
     query.get("force").is_some_and(|value| value == "true")
+}
+
+/// Per-session cumulative usage, context occupancy and timing, read from effective request
+/// rows. `thread` narrows the page to one session (the composer's strip); kept separate from
+/// `/api/usage` totals, `/api/usage/requests` rows and limits.
+async fn usage_sessions(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let days = period(&query)?;
+    let thread = query
+        .get("thread")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    Ok(Json(state.core.usage_session_page(days, thread)?))
 }
 
 async fn limits_overview(

@@ -935,3 +935,45 @@
     transition: none;
   }
 }
+
+/* Session usage (usage-session): one row per thread, selectable. */
+.usage-session-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.usage-session-table tr[data-selected] td {
+  background: var(--color-selected);
+}
+.usage-session-agent {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.usage-session-agent:hover b,
+.usage-session-agent[aria-pressed="true"] b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.usage-session-agent:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Refreshing and partial-error states (usage-loading, usage-error): keep last good values. */
+.usage-callout-info {
+  border-color: var(--color-outline);
+}
+.usage-callout-alert {
+  border-color: var(--color-danger);
+}
+.usage-callout-alert .usage-tab-link {
+  margin-left: 2px;
+}

@@ -824,6 +824,13 @@ undivided count is never treated as input. `/api/usage/requests` lists effective
 newest first, paginated by `before`; `/api/usage` reports measured tokens and the
 reported/estimated/unpriced split; `/api/limits` stays quota only; account billing
 (`billed_cents`) stays separate and is never added to local estimates. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
+`/api/usage/sessions` groups effective request rows by thread for the Session reading: turns are
+distinct runs, steps are effective billable requests (not tool calls), cumulative tokens include
+cache reads and output, cache hit covers the known rows, context occupancy is the thread's latest
+prompt fill (current, not cumulative), and speed is timed output ÷ the decode window between the
+first and last cumulative snapshot of a run, unknown for single-frame calls. A session with runs
+but no reported usage reads Unknown; a selected thread with no runs is a measured zero. The
+session reading is local only and never adds parent and worker rows where overlap is unreconciled.
 the account's billed events in `billed_events`, one row per event, keyed by a digest of the
 conversation, timestamp, model and counters because Cursor sends no event id, and the window of
 that history it has read, with the time it read it, in `billed_reads`. The window is a fact of its

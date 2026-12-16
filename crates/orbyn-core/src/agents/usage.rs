@@ -21,6 +21,7 @@ mod report;
 pub mod requests;
 mod scan;
 mod scanners;
+mod sessions;
 mod summarize;
 
 #[cfg(test)]
