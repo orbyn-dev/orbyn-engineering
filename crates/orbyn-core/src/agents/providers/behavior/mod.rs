@@ -239,6 +239,18 @@ impl Core {
         if account_default.is_none() {
             notes.push("No Orbyn-only account default is saved for this connection; the harness default applies.".to_owned());
         }
+        if target.family == "codex"
+            && let Some(connection) = target.connection.as_deref()
+            && let Ok(instances) = instance_store::list(&self.store)
+            && instances.into_iter().any(|instance| {
+                instance.id == connection && instance_store::declared_endpoint(&instance).is_some()
+            })
+        {
+            notes.push(
+                "This connection's declared server URL is passed to Codex as `openai_base_url` launch configuration on model turns."
+                    .to_owned(),
+            );
+        }
         Ok(ProviderBehaviorView {
             engine: target.requested_engine,
             account: target.connection,

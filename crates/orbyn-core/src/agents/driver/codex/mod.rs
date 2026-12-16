@@ -122,7 +122,7 @@ pub struct CodexDriver {
     /// The named connection's bound keychain secrets; withheld from confined runs.
     launch_secrets: Vec<(String, String)>,
     /// The connection's declared `server_url`, when it is the API endpoint this Codex
-    /// process must talk to (`OPENAI_BASE_URL`). Never an environment-supplied endpoint.
+    /// process must talk to (`-c openai_base_url=...`). Never an environment-supplied endpoint.
     base_url: Option<String>,
 }
 
@@ -407,6 +407,11 @@ impl CodexDriver {
             materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
             args.extend(codex_home_launch_args(sh));
         }
+        args.extend(
+            one_shot::codex_endpoint_args(self.base_url.as_deref())
+                .into_iter()
+                .map(OsString::from),
+        );
         let codex_home = confined.or_else(|| {
             spec.confine
                 .is_none()
