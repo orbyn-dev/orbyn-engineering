@@ -37,3 +37,42 @@ impl AcpDriver {
     }
 
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbyn_contracts::{CustomEngine, EngineTier};
+
+    fn custom_acp() -> AcpDriver {
+        AcpDriver::new(CustomEngine {
+            id: "custom-acp".into(),
+            name: "Custom ACP".into(),
+            tier: EngineTier::Acp,
+            target: "agent".into(),
+            args: Vec::new(),
+        })
+        .with_launch_env(vec![("PLAIN_SETTING".into(), "plain-value".into())])
+        .with_launch_secrets(vec![
+            ("ANTHROPIC_API_KEY".into(), "sk-bound".into()),
+            ("ANTHROPIC_AUTH_TOKEN".into(), "token-bound".into()),
+        ])
+    }
+
+    #[test]
+    fn a_confined_custom_acp_run_withholds_every_bound_secret_and_keeps_plain_settings() {
+        let driver = custom_acp();
+        let confined = driver.env_for(true);
+        assert!(
+            confined
+                .iter()
+                .any(|(k, v)| k == "PLAIN_SETTING" && v == "plain-value"),
+            "plain connection settings still reach the agent"
+        );
+        assert!(!confined.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+        assert!(!confined.iter().any(|(k, _)| k == "ANTHROPIC_AUTH_TOKEN"));
+        let unconfined = driver.env_for(false);
+        assert!(unconfined.iter().any(|(k, v)| k == "ANTHROPIC_API_KEY" && v == "sk-bound"));
+        assert!(unconfined.iter().any(|(k, v)| k == "ANTHROPIC_AUTH_TOKEN" && v == "token-bound"));
+    }
+}
+

@@ -14,7 +14,7 @@ use crate::error::{CoreError, Result};
 impl EngineManager {
     fn custom_driver(&self, engine: CustomEngine) -> Result<Arc<dyn EngineDriver>> {
         let id = engine.id.clone();
-        self.custom_driver_for_with_env(engine, &id, Vec::new())
+        self.custom_driver_for_with_env(engine, &id, Vec::new(), Vec::new())
     }
 
     /// `engine`, launched the way the known engine `base` has to be, if it is one.
@@ -23,16 +23,18 @@ impl EngineManager {
         engine: CustomEngine,
         base: &str,
     ) -> Result<Arc<dyn EngineDriver>> {
-        self.custom_driver_for_with_env(engine, base, Vec::new())
+        self.custom_driver_for_with_env(engine, base, Vec::new(), Vec::new())
     }
 
     /// As [`EngineManager::custom_driver_for`], with a named connection's non-secret environment
-    /// and keychain secrets merged into the launched ACP agent's environment.
+    /// and bound keychain secrets kept apart, so a confined run withholds the secrets on both
+    /// the Rust ACP and host ACP launch paths.
     fn custom_driver_for_with_env(
         &self,
         mut engine: CustomEngine,
         base: &str,
         extra_env: Vec<(String, String)>,
+        extra_secrets: Vec<(String, String)>,
     ) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
         // A saved executable override replaces the program for a known or custom engine,
@@ -112,6 +114,9 @@ impl EngineManager {
                 if !launch_env.is_empty() {
                     acp = acp.with_launch_env(launch_env.clone());
                 }
+                if !extra_secrets.is_empty() {
+                    acp = acp.with_launch_secrets(extra_secrets.clone());
+                }
                 if let Some(method) = secret_method {
                     let store = self.store.clone();
                     let creds = creds.clone();
@@ -140,7 +145,7 @@ impl EngineManager {
             // resolves its program, and could find a dsh on PATH for a missing runtime.
             return Ok(rust);
         }
-        Ok(self.hosted_with_env(rust, &engine, known, launch_env))
+        Ok(self.hosted_with_env(rust, &engine, known, launch_env, extra_secrets))
     }
 
     /// The bundled DeepSeek runtime as this manager can launch it. The manager's
@@ -165,6 +170,7 @@ impl EngineManager {
         engine: &CustomEngine,
         known: Option<&'static KnownEngine>,
         extra_env: Vec<(String, String)>,
+        extra_secrets: Vec<(String, String)>,
     ) -> Arc<dyn EngineDriver> {
         if engine.tier != EngineTier::Acp {
             return inner;
@@ -185,6 +191,9 @@ impl EngineManager {
         let mut agent = crate::agents::driver::host::HostAcpAgent::for_engine(engine, known);
         if !extra_env.is_empty() {
             crate::agents::agent_access::merge_env(&mut agent.env, extra_env);
+        }
+        if !extra_secrets.is_empty() {
+            crate::agents::agent_access::merge_env(&mut agent.secret_env, extra_secrets);
         }
         hub.wrap_acp(inner, agent)
     }
@@ -363,7 +372,13 @@ impl EngineManager {
                         .with_launch_env(launch_env.plain.clone())
                         .with_launch_secrets(launch_env.secrets.clone()),
                 );
-            return Ok(self.hosted_with_env(rust, &engine, None, launch_env.all()));
+            return Ok(self.hosted_with_env(
+                rust,
+                &engine,
+                None,
+                launch_env.plain.clone(),
+                launch_env.secrets.clone(),
+            ));
         }
         let base =
             base.ok_or_else(|| CoreError::NotFound(format!("engine {}", instance.driver)))?;
@@ -400,7 +415,8 @@ impl EngineManager {
                 args,
             },
             &instance.driver,
-            launch_env.all(),
+            launch_env.plain,
+            launch_env.secrets,
         )
     }
 

@@ -321,18 +321,38 @@ fn endpoint_variables_are_refused_at_save_and_stripped_from_legacy_environment()
         text.contains("OPENAI_BASE_URL") && text.contains("endpoint variable"),
         "{text}"
     );
+    // The endpoint allowlist covers other provider endpoint names by suffix, so an
+    // unlisted provider cannot be redirected either.
+    let mut gemini = claude_instance("claude-work", Some("https://router.example"));
+    gemini
+        .environment
+        .insert("GOOGLE_GEMINI_BASE_URL".into(), "https://other.example".into());
+    let error = engines.check_instances(std::slice::from_ref(&gemini)).unwrap_err();
+    let text = format!("{error:?} {}", error.public_message());
+    assert!(
+        text.contains("GOOGLE_GEMINI_BASE_URL") && text.contains("endpoint variable"),
+        "{text}"
+    );
 
     // A legacy stored value is stripped before any spawn; the bound secret stays with the
     // declared endpoint only.
     secrets
         .save("claude-work", "ANTHROPIC_API_KEY", "sk-bound")
         .unwrap();
+    // An endpoint-named keychain alias is filtered too: it must never become an env
+    // override on any driver path (including custom/known ACP).
+    secrets
+        .save("claude-work", "OPENAI_BASE_URL", "https://other.example")
+        .unwrap();
     secrets
         .connection_bindings()
         .set(
             "claude-work",
             Some("https://router.example"),
-            &["ANTHROPIC_API_KEY".to_owned()],
+            &[
+                "ANTHROPIC_API_KEY".to_owned(),
+                "OPENAI_BASE_URL".to_owned(),
+            ],
         )
         .unwrap();
     let env = engines.instance_launch_env(&claude);
@@ -344,6 +364,10 @@ fn endpoint_variables_are_refused_at_save_and_stripped_from_legacy_environment()
         env.secrets
             .iter()
             .any(|(k, v)| k == "ANTHROPIC_API_KEY" && v == "sk-bound")
+    );
+    assert!(
+        !env.secrets.iter().any(|(k, _)| k == "OPENAI_BASE_URL"),
+        "an endpoint-named secret alias is not passed as environment"
     );
 
     // An OpenCode server password bound to the declared server URL is resolved for the host:
@@ -408,4 +432,3 @@ fn a_stored_server_url_is_revalidated_and_confined_workers_refuse_external_serve
     assert!(crate::agents::refuse_confined_server_url(url.as_deref(), false).is_ok());
     assert!(crate::agents::refuse_confined_server_url(None, true).is_ok());
 }
-

@@ -82,6 +82,9 @@ const ENDPOINT_ENV_KEYS: &[&str] = &[
 pub(crate) fn is_endpoint_env_key(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
     ENDPOINT_ENV_KEYS.contains(&upper.as_str())
+        || ["_BASE_URL", "_API_URL", "_API_BASE", "_ENDPOINT"]
+            .iter()
+            .any(|suffix| upper.ends_with(suffix))
 }
 
 pub const PREFERENCE: &str = "provider_instances";

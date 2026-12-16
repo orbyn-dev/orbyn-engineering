@@ -408,3 +408,65 @@ fn acp_options_forward_config_mode_for_kiro_agent_picker() {
     let options = super::acp(&spec, &agent).unwrap();
     assert_eq!(options["mode"], "architect");
 }
+
+#[test]
+fn host_acp_agent_env_withholds_bound_secrets_from_a_confined_run() {
+    use crate::agents::driver::host::HostAcpAgent;
+    let dir = crate::testing::TempDir::new();
+    let work = dir.path().join("work");
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let mut agent = HostAcpAgent::new("default", "sh", Vec::new(), Vec::new(), None);
+    agent.env = vec![("PLAIN_SETTING".into(), "plain-value".into())];
+    agent.secret_env = vec![
+        ("ANTHROPIC_API_KEY".into(), "sk-bound".into()),
+        ("ANTHROPIC_AUTH_TOKEN".into(), "token-bound".into()),
+    ];
+    let mut confined = run_spec();
+    confined.confine =
+        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
+    let options = super::acp(&confined, &agent).unwrap();
+    let env = &options["agent"]["env"];
+    assert_eq!(env["PLAIN_SETTING"], "plain-value", "plain env still reaches the host agent");
+    assert!(env.get("ANTHROPIC_API_KEY").is_none(), "bound key withheld: {env}");
+    assert!(env.get("ANTHROPIC_AUTH_TOKEN").is_none(), "bound token withheld: {env}");
+
+    let unconfined = super::acp(&run_spec(), &agent).unwrap();
+    let env = &unconfined["agent"]["env"];
+    assert_eq!(env["ANTHROPIC_API_KEY"], "sk-bound");
+    assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "token-bound");
+}
+
+#[test]
+fn a_legacy_plain_auth_token_is_withheld_from_a_confined_claude_run() {
+    let dir = crate::testing::TempDir::new();
+    let work = dir.path().join("work");
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let mut confined = run_spec();
+    confined.confine =
+        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
+    let legacy = vec![
+        ("ANTHROPIC_AUTH_TOKEN".to_owned(), "legacy-plain-token".to_owned()),
+        ("PLAIN_SETTING".to_owned(), "plain-value".to_owned()),
+    ];
+    let options = claude_with(
+        &confined,
+        None,
+        false,
+        None,
+        ClaudeAccountOptions {
+            extra_env: &legacy,
+            ..Default::default()
+        },
+    );
+    let env = &options["sdk"]["env"];
+    assert!(
+        env.get("ANTHROPIC_AUTH_TOKEN").is_none(),
+        "a legacy plain token is withheld from a confined worker: {env}"
+    );
+    assert_eq!(env["PLAIN_SETTING"], "plain-value");
+}
+
