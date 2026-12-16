@@ -175,9 +175,11 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
         let mut channel_rx = core.crew.channels.subscribe();
 
         let run = core.runs.admit(&bot_thread.id, "inspect", "t").unwrap();
-        tokio::time::timeout(Duration::from_secs(5), allowed_gate.notified())
-            .await
-            .unwrap_or_else(|_| panic!("{label}: permission should auto-approve quickly"));
+        await_signal(
+            &format!("{label}: the gate's auto-approve verdict"),
+            &allowed_gate,
+        )
+        .await;
 
         let drain_snap = core.crew.bot_drain.snapshot(&parent_id, &bot_id).unwrap();
         assert_eq!(
@@ -413,7 +415,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     let run = core.runs.admit(&bot_thread.id, "run work", "t").unwrap();
 
     // 1. Wait until the human approval row exists and observe WaitingApproval.
-    let approval_id = poll_until(Duration::from_secs(5), || {
+    let approval_id = poll_until(HANG_GUARD, || {
         core.store
             .pending_for_thread(&bot_thread.id)
             .unwrap()
@@ -422,7 +424,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     })
     .await
     .expect("approval row never appeared");
-    poll_until(Duration::from_secs(5), || {
+    poll_until(HANG_GUARD, || {
         (core
             .crew
             .bot_drain
@@ -446,9 +448,11 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     core.gate
         .decide(&approval_id, true, false, "person")
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), approval_resolved.notified())
-        .await
-        .unwrap();
+    await_signal(
+        "the approval verdict reaching the script",
+        &approval_resolved,
+    )
+    .await;
     assert_eq!(
         core.crew
             .bot_drain
@@ -468,7 +472,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
 
     // 2. Release script to ask a human question -> enters WaitingApproval, then exits on answer.
     hold_after_approval.notify_one();
-    let question_id = poll_until(Duration::from_secs(5), || {
+    let question_id = poll_until(HANG_GUARD, || {
         core.store
             .list_questions(
                 Some(&bot_thread.id),
@@ -480,7 +484,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     })
     .await
     .expect("question never appeared");
-    poll_until(Duration::from_secs(5), || {
+    poll_until(HANG_GUARD, || {
         (core
             .crew
             .bot_drain
@@ -505,9 +509,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     core.questions
         .answer(&question_id, answers, BTreeMap::new(), "person")
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), question_resolved.notified())
-        .await
-        .unwrap();
+    await_signal("the answer reaching the script", &question_resolved).await;
     assert_eq!(
         core.crew
             .bot_drain
