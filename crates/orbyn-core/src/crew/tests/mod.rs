@@ -37,6 +37,7 @@ mod routing;
 mod selection_wiring;
 mod session_view;
 mod support;
+mod update_compaction_handoff;
 mod worker;
 
 pub(in crate::crew::tests) use support::fake;
