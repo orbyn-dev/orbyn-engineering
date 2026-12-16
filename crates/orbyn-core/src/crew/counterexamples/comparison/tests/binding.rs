@@ -185,7 +185,7 @@ async fn runner_diagnostics_are_redacted_bounded_and_the_thread_fallback_is_fixe
     let text: String = events
         .iter()
         .filter_map(|one| match &one.event {
-            AgUiEvent::TextMessageContent { content, .. } => Some(content.clone()),
+            AgUiEvent::TextMessageContent { delta, .. } => Some(delta.clone()),
             _ => None,
         })
         .collect::<Vec<_>>()
