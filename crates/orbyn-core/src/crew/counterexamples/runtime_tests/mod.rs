@@ -169,7 +169,6 @@ enum Mode {
     Pass,
     Mismatch,
     Alternate,
-    ReverseOnly,
     Error,
     Blocked {
         started: Arc<Notify>,
@@ -241,12 +240,16 @@ impl ScenarioRunner for FakeRunner {
             *calls += 1;
             *calls
         };
-        if let Mode::Blocked { started, release } = &self.mode {
-            started.notify_one();
-            tokio::select! {
-                _ = release.notified() => {}
-                _ = wait_cancel(&mut cancel) => {
-                    return Err(RunnerFailure { reason: "The run was cancelled.".into(), timed_out: false });
+        // A Blocked runner waits on its first call only, so one release lets the bounded plan run to
+        // the end and the scenario-change check can decide staleness; later runs in the plan are fast.
+        if call == 1 {
+            if let Mode::Blocked { started, release } = &self.mode {
+                started.notify_one();
+                tokio::select! {
+                    _ = release.notified() => {}
+                    _ = wait_cancel(&mut cancel) => {
+                        return Err(RunnerFailure { reason: "The run was cancelled.".into(), timed_out: false });
+                    }
                 }
             }
         }
@@ -257,17 +260,10 @@ impl ScenarioRunner for FakeRunner {
             });
         }
         let target = target_of(request);
-        let target_first = request
-            .schedule
-            .replies
-            .first()
-            .is_some_and(|reply| reply.item == target)
-            && request.schedule.replies.len() > 1;
         let mismatch = match &self.mode {
             Mode::Pass | Mode::Blocked { .. } => false,
             Mode::Mismatch => true,
             Mode::Alternate => call % 2 == 1,
-            Mode::ReverseOnly => target_first,
             Mode::Error => false,
         };
         Ok(RunnerResponse {
