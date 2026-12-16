@@ -77,7 +77,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const primary = docs.find(doc => doc.file.path === active);
   const secondary = narrow ? undefined : docs.find(doc => doc.file.path === second);
   const current = secondary && focused === second ? secondary : primary;
-  const toolVisible = !!tool && (!narrow || !terminal);
+  const toolVisible = !!tool && (git || tool !== "Source Control") && (!narrow || !terminal);
   const blocked = narrow && (toolVisible || terminal);
   const closeDoc = docs.find(doc => doc.file.path === closing);
   const reveal = () => { if (narrow) set({ tool: null, terminal: false }); };
@@ -85,6 +85,11 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     set({ tool: next, ...(narrow ? { terminal: false } : {}) });
   }
   function toggleTerminal() { set({ terminal: !terminal, ...(narrow ? { tool: null } : {}) }); }
+  function selectTab(path: string) {
+    setFocused(null);
+    session.select(path);
+    reveal();
+  }
   function close(doc: Document) {
     if (doc.saving) return;
     if (dirty(doc)) setClosing(doc.file.path);
@@ -123,7 +128,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       else if (narrow && key === "escape" && blocked) set({ tool: null, terminal: false });
       else if (term || !mod) return;
       else if (key === "p") setPicker(event.shiftKey ? "command" : "file");
-      else if (key === "b") set({ tool: tool ? null : "Explorer" });
+      else if (key === "b") { if (toolVisible) set({ tool: null }); else pickTool("Explorer"); }
       else if (key === "f" && event.shiftKey) pickTool("Search");
       else if (blocked) return;
       else if (key === "s") save();
@@ -133,7 +138,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       else if (key === "tab" && docs.length) {
         const index = docs.findIndex(doc => doc === current);
         const next = docs[(index + (event.shiftKey ? -1 : 1) + docs.length) % docs.length];
-        if (next) session.select(next.file.path);
+        if (next) selectTab(next.file.path);
       } else return;
       event.preventDefault();
       event.stopPropagation();
@@ -166,8 +171,8 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const dirtyCount = row.dirty && row.dirty.changed + row.dirty.untracked + row.dirty.conflicted;
   return <div className="code-grid" data-narrow={narrow || undefined}>
     <nav className="code-rail" aria-label="Code tools">
-      {tools.map(([name, Glyph]) => (git || name !== "Source Control") && <IconButton key={name} label={name} pressed={tool === name}
-        onClick={() => tool === name ? set({ tool: null }) : pickTool(name)}><Glyph size={20} /></IconButton>)}
+      {tools.map(([name, Glyph]) => (git || name !== "Source Control") && <IconButton key={name} label={name} pressed={toolVisible && tool === name}
+        onClick={() => toolVisible && tool === name ? set({ tool: null }) : pickTool(name)}><Glyph size={20} /></IconButton>)}
       <IconButton label="Run command" onClick={() => setPicker("command")}><CommandIcon size={18} /></IconButton>
     </nav>
     {toolVisible && <>
@@ -179,13 +184,36 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     <div className="code-area" inert={narrow && toolVisible}>
       <div className="code-tabs" inert={blocked}>
         <div className="code-tablist" role="tablist" aria-label="Open files">
-          {docs.map(doc => <div className="code-tab" key={doc.file.path} data-current={!diff && current === doc}>
+          {docs.map((doc, index) => <div className="code-tab" key={doc.file.path} data-current={!diff && current === doc}>
             <button type="button" role="tab" aria-selected={!diff && current === doc} title={doc.file.path}
+              tabIndex={(current ?? docs[0]) === doc ? 0 : -1}
+              aria-keyshortcuts="Delete"
+              onKeyDown={event => {
+                if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+                const list = event.currentTarget.closest('[role="tablist"]');
+                if (event.key === "Delete") {
+                  event.preventDefault();
+                  close(doc);
+                  if (!doc.saving && !dirty(doc)) requestAnimationFrame(() => {
+                    if (document.activeElement !== document.body || !list?.isConnected) return;
+                    const next = list.querySelector<HTMLElement>('[role="tab"][tabindex="0"]');
+                    (next ?? list.parentElement?.querySelector<HTMLElement>('[aria-label="Quick open"]'))?.focus();
+                  });
+                  return;
+                }
+                const at = event.key === "Home" ? 0 : event.key === "End" ? docs.length - 1
+                  : event.key === "ArrowLeft" ? (index + docs.length - 1) % docs.length
+                  : event.key === "ArrowRight" ? (index + 1) % docs.length : -1;
+                if (at < 0) return;
+                event.preventDefault();
+                selectTab(docs[at]!.file.path);
+                list?.querySelectorAll<HTMLElement>('[role="tab"]')[at]?.focus();
+              }}
               onDoubleClick={() => session.update(doc.file.path, { pinned: true })}
-              onClick={() => { session.select(doc.file.path); reveal(); }}>
+              onClick={() => selectTab(doc.file.path)}>
               {doc.pinned ? nameOf(doc.file.path) : <em>{nameOf(doc.file.path)}</em>}
             </button>
-            <IconButton disabled={doc.saving} label={"Close " + doc.file.path + (dirty(doc) ? ", unsaved changes" : "")} onClick={() => close(doc)}>
+            <IconButton tabIndex={-1} disabled={doc.saving} label={"Close " + doc.file.path + (dirty(doc) ? ", unsaved changes" : "")} onClick={() => close(doc)}>
               {dirty(doc) ? <span className="code-dot" /> : <X size={13} />}
             </IconButton>
           </div>)}

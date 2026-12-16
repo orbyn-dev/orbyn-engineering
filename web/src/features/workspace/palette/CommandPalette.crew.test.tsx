@@ -32,7 +32,7 @@ it("hides Crew Quick Jump entries and Settings · Crew when Crew Preview is off"
   render(<CommandPalette start="root" onClose={() => undefined} />);
   const dialog = await screen.findByRole("dialog");
   const list = dialog.querySelector<HTMLElement>("#palette-list")!;
-  expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Actions", "Settings"]);
+  expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Commands", "Settings"]);
   for (const target of CREW_TARGETS) {
     expect(within(list).queryByRole("button", { name: new RegExp(target.label) })).toBeNull();
   }
@@ -45,7 +45,7 @@ it("lists all Crew Quick Jump entries and Settings · Crew when Crew Preview is 
   render(<CommandPalette start="root" onClose={() => undefined} />);
   const dialog = await screen.findByRole("dialog");
   const list = dialog.querySelector<HTMLElement>("#palette-list")!;
-  expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Actions", "Crew", "Settings"]);
+  expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Commands", "Crew", "Settings"]);
   for (const target of CREW_TARGETS) {
     const button = within(list).getByRole("button", { name: new RegExp(target.label) });
     expect(button).toBeVisible();

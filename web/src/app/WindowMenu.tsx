@@ -72,6 +72,7 @@ const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] =
     heading: "View",
     items: [
       shellItem("Toggle Sidebar", "toggle-sidebar"),
+      shellItem("Toggle Focus View", "toggle-focus"),
       shellItem("Command Palette", "palette"),
       shellItem("Reload", "reload", "Ctrl+R"),
       shellItem("Force Reload", "force-reload", "Ctrl+Shift+R"),
@@ -90,7 +91,7 @@ const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] =
   },
 ];
 
-const codeOmissions = new Set(["New chat", "Toggle Sidebar", "Command Palette"]);
+const codeOmissions = new Set(["New chat", "Toggle Sidebar", "Toggle Focus View", "Command Palette"]);
 const menuItems = (code: boolean, target: PasteTarget): MenuItem[] => groups(target).flatMap(({ heading, items }, group) =>
   items.filter(item => !code || !codeOmissions.has(item.label)).map((item, index) => ({
     ...item,

@@ -51,17 +51,13 @@ async fn channel_bot_inherits_parent_full_access_and_syncs_mode_changes() {
     assert_eq!(status, 200, "{patched}");
     assert_eq!(patched["lifecycle"]["permission_mode"], "full_access");
 
-    let (status, dispatch) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder [outside-write] write inside checkout under full access"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch}");
-    assert_eq!(dispatch["state"], "dispatched", "{dispatch}");
+    super::delegate(
+        &service,
+        &thread,
+        "Builder",
+        "[outside-write] write inside checkout under full access",
+    )
+    .await;
 
     let done_bot = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
@@ -130,17 +126,7 @@ async fn supervised_channel_bot_auto_approves_read_only_and_pauses_for_write_app
         .await;
     assert_eq!(status, 200, "{patched}");
 
-    let (status, read_dispatch) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder [approve] check read-only ls"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{read_dispatch}");
-    assert_eq!(read_dispatch["state"], "dispatched", "{read_dispatch}");
+    super::delegate(&service, &thread, "Builder", "[approve] check read-only ls").await;
 
     let read_done = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
@@ -158,17 +144,13 @@ async fn supervised_channel_bot_auto_approves_read_only_and_pauses_for_write_app
         "{pending_after_read}"
     );
 
-    let (status, write_dispatch) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder [outside-write] edit file under supervised"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{write_dispatch}");
-    assert_eq!(write_dispatch["state"], "dispatched", "{write_dispatch}");
+    super::delegate(
+        &service,
+        &thread,
+        "Builder",
+        "[outside-write] edit file under supervised",
+    )
+    .await;
 
     wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "executing" && bot["status_label"] == "Waiting on approval"

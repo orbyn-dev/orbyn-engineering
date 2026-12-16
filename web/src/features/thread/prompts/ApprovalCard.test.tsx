@@ -140,4 +140,17 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("Expired")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
   });
+
+  it("renders security_warning from detail as escaped text and omits blank warnings", () => {
+    const rawWarning = '<img src=x onerror=alert(1)> Command modifies system files outside workspace.';
+    const { container, rerender } = render(
+      <ApprovalCard approval={{ ...approval, detail: { command: "rm -rf /tmp/x", security_warning: rawWarning } }} />,
+    );
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent(rawWarning);
+    expect(container.querySelector("img")).toBeNull();
+
+    rerender(<ApprovalCard approval={{ ...approval, detail: { command: "cargo test", security_warning: "   " } }} />);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
 });

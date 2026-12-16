@@ -57,6 +57,7 @@ function createSession(root: CodeRoot) {
   const update = (path: string, patch: Partial<Document>) =>
     set(s => ({ docs: s.docs.map(doc => doc.file.path === path ? { ...doc, ...patch } : doc) }));
   let read: AbortController | undefined;
+  let selection = 0;
 
   // Apply a link's pane change with the successful selection, before the editor
   // can consume its focus request. A failed or superseded read never reveals it.
@@ -64,6 +65,7 @@ function createSession(root: CodeRoot) {
     jump?.revealEditor?.() ? { tool: null, terminal: false } : {};
 
   function select(path: string, jump?: Jump) {
+    selection++;
     read?.abort();
     const { second, active } = get();
     set({ ...panes(jump), active: path, diff: null, loading: "", error: "", second: second === path ? active : second });
@@ -71,7 +73,13 @@ function createSession(root: CodeRoot) {
 
   const canExpand = (doc: Document) => doc.file.truncated && !dirty(doc) && !doc.saving;
   async function open(path: string, pin = false, jump?: Jump, full = false) {
-    if (restoreTask) await restoreTask;
+    // Only wait for this path's recovery, never unrelated slow checkouts.
+    const intent = ++selection;
+    if (unread.has(path)) {
+      read?.abort();
+      await reopen(path);
+      if (intent !== selection) return;
+    }
     const previous = find(path);
     const retry = previous && unavailableDraft(previous);
     if (previous && !retry && !(full && canExpand(previous))) {
@@ -113,6 +121,7 @@ function createSession(root: CodeRoot) {
   }
 
   function close(path: string) {
+    selection++;
     const { docs, active, second } = get();
     const remaining = docs.filter(doc => doc.file.path !== path);
     const next = active === path ? remaining.at(-1)?.file.path ?? null : active;
@@ -149,50 +158,81 @@ function createSession(root: CodeRoot) {
   const id = rootKey(root);
   let restoreTask: Promise<void> | null = null;
   let restored = false;
-  let restoring = false;
+  const unread = new Map<string, SavedTab>();
+  // Until a read settles, the recovered text exists only in this window's saved tabs.
+  // Expose it to the quit and reconnect dialogs without mounting an editable placeholder.
+  const restoringDrafts = () => Array.from(unread.values(), tab => recover(tab))
+    .filter((doc): doc is Document => doc !== null);
+  const opening = new Map<string, Promise<void>>();
+  let savedOrder: string[] = [];
   let pending: ReturnType<typeof setTimeout> | undefined;
   function persist() {
     clearTimeout(pending);
-    if (restoring || !restored) return;
+    if (!restored) return;
     const snapshot = get();
-    const limited = !saveView(id, snapshot, positions) && snapshot.docs.some(dirty);
+    const limited = !saveView(id, snapshot, positions, [...unread.values()]) && snapshot.docs.some(dirty);
     if (limited !== snapshot.recoveryLimited) set({ recoveryLimited: limited });
   }
   function restore() {
     if (!restoreTask && !restored) restoreTask = restoreTabs().finally(() => { restoreTask = null; });
     return restoreTask;
   }
+  function reopen(path: string) {
+    const tab = unread.get(path);
+    if (!tab) return;
+    const activeRead = opening.get(path);
+    if (activeRead) return activeRead;
+    const task = readSaved(tab).finally(() => opening.delete(path));
+    opening.set(path, task);
+    return task;
+  }
+
+  async function readSaved(tab: SavedTab) {
+    const file = await api.read(tab.path, undefined, tab.text !== undefined).catch(() => undefined);
+    const doc = recover(tab, file);
+    unread.delete(tab.path);
+    if (find(tab.path)) return;
+    if (!doc || unavailableDraft(doc)) {
+      set({ error: "Some files could not be reopened. Recovered edits are read-only. Open the file again to retry." });
+    }
+    if (!doc) return;
+    if (doc.jump) doc.jump = { ...doc.jump, restored: true };
+    // Keep the mounted editor object and its history. Reading an inactive document cannot
+    // replace a newer selection, a newly opened tab, or an edit made during recovery.
+    const existing = get();
+    const index = savedOrder.indexOf(tab.path);
+    const docs = [...existing.docs];
+    const after = docs.findIndex(other => savedOrder.indexOf(other.file.path) > index);
+    docs.splice(after < 0 ? docs.length : after, 0, doc);
+    set({ docs, active: existing.active ?? tab.path });
+  }
+
   async function restoreTabs() {
     if (restored) return;
     restored = true;
     const previous = previousView(id);
     if (!previous) return;
-    restoring = true;
-    const docs: Document[] = [];
-    let unavailable = false;
-    for (const tab of previous.tabs) {
-      const file = await api.read(tab.path, undefined, tab.text !== undefined).catch(() => undefined);
-      const doc = recover(tab, file);
-      if (!doc || unavailableDraft(doc)) unavailable = true;
-      if (doc?.jump) doc.jump = { ...doc.jump, restored: true };
-      if (doc) docs.push(doc);
+    for (const tab of previous.tabs) if (!find(tab.path)) unread.set(tab.path, tab);
+    savedOrder = [...unread.keys()];
+    const first = previous.active && unread.has(previous.active) ? previous.active : savedOrder[0];
+    set({ tool: previous.tool, terminal: previous.terminal, width: previous.width });
+    if (first) await reopen(first);
+    if (previous.second && previous.second !== first) {
+      await reopen(previous.second);
+      const current = get();
+      if (current.active === first && !current.second && find(previous.second)) set({ second: previous.second });
     }
-    const existing = get();
-    const merged = [...existing.docs, ...docs.filter(doc => !find(doc.file.path))];
-    const active = existing.active ?? merged.find(doc => doc.file.path === previous.active)?.file.path ?? merged[0]?.file.path ?? null;
-    const second = previous.second !== active && merged.some(doc => doc.file.path === previous.second) ? previous.second : null;
-    set({ docs: merged, active, second, tool: previous.tool, terminal: previous.terminal, width: previous.width,
-      ...(unavailable ? { error: "Some files could not be reopened. Recovered edits are read-only. Open the file again to retry." } : {}) });
-    restoring = false;
+    for (const path of savedOrder) if (unread.has(path)) await reopen(path);
+    savedOrder = [];
   }
   store.subscribe((now, before) => {
     if (now.docs !== before.docs || now.active !== before.active || now.second !== before.second ||
       now.tool !== before.tool || now.terminal !== before.terminal || now.width !== before.width) {
       clearTimeout(pending);
-      if (!restoring && restored) pending = setTimeout(persist, 180);
+      if (restored) pending = setTimeout(persist, 180);
     }
   });
-  return { api, root, store, find, select, update, open, close, save, refresh, positions, persist, restore };
+  return { api, root, store, find, select, update, open, close, save, refresh, positions, persist, restore, restoringDrafts };
 }
 export type CodeSession = ReturnType<typeof createSession>;
 const sessions = new Map<string, CodeSession>();
@@ -208,7 +248,7 @@ export function sessionFor(root: CodeRoot) {
 }
 
 export function hasUnsavedCode() {
-  return [...sessions.values()].some(({ store }) => store.getState().docs.some(dirty));
+  return pendingCodeChanges().length > 0;
 }
 
 if (typeof window !== "undefined") {
@@ -221,14 +261,18 @@ if (typeof window !== "undefined") {
 
 /** Keep snapshots in this window. The native process only receives a decision. */
 export function pendingCodeChanges() {
-  return Array.from(sessions.values()).flatMap(session =>
-    session.store.getState().docs.filter(doc => dirty(doc) || doc.saving).map(doc => ({ session, doc })),
-  );
+  return Array.from(sessions.values()).flatMap(session => [
+    ...session.store.getState().docs.filter(doc => dirty(doc) || doc.saving).map(doc => ({ session, doc, restoring: false })),
+    ...session.restoringDrafts().map(doc => ({ session, doc, restoring: true })),
+  ]);
 }
 type PendingChanges = ReturnType<typeof pendingCodeChanges>;
 
 export async function prepareCodeExit(pending: PendingChanges, discard: boolean) {
   const live = pendingCodeChanges();
+  if (live.some(change => change.restoring)) {
+    throw new Error("Code is still restoring unsaved edits. Wait for recovery to finish and try again.");
+  }
   if (live.some(({ doc }) => doc.saving)) throw new Error("A file is being saved. Wait for it to finish, then try again.");
   if (live.length !== pending.length || live.some(({ doc }, i) => pending[i]?.doc !== doc)) {
     throw new Error("The edited files changed. Review the list and try again.");

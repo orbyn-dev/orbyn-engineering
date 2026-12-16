@@ -24,8 +24,8 @@ export const hostError = (name, message, kind, cause) => {
   return error;
 };
 
-export function deleteEnvKey(env, name, { platform = process.platform } = {}) {
-  if (platform !== "win32") {
+export function deleteEnvKey(env, name, { platform = process.platform, caseInsensitive = platform === "win32" } = {}) {
+  if (!caseInsensitive) {
     delete env[name];
     return;
   }
@@ -129,6 +129,23 @@ const NETWORK = /\beconn\w*|\benotfound\b|\betimedout\b|\behostunreach\b|\benetu
 const SESSION_LOST = /session (?:not found|lost|expired|unknown|does not exist|no longer)/i;
 const CANCELLED = /cancel(?:l)?ed|interrupted|aborted/i;
 
+export function classifyAntigravityError(cause, message, detail, code) {
+  const combined = `${message} ${detail} ${typeof cause?.data?.code === "string" ? cause.data.code : ""} ${typeof cause?.data?.reason === "string" ? cause.data.reason : ""} ${typeof cause?.data?.status === "string" ? cause.data.status : ""}`;
+  if (code === -32603 && /No browser is available here/i.test(combined)) {
+    return {
+      kind: "auth",
+      message: "Antigravity sign-in is required because no browser is available here. Sign in to Antigravity in Settings or via CLI before continuing.",
+    };
+  }
+  if (/SUBSCRIPTION_REQUIRED/i.test(combined)) {
+    return {
+      kind: "auth",
+      message: "Antigravity requires an active subscription (SUBSCRIPTION_REQUIRED). Verify your Google/Antigravity subscription and sign in again.",
+    };
+  }
+  return undefined;
+}
+
 /**
  * Maps a thrown JSON-RPC or transport error to the protocol's closed `kind` set, keeping a retry
  * hint when the core can act on it. The agent's `data` is never copied into a cause (it can hold
@@ -151,7 +168,12 @@ export function acpError(cause, fallback = "engine") {
   const textValue = `${message} ${detail}`;
   let kind = fallback;
   let retryWhy;
-  if (code === -32000) kind = "auth";
+  let finalMessage = message;
+  const antigravity = classifyAntigravityError(cause, message, detail, code);
+  if (antigravity !== undefined) {
+    kind = antigravity.kind;
+    finalMessage = antigravity.message;
+  } else if (code === -32000) kind = "auth";
   else if (code === -32601) kind = "unsupported";
   else if (code === -32602 || status === 400 || status === 422) kind = "invalid_request";
   else if (code === -32800) kind = "cancelled";
@@ -175,7 +197,7 @@ export function acpError(cause, fallback = "engine") {
     kind = "network";
     retryWhy = "network";
   } else if (CANCELLED.test(textValue)) kind = "cancelled";
-  const error = Object.assign(new Error(message), { name, kind, ...(code === undefined ? {} : { code }), ...(status === undefined ? {} : { status }), ...(retryWhy ? { retryWhy } : {}) });
+  const error = Object.assign(new Error(finalMessage), { name, kind, ...(code === undefined ? {} : { code }), ...(status === undefined ? {} : { status }), ...(retryWhy ? { retryWhy } : {}) });
   owned.add(error);
   return error;
 }

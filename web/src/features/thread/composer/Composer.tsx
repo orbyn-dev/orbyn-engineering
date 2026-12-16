@@ -1,3 +1,4 @@
+import { BotFace } from "../../crew";
 import {
   useEffect,
   useLayoutEffect,
@@ -346,7 +347,12 @@ export function Composer({
               pickModel={controls.pickModel}
               stop={stop}
               snapshotButton={snapshot.button}
-              modeToggle={crew.modeToggle}
+              modeToggle={<>
+                <span title="Chief of Staff" className="composer-chief">
+                  <BotFace role="chief_of_staff" size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
+                </span>
+                {crew.modeToggle}
+              </>}
             />
           </div>
           <ComposerContext

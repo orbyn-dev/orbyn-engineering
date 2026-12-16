@@ -35,7 +35,10 @@ async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
         .unwrap();
     let start = crate::util::unix_now();
     assert!(core.store.due_tasks(start).unwrap().is_empty());
-    core.store.save_task(&task, Some(start - 1), None).unwrap();
+    // An hour asleep misses twelve intervals. Catch up once, then schedule from now.
+    core.store
+        .save_task(&task, Some(start - 3600), None)
+        .unwrap();
     core.run_due_tasks().await;
     let after = core.store.task(&task.id).unwrap();
     assert!(after.last_status.contains("rust"), "{}", after.last_status);
@@ -43,6 +46,11 @@ async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
         core.store.due_tasks(start).unwrap().is_empty(),
         "it moved on"
     );
+    core.run_due_tasks().await;
+    assert_eq!(core.task_runs(&task.id).unwrap().len(), 1);
+    let paused = core.set_task_enabled(&task.id, false).unwrap();
+    assert!(paused.next_run_at.is_none());
+    assert!(core.store.due_tasks(start + 3600).unwrap().is_empty());
 }
 
 #[tokio::test]

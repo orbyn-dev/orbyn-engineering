@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Project } from "../../api/types";
 import { useLingering, useSettledAfter } from "../../lib/lingering";
+import { useFocusView } from "../../product/shell/focusView";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { usePanelMotion } from "../../product/panels/panelAnimations";
 import { useCommand } from "../../product/shell/shortcuts";
@@ -20,7 +21,7 @@ import { CrewSummaryCard } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
-import { openSideChat } from "./view/sideChat";
+import { AskChief, isHistoricalRecord } from "./crew/AskChief";
 import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
 import { Transcript } from "./Transcript";
@@ -131,7 +132,9 @@ export function ThreadView({ id }: { id: string }) {
     [projects, thread?.project_id],
   );
 
+  const record = isHistoricalRecord(thread);
   const hero =
+    !record &&
     !docked &&
     !hasContent &&
     crewChannel.bots.length === 0 &&
@@ -148,7 +151,18 @@ export function ThreadView({ id }: { id: string }) {
   useLayoutEffect(() => {
     useUi.getState().setPanelNarrow(phone);
   }, [phone]);
-  const panelOpen = panelPref;
+  const focused = useFocusView((state) => state.threadId === id);
+  const panelOpen = panelPref && !focused;
+  const wasFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (focused || wasFocused.current) {
+      const target = !focused && panelPref && maximized
+        ? document.querySelector<HTMLElement>(".context button")
+        : composerField.current;
+      target?.focus({ preventScroll: true });
+    }
+    wasFocused.current = focused;
+  }, [focused, panelPref, maximized]);
   const effectivePanelOpen = panelOpen && !ideIntegrated;
   // Over the thread, Escape closes the panel and focus goes back to the header button.
   useEscapeClose(effectivePanelOpen && overlays && !maximized, () => setPanelOpen(false), () =>
@@ -162,14 +176,15 @@ export function ThreadView({ id }: { id: string }) {
   // the header is visible, without taking it from a control the person chose outside the panel.
   const focusToggleOnClose = useRef(false);
   useEffect(() => {
-    if (effectivePanelOpen) { focusToggleOnClose.current = overlays; return; }
+    if (effectivePanelOpen) { focusToggleOnClose.current = true; return; }
     if (!focusToggleOnClose.current) return;
     focusToggleOnClose.current = false;
     const active = document.activeElement;
     if (!phone && active && active !== document.body && !active.closest(".context, .context-scrim")) return;
     document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
   }, [effectivePanelOpen, phone, overlays]);
-  const panelPresent = useLingering(effectivePanelOpen, motion.exitMs);
+  // Leave one frame of slack after the dock reaches zero. A reversal reuses the same pane.
+  const panelPresent = useLingering(effectivePanelOpen, motion.enabled ? motion.exitMs : 0);
   // A panel that is already open when the thread appears stays still; later opens and closes slide.
   const panelMoves = useSettledAfter(thread ? id : null);
 
@@ -212,7 +227,6 @@ export function ThreadView({ id }: { id: string }) {
   const showStarterPrompts =
     hero &&
     !hasDraft &&
-    thread.lifecycle?.relation !== "subagent" &&
     !thread.lifecycle?.archived_at;
 
   return (
@@ -232,8 +246,8 @@ export function ThreadView({ id }: { id: string }) {
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => openActivityDetails(thread.id)}
-          onTogglePanel={() => setPanelOpen(!panelOpen)}
+          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
+          onTogglePanel={() => { if (focused) useFocusView.getState().leave(); setPanelOpen(!panelOpen); }}
           bots={crewChannel.bots}
         />
         {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
@@ -292,12 +306,16 @@ export function ThreadView({ id }: { id: string }) {
                 {hero ? <DraftHero project={project} onSuggestion={showStarterPrompts ? handleStarterPrompt : undefined} /> : null}
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
-                  {thread.lifecycle?.relation === "subagent" ? (
+                  {record ? (
+                    <>
+                    {thread.lifecycle?.parent_thread_id && <AskChief threadId={thread.lifecycle.parent_thread_id} sourceId={thread.id} label={thread.title} />}
+
                     <QuestionCard
                       threadId={thread.id}
                       waiting={thread.active_run?.state === "awaiting_approval"}
                       worker={{ bar: <SubagentBar thread={thread} /> }}
                     />
+                    </>
                   ) : thread.lifecycle?.archived_at ? (
                     <ArchivedBanner thread={thread} />
                   ) : (
@@ -316,7 +334,7 @@ export function ThreadView({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        {ideIntegrated || (panelOpen && panelTab === "terminal") ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
+        {focused || ideIntegrated || (panelOpen && panelTab === "terminal") ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
       {!ideIntegrated && panelPresent ? (
         <PanelHost
@@ -329,14 +347,10 @@ export function ThreadView({ id }: { id: string }) {
           renderBotTab={botPanelTabs.renderBotTab}
           activitySections={{
             details: <DetailsPanel thread={thread} project={project} />,
-            linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
+            linked: <FamilyPanel thread={thread} />,
           }}
           onToggleMaximize={() => setMaximized(!maximized)}
-          onReturn={() => {
-            focusToggleOnClose.current = phone || overlays || maximized;
-            setMaximized(false);
-            closePanel();
-          }}
+          onReturn={closePanel}
         />
       ) : null}
     </div>

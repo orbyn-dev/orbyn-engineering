@@ -1,4 +1,4 @@
-import { CornerUpLeft, Plus, Trash2, X } from "lucide-react";
+import { CornerUpLeft, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { Thread } from "../../../api/types";
@@ -6,14 +6,14 @@ import { toFailure } from "../../../lib/useAsync";
 import { navigate, parseRoute } from "../../../product/state/route";
 import { useThreadStream } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
-import { engineById, useWorkspace } from "../../../product/state/workspace";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Empty } from "../../../product/ui/states";
-import { Composer } from "../composer/Composer";
+import { AskChief } from "../crew/AskChief";
 import { ThreadScope } from "../messages/MessageActions";
 import { Transcript } from "../Transcript";
-import { closeSideChat, openSideChat, showSideChat, sideChatsOf } from "./sideChat";
+import { closeSideChat, showSideChat, sideChatsOf } from "./sideChat";
 
 export function SideThreadActions({ side }: { side: Thread }) {
   const parentId = side.lifecycle?.parent_thread_id;
@@ -85,19 +85,18 @@ function SideChatActions({ side, parent, leave }: { side: Thread; parent: Thread
 
 function SideChat({ side, parent }: { side: Thread; parent: Thread }) {
   useThreadStream(side.id);
-  const engines = useWorkspace((state) => state.engines.data);
   return (
     <ThreadScope.Provider value={side.id}>
       <div className="side-chat" data-side-chat>
         <SideChatActions side={side} parent={parent} />
         <Transcript threadId={side.id} active={side.active_run !== null} activeRunId={side.active_run?.id ?? null} />
-        <Composer thread={side} engine={engineById(engines, side.engine)} showContext={false} side />
+        <AskChief threadId={parent.id} sourceId={side.id} label="Side chat" detail={side.title} />
       </div>
     </ThreadScope.Provider>
   );
 }
 
-/** One chip per side chat of this thread, each opening it, and a + for another. */
+/** One chip per side chat of this thread, each opening it. */
 function SideChatChips({ parent, shown }: { parent: Thread; shown: string | null }) {
   const threads = useWorkspace((state) => state.threads);
   const chats = sideChatsOf(threads, parent.id);
@@ -116,9 +115,6 @@ function SideChatChips({ parent, shown }: { parent: Thread; shown: string | null
           {chat.title.trim() || `Side chat ${chats.length - at}`}
         </button>
       ))}
-      <IconButton label="New side chat" onClick={() => void openSideChat(parent, null)}>
-        <Plus size={14} aria-hidden />
-      </IconButton>
     </div>
   );
 }
@@ -127,14 +123,12 @@ export function SideChatPanel({ parent }: { parent: Thread }) {
   const id = useUi((state) => state.sideChat);
   const side = useWorkspace((state) => (id ? state.threads[id] : undefined));
   const chips = <SideChatChips parent={parent} shown={side && side.lifecycle?.parent_thread_id === parent.id ? side.id : null} />;
-  if (!side || side.lifecycle?.parent_thread_id !== parent.id) {
+  if (!side || side.lifecycle?.relation !== "side" || side.lifecycle.parent_thread_id !== parent.id || side.project_id !== parent.project_id) {
     return (
       <div className="side-chat-panel">
         {chips}
         <Empty title="No side chat open">
-          <Button small onClick={() => void openSideChat(parent, null)}>
-            Start a side chat
-          </Button>
+          Previous side chats are read-only. Ask Chief of Staff in the parent chat.
         </Empty>
       </div>
     );

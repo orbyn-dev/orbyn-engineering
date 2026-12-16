@@ -150,7 +150,7 @@ pub async fn request(w: &World, task: &str, kind: ActionKind, target: &str) -> V
 pub fn words(verdict: &Verdict) -> String {
     match verdict {
         Verdict::Deny(words) => words.clone(),
-        Verdict::Allow => "allowed".to_owned(),
+        Verdict::Allow | Verdict::AllowWith(_) => "allowed".to_owned(),
     }
 }
 

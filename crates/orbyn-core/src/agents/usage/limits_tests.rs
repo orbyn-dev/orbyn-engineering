@@ -2,6 +2,9 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use orbyn_contracts::EngineLimits;
+
+use super::limits::{limit_windows, pool_windows};
 use super::*;
 use crate::agents::driver::{EngineDescriptor, EngineDriver, EngineProbe, RunHandle, RunSpec};
 use crate::app::Core;
@@ -68,10 +71,6 @@ impl EngineDriver for FakeLimits {
         self.family.into()
     }
     async fn probe(&self) -> EngineProbe {
-        assert_ne!(
-            self.family, "claude",
-            "the overview must not probe Claude or its instances"
-        );
         EngineProbe {
             path: Some("fake-provider".into()),
             ..EngineProbe::default()
@@ -292,7 +291,7 @@ async fn cancelling_a_read_does_not_leave_a_shared_flight_or_held_entry() {
 }
 
 #[tokio::test]
-async fn overview_skips_claude_family_before_probe_and_reports_other_failures() {
+async fn overview_includes_claude_family_omits_unsupported_and_reports_failures() {
     let dir = TempDir::new();
     let core = core(&dir);
     let claude = FakeLimits::new("claude-work", "claude");
@@ -300,17 +299,34 @@ async fn overview_skips_claude_family_before_probe_and_reports_other_failures() 
     core.engines.register(claude.clone());
     core.engines.register(codex.clone());
     let first = core.limits_overview(false).await.unwrap();
-    assert_eq!(first.engines.len(), 1);
-    assert_eq!(first.engines[0].engine, codex.id);
-    assert_eq!(claude.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(first.engines.len(), 2);
+    assert!(first.engines.iter().any(|one| one.engine == claude.id));
+    assert!(first.engines.iter().any(|one| one.engine == codex.id));
+    assert_eq!(claude.calls.load(Ordering::SeqCst), 1);
+
+    claude.absent.store(true, Ordering::SeqCst);
     codex.failed.store(true, Ordering::SeqCst);
     let failed = core.limits_overview(false).await.unwrap();
     assert!(failed.engines.is_empty());
     assert!(failed.pooled.is_empty());
     assert!(failed.unavailable.iter().any(|one| one.engine == codex.id));
-    // An explicit Claude read remains supported and is never silently skipped.
-    assert!(core.engine_limits(claude.id, false).await.is_ok());
-    assert_eq!(claude.calls.load(Ordering::SeqCst), 1);
+    assert!(!failed.unavailable.iter().any(|one| one.engine == claude.id));
+
+    claude.absent.store(false, Ordering::SeqCst);
+    claude.failed.store(true, Ordering::SeqCst);
+    let both_failed = core.limits_overview(false).await.unwrap();
+    assert!(
+        both_failed
+            .unavailable
+            .iter()
+            .any(|one| one.engine == claude.id)
+    );
+    assert!(
+        both_failed
+            .unavailable
+            .iter()
+            .any(|one| one.engine == codex.id)
+    );
 }
 
 /// A person's refresh asks the engine again; it is never answered from a kept
@@ -384,11 +400,10 @@ async fn a_forced_read_refuses_an_engine_that_reports_no_subscription() {
     assert_eq!(driver.calls.load(Ordering::SeqCst), 1);
 }
 
-/// A forced overview still filters the Claude family before any status or usage
-/// probe: a person's refresh is not a way to start a provider the overview must
-/// never start. It also reports failures rather than masking them.
+/// A forced overview queries all installed metered engines (including Claude)
+/// and reports failures rather than masking them.
 #[tokio::test]
-async fn a_forced_overview_still_never_starts_claude() {
+async fn a_forced_overview_queries_claude_and_reports_failures() {
     let dir = TempDir::new();
     let core = core(&dir);
     let claude = FakeLimits::new("claude-work", "claude");
@@ -396,14 +411,139 @@ async fn a_forced_overview_still_never_starts_claude() {
     core.engines.register(claude.clone());
     core.engines.register(codex.clone());
     let overview = core.limits_overview(true).await.unwrap();
-    assert_eq!(overview.engines.len(), 1);
-    // FakeLimits::probe panics for the Claude family, so this also proves no probe ran.
-    assert_eq!(claude.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(overview.engines.len(), 2);
+    assert_eq!(claude.calls.load(Ordering::SeqCst), 1);
     assert_eq!(codex.calls.load(Ordering::SeqCst), 1);
     codex.failed.store(true, Ordering::SeqCst);
+    claude.failed.store(true, Ordering::SeqCst);
     let failed = core.limits_overview(true).await.unwrap();
     assert!(failed.engines.is_empty());
     assert!(failed.pooled.is_empty());
     assert!(failed.unavailable.iter().any(|one| one.engine == codex.id));
+    assert!(failed.unavailable.iter().any(|one| one.engine == claude.id));
     assert_eq!(codex.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(claude.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn rate_limits_by_limit_id_emits_codex_first_and_sorted_buckets_with_individual_limits() {
+    let report = serde_json::json!({
+        "rateLimits": {
+            "primary": { "usedPercent": 99.0, "windowDurationMins": 300 }
+        },
+        "rateLimitsByLimitId": {
+            "gpt-6.3-astra": {
+                "primary": { "usedPercent": 42.0, "windowDurationMins": 300, "resetsAt": 1_800_000_100 },
+                "secondary": { "usedPercent": 15.0, "windowDurationMins": 10080 },
+                "individualLimit": { "remainingPercent": 72.5, "resetsAt": 1_800_000_200 }
+            },
+            "codex": {
+                "primary": { "usedPercent": 12.0, "windowDurationMins": 300, "resetsAt": 1_800_000_000 },
+                "secondary": { "usedPercent": 34.0, "windowDurationMins": 10080 },
+                "individualLimit": { "remainingPercent": 80.0, "resetsAt": 1_800_000_050 }
+            },
+            "codex_spark": {
+                "primary": { "usedPercent": 55.0, "windowDurationMins": 300 }
+            },
+            "custom_bucket": {
+                "limitName": "Custom Bucket Name",
+                "primary": { "usedPercent": 10.0, "windowDurationMins": 60 }
+            }
+        }
+    });
+
+    let windows = limit_windows(&report);
+    let ids: Vec<&str> = windows.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "primary",
+            "secondary",
+            "individual",
+            "codex_spark:primary",
+            "custom_bucket:primary",
+            "gpt-6.3-astra:primary",
+            "gpt-6.3-astra:secondary",
+            "gpt-6.3-astra:individual",
+        ]
+    );
+
+    assert_eq!(windows[0].label, "5 hours");
+    assert_eq!(windows[0].used_percent, 12.0);
+    assert_eq!(windows[1].label, "7 days");
+    assert_eq!(windows[1].used_percent, 34.0);
+    assert_eq!(windows[2].label, "Monthly credit limit");
+    assert_eq!(windows[2].used_percent, 20.0);
+    assert_eq!(windows[2].window_minutes, None);
+    assert!(windows[2].resets_at.is_some());
+
+    assert_eq!(windows[3].label, "Spark · 5 hours");
+    assert_eq!(windows[3].used_percent, 55.0);
+
+    assert_eq!(windows[4].label, "Custom Bucket Name · 1 hours");
+    assert_eq!(windows[4].used_percent, 10.0);
+
+    assert_eq!(windows[5].label, "GPT-6.3 Astra · 5 hours");
+    assert_eq!(windows[6].label, "GPT-6.3 Astra · 7 days");
+    assert_eq!(windows[7].label, "GPT-6.3 Astra · Monthly credit limit");
+    assert_eq!(windows[7].used_percent, 27.5);
+    assert_eq!(windows[7].window_minutes, None);
+}
+
+#[test]
+fn rate_limits_fallback_supports_individual_limit_and_clamping() {
+    let report = serde_json::json!({
+        "rateLimitsByLimitId": {},
+        "rateLimits": {
+            "primary": { "usedPercent": 25.0, "windowDurationMins": 300 },
+            "individualLimit": { "remainingPercent": -5.0, "resetsAt": 1_800_000_000 }
+        }
+    });
+
+    let windows = limit_windows(&report);
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0].id, "primary");
+    assert_eq!(windows[1].id, "individual");
+    assert_eq!(windows[1].label, "Monthly credit limit");
+    assert_eq!(windows[1].used_percent, 100.0);
+    assert_eq!(windows[1].window_minutes, None);
+    assert!(windows[1].resets_at.is_some());
+}
+
+#[test]
+fn pool_windows_excludes_split_buckets_and_individual_windows() {
+    let report = serde_json::json!({
+        "rateLimitsByLimitId": {
+            "codex": {
+                "primary": { "usedPercent": 15.0, "windowDurationMins": 300 },
+                "secondary": { "usedPercent": 25.0, "windowDurationMins": 10080 },
+                "individualLimit": { "remainingPercent": 10.0 }
+            },
+            "codex_spark": {
+                "primary": { "usedPercent": 95.0, "windowDurationMins": 300 },
+                "individualLimit": { "remainingPercent": 0.0 }
+            },
+            "gpt-6.3-astra": {
+                "secondary": { "usedPercent": 88.0, "windowDurationMins": 10080 }
+            }
+        }
+    });
+    let windows = limit_windows(&report);
+    let pooled = pool_windows(&[EngineLimits {
+        engine: "codex".into(),
+        checked_at: String::new(),
+        windows,
+        plan: None,
+        billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
+        limits: report,
+    }]);
+
+    assert_eq!(pooled.len(), 2);
+    assert_eq!(pooled[0].window_minutes, Some(300));
+    assert_eq!(pooled[0].used_percent, 15.0);
+    assert_eq!(pooled[1].window_minutes, Some(10080));
+    assert_eq!(pooled[1].used_percent, 25.0);
 }

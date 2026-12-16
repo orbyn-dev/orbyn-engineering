@@ -5,13 +5,16 @@ import { extraArgs, replayPi } from "./replayPi.mjs";
 import { settle as settleMs } from "../support/harness.mjs";
 import { expectClean, fixture, MODEL, open, ready, run, summary } from "./piHelpers.mjs";
 
-test("hello names the family and the requests it implements; there is no permission request to make", async () => {
+test("hello names the family and the requests it implements", async () => {
   const { h } = await ready("simple").then((c) => ({ h: c.h }));
   const hello = h.all.find((f) => f.type === "hello");
   assert.equal(hello.family, "pi");
   assert.equal(hello.sdk.name, "pi --mode rpc");
   assert.equal(hello.sdk.version, SDK_VERSION);
-  assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory"]);
+  assert.deepEqual(hello.capabilities, [
+    "steer", "fork", "rollback", "models", "usage", "readHistory",
+    "one_shot", "compact", "setRuntimeMode", "setServiceTier", "setPreparedCompaction", "setCompactionPointReporting",
+  ]);
 });
 
 test("simple: one prompt streams Pi's own events and ends once as completed with its token usage and turn id", async () => {

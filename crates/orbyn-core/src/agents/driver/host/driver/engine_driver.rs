@@ -6,13 +6,12 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::agents::driver::host::acp;
 use crate::agents::driver::host::delta::DeltaMapper;
 use crate::agents::driver::host::run::Run;
-use crate::agents::driver::host::{confinement, options};
+use crate::agents::driver::host::{confinement, muse_opencode, options};
 use crate::agents::driver::{
     ApprovalSpec, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog,
-    NativeSessionReplay, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    NativeSessionReplay, RunHandle, RunSpec, UpdatePlan, WarmProcess,
 };
 use crate::error::Result;
 
@@ -20,8 +19,8 @@ use crate::error::Result;
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
         let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK and Pi have no approval request: the one mode is No approvals, whatever the Rust driver offered.
-        if matches!(self.pool.family.as_str(), "cursor" | "pi") {
+        // The Cursor SDK has no approval request: the one mode is No approvals, whatever the Rust driver offered.
+        if self.pool.family == "cursor" {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
         }
@@ -122,8 +121,15 @@ impl EngineDriver for HostDriver {
         &self,
         instance: &orbyn_contracts::ProviderInstance,
     ) -> Option<Arc<dyn EngineDriver>> {
-        // Named instances keep the Rust driver: the host is one process per family.
-        self.inner.instance(instance)
+        if self.pool.family == "cursor" {
+            return Some(self.cursor_instance(instance));
+        }
+        let inner = self.inner.instance(instance)?;
+        if self.pool.family == "claude" {
+            return Some(self.claude_instance(inner, instance));
+        }
+        // Non-Claude named instances keep the Rust driver: the host is one process per family.
+        Some(inner)
     }
 
     fn resolves_from_checkout(&self) -> bool {
@@ -209,9 +215,10 @@ impl EngineDriver for HostDriver {
             None
         };
         let options = match family.as_str() {
-            "claude" => options::claude(&spec, claude_path.as_deref()),
-            "cursor" => options::cursor(&spec),
+            "claude" => self.claude_options(&spec, claude_path.as_deref(), &engine),
+            "cursor" => self.cursor_open_options(&spec),
             "muse" => options::muse(&spec),
+            "opencode" => options::opencode(&spec),
             "pi" => options::pi(&spec, &self.program, &self.args)?,
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
@@ -225,7 +232,7 @@ impl EngineDriver for HostDriver {
         };
         // Cursor's model and mode are per-send overrides as well as per-agent options; the
         // host hands them to `agent.send`. Muse takes the effort the same way.
-        let send_options = if matches!(family.as_str(), "cursor" | "muse" | "pi") {
+        let send_options = if matches!(family.as_str(), "cursor" | "muse" | "opencode" | "pi") {
             options.clone()
         } else {
             json!({})
@@ -331,12 +338,17 @@ impl EngineDriver for HostDriver {
     }
 
     async fn limits(&self) -> Result<Option<Value>> {
-        self.inner.limits().await
+        match self.pool.family.as_str() {
+            "cursor" => crate::agents::driver::host::cursor::limits_for(self).await,
+            "muse" => muse_opencode::muse_limits(self).await,
+            "opencode" => muse_opencode::opencode_limits(self).await,
+            _ => self.inner.limits().await,
+        }
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
         if self.pool.family == "muse" {
-            return Ok(None);
+            return muse_opencode::muse_models(self).await;
         }
         if self.pool.family == "pi" {
             return self.pi_models().await;
@@ -347,27 +359,7 @@ impl EngineDriver for HostDriver {
         let Some(agent) = &self.acp else {
             return self.inner.models().await;
         };
-        let engine = self.inner.descriptor().id;
-        let connection = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
-        // A live run's session answers for its own catalog; without one the host starts a
-        // throwaway agent in a private folder, as the Rust driver's probe does.
-        let _probe;
-        let fields = match self.pool.open_session(&engine) {
-            Some(session) => json!({ "sessionId": session }),
-            None => {
-                _probe = ProbeDir::new()?;
-                agent.probe_fields(_probe.path())?
-            }
-        };
-        match connection.request("models", fields).await {
-            Ok(reply) => Ok(Some(acp::catalog(&reply))),
-            Err(RequestError::Unsupported(_)) => Ok(None),
-            Err(error) => Err(refused(error)),
-        }
+        self.acp_models(agent).await
     }
 
     async fn mcp_app_tool_call(
@@ -377,6 +369,9 @@ impl EngineDriver for HostDriver {
         tool: &str,
         arguments: &Value,
     ) -> Result<Value> {
+        if self.pool.family == "claude" && (self.path)()? == EnginePath::Sdk {
+            return self.claude_mcp_call(cwd, server, tool, arguments).await;
+        }
         self.inner
             .mcp_app_tool_call(cwd, server, tool, arguments)
             .await
@@ -388,6 +383,9 @@ impl EngineDriver for HostDriver {
         server: &str,
         tool: &str,
     ) -> Result<Option<Value>> {
+        if self.pool.family == "claude" && (self.path)()? == EnginePath::Sdk {
+            return self.claude_mcp_tool_info(cwd, server, tool).await;
+        }
         self.inner.mcp_app_tool_info(cwd, server, tool).await
     }
 
@@ -404,6 +402,9 @@ impl EngineDriver for HostDriver {
         session: &str,
         before_turn: &str,
     ) -> Result<Option<String>> {
+        if self.pool.family == "cursor" {
+            return self.cursor_revert_session(cwd, session, before_turn).await;
+        }
         if self.pool.family == "pi" {
             return crate::agents::driver::host::pi_session::revert(
                 &self.pool,
@@ -425,21 +426,7 @@ impl EngineDriver for HostDriver {
                 "The Claude CLI path cannot rewind its saved session natively.".into(),
             ));
         }
-        let engine = self.inner.descriptor().id;
-        #[cfg(test)]
-        if let Some(root) = self.history_root.as_deref() {
-            let at = crate::agents::claude_history::resume_point_in(
-                root,
-                session,
-                before_turn,
-                Some(cwd),
-            )?;
-            self.pool.note_resume_at(&engine, session, &at)?;
-            return Ok(None);
-        }
-        let at = crate::agents::claude_history::resume_point(session, before_turn, Some(cwd))?;
-        self.pool.note_resume_at(&engine, session, &at)?;
-        Ok(None)
+        self.revert_claude_session(cwd, session, before_turn)
     }
 
     async fn fork_session(
@@ -533,26 +520,59 @@ impl EngineDriver for HostDriver {
     }
 
     fn supports_writing(&self) -> bool {
-        self.inner.supports_writing()
+        matches!(
+            self.pool.family.as_str(),
+            "cursor" | "muse" | "opencode" | "pi"
+        ) || self.inner.supports_writing()
     }
 
     fn supports_one_shot(&self) -> bool {
-        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
-            return false;
+        match self.pool.family.as_str() {
+            "cursor" | "muse" | "opencode" | "pi" => true,
+            _ => self.inner.supports_one_shot(),
         }
-        self.inner.supports_one_shot()
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
-            return Err(CoreError::Unsupported(
-                "This engine cannot answer a one-off request.".into(),
-            ));
+        match self.pool.family.as_str() {
+            "cursor" => self.cursor_one_shot(prompt, model, None).await,
+            "muse" | "opencode" => muse_opencode::host_one_shot(self, prompt, model).await,
+            "pi" => {
+                crate::agents::driver::host::pi_one_shot::one_shot(
+                    &self.pool,
+                    &self.program,
+                    &self.args,
+                    prompt,
+                    model,
+                    None,
+                    None,
+                )
+                .await
+            }
+            _ => self.inner.one_shot(prompt, model).await,
         }
-        self.inner.one_shot(prompt, model).await
     }
 
     async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        self.inner.write_text(prompt, model).await
+        match self.pool.family.as_str() {
+            "cursor" => {
+                let dir = crate::agents::driver::ProbeDir::new()?;
+                self.cursor_one_shot(prompt, model, Some(dir.path())).await
+            }
+            "muse" | "opencode" => muse_opencode::host_one_shot(self, prompt, model).await,
+            "pi" => {
+                crate::agents::driver::host::pi_one_shot::one_shot(
+                    &self.pool,
+                    &self.program,
+                    &self.args,
+                    prompt,
+                    model,
+                    None,
+                    None,
+                )
+                .await
+            }
+            _ => self.inner.write_text(prompt, model).await,
+        }
     }
 }

@@ -1,4 +1,5 @@
 import { EXECUTION_END, hostError, kindOfStatus, retryFor, tokensOf } from "./server.mjs";
+import { removeSessionMcp } from "./mcpSkills.mjs";
 
 export function createOpenCodeEvents({ ctx, sessions, servers, pending, wakeGraceMs, maxHoldMs }) {
   let permissionCounter = 0;
@@ -29,7 +30,7 @@ export function createOpenCodeEvents({ ctx, sessions, servers, pending, wakeGrac
   const stopServer = (server) => {
     server.closing = true;
     server.abort.abort();
-    if (!server.stopped) {
+    if (!server.external && !server.stopped) {
       server.stopped = true;
       server.handle.stop();
     }
@@ -39,6 +40,8 @@ export function createOpenCodeEvents({ ctx, sessions, servers, pending, wakeGrac
     if (server.closing) return;
     server.closing = true;
     servers.delete(server.key);
+    for (const listener of [...(server.listeners ?? [])]) listener({ type: "__server_lost__", cause });
+    server.listeners?.clear();
     const reason = cause?.message ?? String(cause ?? "OpenCode server lost");
     for (const task of [...server.shells.values(), ...server.tree.values()]) {
       if (task.ended) continue;
@@ -102,7 +105,11 @@ export function createOpenCodeEvents({ ctx, sessions, servers, pending, wakeGrac
     if (server?.sessions.get(session.engineSessionId) === session) server.sessions.delete(session.engineSessionId);
     for (const map of [server?.tree, server?.shells]) for (const [id, task] of map ?? []) if (task.root === session) map.delete(id);
     for (const [id, p] of pending) if (p.sessionId === session.id) pending.delete(id);
-    if (server && server.sessions.size === 0 && server.busy === 0) {
+    if (session.mcpRegistered?.length && server?.client) {
+      const toRemove = session.mcpRegistered.splice(0);
+      void removeSessionMcp(server.client, toRemove, ctx);
+    }
+    if (server && !server.external && server.sessions.size === 0 && server.busy === 0) {
       servers.delete(server.key);
       stopServer(server);
     }
@@ -221,8 +228,13 @@ export function createOpenCodeEvents({ ctx, sessions, servers, pending, wakeGrac
   };
 
   const onEvent = (server, event) => {
+    for (const listener of [...(server.listeners ?? [])]) listener(event);
     const data = event?.data;
     const type = event?.type;
+    if (type === "skill.updated") {
+      ctx.send({ type: "skills.updated", ...(data?.location ? { location: data.location } : {}), ...(data ? { data } : {}) });
+      return;
+    }
     if (type === "form.created") return onForm(server, data.form);
     if (type === "form.replied" || type === "form.cancelled") {
       for (const [id, p] of pending) if (p.kind === "question" && p.formId === data.id) pending.delete(id);
@@ -264,6 +276,17 @@ export function createOpenCodeEvents({ ctx, sessions, servers, pending, wakeGrac
     const session = root ?? node?.root;
     if (!session) return;
     const run = session.run;
+    if (type === "rpc.opencode.goal.changed") {
+      if (!server.capabilities?.supportsNativeGoals) return;
+      const frame = { type: "goal.changed", sessionId: session.id, goal: data?.goal ?? data };
+      if (run) {
+        emit(run, { type: "delta", sendId: run.sendId, update: event });
+        emit(run, frame);
+      } else {
+        ctx.send(frame);
+      }
+      return;
+    }
     if (type === "permission.asked") {
       const requestId = `p-${++permissionCounter}`;
       pending.set(requestId, { kind: "permission", sessionId: session.id, engineSessionId: sessionID, engineRequestId: data.id });

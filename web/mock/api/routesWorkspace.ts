@@ -1,5 +1,6 @@
 import type { ProjectFileView, PullDetailsResponse, UpdateThread } from "../../src/api/types.ts";
 import type { ModelInfo } from "../../src/generated/ModelInfo.ts";
+import type { AntigravityAuthMethod } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
 import * as fixtures from "../fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
@@ -313,6 +314,9 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/engines":
+        if (seg[2] === "antigravity" && seg[3] === "status") {
+          return { status: 200, body: { ...ctx.antigravity, instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
+        }
         if (seg[3] === "native-sessions" && seg[4] === "count") {
           return { status: 200, body: { engine: seg[2], ...(ctx.nativeCounts.get(seg[2] ?? "") ?? { count: fixtures.nativeSessionCounts[seg[2] ?? ""] ?? 0, truncated: false }) } };
         }
@@ -351,6 +355,89 @@ export function handleWorkspaceRoutes(
           return { status: 200, body: { ...listing, models: [...listed, ...custom] } };
         }
         return { status: 200, body: ctx.engines };
+      case "PUT /api/engines":
+        if (seg[2] === "antigravity" && seg[3] === "config") {
+          const authMethod = typeof data.auth_method === "string" ? (data.auth_method as AntigravityAuthMethod) : ctx.antigravity.auth_method;
+          ctx.antigravity = {
+            ...ctx.antigravity,
+            instance_id: typeof data.instance_id === "string" ? data.instance_id : ctx.antigravity.instance_id,
+            auth_method: authMethod,
+            ...(typeof data.gcp_project === "string" ? { gcp_project: data.gcp_project || null } : {}),
+            ...(typeof data.gcp_location === "string" ? { gcp_location: data.gcp_location || null } : {}),
+            ...(typeof data.api_key === "string" && data.api_key
+              ? (authMethod === "agent-platform" ? { vertex_key_saved: true } : { gemini_key_saved: true })
+              : {}),
+            ...(data.clear_api_key === true
+              ? (authMethod === "agent-platform" ? { vertex_key_saved: false } : { gemini_key_saved: false })
+              : {}),
+          };
+          return { status: 200, body: structuredClone(ctx.antigravity) };
+        }
+        return null;
+      case "POST /api/engines":
+        if (seg[2] !== "antigravity") return null;
+        if (seg[3] === "auth" && seg[4] === "start") {
+          ctx.antigravity = {
+            ...ctx.antigravity,
+            ...(typeof data.instance_id === "string" ? { instance_id: data.instance_id } : {}),
+            ...(typeof data.auth_method === "string" ? { auth_method: data.auth_method as AntigravityAuthMethod } : {}),
+            auth_flow: {
+              phase: "waiting",
+              authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=mock",
+              message: "Open Google sign-in, then paste the authorization code or redirect URL.",
+            },
+          };
+          return { status: 200, body: structuredClone(ctx.antigravity) };
+        }
+        if (seg[3] === "auth" && seg[4] === "submit") {
+          const code = typeof data.code_or_url === "string" ? data.code_or_url.trim() : "";
+          if (!code) return err(400, "invalid_input", "Enter an authorization code or redirect URL.");
+          ctx.antigravity = {
+            ...ctx.antigravity,
+            signed_in: true,
+            auth_flow: { phase: "succeeded", authorization_url: null, message: null },
+          };
+          return { status: 200, body: structuredClone(ctx.antigravity) };
+        }
+        if (seg[3] === "auth" && seg[4] === "cancel") {
+          ctx.antigravity = {
+            ...ctx.antigravity,
+            auth_flow: { phase: "cancelled", authorization_url: null, message: "Sign-in cancelled." },
+          };
+          return { status: 200, body: structuredClone(ctx.antigravity) };
+        }
+        if (seg[3] === "auth" && seg[4] === "logout") {
+          ctx.antigravity = {
+            ...ctx.antigravity,
+            signed_in: false,
+            auth_flow: { phase: "idle", authorization_url: null, message: null },
+          };
+          return { status: 200, body: structuredClone(ctx.antigravity) };
+        }
+        if (seg[3] === "runtime" && seg[4] === "install") {
+          ctx.antigravity = {
+            ...ctx.antigravity,
+            runtime: {
+              installed: true,
+              source: "managed",
+              version: "0.9.0",
+              path: "/Users/dev/.orbyn/runtimes/antigravity/bin/antigravity",
+              managed_installed: true,
+              managed_version: "0.9.0",
+            },
+          };
+          return { status: 200, body: { ...structuredClone(ctx.antigravity), instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
+        }
+        return null;
+      case "DELETE /api/engines":
+        if (seg[2] === "antigravity" && seg[3] === "runtime") {
+          ctx.antigravity = {
+            ...ctx.antigravity,
+            runtime: { installed: false, source: "none", version: null, path: null, managed_installed: false, managed_version: null },
+          };
+          return { status: 200, body: { ...structuredClone(ctx.antigravity), instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
+        }
+        return null;
     default:
       return null;
   }

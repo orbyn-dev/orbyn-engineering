@@ -56,27 +56,15 @@ async fn unsupported_bot_effort_fails_without_silent_strip_and_drains_follow_up_
     assert_eq!(status, 200, "{saved}");
 
     let launches_before = service.launches().len();
-    let post_path = format!("/api/crew/threads/{thread}/channel/post");
-    let ((status1, first), (status2, second)) = tokio::join!(
-        service.send(
-            &post_path,
-            json!({
-                "project_id": project,
-                "text": "@Builder t-1 unsupported effort"
-            }),
-        ),
-        service.send(
-            &post_path,
-            json!({
-                "project_id": project,
-                "text": "@Builder t-2 unsupported effort"
-            }),
-        ),
-    );
-    assert_eq!(status1, 200, "{first}");
-    assert_eq!(first["state"], "dispatched", "{first}");
-    assert_eq!(status2, 200, "{second}");
-    assert_eq!(second["state"], "dispatched", "{second}");
+    super::delegate_batch(
+        &service,
+        &thread,
+        &[
+            ("builder", "t-1 unsupported effort"),
+            ("builder", "t-2 unsupported effort"),
+        ],
+    )
+    .await;
 
     let failed_bot = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Failed" && bot["queue_depth"] == 0
@@ -123,7 +111,8 @@ async fn unsupported_bot_effort_fails_without_silent_strip_and_drains_follow_up_
     assert!(
         !new_launches
             .iter()
-            .any(|launch| launch["mode"] == "codex-turn"),
+            .any(|launch| launch["mode"] == "codex-thread"
+                && !launch.to_string().contains("<chief_of_staff_coordinator>")),
         "NoSilentModelSwap must not execute worker turns when effort is unsupported: {new_launches:?}"
     );
     service.stop().await;
@@ -205,17 +194,13 @@ async fn crew_worker_does_not_swap_explicit_model_to_fallback_model() {
     .await;
     assert_eq!(status, 200, "{saved}");
 
-    let (status, dispatch) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder check explicit model without fallback swap"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch}");
-    assert_eq!(dispatch["state"], "dispatched", "{dispatch}");
+    super::delegate(
+        &service,
+        &thread,
+        "Builder",
+        "check explicit model without fallback swap",
+    )
+    .await;
 
     let done_bot = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
@@ -308,17 +293,7 @@ async fn crew_probe_proposes_real_model_ids_and_resolves_unique_display_label() 
         "saving unique display label must normalize to model ID: {saved}"
     );
 
-    let (status, dispatch) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder run normalized label"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch}");
-    assert_eq!(dispatch["state"], "dispatched", "{dispatch}");
+    super::delegate(&service, &thread, "Builder", "run normalized label").await;
 
     let done_bot = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0

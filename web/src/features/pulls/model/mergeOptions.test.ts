@@ -15,6 +15,13 @@ describe("the merge options the menu and the dialog share", () => {
     expect(result.current.deleteBranch).toBe(true);
   });
 
+  it("keeps auto-merge off for the same number in another repository", () => {
+    const menu = renderHook(() => useMergeOptions("p", 1, "other"));
+    act(() => menu.result.current.setAuto(true));
+    expect(renderHook(() => useMergeOptions("p", 1)).result.current.auto).toBe(false);
+    expect(renderHook(() => useMergeOptions("q", 1, "other")).result.current.auto).toBe(false);
+  });
+
   it("one reader sees what the other sets", () => {
     const menu = renderHook(() => useMergeOptions("p", 1));
     const dialog = renderHook(() => useMergeOptions("p", 1));

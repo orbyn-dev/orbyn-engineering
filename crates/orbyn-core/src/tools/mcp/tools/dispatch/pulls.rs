@@ -157,7 +157,7 @@ impl Core {
                 let guide = crate::store::PullGuideWrite {
                     head_sha: head_sha.as_deref(),
                     stops: &stops,
-                    thread_id: &own.id,
+                    thread_id: Some(&own.id),
                 };
                 let repo = self
                     .store

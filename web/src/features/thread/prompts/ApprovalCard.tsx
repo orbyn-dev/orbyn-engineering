@@ -1,4 +1,4 @@
-import { CircleCheck, CircleSlash, Clock, FileDiff, SquareTerminal, Wrench } from "lucide-react";
+import { CircleCheck, CircleSlash, Clock, FileDiff, SquareTerminal, TriangleAlert, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { Approval, JsonValue } from "../../../api/types";
@@ -25,6 +25,14 @@ const kindIcon = (kind: Approval["kind"]) =>
   kind === "command" ? SquareTerminal : kind === "file_change" ? FileDiff : Wrench;
 
 const kindLabel: Partial<Record<Approval["kind"], string>> = { command: "command", file_change: "file change" };
+
+function securityWarningOf(detail: JsonValue): string | null {
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return null;
+  const raw = detail.security_warning;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 /** An approval as a work row: what it would do, then More, Always allow this command, Deny and Allow. */
 export function ApprovalCard({ approval, minimapKey }: { approval: Approval; minimapKey?: string }) {
@@ -83,6 +91,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const decided = approval.state === "pending" ? null : outcome[approval.state];
   const reaches = touchesOf(approval.detail).filter((touch) => touch.label === "Address" || touch.label === "Folder");
   const why = approval.summary && !targets.includes(approval.summary) ? approval.summary : null;
+  const securityWarning = securityWarningOf(approval.detail);
   if (!decided && pending && pending.current !== approval.id) {
     return (
       <button type="button" className="approval-queued" data-minimap={minimapKey} onClick={() => pending.show(approval.id)}>
@@ -124,6 +133,12 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
       )}
       {/* Only the first of several calls of one run carries the script: the rest are quieter, never without their buttons. */}
       {via && queue.index === 0 ? <ViaContext via={via} /> : null}
+      {securityWarning ? (
+        <div className="approval-security-warning" role="note">
+          <TriangleAlert size={14} aria-hidden />
+          <span>{securityWarning}</span>
+        </div>
+      ) : null}
       {decided || via ? null : (
         <>
           {why ? (

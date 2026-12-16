@@ -291,6 +291,9 @@ impl Core {
                 n += 1;
             }
         }
+        // Reject a stale draft before creating any of its repository worktrees.
+        self.new_chief_selection(&project.id, &input.engine, None)
+            .await?;
         let driver = self.engines.driver(&input.engine)?;
         self.check_engine_enabled(&input.engine, &project.id)?;
         check_mode(

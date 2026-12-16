@@ -562,7 +562,7 @@ function TasksView({ page }: { page: boolean }) {
   );
   const editing = selection?.edit && openTask ? openTask : null;
   const dialog = editing || (creating && linkedId === undefined)
-    ? <TaskDialog key={editing?.id ?? "new"} task={editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
+    ? <TaskDialog key={editing ? `edit:${editing.id}` : "new"} task={editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
   if (!page) return <>{content}{dialog}</>;
   const body = <div className="tasks-page">{content}{dialog}</div>;
   return openTask && tasks.data ? (

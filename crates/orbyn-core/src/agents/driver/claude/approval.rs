@@ -115,7 +115,11 @@ fn args(spec: &ApprovalSpec, dir: &Path) -> Result<Vec<OsString>> {
         "--max-budget-usd".into(),
         spec.estimated_spend_stop_usd.to_string().into(),
     ]);
-    if let Some(effort) = &spec.effort {
+    if let Some(effort) = spec
+        .effort
+        .as_deref()
+        .and_then(super::args::normalize_effort)
+    {
         args.extend(["--effort".into(), effort.into()]);
     }
     Ok(args)

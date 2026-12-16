@@ -47,7 +47,8 @@ async fn claude_subscription_windows_use_control_ipc_without_a_prompt_or_account
     assert_eq!(limits["windows"][3]["used_percent"], 25.0);
     assert!(!limits.to_string().contains("SECRET-MARKER"));
     assert!(!limits.to_string().contains("account"));
-    assert!(!limits.to_string().contains("session"));
+    assert!(!limits.to_string().contains("\"session\":"));
+    assert!(limits["limits"].get("session").is_none());
     let frames = std::fs::read_to_string(&controls).unwrap();
     let frames: Vec<Value> = frames
         .lines()
@@ -73,28 +74,26 @@ async fn claude_subscription_windows_use_control_ipc_without_a_prompt_or_account
         "the probe is reaped and its isolated cwd removed"
     );
     assert_ne!(cwd, dir.path());
+    let controls_count = || std::fs::read_to_string(&controls).unwrap().lines().count();
     let again = service.json("/api/engines/claude/limits").await;
     for field in ["plan", "windows", "limits"] {
         assert_eq!(again[field], limits[field]);
     }
     assert!(!again.to_string().contains("SECRET-MARKER"));
-    assert_eq!(
-        std::fs::read_to_string(&controls).unwrap().lines().count(),
-        4
-    );
+    assert_eq!(controls_count(), 4);
     let forced = service.json("/api/engines/claude/limits?force=true").await;
     assert!(!forced.to_string().contains("SECRET-MARKER"));
-    assert_eq!(
-        std::fs::read_to_string(&controls).unwrap().lines().count(),
-        6
-    );
+    assert_eq!(controls_count(), 6);
+    // Unified overview probes Claude while keeping raw secret fields out.
     let overview = service.json("/api/limits").await;
-    assert!(!overview.to_string().contains("\"claude\""), "{overview}");
-    assert_eq!(
-        std::fs::read_to_string(&controls).unwrap().lines().count(),
-        6,
-        "the overview must not probe Claude"
-    );
+    let claude = engine_of(&overview, "claude");
+    assert_eq!(claude["plan"], "pro");
+    assert_eq!(claude["windows"][0]["label"], "Session");
+    assert_eq!(claude["windows"][0]["kind"], "session");
+    assert!(!overview.to_string().contains("SECRET-MARKER"));
+    assert!(!overview.to_string().contains("\"account\":"));
+    assert!(!overview.to_string().contains("\"session\":"));
+    assert_eq!(controls_count(), 8);
     service.stop().await;
 }
 
@@ -136,15 +135,16 @@ async fn claude_limits_stay_unknown_for_unavailable_errors_malformed_and_timed_o
         );
         assert!(body.get("windows").is_none(), "{mode}: {body}");
         if mode == "error" {
-            let before = std::fs::read_to_string(&controls).unwrap();
+            let lines = || std::fs::read_to_string(&controls).unwrap().lines().count();
+            let before = lines();
             let overview = service.json("/api/limits").await;
-            assert!(!overview.to_string().contains("\"claude\""), "{overview}");
-            assert!(!overview.to_string().contains("SECRET-MARKER"));
-            assert_eq!(
-                std::fs::read_to_string(&controls).unwrap(),
-                before,
-                "the overview must not retry a Claude probe"
+            let list = overview["unavailable"].as_array().unwrap();
+            assert!(
+                list.iter().any(|entry| entry["engine"] == "claude"),
+                "{overview}"
             );
+            assert!(!overview.to_string().contains("SECRET-MARKER"));
+            assert_eq!(lines(), before + 2);
         }
         service.stop().await;
     }

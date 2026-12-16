@@ -157,3 +157,120 @@
   padding: 1px 5px;
   border-radius: var(--radius-xs);
 }
+
+/* Collapsible Sign in / Auth panel inside the ACP registry table. */
+.acp-auth-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--color-border);
+}
+.acp-auth-row:last-child {
+  border-bottom: 1px solid var(--color-border);
+}
+.acp-auth-panel {
+  padding: 10px 12px 12px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: transparent;
+}
+@media (max-width: 599px) {
+  .acp-auth-panel {
+    padding: 8px 8px 10px 16px;
+  }
+}
+.acp-auth-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.acp-auth-title {
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--color-text);
+}
+.acp-auth-hint {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+  margin: 0;
+  line-height: 1.4;
+}
+.acp-auth-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.acp-auth-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-sunken);
+  font-size: var(--text-caption);
+  color: var(--color-text);
+}
+.acp-auth-chip code {
+  font-family: var(--font-mono);
+}
+.acp-auth-method {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.acp-auth-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.acp-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--text-meta);
+  color: var(--color-text);
+}
+.acp-auth-field input {
+  width: 100%;
+  max-width: 340px;
+  font-family: var(--font-mono);
+}
+.acp-auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.acp-auth-cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.acp-auth-cmd code {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-text);
+  background: var(--color-sunken);
+  padding: 3px 7px;
+  border-radius: var(--radius-xs);
+  overflow-wrap: anywhere;
+}
+.acp-auth-link {
+  font-size: var(--text-meta);
+  color: var(--color-info);
+  overflow-wrap: anywhere;
+}
+.acp-auth-error {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--color-danger);
+}

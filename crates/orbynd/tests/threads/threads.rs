@@ -215,15 +215,6 @@ async fn delete_takes_descendants_but_refuses_a_busy_family() {
     );
 }
 
-/// Forks a child from a thread and checks the stored edge.
-async fn fork(service: &Service, parent: &str, side: bool) -> String {
-    let url = format!("/api/threads/{parent}/fork");
-    let (status, thread) = service.send(&url, json!({ "side": side })).await;
-    assert_eq!(status, 201, "{thread}");
-    assert_eq!(thread["lifecycle"]["parent_thread_id"], parent);
-    thread["id"].as_str().unwrap().to_owned()
-}
-
 async fn family(service: &Service, thread: &str) -> Value {
     service.json(&format!("/api/threads/{thread}/family")).await
 }
@@ -235,9 +226,9 @@ async fn a_thread_family_is_the_whole_parent_child_tree_and_leaves_unrelated_thr
     let dir = TempDir::new();
     let (service, root) = setup(&dir, Options::default(), "codex").await;
     let project = project_of(&service).await;
-    let side = fork(&service, &root, true).await;
-    let child = fork(&service, &side, false).await;
-    let grandchild = fork(&service, &child, false).await;
+    let side = service.family_fork(&root, true).await;
+    let child = service.family_fork(&side, false).await;
+    let grandchild = service.family_fork(&child, false).await;
     let peer = service.thread(&project, "codex").await;
     assert_eq!(
         service

@@ -16,7 +16,7 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
         // and `danger-full-access` (`never`) to FullAccess; Auto falls back to Supervised.
         "deepseek" => vec![Supervised, AutoEdits, FullAccess],
         "fx" => vec![Supervised, Auto, FullAccess],
-        "muse" => vec![Supervised, FullAccess],
+        "muse" => vec![Supervised, Auto, FullAccess],
         "pi" => vec![Supervised, AutoEdits, FullAccess],
         "antigravity" => vec![Supervised, AutoEdits, FullAccess],
         "gemini" => vec![Supervised, AutoEdits, FullAccess],
@@ -24,6 +24,20 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
         "kiro" => vec![NoApprovals],
         _ => PermissionMode::ALL.to_vec(),
     }
+}
+
+/// Modes a provider offers when its live session advertises ACP `availableModes`.
+/// Antigravity exposes `Auto` only when `"auto"` is advertised in `availableModes`.
+pub fn offered_for_session(family: &str, available_modes: &[&str]) -> Vec<PermissionMode> {
+    let mut modes = offered(family);
+    if family == "antigravity" && available_modes.contains(&"auto") && !modes.contains(&Auto) {
+        let pos = modes
+            .iter()
+            .position(|mode| *mode == FullAccess)
+            .unwrap_or(modes.len());
+        modes.insert(pos, Auto);
+    }
+    modes
 }
 
 /// Whether an engine offers no approvals, the one mode of an engine that never asks (Cursor on the host).
@@ -51,7 +65,7 @@ mod tests {
     #[test]
     fn the_matrix_matches_each_provider() {
         assert_eq!(offered("fx"), [Supervised, Auto, FullAccess]);
-        assert_eq!(offered("muse"), [Supervised, FullAccess]);
+        assert_eq!(offered("muse"), [Supervised, Auto, FullAccess]);
         assert_eq!(offered("pi"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("opencode"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("deepseek"), [Supervised, AutoEdits, FullAccess]);
@@ -74,6 +88,7 @@ mod tests {
         assert_eq!(effective(&offered("antigravity"), Auto), Supervised);
         assert_eq!(effective(&offered("gemini"), Auto), Supervised);
         assert_eq!(effective(&offered("muse"), AutoEdits), Supervised);
+        assert_eq!(effective(&offered("muse"), Auto), Auto);
         assert_eq!(effective(&offered("fx"), AutoEdits), Supervised);
         assert_eq!(effective(&offered("fx"), FullAccess), FullAccess);
         assert_eq!(effective(&offered("pi"), FullAccess), FullAccess);
@@ -91,5 +106,28 @@ mod tests {
         // The run start refuses these; the override runs the turn without approvals.
         assert_eq!(effective(&cursor, Supervised), NoApprovals);
         assert_eq!(effective(&cursor, AutoEdits), NoApprovals);
+    }
+
+    #[test]
+    fn antigravity_exposes_auto_only_when_advertised_in_available_modes() {
+        assert_eq!(
+            offered_for_session("antigravity", &["default"]),
+            [Supervised, AutoEdits, FullAccess]
+        );
+        assert_eq!(
+            offered_for_session("antigravity", &["default", "auto"]),
+            [Supervised, AutoEdits, Auto, FullAccess]
+        );
+        assert_eq!(
+            effective(
+                &offered_for_session("antigravity", &["default", "auto"]),
+                Auto
+            ),
+            Auto
+        );
+        assert_eq!(
+            offered_for_session("opencode", &["default", "auto"]),
+            [Supervised, AutoEdits, FullAccess]
+        );
     }
 }

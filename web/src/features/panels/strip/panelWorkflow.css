@@ -171,3 +171,35 @@
 .context .x2main .gut {
   scroll-margin-block-start: var(--patch-header-height, 0px);
 }
+
+.panel-resizer:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: -2px;
+}
+
+/* The pane's trailing margin moves the shared edge. Its contents stay at their
+   final width, clipped by the thread layout, including on a mid-flight reversal. */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves]:not([data-maximized]) {
+    --dock-offset: calc(-1 * min(var(--panel-request), 60vw, 100% - 368px));
+    translate: none;
+    opacity: 1;
+    transition: margin-right 180ms ease-in-out;
+  }
+  :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves][data-closing]:not([data-maximized]) {
+    margin-right: var(--dock-offset);
+  }
+  @starting-style {
+    :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves]:not([data-maximized]) {
+      margin-right: var(--dock-offset);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .context[data-moves][data-mode], :root .context-scrim[data-closing], :root .context-scrim {
+    transition: none;
+  }
+  @starting-style {
+    :root .context[data-moves][data-mode], :root .context-scrim { opacity: 1; translate: none; }
+  }
+}

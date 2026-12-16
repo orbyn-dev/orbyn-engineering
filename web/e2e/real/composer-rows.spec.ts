@@ -24,8 +24,8 @@ test("Restart agent session leaves a row and a handoff", async ({ page }) => {
   const id = await fresh(page, "hello");
   await settled(service, id);
   await box(page).press("ControlOrMeta+k");
-  await page.getByRole("dialog", { name: "Command palette" }).locator("input").fill("restart");
-  await page.getByRole("dialog", { name: "Command palette" }).getByText("Restart agent session").click();
+  await page.getByRole("dialog", { name: "Search chats" }).locator("input").fill("restart");
+  await page.getByRole("dialog", { name: "Search chats" }).getByText("Restart agent session").click();
   await expect(page.getByText("Agent session restarted.")).toBeVisible();
 });
 

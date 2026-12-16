@@ -39,6 +39,17 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.signedIn = false;
     ctx.infoPatch = {};
     ctx.modelLists = {};
+    ctx.antigravity = {
+      instance_id: "antigravity",
+      auth_method: "oauth-personal",
+      signed_in: false,
+      gcp_project: null,
+      gcp_location: null,
+      gemini_key_saved: false,
+      vertex_key_saved: false,
+      auth_flow: { phase: "idle", authorization_url: null, message: null },
+      runtime: { installed: false, source: "none", version: null, path: null, managed_installed: false, managed_version: null },
+    };
     ctx.idCounter = 0;
     ctx.preferenceValues = {};
     ctx.preferenceOverrides = {};
@@ -145,7 +156,15 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     if (next === "no-skills") ctx.managed = fixtures.workspaceStatus([], false);
     ctx.engines = structuredClone([...fixtures.engines, ...instanceEngines(fixtures.engines)]);
     if (next.startsWith("limits")) {
-      const keep = next === "limits-providers" ? ["gemini", "aider"] : next === "limits-claude" ? ["claude"] : next === "limits-error" ? ["codex", "gemini"] : ["claude", "codex"];
+      const keep = next === "limits-providers"
+        ? ["gemini", "aider"]
+        : next === "limits-claude"
+          ? ["claude"]
+          : next === "limits-error"
+            ? ["codex", "gemini"]
+            : next === "limits-antigravity"
+              ? ["claude", "codex", "antigravity"]
+              : ["claude", "codex"];
       ctx.engines = ctx.engines.filter((engine) => keep.includes(engine.id));
       for (const engine of ctx.engines) if (engine.id === "codex" && next !== "limits-signedout") engine.auth = "logged_in";
     }

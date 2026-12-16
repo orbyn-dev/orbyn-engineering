@@ -7,7 +7,7 @@ import { navigate, type Route } from "../../product/state/route";
 import { useIdeMode } from "../../features/ide";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { useFocusView } from "../focusView";
+import { canFocusChat, useFocusView } from "../../product/shell/focusView";
 import { togglePhoneSidebar, toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { acceptsCommand } from "./navigation/surface";
 
@@ -133,8 +133,8 @@ export function runShellCommand(command: string, route: Route): boolean {
       void useIdeMode.getState().toggleMode();
       return true;
     case "focus.toggle":
-      if (route.name === "settings" || window.innerWidth < 900) return false;
-      useFocusView.getState().toggle();
+      if (route.name !== "thread" || !canFocusChat(thread, layoutForWidth(window.innerWidth))) return false;
+      useFocusView.getState().toggle(route.id);
       return true;
     default:
       break;

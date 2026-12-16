@@ -95,18 +95,19 @@ test("the palette finds a thread by project and offers settings", async ({ page 
   await page.goto(service.page);
   await expect(row(page, "Findable tide chart")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Search chats" });
   await palette.getByRole("combobox", { name: "Search" }).fill("repo tide");
   await expect(palette.getByText("Findable tide chart")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/threads\//);
+  const commands = page.getByRole("dialog", { name: "Command palette" });
   await page.keyboard.press("ControlOrMeta+p");
-  await palette.getByRole("combobox", { name: "Search" }).fill("README");
-  await palette.getByRole("button", { name: /README\.md/ }).click();
+  await commands.getByRole("combobox", { name: "Search" }).fill("README");
+  await commands.getByRole("button", { name: /README\.md/ }).click();
   await expect(page.locator(".file-preview")).toContainText("Repo");
   await page.keyboard.press("ControlOrMeta+Shift+f");
-  await palette.getByRole("combobox", { name: "Search" }).fill("Repo");
-  await expect(palette.getByRole("button", { name: /README\.md:1/ })).toBeVisible();
+  await commands.getByRole("combobox", { name: "Search" }).fill("Repo");
+  await expect(commands.getByRole("button", { name: /README\.md:1/ })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 

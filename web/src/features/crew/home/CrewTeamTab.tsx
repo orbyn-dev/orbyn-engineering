@@ -163,7 +163,7 @@ export function CrewTeamTab({
                     </NativeButton>
                     {!unavailable ? (
                       <CrewTeamSessionPicker
-                        roleName={role.name}
+                        chief={role.role === "chief"} roleName={role.name}
                         sessions={sessions}
                         onOpenSession={(threadId) => onOpenSession(role, threadId)}
                       />

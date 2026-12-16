@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::crew::tests::review::support::{arc, built};
 use crate::crew::tests::support::harness::{Turn, World, bind, brief, key, report, world};
+use crate::crew::tests::support::queue_worker;
 
 /// A key with no check this version can run: the first report leaves the task waiting for a person.
 fn undecided_key() -> Value {
@@ -441,7 +442,7 @@ async fn a_busy_worker_is_not_resumed() {
     let w = world(true, held_script()).await;
     let (id, worker) = held(&w).await;
     // A prompt of its own puts the worker mid-turn: the resume must not queue a second one behind it.
-    w.core.runs.enqueue(&worker, "later", &[]).unwrap();
+    queue_worker(&w.core, &worker, "later");
     w.until("the worker's own turn", |w| {
         w.core.store.thread(&worker).unwrap().active_run.is_some()
     })

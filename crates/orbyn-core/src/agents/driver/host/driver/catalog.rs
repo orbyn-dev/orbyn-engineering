@@ -7,8 +7,9 @@ use crate::agents::driver::host::acp;
 use crate::agents::driver::host::connection::{Connection, RequestError};
 use crate::agents::driver::host::frames::ErrorKind;
 use crate::agents::driver::host::outcome::HOST_STOPPED;
-use crate::agents::driver::{ModelCatalog, RunSpec};
-use crate::error::CoreError;
+use crate::agents::driver::{ModelCatalog, ProbeDir, RunSpec};
+use crate::agents::engines::probe::{fx_probe, kiro_probe};
+use crate::error::{CoreError, Result};
 
 pub(super) fn has_bundled_cursor_sdk(host_program: &Path) -> bool {
     let Some(host_dir) = host_program.parent() else {
@@ -140,7 +141,7 @@ pub(super) fn has_cursor_login_env() -> bool {
 }
 
 /// A request that failed, as the error `start_run` returns.
-pub(super) fn refused(error: RequestError) -> CoreError {
+pub(in crate::agents::driver::host) fn refused(error: RequestError) -> CoreError {
     match error {
         RequestError::Closed => CoreError::EngineUnavailable(HOST_STOPPED.to_owned()),
         RequestError::Unsupported(kind) => {
@@ -275,8 +276,15 @@ pub(super) async fn begin(
         .request("open", open)
         .await
         .map_err(BeginError::Open)?;
-    let text = HostDriver::message(family, spec);
-    let message = if family == "pi" && !spec.attachments.is_empty() {
+    let raw_text = HostDriver::message(family, spec);
+    let text = if family == "claude" && spec.kind == RunKind::Turn {
+        crate::agents::driver::claude::args::apply_effort_prompt(raw_text, spec.effort.as_deref())
+    } else {
+        raw_text.to_owned()
+    };
+    let message = if crate::agents::driver::host::muse_opencode::supports_attachments(family)
+        && !spec.attachments.is_empty()
+    {
         let attachments: Vec<String> = spec
             .attachments
             .iter()
@@ -341,7 +349,14 @@ pub(super) fn apply_host_family_capabilities(
             capabilities.fork = true;
             capabilities.revert = true;
         }
-        "cursor" | "muse" | "acp" => {
+        "cursor" => {
+            capabilities.background_tasks = true;
+            capabilities.stop_task = true;
+            capabilities.steer = true;
+            capabilities.fork = false;
+            capabilities.revert = true;
+        }
+        "muse" | "acp" => {
             capabilities.background_tasks = false;
             capabilities.stop_task = false;
             capabilities.steer = true;
@@ -349,5 +364,53 @@ pub(super) fn apply_host_family_capabilities(
             capabilities.revert = false;
         }
         _ => {}
+    }
+}
+
+impl HostDriver {
+    pub(super) async fn acp_models(
+        &self,
+        agent: &acp::HostAcpAgent,
+    ) -> Result<Option<ModelCatalog>> {
+        if agent.id == "fx" {
+            let program = agent.resolved()?.path.to_string_lossy().into_owned();
+            if let Some(catalog) = fx_probe::probe_fx_models(&program).await? {
+                return Ok(Some(catalog));
+            }
+        }
+        if agent.id == "kiro" {
+            let program = agent.resolved()?.path.to_string_lossy().into_owned();
+            let args = if !agent.args.is_empty() {
+                agent.args.clone()
+            } else {
+                agent.known.map_or_else(Vec::new, |k| {
+                    k.args.iter().map(|a| (*a).to_owned()).collect()
+                })
+            };
+            if let Some(catalog) = kiro_probe::probe_kiro_catalog(&program, &args).await {
+                return Ok(Some(catalog));
+            }
+        }
+        let engine = self.inner.descriptor().id;
+        let connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+        // A live run's session answers for its own catalog; without one the host starts a
+        // throwaway agent in a private folder, as the Rust driver's probe does.
+        let _probe;
+        let fields = match self.pool.open_session(&engine) {
+            Some(session) => json!({ "sessionId": session }),
+            None => {
+                _probe = ProbeDir::new()?;
+                agent.probe_fields(_probe.path())?
+            }
+        };
+        match connection.request("models", fields).await {
+            Ok(reply) => Ok(Some(acp::catalog(&reply))),
+            Err(RequestError::Unsupported(_)) => Ok(None),
+            Err(error) => Err(refused(error)),
+        }
     }
 }

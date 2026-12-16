@@ -12,9 +12,9 @@ use orbyn_contracts::{
 use super::engines::known::known_engine;
 use super::provider_facts::ProviderFacts;
 
-/// Known engines Orbyn has run on a real install, which is all the others lack. Only
-/// OpenCode 2.2.5 ran real turns through `orbynd` (docs/architecture.md, engines).
-const SEEN_ON_REAL_INSTALL: &[&str] = &["opencode"];
+/// Known engines Orbyn has run on a real install, which is all the others lack.
+/// OpenCode 2.2.5 and Antigravity 1.5.31 (`agy acp`, `agy usage --json`) ran against real installs.
+const SEEN_ON_REAL_INSTALL: &[&str] = &["opencode", "antigravity"];
 
 /// First-class families with dedicated provider detail pages.
 const BETA_DETAIL: &[&str] = &[

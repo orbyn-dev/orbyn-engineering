@@ -568,6 +568,9 @@ mod tests {
 
         let state = crate::http::AppState {
             core,
+            claude_auth: Arc::new(
+                orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+            ),
             access: Arc::new(crate::Access::new("token", vec![], None)),
             remote: false,
             ui_dir: None,

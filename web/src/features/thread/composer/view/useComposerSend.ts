@@ -12,7 +12,6 @@ import { cursorThreadApi, overrideRun } from "../../../cursorthread";
 import { recordUserPrompt } from "../../../workspace";
 import { api } from "../../api";
 import type { ChannelRouteOutcome } from "../../crew/useComposerCrew";
-import { openSideChat } from "../../view/sideChat";
 import type { ShownAttachment } from "../attachments/AttachmentStrip";
 import { localCommand, type RecallPosition } from "../input/composerInput";
 
@@ -105,18 +104,12 @@ export function useComposerSend({
       return false;
     }
     if (runLocal(typed)) return false;
-    const sideChat = side ? null : /^\/(?:side|btw)(?:\s+([\s\S]*))?$/.exec(typed.trim());
-    if ((hasTerminalContext || hasReviewContext) && (sideChat || pendingHere.length > 0)) {
-      setError(
-        sideChat
-          ? `Side chats take text only. Remove the ${contextName}, then send again.`
-          : `Remove the ${contextName} before replying to an approval. Your message stays here.`,
-      );
+    if (side || /^\/(?:side|btw)(?:\s|$)/.test(typed.trim())) {
+      setError("Side chats are read-only. Ask Chief of Staff in the parent chat. Your draft is kept.");
       return false;
     }
-    if (sideChat) {
-      setDraft(thread.id, "");
-      void openSideChat(thread, sideChat[1]?.trim() || null);
+    if ((hasTerminalContext || hasReviewContext) && pendingHere.length > 0) {
+      setError(`Remove the ${contextName} before replying to an approval. Your message stays here.`);
       return false;
     }
     if (pendingHere.length > 1) {
@@ -132,20 +125,6 @@ export function useComposerSend({
       const hasOutboundAttachments = attachments.length > 0 || transcripts.ids.length > 0;
       const routeOutcome = await routeChannelPost(prompt.trim(), hasOutboundAttachments);
       if (routeOutcome === "blocked") return false;
-      if (routeOutcome === "dispatched") {
-        if (hasOutboundAttachments) {
-          setError(
-            "Message routed to a Crew bot without forwarding attachments. Your attachments were kept so you can send them to Chief of Staff.",
-          );
-        }
-        consumeChips(thread.id, chips);
-        setRecall(null);
-        const current = useUi.getState().drafts[thread.id] ?? "";
-        setDraft(thread.id, current === typed ? "" : current);
-        void refreshThread(thread.id);
-        recordUserPrompt();
-        return true;
-      }
       await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.
       if (pendingHere.length > 0 && engine?.capabilities.decline_feedback) {

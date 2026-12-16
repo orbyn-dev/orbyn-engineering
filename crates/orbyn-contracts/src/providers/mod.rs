@@ -1,6 +1,7 @@
 //! Provider, engine host, git, repository, governance, guard, and usage contracts.
 
 mod acp;
+pub mod antigravity;
 pub(crate) mod background;
 mod classes;
 mod code_mode;
@@ -16,6 +17,7 @@ mod text_generators;
 mod usage;
 
 pub use acp::*;
+pub use antigravity::*;
 pub use background::*;
 pub use classes::*;
 pub use code_mode::*;

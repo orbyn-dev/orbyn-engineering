@@ -1,4 +1,6 @@
+pub(crate) mod fx_probe;
 pub mod install;
+pub(crate) mod kiro_probe;
 pub mod maintenance;
 pub mod notice;
 pub mod outcomes;
