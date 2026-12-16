@@ -3586,7 +3586,7 @@ Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and
 a custom engine of the same id wins (never for a bundled engine: a stored custom row or an instance's program override cannot replace DeepSeek's runtime). A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
 with no ACP mode. Grok is started with `--permission-mode default`,
-OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp`) with
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp` and Orbyn's privacy overlay) with
 `DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
 (`--ask` for Supervised), since each can otherwise act without asking.
 Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
@@ -3599,7 +3599,14 @@ package. `agents/deepseek` resolves the package's `deepseek/` folder, verifies
 `runtime.json` and every file against `runtime.files.sha256` and the compiled pin (kept in
 agreement with `scripts/deepseek-pin.json`), and launches the staged
 `app/node_modules/@deepseek-ai/dsh/lib/bin.js` through the staged Node executable with
-`--profile acp` in the project folder. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
+`--profile acp --patch <data-dir>/deepseek/privacy.patch.yml` in the project folder.
+Orbyn writes that privacy overlay on every resolve and launch (atomically, read back,
+and rewritten if missing or altered) and refuses to launch without it. The overlay
+disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) and
+the `session-telemetry-otel` feedback export (`disabled: true`), so Orbyn's DeepSeek
+runs do not send upstream's incremental session log or OpenTelemetry feedback while
+the shipped ACP profile stays otherwise intact; `DSH_TELEMETRY_DISABLED` is not relied
+on because it covers OTel only. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
 `DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
 not read or written. The launch never consults `PATH`, an installer, a path override or a
 global CLI; a missing or altered runtime reports installed=false with the first failing
@@ -3608,8 +3615,11 @@ Normal startup never passes `--from-default-profile`: the runtime initializes or
 its shipped `acp` profile itself, preserving user overlays and disabled plugins. When the
 runtime revision changes, Orbyn snapshots the profile's `package.json`,
 `cordis.patch.yml` and `pnpm-workspace.yaml`, runs the new runtime's version check and a
-`--dump-config` preflight before recording it active, and on an Orbyn rollback restores the
-pre-upgrade profile files (after backing up the newer ones) without touching sessions.
+`--dump-config` preflight with the same `--patch` overlay before recording it active, and
+on an Orbyn rollback restores the pre-upgrade profile files (after backing up the newer
+ones) without touching sessions. The privacy overlay lives beside `dsh-home`, outside the
+profile files snapshotted for rollback, so profile rollback and cleanup neither restore nor
+remove it; the next resolve writes it back.
 The pin, build and verification scripts, notices and source manifest live in
 `scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
 `LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
@@ -4108,6 +4118,8 @@ stays on the existing steer/stop controls. Unknown, other-bot or other-thread me
 `404`. Parking a queued message is not offered: the scheduler has no queue-held pause state. A
 removed row may be retried through `POST` with the same client message id.
 
+**Concurrent removal and same-id retry settle one row.** Direct-message row transitions — a send or retry from `begin` through dispatch and its task write, a queued edit, `DELETE` and orphan reconciliation — are serialized in one process, so a stale `DELETE` or reconciliation cannot settle a row that a same-id retry has just reset and re-dispatched, and a retry cannot observe a half-created row. The honest outcomes are: `DELETE` first leaves the row `declined` with `Removed before it started.` and no queue item, and the retry then recreates that same durable row with one clean queue item; or the retry replays the waiting row first and `DELETE` then removes it. Concurrent `DELETE`s are idempotent on the same declined record, an unknown message stays `404`, and a retry after a committed removal reuses the one row rather than inserting another. A restart has no in-flight transition: the declined row and the absence of a queue item are durable, a repeated `DELETE` returns the same record, and a retry after restart still reuses the one row (a lost queue row is cleared by the existing `DELETE` path).
+
 **Stopped or interrupted direct messages settle honestly.** Stop Bot, Stop All, thread archive and
 startup reconciliation settle a `queued` direct message whose scheduler item is gone as `declined`
 with a plain reason (for example `Stopped before this message started.`, `Stopped all bots before
@@ -4149,7 +4161,7 @@ exist; active work is never listed, because moving it needs a checkpoint, reconc
 and old-claim release before a new claim. `worker_plan_lost` fires only when a worker reported
 its own local plan before its latest completed compaction, made progress after it and never
 reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
-edit, and the Chief's checklist is never substituted. Reading the view starts no run and probes no
+edit, and the Chief's checklist is never substituted. `shared_tasks[].state` is `needs_person` while the step's latest task is held for a person, and its worker reads `attention` with `Needs person · automatic resume paused` when the attempt was interrupted; a manual resume clears the held reading so a held queued prompt can offer its normal Resume again. Reading the view starts no run and probes no
 engine; the one durable write it may make is recording a checkpoint acknowledgement already
 observed as a real worker report or meaningful progress after an ask, never inferred from elapsed
 time. Additive session and motion fields: Environment reports `execution_host` (`local_service`

@@ -144,8 +144,20 @@ pub(super) fn session_shared_tasks(
                     .filter(|dep| !step_passed(&goal.attempts, dep))
                     .cloned()
                     .collect();
+                // A task held for a person (for example after a crash-loop hold) is exposed as its
+                // own state, not flattened into pending/blocked: the UI must suppress queue Resume
+                // while its task is held.
+                let held = goal
+                    .attempts
+                    .iter()
+                    .rev()
+                    .find(|attempt| attempt.step_id == step.id && attempt.superseded_at.is_none())
+                    .and_then(|attempt| core.store.crew_task(&attempt.task_id).ok().flatten())
+                    .is_some_and(|task| task.state == "needs_person");
                 let state = if passed {
                     "completed"
+                } else if held {
+                    "needs_person"
                 } else if live {
                     "in_progress"
                 } else if !blocked_by.is_empty() {
