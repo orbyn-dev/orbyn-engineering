@@ -1,33 +1,16 @@
 // Round-17 mock for W2's reusable Crew workflows contract v1: GET list + Person DELETE only.
 // No Person save/use route exists (save/use are Chief-only crew_delegate actions); request bodies are
-// ignored and never stored. Local mirrors of CrewWorkflow* until W2's generated TS lands.
+// ignored and never stored. Types are generated from W2's Rust contract (aaf943ea5).
+import type { CrewWorkflow } from "../../src/generated/CrewWorkflow.ts";
+import type { CrewWorkflowCheck } from "../../src/generated/CrewWorkflowCheck.ts";
+import type { CrewWorkflowCounts } from "../../src/generated/CrewWorkflowCounts.ts";
+import type { CrewWorkflowRole } from "../../src/generated/CrewWorkflowRole.ts";
+import type { CrewWorkflowStep } from "../../src/generated/CrewWorkflowStep.ts";
+import type { CrewWorkflowStepKind } from "../../src/generated/CrewWorkflowStepKind.ts";
+import type { CrewWorkflowSummary } from "../../src/generated/CrewWorkflowSummary.ts";
+import type { CrewWorkflowsResponse } from "../../src/generated/CrewWorkflowsResponse.ts";
 import type { MockResponse } from "./types.ts";
-
-export type CrewWorkflowStepKind = "work" | "check" | "review" | "delivery";
-export type CrewWorkflowRole = "lead" | "builder" | "reviewer" | "designer" | "tester" | "researcher" | "architect" | "custom";
-export interface CrewWorkflowCheck { kind: "project" | "command"; commands: string[]; }
-export interface CrewWorkflowStep {
-  id: string;
-  label: string;
-  kind: CrewWorkflowStepKind;
-  role: CrewWorkflowRole;
-  depends_on: string[];
-  review: boolean;
-  review_kind?: "independent";
-  check?: CrewWorkflowCheck;
-  prompt_template?: string;
-}
-export interface CrewWorkflowCounts { work: number; check: number; review: number; delivery: number; }
-export interface CrewWorkflowSummary {
-  id: string;
-  project_id: string;
-  name: string;
-  step_count: number;
-  counts: CrewWorkflowCounts;
-  steps: CrewWorkflowStep[];
-  created_at: string;
-  updated_at: string;
-}
+export type { CrewWorkflow, CrewWorkflowCheck, CrewWorkflowCounts, CrewWorkflowRole, CrewWorkflowStep, CrewWorkflowStepKind, CrewWorkflowSummary, CrewWorkflowsResponse };
 
 const AT = "2026-12-16T09:15:00Z";
 const step = (input: CrewWorkflowStep): CrewWorkflowStep => input;
@@ -100,7 +83,8 @@ export function createWorkflowsMock(knownProjects: () => readonly string[]) {
       if (list) {
         if (method !== "GET") return null;
         const workflows = rows.filter((row) => !deleted.has(row.id));
-        return { status: 200, body: { project_id: projectId, workflows } };
+        const response: CrewWorkflowsResponse = { project_id: projectId, workflows };
+        return { status: 200, body: response };
       }
       if (method !== "DELETE") return null;
       const workflowId = decodeURIComponent(one![2] ?? "");
