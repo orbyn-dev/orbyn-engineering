@@ -9,6 +9,7 @@ import { addToChiefDraft } from "./direct/chiefDraft";
 import { DirectComposer } from "./direct/DirectComposer";
 import { WorkerStats } from "./direct/WorkerStats";
 import { ExplainPanel } from "./explain/ExplainPanel";
+import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { ToDoDock } from "./todos/ToDoDock";
 import {
@@ -59,7 +60,9 @@ export function BotSessionPanel({
 
   const resolvedThreadId = threadId ?? bot.thread_id;
   const parentId = resolvedThreadId ?? "";
-  const session = useThreadSessionView(parentId);
+  // A bot state change refreshes the session view so its attempt/approval/failure ids can drive motion.
+  const session = useThreadSessionView(parentId, bot.state + ":" + (bot.active_task_id ?? "") + ":" + (bot.worker_thread_id ?? ""));
+  const sessionReactions = useSessionReactions(parentId, session.view);
 
   // The selected worker's own row and attempt key the direct draft and its statistics.
   const worker = useMemo(() => {
@@ -165,7 +168,8 @@ export function BotSessionPanel({
       <div className="crew-dhd">
         <div className="crew-dhd-main">
           <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
-            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind} />
+            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind}
+            reaction={sessionReactions[bot.bot_id]} />
           <span className="crew-dhd-name">{bot.bot_name}</span>
           <span className={pillClass}>
             <i className={botDotClassOf(role, bot)} aria-hidden="true" />
