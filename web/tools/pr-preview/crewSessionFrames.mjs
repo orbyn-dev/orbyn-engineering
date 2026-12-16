@@ -1,6 +1,8 @@
-// DEVELOPMENT ONLY. Preview frames for the Crew session panel, direct bot composer, to-dos and
-// execution explanation. Fixtures are invented and match the committed design frames
-// (session-panel, crew-direct-draft, crew-todos-expanded, crew-context).
+// DEVELOPMENT ONLY. Preview frames for the Crew session panel, direct bot composer, to-dos,
+// execution explanation and Explain Search. Fixtures are invented and match the committed design
+// frames (session-panel, crew-direct-stopped, crew-todos-expanded, crew-context, crew-search-all-chats).
+import { allChatsSearchRoute } from "./crewSearchFrames.mjs";
+
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const after = (hour, minute, second = 0) => new Date(2026, 11, 16, hour, minute, second).toISOString();
 
@@ -482,17 +484,6 @@ export const crewSessionFrames = {
     steps: [click("button", "Session panel")],
     wait: 1200,
   },
-  // crew-direct-draft: the bot pane beside the Chief with its own recipient selector and draft.
-  "crew-direct-draft": {
-    route: "#/threads/t-approval",
-    scenario: "crew",
-    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
-    steps: [
-      ...openBotPane,
-      { do: "fill", label: "Message Builder", value: "Focus the dialog when it opens; keep Escape returning to the trigger." },
-    ],
-    wait: 1400,
-  },
   // crew-todos-expanded: the worker's own ten to-dos in source order.
   "crew-todos-expanded": {
     route: "#/threads/t-approval",
@@ -567,5 +558,20 @@ export const crewSessionFrames = {
     pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
     steps: [...openBotPane, click("button", "Explain execution", { prefix: true }), click("tab", "Timeline")],
     wait: 1400,
+  },
+  // crew-search-all-chats: Explain Search in the All chats scope with highlighted matches across projects.
+  "crew-search-all-chats": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute, allChatsSearchRoute],
+    steps: [
+      ...openBotPane,
+      click("button", "Explain execution", { prefix: true }),
+      click("tab", "Search"),
+      click("radio", "All chats", { exact: true }),
+      { do: "fill", label: "Search all chats", value: "keyboard escape" },
+      { do: "press", key: "Enter" },
+    ],
+    wait: 1600,
   },
 };

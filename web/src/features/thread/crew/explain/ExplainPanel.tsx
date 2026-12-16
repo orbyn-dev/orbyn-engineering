@@ -3,17 +3,17 @@ import type { WireThreadEvent } from "../../../../api/types";
 import type { SessionContext } from "../../../../generated/SessionContext";
 import type { SessionQuestion } from "../../../../generated/SessionQuestion";
 import type { ThreadItem } from "../../../../product/timeline/types";
-import { entryForMessage, type TimelineEntry } from "../../../../product/timeline/timeline";
+import type { TimelineEntry } from "../../../../product/timeline/timeline";
 import {
   compactionEntriesOf,
   contextEvidenceOf,
   groupedToolCalls,
   outlineOf,
-  searchTranscript,
   timelineOf,
   type CompactionEntry,
 } from "./evidenceModel";
 import { ContextEvidenceView } from "./ContextEvidenceView";
+import { ExplainSearch } from "./ExplainSearch";
 import { contextEvidenceFromSession } from "./contextEvidence";
 import { ProgressReportCard } from "./ProgressReportCard";
 import { progressReportOf, type ProgressReport } from "./progressReport";
@@ -186,65 +186,6 @@ function TimelineTab({
   );
 }
 
-function SearchTab({
-  items,
-  botName,
-  entries,
-}: {
-  items: readonly ThreadItem[];
-  botName: string;
-  entries: readonly TimelineEntry[];
-}) {
-  const [query, setQuery] = useState("");
-  const [searched, setSearched] = useState("");
-  const results = useMemo(() => searchTranscript(items, searched, botName), [items, searched, botName]);
-  const jumpTo = (messageId: string) => {
-    const entryKey = entryForMessage(entries, messageId);
-    if (!entryKey) return;
-    const target = document.querySelector<HTMLElement>('[data-entry="' + CSS.escape(entryKey) + '"]');
-    target?.scrollIntoView({ block: "center", behavior: "smooth" });
-    target?.setAttribute("tabindex", "-1");
-    target?.focus({ preventScroll: true });
-  };
-  return (
-    <>
-      <form className="crew-explain-search" role="search" onSubmit={(event) => { event.preventDefault(); setSearched(query.trim()); }}>
-        <input
-          className="crew-explain-input"
-          type="search"
-          aria-label={"Search " + botName + "'s loaded transcript"}
-          placeholder="Search this worker's loaded transcript"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <button type="submit" className="btn btn-secondary btn-small">Search</button>
-      </form>
-      <p className="crew-explain-note" role="status" aria-live="polite">
-        {searched ? (results.length === 0 ? "No matches in the loaded transcript." : results.length + (results.length === 1 ? " result" : " results") + " in the loaded transcript.") : "Scope: this worker. Searches the loaded transcript only."}
-      </p>
-      {searched ? (
-        <ul className="crew-search-results">
-          {results.map((result) => (
-            <li key={result.key} className="crew-search-row">
-              <div className="crew-search-body">
-                <b>{result.where}</b>
-                <small>{result.kind}</small>
-                <small>{result.snippet}</small>
-              </div>
-              {result.messageId && entryForMessage(entries, result.messageId) ? (
-                <button type="button" className="crew-explain-link" onClick={() => jumpTo(result.messageId ?? "")}>Jump</button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <p className="crew-explain-note">
-        There is no service session-search endpoint yet, so older history and Activity records are not searched. Jumping never launches a run, keeps the draft and selection, and tool output, injected instructions and retries never become human questions.
-      </p>
-    </>
-  );
-}
-
 function HistoryTab() {
   return (
     <>
@@ -347,7 +288,7 @@ export function ExplainPanel({
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} /> : null}
             {tab === "outline" ? <OutlineTab items={items} /> : null}
             {tab === "timeline" ? <TimelineTab report={report} evidenceEvents={evidenceEvents} items={items} /> : null}
-            {tab === "search" ? <SearchTab items={items} botName={botName} entries={entries} /> : null}
+            {tab === "search" ? <ExplainSearch items={items} botName={botName} entries={entries} /> : null}
             {tab === "history" ? <HistoryTab /> : null}
           </div>
         </div>

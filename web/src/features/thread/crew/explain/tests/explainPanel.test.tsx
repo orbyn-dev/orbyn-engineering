@@ -171,7 +171,9 @@ describe("ExplainPanel", () => {
     const input = screen.getByRole("searchbox", { name: /Search U2 · Builder's loaded transcript/ });
     await user.type(input, "dialog{Enter}");
     expect(await screen.findByText(/2 results in the loaded transcript/)).toBeInTheDocument();
-    expect(screen.getByText(/no service session-search endpoint yet/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "This worker" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "All chats" })).toBeInTheDocument();
+    expect(screen.getByText(/Switch to All chats to search whole messages across chats/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
     await user.click(screen.getByRole("tab", { name: "History" }));
     expect(screen.getByText(/brief only/)).toBeInTheDocument();
