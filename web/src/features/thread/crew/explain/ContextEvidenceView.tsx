@@ -2,6 +2,8 @@ import { useState } from "react";
 import { shortClock } from "../session/sessionFormat";
 import type { ContextEvidence, ContextSourceRow } from "./contextEvidence";
 import type { SkillEvidenceModel } from "./skillEvidence";
+import { SkillInventoryRow, type SkillInventoryChange } from "./skillInventory";
+import { selectionBasisLabel, selectionBasisRaw, selectionPurpose, type ReceiptBasis } from "./selectionBasis";
 
 const TONE_CLASS: Record<string, string> = { good: "good", info: "info", wait: "wait", bad: "bad", error: "bad", attention: "wait", neutral: "muted", muted: "muted" };
 
@@ -61,12 +63,18 @@ export function ContextEvidenceView({
   compact = false,
   skills,
   showSkills = false,
+  inventory = null,
+  receiptBasis,
 }: {
   context: ContextEvidence;
   trusted?: boolean;
   compact?: boolean;
   skills?: SkillEvidenceModel | null;
   showSkills?: boolean;
+  /** K5-a: latest recorded skill inventory change for the selected thread. */
+  inventory?: SkillInventoryChange | null;
+  /** K3-a fallback basis/purpose when the shared receipt parser has not carried them yet. */
+  receiptBasis?: ReadonlyMap<string, ReceiptBasis>;
 }) {
   const [showUnchanged, setShowUnchanged] = useState(false);
   if (!trusted) {
@@ -79,6 +87,7 @@ export function ContextEvidenceView({
   if (!context.hasInjection) {
     return (
       <>
+        {inventory ? <SkillInventoryRow inventory={inventory} variant="explain" /> : null}
         <p className="crew-explain-note">
           <b>Context unavailable.</b> No valid context record is available for this {compact ? "thread" : "worker"} yet. Orbyn does not claim what was included, and a missing file read stays unconfirmed.
         </p>
@@ -112,6 +121,7 @@ export function ContextEvidenceView({
       {!context.contextSent ? (
         <p className="crew-explain-note" role="note"><b>Run context not sent (bare run kind).</b> The context was assembled but not sent with this run; it is not shown as included.</p>
       ) : null}
+      {inventory ? <SkillInventoryRow inventory={inventory} variant="explain" /> : null}
       <div className="crew-explain-card" data-status={discovery.tone === "good" ? "ok" : "info"} aria-label="Instruction discovery">
         <b>{discovery.label}</b>
         <small>{discovery.detail}</small>
@@ -165,6 +175,12 @@ export function ContextEvidenceView({
                   {row.detail}
                   {row.note && !row.detail.includes(row.note) ? " " + row.note : ""}
                 </small>
+                {row.selected && row.selected.length > 0 ? (
+                  <small className="crew-explain-selection" data-selected-skills="true">
+                    Selected: {row.selected.map((entry) => entry.name + " (" + (entry.label ?? selectionBasisLabel(entry.basis) ?? "basis not reported") + ")").join(", ")}
+                    {row.selectedOmitted && row.selectedOmitted > 0 ? " · +" + row.selectedOmitted + " more" : ""}
+                  </small>
+                ) : null}
               </div>
               <EvidencePill label={row.evidenceLabel} tone={row.tone} />
             </li>
@@ -201,6 +217,20 @@ export function ContextEvidenceView({
                           : ""}
                       {receipt.at ? " · " + receipt.at : ""}
                     </small>
+                    {(() => {
+                      const extra = receipt as typeof receipt & { selectionBasis?: unknown; purpose?: unknown };
+                      const fallback = receiptBasis?.get(receipt.skillId);
+                      const basis = selectionBasisLabel(extra.selectionBasis ?? fallback?.basis);
+                      const rawBasis = selectionBasisRaw(extra.selectionBasis ?? fallback?.basis);
+                      const purpose = selectionPurpose(extra.purpose ?? fallback?.purpose);
+                      if (!basis && !purpose) return null;
+                      return (
+                        <small className="crew-explain-selection" data-selection-basis={rawBasis ?? undefined}>
+                          {basis ? "Selection basis: " + basis : "Selection basis not reported"}
+                          {purpose ? " · Purpose: " + purpose : ""}
+                        </small>
+                      );
+                    })()}
                     <small>
                       {receipt.partial
                         ? "Partial read · the delivered body was capped, never a full delivery. The original stays at its source when accessible; open it there."

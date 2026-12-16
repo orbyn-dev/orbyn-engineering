@@ -96,4 +96,61 @@ export const crewRound16Frames = {
     steps: [],
     wait: 1600,
   },
+  // Round 20 / Plan E: K5-a skill inventory, K7-a attempt compare, K3-a selection basis (scenario crew-plan-e).
+  "crew-skill-inventory": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [click("button", "Session panel"), click("button", "Skill library changed", { prefix: true })],
+    wait: 1600,
+  },
+  "crew-skill-inventory-explain": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      click("button", "Skill library changed", { prefix: true }),
+    ],
+    wait: 1800,
+  },
+  "crew-skill-inventory-narrow": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    width: 420,
+    steps: [click("button", "Session panel"), click("button", "Skill library changed", { prefix: true })],
+    wait: 1600,
+  },
+  "crew-explain-attempts": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      { do: "scroll", selector: ".crew-explain-panel", top: 260 },
+    ],
+    wait: 1800,
+  },
+  "crew-explain-attempt-empty": {
+    route: "#/threads/t-approval",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+    ],
+    wait: 1800,
+  },
+  "crew-explain-selection-basis": {
+    route: "#/threads/t-done",
+    scenario: "crew-plan-e",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      { do: "scroll", selector: ".crew-explain-panel", top: 1640 },
+    ],
+    wait: 1800,
+  },
 };

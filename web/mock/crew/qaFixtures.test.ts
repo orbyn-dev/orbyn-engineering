@@ -244,3 +244,37 @@ describe("Round-18 QA gap: worker tool-groups", () => {
     expect(api.handle("GET", "/api/crew/threads/w-trace-replay-1/tool-groups").status).toBe(404);
   });
 });
+
+describe("Round-20 Plan E fixtures (crew-plan-e)", () => {
+  it("serves K5 inventory, K7 attempt history, K3 selected/receipts and provider compaction rows only on crew-plan-e", () => {
+    api.reset("crew-plan-e");
+    const view = api.handle("GET", "/api/crew/threads/t-done/session").body as unknown as {
+      skill_inventory?: { added: string[]; changed: string[]; removed: string[]; added_omitted: number; changed_omitted: number; inventory_complete: boolean; at: string; note: string };
+      workers: Array<{ bot_id: string; context?: { attempts?: Array<{ attempt_id: string; added_count: number; changed_count: number }>; history_complete?: boolean; attempts_omitted?: number } }>;
+    };
+    expect(view.skill_inventory).toMatchObject({ added: ["library:release-checklist"], changed: ["library:invoice-export", "device:csv-audit"], removed: [], changed_omitted: 1, inventory_complete: false });
+    const running = view.workers.find((worker) => worker.bot_id === "build")!;
+    expect(running.context?.attempts?.map((attempt) => attempt.attempt_id)).toEqual(["attempt-1", "attempt-2", "trace-replay-0", "attempt-4", "trace-replay-1"]);
+    expect(running.context).toMatchObject({ history_complete: false, attempts_omitted: 2 });
+    expect(running.context?.attempts?.[4]).toMatchObject({ added_count: 1, changed_count: 2 });
+
+    const events = api.events("w-trace-replay-1", 0);
+    const names = events.map((event) => event.event.type === "CUSTOM" ? event.event.name : event.event.type);
+    expect(names.filter((name) => name === "skill.loaded")).toHaveLength(4);
+    expect(names.filter((name) => name === "context.compacted")).toHaveLength(4);
+    const loaded = events.find((event) => event.event.type === "CUSTOM" && event.event.name === "skill.loaded")!;
+    expect(loaded.event.type === "CUSTOM" ? loaded.event.value : null).toMatchObject({ skill_id: "invoice-export", selection_basis: "explicit_profile", purpose: "Verify the invoice export against the recorded dates." });
+    expect(api.events("t-done", 0).some((event) => event.event.type === "CUSTOM" && event.event.name === "skill.inventory")).toBe(true);
+
+    api.reset("crew-plan-e");
+    const approval = api.handle("GET", "/api/crew/threads/t-approval/session").body as unknown as { workers: Array<{ bot_id: string; context?: { attempts?: unknown[]; history_complete?: boolean } }> };
+    expect(approval.workers.find((worker) => worker.bot_id === "build")?.context).toMatchObject({ attempts: [], history_complete: true });
+
+    // Existing scenarios stay untouched: no Plan E inventory/attempts/events.
+    api.reset("crew-goals");
+    const plain = api.handle("GET", "/api/crew/threads/t-done/session").body as unknown as { skill_inventory?: unknown; workers: Array<{ bot_id: string; context?: unknown }> };
+    expect(plain.skill_inventory).toBeUndefined();
+    expect(plain.workers.find((worker) => worker.bot_id === "build")?.context).toBeUndefined();
+    expect(api.events("w-trace-replay-1", 0).some((event) => event.event.type === "CUSTOM" && event.event.name === "skill.loaded")).toBe(false);
+  });
+});

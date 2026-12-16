@@ -19,6 +19,9 @@ import { contextEvidenceFromSession } from "./contextEvidence";
 import { ProgressReportCard } from "./ProgressReportCard";
 import { progressReportOf, type ProgressReport } from "./progressReport";
 import { skillEvidenceOf } from "./skillEvidence";
+import { skillInventoryOfEvents, type SkillInventoryChange } from "./skillInventory";
+import { ContextAttemptsCompare, contextAttemptsOf } from "./contextAttempts";
+import { fallbackSkillEvidence, receiptBasisOfEvents } from "./selectionBasis";
 import {
   trustedChildDuration,
   trustedChildState,
@@ -314,6 +317,7 @@ export function ExplainPanel({
   trusted = true,
   workerThreadId,
   sessionContext = null,
+  threadSkillInventory = null,
   questions = null,
 }: {
   botName: string;
@@ -328,6 +332,8 @@ export function ExplainPanel({
   workerThreadId?: string | null;
   /** The session view's service-attested context record for this worker, when the service reports one. */
   sessionContext?: SessionContext | null;
+  /** K5-a: the selected thread's latest skill inventory change (never merged from a worker). */
+  threadSkillInventory?: SkillInventoryChange | null;
   /** Recorded question rows attributed to this worker; null means the session view did not report any, [] means none. */
   questions?: readonly SessionQuestion[] | null;
 }) {
@@ -341,7 +347,19 @@ export function ExplainPanel({
     [sessionContext, rawContext],
   );
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
-  const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
+  const skills = useMemo(() => {
+    const parsed = skillEvidenceOf(evidenceEvents, workerThreadId ?? "");
+    if (parsed.receipts.length > 0 || parsed.unavailable.length > 0) return parsed;
+    // W4's shared parser may still reject selection_basis/purpose keys; the fallback keeps the
+    // receipt rows (and their basis/purpose) visible until it lands. Parsed rows win once present.
+    return (fallbackSkillEvidence(evidenceEvents, workerThreadId) ?? parsed) as typeof parsed;
+  }, [evidenceEvents, workerThreadId]);
+  const skillInventory = useMemo(
+    () => threadSkillInventory ?? skillInventoryOfEvents(evidenceEvents, workerThreadId),
+    [threadSkillInventory, evidenceEvents, workerThreadId],
+  );
+  const attemptsModel = useMemo(() => contextAttemptsOf(sessionContext), [sessionContext]);
+  const receiptBasis = useMemo(() => receiptBasisOfEvents(evidenceEvents, workerThreadId), [evidenceEvents, workerThreadId]);
   const report = useMemo(
     () => progressReportOf({ items, evidenceEvents, questions, live, cancelled }),
     [items, evidenceEvents, questions, live, cancelled],
@@ -380,7 +398,12 @@ export function ExplainPanel({
             ))}
           </div>
           <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
-            {tab === "context" ? <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills /> : null}
+            {tab === "context" ? (
+              <>
+                <ContextAttemptsCompare model={attemptsModel} />
+                <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills inventory={skillInventory} receiptBasis={receiptBasis} />
+              </>
+            ) : null}
             {tab === "questions" ? <QuestionsTab questions={questions} /> : null}
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} groups={toolGroups} /> : null}

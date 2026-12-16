@@ -10,6 +10,8 @@ export type Scenario =
   | "default"
   /** W3 Round-17 crash-loop held state: t-interrupted is held needs_person after repeated restarts (no automatic resume). */
   | "crew-crash-loop"
+  /** Round-20 Plan E UI fixtures: K5-a skill inventory, K7-a context attempts, K3-a selection basis, provider compaction rows. */
+  | "crew-plan-e"
   | "empty"
   | "first-run"
   | "no-skills"

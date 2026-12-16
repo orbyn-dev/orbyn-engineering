@@ -16,8 +16,12 @@ import {
   type EvidenceLevel,
   type EvidenceTone,
 } from "./evidenceFormat";
+import { selectedSkillsOf, type SelectedSkillRow } from "./contextSelection";
+export type { SelectedSkillRow };
 
 // ---------------------------------------------------------------- context inclusion
+
+
 
 export interface ContextSourceRow {
   key: string;
@@ -38,6 +42,9 @@ export interface ContextSourceRow {
   /** True when this instruction appears in the record's omitted list. */
   omitted: boolean;
   note: string | null;
+  /** K3-a: per-choice selection basis for a skills source (metadata only; no purpose here). */
+  selected?: SelectedSkillRow[];
+  selectedOmitted?: number;
 }
 
 export interface ContextEvidence {
@@ -203,6 +210,7 @@ function rawSourceRow(source: JsonValue, index: number): ContextSourceRow | null
   }
   if (kind === "skills") {
     const inventoryComplete = body.inventory_complete !== false;
+    const { selected, omitted: selectedOmitted } = selectedSkillsOf(body);
     return {
       ...base,
       kind: "skills",
@@ -210,6 +218,8 @@ function rawSourceRow(source: JsonValue, index: number): ContextSourceRow | null
       name: "Selected skills" + (count !== null ? " · " + count : ""),
       origin: "Skill inventory",
       detail: "Selected by Orbyn" + (required.length > 0 ? " · required: " + required.slice(0, 5).join(", ") + (required.length > 5 ? " +" + (required.length - 5) : "") : "") + (inventoryComplete ? "" : " · inventory incomplete; a prior inventory is kept for comparison only") + ". A catalog entry shows availability; loading is a separate operation and use is never claimed.",
+      ...(selected.length > 0 ? { selected } : {}),
+      ...(selectedOmitted > 0 ? { selectedOmitted } : {}),
     };
   }
   if (kind === "monitoring") {
@@ -391,12 +401,15 @@ function sessionSourceRow(
     };
   }
   if (kind === "skills") {
+    const { selected, omitted: selectedOmitted } = selectedSkillsOf(source as unknown as Record<string, unknown>);
     return {
       ...base,
       key: "skills:" + index,
       name: "Selected skills" + (count !== null ? " · " + count : ""),
       origin: "Skill inventory",
       detail: "Selected by Orbyn" + (required.length > 0 ? " · required: " + required.slice(0, 5).join(", ") + (required.length > 5 ? " +" + (required.length - 5) : "") : "") + ". A catalog entry shows availability; loading is a separate operation and use is never claimed.",
+      ...(selected.length > 0 ? { selected } : {}),
+      ...(selectedOmitted > 0 ? { selectedOmitted } : {}),
     };
   }
   if (kind === "monitoring") {
@@ -555,6 +568,8 @@ export function contextEvidenceFromSession(
         required: row.required.length > 0 ? row.required : match.required,
         included: row.included ?? match.included,
         note: row.note ?? match.note,
+        ...(match.selected && match.selected.length > 0 ? { selected: match.selected } : {}),
+        ...(match.selectedOmitted ? { selectedOmitted: match.selectedOmitted } : {}),
       };
     }
     if (row.kind === "context") {
