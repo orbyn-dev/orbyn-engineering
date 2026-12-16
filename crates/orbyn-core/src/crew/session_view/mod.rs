@@ -25,6 +25,7 @@ mod jobs;
 mod monitor;
 mod motion;
 mod notices;
+mod questions;
 mod redistribute;
 mod tasks;
 mod workers;
@@ -38,6 +39,7 @@ pub(crate) use monitor::{
     PlanHealth, ProgressScan, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
 };
 use notices::f3_f4_f5_notices;
+use questions::question_outline;
 #[allow(unused_imports)]
 pub(crate) use redistribute::{Redistribution, eligible_work, role_label};
 use tasks::step_passed;
@@ -461,6 +463,7 @@ impl Core {
                     .map(Vec::as_slice)
                     .unwrap_or(&[]),
             ),
+            questions: question_outline(self, thread_id, &threads_to_read, &task_workers),
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,

@@ -2,6 +2,7 @@
 
 mod monitor;
 mod monitoring;
+mod questions;
 mod recovery;
 mod verification;
 mod view;
