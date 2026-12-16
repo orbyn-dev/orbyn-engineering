@@ -1,9 +1,10 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import "./todos.css";
 
 export interface TodoStep {
   text: string;
-  status: string | null;
+  status?: string | null;
 }
 
 export type TodoState = "completed" | "in_progress" | "pending" | "failed" | "stopped";
@@ -17,7 +18,7 @@ const STATE_LABEL: Record<TodoState, string> = {
 };
 
 /** One to-do state, with the completed flag winning over a stale provider status. */
-export function todoStateOf(step: { text: string; status: string | null; completed?: boolean }): TodoState {
+export function todoStateOf(step: { text: string; status?: string | null; completed?: boolean }): TodoState {
   if (step.completed === true || step.status === "completed") return "completed";
   if (step.status === "in_progress") return "in_progress";
   if (step.status === "failed") return "failed";
@@ -56,7 +57,7 @@ export function ToDoDock({ steps, title = "To-dos" }: { steps: readonly TodoStep
       >
         <b>{title}</b>
         <span className="crew-todo-summary" aria-live="polite">{todoSummary(steps)}</span>
-        <span className="chev" aria-hidden="true">{expanded ? "⌄" : "⌃"}</span>
+        <span className="chev" aria-hidden="true">{expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}</span>
       </button>
       {expanded ? (
         <ul className="crew-todo-list" aria-label={title + " in source order"}>

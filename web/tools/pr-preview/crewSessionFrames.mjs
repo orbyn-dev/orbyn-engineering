@@ -4,30 +4,59 @@
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const after = (hour, minute, second = 0) => new Date(2026, 11, 16, hour, minute, second).toISOString();
 
+const planSteps = [
+  { title: "Read the dialog code and keyboard fixture", status: "completed" },
+  { title: "Audit the current focus order", status: "completed" },
+  { title: "Map Escape and close behaviour", status: "completed" },
+  { title: "Add the focus trap to the settings dialog", status: "in_progress" },
+  { title: "Update the keyboard handler for Escape", status: "pending" },
+  { title: "Verify Escape returns focus to the trigger", status: "pending" },
+  { title: "Check the narrow dialog layout", status: "pending" },
+  { title: "Run the keyboard fixture for the current revision", status: "pending" },
+  { title: "Compare with the settings dialog", status: "pending" },
+  { title: "Report evidence and open questions to Chief", status: "pending" },
+];
+
 const sessionFixture = {
   thread_id: "t-approval",
   project_id: "p-app",
   generated_at: minutesAgo(0),
-  environment: { project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef0123456789" },
+  goal_acceptance: "Escape closes the dialog and returns focus to the trigger.",
+  environment: {
+    project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef0123456789",
+    goal_state: "active", execution_host: "local_service", execution_host_os: "macos",
+    runtime_engine: "claude", runtime_name: "Claude Code", runtime_version: "2.1.0", runtime_tier: "native", runtime_installed: true,
+    profile_kind: "native",
+  },
   workers: [
     {
       bot_id: "review", bot_name: "U3", role: "reviewer", group: "attention", status_label: "Needs permission",
       queue_depth: 0, source: "channel", last_activity_at: minutesAgo(2), worker_thread_id: "w-review", task_id: "T-keyboard",
+      attempt_id: "T-keyboard", attempt_number: 1, approval_id: "approval-keyboard-7", failure_event_id: "w-review:7",
+      last_known_at: minutesAgo(2), plan: [{ text: "Read the keyboard fixture", status: "in_progress" }], plan_revision: 1,
     },
     {
       bot_id: "build", bot_name: "U2", role: "builder", group: "running", status_label: "Working",
       queue_depth: 0, source: "channel", context_percent: 51, cumulative_tokens: 5800000, mode: "supervised",
       last_activity_at: minutesAgo(1), worker_thread_id: "w-build", task_id: "T-controls",
+      attempt_id: "T-controls", attempt_number: 2, elapsed_secs: 720,
+      plan: planSteps, plan_revision: 3, plan_updated_at: minutesAgo(1), last_known_at: minutesAgo(1),
+      verified_result: false, candidate_revision: "e421c7abcdef0123456789",
     },
     {
       bot_id: "research", bot_name: "U4", role: "researcher", group: "waiting", status_label: "Waiting for U2",
       queue_depth: 0, source: "channel", last_activity_at: minutesAgo(8), worker_thread_id: "w-research",
+      last_known_at: minutesAgo(8),
     },
   ],
   shared_tasks: [
     {
       id: "T-controls", title: "Shared controls", kind: "work", state: "in_progress", depends_on: [], blocked_by: [],
       owner_bot_id: "build", owner_bot_name: "U2", verification: "pending",
+      brief: "Make the notification controls shared with the team, with keyboard access.",
+      write_scope: ["src/features/settings/**", "src/features/notifications/**"], planned_role: "builder", planned_owner: "U2",
+      task_revision: "rev-12", candidate_revision: "e421c7abcdef0123456789",
+      acceptance_checks: ["npm test -- keyboard", "npm run lint"],
       attempts: [
         {
           task_id: "T-controls", bot_id: "build", bot_name: "U2", state: "running",
@@ -36,7 +65,7 @@ const sessionFixture = {
         },
       ],
     },
-    { id: "T-keyboard", title: "Keyboard check", kind: "check", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
+    { id: "T-keyboard", title: "Keyboard check", kind: "check", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", planned_role: "tester", acceptance_checks: ["npm test -- keyboard"], attempts: [] },
     { id: "T-focus", title: "Focus order review", kind: "review", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
     { id: "T-escape", title: "Escape behaviour review", kind: "review", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
     { id: "T-integrate", title: "Integration", kind: "work", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
@@ -59,6 +88,10 @@ const sessionFixture = {
     ...Array.from({ length: 2 }, (_, index) => ({
       task_id: "job-f" + index, kind: "shell", title: "lint workspace " + (index + 1), state: "failed",
       started_at: minutesAgo(40 + index), ended_at: minutesAgo(39 + index), elapsed_secs: 12, stoppable: false, worker_thread_id: null,
+      exit_code: index === 0 ? 1 : 2,
+      failure_reason: index === 0 ? "vitest: settings.spec.ts expected Escape to return focus" : "eslint: 2 errors in settings.ts",
+      output_available: index === 0,
+      output_tail: index === 0 ? "FAIL src/settings.spec.ts\n  Escape returns focus to the trigger\n  expected: trigger, received: dialog" : null,
     })),
     { task_id: "job-s0", kind: "shell", title: "fixture upload", state: "stopped", started_at: minutesAgo(50), ended_at: minutesAgo(47), elapsed_secs: 180, stoppable: false, worker_thread_id: null },
   ],
@@ -105,19 +138,6 @@ const workerThreadFixture = {
   },
 };
 
-const planSteps = [
-  { title: "Read the dialog code and keyboard fixture", status: "completed" },
-  { title: "Audit the current focus order", status: "completed" },
-  { title: "Map Escape and close behaviour", status: "completed" },
-  { title: "Add the focus trap to the settings dialog", status: "in_progress" },
-  { title: "Update the keyboard handler for Escape", status: "pending" },
-  { title: "Verify Escape returns focus to the trigger", status: "pending" },
-  { title: "Check the narrow dialog layout", status: "pending" },
-  { title: "Run the keyboard fixture for the current revision", status: "pending" },
-  { title: "Compare with the settings dialog", status: "pending" },
-  { title: "Report evidence and open questions to Chief", status: "pending" },
-];
-
 const runEvent = (seq, event) => ({
   seq, thread_id: "w-build", run_id: "run-1", ts: after(10, 5 + Math.floor(seq / 4), seq % 60), event,
 });
@@ -140,8 +160,8 @@ const workerEvents = [
     value: {
       schema: 1, worker: "w-build", attempt: "run-1", task: "T-controls", engine: "claude",
       sources: [
-        { kind: "instructions", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available" },
-        { kind: "instructions", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available" },
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available", included: true },
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available", included: true },
         { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", bytes: 1600, evidence: "included_by_orbyn", included: true },
         { kind: "brief", origin: "crew", version: "7e0a00000000000092f1", bytes: 900, evidence: "included_by_orbyn" },
         { kind: "skills", origin: "skills_inventory", version: "0d3f0000000000008b64", count: 12, inventory_complete: true, evidence: "selected", required: ["orbyn-ui-design"] },
@@ -154,7 +174,22 @@ const workerEvents = [
   }),
   runEvent(14, { type: "CUSTOM", name: "context.compacting", value: { trigger: "auto" } }),
   runEvent(15, { type: "CUSTOM", name: "context.compacted", value: { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 } }),
-  runEvent(16, { type: "RUN_FINISHED", threadId: "w-build", runId: "run-1", outcome: { type: "success" } }),
+  runEvent(16, {
+    type: "CUSTOM", name: "skill.loaded",
+    value: {
+      skill_id: "orbyn-ui-design", source: "library", digest: "a".repeat(64), library_revision: "b".repeat(40),
+      file: "SKILL.md", original_digest: "a".repeat(64), original_bytes: 4200, delivered_bytes: 4200, truncated: false, pinned: true,
+    },
+  }),
+  runEvent(17, {
+    type: "CUSTOM", name: "skill.loaded",
+    value: {
+      skill_id: "how", source: "device", digest: "d".repeat(64), library_revision: null,
+      file: "references/guide.md", original_digest: "e".repeat(64), original_bytes: 12000, delivered_bytes: 1800, truncated: true, pinned: true,
+    },
+  }),
+  runEvent(18, { type: "CUSTOM", name: "skill.unavailable", value: { skill_id: "review", source: "library", file: "SKILL.md", reason: "revoked", pinned: true } }),
+  runEvent(19, { type: "RUN_FINISHED", threadId: "w-build", runId: "run-1", outcome: { type: "success" } }),
 ];
 
 const sessionRoute = { route: "**/api/crew/threads/t-approval/session", json: sessionFixture };

@@ -169,6 +169,8 @@ const DEFINITIONS: &[Definition] = defs![
     "disabled_engines" Kind::List, [], true;
     "provider_instances" Kind::List, [], false;
     "provider_account_defaults" Kind::Object, {}, false;
+    "provider_role_defaults" Kind::Object, {}, true;
+    "provider_executable_overrides" Kind::Object, {}, false;
     "crew_digest" Kind::Object, {"time": "17:00"}, false;
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
@@ -178,6 +180,9 @@ const DEFINITIONS: &[Definition] = defs![
 
 /// Which path Claude runs take: `sdk` (the engine host, the default) or `cli`. Read at each run's start.
 pub(crate) const CLAUDE_ENGINE_PATH: &str = "claude_engine_path";
+/// Global preference: connection id (base engine or provider instance id) -> executable path.
+/// Service-owned: written only through the executable route after validation and reasoning.
+pub(crate) const EXECUTABLE_OVERRIDES: &str = "provider_executable_overrides";
 
 /// The daily digest's send time (issue #806): a Person route stores it, and the Crew watch reads it.
 pub(crate) const CREW_DIGEST: &str = "crew_digest";
@@ -196,6 +201,8 @@ const SERVICE_OWNED: &[&str] = &[
     "default_theme_set_at",
     CREW_BACKTEST_SETTINGS,
     "provider_account_defaults",
+    "provider_role_defaults",
+    "provider_executable_overrides",
 ];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.

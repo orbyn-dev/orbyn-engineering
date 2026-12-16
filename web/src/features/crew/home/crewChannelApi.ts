@@ -10,6 +10,8 @@ import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
 import type { ThreadPostDecision } from "../../../generated/ThreadPostDecision";
 import type { ThreadPostRequest } from "../../../generated/ThreadPostRequest";
+import type { ThreadSessionView } from "../../../generated/ThreadSessionView";
+import { useConnection } from "../../../product/state/connection";
 
 export type {
   CrewGlobalSettings,
@@ -419,4 +421,33 @@ export function subscribeThreadChannel(
     stopActive?.();
     stopActive = undefined;
   };
+}
+
+export type ThreadSessionRead =
+  | { status: "ok"; data: ThreadSessionView }
+  | { status: "unavailable" };
+
+/**
+ * Best-effort thread-scoped session view used by presence/motion reads. Unavailable when Crew
+ * Preview is off or the read fails; never throws into a poll.
+ */
+export async function readCrewThreadSessionSafe(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ThreadSessionRead> {
+  if (!useConnection.getState().crewPreview) return { status: "unavailable" };
+  try {
+    return {
+      status: "ok",
+      data: await request<ThreadSessionView>(
+        "GET",
+        `/api/crew/threads/${q(threadId)}/session`,
+        undefined,
+        signal,
+        { share: true },
+      ),
+    };
+  } catch {
+    return { status: "unavailable" };
+  }
 }

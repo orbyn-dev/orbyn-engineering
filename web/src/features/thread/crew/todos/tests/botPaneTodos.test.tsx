@@ -110,7 +110,7 @@ describe("BotSessionPanel execution view", () => {
         wire(6, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
         wire(7, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "Focus order audited; the dialog opens on the trigger." }),
         wire(8, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
-        wire(9, { type: "CUSTOM", name: "context.injection", value: { attempt: "run-1", sources: [{ kind: "instructions", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", evidence: "available", state: "available" }, { kind: "provider", origin: "claude", evidence: "unknown" }], instructions: { complete: true } } }),
+        wire(9, { type: "CUSTOM", name: "context.injection", value: { schema: 1, worker: "worker-t-1", attempt: "run-1", sources: [{ kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", evidence: "available", state: "available" }, { kind: "provider", origin: "claude", evidence: "unknown" }], instructions: { complete: true } } }),
         wire(10, { type: "RUN_FINISHED", threadId: "worker-t-1", runId: "run-1", outcome: { type: "success" } }),
       ]);
     });
@@ -137,9 +137,57 @@ describe("BotSessionPanel execution view", () => {
     expect(explain).toHaveTextContent("Context · 2 sources");
     await user.click(explain);
     expect(screen.getByText("AGENTS.md")).toBeInTheDocument();
-    expect(screen.getByText(/Context unavailable · the provider owns its prompt/)).toBeInTheDocument();
+    expect(screen.getByText(/Context unavailable · provider did not report context/)).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Outline" }));
     expect(screen.getByText(/First question · Focus the dialog on open\./)).toBeInTheDocument();
     expect(screen.getByText("Answered")).toBeInTheDocument();
+  });
+
+  it("uses the session-view worker plan for its to-dos and shows attempt, elapsed and verification fields", async () => {
+    const richView = {
+      ...sessionView,
+      workers: [{
+        ...sessionView.workers[0],
+        attempt_id: "a2",
+        attempt_number: 2,
+        elapsed_secs: 720,
+        plan: [
+          { text: "Read the dialog code", status: "completed" },
+          { text: "Add the focus trap", status: "pending" },
+        ],
+        plan_revision: 2,
+        verified_result: true,
+        candidate_revision: "e421c7abcdef",
+        last_known_at: new Date(2026, 11, 16, 10, 41).toISOString(),
+      }],
+    };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "/api/crew/threads/thread-main/session") return new Response(JSON.stringify(richView), { status: 200 });
+      return base(input, init);
+    }));
+    let handlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, captured) => {
+      handlers = captured;
+      captured.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValue({
+      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
+      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
+      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
+      active_run: null, last_run_state: "completed",
+    } as Thread);
+    render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
+    act(() => {
+      handlers?.onEvents([wire(1, { type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan", content: { steps }, replace: null })]);
+    });
+    // The session-view worker plan wins over the transcript's ten-item plan activity.
+    expect(await screen.findByRole("button", { name: /To-dos · 1 complete · 1 pending/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /3 complete · 1 in progress · 6 pending/ })).toBeNull();
+    await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
+    expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
+    expect(screen.getByText(/Elapsed 12 min · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
   });
 });

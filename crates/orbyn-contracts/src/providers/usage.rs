@@ -346,6 +346,77 @@ pub struct UsageRequestPage {
 }
 
 wire! {
+/// One session's (thread's) readings, aggregated from its effective request rows. Context
+/// occupancy is the thread's current prompt fill and is separate from cumulative usage.
+pub struct UsageSessionRow {
+    pub thread_id: String,
+    pub project_id: String,
+    pub title: String,
+    /// Crew bot name when the thread is a Crew worker.
+    #[serde(default)]
+    pub bot: Option<String>,
+    /// Engine families with billable requests in this session, joined with `, `.
+    pub engine: String,
+    /// Connection or account aliases with billable requests, joined with `, `.
+    pub account: String,
+    /// Engine session ids observed for the session, joined with `, `.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// Distinct turns (runs) with billable request rows; `null` when the session has runs
+    /// but no request-level usage (so turns are unknown rather than zero).
+    #[serde(default)]
+    pub turns: Option<u32>,
+    /// Completed steps: one per effective billable request row; `null` when unknown.
+    #[serde(default)]
+    pub steps: Option<u32>,
+    /// Tokens across every billable request so far, including cache reads and output; `null`
+    /// when no request reported a total.
+    #[serde(default)]
+    pub cumulative_tokens: Option<u64>,
+    #[serde(default)]
+    pub uncached_input_tokens: Option<u64>,
+    #[serde(default)]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default)]
+    pub cache_write_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+    /// Cache reads ÷ (uncached input + cache reads + cache writes) over the known rows.
+    #[serde(default)]
+    pub cache_hit: Option<f64>,
+    /// Billable requests whose token split was unknown; their totals still count when reported.
+    pub unknown_requests: u32,
+    /// Timed output tokens ÷ matching decode seconds, from the first and last cumulative
+    /// snapshot of a run; `null` when no run carries timing evidence.
+    #[serde(default)]
+    pub speed_tokens_per_second: Option<f64>,
+    /// Current context occupancy from the thread's latest usage reading; current, not cumulative.
+    #[serde(default)]
+    pub context_used_tokens: Option<u64>,
+    #[serde(default)]
+    pub context_window_tokens: Option<u64>,
+    #[serde(default)]
+    pub context_percent: Option<f64>,
+    /// Latest request time, or the latest run start when no request row exists.
+    pub last_at: String,
+    /// The thread has not started: measured zero turns and tokens, not missing data.
+    pub measured_zero: bool,
+    /// The thread has runs but no billable usage was reported; readings stay Unknown, not zero.
+    pub unknown: bool,
+}
+}
+
+wire! {
+/// `GET /api/usage/sessions`: per-session cumulative usage, context occupancy and timing.
+pub struct UsageSessionPage {
+    pub sessions: Vec<UsageSessionRow>,
+    /// Coverage caveats for the listed sessions (overlaps, unknown splits, unavailable timing).
+    #[serde(default)]
+    pub coverage: Vec<String>,
+}
+}
+
+wire! {
 pub struct DeviceUsageSummary {
     pub device_id: String,
     pub device_name: String,

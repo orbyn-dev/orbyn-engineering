@@ -5,6 +5,8 @@ import { EngineHostBanner } from "../../engineHost/HostCard";
 import { ConfirmDialog, Dialog } from "../../../../ui/Dialog";
 import { NativeButton } from "../../../../ui/native";
 import type { EngineStatus } from "../../../../api/types";
+import type { ProviderExecutableView } from "../../../../generated/ProviderExecutableView";
+import { useAsync } from "../../../../lib/useAsync";
 import { useEngineCapabilities } from "../../../../product/engines/readiness";
 import { useEngineModels, useModelStore } from "../../../../product/state/modelStore";
 import { navigate } from "../../../../product/state/route";
@@ -15,6 +17,7 @@ import { BehaviorArea } from "./areas/providerBehaviorArea";
 import { ConfigArea } from "./areas/providerConfigArea";
 import { ConnectionsArea } from "./areas/providerConnectionsArea";
 import { ModelsArea } from "./areas/providerModelsArea";
+import { ExecutableNotice, LocateDialog } from "./providerExecutable";
 import { RuntimeArea } from "./providerRuntimeArea";
 import { RuntimeExtras } from "./providerRuntimeExtras";
 import { UsageArea } from "./areas/providerUsageArea";
@@ -121,53 +124,6 @@ function RepairDialog({ onClose, onDone, onRecheck }: { onClose(): void; onDone(
   );
 }
 
-function LocateDialog({ engine, record, onClose, onConnections, onAddProvider, onRecheck }: {
-  engine: EngineStatus;
-  record: ReadinessRecord | null;
-  onClose(): void;
-  onConnections(): void;
-  onAddProvider(): void;
-  onRecheck(): void;
-}) {
-  const family = familyOf(engine);
-  return (
-    <Dialog
-      title="Locate executable"
-      onClose={onClose}
-      footer={<>
-        <NativeButton data-dialog-focus onClick={onClose}>Close</NativeButton>
-        <NativeButton onClick={onConnections}>Open Connections</NativeButton>
-        <NativeButton onClick={onAddProvider}>Add provider</NativeButton>
-        <NativeButton variant="primary" onClick={onRecheck}>Recheck</NativeButton>
-      </>}
-    >
-      <p>
-        Orbyn can’t save a chosen executable for {engine.name} from this screen yet. This service has no per-provider executable path
-        setting, so discovery keeps using the executable it finds and never silently switches paths.
-      </p>
-      <div className="pw-box">
-        <b>What Orbyn reads today</b>
-        <p>
-          Executable: {record?.runtime.path ? shortenHome(record.runtime.path) : engine.path ? shortenHome(engine.path) : "not reported"} ·
-          Runtime source: {record?.runtime.source ?? "not read yet"}. A path override that breaks should be explained with alternatives;
-          Orbyn never silently changes it.
-        </p>
-      </div>
-      <p>What you can do today:</p>
-      <ul className="pw-key-list">
-        {family === "claude" ? <li>Claude Code has a Claude path setting (Claude (SDK) or Claude (CLI)) under Connections.</li> : null}
-        {family === "antigravity" ? <li>Antigravity uses its app or Orbyn’s managed runtime; open Connections to install or configure it.</li> : null}
-        <li>Add a named account with a chosen executable under Connections → Add an account, or add a custom adapter from the provider index.</li>
-        <li>Recheck after changing anything outside Orbyn; no restart is needed for a recheck.</li>
-      </ul>
-      <p className="pw-muted">
-        Needed endpoint: a per-provider executable override (for example PUT /api/engines/:id/executable with a validated path and a
-        readiness record that reports the chosen source and explains a broken override).
-      </p>
-    </Dialog>
-  );
-}
-
 export function ProviderPage(props: ProviderPageProps) {
   const {
     engines, engine, instances, store, offline, tab, signInToken, onTab, headingRef, onAddProvider, onEditInstance, onAddAccount,
@@ -176,6 +132,12 @@ export function ProviderPage(props: ProviderPageProps) {
   const { record, checking, error: readinessError, refresh } = useReadiness(engine);
   const { entry } = useEngineCapabilities(engine.id);
   const models = useEngineModels(engine.id);
+  const executable = useAsync<ProviderExecutableView>(
+    `provider-executable:${engine.id}`,
+    (signal) => api.providerExecutable(engine.id, signal),
+    { fresh: true },
+  );
+  const executableChanged = () => { executable.reload(); void refreshEngines(); void recheck(); };
   const limited = isCustomAdapter(engine);
   const family = familyOf(engine);
   const status = readinessStatus(record, { limited, loading: checking && !record, error: readinessError !== null, offline, engine });
@@ -260,12 +222,6 @@ export function ProviderPage(props: ProviderPageProps) {
   if (tab === "Usage") {
     headerActions.push(<NativeButton key="refresh-usage" size="sm" busy={usage.refreshing} onClick={usage.refresh}>Refresh usage</NativeButton>);
   }
-  if (tab === "Connections" && family === "opencode") {
-    headerActions.push(<NativeButton key="test" size="sm" disabled title="Test connection isn’t available from this service yet">Test connection</NativeButton>);
-  }
-  if (tab === "Config") {
-    headerActions.push(<NativeButton key="reset" size="sm" disabled title="Profile editing isn’t available from this service yet">Reset to Orbyn defaults</NativeButton>);
-  }
   headerActions.push(<NativeButton key="recheck" size="sm" busy={checking} onClick={() => void recheck()}>Recheck</NativeButton>);
   if (acts.includes("repair") || repair) {
     headerActions.push(<NativeButton key="repair" size="sm" variant="primary" onClick={() => setDialog("repair")}>Repair Orbyn</NativeButton>);
@@ -307,6 +263,9 @@ export function ProviderPage(props: ProviderPageProps) {
         })}
       </div>
       <div className="pw-panel" role="tabpanel" id={`pw-panel-${tab}`} aria-labelledby={`pw-tab-${tab}`}>
+        {tab === "Runtime" ? (
+          <ExecutableNotice engine={engine} view={executable.data} loading={executable.status === "loading"} error={executable.error?.message ?? null} onLocate={() => setDialog("locate")} />
+        ) : null}
         {tab === "Runtime" ? (
           <RuntimeArea
             engine={engine}
@@ -375,7 +334,7 @@ export function ProviderPage(props: ProviderPageProps) {
           />
         ) : null}
         {tab === "Config" ? (
-          <ConfigArea engine={engine} matrix={entry} onOpenStates={onOpenStates} onOpenShared={() => onOpenShared(engine.id)} />
+          <ConfigArea engine={engine} engines={engines} matrix={entry} onOpenStates={onOpenStates} onOpenShared={() => onOpenShared(engine.id)} />
         ) : null}
         {tab === "Usage" ? (
           <UsageArea engine={engine} matrix={entry} record={record} usage={usage} />
@@ -385,11 +344,11 @@ export function ProviderPage(props: ProviderPageProps) {
       {dialog === "locate" ? (
         <LocateDialog
           engine={engine}
-          record={record}
+          view={executable.data}
+          loading={executable.status === "loading"}
           onClose={() => setDialog(null)}
-          onConnections={() => { setDialog(null); onTab("Connections"); }}
-          onAddProvider={() => { setDialog(null); onAddProvider(); }}
-          onRecheck={() => { setDialog(null); void recheck(); }}
+          onChanged={executableChanged}
+          onRecheck={() => void recheck()}
         />
       ) : null}
       {dialog === "remove" ? (

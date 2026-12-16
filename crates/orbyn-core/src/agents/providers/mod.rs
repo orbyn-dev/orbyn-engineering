@@ -1,7 +1,9 @@
+pub(crate) mod behavior;
 pub mod capabilities;
 pub(crate) mod config_ownership;
 pub(crate) mod connections;
 pub(crate) mod defaults;
+pub(crate) mod executable;
 pub(crate) mod instance_store;
 pub mod permission_modes;
 pub mod provider_facts;

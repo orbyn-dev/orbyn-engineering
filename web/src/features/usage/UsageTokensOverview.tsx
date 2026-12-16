@@ -196,6 +196,7 @@ export function UsageTokensOverview({
           <button type="button" className="usage-tab-link" onClick={() => onTab("cost")}>Cost</button>
           <button type="button" className="usage-tab-link" onClick={() => onTab("limits")}>Limits</button>
           <button type="button" className="usage-tab-link" onClick={() => onTab("billing")}>Account billing</button>
+          <button type="button" className="usage-tab-link" onClick={() => onTab("session")}>Session breakdown</button>
         </div>
       </div>
       {notes.length > 0 ? (

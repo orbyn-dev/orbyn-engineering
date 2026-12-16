@@ -77,6 +77,8 @@ export {
   resolveCrewSubagentBot,
   useBotSessionFocus,
   type BotFaceProps,
+  type BotReaction,
+  type BotReactionKind,
   type BotRole,
   type BotRoleMeta,
   type BotSessionFocusStore,

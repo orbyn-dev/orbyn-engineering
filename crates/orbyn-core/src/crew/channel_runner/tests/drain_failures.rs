@@ -416,23 +416,13 @@ async fn bot_item_override_with_no_valid_selection_fails_instead_of_silently_def
     // The profile bot is Default; the queued item overrides effort to High with no catalog match.
     let profile_bot = test_bot(BotEffort::Default);
     let profile = core
-        .crew_save_project_profile(
-            &project.id,
-            test_profile(&project.id, profile_bot.clone()),
-        )
+        .crew_save_project_profile(&project.id, test_profile(&project.id, profile_bot.clone()))
         .await
         .unwrap();
     let override_bot = test_bot(BotEffort::High);
     core.crew
         .channels
-        .dispatch_bot_delegation(
-            &thread.id,
-            &profile,
-            &override_bot,
-            "t-1",
-            Vec::new(),
-            0,
-        )
+        .dispatch_bot_delegation(&thread.id, &profile, &override_bot, "t-1", Vec::new(), 0)
         .unwrap();
     core.drain_project_queues(&project.id).await;
     let (failed_count, last_error) = wait_for_drained_failures(&core, &thread.id, 1).await;

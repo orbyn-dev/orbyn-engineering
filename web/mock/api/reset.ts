@@ -2,6 +2,7 @@ import * as fixtures from "../fixtures.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
 import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providers/providerWorkspace.ts";
+import { resetProviderWorkspaceState } from "../providers/workspaceConfig.ts";
 import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan } from "../sessionPlans.ts";
 import type { MockContext } from "./state.ts";
@@ -12,6 +13,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     for (const timer of ctx.timers) clearTimeout(timer);
     ctx.timers.clear();
     ctx.scenario = next;
+    resetProviderWorkspaceState(ctx, next);
     ctx.accountMock.reset(next === "account");
     ctx.crewMock.reset(next);
     ctx.crewBriefMock.reset();

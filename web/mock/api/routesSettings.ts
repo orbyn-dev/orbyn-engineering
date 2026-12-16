@@ -47,6 +47,11 @@ export function seedInstanceSecret(ctx: MockContext, id: string, key: string): v
   instanceSecretsFor(ctx, id).add(key);
 }
 
+/** The saved secret key names for one provider instance, for the binding mock. */
+export function instanceSecretKeyNames(ctx: MockContext, id: string): string[] {
+  return [...instanceSecretsFor(ctx, id)].sort();
+}
+
 const VALID_SECRET_KEY = /^[A-Z_][A-Z0-9_]{0,127}$/;
 
 interface MockAcpAgentState {

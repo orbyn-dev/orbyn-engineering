@@ -208,7 +208,9 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
                   </div>
                 ))}
               </dl>
-              <p className="crew-sp-note">Execution host and runtime are not reported by the session view yet; they stay Unknown.</p>
+              {environmentRows(env).some((row) => row.missing) ? (
+                <p className="crew-sp-note">Unreported host, runtime or profile facts stay Unknown; the session view never guesses them.</p>
+              ) : null}
             </SpSection>
 
             {view.workers.length > 0 ? (
@@ -231,6 +233,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
                   rows={fold.tasks.rows}
                   tasks={view.shared_tasks}
                   goal={goal}
+                  goalAcceptance={view.goal_acceptance ?? null}
                   expandedTaskId={expandedTaskId}
                   onToggleTask={setExpandedTaskId}
                   onOpenBot={openBot}
@@ -270,7 +273,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
 
             <SpSection label="Deliverables">
               <p className="crew-sp-note">
-                Unavailable · the session view does not report explicit deliverables yet. A deliverable will name the producing bot, its revision, and whether the file moved, is missing or changed since verification.
+                Unavailable · this service version has no deliverables store or selection model yet, so none are claimed. A deliverable will name the producing bot, its revision, and whether the file moved, is missing or changed since verification.
               </p>
             </SpSection>
           </>

@@ -16,6 +16,7 @@ export function TaskSection({
   rows,
   tasks,
   goal,
+  goalAcceptance,
   expandedTaskId,
   onToggleTask,
   onOpenBot,
@@ -23,6 +24,7 @@ export function TaskSection({
   rows: readonly TaskRow[];
   tasks: readonly SessionTask[];
   goal: CrewGoal | null;
+  goalAcceptance?: string | null;
   expandedTaskId: string | null;
   onToggleTask: (taskId: string | null) => void;
   onOpenBot: (botId: string) => void;
@@ -50,7 +52,7 @@ export function TaskSection({
               </span>
             </button>
             {open ? (
-              <TaskDetail task={row.task} tasks={tasks} goal={goal} onOpenBot={onOpenBot} />
+              <TaskDetail task={row.task} tasks={tasks} goal={goal} goalAcceptance={goalAcceptance} onOpenBot={onOpenBot} />
             ) : null}
           </div>
         );
@@ -63,14 +65,16 @@ function TaskDetail({
   task,
   tasks,
   goal,
+  goalAcceptance,
   onOpenBot,
 }: {
   task: SessionTask;
   tasks: readonly SessionTask[];
   goal: CrewGoal | null;
+  goalAcceptance?: string | null;
   onOpenBot: (botId: string) => void;
 }) {
-  const detail = taskDetailModel(task, tasks, goal);
+  const detail = taskDetailModel(task, tasks, goal, goalAcceptance);
   const reading = detail.verification;
   return (
     <div className="crew-sp-task-detail" aria-label={"Shared task " + detail.title}>
@@ -87,9 +91,19 @@ function TaskDetail({
           <dt>Planned owner</dt>
           <dd>{detail.plannedOwner ?? "Unavailable"}</dd>
         </div>
+        {detail.plannedRole ? (
+          <div>
+            <dt>Planned role</dt>
+            <dd>{detail.plannedRole}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>Actual owner</dt>
           <dd>{detail.actualOwner ?? "No owner recorded"}</dd>
+        </div>
+        <div>
+          <dt>Write scope</dt>
+          <dd>{detail.writeScope.length > 0 ? detail.writeScope.join(", ") : "Not recorded"}</dd>
         </div>
         <div>
           <dt>Blocked by</dt>
@@ -97,17 +111,44 @@ function TaskDetail({
         </div>
         <div>
           <dt>Task revision</dt>
-          <dd>Unavailable</dd>
+          <dd>{detail.taskRevision ?? "Unavailable"}</dd>
         </div>
+        <div>
+          <dt>Git candidate</dt>
+          <dd>{detail.gitCandidate ?? "Unavailable"}</dd>
+        </div>
+        {task.brief ? (
+          <div>
+            <dt>Brief source</dt>
+            <dd>Latest attempt brief</dd>
+          </div>
+        ) : null}
       </dl>
       <div className="crew-sp-task-block">
         <b>Brief</b>
-        {detail.brief ? <p>{detail.brief}</p> : <p className="crew-sp-muted">Unavailable · the session view does not carry a per-task brief yet.</p>}
-        {detail.acceptance ? <p><span className="crew-sp-muted">Acceptance: </span>{detail.acceptance}</p> : null}
-        {detail.checks.length > 0 ? (
+        {detail.brief ? (
+          <>
+            <p>{detail.brief}</p>
+            <small className="crew-sp-muted">
+              {detail.briefSource === "task" ? "Latest attempt brief." : "Goal objective; no per-task brief was recorded."}
+            </small>
+          </>
+        ) : (
+          <p className="crew-sp-muted">Unavailable · no task brief or goal objective was recorded.</p>
+        )}
+      </div>
+      <div className="crew-sp-task-block">
+        <b>Acceptance and checks</b>
+        {detail.acceptance ? <p><span className="crew-sp-muted">Goal acceptance: </span>{detail.acceptance}</p> : <p className="crew-sp-muted">Goal acceptance unavailable.</p>}
+        {detail.acceptanceChecks.length > 0 ? (
           <ul className="crew-sp-list">
-            {detail.checks.map((check) => <li key={check}>{check}</li>)}
+            {detail.acceptanceChecks.map((check) => <li key={check}>{check}</li>)}
           </ul>
+        ) : (
+          <p className="crew-sp-muted">No configured acceptance checks for this step.</p>
+        )}
+        {detail.checks.length > 0 ? (
+          <p><span className="crew-sp-muted">Project checks recorded on the goal: </span>{detail.checks.join(", ")}</p>
         ) : null}
       </div>
       <div className="crew-sp-task-block">

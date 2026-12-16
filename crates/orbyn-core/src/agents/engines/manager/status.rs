@@ -249,6 +249,18 @@ impl EngineManager {
             .as_ref()
             .map_or_else(|| driver.family(), |one| one.driver.clone());
         let mut probe = driver.probe().await;
+        // A saved executable override that is missing or cannot run is explained here, so
+        // the provider list says why the chosen program failed instead of only that the
+        // engine was not found.
+        if let Ok(Some(override_path)) = self.executable_override_for(&descriptor.id, &family) {
+            let (validation, explanation) =
+                crate::agents::providers::executable::validate_executable(&override_path);
+            if validation != orbyn_contracts::ExecutableValidation::Ok
+                && let Some(explanation) = explanation
+            {
+                probe.problem = Some(explanation);
+            }
+        }
         if let Some(path) = probe
             .path
             .as_ref()

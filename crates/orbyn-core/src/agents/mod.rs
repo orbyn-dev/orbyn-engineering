@@ -17,6 +17,7 @@ pub mod usage;
 mod usage_multi_pc_tests;
 
 pub use history::{claude_history, history_import, native_sessions, titles};
+pub(crate) use providers::defaults;
 pub use providers::{
     capabilities, permission_modes, provider_facts, readiness, selection, text_models,
 };

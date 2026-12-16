@@ -232,6 +232,18 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("PUT", "/api/settings/provider-instances/{id}/secrets/{key}"),
     ("PUT", "/api/settings/provider-instances/{id}/endpoint"),
     ("POST", "/api/settings/provider-instances/{id}/rebind"),
+    ("PUT", "/api/engines/{id}/behavior"),
+    ("DELETE", "/api/engines/{id}/behavior"),
+    (
+        "PUT",
+        "/api/projects/{project_id}/behavior/role-defaults/{role}",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project_id}/behavior/role-defaults/{role}",
+    ),
+    ("PUT", "/api/engines/{id}/executable"),
+    ("DELETE", "/api/engines/{id}/executable"),
     (
         "DELETE",
         "/api/settings/provider-instances/{id}/secrets/{key}",

@@ -140,6 +140,23 @@ impl Store {
             .ok_or_else(|| CoreError::NotFound("thread".into()))?;
         Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
     }
+
+    /// Run count and latest run start per thread since a UTC day, for the session breakdown.
+    /// Threads with no runs in the window are absent.
+    pub fn thread_run_counts_since(
+        &self,
+        since: Option<&str>,
+    ) -> Result<Vec<(String, i64, String)>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT thread_id, COUNT(*), MAX(started_at) FROM runs
+             WHERE (?1 IS NULL OR started_at >= ?1) GROUP BY thread_id",
+        )?;
+        let rows = statement
+            .query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
 }
 
 fn add_opt_u64(acc: &mut Option<u64>, val: Option<u64>) {
