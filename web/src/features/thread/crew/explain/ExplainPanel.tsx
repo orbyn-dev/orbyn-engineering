@@ -32,17 +32,28 @@ function EvidencePill({ label, tone }: { label: string; tone: string }) {
   return <span className={"crew-explain-pill " + (TONE_CLASS[tone] ?? "muted")}>{label}</span>;
 }
 
-function ContextTab({ context }: { context: ContextEvidence }) {
+function ContextTab({ context, trusted }: { context: ContextEvidence; trusted: boolean }) {
+  const [showUnchanged, setShowUnchanged] = useState(false);
+  if (!trusted) {
+    return (
+      <p className="crew-explain-note">
+        <b>Context unavailable.</b> Context evidence is hidden for an untrusted, imported or removed-project thread. Orbyn does not claim what was included.
+      </p>
+    );
+  }
   if (!context.hasInjection) {
     return (
       <>
         <p className="crew-explain-note">
-          <b>Context unavailable.</b> This worker's loaded transcript has no context-injection record yet. Orbyn does not claim what was included, and a missing skill read stays unconfirmed.
+          <b>Context unavailable.</b> This worker's loaded transcript has no valid context-injection record yet. Orbyn does not claim what was included, and a missing skill read stays unconfirmed.
         </p>
         <p className="crew-explain-note">A file read alone proves reading; as a provider-owned prompt may report nothing, no claim is made about the instruction budget.</p>
       </>
     );
   }
+  const currentRows = context.rows.filter((row) => !row.unchanged);
+  const unchangedRows = context.rows.filter((row) => row.unchanged);
+  const rows = showUnchanged ? [...currentRows, ...unchangedRows] : currentRows;
   const changes = context.instructionChanges;
   const changedParts: string[] = [];
   if (changes.added.length > 0) changedParts.push(changes.added.length + " added");
@@ -55,16 +66,39 @@ function ContextTab({ context }: { context: ContextEvidence }) {
         {context.attempt ? <span>Attempt <b>{context.attempt}</b></span> : null}
         {context.task ? <span>Task <b>{context.task}</b></span> : null}
         <span>Sources <b>{context.sourceCount}</b></span>
+        <span>Provider confirmation <b>{context.providerConfirmed === "unknown" ? "Unknown" : "Confirmed"}</b></span>
         {context.afterCompaction ? <span>Restored after compaction</span> : null}
       </div>
+      {!context.contextSent ? (
+        <p className="crew-explain-note" role="note"><b>Run context not sent (bare run kind).</b> The context was assembled but not sent with this run; it is not shown as included.</p>
+      ) : null}
+      {context.afterCompaction ? (
+        <div className="crew-explain-card" data-status="info">
+          <b>Restored after compaction</b>
+          <small>
+            {context.restoreRequired.length > 0 ? "Required restored: " + context.restoreRequired.join(", ") + ". " : ""}
+            {context.toolCallsReplayed !== null ? context.toolCallsReplayed + " tool calls replayed" : "Replayed tool calls Unknown"}
+            {" · "}
+            {context.skillBodiesRedelivered !== null ? context.skillBodiesRedelivered + " skill bodies redelivered" : "Redelivered skill bodies Unknown"}
+            {context.restoredInstructionPaths.length > 0 ? " · instruction paths: " + context.restoredInstructionPaths.join(", ") : ""}
+          </small>
+          {context.restoreNote ? <small>{context.restoreNote}</small> : null}
+          <small>Provider-held history is unknown after compaction; unchanged material still present is skipped, and no tool call is replayed.</small>
+        </div>
+      ) : null}
       {changedParts.length > 0 ? (
         <p className="crew-explain-note" role="note">Since the previous checkpoint: {changedParts.join(", ")}.</p>
       ) : null}
       {!context.instructionsComplete ? (
         <p className="crew-explain-note" role="note">Instruction discovery was incomplete. A prior known inventory is kept for comparison only; omitted is never treated as deleted.</p>
       ) : null}
+      {unchangedRows.length > 0 ? (
+        <button type="button" className="crew-explain-link" aria-expanded={showUnchanged} onClick={() => setShowUnchanged((value) => !value)}>
+          {showUnchanged ? "Hide unchanged sources" : "Show " + unchangedRows.length + " unchanged source" + (unchangedRows.length === 1 ? "" : "s")}
+        </button>
+      ) : null}
       <ul className="crew-explain-rows">
-        {context.rows.map((row) => (
+        {rows.map((row) => (
           <li key={row.key} className="crew-explain-row">
             <div className="crew-explain-row-main">
               <div className="crew-explain-row-head">
@@ -310,6 +344,8 @@ export function ExplainPanel({
   entries,
   live,
   cancelled,
+  trusted = true,
+  workerThreadId,
 }: {
   botName: string;
   items: readonly ThreadItem[];
@@ -317,14 +353,18 @@ export function ExplainPanel({
   entries: readonly TimelineEntry[];
   live: boolean;
   cancelled: boolean;
+  /** Context evidence is hidden for untrusted, imported or removed-project threads. */
+  trusted?: boolean;
+  /** The selected worker's thread id; a context record for another worker is ignored. */
+  workerThreadId?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<TabId>("context");
   const baseId = useId();
-  const context = useMemo(() => contextEvidenceOf(evidenceEvents), [evidenceEvents]);
+  const context = useMemo(() => contextEvidenceOf(evidenceEvents, workerThreadId), [evidenceEvents, workerThreadId]);
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
   const summary = [
-    context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
+    trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
     compactions.length > 0 ? compactions.length + " checkpoint" + (compactions.length === 1 ? "" : "s") : null,
   ].filter(Boolean).join(" · ");
   return (
@@ -353,7 +393,7 @@ export function ExplainPanel({
             ))}
           </div>
           <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
-            {tab === "context" ? <ContextTab context={context} /> : null}
+            {tab === "context" ? <ContextTab context={context} trusted={trusted} /> : null}
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} /> : null}
             {tab === "outline" ? <OutlineTab items={items} /> : null}
