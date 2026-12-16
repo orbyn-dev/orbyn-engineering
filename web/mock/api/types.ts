@@ -105,6 +105,8 @@ export type Scenario =
   | "transcript-import-no-default"
   | "transcript-imported"
   /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-repair" breaks the bundled DeepSeek runtime, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant, "providers-binding" stores a secret key for the endpoint-binding confirmation and "providers-behavior" saves a valid DeepSeek effort. */
+  /** Computer Use consent & history demo with Figma computer approval on `t-approval`. */
+  | "computer-consent"
   | "providers"
   | "providers-repair"
   | "providers-antigravity-behavior"

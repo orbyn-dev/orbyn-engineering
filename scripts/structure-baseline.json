@@ -319,6 +319,7 @@
     "web/e2e": 60,
     "web/e2e/real": 298,
     "web/mock": 55,
+    "web/mock/api": 16,
     "web/scripts": 17,
     "web/src/api": 41,
     "web/src/app": 26,

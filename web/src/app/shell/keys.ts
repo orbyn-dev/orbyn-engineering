@@ -1,12 +1,14 @@
 import { acceptsCommand, inCode } from "./navigation/surface";
 import { useEffect, useRef } from "react";
 import { api, setSlowRequestHandler } from "../../api/client";
+import { canSendPersonKey } from "../../api/personKey";
 import { inDesktopApp, zoomKeyAction } from "../../api/shell";
 import { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from "../../features/workspace";
 import { useAsync } from "../../lib/useAsync";
 import { actionIdFromCommand } from "../../product/composer/actionCommand";
 import { navigate, parseRoute, type Route } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
+import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey, useVoiceStore } from "../../features/voice";
 import { FALLBACK_RULES, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
 import { PANEL_KEYS, editing, openThread, runShellCommand } from "./commands";
 
@@ -146,7 +148,18 @@ export function useGlobalKeys(route: Route) {
         if (runShellCommand(`thread.jump.${digit[1]}`, route)) event.preventDefault();
         return;
       }
-      if (!event.altKey || event.metaKey || event.ctrlKey) return;
+      const voiceState = useVoiceStore.getState();
+      if (
+        !event.repeat &&
+        voiceState.voiceEnabled &&
+        canSendPersonKey() &&
+        matchesVoiceHotkey(event, voiceState.hotkey || DEFAULT_VOICE_HOTKEY)
+      ) {
+        event.preventDefault();
+        void voiceState.togglePill(route.name === "thread" ? route.id : undefined);
+        return;
+      }
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
       if (event.code === "KeyN") {
         event.preventDefault();
         navigate({ name: "new", projectId: null });

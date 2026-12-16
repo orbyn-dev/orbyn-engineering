@@ -282,4 +282,9 @@ export type { ComputerHistoryEntry } from "../generated/ComputerHistoryEntry";
 export type { VoiceEngineKind } from "../generated/VoiceEngineKind";
 export type { VoiceConfig } from "../generated/VoiceConfig";
 export type { VoiceStatus } from "../generated/VoiceStatus";
-export type { VoiceTranscriptEvent } from "../generated/VoiceTranscriptEvent";
+export type {
+  VoiceStartRequest,
+  VoiceStartResponse,
+  VoiceStopResponse,
+  VoiceTranscriptEvent,
+} from "./endpoints/voice";

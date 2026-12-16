@@ -9,6 +9,7 @@ import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
 import { appendMonitoringSample } from "../crew/monitoring.ts";
 import { planRestoreWorkerLog } from "../crew/sessionViewGeneric.ts";
 import { appendPlanEEvents, appendSkillInventorySample } from "../crew/sessionViewShared.ts";
+import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
 
@@ -193,6 +194,31 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
           lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" },
         } as (typeof ctx.threads)[number]];
       }
+    }
+    if (next === "computer-consent") {
+      const computerApproval = consentDemoApproval();
+      ctx.pluginsMock.seedConsentDemo();
+      ctx.approvals = [
+        computerApproval,
+        ...ctx.approvals.filter((approval) => approval.thread_id !== "t-approval"),
+      ];
+      const baseLog = ctx.logs["t-approval"] ?? [];
+      const withoutPriorApprovals = baseLog.filter(
+        (entry) =>
+          entry.event.type !== "ACTIVITY_SNAPSHOT" ||
+          entry.event.activityType !== "approval",
+      );
+      const lastTs = withoutPriorApprovals.at(-1)?.ts ?? fixtures.iso(-340);
+      ctx.logs["t-approval"] = fixtures.sequence([
+        ...withoutPriorApprovals,
+        {
+          seq: 0,
+          thread_id: "t-approval",
+          run_id: "r-approval",
+          ts: lastTs,
+          event: fixtures.approvalEvent(computerApproval),
+        },
+      ]);
     }
     ctx.managed = fixtures.workspaceStatus(ctx.projects);
     ctx.failNextSetup = false;

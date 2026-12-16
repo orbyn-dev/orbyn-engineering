@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clockTime } from "../../lib/format";
 import { engineTools } from "../../../mock/fixtures";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -111,7 +112,7 @@ describe("Plugin detail pages", () => {
       transformCallback: () => 1,
     };
 
-    vi.spyOn(api, "listComputerHistory").mockResolvedValue([
+    const historySpy = vi.spyOn(api, "listComputerHistory").mockResolvedValue([
       {
         id: "ch-1",
         timestamp: "2026-12-01T10:15:00Z",
@@ -145,7 +146,10 @@ describe("Plugin detail pages", () => {
     expect(await within(historySection).findByText(/Safari · Submit button/)).toBeVisible();
     expect(within(historySection).getByText("Always allow")).toBeVisible();
     expect(within(historySection).getByText("Allow once")).toBeVisible();
-    expect(within(historySection).getByText("2026-12-01T10:12:00Z · agent")).toBeVisible();
+    const expectedTime = clockTime("2026-12-01T10:12:00Z", useUi.getState().timestampFormat);
+    const timeEl = within(historySection).getByText(expectedTime);
+    expect(timeEl).toHaveAttribute("title", "2026-12-01T10:12:00Z");
+    expect(historySpy).toHaveBeenCalled();
 
     await user.click(screen.getByRole("radio", { name: "Controlled" }));
     await waitFor(() =>
@@ -195,6 +199,101 @@ describe("Plugin detail pages", () => {
     await user.click(screen.getByRole("button", { name: "+ Add app rule" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/protected password, keychain/i);
+  });
+
+  it("renders app icons, filters, humanized decisions, thread links, and quick revoke on Computer History", async () => {
+    const figmaIcon =
+      "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCI+PC9zdmc+";
+
+    vi.spyOn(api, "listComputerGrants").mockResolvedValue([
+      {
+        app_id: "figma",
+        bundle_or_aumid: "com.figma.Desktop",
+        display_name: "Figma",
+        icon_data_url: figmaIcon,
+        decision: "always_allow",
+        updated_at: "2026-12-16T10:20:00Z",
+      },
+    ]);
+
+    const historySpy = vi.spyOn(api, "listComputerHistory").mockResolvedValue([
+      {
+        id: "ch-figma",
+        timestamp: "2026-12-16T10:20:00Z",
+        actor: "agent",
+        app_id: "figma",
+        action: "desktop.click",
+        target: "Figma · Export button",
+        decision: "always_allow",
+        thread_id: "t-approval",
+      },
+      {
+        id: "ch-notes",
+        timestamp: "2026-12-16T10:18:00Z",
+        actor: "agent",
+        app_id: "com.apple.Notes",
+        action: "desktop.type",
+        target: "Notes · Draft",
+        decision: "allow_once",
+        thread_id: "t-other",
+      },
+      {
+        id: "ch-denied",
+        timestamp: "2026-12-16T10:10:00Z",
+        actor: "agent",
+        app_id: "com.apple.Safari",
+        action: "desktop.click",
+        target: "Safari · Password field",
+        decision: "deny",
+        thread_id: "t-approval",
+      },
+    ]);
+
+    const deleteGrantSpy = vi.spyOn(api, "deleteComputerGrant").mockResolvedValue({ deleted: true });
+
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="computer_use" />);
+
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+    await waitForOverviewSettled();
+
+    const historySection = screen.getByRole("region", { name: "Computer History" });
+    expect(await within(historySection).findByText("Figma · Export button")).toBeVisible();
+    expect(within(historySection).getByText("Always allow")).toBeVisible();
+    expect(within(historySection).getByText("Allow once")).toBeVisible();
+    expect(within(historySection).getByText("Denied")).toBeVisible();
+
+    const img = historySection.querySelector("img");
+    expect(img).not.toBeNull();
+    expect(img).toHaveAttribute("src", figmaIcon);
+
+    const threadLinks = within(historySection).getAllByRole("link", { name: "t-approval" });
+    expect(threadLinks[0]).toHaveAttribute("href", "#/threads/t-approval");
+
+    // Filter by app (client-side) -> hides non-matching apps.
+    await user.click(within(historySection).getByRole("button", { name: "Filter history by app" }));
+    await user.click(screen.getByRole("option", { name: "Figma" }));
+    expect(within(historySection).getByText("Figma · Export button")).toBeVisible();
+    expect(within(historySection).queryByText("Notes · Draft")).toBeNull();
+
+    // Clear filter restores all rows and reloads history.
+    await user.click(within(historySection).getByRole("button", { name: "Clear" }));
+    expect(within(historySection).getByText("Notes · Draft")).toBeVisible();
+
+    // Thread filter calls loadComputerDetails({ thread_id, limit: 100 }).
+    await user.type(within(historySection).getByLabelText("Filter by thread ID"), "t-approval");
+    await user.click(within(historySection).getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(historySpy).toHaveBeenCalledWith({ thread_id: "t-approval", limit: 100 }),
+    );
+
+    // One-click Revoke right from the Figma history row.
+    const figmaRevokeBtn = within(historySection).getByRole("button", { name: "Revoke" });
+    await user.click(figmaRevokeBtn);
+    await waitFor(() => expect(deleteGrantSpy).toHaveBeenCalledWith("figma"));
+    await waitFor(() =>
+      expect(within(historySection).queryByRole("button", { name: "Revoke" })).toBeNull(),
+    );
   });
 
   it("renders browser-safe fallback label on Computer Use when desktop shell is absent", async () => {

@@ -30,6 +30,8 @@ import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { IdeWorkspace, useIdeMode } from "../../features/ide";
+import { ComputerControlBar } from "../../features/computer";
+import { FloatingVoicePill, VoiceRuntime } from "../../features/voice";
 import { DRAFT_LAYOUT, useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { TitleBar } from "../TitleBar";
@@ -290,6 +292,9 @@ export function Shell() {
           <DevicesFloat threadId={threadId} />
         </>
       ) : null}
+      <VoiceRuntime threadId={threadId ?? undefined} />
+      <FloatingVoicePill />
+      <ComputerControlBar />
       <Toasts
         lead={
           <>

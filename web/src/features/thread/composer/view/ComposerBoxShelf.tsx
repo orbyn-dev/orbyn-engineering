@@ -18,6 +18,7 @@ export function ComposerBoxShelf({
   snapshotCapturing,
   attachments,
   overBy,
+  voiceShelf,
   onSetDraft,
   onCancelSnapshot,
   setAttachments,
@@ -33,6 +34,7 @@ export function ComposerBoxShelf({
   snapshotCapturing: boolean;
   attachments: ShownAttachment[];
   overBy: number;
+  voiceShelf?: ReactNode;
   onSetDraft: (threadId: string, draft: string) => void;
   onCancelSnapshot: () => void;
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>;
@@ -78,6 +80,7 @@ export function ComposerBoxShelf({
           {overBy.toLocaleString()} characters over the {MAX_PROMPT_CHARS.toLocaleString()} limit. Your message stays here.
         </p>
       ) : null}
+      {voiceShelf}
     </>
   );
 }

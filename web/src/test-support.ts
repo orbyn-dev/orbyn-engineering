@@ -31,6 +31,30 @@ export function installMockFetch(options: { stepMs?: number } = {}): MockApi {
         });
         return new Response(body, { status: 200 });
       }
+      if (method === "GET" && /^\/api\/voice\/stream(?:$|\?)/.test(input)) {
+        let stop = () => {};
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(`event: status\ndata: ${JSON.stringify(mock.plugins.voiceSnapshot())}\n\n`),
+            );
+            stop = mock.plugins.subscribeVoice((frame) => {
+              controller.enqueue(
+                encoder.encode(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`),
+              );
+            });
+            init?.signal?.addEventListener("abort", () => {
+              stop();
+              controller.error(new DOMException("Aborted", "AbortError"));
+            });
+          },
+          cancel: () => stop(),
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
       const events = /^\/api\/threads\/([^/?]+)\/events/.exec(input);
       if (events) {
         const id = decodeURIComponent(events[1] ?? "");

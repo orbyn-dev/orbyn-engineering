@@ -26,6 +26,13 @@ import {
 
 const COMPUTER_USE_ID = "computer_use";
 const STREAMING_VOICE_ID = "streaming_voice";
+export const PLUGINS_UPDATED_EVENT = "orbyn:plugins-updated";
+
+function notifyPluginsUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(PLUGINS_UPDATED_EVENT));
+  }
+}
 
 export interface PluginsState {
   overview: PluginsOverview | null;
@@ -246,6 +253,9 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
         const nextVoice = id === STREAMING_VOICE_ID ? applyVoiceOptimistic(state.overview.voice, updated.enabled, config) : null;
         return { savingIds, ...applyScopedUpdate(state, id, updated, nextComputer, nextVoice) };
       });
+      if (id === COMPUTER_USE_ID || id === STREAMING_VOICE_ID) {
+        notifyPluginsUpdated();
+      }
       return updated;
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || toggleSeq !== toggleSeqById.get(id)) return null;
@@ -288,6 +298,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
           ? { ...state.voiceStatus, engine: saved.engine, ready: saved.enabled && state.voiceStatus.model_installed }
           : null,
       }));
+      notifyPluginsUpdated();
       return saved;
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || saveSeq !== voiceSaveSeq) return null;
@@ -312,6 +323,7 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
           ? { ...state.overview, computer_use: saved, plugins: updatePluginList(state.overview.plugins, COMPUTER_USE_ID, { enabled: saved.enabled }) }
           : null,
       }));
+      notifyPluginsUpdated();
       return saved;
     } catch (failure: unknown) {
       if (rSeq !== resetSeq || saveSeq !== computerSaveSeq) return null;

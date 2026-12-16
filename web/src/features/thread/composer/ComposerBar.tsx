@@ -40,6 +40,7 @@ export function ComposerBar({
   pickModel,
   stop,
   snapshotButton,
+  voiceButton,
   modeToggle,
 }: {
   followUp: "Decline and reply" | "Steer" | "Queue";
@@ -71,6 +72,8 @@ export function ComposerBar({
   stop(): Promise<void>;
   /** The Snap Shot button, present only when the shell supports the feature and the setting is on. */
   snapshotButton?: ReactNode;
+  /** The Streaming Voice mic button for Talk to Chief of Staff. */
+  voiceButton?: ReactNode;
   /** Team | Solo reply scope toggle when Crew Preview is active. */
   modeToggle?: ReactNode;
 }) {
@@ -80,6 +83,7 @@ export function ComposerBar({
     <div ref={bar} className="composer-bar">
       <AttachFilesButton filePicker={filePicker} onPick={upload} />
       {snapshotButton}
+      {voiceButton}
       {modeToggle}
       {stashes.length > 0 ? (
         <button
