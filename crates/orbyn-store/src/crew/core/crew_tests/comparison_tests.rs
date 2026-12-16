@@ -133,7 +133,7 @@ fn rule_request(comparison: &CounterexampleComparison) -> RecordDecisionRequest 
         rationale: Some(format!("Chosen by the person from comparison {}.", comparison.id)),
         assumptions: Some(vec!["Derived from the recorded paired replay of two valid fixes.".into()]),
         invalidation_conditions: Some(vec!["Replay when the scenario or revision changes.".into()]),
-        source_kind: Some(DecisionSourceKind::CounterexampleComparison),
+        source_kind: Some(DecisionSourceKind::PersonDirect),
         source_ref_id: Some(comparison.id.clone()),
         origin_revision: Some(comparison.revision.clone()),
         scopes: Some(vec![orbyn_contracts::CrewDecisionScopeInput {
