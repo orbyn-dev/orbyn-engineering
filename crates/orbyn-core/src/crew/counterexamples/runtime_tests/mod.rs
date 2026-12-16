@@ -259,7 +259,6 @@ impl ScenarioRunner for FakeRunner {
                 timed_out: false,
             });
         }
-        let target = target_of(request);
         let mismatch = match &self.mode {
             Mode::Pass | Mode::Blocked { .. } => false,
             Mode::Mismatch => true,
