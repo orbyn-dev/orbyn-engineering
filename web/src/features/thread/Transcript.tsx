@@ -116,6 +116,7 @@ export function Transcript({
   header,
   footer,
   readUpTo,
+  quoteToBot,
 }: {
   threadId: string;
   active: boolean;
@@ -127,6 +128,8 @@ export function Transcript({
   /** Pinned at the top of the column while the transcript scrolls. */
   header?: ReactNode;
   footer?: ReactNode;
+  /** The chosen bot's reply-quote action, passed down as a prop so message rows need no per-row context hook. */
+  quoteToBot?: import("./crew/direct/quoteContext").CrewQuoteAction;
 }) {
   useClearSelectionOnLeave("transcript");
   const log = useThreadLogs((state) => state.logs[threadId]);
@@ -359,7 +362,7 @@ export function Transcript({
                     ) : null}
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
                       {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
-                      <Row entry={entry} live={active} tools={tools} />
+                      <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
                       {skills && !skills.before && <TurnSkills threadId={threadId} {...skills} />}
                       {entry.key === firstToolEntryKey && engine ? <UnmanagedFirstAction engine={engine} /> : null}
                     </div>
