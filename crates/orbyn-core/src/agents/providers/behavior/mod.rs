@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use orbyn_contracts::{
     AppliesTiming, BehaviorWriteResult, EngineControlMatrixEntry, EngineModels, ModelOption,
     ModelSelection, ModelSelectionIdentity, ProjectRoleDefaults, ProviderBehaviorView,
-    ReadbackSupport, SelectionRecord, SelectionResolution,
-    SelectionResolveRequest, SelectionValue, SetProviderBehavior, SetRoleDefault,
+    ReadbackSupport, SelectionRecord, SelectionResolution, SelectionResolveRequest, SelectionValue,
+    SetProviderBehavior, SetRoleDefault,
 };
 use serde_json::json;
 
