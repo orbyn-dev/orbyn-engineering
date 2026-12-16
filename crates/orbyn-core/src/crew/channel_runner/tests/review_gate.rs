@@ -89,6 +89,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         name: "Reviewer".into(),
         role: CrewBotRole::Reviewer,
         face_shape: BotFaceShape::Hex,
+        face_style: Default::default(),
         face_color: "#22C55E".into(),
         provider: "alpha".into(),
         model: "default".into(),

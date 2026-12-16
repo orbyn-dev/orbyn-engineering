@@ -188,6 +188,7 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         name: "Researcher".into(),
         role: CrewBotRole::Researcher,
         face_shape: BotFaceShape::Circle,
+        face_style: Default::default(),
         face_color: "#A855F7".into(),
         provider: "alpha".into(),
         model: "default".into(),

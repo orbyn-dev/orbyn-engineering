@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    BotSessionState, BotToolCallKind, CrewGlobalSettings, ProjectCrewProfile, ThreadChannelState,
+    BotFaceStyle, BotSessionState, BotToolCallKind, CrewGlobalSettings, ProjectCrewProfile,
+    ThreadChannelState,
 };
 use tokio::sync::broadcast;
 
@@ -322,5 +323,38 @@ fn retire_thread_stops_active_queued_and_paused_sessions_before_retiring() {
             snap.state
         );
         assert_eq!(snap.queue_depth, 0);
+    }
+}
+
+#[test]
+fn summary_from_config_preserves_all_bot_face_styles() {
+    let all_styles = [
+        BotFaceStyle::Mochi,
+        BotFaceStyle::BabyBoss,
+        BotFaceStyle::PeekABoo,
+        BotFaceStyle::CapBaby,
+        BotFaceStyle::CoffeeHoodie,
+        BotFaceStyle::Doodle,
+        BotFaceStyle::Pixel,
+        BotFaceStyle::Ahoge,
+    ];
+    for (idx, style) in all_styles.into_iter().enumerate() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched);
+        let mut profile = ready_profile();
+        profile.roster[0].face_style = style;
+        let thread_id = format!("th-style-{idx}");
+        let (_, _, bots) = svc
+            .dispatch_bot_delegation(
+                &thread_id,
+                &profile,
+                &profile.roster[0],
+                "check style",
+                vec![],
+                0,
+            )
+            .unwrap();
+        let builder = bots.iter().find(|b| b.bot_id == "builder").unwrap();
+        assert_eq!(builder.face_style, style);
     }
 }

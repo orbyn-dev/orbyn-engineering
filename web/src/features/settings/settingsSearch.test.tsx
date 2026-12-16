@@ -166,6 +166,7 @@ it("indexes Crew rows and keeps the turn budget in General and disk space in Mai
     ["Default mode for new threads", "crew-default-new-thread-mode"],
     ["Auto-setup new projects", "crew-auto-setup-new-projects"],
     ["Bot face animations", "crew-bot-face-animations"],
+    ["Default bot face style", "crew-default-bot-face-style"],
     ["Default team template", "crew-default-team-template"],
     ["Per-project teams", "crew-per-project-teams"],
     ["Max parallel bots", "crew-max-parallel-bots"],

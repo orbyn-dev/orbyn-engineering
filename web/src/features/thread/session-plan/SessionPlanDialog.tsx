@@ -12,7 +12,7 @@ import type { PlanStepTarget } from "../../../product/state/planStep";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
-import { BotFace } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE } from "../../crew";
 import { readSessionPlan, updateSessionPlan } from "../api";
 import { botFaceRoleOf, botFaceStateOf } from "../crew/botMapping";
 import { PlanCorrection, type CorrectionSource } from "../plan-review/PlanCorrection";
@@ -316,6 +316,7 @@ function Checklist({
                     <span className="sp-badge">
                       <BotFace
                         role={botFaceRoleOf(ownerBot.role, ownerBot.bot_id)}
+                        faceStyle={ownerBot.face_style ?? DEFAULT_BOT_FACE_STYLE}
                         state={botFaceStateOf(ownerBot)}
                         size={16}
                         halo={false}

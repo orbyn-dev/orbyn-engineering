@@ -191,6 +191,7 @@ pub(super) fn bot_cfg(id: &str, name: &str, role: CrewBotRole, provider: &str) -
         name: name.to_owned(),
         role,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".to_owned(),
         provider: provider.to_owned(),
         model: "default".to_owned(),

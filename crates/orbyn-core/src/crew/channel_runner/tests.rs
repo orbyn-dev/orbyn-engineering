@@ -97,6 +97,7 @@ pub(super) fn test_bot(effort: BotEffort) -> CrewBotConfig {
         name: "Builder".into(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: "alpha".into(),
         model: "default".into(),

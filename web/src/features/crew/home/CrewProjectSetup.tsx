@@ -265,7 +265,14 @@ function CrewProjectSetupForm({
         "Default",
         byEngine[toWireProvider(provider)],
       );
-      const next = buildCustomCrewRole(roleType, current.roles, provider, model, effort);
+      const next = buildCustomCrewRole(
+        roleType,
+        current.roles,
+        provider,
+        model,
+        effort,
+        global.defaultFaceStyle,
+      );
       return {
         ...current,
         roles: [...current.roles, next],
@@ -387,6 +394,7 @@ function CrewProjectSetupForm({
         >
           <BotFace
             role="chief_of_staff"
+            faceStyle={draft.roles.find((r) => r.role === "chief")?.faceStyle}
             phaseSeed="chief"
             state={probing ? "thinking" : "idle"}
             size={28}

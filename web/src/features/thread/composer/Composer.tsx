@@ -1,4 +1,4 @@
-import { BotFace } from "../../crew";
+import { BotFace, resolveConfiguredFaceStyle, useCrewProfiles } from "../../crew";
 import {
   useEffect,
   useLayoutEffect,
@@ -80,6 +80,9 @@ export function Composer({
   const sendShortcut = useUi((state) => state.sendShortcut);
   const persistentContext = useUi((state) => state.persistentComposerContext);
   const contextMeter = useUi((state) => state.contextMeter);
+  const chiefFaceStyle = useCrewProfiles((state) =>
+    resolveConfiguredFaceStyle(state.global, state.projects[thread.project_id], "chief_of_staff"),
+  );
   const stashes = useUi((state) => state.stashes[thread.id] ?? NO_STASHES);
   const layout = useLayoutWidth();
   const ownField = useRef<HTMLTextAreaElement>(null);
@@ -349,7 +352,7 @@ export function Composer({
               snapshotButton={snapshot.button}
               modeToggle={<>
                 <span title="Chief of Staff" className="composer-chief">
-                  <BotFace role="chief_of_staff" size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
+                  <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
                 </span>
                 {crew.modeToggle}
               </>}

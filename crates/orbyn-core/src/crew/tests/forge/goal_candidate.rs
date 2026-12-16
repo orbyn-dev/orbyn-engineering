@@ -23,6 +23,7 @@ fn team(project: &str) -> ProjectCrewProfile {
         name: name.into(),
         role,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: provider.into(),
         model: "default".into(),

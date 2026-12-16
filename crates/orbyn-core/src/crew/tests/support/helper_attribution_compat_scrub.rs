@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, CrewBotRole, DelegatedBotSummary, FlowSubagentRow, FlowSubagentSource,
+    AgUiEvent, BotFaceStyle, CrewBotRole, DelegatedBotSummary, FlowSubagentRow, FlowSubagentSource,
     FlowSubagents, RunState,
 };
 use serde_json::json;
@@ -195,6 +195,7 @@ fn older_snapshots_and_pre_migration_db_remain_compatible() {
         "queue_depth": 0
     }))
     .unwrap();
+    assert_eq!(legacy_bot.face_style, BotFaceStyle::Mochi);
     assert_eq!(legacy_bot.subagents, None);
     assert!(legacy_bot.helpers.is_empty());
 

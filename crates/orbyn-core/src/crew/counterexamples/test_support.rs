@@ -133,6 +133,7 @@ pub(super) fn bot(id: &str, role: CrewBotRole) -> CrewBotConfig {
         name: format!("{id} bot"),
         role,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: "alpha".into(),
         model: "default".into(),

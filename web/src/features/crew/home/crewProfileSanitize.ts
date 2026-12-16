@@ -1,3 +1,4 @@
+import { DEFAULT_BOT_FACE_STYLE, isBotFaceStyle } from "../bot-faces";
 import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
 import { effortFromModelOptionId } from "./crewProfileCodec";
 import type {
@@ -41,6 +42,7 @@ function clampParallel(raw: unknown, fallback: number): number {
 function sanitizeRole(
   raw: unknown,
   defaultModelFor: (provider: string) => string,
+  fallbackFaceStyle = DEFAULT_BOT_FACE_STYLE,
 ): CrewRoleConfig | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.id !== "string" || !raw.id) return null;
@@ -50,6 +52,7 @@ function sanitizeRole(
   return {
     id: raw.id,
     role: raw.role as BotRole,
+    faceStyle: isBotFaceStyle(raw.faceStyle) ? raw.faceStyle : fallbackFaceStyle,
     name: typeof raw.name === "string" && raw.name ? raw.name : raw.role,
     responsibility: typeof raw.responsibility === "string" ? raw.responsibility : "",
     provider,
@@ -70,10 +73,11 @@ function sanitizeRoles(
   raw: unknown,
   fallback: readonly CrewRoleConfig[],
   defaultModelFor: (provider: string) => string,
+  fallbackFaceStyle = DEFAULT_BOT_FACE_STYLE,
 ): CrewRoleConfig[] {
   if (!Array.isArray(raw)) return cloneRoles(fallback);
   const valid = raw
-    .map((entry) => sanitizeRole(entry, defaultModelFor))
+    .map((entry) => sanitizeRole(entry, defaultModelFor, fallbackFaceStyle))
     .filter((role): role is CrewRoleConfig => role !== null);
   return valid.length > 0 ? valid : cloneRoles(fallback);
 }
@@ -86,6 +90,9 @@ export function sanitizeGlobal(
   if (!isRecord(raw)) {
     return { ...fallback, roles: cloneRoles(fallback.roles) };
   }
+  const parsedDefaultFaceStyle = isBotFaceStyle(raw.defaultFaceStyle)
+    ? raw.defaultFaceStyle
+    : fallback.defaultFaceStyle;
   return {
     defaultThreadMode:
       typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
@@ -96,6 +103,7 @@ export function sanitizeGlobal(
       typeof raw.botAnimations === "string" && VALID_ANIM_MODES.has(raw.botAnimations as BotAnimMode)
         ? (raw.botAnimations as BotAnimMode)
         : fallback.botAnimations,
+    defaultFaceStyle: parsedDefaultFaceStyle,
     maxParallelBots: clampParallel(raw.maxParallelBots, fallback.maxParallelBots),
     turnLimit:
       typeof raw.turnLimit === "number" && Number.isFinite(raw.turnLimit) && raw.turnLimit > 0
@@ -105,7 +113,7 @@ export function sanitizeGlobal(
       typeof raw.worktreeCleanup === "string" && VALID_CLEANUP_MODES.has(raw.worktreeCleanup as WorktreeCleanup)
         ? (raw.worktreeCleanup as WorktreeCleanup)
         : fallback.worktreeCleanup,
-    roles: sanitizeRoles(raw.roles, fallback.roles, defaultModelFor),
+    roles: sanitizeRoles(raw.roles, fallback.roles, defaultModelFor, parsedDefaultFaceStyle),
   };
 }
 

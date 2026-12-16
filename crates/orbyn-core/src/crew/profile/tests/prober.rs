@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use orbyn_contracts::{
-    AuthState, BotEffort, BotFaceShape, CREW_MAX_DEPTH, CompatibilityStatus, CrewBotConfig,
-    CrewBotRole, CrewGlobalSettings, CrewWorkMode, EngineCompatibility, EngineStartIssue,
-    EngineStartIssueKind, ProjectCrewProfile, ProjectCrewProfileState,
+    AuthState, BotEffort, BotFaceShape, BotFaceStyle, CREW_MAX_DEPTH, CompatibilityStatus,
+    CrewBotConfig, CrewBotRole, CrewGlobalSettings, CrewWorkMode, EngineCompatibility,
+    EngineStartIssue, EngineStartIssueKind, ProjectCrewProfile, ProjectCrewProfileState,
 };
 
 use super::super::{ReviewerSetupError, SetupProber, resolve_reviewer_bot};
@@ -163,6 +163,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 name: "Sentinel".to_owned(),
                 role: CrewBotRole::Builder,
                 face_shape: BotFaceShape::Squircle,
+                face_style: Default::default(),
                 face_color: "#4F8EF7".to_owned(),
                 provider: "codex".to_owned(),
                 model: "default".to_owned(),
@@ -176,6 +177,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 name: "LabelBot".to_owned(),
                 role: CrewBotRole::Reviewer,
                 face_shape: BotFaceShape::Hex,
+                face_style: Default::default(),
                 face_color: "#22C55E".to_owned(),
                 provider: "codex".to_owned(),
                 model: "Fake Small".to_owned(),
@@ -189,6 +191,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 name: "CustomBot".to_owned(),
                 role: CrewBotRole::Designer,
                 face_shape: BotFaceShape::Circle,
+                face_style: Default::default(),
                 face_color: "#A855F7".to_owned(),
                 provider: "codex".to_owned(),
                 model: "my-custom".to_owned(),
@@ -202,6 +205,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 name: "StaleModel".to_owned(),
                 role: CrewBotRole::Custom,
                 face_shape: BotFaceShape::Diamond,
+                face_style: Default::default(),
                 face_color: "#F59E0B".to_owned(),
                 provider: "codex".to_owned(),
                 model: "DeepSeek V4".to_owned(),
@@ -215,6 +219,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 name: "Moved".to_owned(),
                 role: CrewBotRole::Reviewer,
                 face_shape: BotFaceShape::Hex,
+                face_style: Default::default(),
                 face_color: "#22C55E".to_owned(),
                 provider: "missing".to_owned(),
                 model: "old-provider-model".to_owned(),
@@ -280,6 +285,7 @@ fn evaluate_staleness_with_models_flags_unrecognized_model_without_silent_swap()
                 name: "Builder".to_owned(),
                 role: CrewBotRole::Builder,
                 face_shape: BotFaceShape::Squircle,
+                face_style: Default::default(),
                 face_color: "#4F8EF7".to_owned(),
                 provider: "codex".to_owned(),
                 model: "DeepSeek V4".to_owned(),
@@ -293,6 +299,7 @@ fn evaluate_staleness_with_models_flags_unrecognized_model_without_silent_swap()
                 name: "Ambig".to_owned(),
                 role: CrewBotRole::Reviewer,
                 face_shape: BotFaceShape::Hex,
+                face_style: Default::default(),
                 face_color: "#22C55E".to_owned(),
                 provider: "codex".to_owned(),
                 model: "Shared Label".to_owned(),
@@ -340,6 +347,7 @@ fn runtime_start_issue_and_problem_transition_ready_profile_to_stale_without_swa
             name: "Reviewer".to_owned(),
             role: CrewBotRole::Reviewer,
             face_shape: BotFaceShape::Hex,
+            face_style: Default::default(),
             face_color: "#22C55E".to_owned(),
             provider: "claude".to_owned(),
             model: "claude-opus".to_owned(),
@@ -411,4 +419,25 @@ fn runtime_start_issue_and_problem_transition_ready_profile_to_stale_without_swa
             .any(|r| r.contains("provider problem") && r.contains("stopped responding")),
         "{reasons3:?}"
     );
+}
+
+#[test]
+fn setup_prober_inherits_default_face_style_and_preserves_roster_face_styles() {
+    let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+    let defaults = CrewGlobalSettings {
+        default_face_style: BotFaceStyle::CapBaby,
+        ..CrewGlobalSettings::default()
+    };
+    let proposal = SetupProber::probe_with_models(
+        "proj-style",
+        None,
+        &statuses,
+        &HashMap::new(),
+        &HashMap::new(),
+        &defaults,
+    );
+    assert_eq!(proposal.profile.roster.len(), 3);
+    for bot in &proposal.profile.roster {
+        assert_eq!(bot.face_style, BotFaceStyle::CapBaby);
+    }
 }
