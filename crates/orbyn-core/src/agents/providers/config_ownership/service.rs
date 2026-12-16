@@ -72,7 +72,7 @@ impl Core {
         let paths = self.config_paths();
         let connection_id = connection.clone().unwrap_or_else(|| engine_id.to_owned());
         let unsupported_external = |reason: String, hint: Option<String>| {
-            Resolution::Unsupported(unsupported_view(
+            Resolution::Unsupported(Box::new(unsupported_view(
                 engine_id,
                 connection.as_deref(),
                 ConfigUnsupported {
@@ -84,10 +84,10 @@ impl Core {
                 None,
                 false,
                 Vec::new(),
-            ))
+            )))
         };
         match family.as_str() {
-            "deepseek" => Ok(Resolution::Unsupported(unsupported_view(
+            "deepseek" => Ok(Resolution::Unsupported(Box::new(unsupported_view(
                 engine_id,
                 connection.as_deref(),
                 ConfigUnsupported {
@@ -100,7 +100,7 @@ impl Core {
                 None,
                 false,
                 Vec::new(),
-            ))),
+            )))),
             "codex" => {
                 let Some(path) = paths.codex_config() else {
                     return Ok(unsupported_external(
@@ -156,7 +156,7 @@ impl Core {
     pub async fn provider_config(&self, engine_id: &str) -> Result<ProviderConfigView> {
         let plan = match self.resolve_profile(engine_id)? {
             Resolution::Supported(plan) => plan,
-            Resolution::Unsupported(view) => return Ok(view),
+            Resolution::Unsupported(view) => return Ok(*view),
         };
         let raw = match atomic::read_profile(&plan.path) {
             Ok(raw) => raw,

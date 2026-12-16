@@ -96,7 +96,7 @@ struct Snapshot {
 
 enum Resolution {
     Supported(ProfilePlan),
-    Unsupported(ProviderConfigView),
+    Unsupported(Box<ProviderConfigView>),
 }
 
 fn path_text(path: &Path) -> String {
