@@ -84,6 +84,12 @@ export function BotSessionPanel({
     if (["side", "subagent", "crew"].includes(parent.lifecycle?.relation ?? "")) return false;
     return parent.project_id === projectId;
   });
+  // Context evidence is shown only for a trusted, non-imported, non-scratch parent thread.
+  const parentThread = useWorkspace((state) => state.threads[parentId]);
+  const evidenceAllowed = (session.view ? session.view.environment.trusted : true)
+    && parentThread?.imported_at === undefined
+    && !parentThread?.scratch
+    && !parentThread?.project_removed;
   const quoteToChief = () => {
     const assistant = transcript.lastAssistantText;
     if (!assistant) return;
@@ -273,6 +279,8 @@ export function BotSessionPanel({
         entries={transcript.entries}
         live={transcript.live}
         cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
+        trusted={evidenceAllowed}
+        workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
       />
 
       <ToDoDock steps={todoSteps} title="To-dos" />

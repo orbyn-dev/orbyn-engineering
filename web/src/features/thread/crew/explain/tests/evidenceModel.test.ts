@@ -48,8 +48,8 @@ describe("explain evidence model", () => {
         task: "T1",
         checkpoint: "r1:start",
         sources: [
-          { kind: "instructions", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available" },
-          { kind: "instructions", path: "docs/CLAUDE.md", scope: "docs", version: "1234567890abcdef", evidence: "unknown", state: "omitted", reason: "outside scope" },
+          { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available", included: true },
+          { kind: "instruction", name: "CLAUDE.md", origin: "checkout", path: "docs/CLAUDE.md", scope: "docs", version: "1234567890abcdef", evidence: "unknown", state: "omitted", included: false, reason: "unreadable" },
           { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", bytes: 2000, evidence: "included_by_orbyn", included: true },
           { kind: "brief", origin: "crew", version: "7e0a00000000000092f1", bytes: 900, evidence: "included_by_orbyn" },
           { kind: "skills", origin: "skills_inventory", version: "0d3f0000000000008b64", count: 12, inventory_complete: true, evidence: "selected", required: ["orbyn-ui-design"] },
@@ -57,7 +57,14 @@ describe("explain evidence model", () => {
         ],
         instructions: { complete: true, added: ["AGENTS.md"], changed: [], removed: [], omitted: ["docs/CLAUDE.md"] },
         after_compaction: true,
-        restore: { note: "Orbyn re-sent its own run context after a compaction." },
+        context_sent: true,
+        restore: {
+          required_restored: ["instructions", "brief", "orbyn_context"],
+          instruction_paths: ["AGENTS.md"],
+          tool_calls_replayed: 0,
+          skill_bodies_redelivered: 0,
+          note: "Orbyn re-sent its own run context after a compaction.",
+        },
         provider_confirmation: "unknown",
       }),
     ];
@@ -66,6 +73,12 @@ describe("explain evidence model", () => {
     expect(context.attempt).toBe("r1");
     expect(context.afterCompaction).toBe(true);
     expect(context.restoreNote).toContain("re-sent");
+    expect(context.restoreRequired).toEqual(["instructions", "brief", "orbyn_context"]);
+    expect(context.restoredInstructionPaths).toEqual(["AGENTS.md"]);
+    expect(context.toolCallsReplayed).toBe(0);
+    expect(context.skillBodiesRedelivered).toBe(0);
+    expect(context.contextSent).toBe(true);
+    expect(context.providerConfirmed).toBe("unknown");
     expect(context.rows.map((row) => [row.name, row.evidenceLabel, row.tone])).toEqual([
       ["AGENTS.md", "Available", "muted"],
       ["docs/CLAUDE.md", "Unknown", "muted"],
@@ -78,10 +91,12 @@ describe("explain evidence model", () => {
     expect(agents.origin).toBe("Workspace instructions · root");
     expect(agents.digest).toBe("sha256:9f2c0000…41be");
     expect(agents.detail).toContain("does not prove inclusion");
-    expect(context.rows[1]!.detail).toContain("outside scope");
+    expect(context.rows[1]!.detail).toContain("could not be read");
+    expect(context.rows[1]!.detail).toContain("never shown as delivered");
     expect(context.rows[2]!.detail).toContain("no provider receipt");
     expect(context.rows[4]!.detail).toContain("required: orbyn-ui-design");
     expect(context.rows[5]!.detail).toContain("Context unavailable");
+    expect(context.rows[5]!.detail).toContain("provider did not report context");
     expect(context.instructionChanges.added).toEqual(["AGENTS.md"]);
     expect(context.instructionChanges.omitted).toEqual(["docs/CLAUDE.md"]);
   });
@@ -89,11 +104,57 @@ describe("explain evidence model", () => {
   it("treats a missing injection record as context unavailable rather than guessed", () => {
     expect(contextEvidenceOf([])).toMatchObject({ hasInjection: false, rows: [], sourceCount: 0 });
     const partial = contextEvidenceOf([custom(5, "context.injection", {
-      sources: [{ kind: "instructions", path: "AGENTS.md", evidence: "available" }],
+      schema: 1,
+      sources: [{ kind: "instruction", path: "AGENTS.md", evidence: "available" }],
       instructions: { complete: false },
     })]);
     expect(partial.instructionsComplete).toBe(false);
     expect(partial.rows).toHaveLength(1);
+  });
+
+  it("honours bare-run context, unsafe or malformed rows and the worker match guard", () => {
+    const events = [
+      // A malformed or future-schema record is ignored rather than guessed.
+      custom(1, "context.injection", { schema: 2, sources: [{ kind: "instruction", path: "AGENTS.md", evidence: "available" }] }),
+      custom(2, "context.injection", {
+        schema: 1,
+        worker: "w-other",
+        attempt: "r-other",
+        sources: [{ kind: "instruction", path: "other/AGENTS.md", evidence: "available" }],
+        instructions: { complete: true },
+      }),
+      custom(3, "context.injection", {
+        schema: 1,
+        worker: "w2",
+        attempt: "r1",
+        sources: [
+          { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "", version: "9f2c00000000000041be", evidence: "available", state: "available" },
+          // Unsafe or absolute paths are dropped, never rendered.
+          { kind: "instruction", path: "/etc/passwd", evidence: "available", state: "available" },
+          { kind: "instruction", path: "../secret.md", evidence: "available", state: "available" },
+          { kind: "instruction", name: "CLAUDE.md", origin: "checkout", path: "src/CLAUDE.md", scope: "src", evidence: "unknown", state: "omitted", reason: "budget" },
+          { kind: "instruction", name: "weird.md", origin: "checkout", path: "weird.md", evidence: "unknown", state: "omitted", reason: "something-new" },
+          { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", evidence: "selected", included: false },
+          { kind: "provider", origin: "codex", evidence: "unknown" },
+        ],
+        instructions: { complete: false, added: [], changed: [], removed: [], omitted: ["src/CLAUDE.md"] },
+        context_sent: false,
+      }),
+    ];
+    const sameWorker = contextEvidenceOf(events, "w2");
+    expect(sameWorker.hasInjection).toBe(true);
+    expect(sameWorker.attempt).toBe("r1");
+    expect(sameWorker.rows.map((row) => row.name)).toEqual(["AGENTS.md", "src/CLAUDE.md", "weird.md", "Orbyn context", "Provider context"]);
+    expect(sameWorker.instructionsComplete).toBe(false);
+    expect(sameWorker.contextSent).toBe(false);
+    expect(sameWorker.rows[0]!.origin).toBe("Workspace instructions");
+    expect(sameWorker.rows[1]!.detail).toContain("over budget");
+    expect(sameWorker.rows[2]!.detail).toContain("Omitted from this attempt.");
+    expect(sameWorker.rows[2]!.detail).not.toContain("something-new");
+    expect(sameWorker.rows[3]!.detail).toContain("Run context not sent (bare run kind)");
+    expect(sameWorker.rows[3]!.evidenceLabel).toBe("Selected");
+    // Another worker's record is ignored when the selected worker is known.
+    expect(contextEvidenceOf(events, "w3").hasInjection).toBe(false);
   });
 
   it("builds compaction checkpoints: committed, unavailable counts, cancelled and failed are never complete", () => {

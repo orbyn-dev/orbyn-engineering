@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import "./todos.css";
 
@@ -56,7 +57,7 @@ export function ToDoDock({ steps, title = "To-dos" }: { steps: readonly TodoStep
       >
         <b>{title}</b>
         <span className="crew-todo-summary" aria-live="polite">{todoSummary(steps)}</span>
-        <span className="chev" aria-hidden="true">{expanded ? "⌄" : "⌃"}</span>
+        <span className="chev" aria-hidden="true">{expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}</span>
       </button>
       {expanded ? (
         <ul className="crew-todo-list" aria-label={title + " in source order"}>

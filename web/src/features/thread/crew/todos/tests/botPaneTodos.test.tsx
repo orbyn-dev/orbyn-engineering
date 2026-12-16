@@ -110,7 +110,7 @@ describe("BotSessionPanel execution view", () => {
         wire(6, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
         wire(7, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "Focus order audited; the dialog opens on the trigger." }),
         wire(8, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
-        wire(9, { type: "CUSTOM", name: "context.injection", value: { attempt: "run-1", sources: [{ kind: "instructions", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", evidence: "available", state: "available" }, { kind: "provider", origin: "claude", evidence: "unknown" }], instructions: { complete: true } } }),
+        wire(9, { type: "CUSTOM", name: "context.injection", value: { schema: 1, worker: "worker-t-1", attempt: "run-1", sources: [{ kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", evidence: "available", state: "available" }, { kind: "provider", origin: "claude", evidence: "unknown" }], instructions: { complete: true } } }),
         wire(10, { type: "RUN_FINISHED", threadId: "worker-t-1", runId: "run-1", outcome: { type: "success" } }),
       ]);
     });
@@ -137,7 +137,7 @@ describe("BotSessionPanel execution view", () => {
     expect(explain).toHaveTextContent("Context · 2 sources");
     await user.click(explain);
     expect(screen.getByText("AGENTS.md")).toBeInTheDocument();
-    expect(screen.getByText(/Context unavailable · the provider owns its prompt/)).toBeInTheDocument();
+    expect(screen.getByText(/Context unavailable · provider did not report context/)).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Outline" }));
     expect(screen.getByText(/First question · Focus the dialog on open\./)).toBeInTheDocument();
     expect(screen.getByText("Answered")).toBeInTheDocument();
