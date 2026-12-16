@@ -1,0 +1,276 @@
+/** Settings → Providers → Models: live lists per account, advertised reasoning values, custom IDs and preserved stale choices (frame provider-codex). */
+import { useState } from "react";
+import type { EngineStatus, ModelInfo } from "../../../api/types";
+import { effortOption, useEngineModels, useModelStore } from "../../../product/state/modelStore";
+import { useUi } from "../../../product/state/ui";
+import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
+import { Callout, Facts, SummaryStrip } from "./providerReadinessUi";
+import { familyOf, formatProbeTime, relativeFrom } from "./providerWorkspaceData";
+import { useCustomModels } from "./ProviderParts";
+
+export interface ModelsAreaProps {
+  engine: EngineStatus;
+  engines: readonly EngineStatus[];
+  instances: readonly { id: string; driver: string; name?: string }[];
+  onOpenConnections(): void;
+  onOpenBehavior(): void;
+  onOpenShared(): void;
+}
+
+function effortText(model: ModelInfo | null): { values: string; note: string; advertised: string | null } {
+  if (!model) return { values: "Unknown", note: "Not declared", advertised: null };
+  const option = effortOption(model);
+  if (!option || option.values.length === 0) return { values: "Unknown", note: "Not declared", advertised: null };
+  const advertised = option.values.find((value) => value.default) ?? null;
+  return {
+    values: ["Default", ...option.values.map((value) => value.label)].join(", "),
+    note: advertised ? `Default: ${advertised.label}` : "No advertised default",
+    advertised: advertised ? `${option.label} ${advertised.label} (advertised)` : null,
+  };
+}
+
+export function ModelsArea({ engine, engines, instances, onOpenConnections, onOpenBehavior, onOpenShared }: ModelsAreaProps) {
+  const family = familyOf(engine);
+  const instanceEngines = engines.filter((entry) => entry.instance_of === family);
+  const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
+  const accounts = [...(showBase ? [engine] : []), ...instanceEngines];
+  const [selectedId, setSelectedId] = useState(accounts[0]?.id ?? engine.id);
+  const account = accounts.find((entry) => entry.id === selectedId) ?? accounts[0] ?? engine;
+  const accountName = instances.find((entry) => entry.id === account.id)?.name ?? account.name;
+  const models = useEngineModels(account.id);
+  const refreshing = useModelStore((state) => state.loading[account.id] ?? false);
+  const storeError = useModelStore((state) => state.errors[account.id] ?? null);
+  const reload = useModelStore((state) => state.reload);
+  const custom = useCustomModels(account);
+  const hidden = useUi((state) => state.modelHidden);
+  const setPrefs = useUi((state) => state.setPrefs);
+  const [modelId, setModelId] = useState("");
+  const [adding, setAdding] = useState(false);
+
+  const list = models?.models ?? [];
+  const remembered = models?.remembered ?? null;
+  const staleModel = remembered?.model && !list.some((model) => model.id === remembered.model) ? remembered.model : null;
+  const rememberedModel = remembered?.model ? list.find((model) => model.id === remembered.model) ?? null : null;
+  const defaultModel = list.find((model) => model.is_default) ?? list[0] ?? null;
+  const savedEffort = remembered?.effort ?? remembered?.options?.effort ?? null;
+  const effortSource = rememberedModel ?? defaultModel;
+  const offeredEffortIds = effortSource ? (effortOption(effortSource)?.values ?? []).map((value) => value.id) : [];
+  const savedEffortMissing = savedEffort !== null && effortSource !== null && !offeredEffortIds.includes(savedEffort);
+  const note = effortText(defaultModel);
+  const sourceText = models
+    ? models.fallback || models.error ? "Stand-in list" : models.source === "engine" ? "Live list" : models.source === "documented" ? "Documented list" : "No list"
+    : "Not read yet";
+  const modelKeyOf = (model: ModelInfo) => `${account.id}:${model.id}`;
+  const isShown = (model: ModelInfo) => !hidden.includes(modelKeyOf(model));
+  const toggle = (model: ModelInfo) => {
+    const key = modelKeyOf(model);
+    setPrefs({ modelHidden: isShown(model) ? [...hidden, key] : hidden.filter((entry) => entry !== key) });
+  };
+  const addCustom = async () => {
+    const id = modelId.trim();
+    if (!id || custom.disabled || adding) return;
+    setAdding(true);
+    const saved = await custom.add(id, id);
+    setAdding(false);
+    if (saved) setModelId("");
+  };
+
+  return (
+    <div className="pw-models">
+      {accounts.length > 1 ? (
+        <div className="pw-account-tabs" role="group" aria-label="Account">
+          {accounts.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              className="pw-account-tab"
+              aria-pressed={entry.id === account.id}
+              onClick={() => setSelectedId(entry.id)}
+            >
+              {instances.find((candidate) => candidate.id === entry.id)?.name ?? entry.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <SummaryStrip>
+        <span>Account <b>{accountName}{account.account ? ` · ${account.account}` : ""}</b></span>
+        <span>Last refresh <b>{models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""} (${sourceText})` : "Not read yet"}</b></span>
+        <span>Default effort <b>{note.advertised ?? "Not advertised"}</b></span>
+      </SummaryStrip>
+      {storeError ? <p className="pw-error" role="alert">Couldn’t refresh models. {storeError} {list.length > 0 ? "Showing the last available list." : "Try refreshing again."}</p> : null}
+      {models && models.error && !storeError ? <p className="pw-error" role="alert">Model discovery said: {models.error}</p> : null}
+      {models === null ? <p className="pw-muted" role="status">Reading models…</p> : null}
+      {models !== null && list.length === 0 && !staleModel ? (
+        <Callout
+          title="No models were returned"
+          tone="warn"
+          actions={<NativeButton size="sm" onClick={() => void reload(account.id)}>Refresh models</NativeButton>}
+        >
+          <p>
+            {accountName} is signed in, but the provider returned no model list. If the provider declares a working default, it is shown
+            as unverified rather than an empty list. A missing model list is different from a provider with no usable model.
+          </p>
+        </Callout>
+      ) : null}
+      {list.length > 0 || staleModel ? (
+        <div className="pw-table-wrap">
+          <table className="pw-table pw-models-table" aria-label={`Models for ${accountName}`}>
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                <th scope="col">Source</th>
+                <th scope="col">Input</th>
+                <th scope="col">Context</th>
+                <th scope="col">Reasoning values</th>
+                <th scope="col">Default</th>
+                <th scope="col">Picker</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((model) => {
+                const values = effortText(model);
+                const isCustom = model.custom;
+                const isDefault = defaultModel !== null && model.id === defaultModel.id;
+                return (
+                  <tr key={model.id}>
+                    <th scope="row">
+                      <b>{model.label}</b>
+                      {isCustom ? <StatusPill tone="idle" label="Custom" className="pw-inline-pill" /> : null}
+                      {model.id !== model.label ? <small>{model.id}</small> : null}
+                    </th>
+                    <td>
+                      <b>{isCustom ? "Custom ID" : sourceText}</b>
+                      <small>
+                        {isCustom ? "Unverified" : models?.fallback || models?.error ? "Last known list" : `Refreshed ${formatProbeTime(models?.checked_at)}`}
+                      </small>
+                    </td>
+                    <td>
+                      <b>{model.input_modalities?.length ? model.input_modalities.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(", ") : "Unknown"}</b>
+                      <small>Tools not reported</small>
+                    </td>
+                    <td><b>Unknown</b><small>Not reported</small></td>
+                    <td>
+                      <b>{values.values}</b>
+                      <small>{values.note}</small>
+                    </td>
+                    <td>
+                      {isDefault ? (
+                        <>
+                          <b>{accountName} · Default model</b>
+                          <small>{values.advertised ?? "No advertised effort"}</small>
+                        </>
+                      ) : isCustom ? (
+                        <>
+                          <b>Not a default</b>
+                          <small>Sent only after a successful request</small>
+                        </>
+                      ) : (
+                        <><b>Available</b><small>Not a default</small></>
+                      )}
+                    </td>
+                    <td>
+                      {isCustom ? (
+                        <button type="button" className="pw-link-button" aria-label={`Remove ${model.label}`} disabled={custom.disabled} onClick={() => void custom.remove(model.id)}>Remove</button>
+                      ) : (
+                        <ToggleSwitch checked={isShown(model)} onChange={() => toggle(model)} label={`Show ${model.label}`} className="setting-toggle-bare" />
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {staleModel ? (
+                <tr className="pw-row-stale">
+                  <th scope="row">
+                    <b>{staleModel}</b>
+                    <StatusPill tone="waiting" label="Unavailable" className="pw-inline-pill" />
+                  </th>
+                  <td><b>Stale</b><small>Not in the last refresh</small></td>
+                  <td><b>—</b></td>
+                  <td><b>—</b></td>
+                  <td><b>—</b></td>
+                  <td>
+                    <b>Saved choice preserved</b>
+                    <small>Ask for a replacement before sending</small>
+                  </td>
+                  <td><b>—</b></td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {savedEffortMissing ? (
+        <Callout
+          title={`Saved choice ${savedEffort} isn’t offered for ${effortSource?.label ?? "this model"}`}
+          tone="warn"
+          actions={<NativeButton size="sm" variant="primary" onClick={onOpenBehavior}>Review behavior</NativeButton>}
+        >
+          <p>
+            {savedEffort} stays preserved and visible. Orbyn will not downgrade it to another level. Choose a replacement before
+            sending, or move to a model that offers it. The choice is kept until you change it.
+          </p>
+        </Callout>
+      ) : null}
+      {family === "codex" ? (
+        <Callout title="No silent Medium override" tone="warn">
+          <p>
+            The selector shows each model’s advertised default and every supported effort value; the value sent is the one chosen,
+            and the advertised default is sent as the default sentinel. Orbyn no longer hard-codes Medium for a model.
+          </p>
+        </Callout>
+      ) : null}
+      <Callout
+        title="Stale and unavailable entries stay visible"
+        actions={<NativeButton size="sm" onClick={onOpenShared}>Readiness states</NativeButton>}
+      >
+        <p>
+          A model that is not in the last refresh keeps its saved choice and asks for a replacement before sending. Orbyn does not
+          substitute a different paid model on failure.
+        </p>
+      </Callout>
+      <h3 className="pw-h">Custom model IDs</h3>
+      <div className="pw-inline-form">
+        <label className="pw-field">
+          <span>Model ID</span>
+          <input
+            value={modelId}
+            spellCheck={false}
+            placeholder="atlas-custom-1"
+            onChange={(event) => setModelId(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void addCustom(); } }}
+          />
+        </label>
+        <NativeButton size="sm" busy={adding} disabled={custom.disabled || modelId.trim() === ""} onClick={() => void addCustom()}>
+          Add custom model ID
+        </NativeButton>
+      </div>
+      <p className="pw-muted">
+        Add a custom model ID only when the provider accepts it. A custom ID is unverified until a request succeeds; it never becomes
+        a default automatically.
+      </p>
+      {custom.error ? <p className="pw-error" role="alert">{custom.error}{custom.retry ? <NativeButton size="sm" onClick={custom.retry}>Retry</NativeButton> : null}</p> : null}
+      <h3 className="pw-h">Accounts and defaults</h3>
+      <Facts items={[
+        ["Account", `${accountName}${account.account ? ` · ${account.account}` : ""}`],
+        ["Default model", defaultModel ? `${defaultModel.label}${note.advertised ? ` · ${note.advertised}` : ""}` : "—"],
+        ["Models", `${list.length} listed${list.filter((model) => model.custom).length > 0 ? ` · ${list.filter((model) => model.custom).length} custom` : ""}`],
+        ["Saved choice", staleModel ? `${staleModel} · preserved, replacement requested` : rememberedModel ? `${rememberedModel.label}${savedEffort ? ` · ${savedEffort}` : ""}` : "None"],
+        ["Favorites", "Not stored separately yet; picker visibility is saved in this browser"],
+        ["Last refresh", models ? `${formatProbeTime(models.checked_at)} · ${sourceText}${models.fallback ? " · unverified" : ""}` : "Not read yet"],
+      ]} />
+      <Callout
+        title="Refresh does not spend tokens"
+        actions={<>
+          <NativeButton size="sm" busy={refreshing} onClick={() => void reload(account.id)}>Refresh models</NativeButton>
+          <NativeButton size="sm" onClick={onOpenConnections}>Connection and binding</NativeButton>
+        </>}
+      >
+        <p>
+          Refresh models asks the provider for its model list and sends no paid model traffic. A failed refresh keeps the last known
+          list and its timestamp. Per-account favorites are not exposed by the service yet; the picker’s show/hide choice is kept in
+          this browser, not as an account favorite.
+        </p>
+      </Callout>
+    </div>
+  );
+}

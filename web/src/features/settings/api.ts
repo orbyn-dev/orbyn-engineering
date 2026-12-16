@@ -13,6 +13,7 @@ import type {
   ProviderList,
   ScheduledTask,
   Thread,
+  Wired,
 } from "../../api/types";
 import type { BrowserProfile } from "../../generated/BrowserProfile";
 import type { CodexAuthStartRequest } from "../../generated/CodexAuthStartRequest";
@@ -21,6 +22,8 @@ import type { CodexManagedRuntimeStatus } from "../../generated/CodexManagedRunt
 import type { CodexMcpOauthRequest } from "../../generated/CodexMcpOauthRequest";
 import type { CodexMcpOauthResponse } from "../../generated/CodexMcpOauthResponse";
 import type { CustomEngine } from "../../generated/CustomEngine";
+import type { EngineControlMatrix } from "../../generated/EngineControlMatrix";
+import type { ProviderReadiness } from "../../generated/ProviderReadiness";
 import type { AcpNativeSessionImported } from "../../generated/AcpNativeSessionImported";
 import type { AcpNativeSessionPage } from "../../generated/AcpNativeSessionPage";
 import type { AcpSessionCapabilities } from "../../generated/AcpSessionCapabilities";
@@ -43,6 +46,16 @@ const q = encodeURIComponent;
 /** The grouped provider list: labels and rows the router's own facts give (Providers page). */
 export function listProviders(signal?: AbortSignal) {
   return request<ProviderList>("GET", "/api/providers", undefined, signal);
+}
+
+/** What each engine truthfully supports for model, reasoning and billing controls; never model-specific data. */
+export function engineCapabilities(signal?: AbortSignal) {
+  return request<EngineControlMatrix>("GET", "/api/engines/capabilities", undefined, signal);
+}
+
+/** One shared readiness record for an engine; `refresh` asks for a fresh probe (no prompt, no paid traffic). */
+export function engineReadiness(id: string, refresh = false, signal?: AbortSignal) {
+  return request<Wired<ProviderReadiness>>("GET", `/api/engines/${q(id)}/readiness${refresh ? "?refresh=true" : ""}`, undefined, signal);
 }
 
 /** Every enabled engine with its text-generator models and the choice for this scope. */
