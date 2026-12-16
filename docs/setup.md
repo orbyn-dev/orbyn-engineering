@@ -194,6 +194,20 @@ and profile and confirm that the native window renders the product UI. Service
 readiness and the packaged smoke tests alone do not establish that the UI rendered.
 Do not change the installed app or its data, and do not start a provider run.
 
+### Optional local voice models and macOS privacy permissions
+
+- **Staging offline voice models locally (optional):** Pull-request CI and default local builds stage a `build/models/README.txt` placeholder so you do not need to download ~75 MB of `.onnx` weights. To bundle or test Built-in Streaming Voice locally, run:
+
+  ```bash
+  bash scripts/voice/prepare-voice-models.sh
+  ```
+
+  This downloads the pinned Silero VAD and `sherpa-onnx` English Zipformer int8 packs into `desktop/src-tauri/resources/models/voice` (ignored by Git) and verifies every file against `scripts/voice/voice-models-manifest.json`. Pass `--bilingual` to include the optional ZH+EN pack, or set `ORBYN_VOICE_MODELS_DIR` to point `scripts/prepare-bundle.mjs` at a pre-populated directory. At runtime, `ORBYN_VOICE_MODEL_DIR` overrides the voice model search path.
+- **macOS privacy permissions:** Optional desktop plugins never prompt directly for OS grants; the macOS permission guide inspects current grant status and opens the relevant System Settings panes when needed:
+  - `Privacy_Microphone` (System Settings → Privacy & Security → Microphone): required for Built-in Streaming Voice capture.
+  - `Privacy_ScreenCapture` (System Settings → Privacy & Security → Screen & System Audio Recording): required for Snap Shot and Computer Use `(Beta)`.
+  - `Privacy_Accessibility` (System Settings → Privacy & Security → Accessibility): required for Computer Use `(Beta)` input/inspection and optional Snap Shot accessible text.
+
 ## Developer tools for technical testers
 
 Ordinary release and `ci-release` builds omit the webview inspector and the native

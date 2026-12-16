@@ -75,6 +75,9 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Prepare offline voice models
+        shell: bash
+        run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice
       - run: npm run prepare-bundle
         working-directory: desktop
       - name: Build the macOS app bundle
@@ -288,6 +291,9 @@ jobs:
         working-directory: web
       - run: npm ci
         working-directory: desktop
+      - name: Prepare offline voice models
+        shell: bash
+        run: bash scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice
       - run: npm run prepare-bundle
         working-directory: desktop
       - name: Build the Windows bundles

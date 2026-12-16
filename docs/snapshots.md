@@ -28,7 +28,7 @@ This build is macOS 14+ only; the Windows capturer is written and compiled but s
 
 ## Settings (K49)
 
-Client settings, kept where the web keeps the other client settings, sent to the shell with `snapshot_configure` on start and on every change:
+Snap Shot's primary configuration lives in `Plugins → Snap Shot` (with `Settings → General` linking there). Client settings, kept where the web keeps the other client settings, sent to the shell with `snapshot_configure` on start and on every change:
 
 | Setting | Type | Default |
 | --- | --- | --- |

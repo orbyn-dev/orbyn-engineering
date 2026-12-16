@@ -113,3 +113,23 @@ test("without the engine host the rest is still signed and the release check pas
     rmSync(built.directory, { recursive: true, force: true });
   }
 });
+
+test("Resources/models signs Mach-O libraries with no entitlements and ignores non-Mach-O model files", { skip: !macos }, () => {
+  const built = app();
+  try {
+    const modelsVoiceDir = join(built.path, "Contents", "Resources", "models", "voice");
+    mkdirSync(modelsVoiceDir, { recursive: true });
+    const modelLib = join(modelsVoiceDir, "libonnxruntime.dylib");
+    copyFileSync("/usr/bin/true", modelLib);
+    writeFileSync(join(modelsVoiceDir, "silero_vad.onnx"), "synthetic-onnx-weights");
+    writeFileSync(join(built.path, "Contents", "Resources", "models", "README.txt"), "placeholder\n");
+
+    const signed = sign(built.path);
+    assert.equal(signed.status, 0, signed.stderr);
+    assert.match(signed.stdout, /Signed \(no entitlements\): .*libonnxruntime\.dylib/);
+    assert.match(signed.stdout, /Entitlements ok: 6 binaries checked\./);
+    assert.deepEqual(entitlementKeys(modelLib), []);
+  } finally {
+    rmSync(built.directory, { recursive: true, force: true });
+  }
+});

@@ -5,7 +5,7 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 ## Jobs
 
 - `.github/workflows/release.yml`, run by hand (`workflow_dispatch`), `release` environment.
-- Separate platform jobs: `package-macos` for macOS aarch64 and x86_64 (`.app` built via Tauri, then per-binary signing, notarization, DMG via `scripts/pack-macos-dmg.sh`, and updater `.tar.gz` + `.sig` from the signed `.app`) and `package-windows` for Windows x86_64 and aarch64 (`nsis`).
+- Separate platform jobs: `package-macos` for macOS aarch64 and x86_64 (`.app` built via Tauri, then per-binary signing, notarization, DMG via `scripts/pack-macos-dmg.sh`, and updater `.tar.gz` + `.sig` from the signed `.app`) and `package-windows` for Windows x86_64 and aarch64 (`nsis`). Both jobs run `scripts/voice/prepare-voice-models.sh` before `scripts/prepare-bundle.mjs` so release installers ship SHA-256 verified offline voice weights.
 - Each job builds the bundle (including updater files when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` secrets are present; see [Updates](#updates)), checks the bundle, packs the CLI, writes checksums and an inventory (`scripts/release-evidence.mjs`), and uploads a 14-day artifact.
 - Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. The release job installs syft v1.57.2 (the `anchore/sbom-action` download step, pinned by commit) and scans each updater `.tar.gz` and `-setup.exe`; syft lists nothing inside a `.dmg`, so the macOS app is covered through its `.tar.gz` and a `.dmg` is never scanned directly. Whether syft lists anything inside the NSIS installer is UNVERIFIED until a Windows run; an empty result is recorded as `incomplete`. Locally, set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH.
 - `ci.yml` also builds a desktop bundle (`Unsigned desktop build`) on pull requests and pushes to main; on macOS it is ad-hoc signed with the same config and verified.
@@ -29,6 +29,14 @@ Do not wire the signer between Tauri builds. With the pinned Tauri CLI (`@tauri-
 In both macOS cases `codesign --verify --deep --strict` runs on the `.app` and the dmg's `.app`, and a failure fails the job.
 
 There is no Apple Developer account, so no Developer ID and no notarization. Expect a Gatekeeper block on a downloaded Mac build and SmartScreen on the Windows installer. Tester steps: [first run on an unsigned build](setup.md#first-run-on-an-unsigned-build).
+
+## Offline voice models
+
+Binary `.onnx` weights are never committed to Git. Packaging is split between release builds and CI/dev builds:
+
+- **Release builds (`.github/workflows/release.yml`):** Both `package-macos` and `package-windows` run `scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice` before `npm run prepare-bundle`. The script downloads the default packs pinned in `scripts/voice/voice-models-manifest.json` (`silero-vad-v5` and `sherpa-zipformer-en-int8`) over HTTPS and verifies every file's SHA-256 digest before moving it into place. `scripts/prepare-bundle.mjs` (via `scripts/voice/stage-voice-models.mjs`) copies those files (or `$ORBYN_VOICE_MODELS_DIR` if set) into `build/models/voice/`, which Tauri bundles to `Contents/Resources/models/voice/` (macOS) and `<app>/models/voice/` (Windows).
+- **PR CI and local `--dev` builds:** Without downloaded weights present, `scripts/voice/stage-voice-models.mjs` writes a `build/models/README.txt` placeholder so Tauri's `../../build/models` resource entry always resolves without downloading ~75 MB of weights during pull-request checks.
+- **macOS signing:** `scripts/sign-macos-release.sh` and `scripts/sign-adhoc-macos.sh` scan `Contents/Resources/models` alongside `Contents/Resources/sdk` and sign any Mach-O `.dylib` or `.so` files (with no entitlements) before sealing the outer `.app` bundle; when only `.onnx` weights or `README.txt` are present, the scan is a clean no-op.
 
 ## Not built
 
