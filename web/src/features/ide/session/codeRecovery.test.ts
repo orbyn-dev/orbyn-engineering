@@ -33,3 +33,21 @@ it("keeps credential files, sensitive text and oversized buffers out of recovery
   expect(previousView(rootKey(root))).toMatchObject({ tabs: [], active: null });
   expect(JSON.stringify(sessionStorage)).not.toContain("private text");
 });
+
+it("leaves prefixed credentials in memory, including when only the baseline contains one", () => {
+  const docs = [
+    "const SERVICE_API_KEY = 'synthetic'",
+    "DATABASE_PASSWORD=synthetic",
+    "export DEPLOY_TOKEN=synthetic",
+    '{ "clientSecret": "synthetic" }',
+    "awsAccessKeyId: synthetic",
+    "const authToken = 'synthetic'",
+  ].map((text, i) => edited("config-" + i + ".ts", text));
+  const baseline = edited("settings.ts", "new value");
+  baseline.file.content = "export DEPLOY_TOKEN=synthetic";
+  const view = { docs: [...docs, baseline], active: null, second: null, width: 252, tool: null, terminal: false };
+  expect(saveView(rootKey(root), view, new Map())).toBe(false);
+  expect(previousView(rootKey(root))?.tabs).toEqual(view.docs.map(({ file }) => ({ path: file.path })));
+  expect(JSON.stringify(sessionStorage)).not.toContain("synthetic");
+  expect(safeDraft("config.ts", "const compass = 'north'")).toBe(true);
+});

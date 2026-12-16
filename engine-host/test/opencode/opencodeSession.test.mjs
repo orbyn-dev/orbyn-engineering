@@ -11,7 +11,21 @@ test("hello names the family and the pinned SDK version", async () => {
   const hello = await h.next((f) => f.type === "hello");
   assert.equal(hello.family, "opencode");
   assert.equal(hello.sdk.name, "@opencode/client");
-  assert.deepEqual(hello.capabilities, ["steer", "fork", "models", "usage", "readHistory", "stopTask", "background", "backgroundReport", "backgroundHold"]);
+  assert.deepEqual(hello.capabilities, [
+    "steer",
+    "fork",
+    "models",
+    "usage",
+    "limits",
+    "skills",
+    "commands",
+    "oneShot",
+    "readHistory",
+    "stopTask",
+    "background",
+    "backgroundReport",
+    "backgroundHold",
+  ]);
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.dependencies["@opencode/client"], SDK_VERSION);
   assert.equal(hello.sdk.version, SDK_VERSION);

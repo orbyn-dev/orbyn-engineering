@@ -270,7 +270,7 @@ fn all_registered_engines_are_openable_including_named_instances() {
     }
     assert!(!row(&found, "grok").labels.is_empty());
     assert_eq!(row(&found, "kiro").group, ProviderGroup::Found);
-    assert_eq!(row(&found, "antigravity").group, ProviderGroup::Found);
+    assert_eq!(row(&found, "antigravity").group, ProviderGroup::InUse);
     assert_eq!(row(&found, "grok").group, ProviderGroup::Found);
     assert_eq!(row(&found, "deepseek").group, ProviderGroup::Found);
 }
@@ -322,9 +322,10 @@ fn antigravity_has_no_app_only_row_and_is_found_when_registered() {
         1
     );
     let antigravity = row(&both, "antigravity");
-    assert_eq!(antigravity.group, ProviderGroup::Found);
+    assert_eq!(antigravity.group, ProviderGroup::InUse);
     assert!(antigravity.registered);
     assert!(antigravity.openable);
+    assert!(!antigravity.labels.contains(&ProviderLabel::NotVerified));
     assert!(
         list(&[], &[])
             .providers

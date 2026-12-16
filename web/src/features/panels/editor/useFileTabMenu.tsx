@@ -20,7 +20,9 @@ import { threadPathOf, useExplorer } from "../../workspace";
  */
 export function useFileTabMenu(threadId: string, tab: string | null, close: () => void, closeKey?: string, repoName?: string): MenuItem[] | null {
   const target = tab ? parseFileTab(tab) : null;
-  const editors = useAsync("editors", (signal) => api.editors(signal));
+  const editors = useAsync("editors", (signal) => api.editors(signal), {
+    enabled: target?.kind === "thread" || target?.kind === "explorer",
+  });
   const preferred = useUi((state) => state.preferredEditor);
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd ?? "");
   const worktree = useExplorer((state) => (target?.kind === "explorer" ? state.worktrees[target.projectId]?.data?.worktrees.find((one) => one.id === target.worktreeId) : undefined));

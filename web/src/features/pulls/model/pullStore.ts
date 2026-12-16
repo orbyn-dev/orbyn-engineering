@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { pullsApi } from "../api";
+import { pullsApi, readChatHint } from "../api";
 import type { PullRequest } from "../../../api/types";
 import { asBackground } from "../../../api/lanes";
 import { parsePullTopic } from "./pullTopics";
@@ -60,6 +60,7 @@ interface HeldThread extends ThreadRef {
 }
 
 interface ReadOptions {
+  mount?: boolean;
   /** Refresh asks the forge again; a load reads what it has. */
   fresh: boolean;
   /** An event-driven read shows no busy state and never reports a failure. */
@@ -71,7 +72,7 @@ interface ReadOptions {
 interface ThreadPullsStore {
   byThread: Record<string, ThreadPullsEntry>;
   /** Reads the list in the background. A list already known stays on screen. */
-  load(thread: ThreadRef): Promise<void>;
+  load(thread: ThreadRef, mount?: boolean): Promise<void>;
   /** Asks the forge again, which is a refresh the person started. */
   refresh(thread: ThreadRef): Promise<void>;
   /** Re-reads only the repositories whose last read failed. */
@@ -176,14 +177,14 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
         targets.map(async (repo) => {
           try {
             // The primary sends no repo_id, byte for byte as before; every other repository names itself.
-            const list = options.fresh
-              ? (repo.primary ? pullsApi.refreshLinked(thread.id) : pullsApi.refreshLinked(thread.id, repo.id))
-              : (repo.primary ? pullsApi.linked(thread.id) : pullsApi.linked(thread.id, undefined, repo.id));
-            // The list matters more than the Watch switches: a failed read of those leaves them off.
-            const [raw, watches] = await Promise.all([
-              list,
-              (repo.primary ? pullsApi.watches(thread.id) : pullsApi.watches(thread.id, undefined, repo.id)).catch(() => []),
-            ]);
+            const linked = () => repo.primary ? pullsApi.linked(thread.id) : pullsApi.linked(thread.id, undefined, repo.id);
+            const raw = options.fresh
+              ? await (repo.primary ? pullsApi.refreshLinked(thread.id) : pullsApi.refreshLinked(thread.id, repo.id))
+              : options.mount ? await readChatHint(JSON.stringify(["linked", thread.project_id, thread.id, repoKey(repo)]),
+                  linked, (rows) => !rows.length, () => []) : await linked();
+            // A watch only appears on a linked row. Never ask for watch state on an empty queue.
+            const watches = !raw.length ? [] : await (repo.primary ? pullsApi.watches(thread.id)
+              : pullsApi.watches(thread.id, undefined, repo.id)).catch(() => []);
             return { repo, pulls: byNumber(raw), watched: watches.map((watch) => watch.number) };
           } catch {
             return { repo, failed: true as const };
@@ -266,7 +267,7 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
 
   return {
     byThread: {},
-    load: (thread) => read(held(thread), { fresh: false }),
+    load: (thread, mount) => read(held(thread), { fresh: false, mount }),
     refresh: (thread) => read(held(thread), { fresh: true }),
     async retryFailed(threadId) {
       const thread = threads.get(threadId);

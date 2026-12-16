@@ -1,6 +1,4 @@
-import { X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { create } from "zustand";
+import { useEffect, useMemo } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
@@ -10,10 +8,9 @@ import {
   useCrewProfiles,
   type BotRole,
   type CrewThreadMode,
-  type ProjectSetupStatus,
 } from "../../crew";
+import { isHistoricalRecord } from "./AskChief";
 import { SetupTeamBanner } from "./SetupTeamBanner";
-import { ThreadModeToggle } from "./ThreadModeToggle";
 
 export interface CrewMentionBot {
   id: string;
@@ -22,34 +19,7 @@ export interface CrewMentionBot {
   statusLabel: string;
 }
 
-export interface CrewReplyTarget {
-  taskId: string;
-  botId: string;
-  botName: string;
-}
-
-export const useCrewReplyTargets = create<{
-  byThread: Record<string, CrewReplyTarget | undefined>;
-  setReplyTarget: (threadId: string, target: CrewReplyTarget) => void;
-  clearReplyTarget: (threadId: string) => void;
-}>((set) => ({
-  byThread: {},
-  setReplyTarget(threadId, target) {
-    set((state) => ({
-      byThread: { ...state.byThread, [threadId]: target },
-    }));
-  },
-  clearReplyTarget(threadId) {
-    set((state) => {
-      if (!(threadId in state.byThread)) return state;
-      const next = { ...state.byThread };
-      delete next[threadId];
-      return { byThread: next };
-    });
-  },
-}));
-
-export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
+export type ChannelRouteOutcome = "admit" | "blocked";
 
 export const CREW_THREAD_MODES_STORAGE_KEY = "orbyn.crew.threadModes.v1";
 const MAX_PERSISTED_THREAD_MODES = 200;
@@ -90,14 +60,6 @@ function writePersistedThreadModes(map: Map<string, CrewThreadMode>): void {
     memoryThreadModes.clear();
     for (const [k, v] of map) memoryThreadModes.set(k, v);
   }
-}
-
-/** Live per-thread mode selection shared between Composer and banner retries. */
-const activeThreadModes = new Map<string, { mode: CrewThreadMode | null; soloOnce: boolean }>();
-const modeListeners = new Set<(threadId: string) => void>();
-
-function notifyModeListeners(threadId: string): void {
-  for (const listener of modeListeners) listener(threadId);
 }
 
 export function hasBotMentionInText(
@@ -149,7 +111,6 @@ export function rememberInitialThreadMode(
 export function forgetInitialThreadMode(threadId: string): void {
   const map = readPersistedThreadModes();
   if (map.delete(threadId)) writePersistedThreadModes(map);
-  activeThreadModes.delete(threadId);
 }
 
 export function clearInitialThreadModes(): void {
@@ -159,93 +120,19 @@ export function clearInitialThreadModes(): void {
   } catch {
     // Storage disabled.
   }
-  activeThreadModes.clear();
 }
 
-const DISPATCHED_ATTACHMENT_WARNING =
-  "Message routed to a Crew bot without forwarding attachments. Your attachments were kept so you can send them to Chief of Staff.";
-
-function setupGateMessage(
-  staleReasons?: readonly string[],
-  status?: ProjectSetupStatus,
-): string {
-  if (staleReasons && staleReasons.length > 0) {
-    return `Team setup needs attention: ${staleReasons.join(" · ")}. Use Set up team or Run Solo once.`;
-  }
-  if (status === "proposed") {
-    return "Review and confirm your proposed team setup before sending in Team mode, or choose Run Solo once.";
-  }
-  if (status === "probing") {
-    return "Team setup scan is still in progress. Finish setup before sending in Team mode, or choose Run Solo once.";
-  }
-  return "Set up your project team before sending in Team mode, or choose Run Solo once.";
-}
-
-/**
- * Encapsulates Crew Team/Solo mode, SetupTeamBanner, `@Bot` mention candidates,
- * and channel routing (enforcing SetupGate & NoSilentModelSwap) for `Composer.tsx`.
- */
 export function useComposerCrew(
   thread: Thread,
   side: boolean,
-  busy: boolean,
+  _busy: boolean,
   setError: (message: string | null) => void,
 ) {
   const crewEnabled = useCrewFlag() && !side;
-  const globalMode = useCrewProfiles((state) => state.global.defaultThreadMode);
   const globalRoles = useCrewProfiles((state) => state.global.roles);
   const storedProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const applySetupGate = useCrewProfiles((state) => state.applySetupGate);
-  const replyTarget = useCrewReplyTargets((state) => state.byThread[thread.id]);
-  const clearReplyTarget = useCrewReplyTargets((state) => state.clearReplyTarget);
-
-  const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
-    () => activeThreadModes.get(thread.id)?.mode ?? getRememberedThreadMode(thread.id),
-  );
-  const [soloOnce, setSoloOnce] = useState(
-    () => activeThreadModes.get(thread.id)?.soloOnce ?? false,
-  );
-  const lastThreadIdRef = useRef(thread.id);
-
-  useEffect(() => {
-    const sync = (changedThreadId: string) => {
-      if (changedThreadId !== thread.id) return;
-      const entry = activeThreadModes.get(thread.id);
-      setModeOverride(entry?.mode ?? null);
-      setSoloOnce(entry?.soloOnce ?? false);
-    };
-    modeListeners.add(sync);
-    return () => {
-      modeListeners.delete(sync);
-    };
-  }, [thread.id]);
-
-  useEffect(() => {
-    if (lastThreadIdRef.current !== thread.id) {
-      lastThreadIdRef.current = thread.id;
-      const active = activeThreadModes.get(thread.id);
-      if (active) {
-        setModeOverride(active.mode);
-        setSoloOnce(active.soloOnce);
-      } else {
-        setModeOverride(getRememberedThreadMode(thread.id));
-        setSoloOnce(false);
-      }
-    } else {
-      const active = activeThreadModes.get(thread.id);
-      if (active) {
-        setModeOverride(active.mode);
-        setSoloOnce(active.soloOnce);
-      } else {
-        const remembered = getRememberedThreadMode(thread.id);
-        if (remembered !== null && modeOverride === null && !soloOnce) {
-          setModeOverride(remembered);
-        }
-      }
-    }
-  }, [thread.id, modeOverride, soloOnce]);
-
   useEffect(() => {
     if (!crewEnabled || !thread.project_id) return;
     const abort = new AbortController();
@@ -253,10 +140,9 @@ export function useComposerCrew(
     return () => abort.abort();
   }, [crewEnabled, thread.project_id, hydrateProject]);
 
-  const mode: CrewThreadMode = soloOnce
-    ? "solo"
-    : (modeOverride ?? storedProfile?.defaultThreadMode ?? globalMode);
   const profileStatus = storedProfile?.status ?? "unconfigured";
+  const defaultMode = useCrewProfiles((state) => state.global.defaultThreadMode);
+  const mode: CrewThreadMode = profileStatus === "unconfigured" ? "solo" : storedProfile?.defaultThreadMode ?? defaultMode;
   const roles = storedProfile?.roles ?? globalRoles;
 
   const mentionBots = useMemo<CrewMentionBot[]>(() => {
@@ -286,190 +172,34 @@ export function useComposerCrew(
       }));
   }, [crewEnabled, mode, roles]);
 
-  const showSetupBanner =
-    crewEnabled
-    && mode === "team"
-    && !soloOnce
-    && profileStatus !== "ready";
-
-  const modeToggle: ReactNode = crewEnabled ? (
-    <>
-      <ThreadModeToggle
-        mode={mode}
-        disabled={busy}
-        onChange={(next) => {
-          activeThreadModes.set(thread.id, { mode: next, soloOnce: false });
-          setModeOverride(next);
-          setSoloOnce(false);
-          rememberInitialThreadMode(thread.id, next);
-          notifyModeListeners(thread.id);
-        }}
-      />
-      {mode === "team" && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at && (
-        <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} />
-      )}
-    </>
+  const gated = profileStatus === "stale" || profileStatus === "proposed" || profileStatus === "probing";
+  const setupBanner = crewEnabled && gated ? (
+    <SetupTeamBanner projectId={thread.project_id} status={profileStatus} staleReasons={storedProfile?.staleReasons} />
   ) : null;
+  const modeToggle = crewEnabled && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at
+    ? <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} /> : null;
 
-  const setupBanner: ReactNode = showSetupBanner ? (
-    <SetupTeamBanner
-      projectId={thread.project_id}
-      status={profileStatus}
-      staleReasons={storedProfile?.staleReasons}
-      onRunSoloOnce={() => {
-        activeThreadModes.set(thread.id, { mode: "solo", soloOnce: true });
-        setSoloOnce(true);
-        setModeOverride("solo");
-        notifyModeListeners(thread.id);
-        setError(null);
-      }}
-    />
-  ) : null;
-
-  const replyBanner: ReactNode =
-    crewEnabled && replyTarget ? (
-      <div className="crew-reply-bar" role="status" aria-label={`Replying to ${replyTarget.botName}`}>
-        <span className="crew-reply-bar-copy">
-          Replying to <strong>{replyTarget.botName}</strong>
-        </span>
-        <button
-          type="button"
-          className="crew-reply-bar-dismiss"
-          aria-label="Clear task reply"
-          onClick={() => clearReplyTarget(thread.id)}
-        >
-          <X size={12} aria-hidden="true" />
-        </button>
-      </div>
-    ) : null;
-
-  /**
-   * Routes through `POST /api/crew/threads/{id}/channel/post` in both Team and Solo modes.
-   * Explicit Solo sends `{ mode: "solo", run_solo_once: false }` so backend `ThreadChannelService`
-   * records `last_mode = Some(Solo)` and disables `<chief_of_staff_coordinator>` & Team guardrails.
-   * Enforces SetupGate and NoSilentModelSwap for Stale/Proposed/Probing projects and explicit `@Bot`
-   * mentions / task replies, while letting plain prompts on Unconfigured projects run directly
-   * alongside the banner.
-   */
-  const routeChannelPost = async (
-    text: string,
-    hasAttachments = false,
-  ): Promise<ChannelRouteOutcome> => {
-    if (!crewEnabled) return "admit";
-    const enabledBots = roles.filter((entry) => entry.enabled && entry.role !== "chief");
-    const hasMention = hasBotMentionInText(text, enabledBots);
-    const activeReplyTaskId = replyTarget?.taskId ?? null;
-    if (mode === "solo" || soloOnce) {
-      const wasSoloOnce = soloOnce;
-      try {
-        await postThreadChannel(thread.id, {
-          project_id: thread.project_id,
-          text,
-          mode: "solo",
-          reply_to_task_id: null,
-          run_solo_once: wasSoloOnce,
-          estimated_files: null,
-          requires_new_test: false,
-        });
-      } catch {
-        // Solo fallback proceeds directly when channel route is offline/404.
-      }
-      if (wasSoloOnce) {
-        activeThreadModes.delete(thread.id);
-        notifyModeListeners(thread.id);
-      }
-      if (wasSoloOnce && lastThreadIdRef.current === thread.id) {
-        setSoloOnce(false);
-        setModeOverride(null);
-      }
-      return "admit";
-    }
-
-    if (profileStatus === "unconfigured" && !hasMention && !activeReplyTaskId) {
-      return "admit";
-    }
-    if (hasMention && hasAttachments) {
-      setError(
-        "Direct @bot mentions do not forward attachments yet. Remove attachments or send to Chief of Staff without @mention.",
-      );
-      return "blocked";
-    }
-
+  // The channel checks admission only. The parent composer starts exactly one run with the original prompt and attachments.
+  const routeChannelPost = async (text: string, _hasAttachments = false): Promise<ChannelRouteOutcome> => {
+    if (side || isHistoricalRecord(thread)) return "blocked";
+    if (!crewEnabled || !thread.project_id || thread.scratch) return "admit";
     try {
       const decision = await postThreadChannel(thread.id, {
-        project_id: thread.project_id,
-        text,
-        mode: "team",
-        reply_to_task_id: activeReplyTaskId,
-        run_solo_once: false,
-        estimated_files: null,
-        requires_new_test: false,
+        project_id: thread.project_id, text, mode, run_solo_once: false, requires_new_test: false,
       });
-      switch (decision.target.kind) {
-        case "setup_gate": {
-          applySetupGate(thread.project_id, decision.stale_reasons);
-          const latestStatus =
-            useCrewProfiles.getState().projects[thread.project_id]?.status ?? profileStatus;
-          const isGatedStatus =
-            latestStatus === "stale"
-            || latestStatus === "proposed"
-            || latestStatus === "probing";
-          if (
-            decision.stale_reasons.length > 0
-            || hasMention
-            || Boolean(activeReplyTaskId)
-            || isGatedStatus
-          ) {
-            setError(setupGateMessage(decision.stale_reasons, latestStatus));
-            return "blocked";
-          }
-          return "admit";
-        }
-        case "direct_bot":
-        case "direct_bots":
-        case "everyone":
-        case "reply_to_task":
-        case "continue":
-          if (activeReplyTaskId) clearReplyTarget(thread.id);
-          if (hasAttachments) {
-            setError(DISPATCHED_ATTACHMENT_WARNING);
-          }
-          return "dispatched";
-        case "cos_direct":
-        case "cos_plan":
-        default:
-          return "admit";
+      if (decision.target.kind === "cos_direct") return "admit";
+      if (decision.target.kind === "setup_gate") {
+        applySetupGate(thread.project_id, decision.stale_reasons);
+        setError(decision.stale_reasons.join(" · ") || "Check Chief of Staff settings before sending.");
+      } else {
+        setError("The service did not confirm Chief of Staff routing. Your draft is kept.");
       }
     } catch (failure) {
-      const offlineOrLegacy =
-        failure instanceof ApiFailure
-          ? failure.status === 0 || failure.status === 404 || failure.status === 501
-          : true;
-      if (offlineOrLegacy) {
-        if (
-          profileStatus === "stale"
-          || profileStatus === "proposed"
-          || profileStatus === "probing"
-          || (profileStatus === "unconfigured" && (hasMention || Boolean(activeReplyTaskId)))
-        ) {
-          setError(setupGateMessage(storedProfile?.staleReasons, profileStatus));
-          return "blocked";
-        }
-        return "admit";
-      }
-      setError(failure instanceof ApiFailure ? failure.message : "Couldn't route message through Crew channel.");
-      return "blocked";
+      setError(failure instanceof ApiFailure ? failure.message : "Couldn’t reach Chief of Staff. Your draft is kept.");
     }
+    return "blocked";
   };
 
-  return {
-    crewEnabled,
-    mode,
-    mentionBots,
-    modeToggle,
-    teamReady: crewEnabled && mode === "team" && profileStatus === "ready" && !replyTarget,
-    setupBanner,
-    replyBanner,
-    routeChannelPost,
-  };
+  return { crewEnabled, mode, mentionBots, modeToggle, teamReady: crewEnabled && profileStatus === "ready",
+    setupBanner, replyBanner: null, routeChannelPost };
 }

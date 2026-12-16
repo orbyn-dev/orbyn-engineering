@@ -82,7 +82,7 @@ function IssueWork({ issue, ids }: { issue: IssueSummary; ids: string[] | undefi
   );
 }
 
-export function IssueRows({ issues, onOpen }: { issues: IssueSummary[]; onOpen(issue: IssueSummary): void }) {
+export function IssueRows({ issues, onOpen, active }: { active?: string; issues: IssueSummary[]; onOpen(issue: IssueSummary): void }) {
   const links = useIssueLinkIndex();
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -102,13 +102,13 @@ export function IssueRows({ issues, onOpen }: { issues: IssueSummary[]; onOpen(i
   return (
     <ul ref={listRef} className="iss-rows" aria-label="Issues" onKeyDown={onListKeyDown}>
       {issues.map((issue) => (
-        <li key={refKey(issue)} onClick={(event) => {
+        <li key={refKey(issue)} data-selected={active === JSON.stringify([issue.tracker, issue.scope, issue.key]) || undefined} onClick={(event) => {
           if (!(event.target as HTMLElement).closest("button, a, [role=dialog]")) onOpen(issue);
         }}>
           <span className="iss-cell-title">
-            <button type="button" className="iss-open" data-queue-key={refKey(issue)} onClick={() => onOpen(issue)}>{issue.title}</button>
+            <button type="button" className="iss-open" aria-current={active === JSON.stringify([issue.tracker, issue.scope, issue.key]) || undefined} data-queue-key={refKey(issue)} onClick={() => onOpen(issue)}>{issue.title}</button>
             <span className="iss-sub">{issue.display_key} · {trackerName(issue.tracker)}{issue.author ? ` · opened by ${issue.author.login}` : ""}{closedWords(issue) ? ` · ${closedWords(issue)}` : ""}</span>
-            {links ? <IssueWork issue={issue} ids={links.get(refKey(issue))} /> : null}
+            {links && (!active || links.get(refKey(issue))?.length) ? <IssueWork issue={issue} ids={links.get(refKey(issue))} /> : null}
           </span>
           <span className="iss-labels">
             <Overflow kind="labels" items={issue.labels.map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)} />

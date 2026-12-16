@@ -24,6 +24,10 @@ fn windows_pool_by_length_and_keep_the_worst_number() {
         checked_at: String::new(),
         windows: limit_windows(&report),
         plan: None,
+        billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
         limits: report,
     };
     let pooled = pool_windows(&[
@@ -52,6 +56,10 @@ fn scoped_windows_keep_one_engine_in_a_shared_pool() {
         checked_at: String::new(),
         windows: limit_windows(&report),
         plan: None,
+        billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
         limits: report,
     }]);
     assert_eq!(pooled.len(), 1);
@@ -66,6 +74,10 @@ fn unknown_lengths_do_not_pool_unrelated_windows() {
         engine: id.into(),
         checked_at: String::new(),
         plan: None,
+        billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
         limits: Value::Null,
         windows: labels
             .iter()
@@ -76,6 +88,9 @@ fn unknown_lengths_do_not_pool_unrelated_windows() {
                 used_percent: 20.0,
                 window_minutes: None,
                 resets_at: None,
+                kind: None,
+                model_ids: None,
+                provider_ids: None,
             })
             .collect(),
     };
@@ -207,7 +222,7 @@ fn tiers_come_from_history_and_are_priced_only_by_their_own_rate() {
     tiers.insert("standard".to_owned(), million(1));
     tiers.insert("fast".to_owned(), million(2));
     tiers.insert("priority".to_owned(), million(3));
-    let usage = model_usage("m".into(), tiers, BTreeMap::new(), &settings);
+    let usage = model_usage("claude", "m".into(), tiers, BTreeMap::new(), &settings);
     assert_eq!(usage.estimated_cost, Some(13.0));
     let split = usage.cost_split.unwrap();
     assert_eq!((split.input, split.output), (13.0, 0.0));

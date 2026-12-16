@@ -483,7 +483,7 @@ impl Core {
         let thread = match &task.thread_id {
             Some(thread) => thread.clone(),
             None => {
-                self.create_thread(CreateThread {
+                self.create_job_thread(CreateThread {
                     project_id: Some(task.project_id.clone()),
                     engine: task.engine.clone(),
                     model: None,

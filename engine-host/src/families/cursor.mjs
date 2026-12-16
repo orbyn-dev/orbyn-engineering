@@ -1,14 +1,26 @@
-// Cursor on the host: the public surface of @cursor/sdk (Agent.create / Agent.resume, agent.send with
-// onDelta, run.wait / steer / cancel, agent.close). The shape follows the T3 Code Cursor provider
-// (MIT, packages/provider-cursor, commit 9168ca7); see test/fixtures/NOTICE. The SDK is not bundled and
-// the family is enabled by default unless ORBYN_ENGINE_HOST_CURSOR=0 or =false (see main.mjs and the README).
-//
-// Pooled: one host process serves every Cursor session, so a per-run argv prefix cannot be applied.
-// `open` with confinement.argvPrefix fails with kind "unsupported"; the core starts the whole host
-// under the prefix instead. The Cursor SDK has no interactive approval request, so this family never
-// sends a `permission` or `question` frame. Nothing here has run against the real SDK.
+// Cursor on the host: the public surface of @cursor/sdk 1.5.5 (Agent.create / Agent.resume,
+// agent.send with onDelta + SDKUserMessage images, run.wait / steer / cancel, checkpoint rewind,
+// background shells, one_shot text generation, skills discovery, workspace MCP expansion,
+// limits reader, and Option B per-instance browser sign-in).
+// Shape follows T3 Code packages/provider-cursor (MIT); see test/fixtures/NOTICE.
 
+import { createCursorAuthManager } from "./cursorAuth.mjs";
 import { createCatalogReader, createLimitsReader } from "./cursorReaders.mjs";
+import {
+  buildCursorSendPayload,
+  discoverCursorSkills,
+  loadWorkspaceMcpServers,
+  resolveCursorAgentPolicy,
+} from "./cursor/helpers.mjs";
+import {
+  attachSessionBackgroundShells,
+  cleanupSessionBackgroundShells,
+  extractGeneratedImageEvent,
+  projectTaskBackgroundEvent,
+  rewindSessionAfterRun,
+  runCursorOneShot,
+  sanitizeDeltaUpdate,
+} from "./cursor/runtime.mjs";
 import { parseCompactCommand } from "./shared.mjs";
 
 export { parseCompactCommand };
@@ -17,6 +29,21 @@ const CLOSE_GRACE_MS = 3000;
 const MAX_CAUSE_DEPTH = 8;
 const NO_PROGRESS = "Agent turn stopped after repeated resume attempts made no progress";
 const NETWORK_CODES = new Set(["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EPIPE"]);
+const CAPABILITIES = [
+  "steer",
+  "models",
+  "usage",
+  "limits",
+  "rollback",
+  "stopTask",
+  "backgroundReport",
+  "one_shot",
+  "skills",
+  "auth/login",
+  "auth/status",
+  "auth/logout",
+  "auth/cancel",
+];
 
 function get(target, key) {
   try {
@@ -82,28 +109,48 @@ function protocolError(name, message, kind) {
   return Object.assign(new Error(message), { name, kind });
 }
 
-export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = globalThis.fetch }) {
+export function cursorFamily({
+  loadSdk,
+  env = process.env,
+  fetch: fetchImpl = globalThis.fetch,
+  platform = process.platform,
+  homeDir,
+  readFile,
+  now = Date.now,
+}) {
   let probed;
   return {
     name: "cursor",
-    sdk: { name: "@cursor/sdk", version: env.ORBYN_CURSOR_SDK_VERSION ?? "unknown" },
-    capabilities: ["steer", "models", "usage"],
-    // Whether this build carries the SDK, asked once at init. Node caches the import, so a first run does not load it twice.
+    sdk: { name: "@cursor/sdk", version: env.ORBYN_CURSOR_SDK_VERSION ?? "1.5.5" },
+    capabilities: CAPABILITIES,
     probeSdk: () => (probed ??= Promise.resolve().then(loadSdk).then(() => true, () => false)),
     create(ctx) {
-      const sessions = new Map(); // sessionId -> {id, agent, cwd, run}
+      const sessions = new Map(); // sessionId -> {id, agent, cwd, run, backgroundShells, lastUsage, store, checkpointStore}
       const runs = new Map(); // sendId -> session
       const starting = new Set();
       const pendingCancel = new Set();
-      const apiKey = typeof env.CURSOR_API_KEY === "string" && env.CURSOR_API_KEY !== "" ? env.CURSOR_API_KEY : undefined;
-      const readerOptions = { fetch: fetchImpl, env, apiKey };
-      const readCatalog = createCatalogReader(readerOptions);
-      const readLimits = createLimitsReader(readerOptions);
+      const secrets = new Set();
+      const trackSecret = (key) => {
+        if (typeof key === "string" && key.length >= 8) secrets.add(key);
+        return key;
+      };
+      const envKey = typeof env.CURSOR_API_KEY === "string" && env.CURSOR_API_KEY !== "" ? trackSecret(env.CURSOR_API_KEY) : undefined;
+      if (typeof env.CURSOR_AUTH_TOKEN === "string" && env.CURSOR_AUTH_TOKEN !== "") {
+        trackSecret(env.CURSOR_AUTH_TOKEN);
+      }
       let sdkPromise;
       const sdk = () => (sdkPromise ??= loadSdk());
+      const auth = createCursorAuthManager({ loadSdk: sdk, env, now, homeDir });
+      const resolveKey = async (opts) => trackSecret(await auth.resolveApiKey(opts));
+      const readerOptions = { fetch: fetchImpl, env, apiKey: envKey, resolveApiKey: resolveKey, now };
+      const readCatalog = createCatalogReader(readerOptions);
+      const readLimits = createLimitsReader(readerOptions);
 
-      const redact = (text) => (apiKey && apiKey.length >= 8 ? String(text).split(apiKey).join("[redacted]") : String(text));
-      // A copy of the error chain with the API key removed: nothing from the SDK crosses the wire raw.
+      const redact = (text) => {
+        let out = String(text);
+        for (const s of secrets) out = out.split(s).join("[redacted]");
+        return out;
+      };
       const sanitize = (cause, depth = 0) => {
         if (typeof cause !== "object" || cause === null) return Object.assign(new Error(redact(cause)), { name: "Error" });
         const inner = depth < MAX_CAUSE_DEPTH ? get(cause, "cause") : undefined;
@@ -144,7 +191,6 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
 
       const settle = (session, run, result) => {
         const status = result?.status;
-        // The SDK's own result usage wins; without it (a cancel, the no-progress error) the turn-ended totals stand in.
         result = { ...result, usage: result?.usage ?? run.usage };
         if (status === "finished") {
           if (run.compact && !run.sawSummaryCompleted) {
@@ -157,7 +203,6 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
           return finish(session, run, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable", usage: result.usage } });
         }
         const text = String(get(result?.error, "message") ?? "");
-        // Cursor ends a run with this error after the answer was already delivered (T3 adapter rule).
         if (status === "error" && run.turnEnded && text === NO_PROGRESS) {
           if (run.compact && !run.sawSummaryCompleted) {
             run.sawSummaryCompleted = true;
@@ -190,11 +235,14 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
             new Promise((resolve) => (timer = setTimeout(resolve, CLOSE_GRACE_MS))),
           ]);
         } catch {
-          // closing is best effort: the session is gone either way
+          // best effort
         } finally {
           clearTimeout(timer);
         }
       };
+
+      const attachBackgroundShells = (session) => attachSessionBackgroundShells(session, { sessions, send: ctx.send });
+      const cleanupBackgroundShells = (session) => cleanupSessionBackgroundShells(session, { send: ctx.send });
 
       return {
         async handle(request) {
@@ -207,28 +255,76 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
               if (request.operation === "fork") throw protocolError("UnsupportedRequest", "Cursor sessions cannot be forked.", "unsupported");
               if (!["create", "resume"].includes(request.operation)) throw protocolError("InvalidRequest", `unknown open operation ${request.operation}`, "invalid_request");
               if (options.apiKey !== undefined || options.local?.apiKey !== undefined) {
-                throw protocolError("InvalidRequest", "The API key is set with CURSOR_API_KEY when the host starts, never in a request.", "invalid_request");
+                throw protocolError("InvalidRequest", "The API key is set with CURSOR_API_KEY or browser sign-in, never in a request.", "invalid_request");
               }
               if (sessions.has(sessionId)) throw protocolError("InvalidRequest", "this session is already open", "invalid_request");
               if (confinement?.env && Object.keys(confinement.env).length > 0) {
                 ctx.log({ type: "confinementEnvNotApplied", keys: Object.keys(confinement.env), reason: "pooled host" });
               }
               if (request.operation === "resume" && !request.engineSessionId) throw protocolError("InvalidRequest", "resume needs engineSessionId", "invalid_request");
-              const { Agent } = await sdk().catch(fail);
-              const agentOptions = {
-                ...options,
-                ...(apiKey ? { apiKey } : {}),
-                local: { enableAgentRetries: true, sandboxOptions: { enabled: true }, ...options.local, ...(cwd ? { cwd } : {}) },
+
+              const policy = resolveCursorAgentPolicy(options, platform);
+              const activeKey = await resolveKey({ instanceId: options.instanceId, stateDir: options.stateDir });
+              const {
+                runtimeMode: _rm,
+                autoReview: _ar,
+                instanceId: _iid,
+                stateDir: _sd,
+                expandWorkspaceMcp,
+                ...sdkOptions
+              } = options;
+
+              let mergedMcp = sdkOptions.mcpServers;
+              if (expandWorkspaceMcp !== false && cwd) {
+                const expanded = await loadWorkspaceMcpServers({
+                  cwd,
+                  env,
+                  includeProject: policy.includeProjectConfig,
+                  homeDir,
+                });
+                if (Object.keys(expanded).length > 0) {
+                  mergedMcp = { ...expanded, ...(mergedMcp ?? {}) };
+                }
+              }
+
+              const localOptions = {
+                enableAgentRetries: true,
+                ...sdkOptions.local,
+                ...(policy.autoReview !== undefined ? { autoReview: policy.autoReview } : {}),
+                sandboxOptions: { ...(sdkOptions.local?.sandboxOptions ?? {}), enabled: policy.sandboxEnabled },
+                ...(cwd ? { cwd } : {}),
               };
+              const agentOptions = {
+                ...sdkOptions,
+                ...(policy.mode !== undefined ? { mode: policy.mode } : {}),
+                ...(mergedMcp !== undefined ? { mcpServers: mergedMcp } : {}),
+                ...(activeKey ? { apiKey: activeKey } : {}),
+                local: localOptions,
+              };
+
+              const sdkModule = await sdk().catch(fail);
+              const { Agent } = sdkModule;
               let agent;
               try {
-                agent = request.operation === "resume" ? await Agent.resume(request.engineSessionId, agentOptions) : await Agent.create(agentOptions);
+                agent = request.operation === "resume"
+                  ? await Agent.resume(request.engineSessionId, agentOptions)
+                  : await Agent.create(agentOptions);
               } catch (cause) {
                 const clean = sanitize(cause);
                 if (request.operation === "resume" && clean.kind === "engine" && /not found|no such agent|unknown agent|does not exist/i.test(clean.message)) clean.kind = "session_lost";
                 throw clean;
               }
-              sessions.set(sessionId, { id: sessionId, agent, run: null });
+              const session = {
+                id: sessionId,
+                agent,
+                cwd,
+                run: null,
+                backgroundShells: new Map(),
+                store: localOptions.store,
+                checkpointStore: localOptions.store?.checkpoints,
+              };
+              sessions.set(sessionId, session);
+              attachBackgroundShells(session);
               return { engineSessionId: agent.agentId };
             }
             case "send": {
@@ -236,17 +332,25 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
               if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
               if (session.run) throw protocolError("RunInProgress", "a run is already open on this session", "invalid_request");
               const message = request.message;
-              const text = typeof message === "string" ? message : message?.text;
-              const compact = typeof text === "string" ? parseCompactCommand(text) : null;
-              if (typeof message === "object" && message !== null && (message.attachments?.length ?? 0) > 0) {
-                if (compact !== null) throw protocolError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
-                throw protocolError("UnsupportedRequest", "Cursor attachments are not supported yet.", "unsupported");
+              const rawText = typeof message === "string" ? message : message?.text;
+              const compact = typeof rawText === "string" ? parseCompactCommand(rawText) : null;
+              if (compact !== null) {
+                if (typeof message === "object" && message !== null && (message.attachments?.length ?? 0) > 0) {
+                  throw protocolError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
+                }
+                if (typeof session.agent.summarize !== "function") {
+                  throw protocolError("UnsupportedRequest", "This Cursor SDK version does not support /compact. Start a new thread to continue with a fresh context.", "unsupported");
+                }
               }
-              if (typeof text !== "string" || text.trim() === "") throw protocolError("InvalidRequest", "send needs message text", "invalid_request");
-              if (compact !== null && typeof session.agent.summarize !== "function") {
-                throw protocolError("UnsupportedRequest", "This Cursor SDK version does not support /compact. Start a new thread to continue with a fresh context.", "unsupported");
+              const payload = compact !== null ? rawText : await buildCursorSendPayload(message, { ...(readFile ? { readFile } : {}) });
+              const rawSendOptions = request.options ?? {};
+              const sendOptions = {
+                ...(rawSendOptions.model !== undefined ? { model: rawSendOptions.model } : {}),
+                ...(rawSendOptions.mode !== undefined ? { mode: rawSendOptions.mode } : {}),
+              };
+              if (sendOptions.mode !== undefined && sendOptions.mode !== "agent" && sendOptions.mode !== "plan") {
+                throw protocolError("InvalidRequest", `Cursor mode must be "agent" or "plan", got "${sendOptions.mode}".`, "invalid_request");
               }
-              const { apiKey: _ignored, onDelta: _ignoredDelta, ...sendOptions } = request.options ?? {};
               const sendId = request.id;
               const run = { sendId, done: false, ready: false, pending: [], handle: null, turnEnded: false, usage: undefined, compact: compact !== null, sawSummaryCompleted: false };
               const emit = (update) => ctx.send({ type: "delta", sendId, update });
@@ -269,7 +373,7 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
                     );
                   }
                 } else {
-                  run.handle = await session.agent.send(text, {
+                  run.handle = await session.agent.send(payload, {
                     ...sendOptions,
                     onDelta: async ({ update }) => {
                       if (run.done) return;
@@ -280,8 +384,12 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
                       if (update?.type === "summary-completed") {
                         run.sawSummaryCompleted = true;
                       }
-                      if (run.ready) emit(update);
-                      else run.pending.push(update);
+                      const cleanUpdate = sanitizeDeltaUpdate(update);
+                      emitDelta(run, cleanUpdate);
+                      const generatedImage = extractGeneratedImageEvent(update);
+                      if (generatedImage) emitDelta(run, generatedImage);
+                      const taskBg = projectTaskBackgroundEvent(update);
+                      if (taskBg) ctx.send({ type: "background", sessionId: session.id, event: taskBg });
                     },
                   });
                   waitPromise = Promise.resolve(run.handle.wait());
@@ -300,7 +408,6 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
                 runs.delete(sendId);
                 throw protocolError("AbortError", "The run was cancelled while starting.", "cancelled");
               }
-              // The response goes out before any delta or runDone for this sendId.
               const ready = new Promise((resolve) =>
                 setImmediate(() => {
                   run.ready = true;
@@ -312,7 +419,8 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
                 (result) => ready.then(() => settle(session, run, result)),
                 (cause) => ready.then(() => failRun(session, run, cause)),
               );
-              return { runId: run.handle?.id ?? run.handle?.runId ?? `run-${sendId}`, engineSessionId: session.agent.agentId };
+              const runId = run.handle?.id ?? run.handle?.runId ?? `run-${sendId}`;
+              return { runId, engineSessionId: session.agent.agentId, turnId: runId };
             }
             case "steer": {
               const session = runs.get(request.sendId);
@@ -320,7 +428,6 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
               if (!run?.handle?.steer || run.compact) return { outcome: "rejected", messageId: request.messageId };
               if (typeof request.text !== "string" || request.text.trim() === "") throw protocolError("InvalidRequest", "steer needs text", "invalid_request");
               const outcome = await run.handle.steer(request.text).catch(fail);
-              // Anything but a delivered steer (the SDK's "revert_to_followup") is declined; the core sends a follow-up.
               return { outcome: outcome === "complete_delivered" ? "accepted" : "rejected", messageId: request.messageId };
             }
             case "cancel": {
@@ -337,34 +444,100 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
               else pendingCancel.add(request.sendId);
               return { cancelled: true };
             }
+            case "rollback": {
+              const session = sessions.get(request.sessionId);
+              if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
+              if (session.run) throw protocolError("RunInProgress", "cannot rollback while a run is in progress", "invalid_request");
+              const sdkModule = await sdk().catch(fail);
+              return await rewindSessionAfterRun({
+                agent: session.agent,
+                agentId: session.agent.agentId,
+                toTurn: request.toTurn ?? request.runId,
+                store: session.store,
+                checkpointStore: session.checkpointStore,
+                sdkModule,
+                cwd: session.cwd,
+              }).catch(fail);
+            }
+            case "stopTask": {
+              const session = sessions.get(request.sessionId);
+              if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
+              const shell = session.backgroundShells.get(request.taskId);
+              if (!shell) return { stopped: false };
+              shell.stop?.();
+              if (request.wait === true) {
+                await Promise.race([shell.ended, new Promise((r) => setTimeout(r, CLOSE_GRACE_MS))]);
+              }
+              return { stopped: true };
+            }
             case "respond": {
-              // The Cursor SDK raises no approval or question, so there is never a pending request to answer.
               ctx.log({ type: "lateRespond", requestId: request.requestId });
               return null;
             }
             case "models":
-              // Host-wide and read-only: the key was given at spawn, so no session is needed.
-              return await readCatalog().catch(fail);
+              return await readCatalog({ instanceId: request.instanceId, stateDir: request.stateDir }).catch(fail);
             case "usage": {
-              // Account limits, plus the last finished run's token totals when a session is named.
               let session;
               if (request.sessionId !== undefined) {
                 session = sessions.get(request.sessionId);
                 if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
               }
-              return { usage: session?.lastUsage ?? null, limits: await readLimits() };
+              return { usage: session?.lastUsage ?? null, limits: await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir }) };
             }
+            case "limits":
+              return await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir });
+            case "skills":
+              return { skills: await discoverCursorSkills({ cwd: request.cwd, env, homeDir }) };
+            case "one_shot": {
+              const sdkModule = await sdk().catch(fail);
+              const activeKey = await resolveKey({ instanceId: request.instanceId, stateDir: request.stateDir });
+              return await runCursorOneShot({
+                sdkModule,
+                apiKey: activeKey,
+                prompt: request.prompt,
+                model: request.model,
+                cwd: request.cwd,
+                platform,
+              }).catch(fail);
+            }
+            case "auth/status":
+              return await auth.authStatus({ instanceId: request.instanceId, stateDir: request.stateDir }).catch(fail);
+            case "auth/login":
+              return await auth.authLogin({
+                instanceId: request.instanceId,
+                stateDir: request.stateDir,
+                openBrowser: request.openBrowser,
+                apiKeyName: request.apiKeyName,
+                apiKeyTtlMs: request.apiKeyTtlMs,
+                backendUrl: request.backendUrl,
+                websiteUrl: request.websiteUrl,
+                requestId: request.id,
+                onLoginUrl: (url) => {
+                  ctx.send({
+                    type: "auth",
+                    requestId: request.id,
+                    event: "loginUrl",
+                    url,
+                    ...(request.instanceId ? { instanceId: request.instanceId } : {}),
+                  });
+                },
+              }).catch(fail);
+            case "auth/logout":
+              return await auth.authLogout({ instanceId: request.instanceId, stateDir: request.stateDir }).catch(fail);
+            case "auth/cancel":
+              return auth.authCancel({ instanceId: request.instanceId, stateDir: request.stateDir, requestId: request.requestId });
             case "closeSession": {
               const session = sessions.get(request.sessionId);
               if (!session) return null;
               sessions.delete(request.sessionId);
               const run = session.run;
               if (run && starting.has(run.sendId)) {
-                run.done = true; // still starting: the send fails as cancelled, no runDone
+                run.done = true;
               } else if (run) {
                 await cancelRun(run).catch(() => {});
                 finish(session, run, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
               }
+              cleanupBackgroundShells(session);
               await closeAgent(session.agent);
               return null;
             }
@@ -373,11 +546,13 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
           }
         },
         async close() {
+          auth.close();
           const all = [...sessions.values()];
           sessions.clear();
           await Promise.all(all.map(async (s) => {
             if (s.run) await cancelRun(s.run).catch(() => {});
             s.run = null;
+            cleanupBackgroundShells(s);
             await closeAgent(s.agent);
           }));
         },

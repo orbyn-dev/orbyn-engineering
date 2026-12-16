@@ -71,7 +71,7 @@ test("the palette finds a message in another thread and opens at it", async ({ p
 
   await expect(page.locator(".hero-project")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Search chats" });
   await palette.getByRole("combobox", { name: "Search" }).fill("zebrafish");
   await expect(palette.getByText("Messages")).toBeVisible();
   await palette.getByRole("button", { name: /zebrafish/ }).first().click();

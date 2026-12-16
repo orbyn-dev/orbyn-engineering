@@ -120,7 +120,7 @@ test("the linked pull requests and linked threads cards are stacked and stay ins
   await expect(pulls.locator(".iss-prs > li")).toHaveCount(2);
   await expect(threads).toBeVisible();
   await expect(threads.locator(`a[href="#/threads/${threadId}"]`)).toBeVisible();
-  await expect(threads.getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   await expect(threads.getByRole("button", { name: "Link to a thread…" })).toBeVisible();
 
   const prs = await rect(pulls);
@@ -145,8 +145,8 @@ test("the linked pull requests and linked threads cards are stacked and stay ins
   // The number comes first in the second line, in the same card.
   await expect(pulls.locator(".iss-pr-sub").first()).toContainText("#31");
 
-  // The thread row and its two buttons stay inside the thread card, whether they wrap or not.
-  for (const button of [threads.getByRole("button", { name: "Start a thread from this issue" }), threads.getByRole("button", { name: "Link to a thread…" })]) {
+  // The thread row and its Link button stay inside the thread card, whether they wrap or not.
+  for (const button of [threads.getByRole("button", { name: "Link to a thread…" })]) {
     const box = await rect(button);
     expect(box.x).toBeGreaterThanOrEqual(thr.x);
     expect(box.right).toBeLessThanOrEqual(thr.right);

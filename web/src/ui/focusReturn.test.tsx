@@ -45,6 +45,14 @@ const open = (name: string) => {
   return trigger;
 };
 
+it("dismisses a menu at stale coordinates on resize and returns focus before fading", () => {
+  render(<Rows />);
+  const trigger = open("more b");
+  fireEvent(window, new Event("resize"));
+  expect(trigger).toHaveFocus();
+  expect(screen.getByRole("menu", { hidden: true })).toHaveAttribute("inert");
+});
+
 it("returns to the trigger button when Escape closes the menu, before the exit fade ends", () => {
   render(<Rows />);
   const trigger = open("more b");

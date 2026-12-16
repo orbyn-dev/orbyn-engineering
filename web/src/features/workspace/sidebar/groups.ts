@@ -73,7 +73,8 @@ export function waitingOnDelegates(threads: readonly Thread[]): ReadonlySet<stri
  * (`terminalWaiting`, from the attention store) needs them as much as an approval does.
  */
 export function attentionRank(thread: Thread, terminalWaiting = false): number {
-  if (terminalWaiting || thread.active_run?.state === "awaiting_approval" || thread.lifecycle?.limit) return 0;
+  if (terminalWaiting || thread.active_run?.state === "awaiting_approval") return 0;
+  if (thread.lifecycle?.limit) return 2;
   if (!thread.active_run && thread.last_run_state === "failed") return 1;
   return 2;
 }
@@ -314,6 +315,7 @@ export interface FolderSummary {
   settled: number;
   total: number;
   needs: number;
+  inboxProject?: string;
 }
 
 /**
@@ -336,9 +338,10 @@ export function summarizeFolder(
   const pinned = pinnedRows.length;
   const open = active + working + pinned;
   const total = open + snoozed + settled;
-  const needs = [...folder.threads, ...workingRows, ...pinnedRows].filter(
+  const decisions = [...folder.threads, ...workingRows, ...pinnedRows].filter(
     (thread) => attentionRank(thread, waiting.has(thread.id)) === 0,
-  ).length;
+  );
+  const owners = new Set(decisions.map((row) => row.project_id));
   const parts: string[] = [];
   if (working > 0) parts.push(`${working} in Working`);
   if (pinned > 0) parts.push(`${pinned} pinned`);
@@ -352,7 +355,8 @@ export function summarizeFolder(
     snoozed,
     settled,
     total,
-    needs,
+    needs: decisions.length,
+    inboxProject: owners.size === 1 ? decisions[0]?.project_id : undefined,
   };
 }
 

@@ -52,13 +52,13 @@ test("the Issues list uses the larger sizes", async ({ page }) => {
   expect(await size(".iss-sub")).toBe("13px");
   expect(await size(".nav-row")).toBe("14.5px");
   expect((await boxOf(page, ".iss-rows > li")).height).toBeGreaterThanOrEqual(56);
-  expect((await boxOf(page, ".sidebar")).width).toBe(252);
+  expect((await boxOf(page, ".sidebar")).width).toBe(260);
 });
 
 test("a chosen sidebar width is kept, and the arrow keys start from the width on screen", async ({ page }) => {
   await openOnWindows(page, "#/issues");
   await page.getByRole("separator", { name: "Resize sidebar" }).press("ArrowRight");
-  await expect.poll(async () => (await boxOf(page, ".sidebar")).width).toBe(268);
+  await expect.poll(async () => (await boxOf(page, ".sidebar")).width).toBe(276);
 });
 
 for (const [name, width, prefs] of [["sidebar hidden", 1280, { sidebarCollapsed: true }], ["small window", 800, {}], ["reading layout", 1280, { workspaceLayout: "reading", sidebarCollapsed: true }]] as const) {

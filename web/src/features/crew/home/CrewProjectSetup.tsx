@@ -29,6 +29,7 @@ import {
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
 import "./crewHome.css";
 import "../redesign/crewRedesign.css";
+import "../redesign/crewSetup.css";
 
 function cloneDraft(profile: ProjectCrewProfile): ProjectCrewProfile {
   return {
@@ -349,7 +350,7 @@ function CrewProjectSetupForm({
   };
 
   return (
-    <div className="ch-root">
+    <div className="ch-root ch-setup">
       <header className="topbar ch-header">
         <div className="ch-crumbs">
           <a

@@ -378,18 +378,18 @@ async fn a_second_repositorys_pull_request_has_a_review_guide_of_its_own() {
 
 #[tokio::test]
 async fn work_on_this_opens_a_thread_on_a_second_repositorys_pull_request() {
-    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    let flags = ["ORBYN_MULTI_REPO", "ORBYN_CREW_PREVIEW"].map(|key| (key.into(), "1".into()));
+    let f = fixture_with(flags.into()).await;
     f.hosted();
-    let project = f.project().await;
+    let project = super::forges::project_with_chief(&f).await;
     let second = add_second_repo(&f, &project).await;
     serve_second_repo_branch(&f);
-    let (code, thread) = f
-        .service
-        .send(
-            &format!("/api/projects/{project}/pulls/12/work?repo_id={second}"),
-            json!({ "engine": "codex" }),
-        )
-        .await;
+    let url = format!("/api/projects/{project}/pulls/12/work?repo_id={second}");
+    let (code, error) = f.service.send(&url, json!({"engine":"claude"})).await;
+    assert_eq!(code, 400, "{error}");
+    let (code, thread) = f.service.send(&url, json!({"engine":"codex"})).await;
+    assert_eq!(thread["model"], "fake-big");
+    assert_eq!(thread["effort"], "xhigh");
     assert_eq!(code, 201, "{thread}");
     let id = thread["id"].as_str().unwrap();
     assert_eq!(thread["title"], "Second");

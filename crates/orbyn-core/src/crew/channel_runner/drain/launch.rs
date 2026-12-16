@@ -222,7 +222,7 @@ impl Core {
                     );
                     match self
                         .runs
-                        .enqueue_with(&child_id, &worker_prompt, &[], &wanted)
+                        .enqueue_delegated(&child_id, &worker_prompt, &wanted)
                     {
                         Ok(_) => Ok(child_id),
                         Err(err) => {

@@ -471,6 +471,9 @@ mod tests {
         config.engines.lookup_latest = false;
         let state = AppState {
             core: Arc::new(Core::open(config).unwrap()),
+            claude_auth: Arc::new(
+                orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+            ),
             access: Arc::new(Access::new("token", vec![], None)),
             remote: false,
             ui_dir: Some(root.clone()),

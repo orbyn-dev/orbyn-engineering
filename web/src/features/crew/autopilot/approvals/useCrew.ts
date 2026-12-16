@@ -8,7 +8,7 @@ import { crewApi } from "./api";
  * needs the same distinction the flag makes, so it can tell "off" from "not answered yet" (KC9's Skills page).
  */
 export function useCrewPreviewRead() {
-  return useAsync("crew-preview", (signal) => crewApi.preview(signal), { keep: true });
+  return useAsync("crew-preview", (signal, { force, background }) => crewApi.preview(signal, force || background), { keep: true });
 }
 
 /**

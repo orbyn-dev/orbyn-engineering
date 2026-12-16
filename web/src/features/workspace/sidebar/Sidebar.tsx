@@ -25,7 +25,6 @@ import {
   ledgerKey,
   type DropTarget,
   type DropVerb,
-  type ProjectFolder,
   type SidebarSection,
 } from "./groups";
 import { trackPress } from "./pressGesture";
@@ -42,7 +41,7 @@ import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, 
 import { ThreadRow, type RowActions } from "./ThreadRow";
 import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
-import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, WorkSidebar } from "./SidebarChrome";
+import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, SlimSidebar } from "./SidebarChrome";
 import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, threadIdAt, type DragState } from "./dragDrop";
 import { DeleteThreadsDialog } from "./DeleteThreadsDialog";
 import { folderMenuItems } from "./folderMenu";
@@ -66,13 +65,15 @@ interface SidebarProps {
 }
 
 export const Sidebar = memo(function Sidebar({ route, returnTo = { name: "home" }, inert = false }: SidebarProps) {
-  if (["pulls", "issues", "tasks", "crew", "gate", "skills", "memory", "usage", "inspect", "security-review"].includes(route.name)) {
-    return <WorkSidebar route={route} returnTo={returnTo} inert={inert} />;
-  }
-  return <ChatSidebar route={route} inert={inert} />;
+  return (
+    <>
+      <ChatSidebar route={route} returnTo={returnTo} inert={inert} />
+      {inert ? <SlimSidebar route={route} /> : null}
+    </>
+  );
 });
 
-function ChatSidebar({ route, inert }: SidebarProps) {
+function ChatSidebar({ route, inert, returnTo }: SidebarProps) {
   const waitingTerminals = useWaitingThreadIds();
   const jumpHeld = useJumpHeld();
   const projects = useWorkspace((state) => state.projects);
@@ -330,19 +331,20 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const foldersView = projectFolders && !ledger;
   const settledRows = shown.settled.slice(0, Math.max(settledVisible, 1));
   const ledgerGroups = ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : [];
-  const rawFolders = foldersView
-    ? foldersOf(
-        projectFilter.length > 0 ? list.filter((p) => projectFilter.includes(p.id)) : list,
-        shown.active,
-        groupingCatalog?.groups.map((g) => ({ key: g.key, label: g.label, projectIds: g.members.map((m) => m.project_id) })) ?? null,
-        projectSort,
-        threadSort,
-      )
-    : [];
-  const folders = activeOnly ? rawFolders.filter((folder) => folder.threads.length > 0) : rawFolders;
-  // Threads outside every folder (no project, or a project the list hides) still need a row.
-  const inFolders = new Set(folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));
-  const strays = foldersView ? shown.active.filter((thread) => !inFolders.has(thread.id)) : [];
+  const { folders, strays } = useMemo(() => {
+    if (!foldersView) return { folders: [], strays: [] };
+    const all = foldersOf(
+      projectFilter.length > 0 ? list.filter((p) => projectFilter.includes(p.id)) : list,
+      shown.active,
+      groupingCatalog?.groups.map((g) => ({ key: g.key, label: g.label, projectIds: g.members.map((m) => m.project_id) })) ?? null,
+      projectSort,
+      threadSort,
+    );
+    const folders = activeOnly ? all.filter((folder) => folder.threads.length > 0) : all;
+    // Threads outside every visible folder still need a row.
+    const inFolders = new Set(folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));
+    return { folders, strays: shown.active.filter((thread) => !inFolders.has(thread.id)) };
+  }, [foldersView, projectFilter, list, shown.active, groupingCatalog, projectSort, threadSort, activeOnly]);
   const groupOpen = (id: "working" | "snoozed" | "settled") => closedGroups[id] ?? id !== "settled";
   const drawn = drawnOrder({
     sections: shown, ledger, waiting: waitingTerminals,
@@ -414,26 +416,53 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const hasShelf = !activeOnly && (shown.snoozed.length > 0 || shown.settled.length > 0 || dragging);
   const activeEmpty = activeOnly && shown.pinned.length === 0 && shown.active.length === 0 && folders.length === 0;
 
-  const setGroupingOverride = (projectId: string, mode: ProjectGroupingMode | null) => {
-    const next = { ...projectGroupingOverrides };
-    if (mode === null) delete next[projectId];
-    else next[projectId] = mode;
-    setPrefs({ projectGroupingOverrides: next });
-  };
-
-  const folderMenu = (event: React.MouseEvent, folder: ProjectFolder) => {
-    setMenu({
-      x: event.clientX,
-      y: event.clientY,
-      label: `Actions for ${folder.label}`,
-      items: folderMenuItems(folder, { projectGroupingOverrides, projectGrouping, setGroupingOverride }),
+  // Navigation changes the selected thread, not the project headers. Keep one current
+  // set of headers while drawing thread selection and keyboard state on every pass.
+  const folderRows = useMemo(() => {
+    const emptyIds = new Set(emptyProjects.map((project) => project.id));
+    const setGroupingOverride = (projectId: string, mode: ProjectGroupingMode | null) => {
+      const next = { ...projectGroupingOverrides };
+      if (mode === null) delete next[projectId];
+      else next[projectId] = mode;
+      setPrefs({ projectGroupingOverrides: next });
+    };
+    return folders.map((folder) => {
+      const key = `folder:${folder.key}`;
+      const hasThreads = folder.threads.length > 0;
+      const collapsed = hasThreads ? closedGroups[key] === false : closedGroups[key] !== true;
+      const bare = hasThreads ? [] : folder.projects.filter((project) => emptyIds.has(project.id));
+      const warnings = bare.filter((project) => !project.trusted)
+        .map((project) => <EmptyProjectRow key={project.id} project={project} />);
+      if (warnings.length && warnings.length === bare.length) return { header: warnings, threads: [] };
+      const summary = summarizeFolder(folder, shown, waitingTerminals);
+      const header = [
+        ...warnings,
+        <FolderHeader
+          key={key}
+          project={folder.project}
+          label={folder.label}
+          collapsed={collapsed}
+          count={summary.count}
+          needs={summary.needs}
+          inboxProject={summary.inboxProject ?? null}
+          onToggle={() => toggleGroup(key, hasThreads)}
+          onMenu={(event) => setMenu({
+            x: event.clientX,
+            y: event.clientY,
+            label: `Actions for ${folder.label}`,
+            items: folderMenuItems(folder, { projectGroupingOverrides, projectGrouping, setGroupingOverride }),
+          })}
+        />,
+      ];
+      if (!collapsed && !hasThreads) header.push(<li key={`${key}:empty`} className="folder-empty">{summary.emptyLabel}</li>);
+      return { header, threads: collapsed ? [] : folder.threads };
     });
-  };
+  }, [folders, emptyProjects, projectGroupingOverrides, setPrefs, closedGroups, shown, waitingTerminals, toggleGroup, projectGrouping]);
 
   return (
     <nav ref={nav} className="sidebar" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
-      <SidebarNav route={route} />
+      <SidebarNav route={route} returnTo={returnTo} />
       <SidebarProjectsHeader
         activeOnly={activeOnly}
         onActiveOnlyChange={setActiveOnly}
@@ -469,37 +498,10 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                           ],
                     )
                   : foldersView
-                  ? folders.map((folder) => {
-                      const key = `folder:${folder.key}`;
-                      const summary = summarizeFolder(folder, shown, waitingTerminals);
-                      const collapsed = folder.threads.length === 0 ? closedGroups[key] !== true : closedGroups[key] === false;
-                      // Untrusted empty projects keep their warning row; trusted empty projects render as collapsed folders.
-                      const bare = folder.projects.filter((project) => emptyProjects.some((empty) => empty.id === project.id));
-                      const untrusted = folder.threads.length === 0 ? bare.filter((project) => !project.trusted) : [];
-                      if (folder.threads.length === 0 && untrusted.length === bare.length && untrusted.length > 0) {
-                        return untrusted.map((project) => <EmptyProjectRow key={project.id} project={project} />);
-                      }
-                      return [
-                        ...untrusted.map((project) => <EmptyProjectRow key={project.id} project={project} />),
-                        <FolderHeader
-                          key={key}
-                          project={folder.project}
-                          label={folder.label}
-                          collapsed={collapsed}
-                          count={summary.count}
-                          needs={summary.needs}
-                          onToggle={() => toggleGroup(key, folder.threads.length > 0)}
-                          onMenu={(event) => folderMenu(event, folder)}
-                        />,
-                        ...(collapsed
-                          ? []
-                          : [
-                              ...(folder.threads.length === 0
-                                ? [<li key={`${key}:empty`} className="folder-empty">{summary.emptyLabel}</li>]
-                                : folder.threads.map((thread) => row(thread, "active", true, false, true))),
-                              ]),
-                      ];
-                    })
+                  ? folderRows.map(({ header, threads }) => [
+                      ...header,
+                      ...threads.map((thread) => row(thread, "active", true, false, true)),
+                    ])
                   : shown.active.map((thread) => row(thread, "active", false))}
                 {strays.map((thread) => row(thread, "active", false, false, false, true))}
                 {activeEmpty ? <li className="sidebar-empty">No active threads</li> : null}

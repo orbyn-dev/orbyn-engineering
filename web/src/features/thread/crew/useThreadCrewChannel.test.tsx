@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
+import { useConnection } from "../../../product/state/connection";
 import * as crew from "../../crew";
 import type { ThreadChannelStreamHandlers } from "../../crew/home/crewChannelApi";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
@@ -90,3 +91,103 @@ describe("useThreadCrewChannel sequenced SSE snapshot fencing", () => {
     expect(result.current.channelState).toBe("idle");
   });
 });
+
+
+it("shares only concurrent navigation reads, and isolates explicit refresh, abort and project changes", async () => {
+  const previous = useConnection.getState().crewPreview;
+  useConnection.setState({ crewPreview: true });
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ bots: [] }));
+  try {
+    const controller = new AbortController();
+    const departed = crew.readCrewThreadBotsSafe("same", controller.signal);
+    const remaining = crew.getThreadBots("same", undefined, false);
+    controller.abort();
+    await expect(departed).resolves.toEqual({ status: "unavailable" });
+    await expect(remaining).resolves.toEqual({ bots: [] });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await Promise.all([crew.getThreadBots("same", undefined, false), crew.getThreadBots("same")]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await Promise.all([
+      crew.getProjectCrewProfile("a", undefined, false), crew.getProjectCrewProfile("a", undefined, false),
+      crew.getProjectCrewProfile("b", undefined, false), crew.getProjectCrewProfile("a"),
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(6);
+  } finally {
+    fetch.mockRestore();
+    useConnection.setState({ crewPreview: previous });
+  }
+});
+
+it("absorbs only an empty opening snapshot and revalidates updates and reconnects", async () => {
+  vi.useFakeTimers();
+  const idle = { thread_id: "t", state: "idle", bots: [] } as ThreadBotsResponse;
+  const event = { ...idle, timestamp: "2026-12-15T00:00:00Z" };
+  const read = vi.spyOn(crew, "getThreadBots").mockResolvedValue(idle);
+  let stream!: ThreadChannelStreamHandlers;
+  vi.spyOn(crew, "subscribeThreadChannel").mockImplementation((_, handlers) => {
+    stream = handlers;
+    return () => undefined;
+  });
+  const { unmount } = renderHook(() => useThreadCrewChannel("t", true));
+  try {
+    const snapshot = () => {
+      stream.onSnapshot?.(event, 1);
+      stream.onEvent?.(event, "snapshot", 1);
+    };
+    await act(async () => { snapshot(); await vi.advanceTimersByTimeAsync(310); });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      stream.onUpdate?.(event, 2);
+      stream.onEvent?.(event, "update", 2);
+      await vi.advanceTimersByTimeAsync(310);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      stream.onReset?.();
+      snapshot();
+      await vi.advanceTimersByTimeAsync(310);
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    unmount();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
+
+it.each(["offline", "delayed", "goal", "changed", "gap", "intervening"])(
+  "revalidates the initial channel when the opening read is %s", async (reason) => {
+    vi.useFakeTimers();
+    const idle = { thread_id: "t", state: "idle", bots: [] } as ThreadBotsResponse;
+    const event = { ...idle, timestamp: "2026-12-15T00:00:00Z" };
+    const read = vi.spyOn(crew, "getThreadBots").mockResolvedValue(idle);
+    if (reason === "offline") read.mockRejectedValueOnce(new Error("offline"));
+    if (reason === "goal") read.mockResolvedValueOnce({ ...idle, goal: { id: "g" } as ThreadBotsResponse["goal"] });
+    if (reason === "changed") event.bots = [bot("one", "executing")];
+    let stream!: ThreadChannelStreamHandlers;
+    vi.spyOn(crew, "subscribeThreadChannel").mockImplementation((_, handlers) => {
+      stream = handlers;
+      return () => undefined;
+    });
+    const { unmount } = renderHook(() => useThreadCrewChannel("t", true));
+    try {
+      await act(async () => {
+        if (reason === "delayed") await vi.advanceTimersByTimeAsync(301);
+        if (reason === "gap") stream.onReset?.();
+        stream.onSnapshot?.(event, 1);
+        stream.onEvent?.(event, "snapshot", 1);
+        if (reason === "intervening") {
+          stream.onUpdate?.(event, 2);
+          stream.onEvent?.(event, "update", 2);
+        }
+        await vi.advanceTimersByTimeAsync(310);
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenLastCalledWith("t", expect.any(AbortSignal), true);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  },
+);

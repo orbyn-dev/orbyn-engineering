@@ -159,7 +159,7 @@ test.describe("a narrow touch sidebar", () => {
     const scroll = sidebar.locator(".sidebar-scroll");
     expect(await scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     const updates = sidebar.getByRole("button", { name: /^Updates available/ });
-    await expect(updates).toHaveCSS("height", "28px");
+    await expect(updates).toHaveCSS("height", "44px");
     expect(await updates.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 });
@@ -211,7 +211,7 @@ test("the hovered plus on a project row does not overlap the project name", asyn
 
 /**
  * A project row's waiting count is never covered by the plus that floats over the row's right end: the row reserves the
- * plus's footprint, so one digit and three stop at the same place, and the count stays part of the toggle it sits in.
+ * plus's footprint, so one digit and three stop at the same place, and the decision link remains independent of the toggle.
  */
 for (const [name, prefs] of [["default sidebar", {}], ["narrow sidebar", { sidebarWidth: 180 }]] as const) {
   test(`the hovered plus on a project row clears the waiting count (${name})`, async ({ page }) => {
@@ -240,13 +240,9 @@ for (const [name, prefs] of [["default sidebar", {}], ["narrow sidebar", { sideb
       expect(measured.count.left, "the count stays inside the row").toBeGreaterThanOrEqual(measured.row.left - 0.5);
       expect(measured.plus.right, "the plus stays inside the row").toBeLessThanOrEqual(measured.row.right + 0.5);
     }
-    // The count belongs to the toggle: clicking it folds the project rather than starting a thread in it.
-    const count = await head.locator(".folder-needs").boundingBox();
-    const expanded = await toggle.getAttribute("aria-expanded");
-    expect(count).not.toBeNull();
-    await page.mouse.click((count?.x ?? 0) + (count?.width ?? 0) / 2, (count?.y ?? 0) + (count?.height ?? 0) / 2);
-    await expect(toggle).toHaveAttribute("aria-expanded", expanded === "true" ? "false" : "true");
-    await expect(page).toHaveURL(/#\/threads\/t-done$/);
+    // The count opens Inbox. Folding still belongs to the project button.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     // Folded, the row shows its total in the same place: it stops short of the plus too.
     const totals = await head.evaluate((row) => {
       const plus = row.querySelector(".folder-new")!.getBoundingClientRect();
@@ -254,6 +250,11 @@ for (const [name, prefs] of [["default sidebar", {}], ["narrow sidebar", { sideb
       return { plusLeft: plus.left, totalRight: total.right };
     });
     expect(totals.totalRight).toBeLessThanOrEqual(totals.plusLeft);
+    const inbox = head.locator(".folder-needs");
+    const destination = await inbox.getAttribute("href");
+    expect(destination).toMatch(/^#\/crew\/inbox/);
+    await inbox.click();
+    expect(new URL(page.url()).hash).toBe(destination);
   });
 }
 
@@ -328,3 +329,89 @@ test("after a click the strip goes away with the pointer and the row's status te
   await page.keyboard.press("Tab");
   await expect(row.locator(".row-action").first()).toBeVisible();
 });
+
+test("Reviews keeps history inside a minimum Mac sidebar and leaves the filter usable", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ sidebarWidth: 180, projectFolders: false })));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const [endpoint, patch] of [["shell", { attached: true }], ["info", { platform: "macos" }]] as const) {
+    await page.route(`**/api/${endpoint}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), ...patch } });
+    });
+  }
+  await page.goto("/__mock/scenario/default?to=/%23/pulls");
+  await expect(page.locator(".titlebar-lights")).toHaveCSS("width", "64px");
+  const forward = await page.locator(".titlebar [aria-label=Forward]").boundingBox();
+  const side = await page.locator(".sidebar").boundingBox();
+  expect(forward!.x + forward!.width).toBeLessThan(side!.x + side!.width);
+  await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
+  const search = page.getByLabel("Filter pull requests", { exact: true });
+  await search.click();
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await search.click();
+  await expect(search).toBeFocused();
+});
+
+test("compact Reviews keeps its filter when returning from a single detail", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto("/__mock/scenario/default?to=/%23/pulls");
+  const search = page.getByLabel("Filter pull requests", { exact: true });
+  await search.fill("approval");
+  const row = page.getByRole("option", { name: /Add approval timeouts/ });
+  await row.press("Enter");
+  await expect(search).toBeHidden();
+  await page.getByRole("link", { name: "Back to pull requests" }).click();
+  await expect(search).toHaveValue("approval");
+  await expect(row).toBeFocused();
+});
+
+test("collapsed shortcuts keep their full column beside an unsaved editor", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true, projectFolders: true })));
+  await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, route => route.fulfill({
+    json: [{ path: "src/second.ts", patch: "@@ -0,0 +1 @@\n+first\n", status: "added", additions: 1, deletions: 0 }],
+  }));
+  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  const panel = page.getByRole("complementary", { name: "Thread context" });
+  await panel.getByRole("button", { name: "Open a tab" }).click();
+  await page.getByRole("menuitem", { name: /^Changes/ }).click();
+  await panel.getByRole("button", { name: "Actions for src/second.ts" }).click();
+  await page.getByRole("menuitem", { name: "Open in tab" }).click();
+  const editor = panel.getByRole("textbox", { name: "Edit src/second.ts" });
+  await editor.fill("pending edit");
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
+  await expect(shortcuts).toHaveCSS("width", "48px");
+  const main = await page.locator("#main").boundingBox();
+  expect(main!.x).toBe(48);
+  expect(main!.width).toBe(1552);
+  for (const row of await shortcuts.locator(".nav-row").all()) await row.click({ trial: true });
+  const search = shortcuts.getByRole("button", { name: "Search chats" });
+  await search.click();
+  await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
+  await expect(editor).toHaveValue("pending edit");
+});
+
+for (const workspaceLayout of ["console", "reading"]) {
+  test(`compact thread actions retain their bottom hit area in ${workspaceLayout}`, async ({ page }) => {
+    await page.addInitScript(layout => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ workspaceLayout: layout })), workspaceLayout);
+    await page.setViewportSize({ width: 600, height: 820 });
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    for (const width of [600, 640, 641]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const name of ["Show side panel", "Thread menu"]) {
+        const button = page.getByRole("button", { name, exact: true });
+        await expect(button).toHaveCSS("height", width <= 640 ? "44px" : "28px");
+        expect(await button.evaluate(el => {
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          const x = (left + right) / 2;
+          const y = (top + bottom) / 2;
+          const points = [[x, y], [x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]] as const;
+          return points.every(([px, py]) => el.contains(document.elementFromPoint(px, py)));
+        }), `${name} at ${width}px`).toBe(true);
+      }
+    }
+  });
+}

@@ -28,4 +28,12 @@ reason: TextModelReason | null,
 /**
  * The project's own choice, when `?project=` named one.
  */
-project?: TextGeneratorProject, };
+project?: TextGeneratorProject, 
+/**
+ * Whether this engine supports one-shot text generation.
+ */
+supports_one_shot: boolean, 
+/**
+ * Whether this engine supports hardened structured writing.
+ */
+supports_writing: boolean, };

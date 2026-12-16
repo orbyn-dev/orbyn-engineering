@@ -163,8 +163,7 @@ it("offers 1-click Resend on a network/transport failure and drops the error-cod
   expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
 });
 
-it("x-side-error: a failed side question says Couldn’t answer with the service's words and a Retry that asks it again", async () => {
-  const user = userEvent.setup();
+it("x-side-error: preserves the provider failure in read-only history without another send", () => {
   const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
   useWorkspace.setState({
     threads: {
@@ -181,8 +180,8 @@ it("x-side-error: a failed side question says Couldn’t answer with the service
   expect(within(notice).getByText("Couldn’t answer")).toBeInTheDocument();
   expect(within(notice).getByText("The provider timed out.")).toBeInTheDocument();
   expect(within(notice).queryByText("Run failed")).toBeNull();
-  await user.click(within(notice).getByRole("button", { name: "Retry" }));
-  expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+  expect(within(notice).queryByRole("button", { name: /Retry|Resend/ })).toBeNull();
+  expect(run).not.toHaveBeenCalled();
   useWorkspace.setState({ threads: {} });
 });
 

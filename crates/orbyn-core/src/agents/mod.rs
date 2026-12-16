@@ -1,6 +1,7 @@
 //! Agent engines, drivers, native sessions, usage and the streams they produce.
 
 pub mod acp_registry;
+pub mod antigravity;
 pub(crate) mod attention;
 pub(crate) mod cursor_usage;
 pub mod driver;

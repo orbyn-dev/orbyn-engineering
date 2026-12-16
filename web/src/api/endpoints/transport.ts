@@ -1,3 +1,4 @@
+import { clearChatHints } from "./chatHints.ts";
 import { inBackground, inLane, laneFor } from "../lanes.ts";
 import { serviceUrl } from "../origin.ts";
 import { forgetPersonKey, personKeyHeaders } from "../personKey.ts";
@@ -90,7 +91,7 @@ async function send<T>(
   }
   if (!response.ok) {
     const failure = await failureFrom(response);
-    if (response.status === 401) onUnauthorized();
+    if (response.status === 401) { clearChatHints(); onUnauthorized(); }
     // A key the service refused is stale (it restarted); the next request asks the shell again.
     if (failure.code === "person_required") forgetPersonKey();
     throw failure;
@@ -137,6 +138,10 @@ export function request<T>(
   // A write may change what a read in flight answers. Clear when it is sent and again when it
   // settles, so a read awaited after it never joins one sent before or while it ran.
   const write = method !== "GET" && options.share !== true;
+  // Stream subscription changes and preference queries are reads, not user mutations.
+  const mutation = method !== "GET" && !path.startsWith("/api/stream/") &&
+    path !== "/api/settings/preferences/query" && !/^\/api\/threads\/[^/]+\/paths\/resolve$/.test(path);
+  if (mutation) clearChatHints();
   let sent: Promise<T>;
   if (options.share === true && options.fresh !== true) {
     sent = sharedRead(sharedKey(method, path, body, options.headers), sendInLane, signal);
@@ -145,7 +150,7 @@ export function request<T>(
     sent = sendInLane(signal);
     if (write) sent = sent.finally(() => forgetSharedReads());
   }
-  return sent.finally(() => clearTimeout(slow));
+  return sent.finally(() => { clearTimeout(slow); if (mutation) clearChatHints(); });
 }
 
 /** The bytes a sent message carried. JSON requests can't carry them, so this is separate. */

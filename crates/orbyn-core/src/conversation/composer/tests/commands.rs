@@ -308,6 +308,7 @@ async fn slash_commands_advertise_compact_by_engine_family_and_commands() {
             program: Some("/nonexistent/kiro-inst".into()),
             args: Vec::new(),
             auto_compact_window: None,
+            ..Default::default()
         },
         orbyn_contracts::ProviderInstance {
             id: "fx-inst".into(),
@@ -318,6 +319,7 @@ async fn slash_commands_advertise_compact_by_engine_family_and_commands() {
             program: Some("/nonexistent/fx-inst".into()),
             args: Vec::new(),
             auto_compact_window: None,
+            ..Default::default()
         },
     ];
     core.store

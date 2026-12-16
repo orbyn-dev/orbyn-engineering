@@ -15,7 +15,10 @@ const PROJECT_GROUP = `mock:${PROJECT}`;
 const PROJECT_HASH = `#/settings/threads?project=${PROJECT_GROUP}&checkout=${PROJECT}`;
 
 let mock: MockApi;
-const rowOf = (title: string) => screen.getByText(title).closest(".setting-line") as HTMLElement;
+const rowOf = (title: string) =>
+  screen.getByText(title, { selector: ".setting-line-title" }).closest(".setting-line") as HTMLElement;
+const findRowTitle = (title: string) =>
+  screen.findByText(title, { selector: ".setting-line-title" });
 
 /** Saves the per-engine map the service stores, at the device or for one project. */
 const store = (map: Record<string, string>, project?: string) =>
@@ -63,7 +66,7 @@ describe("Settings › Threads › Text generators", () => {
     const user = userEvent.setup();
     store({ codex: "gpt-5.2-codex" });
     render(<TextGenerators />);
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
     expect(within(codexRow).getByText("Your choice")).toBeVisible();
     await user.click(within(codexRow).getByRole("button", { name: "GPT-5.2 Codex" }));
@@ -80,7 +83,7 @@ describe("Settings › Threads › Text generators", () => {
     const user = userEvent.setup();
     store({ claude: "haiku-5-5", ghost: "ghost-model" });
     render(<TextGenerators />);
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
     await user.click(within(codexRow).getByRole("button", { name: "Automatic" }));
     await user.click(screen.getByRole("menuitem", { name: "GPT-5.2 Codex" }));
@@ -98,7 +101,7 @@ describe("Settings › Threads › Text generators", () => {
     const user = userEvent.setup();
     store({ codex: "gpt-5.2-codex", claude: "haiku-5-5", ghost: "ghost-model" });
     render(<TextGenerators />);
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
     await user.click(within(codexRow).getByRole("button", { name: "GPT-5.2 Codex" }));
     await user.click(screen.getByRole("menuitem", { name: "Automatic" }));
@@ -111,7 +114,7 @@ describe("Settings › Threads › Text generators", () => {
   it("does nothing when Automatic is picked while nothing is chosen", async () => {
     const user = userEvent.setup();
     render(<TextGenerators />);
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     await user.click(within(rowOf("Codex")).getByRole("button", { name: "Automatic" }));
     await user.click(screen.getByRole("menuitem", { name: "Automatic" }));
 
@@ -123,7 +126,7 @@ describe("Settings › Threads › Text generators", () => {
     const user = userEvent.setup();
     store({ codex: "gpt-5.2-codex" });
     render(<TextGenerators />);
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
     await user.click(within(codexRow).getByRole("button", { name: "GPT-5.2 Codex" }));
     mock.fail("/api/settings/preferences", 1, 400, "invalid_input", "Codex does not list gpt-5.2-codex-max as a model.", "PUT");
@@ -157,7 +160,7 @@ describe("Settings › Threads › Text generators", () => {
     expect(await screen.findByText("Couldn’t load text generators")).toBeVisible();
     expect(screen.getByText("Check that the Orbyn service is running.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Claude Code")).toBeVisible();
+    expect(await findRowTitle("Claude Code")).toBeVisible();
   });
 
   it("draws the empty line and opens Providers", async () => {
@@ -173,7 +176,7 @@ describe("Settings › Threads › Text generators", () => {
 
   it("turns the control off for an engine that listed no models", async () => {
     render(<TextGenerators />);
-    await screen.findByText("OpenCode");
+    await findRowTitle("OpenCode");
     const row = rowOf("OpenCode");
     expect(within(row).getByText("The engine returned no model list · the thread’s own model writes")).toBeVisible();
     expect(within(row).getByRole("button", { name: "No models listed" })).toBeDisabled();
@@ -187,7 +190,7 @@ describe("Settings › Threads › Text generators", () => {
     window.location.hash = PROJECT_HASH;
     render(<SettingsScopeProvider section="threads"><TextGenerators /></SettingsScopeProvider>);
 
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
     expect(within(codexRow).getByText("Your choice")).toBeVisible();
     expect(within(codexRow).getByLabelText("Set for this project")).toBeVisible();
@@ -209,7 +212,7 @@ describe("Settings › Threads › Text generators", () => {
     window.location.hash = PROJECT_HASH;
     render(<SettingsScopeProvider section="threads"><TextGenerators /></SettingsScopeProvider>);
 
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     const codexRow = rowOf("Codex");
     await user.click(within(codexRow).getByRole("button", { name: "GPT-5.2 Codex Max" }));
     await user.click(screen.getByRole("menuitem", { name: "Automatic" }));
@@ -226,8 +229,124 @@ describe("Settings › Threads › Text generators", () => {
     window.location.hash = PROJECT_HASH;
     render(<SettingsScopeProvider section="threads"><TextGenerators /></SettingsScopeProvider>);
 
-    await screen.findByText("Codex");
+    await findRowTitle("Codex");
     expect(within(rowOf("Codex")).getByLabelText("Set for this project")).toBeVisible();
     expect(within(rowOf("Claude Code")).queryByLabelText("Set for this project")).toBeNull();
+  });
+
+  it("switches provider and saves a model through the unified NativeSelect picker", async () => {
+    const user = userEvent.setup();
+    store({ claude: "haiku-5-5" });
+    render(<TextGenerators />);
+    await findRowTitle("Codex");
+
+    const providerSelect = screen.getByRole("button", { name: "Text generator provider" });
+    const modelSelect = screen.getByRole("button", { name: "Text generator model" });
+    expect(providerSelect).toHaveTextContent("Claude Code");
+    expect(modelSelect).toHaveTextContent("Haiku 5.5");
+
+    await user.click(providerSelect);
+    await user.click(within(screen.getByRole("listbox", { name: "Text generator provider" })).getByRole("option", { name: /Codex/ }));
+    expect(providerSelect).toHaveTextContent("Codex");
+    expect(modelSelect).toHaveTextContent("Automatic");
+
+    await user.click(modelSelect);
+    await user.click(within(screen.getByRole("listbox", { name: "Text generator model" })).getByRole("option", { name: /GPT-5\.2 Codex$/ }));
+
+    await waitFor(() => expect(preferenceWrites()).toHaveLength(1));
+    expect(preferenceWrites()[0]?.edits).toEqual({
+      [KEY]: { op: "set", value: { claude: "haiku-5-5", codex: "gpt-5.2-codex" } },
+    });
+    expect(stored()).toEqual({ claude: "haiku-5-5", codex: "gpt-5.2-codex" });
+    await waitFor(() => expect(modelSelect).toHaveTextContent("GPT-5.2 Codex"));
+    expect(within(rowOf("Codex")).getByText("Your choice")).toBeVisible();
+
+    await user.click(modelSelect);
+    await user.click(within(screen.getByRole("listbox", { name: "Text generator model" })).getByRole("option", { name: /Automatic/ }));
+    await waitFor(() => expect(preferenceWrites()).toHaveLength(2));
+    expect(preferenceWrites()[1]?.edits).toEqual({
+      [KEY]: { op: "set", value: { claude: "haiku-5-5" } },
+    });
+    expect(stored()).toEqual({ claude: "haiku-5-5" });
+  });
+
+  it("shows capability labels and disables pickers for unsupported providers while omitting them from the unified picker", async () => {
+    const user = userEvent.setup();
+    const baseFetch = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const url = String(input);
+      if ((init?.method ?? "GET") === "GET" && url.startsWith("/api/text-generators")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          engines: [
+            {
+              engine: "claude",
+              name: "Claude Code",
+              models: [{ id: "haiku-5-5", label: "Haiku 5.5", description: null, is_default: false, custom: false, options: [] }],
+              chosen: null,
+              resolved: "haiku-5-5",
+              reason: "small",
+              supports_one_shot: true,
+              supports_writing: true,
+            },
+            {
+              engine: "titles-only-agent",
+              name: "Titles Only Agent",
+              models: [{ id: "mini-1", label: "Mini 1", description: null, is_default: false, custom: false, options: [] }],
+              chosen: null,
+              resolved: "mini-1",
+              reason: "small",
+              supports_one_shot: true,
+              supports_writing: false,
+            },
+            {
+              engine: "fx",
+              name: "FX",
+              models: [{ id: "fx-1", label: "FX 1", description: null, is_default: false, custom: false, options: [] }],
+              chosen: null,
+              resolved: null,
+              reason: null,
+              supports_one_shot: false,
+              supports_writing: false,
+            },
+            {
+              engine: "kiro",
+              name: "Kiro",
+              models: [],
+              chosen: null,
+              resolved: null,
+              reason: null,
+              supports_one_shot: false,
+              supports_writing: false,
+            },
+          ],
+        }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (!baseFetch) throw new Error("Missing mock fetch");
+      return baseFetch(input, init);
+    });
+
+    render(<TextGenerators />);
+    await findRowTitle("Claude Code");
+
+    expect(within(rowOf("Claude Code")).getByText("Titles & writing")).toBeVisible();
+    expect(within(rowOf("Claude Code")).getByRole("button", { name: "Automatic" })).toBeEnabled();
+
+    expect(within(rowOf("Titles Only Agent")).getByText("Titles only")).toBeVisible();
+    expect(within(rowOf("Titles Only Agent")).getByRole("button", { name: "Automatic" })).toBeEnabled();
+
+    const fxRow = rowOf("FX");
+    expect(within(fxRow).getByText("Not supported", { selector: ".textgen-capability-pill" })).toBeVisible();
+    expect(within(fxRow).getByRole("button", { name: "Not supported" })).toBeDisabled();
+
+    const kiroRow = rowOf("Kiro");
+    expect(within(kiroRow).getByText("Not supported", { selector: ".textgen-capability-pill" })).toBeVisible();
+    expect(within(kiroRow).getByRole("button", { name: "Not supported" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Text generator provider" }));
+    const providerList = screen.getByRole("listbox", { name: "Text generator provider" });
+    expect(within(providerList).getByRole("option", { name: /Claude Code/ })).toBeInTheDocument();
+    expect(within(providerList).getByRole("option", { name: /Titles Only Agent/ })).toBeInTheDocument();
+    expect(within(providerList).queryByRole("option", { name: /FX/ })).toBeNull();
+    expect(within(providerList).queryByRole("option", { name: /Kiro/ })).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { recordUserPrompt } from "../../workspace";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
+import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
 import { ArrowUp, Bot, Paperclip, ShieldOff, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -19,6 +20,8 @@ import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
+import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/clipboard/pasteFiles";
+import { canDrawImageThumbnail } from "../../../product/composer/attachments/imagePreview";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger, sizeComposerField } from "../../thread";
@@ -26,12 +29,14 @@ import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
 import { DraftCheckoutFields } from "./DraftCheckoutFields";
+import { DraftFallbackBanner } from "./DraftFallbackBanner";
+import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
-import { RepoStart } from "./RepoStart";
+import { PermissionControl, RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
-import { DRAFT_DISPATCHED_ATTACHMENT_WARNING, useDraftCrewControls } from "./DraftCrewControls";
+import { chiefSelectionLabel, useDraftCrewControls } from "./DraftCrewControls";
 import { branchNameSeed, recentWorktreePurposes, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
@@ -88,12 +93,22 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const scratch = chosenProject === SCRATCH;
   const project: Project | null = scratch ? null : (chosenProject === null
     ? projects?.[0] : projects?.find((p) => p.id === chosenProject)) ?? null;
-  const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel);
+  const [busy, setBusy] = useState(false);
+  const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
+  const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel, draftCrew.chief);
   const { installed, engine, model: pickedModel, effort: pickedEffort, choose: setChoice } = modelDefaults;
+  const [dismissedFallback, setDismissedFallback] = useState<string | null>(null);
+  const fallback = modelDefaults.fallback ?? null;
+  const fallbackKey = fallback
+    ? `${project?.id ?? ""}:${fallback.defaultSelection.engine}:${fallback.defaultSelection.model ?? ""}`
+    : null;
+  const activeFallback = fallback && fallbackKey !== dismissedFallback ? fallback : null;
+  const chiefLabel = draftCrew.chief ? chiefSelectionLabel(engine?.name ?? draftCrew.chief.engine, pickedModel, pickedEffort) : null;
   const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel]);
   const extras = optionDraft?.owner === optionOwner ? optionDraft.values : {};
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
   const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError, reload: reloadCheckout } = useDraftCheckout(project, reused, currentCheckout);
+  useDraftPreviewScope(checkoutLoading || checkoutError ? null : project?.id ?? null, worktree, reused);
   const snapshot = useSnapshotDraftFlow({
     kind: "draft",
     scopeKey: JSON.stringify([chosenProject ?? project?.id, worktree]),
@@ -128,11 +143,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   });
   const [baseBranch, setBaseBranch] = useState("");
   const [menu, setMenu] = useState<OpenMenu | null>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
   const unmanaged = isUnmanaged(engine);
-  const draftCrew = useDraftCrewControls(project?.id ?? null, busy, prompt);
   useEffect(() => {
     const abort = new AbortController();
     queryPreferences({ scope: {}, keys: ["default_permission_mode"] }, abort.signal).then(
@@ -182,6 +195,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
 
   const branch = targets?.find((target) => target.project_id === project?.id)?.branch ?? null;
   const setPrompt = (text: string) => setDraft(DRAFT_KEY, text);
+  const appendFiles = (added: File[]) => {
+    setFiles([...useDraftStore.getState().files, ...added]);
+    if (error === UNREADABLE_IMAGE) setError(null);
+  };
   const AccessIcon = ACCESS[access].icon;
 
   const earlier = recentWorktreePurposes(threads, project?.id ?? null);
@@ -207,6 +224,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       ...(project ? { project_id: project.id } : {}),
       engine: choice.engine,
       model: choice.model,
+      ...(draftCrew.chief && pickedEffort ? { effort: pickedEffort } : {}),
+      ...(draftCrew.chief && Object.keys(extras).length ? { options: extras } : {}),
       title: null,
       worktree: purpose,
       ...(newWorktree ? { branch_name_seed: branchNameSeed(text) } : {}),
@@ -222,22 +241,21 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     }
     putThread(thread);
     draftCrew.rememberForThread(thread.id);
-    if (routeOutcome === "dispatched") {
-      return { thread, preservedAttachments: hasAttachments };
-    }
+    const effort = draftCrew.chief ? thread.effort : pickedEffort;
+    const options = draftCrew.chief ? thread.options : extras;
     const attachmentIds = await uploadDraftAttachments(thread.id, files, snapShots);
     const run = await api.startRun(
       thread.id,
       text,
       attachmentIds,
       {
-        ...(pickedEffort ? { effort: pickedEffort } : {}),
-        ...(Object.keys(extras).length > 0 ? { options: extras } : {}),
+        ...(effort ? { effort } : {}),
+        ...(options && Object.keys(options).length > 0 ? { options } : {}),
         ...(unmanaged || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
       },
     );
     addPrompt(thread.id, { runId: run.id, text });
-    return { thread, preservedAttachments: false };
+    return thread;
   };
 
   /** A model picked in the composer or in the repository dialog: the same choice, so both show it. */
@@ -284,22 +302,20 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         setBusy(false);
         return;
       }
-      const { thread, preservedAttachments } = launched;
+      const thread = launched;
       useDraftStore.setState({ launch: null });
       const currentDraft = useUi.getState().drafts[DRAFT_KEY] ?? "";
       if (currentDraft === prompt) setPrompt("");
-      if (preservedAttachments) {
-        useUi.getState().pushToast(DRAFT_DISPATCHED_ATTACHMENT_WARNING);
-      } else {
+      {
         const remaining = useDraftStore.getState();
         setFiles(remaining.files.filter((file) => !files.includes(file)));
         setSnapShots(remaining.snapShots.filter((shot) => !snapShots.some((sent) => sent.key === shot.key)));
       }
       recordUserPrompt();
       if (background) {
-        if (!preservedAttachments) useUi.getState().pushToast(`Started ${thread.title}`);
+        useUi.getState().pushToast(`Started ${thread.title}`);
       } else {
-        setPrefs({ lastModel: { engine: engine.id, model: pickedModel, effort: pickedEffort } });
+        if (!draftCrew.chief) setPrefs({ lastModel: { engine: engine.id, model: pickedModel, effort: pickedEffort } });
         adoptLayout(thread.id);
         setReused(null);
         navigate({ name: "thread", id: thread.id });
@@ -379,6 +395,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   </p>
                 ) : null}
                 {draftCrew.setupBanner}
+                {activeFallback && engine ? (
+                  <DraftFallbackBanner
+                    engineName={engine.name}
+                    fallback={activeFallback}
+                    onUseDefault={() => setChoice(activeFallback.defaultSelection)}
+                    onDismiss={() => setDismissedFallback(fallbackKey)}
+                  />
+                ) : null}
                 <div className="composer-box">
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
                   {snapShots.map((shot) => (
@@ -394,7 +418,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   {files.length > 0 ? (
                     <ul className="attachment-strip" aria-label="Attachments">
                       {files.map((file, at) => (
-                        <li key={`${file.name}:${at}`}>
+                        <li key={`${file.name}:${at}`} data-photo={canDrawImageThumbnail(file) ? "" : undefined}>
+                          {canDrawImageThumbnail(file) ? <DraftThumbnail file={file} /> : null}
                           <span>{file.name}</span>
                           <button
                             type="button"
@@ -415,6 +440,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     aria-label="Message"
                     placeholder="Ask Orbyn…"
                     onChange={(event) => setPrompt(event.target.value)}
+                    onPaste={(event) => pasteFiles(event, appendFiles, setError)}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                       const enterSends = sendShortcut === "enter" || (sendShortcut === "mod-enter-multiline" && !prompt.includes("\n"));
@@ -435,7 +461,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         hidden
                         aria-label="Attach files"
                         onChange={(event) => {
-                          setFiles([...files, ...(event.target.files ?? [])]);
+                          appendFiles(Array.from(event.target.files ?? []));
                           event.target.value = "";
                         }}
                       />
@@ -445,7 +471,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       {snapshot.button}
                       {draftCrew.modeToggle}
                     </span>
-                    {engine ? (
+                    {draftCrew.setupBlocked ? null : chiefLabel ? (
+                      <span className="composer-control composer-chief-selection" title={chiefLabel}><span>{chiefLabel}</span></span>
+                    ) : engine ? (
                       <DraftModelControls
                         engines={installed}
                         engine={engine.id}
@@ -487,12 +515,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     <DraftCheckoutFields git={project.is_git} checkoutButton={checkoutButton}
                       onChoose={(button) => open("checkout", button)} worktree={worktree} reused={reused}
                       branch={branch} setWorktree={setWorktree} baseBranch={baseBranch} setBaseBranch={setBaseBranch} />
-                    {engine ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
+                    {engine && !modelDefaults.error && !modelDefaults.loading && !draftCrew.setupBlocked ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
                   </dl>
                   ) : (
                     <span />
                   )}
-                  {unmanaged ? (
+                  {draftCrew.chief && engine && !unmanaged ? (
+                    <PermissionControl engine={engine} access={access} onAccess={pickAccess} />
+                  ) : unmanaged ? (
                     <UnmanagedLabel engine={engine} variant="text" icon={<ShieldOff size={12} aria-hidden />} note />
                   ) : (
                     <button

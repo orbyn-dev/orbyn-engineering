@@ -40,7 +40,7 @@ function useLinked(thread: Thread) {
   // A list still on its way reads the primary alone, exactly as a thread in one repository always has.
   const { repos, settled } = useThreadRepos(id);
   useEffect(() => {
-    void load({ id, project_id: projectId });
+    void load({ id, project_id: projectId }, true);
   }, [load, id, projectId]);
   useEffect(() => {
     if (settled) void syncRepos({ id, project_id: projectId }, repos);

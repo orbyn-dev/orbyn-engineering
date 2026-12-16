@@ -1,14 +1,95 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use orbyn_contracts::PermissionMode;
 use serde_json::Value;
 
+use super::parity::auto_mode::is_auto_mode_disabled;
 use super::settings::{base_settings, library_agents, run_settings_path};
 use crate::agents::console::ConsoleSpec;
 use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunKind, RunSpec};
 
+/// Maps catalog effort identifiers to the CLI/SDK effort wire value:
+/// `"ultracode"` runs at `"xhigh"`, `"ultrathink"` is prompt-injected so no
+/// effort flag is sent, and all other values pass through unchanged.
+pub(crate) fn normalize_effort(effort: &str) -> Option<&str> {
+    match effort {
+        "ultracode" => Some("xhigh"),
+        "ultrathink" => None,
+        other => Some(other),
+    }
+}
+
+fn is_slash_command(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix('/') else {
+        return false;
+    };
+    let token = rest.split_whitespace().next().unwrap_or("");
+    !token.is_empty() && !token.contains('/')
+}
+
+fn contains_ultrathink_word(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let needle = b"ultrathink";
+    let mut start = 0;
+    while let Some(rel) = lower[start..].find("ultrathink") {
+        let pos = start + rel;
+        let end = pos + needle.len();
+        let before_ok =
+            pos == 0 || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+        let after_ok =
+            end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
+/// Injects `"Ultrathink:\n"` into `prompt` when `effort == Some("ultrathink")`,
+/// leaving empty prompts, slash commands, and prompts that already contain the
+/// word `ultrathink` untouched.
+pub(crate) fn apply_effort_prompt(prompt: &str, effort: Option<&str>) -> String {
+    if effort != Some("ultrathink") {
+        return prompt.to_owned();
+    }
+    let trimmed = prompt.trim_start();
+    if trimmed.is_empty() || is_slash_command(trimmed) || contains_ultrathink_word(prompt) {
+        return prompt.to_owned();
+    }
+    format!("Ultrathink:\n{prompt}")
+}
+
+/// Resolves the Claude `--permission-mode` / SDK `permissionMode` value.
+/// Returns `"auto"` only when `mode == PermissionMode::Auto` and Claude settings
+/// have not disabled auto mode; otherwise `"default"`.
+pub(crate) fn permission_mode_arg(
+    mode: PermissionMode,
+    cwd: &Path,
+    config_dir: Option<&Path>,
+) -> &'static str {
+    if mode == PermissionMode::Auto && !is_auto_mode_disabled(cwd, config_dir) {
+        "auto"
+    } else {
+        "default"
+    }
+}
+
 /// The exact command line for one run. Tests pin this.
 pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
+    run_args_with_config(spec, mcp_config, None)
+}
+
+/// The exact command line for one run, resolving `disableAutoMode` against an
+/// optional per-instance `CLAUDE_CONFIG_DIR`.
+pub(crate) fn run_args_with_config(
+    spec: &RunSpec,
+    mcp_config: &Path,
+    config_dir: Option<&Path>,
+) -> Vec<OsString> {
+    let permission_mode = permission_mode_arg(spec.mode, &spec.cwd, config_dir);
     let mut args: Vec<OsString> = [
         "-p",
         "--output-format",
@@ -21,7 +102,7 @@ pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
         // the CLI ran for a finished background agent.
         "--replay-user-messages",
         "--permission-mode",
-        "default",
+        permission_mode,
         "--mcp-config",
     ]
     .iter()
@@ -58,7 +139,7 @@ pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
         args.push("--model".into());
         args.push(model.into());
     }
-    if let Some(effort) = &spec.effort {
+    if let Some(effort) = spec.effort.as_deref().and_then(normalize_effort) {
         args.push("--effort".into());
         args.push(effort.into());
     }
@@ -197,7 +278,7 @@ const TASK_TOOLS_VAR: &str = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
 /// not confined (no confined run has been observed working with them) and the person
 /// has not set the variable themselves: their own value, `0` included, is inherited
 /// untouched. Orbyn never reads this from repository files, worker output or requests.
-pub(super) fn run_env(
+pub(crate) fn run_env(
     opted_in: bool,
     confined: bool,
     inherited: Option<&std::ffi::OsStr>,
@@ -206,5 +287,88 @@ pub(super) fn run_env(
         vec![(TASK_TOOLS_VAR, "1")]
     } else {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_effort_maps_ultracode_and_omits_ultrathink() {
+        assert_eq!(normalize_effort("ultracode"), Some("xhigh"));
+        assert_eq!(normalize_effort("ultrathink"), None);
+        assert_eq!(normalize_effort("high"), Some("high"));
+        assert_eq!(normalize_effort("max"), Some("max"));
+    }
+
+    #[test]
+    fn apply_effort_prompt_injects_ultrathink_prefix_and_preserves_slash_commands() {
+        assert_eq!(
+            apply_effort_prompt("Investigate this failure", Some("ultrathink")),
+            "Ultrathink:\nInvestigate this failure"
+        );
+        assert_eq!(
+            apply_effort_prompt("/home/theo/app.ts crashed on load", Some("ultrathink")),
+            "Ultrathink:\n/home/theo/app.ts crashed on load"
+        );
+        assert_eq!(
+            apply_effort_prompt("/compact keep recent errors", Some("ultrathink")),
+            "/compact keep recent errors"
+        );
+        assert_eq!(
+            apply_effort_prompt(" /review src/model.ts ", Some("ultrathink")),
+            " /review src/model.ts "
+        );
+        assert_eq!(
+            apply_effort_prompt("Ultrathink:\nalready set", Some("ultrathink")),
+            "Ultrathink:\nalready set"
+        );
+        assert_eq!(
+            apply_effort_prompt("Please ultrathink about this", Some("ultrathink")),
+            "Please ultrathink about this"
+        );
+        assert_eq!(
+            apply_effort_prompt("Investigate this failure", Some("high")),
+            "Investigate this failure"
+        );
+        assert_eq!(apply_effort_prompt("   ", Some("ultrathink")), "   ");
+    }
+
+    #[test]
+    fn permission_mode_arg_respects_auto_and_disable_setting() {
+        let dir = crate::testing::TempDir::new();
+        let cwd = dir.path().join("project");
+        let cfg = dir.path().join("cfg");
+        std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+        std::fs::create_dir_all(&cfg).unwrap();
+
+        assert_eq!(
+            permission_mode_arg(PermissionMode::Supervised, &cwd, Some(&cfg)),
+            "default"
+        );
+        assert_eq!(
+            permission_mode_arg(PermissionMode::Auto, &cwd, Some(&cfg)),
+            "auto"
+        );
+        std::fs::write(
+            cfg.join("settings.json"),
+            r#"{"disableAutoMode":"disable"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            permission_mode_arg(PermissionMode::Auto, &cwd, Some(&cfg)),
+            "default"
+        );
+        std::fs::remove_file(cfg.join("settings.json")).unwrap();
+        std::fs::write(
+            cwd.join(".claude/settings.json"),
+            r#"{"disableAutoMode":"disable"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            permission_mode_arg(PermissionMode::Auto, &cwd, Some(&cfg)),
+            "default"
+        );
     }
 }

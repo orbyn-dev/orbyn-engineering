@@ -68,6 +68,9 @@ impl Core {
         before_start: impl FnOnce(&Thread) -> Result<()>,
     ) -> Result<Thread> {
         let owner = self.store.thread(parent)?;
+        if actor == "user" {
+            crate::conversation::runs::check_person_thread(&owner)?;
+        }
         if !self.store.project(&owner.project_id)?.trusted {
             return Err(CoreError::FolderUntrusted);
         }
@@ -114,7 +117,7 @@ impl Core {
         };
         before_start(&child)?;
         self.runs
-            .enqueue_with(&child.id, &task.prompt, &[], &wanted)?;
+            .enqueue_delegated(&child.id, &task.prompt, &wanted)?;
         self.store.thread(&child.id)
     }
 }

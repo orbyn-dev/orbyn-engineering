@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::crew::tests::support::harness::{
     Turn, World, brief, give_back_worker_run, key, take_worker_run, world,
 };
+use crate::crew::tests::support::queue_worker;
 use crate::error::CoreError;
 
 /// A live task of the world's lead thread, its worker running and hanging. Each task leases its own path, so several can run.
@@ -338,10 +339,7 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
             scratch: false,
         })
         .unwrap();
-    w.core
-        .runs
-        .enqueue(&child.id, "Build feature", &[])
-        .unwrap();
+    queue_worker(&w.core, &child.id, "Build feature");
     w.until("channel bot worker run is running", |w| {
         w.core
             .store

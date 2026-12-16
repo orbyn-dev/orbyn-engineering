@@ -374,11 +374,32 @@ pub(super) async fn put_json(service: &Service, path: &str, body: Value) -> u16 
     request.json(&body).send().await.unwrap().status().as_u16()
 }
 
+pub(super) async fn project_with_chief(f: &Fixture) -> String {
+    let project = f.project().await;
+    f.service.json("/api/engines/codex/models").await;
+    let bot = |id: &str, name: &str, role: &str| {
+        json!({
+            "id":id, "name": name, "role":role, "provider":"codex",
+            "model":"fake-big", "effort":"xhigh", "enabled":true,
+            "face_shape":"squircle", "face_color":"#4F8EF7", "worktree_isolated":false
+        })
+    };
+    let profile = json!({
+        "project_id":project,"state":"ready","stale_reasons":[],
+        "default_thread_mode":"solo", "max_parallel_bots":4,
+        "roster":[bot("chief","Chief of Staff","architect"),bot("builder","Builder","builder")],
+        "turn_budget":20,"cleanup_worktrees":true,"max_depth":1,"checks":[],"detected_stack":[]
+    });
+    let url = format!("/api/crew/projects/{project}/profile");
+    assert_eq!(put_json(&f.service, &url, profile).await, 200);
+    project
+}
+
 #[tokio::test]
 async fn a_review_guide_is_written_by_a_linked_thread_that_reads_the_pull_request() {
-    let f = fixture().await;
+    let f = fixture_with(vec![("ORBYN_CREW_PREVIEW".into(), "1".into())]).await;
     f.hosted();
-    let project = f.project().await;
+    let project = project_with_chief(&f).await;
     let guide = format!("/api/projects/{project}/pulls/12/guide");
     let state = f.service.json(&guide).await;
     assert_eq!(state, json!({ "enabled": false, "guide": null }));
@@ -398,6 +419,7 @@ async fn a_review_guide_is_written_by_a_linked_thread_that_reads_the_pull_reques
     assert_eq!(code, 201, "{thread}");
     let id = thread["id"].as_str().unwrap();
     assert_eq!(thread["title"], "Review guide for #12");
+    assert_eq!(thread["model"], "guide-model");
     assert_eq!(thread["project_id"], project.as_str());
     assert!(thread["worktree"].is_null());
     let linked = f.service.json(&format!("/api/threads/{id}/pulls")).await;

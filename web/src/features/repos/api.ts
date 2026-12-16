@@ -1,3 +1,5 @@
+import { readChatHint } from "../../api/endpoints/chatHints";
+import { useWorkspace } from "../../product/state/workspace";
 import { useCallback, useEffect, useState } from "react";
 import { checkRepositoryAccess } from "../../api/forgeAccess";
 import { useAsync } from "../../lib/useAsync";
@@ -176,19 +178,22 @@ export function useRepos(projectId: string): { view: ReposView | null; settled: 
  */
 export function useThreadRepos(threadId: string, refreshKey = 0, enabled = true): { repos: ThreadRepo[] | null; settled: boolean; reload(): void } {
   const version = useApiVersion();
-  const [held, setHeld] = useState<{ threadId: string; repos: ThreadRepo[] | null; settled: boolean } | null>(null);
-  const read = useCallback(() => {
+  const project = useWorkspace((state) => state.threads[threadId]?.project_id);
+  const key = JSON.stringify(["repos", project, threadId, version, refreshKey]);
+  const [held, setHeld] = useState<{ key: string; repos: ThreadRepo[] | null; settled: boolean } | null>(null);
+  const read = useCallback((fresh = true) => {
     // Off: nothing is asked (a panel that needs the names only while a repository's file is open).
     if (!enabled) return () => undefined;
     const abort = new AbortController();
-    reposApi().threadRepos(threadId, abort.signal).then(
-      (next) => { if (!abort.signal.aborted) setHeld({ threadId, repos: next, settled: true }); },
-      () => { if (!abort.signal.aborted) setHeld({ threadId, repos: null, settled: true }); },
+    readChatHint(key,
+      () => reposApi().threadRepos(threadId, abort.signal), (rows) => rows?.length === 0, () => [], abort.signal, fresh).then(
+      (next) => { if (!abort.signal.aborted) setHeld({ key, repos: next, settled: true }); },
+      () => { if (!abort.signal.aborted) setHeld({ key, repos: null, settled: true }); },
     );
     return () => abort.abort();
-  }, [threadId, version, refreshKey, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => read(), [read]);
-  const mine = enabled && held?.threadId === threadId ? held : null;
+  }, [threadId, key, enabled]);
+  useEffect(() => read(false), [read]);
+  const mine = enabled && held?.key === key ? held : null;
   return { repos: mine?.repos ?? null, settled: mine?.settled === true, reload: read };
 }
 
