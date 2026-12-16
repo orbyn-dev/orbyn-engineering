@@ -1,4 +1,4 @@
-// Pure reading and copy helpers for the paired comparison card. Every sentence is derived from
+// Pure reading and copy helpers for the Counterexamples cards. Every sentence is derived from
 // recorded frames and labels; nothing here invents a state or a timing.
 
 import type { ComparisonFrame } from "../../../generated/ComparisonFrame";
@@ -170,6 +170,7 @@ export function answerCopy(view: CounterexampleComparisonView): { tone: string; 
 
 export function fixtureName(fixture: string): string {
   if (fixture === "reviewsSwitchIdentity") return "reviews.switch-identity.v1";
+  if (fixture === "reviewsSwitchIdentityFixture") return "reviews.switch-identity-fixture.v1";
   if (fixture === "issuesSwitchIdentity") return "issues.switch-identity.v1";
   return fixture;
 }
