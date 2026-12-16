@@ -143,9 +143,34 @@ impl Core {
 
             // W2: the saved selection is authoritative for model and effort. A legacy label
             // migrates in the resolver; an ambiguous label holds the run here instead of guessing
-            // a model, and the legacy fields stay only as the resolver's fallback.
+            // a model, and the legacy fields stay only as the resolver's fallback. A queue item
+            // carrying its own provider/model/effort override (for example an inherited sub-worker
+            // configuration) resolves as that override and never falls back to the profile bot's
+            // default when the override has no valid selection.
+            let mut effective_bot = bot_cfg.clone();
+            if let Some(provider) = item
+                .provider
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && *value != bot_cfg.provider)
+            {
+                effective_bot.provider = provider.to_owned();
+            }
+            if let Some(model) = item
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && *value != bot_cfg.model)
+            {
+                effective_bot.model = model.to_owned();
+            }
+            if let Some(effort) = item.effort
+                && effort != bot_cfg.effort
+            {
+                effective_bot.effort = effort;
+            }
             let selection = match self
-                .resolve_crew_bot_selection(Some(project_id), bot_cfg)
+                .resolve_crew_bot_selection(Some(project_id), &effective_bot)
                 .await
             {
                 Ok(selection) if selection.ambiguous => {

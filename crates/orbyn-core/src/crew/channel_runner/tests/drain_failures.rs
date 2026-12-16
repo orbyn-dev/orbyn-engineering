@@ -379,3 +379,68 @@ async fn stale_saved_selection_model_is_refused_not_silently_defaulted() {
     );
     core.runs.shutdown().await;
 }
+
+/// A queue item's own provider/model/effort override (e.g. an inherited sub-worker configuration)
+/// resolves as that override; without a unique advertised match it is held, never silently run
+/// with the profile bot's default.
+#[tokio::test]
+async fn bot_item_override_with_no_valid_selection_fails_instead_of_silently_defaulting() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    // The profile bot is Default; the queued item overrides effort to High with no catalog match.
+    let profile_bot = test_bot(BotEffort::Default);
+    let profile = core
+        .crew_save_project_profile(&project.id, test_profile(&project.id, profile_bot.clone()))
+        .await
+        .unwrap();
+    let override_bot = test_bot(BotEffort::High);
+    core.crew
+        .channels
+        .dispatch_bot_delegation(&thread.id, &profile, &override_bot, "t-1", Vec::new(), 0)
+        .unwrap();
+    core.drain_project_queues(&project.id).await;
+    let (failed_count, last_error) = wait_for_drained_failures(&core, &thread.id, 1).await;
+    assert_eq!(failed_count, 1);
+    assert!(
+        last_error.as_deref().is_some_and(|msg| {
+            msg.contains("saved Effort 'High'") && msg.contains("no unique match")
+        }),
+        "{last_error:?}"
+    );
+    assert!(
+        core.crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .active_by_child
+            .is_empty(),
+        "the override must be held before a run starts"
+    );
+    core.runs.shutdown().await;
+}
