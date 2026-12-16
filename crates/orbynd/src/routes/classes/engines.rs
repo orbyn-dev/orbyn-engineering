@@ -188,6 +188,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/engines/{id}/config/restore",
+        "restores the previous version of the person's provider profile",
+    ),
+    (
+        "POST",
         "/api/engines/{id}/mcp/{server}/auth/start",
         "starts an MCP server OAuth sign-in flow for the person",
     ),

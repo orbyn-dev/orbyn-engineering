@@ -582,6 +582,30 @@ with a hint so the UI offers to reopen it, and DeepSeek reports `reopen_native: 
 because its profile is Orbyn-owned by the bundled runtime. Writes and reset are Person,
 local-only routes; reads and preview are Local.
 
+### Restoring the previous profile version
+
+A successful write or reset keeps the version it replaced as one bounded snapshot for that
+profile path, under Orbyn's private data folder (`<data_dir>/provider-profiles/
+<engine>-<path hash>/previous.json`; 0700 folder, 0600 file). The snapshot holds the prior
+profile text plus its SHA-256, the generation before and after the write, and when it was
+replaced; it is written atomically after the new profile is verified, and a profile Orbyn
+created for the first time has none. A failed or unchanged write keeps the previous snapshot
+as it was. Reads and previews expose metadata only (`previous: {generation, written_at,
+sha256}` in `ProviderConfigView`), never the prior bytes; an expired snapshot (7 days), one
+for a different file generation, or an unreadable one is removed and not offered.
+
+`POST /api/engines/{id}/config/restore` (Person, enforced, local-only) restores the kept
+version. The body is `{expected_generation}`: the file is re-read and a changed generation
+is `409 config_conflict` with nothing written; a missing or expired snapshot is `404
+no_previous_version`; a corrupt, tampered, over-sized or foreign snapshot is `422
+previous_unreadable` and is removed. The restored text is parsed and checked against the
+current managed policy — a locked key restored to a different value is `409 config_locked`,
+an unreadable policy is `409 config_locks_unknown` — then written with the same atomic
+write/verify/rollback and symlink/limit refusals as an edit. On success the snapshot is
+consumed and the answer is a `ProviderConfigApplyResult` with `changes`, `prior_generation`
+and the restored generation (a content hash, so it changes back with the content). The
+snapshot lives only on this computer and never crosses devices.
+
 ### Connections and credential binding
 
 A provider's named connections are its `provider_instances` records; the provider's
@@ -621,6 +645,21 @@ native Claude and Codex: the Claude CLI launch environment and SDK `sdk.env` (fo
 connection's driver receives them; a stale or missing binding withholds them at a custom
 endpoint. Instance keychain secrets stay write-only and are never logged or returned, and the
 base Claude or Codex engine receives no instance secrets.
+
+The declared endpoint always wins: endpoint-setting variables (`ANTHROPIC_BASE_URL`,
+`ANTHROPIC_API_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENCODE_SERVER_URL`) are refused
+in plain connection `environment` when a connection is saved, and any legacy occurrence is
+stripped before a spawn, so an environment override cannot redirect a bound secret to another
+endpoint. Codex connections that declare `server_url` receive it as `OPENAI_BASE_URL`; Claude
+keeps its `base_url`. Confined runs (Crew workers) keep a connection's plain environment but
+withhold every bound keychain secret, on the native CLI/SDK paths, the Rust ACP driver, custom
+and known ACP connections (`AcpDriver.launch_secrets`) and the host ACP agent (a separate
+`secret_env` omitted from `open` for a confined run), by the same rule that withholds the
+router token; a legacy secret-like plain value (for example `ANTHROPIC_AUTH_TOKEN`) is also
+withheld when confined. Endpoint-named keychain aliases are filtered from every spawn
+environment. One-shot and short-session spawns (titles,
+commit messages, model and limit reads) carry the selected connection's environment and bound
+secrets too; account-login and `login status` probes stay process-level and do not.
 
 `server_url` is stored and bound as the declared endpoint of non-Claude connections. An
 OpenCode connection whose `server_url` is set runs through the engine host's native OpenCode

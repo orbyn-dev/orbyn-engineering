@@ -581,6 +581,7 @@
     ["POST","/api/engines/{id}/codex-auth/start","person"],
     ["POST","/api/engines/{id}/config/preview","local"],
     ["POST","/api/engines/{id}/config/reset","person"],
+    ["POST","/api/engines/{id}/config/restore","person"],
     ["POST","/api/engines/{id}/feedback","local"],
     ["POST","/api/engines/{id}/install","person"],
     ["POST","/api/engines/{id}/install-recommended","person"],

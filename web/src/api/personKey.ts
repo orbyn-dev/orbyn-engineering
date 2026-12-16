@@ -205,6 +205,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/engines/{id}/router-token"],
   ["PUT", "/api/engines/{id}/config"],
   ["POST", "/api/engines/{id}/config/reset"],
+  ["POST", "/api/engines/{id}/config/restore"],
   ["POST", "/api/engines/{id}/mcp/{server}/auth/start"],
   ["POST", "/api/engines/{id}/mcp/{server}/auth/callback"],
   ["POST", "/api/engines/{id}/mcp/{server}/reconnect"],

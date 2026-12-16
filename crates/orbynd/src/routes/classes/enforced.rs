@@ -302,6 +302,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("PUT", "/api/engines/antigravity/config"),
     ("PUT", "/api/engines/{id}/config"),
     ("POST", "/api/engines/{id}/config/reset"),
+    ("POST", "/api/engines/{id}/config/restore"),
     ("POST", "/api/engines/antigravity/auth/start"),
     ("POST", "/api/engines/antigravity/auth/submit"),
     ("POST", "/api/engines/antigravity/auth/cancel"),
