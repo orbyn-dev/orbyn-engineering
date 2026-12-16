@@ -91,7 +91,13 @@ async fn a_person_question_is_used_and_the_pair_that_ran_is_the_highest_relevant
             "Keep #41, labelled",
             "web/src/features/reviews/Detail.tsx",
         ),
-        candidate("bot-c", "Unrelated work", "web/src/features/issues/List.tsx"),
+        ComparisonCandidate {
+            id: "bot-c".into(),
+            label: "Unrelated work".into(),
+            paths: vec!["web/src/features/issues/List.tsx".into()],
+            behaviors: vec!["issues.identity".into()],
+            revision: None,
+        },
     ];
     // bot-c shares no behavior or path with the others: only the relevant pair is selected.
     let started = core
