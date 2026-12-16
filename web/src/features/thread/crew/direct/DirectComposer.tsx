@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ApiFailure } from "../../../../api/client";
 import type { BotSessionState } from "../../../../generated/BotSessionState";
 import type { DirectBotAction } from "../../../../generated/DirectBotAction";
@@ -9,6 +9,8 @@ import { useConnectionKind } from "../../../../product/state/connection";
 import { Button } from "../../../../ui/controls";
 import { editDirectBotMessage, postDirectBotMessage, removeDirectBotMessage } from "../session/sessionViewApi";
 import { addToChiefDraft } from "./chiefDraft";
+import { directPromptWithQuote, directQuoteKey, restoreFailedDirectDraft, settleDirectSend } from "./directQuote";
+import { DirectQuoteChip } from "./DirectQuoteChip";
 import {
   botDirectModel,
   directActionLabel,
@@ -29,11 +31,14 @@ import {
   removeDirectFailure,
   setDirectDraft,
   setQueueEdit,
+  useDirectComposerFocus,
   useDirectDraft,
   useDirectFailures,
+  useDirectQuote,
   type DirectFailure,
 } from "./directStore";
 import { useDirectMessages } from "./useDirectMessages";
+import { useDirectQuoteFocus } from "./useDirectQuoteFocus";
 import "./direct.css";
 
 export interface DirectComposerProps {
@@ -72,6 +77,7 @@ export function DirectComposer({
   const [recipient, setRecipient] = useState<DirectRecipient>("direct");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const layout = useLayoutWidth();
   const closeOnAsk = layout === "phone" || panelOverlays(layout);
   const connection = useConnectionKind();
@@ -79,6 +85,10 @@ export function DirectComposer({
   const model = useMemo(() => botDirectModel(botName, botState, hasSession), [botName, botState, hasSession]);
   const draftKey = directDraftKey({ projectId, parentThreadId: threadId, recipient, botId, workerThreadId, attemptId });
   const [draft, setDraft] = useDirectDraft(draftKey);
+  // A quote is kept beside the bot's direct draft (never in the typed text, never in the Chief route).
+  const quoteKey = directQuoteKey({ projectId, parentThreadId: threadId, recipient, botId });
+  const [quote, setQuote] = useDirectQuote(quoteKey);
+  const focusRequest = useDirectComposerFocus(threadId, botId);
   const failureStoreKey = directFailureKey(threadId, botId);
   const failures = useDirectFailures(failureStoreKey);
   const deliveries = useDirectMessages(threadId, botId, botState + ":" + (workerThreadId ?? ""));
@@ -101,6 +111,8 @@ export function DirectComposer({
     setQueueError(null);
     setQueueOverrides({});
   }, [botId, threadId]);
+
+  useDirectQuoteFocus(focusRequest, fieldRef, setRecipient);
 
   const effectiveMessages = useMemo(
     () => deliveries.messages.map((message) => (queueOverrides[message.id] ? mergeConfirmedMessage(message, queueOverrides[message.id]!) : message)),
@@ -133,7 +145,7 @@ export function DirectComposer({
   const primaryLabel = chief
     ? (trimmed ? "Ask Chief about " + botName : "Ask Chief about history")
     : model.primaryLabel;
-  const canSubmit = !sending && !offline && (chief || (trimmed.length > 0 && model.primary !== null));
+  const canSubmit = !sending && !offline && (chief || ((trimmed.length > 0 || Boolean(quote)) && model.primary !== null));
   const ariaLabel = chief ? "Ask Chief about " + botName : model.ariaLabel;
   const placeholder = chief ? "Ask Chief about " + botName + "…" : model.placeholder;
   const enterHint = chief
@@ -170,11 +182,18 @@ export function DirectComposer({
       : "Added a citation to your Chief draft · nothing was sent to " + botName + ".");
   }, [botName, closeOnAsk, draft, projectId, recipient, setDraft, threadId, workerThreadId]);
 
-  const runSend = useCallback(async (text: string, action: DirectBotAction, clientMessageId: string, replaceFailureKey?: string) => {
+  const runSend = useCallback(async (
+    text: string,
+    action: DirectBotAction,
+    clientMessageId: string,
+    replaceFailureKey?: string,
+    typedAtSend: string = text,
+  ) => {
     setSending(true);
     setNotice(null);
     if (replaceFailureKey) removeDirectFailure(failureStoreKey, replaceFailureKey);
     const keyAtSend = draftKey;
+    const quoteKeyAtSend = quoteKey;
     try {
       const body: DirectBotMessageRequest = {
         project_id: projectId,
@@ -186,14 +205,14 @@ export function DirectComposer({
       const status = response.message.status;
       if (status === "queued" || status === "accepted" || status === "delivered") {
         setNotice(directStatusCopy(status, action, botName, response.message.reason).detail);
-        if (getDirectDraft(keyAtSend) === text) setDirectDraft(keyAtSend, "");
+        settleDirectSend(keyAtSend, quoteKeyAtSend, text);
         onSent?.(text);
         onRefreshBots?.();
         return;
       }
-      // The bot did not take the message. Keep the newer text if the person typed more meanwhile.
-      const current = getDirectDraft(keyAtSend);
-      if (current === "" || current === text) setDirectDraft(keyAtSend, text);
+      // The bot did not take the message. Keep the newer text if the person typed more meanwhile;
+      // a quoted send restores only the typed text and leaves the quote chip beside it for retry.
+      restoreFailedDirectDraft(keyAtSend, text, typedAtSend);
       addDirectFailure(failureStoreKey, {
         key: clientMessageId,
         clientMessageId,
@@ -202,14 +221,14 @@ export function DirectComposer({
         status: status === "declined" ? "declined" : "uncertain",
         reason: response.message.reason ?? null,
         retry: status === "declined" ? "same-id" : "new-id",
+        ...(typedAtSend === text ? {} : { typed: typedAtSend }),
       });
       onRefreshBots?.();
     } catch (failure) {
       const message = failure instanceof ApiFailure ? failure.message : "Couldn't reach the Orbyn service.";
       // A request that never answered may or may not have reached the service: keep the same id so
       // a retry replays a recorded message instead of sending it twice.
-      const current = getDirectDraft(keyAtSend);
-      if (current === "" || current === text) setDirectDraft(keyAtSend, text);
+      restoreFailedDirectDraft(keyAtSend, text, typedAtSend);
       addDirectFailure(failureStoreKey, {
         key: clientMessageId,
         clientMessageId,
@@ -218,29 +237,32 @@ export function DirectComposer({
         status: "uncertain",
         reason: message + " Retrying uses the same message id, so a received message is not sent again.",
         retry: "same-id",
+        ...(typedAtSend === text ? {} : { typed: typedAtSend }),
       });
     } finally {
       setSending(false);
       deliveries.refresh();
     }
-  }, [botId, botName, deliveries, draftKey, failureStoreKey, onRefreshBots, onSent, projectId, threadId]);
+  }, [botId, botName, deliveries, draftKey, failureStoreKey, onRefreshBots, onSent, projectId, quoteKey, threadId]);
 
   const submit = useCallback((action: DirectBotAction | "chief") => {
     if (action === "chief") {
       askChief();
       return;
     }
-    const text = draft.trim();
-    if (!text || sending || offline || model.primary === null) return;
-    // Reuse a durable id when this exact text and action was declined or left unanswered.
+    const typed = draft.trim();
+    const sentQuote = quote;
+    const text = directPromptWithQuote(typed, sentQuote);
+    if (!text.trim() || sending || offline || model.primary === null) return;
+    // Reuse a durable id when this exact prompt and action was declined or left unanswered.
     const existing = failures.find((entry) => entry.text === text && entry.action === action && entry.retry === "same-id");
-    void runSend(text, action, existing?.clientMessageId ?? newClientMessageId(), existing?.key);
-  }, [askChief, draft, failures, model.primary, offline, runSend, sending]);
+    void runSend(text, action, existing?.clientMessageId ?? newClientMessageId(), existing?.key, typed);
+  }, [askChief, draft, failures, model.primary, offline, quote, runSend, sending]);
 
   const retry = useCallback((failure: DirectFailure) => {
     if (sending || offline) return;
     const id = failure.retry === "same-id" ? failure.clientMessageId : newClientMessageId();
-    void runSend(failure.text, failure.action, id, failure.key);
+    void runSend(failure.text, failure.action, id, failure.key, failure.typed ?? failure.text);
   }, [offline, runSend, sending]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -503,7 +525,9 @@ export function DirectComposer({
           {notice ? <p className="crew-direct-notice" role="status" aria-live="polite">{notice}</p> : null}
           {offlineCopy ? <p className="crew-direct-offline" role="status">{offlineCopy}</p> : null}
           <div className="composer-box crew-direct-box">
+            {quote ? <DirectQuoteChip quote={quote} onRemove={() => setQuote(null)} /> : null}
             <textarea
+              ref={fieldRef}
               aria-label={ariaLabel}
               rows={2}
               placeholder={placeholder}
@@ -524,7 +548,7 @@ export function DirectComposer({
                 <Button
                   small
                   tone="secondary"
-                  disabled={!trimmed || sending || offline}
+                  disabled={(!trimmed && !quote) || sending || offline}
                   onClick={() => submit(model.secondary ?? "send")}
                 >
                   {model.secondaryLabel}

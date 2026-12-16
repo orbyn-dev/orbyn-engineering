@@ -9,7 +9,17 @@ import { useComposerChips } from "../../../../../product/state/composerChipStore
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
-import { DIRECT_DRAFT_STORE_KEY, clearDirectStoreForTest, getDirectDraft, reloadDirectStoreForTest } from "../directStore";
+import {
+  DIRECT_DRAFT_STORE_KEY,
+  clearDirectStoreForTest,
+  getDirectDraft,
+  getDirectQuote,
+  reloadDirectStoreForTest,
+  requestDirectComposerFocus,
+  setDirectQuote,
+  type DirectQuote,
+} from "../directStore";
+import { directQuoteBlock, directQuoteKey, quoteChipHeader } from "../directQuote";
 import { DirectComposer, type DirectComposerProps } from "../DirectComposer";
 
 const parent: Thread = {
@@ -352,5 +362,150 @@ describe("DirectComposer", () => {
     await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
     expect(textbox().value).toBe("focus the dialog after reload");
     expect(posts).toHaveLength(0);
+  });
+  describe("addressed quote beside the direct draft", () => {
+    const quote: DirectQuote = {
+      authorId: "U2",
+      authorName: "U2",
+      authorRole: "Builder",
+      at: "2026-12-16T10:41:00Z",
+      text: "The keyboard check passes after the dialog fix. The trace is attached.",
+    };
+    const quoteKey = directQuoteKey({ projectId: "p1", parentThreadId: "lead", recipient: "direct", botId: "U2" });
+    const draftKey = "p1|lead|direct|U2|no-session|no-attempt";
+
+    it("shows the quote chip beside existing text, removes only the quote and never sends", async () => {
+      const user = userEvent.setup();
+      setup();
+      await user.type(textbox(), "Focus the dialog when it opens.");
+      act(() => setDirectQuote(quoteKey, quote));
+      expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
+      expect(screen.getByText(`“${quote.text}”`)).toBeInTheDocument();
+      expect(textbox().value).toBe("Focus the dialog when it opens.");
+      expect(posts).toHaveLength(0);
+      await user.click(screen.getByRole("button", { name: "Remove quote" }));
+      expect(screen.queryByText(quoteChipHeader(quote))).toBeNull();
+      expect(textbox().value).toBe("Focus the dialog when it opens.");
+      expect(getDirectQuote(quoteKey)).toBeNull();
+      expect(getDirectDraft(draftKey)).toBe("Focus the dialog when it opens.");
+      expect(posts).toHaveLength(0);
+    });
+
+    it("sends the quote above the preserved text only when Send is pressed, then clears both", async () => {
+      const user = userEvent.setup();
+      const { onSent } = setup();
+      await user.type(textbox(), "Focus the dialog when it opens.");
+      act(() => setDirectQuote(quoteKey, quote));
+      expect(posts).toHaveLength(0);
+      expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Send to U2" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      const outbound = `${directQuoteBlock(quote)}\n\nFocus the dialog when it opens.`;
+      expect(posts[0]!.body).toMatchObject({ project_id: "p1", text: outbound, action: "send" });
+      expect(onSent).toHaveBeenCalledWith(outbound);
+      await waitFor(() => expect(textbox().value).toBe(""));
+      expect(getDirectQuote(quoteKey)).toBeNull();
+      expect(getDirectDraft(draftKey)).toBe("");
+    });
+
+    it("allows an explicit Send of a quote with no typed text", async () => {
+      const user = userEvent.setup();
+      setup();
+      act(() => setDirectQuote(quoteKey, quote));
+      expect(screen.getByRole("button", { name: "Send to U2" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Send to U2" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]!.body.text).toBe(directQuoteBlock(quote));
+      await waitFor(() => expect(screen.queryByText(quoteChipHeader(quote))).toBeNull());
+    });
+
+    it("keeps quotes separated per bot and per recipient and leaves the Chief draft alone", async () => {
+      const user = userEvent.setup();
+      const u3Quote: DirectQuote = { ...quote, authorId: "U3", authorName: "U3", authorRole: "Reviewer", text: "The review is clean." };
+      const chiefRouteQuote: DirectQuote = { ...quote, authorId: "chief", authorName: "Chief of Staff", authorRole: null, text: "Chief route text." };
+      act(() => {
+        setDirectQuote(quoteKey, quote);
+        setDirectQuote(directQuoteKey({ projectId: "p1", parentThreadId: "lead", recipient: "direct", botId: "U3" }), u3Quote);
+        setDirectQuote(directQuoteKey({ projectId: "p1", parentThreadId: "lead", recipient: "chief", botId: "U2" }), chiefRouteQuote);
+      });
+      useComposerChips.setState({ chips: { lead: [{ id: "c1", kind: "citation", threadId: "lead", text: "Chief citation stays" }] } });
+      useUi.setState({ drafts: { lead: "Chief draft stays" } });
+      setup();
+      await user.type(textbox(), "U2 direct text");
+      expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
+      expect(screen.queryByText(quoteChipHeader(u3Quote))).toBeNull();
+      expect(screen.queryByText(quoteChipHeader(chiefRouteQuote))).toBeNull();
+
+      await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+      expect(screen.getByText(quoteChipHeader(chiefRouteQuote))).toBeInTheDocument();
+      expect(screen.queryByText(quoteChipHeader(quote))).toBeNull();
+      expect(textbox().value).toBe("");
+
+      await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+      expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
+      expect(textbox().value).toBe("U2 direct text");
+      expect(useUi.getState().drafts.lead).toBe("Chief draft stays");
+      expect(useComposerChips.getState().chips.lead).toEqual([
+        { id: "c1", kind: "citation", threadId: "lead", text: "Chief citation stays" },
+      ]);
+      expect(posts).toHaveLength(0);
+    });
+
+    it("persists the quote beside the typed draft across a reload", async () => {
+      const user = userEvent.setup();
+      const view = setup();
+      await user.type(textbox(), "keep my text after reload");
+      act(() => setDirectQuote(quoteKey, quote));
+      expect(JSON.parse(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY) ?? "null")).toMatchObject({
+        v: 1,
+        d: { [draftKey]: "keep my text after reload" },
+        q: { [quoteKey]: quote },
+      });
+      view.unmount();
+      reloadDirectStoreForTest();
+      setup();
+      expect(textbox().value).toBe("keep my text after reload");
+      expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
+      expect(getDirectQuote(quoteKey)).toEqual(quote);
+      expect(posts).toHaveLength(0);
+    });
+
+    it("restores typed text and keeps the chip on a failed quoted send, and Retry sends the same prompt", async () => {
+      const user = userEvent.setup();
+      postHandler = (body) => json({ message: messageFor(body, "declined", "This bot is paused."), replayed: false, delegated_bots: [] });
+      setup();
+      await user.type(textbox(), "retry this with the quote");
+      act(() => setDirectQuote(quoteKey, quote));
+      await user.click(screen.getByRole("button", { name: "Send to U2" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(await screen.findByText("Declined · This bot is paused.")).toBeInTheDocument();
+      expect(textbox().value).toBe("retry this with the quote");
+      expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
+
+      postHandler = (body) => json({ message: messageFor(body, "delivered"), replayed: false, delegated_bots: [] });
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(posts).toHaveLength(2));
+      const outbound = `${directQuoteBlock(quote)}\n\nretry this with the quote`;
+      expect(posts[1]!.body.text).toBe(outbound);
+      expect(posts[1]!.body.client_message_id).toBe(posts[0]!.body.client_message_id);
+      await waitFor(() => expect(textbox().value).toBe(""));
+      expect(screen.queryByText(quoteChipHeader(quote))).toBeNull();
+      expect(getDirectQuote(quoteKey)).toBeNull();
+    });
+
+    it("focuses this bot's composer only when a quote request targets it", async () => {
+      const view = setup();
+      expect(textbox()).not.toHaveFocus();
+      act(() => requestDirectComposerFocus("lead", "U2"));
+      await waitFor(() => expect(textbox()).toHaveFocus());
+      act(() => requestDirectComposerFocus("lead", "U3"));
+      expect(textbox()).toHaveFocus();
+      view.unmount();
+      // A request made before mount (pane was closed) focuses on mount, without sending.
+      act(() => requestDirectComposerFocus("lead", "U2"));
+      setup();
+      await waitFor(() => expect(textbox()).toHaveFocus());
+      expect(posts).toHaveLength(0);
+    });
   });
 });

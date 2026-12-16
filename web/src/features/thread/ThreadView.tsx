@@ -17,7 +17,7 @@ import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { CrewSummaryCard } from "../crew";
+import { CrewSummaryCard, useBotSessionFocus } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
@@ -33,6 +33,7 @@ import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard"
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { ChiefPlanDock, ChiefStats } from "./crew/todos/ChiefPlanDock";
+import { CrewQuoteContext, liveBotTarget } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { EarlierMessages } from "./earlier/EarlierMessages";
@@ -113,6 +114,7 @@ export function ThreadView({ id }: { id: string }) {
   }, [stream]);
   const connection = useConnectionKind();
   const crewChannel = useThreadCrewChannel(id);
+  const focusedBot = useBotSessionFocus((state) => state.focused);
   const botPanelTabs = useThreadBotPanelTabs({
     threadId: id,
     thread,
@@ -121,6 +123,19 @@ export function ThreadView({ id }: { id: string }) {
     onRefreshBots: crewChannel.refresh,
     onStopBot: crewChannel.stopBot,
   });
+  const crewQuote = useMemo(() => {
+    const chosenId = botPanelTabs.activeBotId ?? focusedBot?.id ?? null;
+    const live = chosenId ? liveBotTarget(crewChannel.bots, chosenId) : null;
+    return {
+      threadId: id,
+      projectId: thread?.project_id ?? "",
+      bots: crewChannel.bots,
+      chosenBot: chosenId
+        ? live ?? { botId: chosenId, botName: focusedBot?.label ?? focusedBot?.name ?? chosenId, available: false }
+        : null,
+      openBotTab: botPanelTabs.openBotTab,
+    };
+  }, [id, thread?.project_id, crewChannel.bots, botPanelTabs.activeBotId, botPanelTabs.openBotTab, focusedBot]);
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
 
@@ -275,6 +290,7 @@ export function ThreadView({ id }: { id: string }) {
           {hero ? (
             <CrewSummaryCard key={thread.id} thread={thread} staged />
           ) : (
+            <CrewQuoteContext.Provider value={crewQuote}>
             <Transcript
               statusInFooter
               activeRunId={thread.active_run?.id ?? null}
@@ -305,6 +321,7 @@ export function ThreadView({ id }: { id: string }) {
                 </>
               }
             />
+            </CrewQuoteContext.Provider>
           )}
           <ImportedThreadMarker thread={thread} />
           {thread.worktree ? <WorktreeSetupCard thread={thread} /> : null}

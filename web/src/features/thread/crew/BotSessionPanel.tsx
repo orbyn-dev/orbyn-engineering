@@ -6,12 +6,14 @@ import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button, IconButton } from "../../../ui/controls";
 import { BotFace, DEFAULT_BOT_FACE_STYLE, formatCrewModelLabel, resolveEffectiveRoles, toWireProvider, useCrewProfiles } from "../../crew";
 import { addToChiefDraft } from "./direct/chiefDraft";
+import { quoteReplyToBot } from "./direct/directQuote";
 import { DirectComposer } from "./direct/DirectComposer";
 import { WorkerStats } from "./direct/WorkerStats";
 import { ExplainPanel } from "./explain/ExplainPanel";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { questionsForWorker } from "./questions/questionOutline";
+import { roleLabelOf } from "./session/sessionFormat";
 import { ToDoDock } from "./todos/ToDoDock";
 import {
   botDotClassOf,
@@ -58,6 +60,7 @@ export function BotSessionPanel({
   );
 
   const transcript = useBotSessionTranscript(bot, toolCalls);
+  const [quoteNotice, setQuoteNotice] = useState<string | null>(null);
 
   const resolvedThreadId = threadId ?? bot.thread_id;
   const parentId = resolvedThreadId ?? "";
@@ -95,6 +98,14 @@ export function BotSessionPanel({
     && parentThread?.imported_at === undefined
     && !parentThread?.scratch
     && !parentThread?.project_removed;
+  // The newest bot reply and its own timestamp, so a quote to this bot names the reply it came from.
+  const lastReply = useMemo(() => {
+    for (let index = transcript.items.length - 1; index >= 0; index -= 1) {
+      const item = transcript.items[index];
+      if (item?.kind === "message" && item.role === "assistant" && item.text.trim()) return { text: item.text, at: item.ts };
+    }
+    return transcript.lastAssistantText?.trim() ? { text: transcript.lastAssistantText, at: "" } : null;
+  }, [transcript.items, transcript.lastAssistantText]);
   const quoteToChief = () => {
     const assistant = transcript.lastAssistantText;
     if (!assistant) return;
@@ -107,6 +118,30 @@ export function BotSessionPanel({
       citation: bot.bot_name + " · “" + excerpt + "”",
     });
   };
+  // Quote this bot's reply into this bot's own direct draft; the Chief draft and other bots stay untouched.
+  const quoteToThisBot = () => {
+    if (!lastReply) return;
+    const roleText = roleLabelOf(bot.role);
+    // The worker row may carry the person's short name ("U2") while the bot summary names the role ("Builder");
+    // the quote chip and action use the worker's name beside its role, e.g. "U2 · Builder".
+    const targetName = worker?.bot_name?.trim() || bot.bot_name;
+    const result = quoteReplyToBot({
+      projectId,
+      parentThreadId: parentId,
+      targetBotId: bot.bot_id,
+      targetBotName: targetName,
+      targetRole: roleText,
+      targetAvailable: bot.state !== "retired",
+      reply: {
+        text: lastReply.text,
+        at: lastReply.at,
+        authorId: bot.bot_id,
+        authorName: targetName,
+        authorRole: roleText,
+      },
+    });
+    setQuoteNotice(result.ok ? null : result.message);
+  };
   // The worker's own to-do list comes from the session view's worker plan when the service reports
   // it; the transcript's latest plan activity is the fallback for older payloads.
   const workerPlan = worker?.plan ?? [];
@@ -118,6 +153,7 @@ export function BotSessionPanel({
 
   useEffect(() => {
     setDetailsOpen(false);
+    setQuoteNotice(null);
   }, [resolvedThreadId, bot.bot_id]);
   const role = botFaceRoleOf(bot.role, bot.bot_id);
   const state = botFaceStateOf(bot);
@@ -327,10 +363,21 @@ export function BotSessionPanel({
             Quote to Chief
           </Button>
         ) : null}
+        {lastReply ? (
+          <Button
+            small
+            tone="quiet"
+            title={"Quote this reply in " + (worker?.bot_name?.trim() || bot.bot_name) + "'s own direct draft"}
+            onClick={quoteToThisBot}
+          >
+            Quote to {worker?.bot_name?.trim() || bot.bot_name}
+          </Button>
+        ) : null}
         <AskChief projectId={projectId} threadId={resolvedThreadId} label={bot.bot_name}
           detail={bot.active_task_id ?? bot.last_summary ?? bot.status_label} sourceId={bot.worker_thread_id}
         />
       </div>
+      {quoteNotice ? <p className="crew-quote-error" role="alert">{quoteNotice}</p> : null}
     </div>
   );
 }
