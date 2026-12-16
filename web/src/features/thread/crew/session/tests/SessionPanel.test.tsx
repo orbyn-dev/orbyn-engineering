@@ -1,0 +1,313 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Thread } from "../../../../../api/types";
+import type { CrewGoal } from "../../../../../generated/CrewGoal";
+import type { SessionJob } from "../../../../../generated/SessionJob";
+import type { SessionTask } from "../../../../../generated/SessionTask";
+import type { SessionWorker } from "../../../../../generated/SessionWorker";
+import type { ThreadSessionView } from "../../../../../generated/ThreadSessionView";
+import { emptyLog } from "../../../../../product/timeline/projection";
+import { useConnection } from "../../../../../product/state/connection";
+import { useThreadLogs } from "../../../../../product/state/threadLogs";
+import { useUi } from "../../../../../product/state/ui";
+import { SessionPanel } from "../SessionPanel";
+
+const now = Date.now();
+const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+
+const worker = (over: Partial<SessionWorker> & Pick<SessionWorker, "bot_id" | "bot_name">): SessionWorker => ({
+  group: "settled",
+  status_label: "Idle",
+  queue_depth: 0,
+  source: "goal",
+  ...over,
+});
+const task = (over: Partial<SessionTask> & Pick<SessionTask, "id" | "title">): SessionTask => ({
+  kind: "work",
+  state: "pending",
+  depends_on: [],
+  blocked_by: [],
+  verification: "not_required",
+  attempts: [],
+  ...over,
+});
+const secs = (n: number) => n as unknown as bigint;
+const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob => ({
+  kind: "shell",
+  state: "finished",
+  started_at: ago(10),
+  elapsed_secs: secs(38),
+  stoppable: false,
+  ...over,
+});
+
+function sampleView(threadId = "lead"): ThreadSessionView {
+  const workers: SessionWorker[] = [
+    worker({ bot_id: "U3", bot_name: "U3", role: "reviewer", worker_thread_id: "w3", group: "attention", status_label: "Needs permission", last_activity_at: ago(2), task_id: "T2" }),
+    worker({ bot_id: "U2", bot_name: "U2", role: "builder", worker_thread_id: "w2", group: "running", status_label: "Working", last_activity_at: ago(1), task_id: "T1", context_percent: 51, cumulative_tokens: 5_800_000 as unknown as bigint, mode: "supervised" }),
+    worker({ bot_id: "U4", bot_name: "U4", role: "reviewer", group: "waiting", status_label: "Waiting for U2", last_activity_at: ago(8) }),
+  ];
+  const tasks: SessionTask[] = [
+    task({ id: "T1", title: "Shared controls", state: "in_progress", owner_bot_id: "U2", owner_bot_name: "U2", verification: "pending",
+      attempts: [{ task_id: "a2", bot_id: "U2", bot_name: "U2", state: "running", started_at: ago(11.6), worker_thread_id: "w2", superseded: false, writer_head: "e421c7abcdef" }] }),
+    task({ id: "T2", title: "Keyboard check", state: "blocked", blocked_by: ["T1"] }),
+    task({ id: "T3", title: "Focus order review", state: "blocked", blocked_by: ["T1"] }),
+    task({ id: "T4", title: "Escape behaviour review", state: "blocked", blocked_by: ["T1"] }),
+    task({ id: "T5", title: "Integration", state: "blocked", blocked_by: ["T1"] }),
+    task({ id: "T6", title: "Final check", state: "blocked", blocked_by: ["T1"] }),
+    task({ id: "T7", title: "Read dialog code", state: "completed", verification: "not_required", owner_bot_name: "U2", attempts: [{ task_id: "a1", bot_id: "U2", bot_name: "U2", state: "succeeded", ended_at: ago(20), superseded: false }] }),
+    task({ id: "T8", title: "Map Escape", state: "completed", verification: "not_required" }),
+  ];
+  const jobs: SessionJob[] = [
+    job({ task_id: "j1", title: "npm test -- keyboard", state: "running", elapsed_secs: secs(120), stoppable: true, worker_thread_id: "w2" }),
+    job({ task_id: "j2", title: "vitest run settings", state: "running", elapsed_secs: secs(240), stoppable: true }),
+    job({ task_id: "j3", title: "docs link check", state: "running", elapsed_secs: secs(360), stoppable: false }),
+    ...Array.from({ length: 6 }, (_, n) => job({ task_id: "jc" + n, title: "done " + n, state: "finished" })),
+    ...Array.from({ length: 2 }, (_, n) => job({ task_id: "jf" + n, title: "failed " + n, state: "failed" })),
+    job({ task_id: "js", title: "stopped job", state: "stopped" }),
+  ];
+  return {
+    thread_id: threadId,
+    project_id: "p1",
+    generated_at: ago(0),
+    environment: { project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef" },
+    workers,
+    shared_tasks: tasks,
+    background_jobs: jobs,
+    notices: [
+      { code: "verification_pending", tone: "warning", reason: "Checklist complete · Verification pending.", task_id: "T1", attempt_id: "a2", bot_id: "U2", worker_thread_id: "w2" },
+    ],
+  };
+}
+
+const thread = (id = "lead"): Thread => ({
+  id,
+  project_id: "p1",
+  title: "Remember notifications",
+  engine: "claude",
+  model: "sonnet-4-6",
+  cwd: "/repo",
+  worktree: null,
+  skill_profile: null,
+  scratch: false,
+  created_at: ago(60),
+  updated_at: ago(1),
+  active_run: null,
+  last_run_state: null,
+});
+
+const goal = {
+  id: "g1",
+  plan: { objective: "Make the notification controls shared across the team.", acceptance: "Escape closes the dialog and returns focus to the trigger.", delivery: "patch", steps: [] },
+  checks: ["keyboard fixture"],
+  state: "active",
+  attempts: [],
+  created_at: ago(60),
+  updated_at: ago(1),
+} as unknown as CrewGoal;
+
+let requests: Array<{ url: string; method: string; body?: unknown }>;
+
+function installFetch(handler?: (url: string, method: string, body?: unknown) => Promise<Response> | Response | null) {
+  requests = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    requests.push({ url: input, method, body });
+    const handled = handler?.(input, method, body);
+    if (handled) return handled;
+    if (input === "/api/crew/threads/lead/session") {
+      return new Response(JSON.stringify(sampleView()), { status: 200 });
+    }
+    if (method === "POST" && input.includes("/background-tasks/")) {
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404 });
+  }));
+}
+
+beforeEach(() => {
+  useConnection.setState({ offline: false, serviceDown: false, crewPreview: true });
+  useUi.setState({ panelOpen: true, panelTab: null });
+  useThreadLogs.setState({ logs: {} });
+  installFetch();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const panel = (props: { threadId?: string; goal?: CrewGoal | null } = {}) =>
+  render(<SessionPanel thread={thread(props.threadId ?? "lead")} goal={props.goal === undefined ? goal : props.goal} />);
+
+describe("SessionPanel", () => {
+  it("renders Environment, Workers, Shared tasks and Background jobs in order, folding 23 rows to ten", async () => {
+    panel();
+    expect(await screen.findByText("Shared controls")).toBeInTheDocument();
+    const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
+    // Environment, Workers, Shared tasks, Background jobs, Monitoring notices, Deliverables (in that order).
+    expect(sections.slice(0, 4)).toEqual(["Environment", "Workers", "Shared tasks", "Background jobs"]);
+    const tasksSection = screen.getByRole("region", { name: "Shared tasks" });
+    expect(within(tasksSection).getByText("8 · 2 complete · 1 in progress · 5 blocked")).toBeInTheDocument();
+    expect(within(tasksSection).getByRole("button", { name: /Show 4 more · 2 blocked, 2 complete/ })).toBeInTheDocument();
+    const jobsSection = screen.getByRole("region", { name: "Background jobs" });
+    expect(within(jobsSection).getByText("12 · 3 running · 9 settled")).toBeInTheDocument();
+    expect(within(jobsSection).getByRole("button", { name: /Show 9 more · 6 complete, 2 failed, 1 stopped/ })).toBeInTheDocument();
+    const workersSection = screen.getByRole("region", { name: "Workers" });
+    expect(within(workersSection).getByText("3")).toBeInTheDocument();
+    // Expanded rows arrive on request.
+    const user = userEvent.setup();
+    await user.click(within(tasksSection).getByRole("button", { name: /Show 4 more/ }));
+    expect(within(tasksSection).getByText("Integration")).toBeInTheDocument();
+    expect(within(tasksSection).getByRole("button", { name: /Show fewer/ })).toBeInTheDocument();
+  });
+
+  it("shows worker mode, elapsed and attributable usage on focus, and never treats cumulative as the attempt cost", async () => {
+    panel();
+    const workersSection = await screen.findByRole("region", { name: "Workers" });
+    const rows = within(workersSection).getAllByRole("listitem");
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toHaveLength(3);
+    const u2 = within(rows[1]!).getByRole("button");
+    expect(u2.getAttribute("aria-label")).toContain("U2 · Builder");
+    expect(u2.getAttribute("aria-label")).toContain("Ask before changes");
+    u2.focus();
+    const detail = await within(workersSection).findByRole("note", { name: /Details for U2 · Builder/ });
+    expect(detail).toHaveTextContent("Attributable usage: 5,800,000 tokens");
+    expect(detail).toHaveTextContent("Context: 51%");
+    expect(detail).toHaveTextContent("never the cost of one attempt");
+    const u3 = within(rows[0]!).getByRole("button");
+    u3.focus();
+    const unknown = await within(workersSection).findByRole("note", { name: /Details for U3 · Reviewer/ });
+    expect(unknown).toHaveTextContent("Attributable usage: Unknown");
+    expect(unknown).toHaveTextContent("Elapsed: Unknown");
+  });
+
+  it("opens a shared task with its brief, planned vs actual owner, verification reading and attempts", async () => {
+    panel();
+    const tasksSection = await screen.findByRole("region", { name: "Shared tasks" });
+    const user = userEvent.setup();
+    await user.click(within(tasksSection).getByRole("button", { name: /Shared controls/ }));
+    const detail = await within(tasksSection).findByLabelText("Shared task Shared controls");
+    expect(detail).toHaveTextContent("Make the notification controls shared across the team.");
+    expect(detail).toHaveTextContent("Escape closes the dialog and returns focus to the trigger.");
+    expect(detail).toHaveTextContent("keyboard fixture");
+    expect(detail).toHaveTextContent("Planned owner");
+    expect(detail).toHaveTextContent("Unavailable");
+    expect(detail).toHaveTextContent("Actual owner");
+    expect(detail).toHaveTextContent("Git candidate e421c7a");
+    expect(detail).toHaveTextContent("Checklist complete · Verification pending");
+    expect(detail).toHaveTextContent("No evidence recorded");
+    expect(detail).toHaveTextContent("Task revision");
+  });
+
+  it("keeps a failed job visible collapsed, expands thread-level output, and stops only a stoppable job", async () => {
+    useThreadLogs.setState({
+      logs: {
+        lead: {
+          ...emptyLog,
+          backgroundTasks: {
+            j2: {
+              taskId: "j2",
+              kind: "shell",
+              command: "vitest run settings",
+              startedAt: ago(4),
+              state: "running",
+              stoppable: true,
+              outputTail: "RUN v3.2.1\nTest Files 2 passed (2)",
+            },
+          },
+        },
+      },
+    });
+    panel();
+    const jobsSection = await screen.findByRole("region", { name: "Background jobs" });
+    const user = userEvent.setup();
+    const rows = within(jobsSection).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    // A non-stoppable running job offers no Stop.
+    const docsRow = rows.find((row) => row.textContent?.includes("docs link check"))!;
+    expect(within(docsRow).queryByRole("button", { name: "Stop" })).toBeNull();
+    // Stop the stoppable thread-level job.
+    const vitestRow = rows.find((row) => row.textContent?.includes("vitest run settings"))!;
+    await user.click(within(vitestRow).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(requests.some((request) => request.method === "POST" && request.url === "/api/threads/lead/background-tasks/j2/stop")).toBe(true));
+    // Expanding shows captured output without opening a new stream.
+    await user.click(within(vitestRow).getByRole("button", { name: "Show output" }));
+    expect(await within(vitestRow).findByLabelText("Output of vitest run settings")).toHaveTextContent("Test Files 2 passed (2)");
+    expect(within(vitestRow).getByText(/Missing lines are not reconstructed/)).toBeInTheDocument();
+    // A failed job stays visible collapsed once the section is expanded, and has no Stop.
+    await user.click(within(jobsSection).getByRole("button", { name: /Show 9 more/ }));
+    const failedRow = within(jobsSection).getAllByRole("listitem").find((row) => row.textContent?.includes("failed 1"))!;
+    expect(failedRow.textContent).toContain("Failed");
+    expect(within(failedRow).queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("renders coalesced monitoring notices and the truthful recovery surface", async () => {
+    panel();
+    const notices = await screen.findByRole("region", { name: "Monitoring notices" });
+    expect(within(notices).getByText(/Checklist complete · Verification pending · U2 · Builder · Shared controls/)).toBeInTheDocument();
+    expect(within(notices).getByText(/Dependent work stays held until the required check arrives/)).toBeInTheDocument();
+    expect(within(notices).queryByText(/checkpoint was requested/i)).toBeNull();
+    expect(screen.queryByRole("group", { name: "Recovery" })).toBeNull();
+  });
+
+  it("keeps the last-known view on failure and shows offline or disconnected last-activity copy", async () => {
+    panel();
+    expect(await screen.findByText("Shared controls")).toBeInTheDocument();
+    installFetch(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    act(() => {
+      useConnection.setState({ offline: true });
+    });
+    // Trigger a refresh from the header.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Refresh session" }));
+    const banner = await screen.findByText("Offline · Reconnect to refresh sessions");
+    expect(banner).toBeInTheDocument();
+    expect(screen.getByText(/Showing last activity from \d\d:\d\d/)).toBeInTheDocument();
+    // The last-known rows remain readable; nothing is shown as current.
+    expect(screen.getByText("Shared controls")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    // Service down (network up) offers Check again.
+    act(() => {
+      useConnection.setState({ offline: false, serviceDown: true });
+    });
+    installFetch(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    await user.click(screen.getByRole("button", { name: "Refresh session" }));
+    expect(await screen.findByText("Disconnected")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  });
+
+  it("clears the old thread's view and selection when switching threads", async () => {
+    let resolveSecond: ((view: ThreadSessionView) => void) | null = null;
+    installFetch((url) => {
+      if (url === "/api/crew/threads/other/session") {
+        return new Promise<Response>((resolve) => {
+          resolveSecond = (view) => resolve(new Response(JSON.stringify(view), { status: 200 }));
+        });
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    const first = panel({ threadId: "lead" });
+    const tasksSection = await screen.findByRole("region", { name: "Shared tasks" });
+    await user.click(within(tasksSection).getByRole("button", { name: /Shared controls/ }));
+    expect(await screen.findByLabelText("Shared task Shared controls")).toBeInTheDocument();
+    first.rerender(<SessionPanel thread={thread("other")} goal={goal} />);
+    // The old view and the expanded task are gone before the new thread answers.
+    expect(screen.queryByText("Shared controls")).toBeNull();
+    expect(screen.queryByLabelText("Shared task Shared controls")).toBeNull();
+    expect(screen.getByText("Reading session…")).toBeInTheDocument();
+    await waitFor(() => expect(resolveSecond).not.toBeNull());
+    await act(async () => {
+      resolveSecond?.(sampleView("other"));
+    });
+    expect(await screen.findByText("Shared controls")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Shared task Shared controls")).toBeNull();
+  });
+});

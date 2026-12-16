@@ -1,6 +1,6 @@
 import { memo, useRef, type ReactNode } from "react";
 import type { Thread } from "../../api/types";
-import { isFileTab, parseBotTab, type RightTab } from "../../product/state/ui";
+import { isFileTab, isSessionTab, parseBotTab, type RightTab } from "../../product/state/ui";
 import { CrewPanelTab } from "../crew";
 import { DevicesPanel } from "../devices";
 import { ToolsTab } from "../tools";
@@ -18,6 +18,7 @@ export const PanelBody = memo(function PanelBody({
   tab,
   thread,
   renderBotTab,
+  renderSessionPanel,
   activitySections,
   repoName,
   onCloseTab,
@@ -25,6 +26,8 @@ export const PanelBody = memo(function PanelBody({
   tab: RightTab;
   thread: Thread;
   renderBotTab?: (botId: string) => ReactNode;
+  /** The thread-scoped session panel (ThreadView owns it so panels need not import thread). */
+  renderSessionPanel?: () => ReactNode;
   activitySections?: ActivitySections;
   /** The repository's name for a tab of another repository's file. */
   repoName?: string;
@@ -35,6 +38,7 @@ export const PanelBody = memo(function PanelBody({
   const bookmark = useRef<DiffBookmark | null>(null);
   const botId = parseBotTab(tab);
   if (botId !== null) return renderBotTab?.(botId) ?? null;
+  if (isSessionTab(tab)) return renderSessionPanel?.() ?? null;
   if (tab === "browser") return <BrowserPanel key={thread.id} threadId={thread.id} selection={preview} />;
   if (tab === "diff") return <DiffPanel key={thread.id} threadId={thread.id} bookmark={bookmark} />;
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;
