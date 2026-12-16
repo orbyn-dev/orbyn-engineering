@@ -12,6 +12,7 @@ import {
   type CompactionEntry,
   type ContextEvidence,
 } from "./evidenceModel";
+import { skillEvidenceOf, type SkillEvidenceModel } from "./skillEvidence";
 import "./explain.css";
 
 type TabId = "context" | "compaction" | "tools" | "outline" | "timeline" | "search" | "history";
@@ -32,7 +33,7 @@ function EvidencePill({ label, tone }: { label: string; tone: string }) {
   return <span className={"crew-explain-pill " + (TONE_CLASS[tone] ?? "muted")}>{label}</span>;
 }
 
-function ContextTab({ context, trusted }: { context: ContextEvidence; trusted: boolean }) {
+function ContextTab({ context, trusted, skills }: { context: ContextEvidence; trusted: boolean; skills: SkillEvidenceModel }) {
   const [showUnchanged, setShowUnchanged] = useState(false);
   if (!trusted) {
     return (
@@ -113,6 +114,68 @@ function ContextTab({ context, trusted }: { context: ContextEvidence; trusted: b
           </li>
         ))}
       </ul>
+      <div className="crew-explain-skills" aria-label="Skill receipts">
+        <b>Skills</b>
+        {skills.receipts.length === 0 && skills.unavailable.length === 0 ? (
+          <p className="crew-explain-note">No skill load receipts or unavailable-skill events are recorded on this worker yet. A missing read stays unconfirmed.</p>
+        ) : null}
+        {skills.receipts.length > 0 ? (
+          <ul className="crew-explain-rows">
+            {skills.receipts.map((receipt) => (
+              <li key={receipt.key} className="crew-explain-row" data-skill="loaded">
+                <div className="crew-explain-row-main">
+                  <div className="crew-explain-row-head">
+                    <b>{receipt.skillId}</b>
+                    {receipt.file ? <span className="crew-explain-unchanged">{receipt.file}</span> : null}
+                    {receipt.count > 1 ? <span className="crew-explain-unchanged">×{receipt.count}</span> : null}
+                    {receipt.digest ? <code className="crew-explain-digest">{receipt.digest}</code> : null}
+                  </div>
+                  <small>
+                    {receipt.source}
+                    {receipt.revision ? " · revision " + receipt.revision.slice(0, 7) : ""}
+                    {receipt.deliveredBytes !== null && receipt.originalBytes !== null && receipt.partial
+                      ? " · delivered " + receipt.deliveredBytes + " of " + receipt.originalBytes + " bytes"
+                      : receipt.deliveredBytes !== null
+                        ? " · " + receipt.deliveredBytes + " bytes"
+                        : ""}
+                    {receipt.at ? " · " + receipt.at : ""}
+                  </small>
+                  <small>
+                    {receipt.partial
+                      ? "Partial read · the delivered body was capped, never a full delivery. The original stays at its source when accessible; open it there."
+                      : "Load receipt recorded. Delivery proves the skill body was served, not that the model used or followed it."}
+                  </small>
+                </div>
+                <span className={"crew-explain-pill " + (receipt.partial ? "wait" : "info")}>
+                  {receipt.partial ? "Partial read" : "Delivered"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {skills.unavailable.length > 0 ? (
+          <ul className="crew-explain-rows">
+            {skills.unavailable.map((row) => (
+              <li key={row.key} className="crew-explain-row" data-skill="unavailable">
+                <div className="crew-explain-row-main">
+                  <div className="crew-explain-row-head">
+                    <b>{row.skillId}</b>
+                    {row.file ? <span className="crew-explain-unchanged">{row.file}</span> : null}
+                  </div>
+                  <small>
+                    {row.source ? row.source + " · " : ""}{row.reasonLabel}{row.at ? " · " + row.at : ""}
+                  </small>
+                  <small>Not loaded. It is never replaced by a same-named skill; ask the Chief to replan or start a new attempt.</small>
+                </div>
+                <span className="crew-explain-pill bad">Unavailable</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="crew-explain-note">
+          Skill receipts are delivery evidence only. A partial read is never shown as a full delivery, and an unavailable pinned skill is never silently swapped.
+        </p>
+      </div>
       <div className="crew-explain-legend">
         <b>Evidence levels</b>
         <ul>
@@ -363,6 +426,7 @@ export function ExplainPanel({
   const baseId = useId();
   const context = useMemo(() => contextEvidenceOf(evidenceEvents, workerThreadId), [evidenceEvents, workerThreadId]);
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
+  const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
   const summary = [
     trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
     compactions.length > 0 ? compactions.length + " checkpoint" + (compactions.length === 1 ? "" : "s") : null,
@@ -393,7 +457,7 @@ export function ExplainPanel({
             ))}
           </div>
           <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
-            {tab === "context" ? <ContextTab context={context} trusted={trusted} /> : null}
+            {tab === "context" ? <ContextTab context={context} trusted={trusted} skills={skills} /> : null}
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} /> : null}
             {tab === "outline" ? <OutlineTab items={items} /> : null}

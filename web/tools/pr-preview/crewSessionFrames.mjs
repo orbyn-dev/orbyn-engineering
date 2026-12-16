@@ -174,7 +174,22 @@ const workerEvents = [
   }),
   runEvent(14, { type: "CUSTOM", name: "context.compacting", value: { trigger: "auto" } }),
   runEvent(15, { type: "CUSTOM", name: "context.compacted", value: { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 } }),
-  runEvent(16, { type: "RUN_FINISHED", threadId: "w-build", runId: "run-1", outcome: { type: "success" } }),
+  runEvent(16, {
+    type: "CUSTOM", name: "skill.loaded",
+    value: {
+      skill_id: "orbyn-ui-design", source: "library", digest: "a".repeat(64), library_revision: "b".repeat(40),
+      file: "SKILL.md", original_digest: "a".repeat(64), original_bytes: 4200, delivered_bytes: 4200, truncated: false, pinned: true,
+    },
+  }),
+  runEvent(17, {
+    type: "CUSTOM", name: "skill.loaded",
+    value: {
+      skill_id: "how", source: "device", digest: "d".repeat(64), library_revision: null,
+      file: "references/guide.md", original_digest: "e".repeat(64), original_bytes: 12000, delivered_bytes: 1800, truncated: true, pinned: true,
+    },
+  }),
+  runEvent(18, { type: "CUSTOM", name: "skill.unavailable", value: { skill_id: "review", source: "library", file: "SKILL.md", reason: "revoked", pinned: true } }),
+  runEvent(19, { type: "RUN_FINISHED", threadId: "w-build", runId: "run-1", outcome: { type: "success" } }),
 ];
 
 const sessionRoute = { route: "**/api/crew/threads/t-approval/session", json: sessionFixture };
