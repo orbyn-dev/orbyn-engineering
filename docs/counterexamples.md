@@ -4,8 +4,7 @@ Counterexamples is a Crew capability: executable engineering memory, bounded cou
 discovery and playable engineering decisions. It lives inside the existing Crew conversation and
 shared Crew state; it adds no dashboard, no separate navigation and no parallel permission model.
 
-The research proposal is [the Counterexamples research plan](../output/crew-counterexamples/research-plan.md)
-in the engineering workspace. This document is the product contract once implemented.
+See the [workspace architecture](architecture.md#workspace) for the storage and trust boundaries.
 
 ## What it does
 
@@ -293,15 +292,15 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   digest, scenario id/version/digest, runner identity, schedule, the four observed commits/trees,
   canonical physical workspaces, and the `a_then_b` merge order. Candidate branches must resolve
   to the mapped commits; each candidate must descend from the frozen base; the combined commit
-  must descend from A and B and contain a merge commit whose first parent is A and second is B (a
-  later resolution commit is recorded as the combined commit); declared `worktreePath` values
-  must equal the measured canonical workspace. Exactly two Reality candidates are currently
+  must be the exact two-parent merge of A then B, optionally followed by linear resolution
+  commits. Each candidate must declare its canonical Git checkout root before verification. Exactly two Reality candidates are currently
   supported because the comparison measures one pair; larger runs are refused, not partially
   imported.
 - **Independent gates.** `Core::crew_counterexample_verify_gates` runs person-configured
   `GateProfile` commands (no shell; bounded time and output; placeholders limited to frozen ids and
   paths) in each bound candidate workspace at its exact commit/tree. It checks HEAD, tree and a
-  clean status before and after each command. Existing tests, migration compatibility and security
+  clean status before and after each command. Only unmetered profiles are supported.
+  Commands share the remaining comparison budget and stop on cancellation or loss of trust. Existing tests, migration compatibility and security
   are mandatory; offline compatibility, accessibility, latency, peak memory and custom metrics are
   optional/required only when the Reality criteria require them. Raw stdout/stderr is never stored:
   receipts keep the command, exit code, duration and output SHA-256/size. A command failure is
@@ -331,16 +330,16 @@ existing comparison and Reality run; it can never supply a score, a pass or a ru
   `candidate_evaluated` rows atomically; candidate branches are never merged or moved by import.
 - **Workspace isolation and limits.** The four variant checkouts are person-configured clean
   physical worktrees from the runner's `--variants` map; the runner reports the canonical real path
-  and the producer checks it is canonical, clean, distinct and (when declared in the Reality run)
-  the candidate's `worktreePath`. The demo executes four frontend trees over a shared service
+  and the producer checks that each root is canonical, clean and distinct. Both candidates
+  must match their declared `worktreePath` before gates run. The demo executes four frontend trees over a shared service
   binary; backend-changing candidates and Reality-managed workspace leases remain open.
 - **No UI change.** The existing Reality Compare card (`crew-reality-compare`, Pass 614) renders
   the imported candidate matrix; this integration adds no screen or control. No design change was
   needed, and none was invented.
 - **Proof.** The opt-in `reality_e2e` test runs the real browser runner over four built trees, real
   candidate branches, real independent tests/migration/security commands, then the trusted source
-  and importer; its evidence is written under `web/test-results/counterexamples-reality/e2e.json`
-  and copied to `output/crew-counterexamples/evidence/`. Controlled tests use a real Git repository
+  and importer. Set `ORBYN_COUNTEREXAMPLES_REAL_EVIDENCE` to the destination directory
+  for the generated JSON report. Controlled tests use a real Git repository
   with real worktrees, refs, merge commits and gate commands, but a deterministic frame double;
   they are reported separately and never as real browser execution.
 
