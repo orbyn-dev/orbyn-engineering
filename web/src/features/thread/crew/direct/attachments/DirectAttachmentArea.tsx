@@ -3,11 +3,18 @@ import { AttachmentStrip } from "../../../composer/attachments/AttachmentStrip";
 import type { DirectRecipient } from "../directModel";
 import type { DirectAttachmentsState } from "./useDirectAttachments";
 
-export function DirectAttachmentArea({ state, recipient }: { state: DirectAttachmentsState; recipient: DirectRecipient }) {
+export function DirectAttachmentArea({ state, recipient, actionAlert }: {
+  state: DirectAttachmentsState;
+  recipient: DirectRecipient;
+  /** An action-level refusal (e.g. W2's text-only steer) shown while it applies. */
+  actionAlert?: string | null;
+}) {
   if (recipient !== "direct") return null;
+  const alert = state.alert ?? actionAlert ?? null;
+  const alertRole = state.alert ? state.alertRole : "alert";
   return (
     <>
-      {state.pickerNote && state.pickerNote !== state.alert ? (
+      {state.pickerNote && state.pickerNote !== alert ? (
         <p className="crew-direct-attachment-note" role="status">
           {state.pickerNote}
         </p>
@@ -21,12 +28,12 @@ export function DirectAttachmentArea({ state, recipient }: { state: DirectAttach
           showMeta
         />
       ) : null}
-      {state.alert ? (
+      {alert ? (
         <p
-          className={state.alertRole === "alert" ? "crew-direct-error crew-direct-attachment-alert" : "crew-direct-notice crew-direct-attachment-alert"}
-          role={state.alertRole}
+          className={alertRole === "alert" ? "crew-direct-error crew-direct-attachment-alert" : "crew-direct-notice crew-direct-attachment-alert"}
+          role={alertRole}
         >
-          {state.alert}
+          {alert}
         </p>
       ) : null}
     </>
