@@ -159,6 +159,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
         139,
         sql!("crew_planning/direct/crew_direct_messages_attachments.sql"),
     ),
+    (140, sql!("crew_planning/crew_workflows.sql")),
 ];
 
 // Keep the latest twenty redacted install, update and removal results per engine.

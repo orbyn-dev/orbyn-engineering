@@ -205,6 +205,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/workspaces/{workspace_id}",
     ),
+    ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
     (
@@ -342,6 +343,7 @@ pub const READS: &[(&str, &str)] = &[
     ),
     ("GET", "/api/crew/projects/{id}/reality"),
     ("GET", "/api/crew/projects/{id}/workspaces"),
+    ("GET", "/api/crew/projects/{id}/workflows"),
     ("GET", "/api/crew/threads/{id}/bots"),
     ("GET", "/api/crew/threads/{id}/bots/{bot_id}/attachments"),
     ("GET", "/api/crew/threads/{id}/bots/{bot_id}/messages"),

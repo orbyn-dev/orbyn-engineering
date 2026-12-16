@@ -33,7 +33,18 @@ use guide::LEAD_GUIDE;
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Plan {
-        steps: Vec<CrewGoalStep>,
+        #[serde(default)]
+        steps: Option<Vec<CrewGoalStep>>,
+        #[serde(default)]
+        workflow_id: Option<String>,
+        #[serde(default)]
+        objective: Option<String>,
+    },
+    SaveWorkflow {
+        goal_id: String,
+        name: String,
+        #[serde(default = "default_include_prompts")]
+        include_prompts: bool,
     },
     Status,
     Integrate {
@@ -59,6 +70,10 @@ enum Action {
         #[serde(default)]
         note: Option<String>,
     },
+}
+
+fn default_include_prompts() -> bool {
+    true
 }
 
 pub(super) fn user_plan(message: &str, steps: Vec<CrewGoalStep>) -> Result<CrewGoalPlan> {
@@ -355,7 +370,21 @@ impl Core {
                 self.notify_goal_action(&thread.id, args);
                 return Ok(result);
             }
-            Action::Plan { steps } => {
+            Action::SaveWorkflow {
+                goal_id,
+                name,
+                include_prompts,
+            } => {
+                let workflow = self
+                    .crew_save_goal_workflow(&thread, &goal_id, &name, include_prompts)
+                    .map_err(public_error)?;
+                return Ok(json!({ "workflow": workflow }));
+            }
+            Action::Plan {
+                steps,
+                workflow_id,
+                objective,
+            } => {
                 let message = self
                     .store
                     .crew_goal_user_message(&thread.id, &binding.scope.run_id)
@@ -363,7 +392,32 @@ impl Core {
                     .ok_or_else(|| {
                         invalid("A goal starts only from the person's current Team request.")
                     })?;
-                let plan = user_plan(&message, steps)?;
+                let base = user_plan(&message, Vec::new())?;
+                let plan = match (steps, workflow_id) {
+                    (Some(steps), None) => {
+                        if objective.is_some() {
+                            return Err(invalid(
+                                "objective applies only when planning from a workflow.",
+                            ));
+                        }
+                        user_plan(&message, steps)?
+                    }
+                    (None, Some(workflow_id)) => {
+                        let workflow = self
+                            .crew_workflow_for_plan(&thread.project_id, &workflow_id)
+                            .map_err(public_error)?;
+                        crate::crew::workflows::plan_from_workflow(
+                            &workflow,
+                            &base,
+                            objective.as_deref(),
+                        )
+                        .map_err(public_error)?
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(invalid("Provide either steps or workflow_id, not both."));
+                    }
+                    (None, None) => return Err(invalid("Provide steps or workflow_id.")),
+                };
                 let pending = self
                     .store
                     .crew_goal(&thread.id)

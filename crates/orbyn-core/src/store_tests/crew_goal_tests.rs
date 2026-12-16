@@ -12,6 +12,7 @@ fn step(id: &str, kind: &str, depends_on: &[&str]) -> CrewGoalStep {
         title: format!("Run {id}"),
         kind: kind.into(),
         depends_on: depends_on.iter().map(|id| (*id).into()).collect(),
+        ..Default::default()
     }
 }
 
