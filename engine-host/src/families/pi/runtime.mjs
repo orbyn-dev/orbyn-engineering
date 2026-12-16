@@ -11,6 +11,7 @@ import {
   delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, usageOf,
 } from "./protocol.mjs";
 import { createPiUiBridge } from "./ui.mjs";
+import { beginCompactionProbe, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
 
 export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeTimeoutMs, settleFallbackMs, asyncWakeGraceMs }) {
   // Frames for a run wait until the send response is written, so a fast engine never lets a delta or runDone overtake the
@@ -90,6 +91,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const run = session.run;
     if (!run || run.done) return;
     run.done = true;
+    clearCompactionProbe(session);
     clearTimeout(run.settleTimer);
     ui.cancelPendingAsks(session, run);
     ui.clearAsyncSubagents(session, run);
@@ -131,6 +133,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     const since = session.leaf;
     try {
       const data = await call(session, { type: "get_entries", ...(since === undefined ? {} : { since }) }, 5_000);
+      rememberEntries(session, data, since !== undefined);
       if (typeof data?.leafId === "string") session.leaf = data.leafId;
       if (since === undefined) return undefined;
       const users = (Array.isArray(data?.entries) ? data.entries : []).filter(isUserEntry);
@@ -138,6 +141,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     } catch (cause) {
       ctx.log({ type: "entriesFailed", message: String(cause?.message ?? cause) });
       session.leaf = undefined;
+      session.branch = undefined;
       return undefined;
     }
   };
@@ -223,9 +227,20 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     if (type === "response") return onResponse(session, event);
     if (type === "extension_ui_request") return ui.onExtensionUi(session, event);
     const run = session.run;
-    if (type === "compaction_start") session.compacting = true;
+    if (type === "compaction_start") {
+      session.compacting = true;
+      if (run?.kind === "prompt") {
+        // Auto compaction may keep current-run entries not yet in the incremental log: snapshot the full branch now.
+        beginCompactionProbe(
+          session,
+          () => call(session, { type: "get_entries" }, 5_000),
+          (cause) => ctx.log({ type: "compactionEntriesFailed", message: String(cause?.message ?? cause) }),
+        );
+      }
+    }
     if (type === "compaction_end") session.compacting = false;
     if (!run) {
+      if (type === "compaction_end") clearCompactionProbe(session);
       // Agent work Pi began on its own (an extension): its tools would run unseen, so the session is stopped (T3).
       if (type === "agent_start") {
         lose(session, new Error("Pi started agent work outside a run."));
@@ -275,9 +290,12 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     }
     // Pi retries a failed provider request itself; a retry that succeeds supersedes the failure.
     if (type === "auto_retry_end") run.failure = event.success === true ? null : (str(event, "finalError") ?? "Pi auto-retry failed.");
+    // Pi committed compactions carry coveredItemsSource: "derived"; coveredItems only when firstKeptEntryId is pinned.
+    const enriched = type === "compaction_end" ? compactedUpdate(session, event) : undefined;
+    if (type === "compaction_end") clearCompactionProbe(session);
     // agent_end repeats the whole conversation (every message already streamed as its own event): it would grow without
     // bound toward the 8 MiB frame limit, so only its type is forwarded.
-    const update = type === "agent_end" ? { type: "agent_end" } : event;
+    const update = type === "agent_end" ? { type: "agent_end" } : (enriched ?? event);
     emit(run, { type: "delta", sendId: run.sendId, update });
     if (type === "agent_end" && run.kind === "prompt") {
       // An older Pi (0.73.1 was observed) has no agent_settled; if none follows, the settle probe still decides whether Pi is idle.
