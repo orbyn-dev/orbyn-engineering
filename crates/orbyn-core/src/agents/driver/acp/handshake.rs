@@ -268,7 +268,7 @@ pub(super) async fn open_session(
         .filter(|s| !s.is_empty())
         && crate::agents::engines::known::effort_launch(family).is_none()
     {
-        session = select_effort(rpc, &id, &session, family, effort, &spec.options)
+        session = select_effort(rpc, &id, &session, effort, &spec.options)
             .await
             .map_err(|error| StartFailure::core_at(error, "the agent did not accept the effort"))?;
     }

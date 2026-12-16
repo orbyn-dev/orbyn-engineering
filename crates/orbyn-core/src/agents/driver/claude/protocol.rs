@@ -272,8 +272,10 @@ pub(super) const NO_SESSION: &str = "No conversation found";
 /// `args::run_args` so Claude still parses `/goal` as a slash command without losing
 /// workspace or `<chief_of_staff_coordinator>` context.
 fn user_message(spec: &RunSpec, uuid: &str) -> String {
+    // Prompt modifiers are prompt text the person writes; the effort setting is a native
+    // control only and never rewrites the prompt.
     let text = match spec.kind {
-        RunKind::Turn => super::args::apply_effort_prompt(&spec.prompt, spec.effort.as_deref()),
+        RunKind::Turn => spec.prompt.clone(),
         RunKind::Compact | RunKind::Goal(_) => spec.user_prompt.clone(),
     };
     json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": text } })

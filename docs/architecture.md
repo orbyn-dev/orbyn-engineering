@@ -428,14 +428,21 @@ no longer has the thread's model, the model is not a custom one and the list has
 fallback, that turn runs on it with no effort or options and logs `engine.warning`. The
 thread keeps its choice, so the model is used again when it returns.
 
-`effort` reaches Claude as `--effort`, an ACP config option is applied once acknowledged
-in the order mode, model, options before the prompt, and a mode or option the session
-no longer lists fails the turn. Fast mode reaches Claude as `fastMode` through
-`--settings`, the settings key its schema names, only on a model reporting
-`supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
+`effort` reaches Claude as `--effort`; native levels the model reports, including
+`ultracode` (xhigh plus the ultracode toggle on current builds), are sent as reported and
+never silently downgraded. Prompt-only modifiers such as `ultrathink` are prompt text:
+they are not offered as effort settings, are never injected into a prompt from a saved
+setting, and a legacy saved value is refused rather than remapped or turned into prompt
+text. An ACP config option is applied once acknowledged in the order mode, model, options
+before the prompt; only values the session advertises are sent, and an unadvertised
+value fails the turn rather than being mapped to another level. Fast mode reaches Claude
+as `fastMode` through `--settings`, the settings key its schema names, only on a model
+reporting `supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
 environment is clean, but no live turn has run with it.
 Codex keeps a turn's values for later turns, so every `turn/start` states model, effort
-and tier, filled from the catalog when unset, and Standard is a `null` tier. A new model
+and tier, filled from the catalog when unset, and Standard is a `null` tier. A model's
+default effort is the `defaultReasoningEffort` that `model/list` reports for it; Orbyn
+never overrides a model's default. A new model
 on a Codex thread goes through `thread/resume` and `turn/start`, keeping the same
 thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
@@ -449,6 +456,34 @@ one Orbyn process, runs resuming the same saved session serialize through
 the previous run's bounded shutdown wait. Different sessions proceed independently.
 Cancelling a waiting run never starts its turn. External clients still own their
 sessions independently, and Orbyn never takes their writer lease.
+
+## Provider controls and readiness
+
+A capability matrix declares, per engine, its reasoning control shape (`none`, `toggle`,
+`enumeration`, `named_variant` or `numeric_budget`), its service tier as a separate
+control, readback support, billing mode and the capabilities it lacks. A row names a
+tested runtime version only from the signed tested manifest or a version recorded as run
+on a real install; an engine without that evidence is unverified, and an unknown adapter
+claims no controls. The matrix is generated from the live registry and the known engine
+catalog.
+
+One readiness record is shared by Crew setup and every chat picker for an executable,
+profile, account and host. It orders five stages: runtime installed, runtime reachable,
+authenticated, model available and session startable. The first stage that is not ready is
+the first failing step, with the recovery actions that apply there. Locate executable is
+offered only for external runtimes; a bundled runtime offers Repair. Session startable
+stays Unknown until a real session probe ran: installation, a saved provider name or a
+model list never claims it. Readiness reads the existing status and model list and sends
+no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight
+per engine and discards an answer for an older account generation.
+
+A Crew selection is stored as a versioned record (version 2) of opaque provider, model and
+effort ids with the identity fields its controls are keyed by: runtime version, host,
+profile, connection, backend, model and configuration generation. A legacy six-label
+effort migrates only when the exact provider and model advertise exactly one matching
+value; an unmatched or ambiguous label keeps its original and stores no effort, so the
+person replaces it before a run instead of it being silently remapped. Default means no
+explicit effort; Off and Minimal are never invented from a legacy label.
 
 ## Timeline rendering
 

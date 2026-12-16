@@ -63,7 +63,7 @@ fn version_options_and_limits_are_checked_before_launch() {
 }
 
 #[test]
-fn args_normalizes_ultracode_and_omits_ultrathink_effort() {
+fn args_sends_native_ultracode_and_refuses_legacy_ultrathink_setting() {
     let dir = ProbeDir::new().unwrap();
     let mut ultracode = spec("summary");
     ultracode.effort = Some("ultracode".into());
@@ -73,16 +73,19 @@ fn args_normalizes_ultracode_and_omits_ultrathink_effort() {
         .map(|s| s.to_string_lossy().into_owned())
         .collect();
     let idx = built.iter().position(|a| a == "--effort").unwrap();
-    assert_eq!(built[idx + 1], "xhigh");
+    assert_eq!(
+        built[idx + 1],
+        "ultracode",
+        "ultracode is a native effort value and is not silently changed to xhigh"
+    );
 
+    // ultrathink is prompt text, not an effort setting: refuse it instead of injecting it.
     let mut ultrathink = spec("summary");
     ultrathink.effort = Some("ultrathink".into());
-    let built: Vec<String> = args(&ultrathink, dir.path())
-        .unwrap()
-        .into_iter()
-        .map(|s| s.to_string_lossy().into_owned())
-        .collect();
-    assert!(!built.iter().any(|a| a == "--effort"));
+    assert!(matches!(
+        args(&ultrathink, dir.path()),
+        Err(crate::error::CoreError::UnsupportedOption(_))
+    ));
 }
 
 #[tokio::test]

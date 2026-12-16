@@ -96,7 +96,11 @@ fn models_catalog_covers_parity_families_tiers_cyber_access_and_defaults() {
     }
     let astra = parse_model(&j(r#"{"model":"gpt-6-astra","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"medium"},{"reasoningEffort":"persistent"}],"serviceTiers":[{"id":"ultrafast"}],"availableAccessPrograms":{"cyber":["standard","daybreakBlue","daybreakRed"]}}"#)).unwrap();
     assert_eq!(astra.label, "GPT-6 Astra");
-    assert!(has_default(&astra, "effort", "medium"));
+    assert!(
+        has_default(&astra, "effort", "low"),
+        "the upstream model schema's defaultReasoningEffort is used, not a hard-coded gpt-6-astra override"
+    );
+    assert!(!has_default(&astra, "effort", "medium"));
     assert!(
         opt(&astra, "effort")
             .values

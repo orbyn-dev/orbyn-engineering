@@ -167,6 +167,26 @@ test("models lists model/list with efforts from a throwaway process that is clos
   assert.equal(fake.state.children[0].killed, true, "the throwaway process was closed");
 });
 
+test("models: gpt-6-astra keeps the default effort its upstream model/list reports", async () => {
+  const fake = fakeServer(engine({
+    "model/list": (message, reply) => reply({ id: message.id, result: { data: [
+      { model: "gpt-6-astra", displayName: "GPT-6 Astra", isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }, { reasoningEffort: "high" }], defaultReasoningEffort: "low" },
+    ], nextCursor: null } }),
+    "account/read": (message, reply) => reply({ id: message.id, result: { account: { type: "chatgpt", planType: "plus", email: "a@example.test" }, requiresOpenaiAuth: true } }),
+  }));
+  const h = boot({ spawn: fake.spawn });
+  await handshake(h);
+  h.send({ id: 5, type: "models", cwd: "/work" });
+  const response = await h.next((frame) => frame.id === 5);
+  assert.equal(response.ok, true, JSON.stringify(response));
+  assert.equal(response.result.models[0].defaultEffort, "low", "the upstream model schema's default is used, not a hard-coded override");
+  assert.deepEqual(response.result.models[0].efforts, [
+    { id: "low", label: "Low", isDefault: true },
+    { id: "medium", label: "Medium" },
+    { id: "high", label: "High" },
+  ]);
+});
+
 test("usage maps account/rateLimits/read to windows and a plan label", async () => {
   const fake = fakeServer(engine({
     "account/rateLimits/read": (message, reply) => reply({ id: message.id, result: {

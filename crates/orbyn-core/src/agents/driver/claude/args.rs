@@ -9,57 +9,34 @@ use super::settings::{base_settings, library_agents, run_settings_path};
 use crate::agents::console::ConsoleSpec;
 use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunKind, RunSpec};
 
-/// Maps catalog effort identifiers to the CLI/SDK effort wire value:
-/// `"ultracode"` runs at `"xhigh"`, `"ultrathink"` is prompt-injected so no
-/// effort flag is sent, and all other values pass through unchanged.
+/// Prompt-only modifiers change how a prompt reads; they are not native effort
+/// settings and are never injected by Orbyn. `ultrathink` is documented as prompt
+/// text a person includes in the prompt ("include `ultrathink` anywhere in your
+/// prompt to request deeper reasoning for that turn without changing session effort").
+pub(crate) fn is_prompt_modifier(effort: &str) -> bool {
+    matches!(effort, "ultrathink")
+}
+
+/// Native Claude Code `--effort` / SDK `effort` values pass through unchanged.
+/// `ultracode` is a native effort value in Claude Code 2.1.284+ (xhigh plus the
+/// ultracode toggle); Orbyn never downgrades it to `xhigh`. Prompt-only modifiers
+/// are not native effort settings and are refused by `check_effort` before a run.
 pub(crate) fn normalize_effort(effort: &str) -> Option<&str> {
-    match effort {
-        "ultracode" => Some("xhigh"),
-        "ultrathink" => None,
-        other => Some(other),
-    }
+    (!is_prompt_modifier(effort)).then_some(effort)
 }
 
-fn is_slash_command(trimmed: &str) -> bool {
-    let Some(rest) = trimmed.strip_prefix('/') else {
-        return false;
-    };
-    let token = rest.split_whitespace().next().unwrap_or("");
-    !token.is_empty() && !token.contains('/')
-}
-
-fn contains_ultrathink_word(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let needle = b"ultrathink";
-    let mut start = 0;
-    while let Some(rel) = lower[start..].find("ultrathink") {
-        let pos = start + rel;
-        let end = pos + needle.len();
-        let before_ok =
-            pos == 0 || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
-        let after_ok =
-            end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
-        if before_ok && after_ok {
-            return true;
+/// Refuses a legacy saved prompt modifier used as an effort setting: it is not
+/// silently remapped to a native level and not silently turned into prompt text.
+pub(crate) fn check_effort(effort: Option<&str>) -> crate::error::Result<()> {
+    match effort.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) if is_prompt_modifier(value) => {
+            Err(crate::error::CoreError::UnsupportedOption(
+                "Ultrathink is prompt text, not an effort setting. Type it in the prompt or choose a native effort level."
+                    .to_owned(),
+            ))
         }
-        start = pos + 1;
+        _ => Ok(()),
     }
-    false
-}
-
-/// Injects `"Ultrathink:\n"` into `prompt` when `effort == Some("ultrathink")`,
-/// leaving empty prompts, slash commands, and prompts that already contain the
-/// word `ultrathink` untouched.
-pub(crate) fn apply_effort_prompt(prompt: &str, effort: Option<&str>) -> String {
-    if effort != Some("ultrathink") {
-        return prompt.to_owned();
-    }
-    let trimmed = prompt.trim_start();
-    if trimmed.is_empty() || is_slash_command(trimmed) || contains_ultrathink_word(prompt) {
-        return prompt.to_owned();
-    }
-    format!("Ultrathink:\n{prompt}")
 }
 
 /// Resolves the Claude `--permission-mode` / SDK `permissionMode` value.
@@ -295,44 +272,25 @@ mod parity_tests {
     use super::*;
 
     #[test]
-    fn normalize_effort_maps_ultracode_and_omits_ultrathink() {
-        assert_eq!(normalize_effort("ultracode"), Some("xhigh"));
-        assert_eq!(normalize_effort("ultrathink"), None);
+    fn normalize_effort_keeps_native_values_and_separates_prompt_modifiers() {
+        // ultracode is a native Claude Code effort value: never silently downgraded to xhigh.
+        assert_eq!(normalize_effort("ultracode"), Some("ultracode"));
         assert_eq!(normalize_effort("high"), Some("high"));
         assert_eq!(normalize_effort("max"), Some("max"));
+        // ultrathink is prompt text, not a native effort setting.
+        assert_eq!(normalize_effort("ultrathink"), None);
+        assert!(is_prompt_modifier("ultrathink"));
+        assert!(!is_prompt_modifier("ultracode"));
     }
 
     #[test]
-    fn apply_effort_prompt_injects_ultrathink_prefix_and_preserves_slash_commands() {
-        assert_eq!(
-            apply_effort_prompt("Investigate this failure", Some("ultrathink")),
-            "Ultrathink:\nInvestigate this failure"
-        );
-        assert_eq!(
-            apply_effort_prompt("/home/theo/app.ts crashed on load", Some("ultrathink")),
-            "Ultrathink:\n/home/theo/app.ts crashed on load"
-        );
-        assert_eq!(
-            apply_effort_prompt("/compact keep recent errors", Some("ultrathink")),
-            "/compact keep recent errors"
-        );
-        assert_eq!(
-            apply_effort_prompt(" /review src/model.ts ", Some("ultrathink")),
-            " /review src/model.ts "
-        );
-        assert_eq!(
-            apply_effort_prompt("Ultrathink:\nalready set", Some("ultrathink")),
-            "Ultrathink:\nalready set"
-        );
-        assert_eq!(
-            apply_effort_prompt("Please ultrathink about this", Some("ultrathink")),
-            "Please ultrathink about this"
-        );
-        assert_eq!(
-            apply_effort_prompt("Investigate this failure", Some("high")),
-            "Investigate this failure"
-        );
-        assert_eq!(apply_effort_prompt("   ", Some("ultrathink")), "   ");
+    fn check_effort_refuses_legacy_prompt_modifier_without_remapping() {
+        check_effort(Some("ultracode")).unwrap();
+        check_effort(Some("high")).unwrap();
+        check_effort(None).unwrap();
+        let refused = check_effort(Some("ultrathink")).unwrap_err();
+        assert_eq!(refused.code(), "unsupported_option");
+        assert!(refused.to_string().contains("prompt text"), "{refused}");
     }
 
     #[test]
