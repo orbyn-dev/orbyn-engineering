@@ -16,6 +16,7 @@ mod classes;
 mod code_mode;
 mod deliverables;
 mod direct;
+mod direct_attachments;
 mod direct_queue;
 mod direct_settlement;
 mod escapes;

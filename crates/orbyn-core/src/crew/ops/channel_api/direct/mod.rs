@@ -1,3 +1,4 @@
+pub(crate) mod attachments;
 mod queue;
 mod reconcile;
 
@@ -17,6 +18,7 @@ use crate::conversation::composer::check_prompt;
 use crate::crew::channel_router::bot_matches_identifier;
 use crate::error::{CoreError, Result};
 use crate::store::{DIRECT_MESSAGES_LIMIT, NewDirectBotMessage};
+use attachments::validate_direct_attachments;
 
 const MAX_CLIENT_MESSAGE_ID_CHARS: usize = 200;
 const MAX_REASON_CHARS: usize = 300;
@@ -113,25 +115,38 @@ impl Core {
             ));
         }
 
-        // 2. Attachment permission: an unknown id is an input error; a known attachment is declined
-        //    honestly because a bot conversation cannot receive attachments yet.
-        if !request.attachment_ids.is_empty() {
-            let stored = self.store.list_attachments(thread_id)?;
-            for id in &request.attachment_ids {
-                if !stored.iter().any(|(attachment, _)| &attachment.id == id) {
-                    return Err(CoreError::Invalid("That attachment is not ready.".into()));
-                }
+        // 2. Attachments: only this parent thread's ready attachments, within the real target
+        //    capabilities and per-message bounds. A steer is text-only, so attachments never ride it.
+        let attachment_snapshot = if request.attachment_ids.is_empty() {
+            Vec::new()
+        } else {
+            if request.action == DirectBotAction::Steer {
+                return Err(CoreError::Refused {
+                    status: 422,
+                    code: "attachments_unsupported",
+                    message: "Attachments can't ride a steer. Send or queue the message instead."
+                        .into(),
+                    detail: serde_json::json!({ "action": "steer" }),
+                });
             }
-        }
+            let stored = self.store.list_attachments(thread_id)?;
+            let capabilities = self
+                .direct_attachment_capabilities_for(&bot.provider, &bot.model)
+                .await;
+            validate_direct_attachments(&stored, &request.attachment_ids, &capabilities)?
+        };
 
         // 3. One durable message id per client id and target. An already queued/later record replays.
-        let (message, replayed) = self.store.begin_direct_bot_message(NewDirectBotMessage {
-            thread_id,
-            project_id: &request.project_id,
-            bot_id: &bot.id,
-            client_message_id: client_id,
-            action: request.action,
-        })?;
+        let (message, replayed) = self.store.begin_direct_bot_message_with_attachments(
+            NewDirectBotMessage {
+                thread_id,
+                project_id: &request.project_id,
+                bot_id: &bot.id,
+                client_message_id: client_id,
+                action: request.action,
+            },
+            &attachment_snapshot,
+        )?;
         if replayed {
             let bots = self.crew_thread_bots(thread_id)?.bots;
             return Ok(DirectBotMessageResponse {
@@ -154,14 +169,6 @@ impl Core {
                 "Project Crew setup is not ready. Confirm the project setup before messaging a bot.",
             );
         }
-        if !request.attachment_ids.is_empty() {
-            return self.decline_direct(
-                thread_id,
-                message,
-                "Attachments cannot be delivered to a bot conversation yet; remove them or ask the Chief.",
-            );
-        }
-
         // 4. The chosen action is honoured exactly; a different action is never substituted.
         let session = self.crew.bot_drain.snapshot(thread_id, &bot.id);
         match request.action {

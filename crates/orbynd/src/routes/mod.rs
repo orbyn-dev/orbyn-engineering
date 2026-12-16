@@ -54,6 +54,8 @@ mod crew_decisions;
 #[cfg(debug_assertions)]
 #[path = "crew/crew_dev.rs"]
 mod crew_dev;
+#[path = "crew_ops/crew_direct_attachments.rs"]
+mod crew_direct_attachments;
 #[path = "crew_ops/crew_escapes.rs"]
 mod crew_escapes;
 #[path = "crew_ops/crew_futures.rs"]
@@ -215,6 +217,9 @@ mod crew_decisions_tests;
 #[cfg(test)]
 #[path = "crew_ops/crew_deliverables_tests.rs"]
 mod crew_deliverables_tests;
+#[cfg(test)]
+#[path = "crew_ops/crew_direct_attachments_tests.rs"]
+mod crew_direct_attachments_tests;
 #[cfg(test)]
 #[path = "crew_ops/crew_direct_messages_tests.rs"]
 mod crew_direct_messages_tests;
