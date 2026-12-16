@@ -67,6 +67,23 @@ Each keeps its own login and license.
   `deepseek/dsh-home`, isolated from any `~/.dsh`. Never pull a moving branch at app
   startup. The source archive and lockfile checksums are re-verified with
   `node scripts/deepseek/verify-pin.mjs --source <clone>`.
+  **Build and stage.** On a host of the target platform with Node 26.13.1, pnpm 11.28.5
+  and network access for the consumer install:
+  `node scripts/deepseek/build-runtime.mjs --source-repo <clone at the pin> --out build/deepseek-runtime/<target> --node <node> --node-license <node LICENSE> --pnpm <pnpm> --archive <tgz>`.
+  It runs `pnpm install --frozen-lockfile`, `pnpm run build:official`, validates
+  `pnpm dsh --profile acp` from the built checkout, packs the dsh and vendor release
+  families, installs the local closure into a throwaway consumer with pnpm's hoisted
+  linker, prunes type maps/sources/docs from `app/node_modules`, stages the bundled Node
+  executable and notices, writes `runtime.json` and `runtime.files.sha256`, then runs the
+  packaged entry by absolute path in a clean environment. `prepare-bundle.mjs` reads
+  `DEEPSEEK_RUNTIME_DIR` (default `build/deepseek-runtime/<target>`) and copies it to
+  `build/deepseek`; release packaging must set `ORBYN_REQUIRE_DEEPSEEK=1` so a package
+  cannot ship without it. There is no Windows x64 artifact built in this round: build it on
+  Windows x64 with the same command and the Node 26.13.1 win-x64 distribution. On macOS,
+  the release signer signs the staged `deepseek/node/bin/node` with the engine host's V8
+  entitlements and the native modules beside it with none; `check-macos-entitlements.sh`
+  checks the same rule. Release checks on a staged folder or an app bundle:
+  `node scripts/deepseek/release-checks.mjs --runtime <stage> --label <local-verified|remote-verified>`.
 - **`sem`.** Update the pinned tag and commit SHA in `UPSTREAM.md` and
   `web/scripts/third-party-notices.mjs`, and verify `sem-cloud-client` stays
   excluded.

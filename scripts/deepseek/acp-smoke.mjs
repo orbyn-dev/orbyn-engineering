@@ -36,6 +36,7 @@ export function parseSmokeArgs(argv) {
       case "--cwd": options.cwd = value(); break;
       case "--prompt": options.prompt = value(); break;
       case "--acknowledge-live-turn": options.acknowledgeLiveTurn = true; break;
+      case "--exercise-sessions": options.exerciseSessions = true; break;
       case "--json": options.json = true; break;
       case "--keep": options.keep = true; break;
       case "--timeout": options.timeoutMs = Number(value()); break;
@@ -62,15 +63,38 @@ export function parseSmokeArgs(argv) {
 }
 
 /** The environment a clean machine sees: no user PATH, no user home, no external dsh, Node, npm, pnpm or Git. */
-export function cleanEnvironment({ home, tmp, dshHome, extra = {} }) {
+export function cleanEnvironment({ home, tmp, dshHome, extra = {}, pathEntries }) {
   const env = { HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, DSH_HOME: dshHome, DSH_PERMISSION_MODE: "workspace-write" };
   const emptyBin = join(tmp, "empty-bin");
   mkdirSync(emptyBin, { recursive: true });
-  env.PATH = emptyBin;
+  env.PATH = (pathEntries && pathEntries.length > 0 ? pathEntries : [emptyBin]).join(process.platform === "win32" ? ";" : ":");
   for (const name of ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "LANG", "LC_ALL"]) {
     if (process.env[name] !== undefined) env[name] = process.env[name];
   }
   return { ...env, ...extra };
+}
+
+/**
+ * The environment for validating a developer checkout through pnpm dsh: Node and
+ * pnpm stay on PATH, while HOME, temp, DSH_HOME and DSH_AGENTS_HOME are isolated
+ * and ambient DeepSeek settings or keys are removed.
+ */
+export function checkoutEnvironment({ home, tmp, dshHome }) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("DSH_") || key === "DEEPSEEK_API_KEY") delete env[key];
+  }
+  return {
+    ...env,
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: tmp,
+    TMP: tmp,
+    TEMP: tmp,
+    DSH_HOME: dshHome,
+    DSH_AGENTS_HOME: join(dshHome, "agents"),
+    DSH_PERMISSION_MODE: "workspace-write",
+  };
 }
 
 class AcpClient {
@@ -180,7 +204,10 @@ export async function runAcpSmoke(options) {
   const project = options.cwd ? resolve(options.cwd) : join(work, "project");
   for (const folder of [dshHome, home, tmp, project]) mkdirSync(folder, { recursive: true });
   writeFileSync(join(project, "README.md"), "# DeepSeek smoke project\n");
-  const env = cleanEnvironment({ home, tmp, dshHome });
+  const checkout = options.mode === "checkout";
+  const env = checkout
+    ? checkoutEnvironment({ home, tmp, dshHome })
+    : cleanEnvironment({ home, tmp, dshHome, pathEntries: options.pathEntries });
   const startedAt = Date.now();
   // A checkout builds from its own root; a packaged entry starts in the project
   // folder, the same explicit cwd Orbyn gives the engine process.
@@ -205,6 +232,7 @@ export async function runAcpSmoke(options) {
     cwd: project,
     spawnCwd,
     dshHome,
+    environment: checkout ? "developer-toolchain" : "clean",
     cleanEnvironment: { PATH: env.PATH, HOME: env.HOME, git: false, node: false },
     offline: true,
     startedAt,
@@ -238,11 +266,13 @@ export async function runAcpSmoke(options) {
       const sessionId = created?.sessionId;
       if (typeof sessionId !== "string" || sessionId === "") throw new Error("session/new returned no sessionId.");
       report.sessionNew = { sessionId, configOptions: Array.isArray(created?.configOptions) ? created.configOptions.map((option) => option.id) : [] };
-      const afterNew = await client.request("session/list", { cwd: project });
-      report.sessionListAfterNew = (afterNew?.sessions ?? []).map((entry) => entry.sessionId);
-      if (!report.sessionListAfterNew.includes(sessionId)) throw new Error("session/list did not list the new session.");
+      // A session that is open in this connection is not listed: session/list returns
+      // persisted, resumable sessions. After close it is listed, then resumable.
       await client.request("session/close", { sessionId });
       report.sessionClose = { sessionId };
+      const afterClose = await client.request("session/list", { cwd: project });
+      report.sessionListAfterClose = (afterClose?.sessions ?? []).map((entry) => entry.sessionId);
+      if (!report.sessionListAfterClose.includes(sessionId)) throw new Error("session/list did not list the closed session.");
       const resumed = await client.request("session/resume", { sessionId, cwd: project, mcpServers: [] });
       report.sessionResume = { sessionId, configOptions: Array.isArray(resumed?.configOptions) ? resumed.configOptions.map((option) => option.id) : [] };
       await client.request("session/close", { sessionId });

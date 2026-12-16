@@ -67,6 +67,8 @@ mkdir -p "$work/cli"
 tar -xzf "$work/$asset" -C "$work/cli"
 [ -x "$work/cli/orbyn" ] && [ -x "$work/cli/orbynd" ] ||
   fail "$asset does not hold orbyn and orbynd; nothing was installed."
+[ -f "$work/cli/deepseek/runtime.json" ] ||
+  fail "$asset has no bundled DeepSeek runtime; nothing was installed."
 
 mkdir -p "$home" "$bin"
 rm -rf "$home/cli.old"

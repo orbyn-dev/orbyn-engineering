@@ -1,7 +1,7 @@
 // Builds the UI and the release service, then stages them for the Tauri bundle,
 // along with a snapshot of the skills library so first launch needs no network.
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,4 +106,24 @@ if (plan.ship && !choice.skip) {
   // Tauri needs every resource path to exist. Where there is no host there are no SDKs: an empty folder keeps the bundle shape.
   mkdirSync(join(build, "sdk"), { recursive: true });
   writeFileSync(join(build, "sdk", "README.txt"), "No engine host in this build, so no engine SDKs.\n");
+}
+
+// The bundled DeepSeek Harness runtime, built by scripts/deepseek/build-runtime.mjs for this
+// target (or pointed at by DEEPSEEK_RUNTIME_DIR). Release packaging sets
+// ORBYN_REQUIRE_DEEPSEEK=1 so a package never ships without it; a dev build without one
+// stages a note instead, and the service offers no external fallback.
+const deepseekSource = process.env.DEEPSEEK_RUNTIME_DIR ?? join(root, "build", "deepseek-runtime", target);
+const deepseekOut = join(build, "deepseek");
+if (existsSync(join(deepseekSource, "runtime.json"))) {
+  cpSync(deepseekSource, deepseekOut, { recursive: true });
+} else if (process.env.ORBYN_REQUIRE_DEEPSEEK === "1") {
+  throw new Error(
+    `No bundled DeepSeek runtime at ${deepseekSource}. Build it with: node scripts/deepseek/build-runtime.mjs --source-repo <clone at the pin> --out ${deepseekSource} (see UPSTREAM.md).`,
+  );
+} else {
+  mkdirSync(deepseekOut, { recursive: true });
+  writeFileSync(
+    join(deepseekOut, "README.txt"),
+    "No bundled DeepSeek runtime was staged for this build. DeepSeek is unavailable in this build; release packages must include it (ORBYN_REQUIRE_DEEPSEEK=1).\n",
+  );
 }

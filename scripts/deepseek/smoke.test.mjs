@@ -30,7 +30,9 @@ writeFileSync(join(here, "env-observation.json"), JSON.stringify({
   cwd: process.cwd(),
   pathEntries: (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":"),
 }));
-const sessions = new Map();
+const active = new Map();
+const persisted = new Map();
+let created = 0;
 const capabilities = JSON.parse(process.env.FAKE_SERVER_CAPABILITIES ?? "{}");
 const lines = createInterface({ input: process.stdin });
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\\n");
@@ -43,14 +45,27 @@ lines.on("line", (line) => {
       agentCapabilities: { sessionCapabilities: { list: {}, resume: {}, close: {}, ...capabilities }, mcpCapabilities: { http: true }, promptCapabilities: { image: false } },
       authMethods: [] });
   }
-  if (frame.method === "session/list") return respond({ sessions: [...sessions.values()].map((entry) => ({ sessionId: entry.id, cwd: entry.cwd })) });
+  if (frame.method === "session/list") return respond({ sessions: [...persisted.values()].map((entry) => ({ sessionId: entry.id, cwd: entry.cwd })) });
   if (frame.method === "session/new") {
-    const id = "fake-" + (sessions.size + 1);
-    sessions.set(id, { id, cwd: frame.params.cwd });
+    created += 1;
+    const id = "fake-" + created;
+    active.set(id, { id, cwd: frame.params.cwd });
     return respond({ sessionId: id, configOptions: [] });
   }
-  if (frame.method === "session/resume") return respond({ configOptions: [] });
-  if (frame.method === "session/close") { sessions.delete(frame.params.sessionId); return respond({}); }
+  if (frame.method === "session/resume") {
+    const entry = persisted.get(frame.params.sessionId);
+    if (!entry) return send({ jsonrpc: "2.0", id: frame.id, error: { code: -32602, message: "unknown session" } });
+    persisted.delete(entry.id);
+    active.set(entry.id, entry);
+    return respond({ configOptions: [] });
+  }
+  if (frame.method === "session/close") {
+    const id = frame.params.sessionId;
+    const entry = active.get(id);
+    active.delete(id);
+    if (entry) persisted.set(id, entry);
+    return respond({});
+  }
   if (frame.method === "session/prompt") {
     send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: frame.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fixture reply" } } } });
     return respond({ stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1 } });
@@ -83,7 +98,8 @@ test("a packaged-entry smoke boots in a clean environment and reads the offline 
     assert.deepEqual(report.initialize.capabilities, { list: true, resume: true, close: true, loadSession: false, mcpHttp: true, imagePrompts: false });
     assert.equal(report.sessionList.count, 0);
     assert.match(report.sessionNew.sessionId, /^fake-/);
-    assert.deepEqual(report.sessionListAfterNew, [report.sessionNew.sessionId]);
+    // A closed session is persisted and listed; an active one is not.
+    assert.deepEqual(report.sessionListAfterClose, [report.sessionNew.sessionId]);
     assert.equal(report.sessionResume.sessionId, report.sessionNew.sessionId);
     assert.equal(report.exit.code, 0);
     const observed = JSON.parse(readFileSync(join(dir, "env-observation.json"), "utf8"));

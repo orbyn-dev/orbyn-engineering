@@ -19,7 +19,7 @@ export const FILES_MANIFEST = "runtime.files.sha256";
 export const IGNORED_NAMES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 /** Files every stage must carry. */
 export const REQUIRED_NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md", "SOURCE_MANIFEST.json", "node/LICENSE"];
-export const MAX_MANIFEST_BYTES = 1024 * 1024;
+export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 
 export function sha256Bytes(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
