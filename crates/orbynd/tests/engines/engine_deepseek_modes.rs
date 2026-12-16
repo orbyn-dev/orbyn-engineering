@@ -164,6 +164,40 @@ async fn listed(service: &Service, id: &str) -> Option<Value> {
         .cloned()
 }
 
+/// The shared readiness record one provider UI reads.
+async fn readiness(service: &Service, id: &str) -> Value {
+    service
+        .json(&format!("/api/engines/{id}/readiness?refresh=true"))
+        .await
+}
+
+/// A broken bundled runtime is a repair: the first failing stage carries the backend
+/// problem text, the runtime is bundled, and the only recovery is Repair Orbyn — no
+/// Locate executable, and no later stage claims ready.
+fn assert_repair_readiness(record: &Value, problem: &str) {
+    assert_eq!(record["engine"], "deepseek");
+    assert_eq!(record["runtime"]["source"], "bundled");
+    assert!(record["runtime"]["path"].is_null());
+    assert_eq!(record["first_failing_step"], "runtime_installed");
+    let stages = record["stages"].as_array().expect("five stages");
+    assert_eq!(stages.len(), 5);
+    assert_eq!(stages[0]["step"], "runtime_installed");
+    assert_eq!(stages[0]["status"], "failed");
+    assert_eq!(
+        stages[0]["detail"], problem,
+        "the failing stage keeps the backend repair copy"
+    );
+    assert_eq!(
+        record["actions"],
+        json!(["repair", "recheck"]),
+        "Repair Orbyn, never Locate executable"
+    );
+    assert!(
+        stages.iter().all(|stage| stage["status"] != "ready"),
+        "no later stage claims ready while the runtime is broken: {record}"
+    );
+}
+
 fn launches_at(path: &Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
@@ -361,6 +395,9 @@ async fn a_missing_runtime_shows_repair_and_keeps_other_providers_available() {
             .iter()
             .all(|entry| !is_external_dsh_launch(entry))
     );
+    // The shared readiness record is the provider UI's source for the Repair Orbyn state.
+    let repair = readiness(&service, "deepseek").await;
+    assert_repair_readiness(&repair, problem);
     service.stop().await;
 }
 
@@ -394,5 +431,7 @@ async fn an_altered_runtime_shows_repair_and_never_invokes_an_external_runtime()
     );
     let installs = service.json("/api/engines/deepseek/installs").await;
     assert!(installs.get("install_command").is_none(), "{installs}");
+    let repair = readiness(&service, "deepseek").await;
+    assert_repair_readiness(&repair, problem);
     service.stop().await;
 }
