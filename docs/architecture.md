@@ -3449,6 +3449,23 @@ and verification passes; `CoSDirect` settles to `Idle` when the parent run finis
 with no live bots, and saving a `Ready` profile transitions waiting `SetupGate`
 threads out to `Routing`.
 
+**Direct bot conversation.** A person can message one enabled bot directly in its
+own conversation with `POST /api/crew/threads/{id}/bots/{bot_id}/messages` (`Person`, local only),
+separate from the historical child transcript and the parent Chief composer. The command
+re-reads the parent thread, its project, the bot's enabled roster entry and the Ready profile,
+honours the chosen action exactly (`send`, `queue`, `steer` or `continue`) and never routes to
+the Chief or another bot. `send`/`queue` enqueue through the bot drain without a Chief
+inference turn or wake; `steer` injects into the confirmed running attempt and is declined when
+the bot is not accepting one; `continue` resumes a paused session explicitly or reuses an
+eligible persisted session. One durable message id is kept per `(thread, bot, client id)`;
+retries replay it and only a declined record may be retried. Its state moves from `queued` to
+`accepted` when the bot slot is granted and `delivered` when the worker run is admitted, or to
+`declined`/`uncertain` with a reason from the real refusal; `crew_direct_messages` stores the
+identity, target and state but never the message text. Attachments and task-specific replies
+are declined explicitly until the bot prompt can carry them, and the command accepts no
+permission, model or lease override. `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
+reads the newest 100 records; viewing history launches nothing.
+
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
 and `verdict`. A verdict of `request_changes` sends the findings back.

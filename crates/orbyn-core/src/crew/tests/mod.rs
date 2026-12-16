@@ -12,6 +12,7 @@ mod capacity;
 mod checks;
 mod classes;
 mod code_mode;
+mod direct;
 mod escapes;
 mod flow;
 mod forge;

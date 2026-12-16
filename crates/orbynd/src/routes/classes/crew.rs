@@ -338,6 +338,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages",
+        "Crew write behind local_only: the person messages one Crew bot directly in its own conversation without a Chief of Staff turn",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/bots/{bot_id}/stop",
         "Crew write behind local_only: the person stops one delegated Crew bot on a thread without cancelling Chief of Staff",
     ),
