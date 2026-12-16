@@ -4011,7 +4011,17 @@ today: goal steps do not persist one, never guessed), `task_revision` (the board
 time for concurrent-edit checks, not a Git revision), `candidate_revision` (a recorded writer
 head) and `acceptance_checks` (configured project checks for a check step). Jobs carry the
 reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
-preview; a recorded log path makes output available without keeping raw output. A handoff
+preview; a recorded log path makes output available without keeping raw output. That path is
+also the only source for the bounded live tail `GET /api/crew/threads/{id}/jobs/{job_id}/log`
+(Local): it reads only the `logPath` recorded in the selected thread's (or a known worker
+thread's) `background.task.*` events, never a path from the request, so a job unknown to that
+thread is 404 and a known job with no recorded path or a missing, symlink or non-regular file
+answers `available: false` with `ended` still accurate. One poll returns at most the last 64 KiB
+of the file as redacted UTF-8 (`[redacted]`), `truncated: true` when earlier bytes were skipped,
+`available`, `ended`, and `next_cursor`; `?cursor=<byte offset>` returns the delta since that
+offset (an absent, negative, non-numeric or out-of-range cursor is a first poll) and never lands
+inside a multibyte character. Polling while `!ended && available` and replacing the shown buffer
+when `truncated` is the live tail; there is no SSE stream. A handoff
 carries `attempt_id`. Explicit deliverables (plan P1, design frame `crew-deliverables`): migration
 137 adds `crew_deliverables`, unique per `(parent_thread_id, path)`, storing the producing task and
 attempt, bot id, candidate revision (writer head for a goal work attempt, or the checked commit for

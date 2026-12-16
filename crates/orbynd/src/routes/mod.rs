@@ -229,6 +229,9 @@ mod crew_guard_tests;
 #[path = "crew_tasks/crew_held_tests.rs"]
 mod crew_held_tests;
 #[cfg(test)]
+#[path = "crew_tasks/crew_job_log_tests.rs"]
+mod crew_job_log_tests;
+#[cfg(test)]
 #[path = "crew_tasks/crew_lead_tests.rs"]
 mod crew_lead_tests;
 #[cfg(test)]

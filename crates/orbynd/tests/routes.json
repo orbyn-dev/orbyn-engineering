@@ -158,6 +158,7 @@
     ["GET","/api/crew/threads/{id}/bots","local"],
     ["GET","/api/crew/threads/{id}/bots/{bot_id}/messages","local"],
     ["GET","/api/crew/threads/{id}/channel/stream","local"],
+    ["GET","/api/crew/threads/{id}/jobs/{job_id}/log","local"],
     ["GET","/api/crew/threads/{id}/session","local"],
     ["GET","/api/crew/trust","local"],
     ["GET","/api/devices","local"],

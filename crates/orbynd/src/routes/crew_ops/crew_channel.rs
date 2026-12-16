@@ -7,6 +7,7 @@
 //! - `GET /api/crew/threads/{id}/bots`
 //! - `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
 //! - `GET /api/crew/threads/{id}/channel/stream`
+//! - `GET /api/crew/threads/{id}/jobs/{job_id}/log`
 //! - `GET /api/crew/threads/{id}/session`
 //!
 //! Writes (`PUT`/`POST`/`PATCH`/`DELETE`, `Person` + `local_only` + `STATE_CHANGING`):
@@ -25,12 +26,13 @@
 //! - `POST /api/crew/threads/{id}/session/deliverables/remove`
 //! - `POST /api/crew/threads/{id}/stop-all`
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, patch, post, put};
@@ -54,6 +56,10 @@ pub fn reads() -> Router<AppState> {
         .route(
             "/api/crew/threads/{id}/channel/stream",
             get(stream_thread_channel),
+        )
+        .route(
+            "/api/crew/threads/{id}/jobs/{job_id}/log",
+            get(get_thread_job_log),
         )
         .route("/api/crew/threads/{id}/session", get(get_thread_session))
 }
@@ -160,6 +166,18 @@ async fn get_thread_session(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_thread_session(&id).await?))
+}
+
+/// A bounded poll of a recorded background job's log. A missing, negative, non-numeric or
+/// overflowing `cursor` is a first poll, never an error: the read returns the tail window and
+/// says whether earlier bytes were skipped.
+async fn get_thread_job_log(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let cursor = query.get("cursor").and_then(|raw| raw.parse::<u64>().ok());
+    Ok(Json(state.core.crew_thread_job_log(&id, &job_id, cursor)?))
 }
 
 async fn post_thread_bot_message(
