@@ -19,6 +19,7 @@ import { useUsageScan } from "./useUsageScan";
 import { USAGE_PERIODS, USAGE_PREFS_KEY, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
 import { UsageView } from "./UsageView";
 import { UsageBilling } from "./UsageBilling";
+import { UsageAccounts } from "./UsageAccounts";
 import { UsageCostDetails } from "./UsageCostDetails";
 import { UsageSessions } from "./UsageSessions";
 import { UsageTokensOverview } from "./UsageTokensOverview";
@@ -371,6 +372,9 @@ export function UsagePage() {
                         onSelectDevice={setDevice}
                         onSelectProvider={setOnly}
                       />
+                      {metric === "tokens" ? (
+                        <UsageAccounts report={usage.data} only={only} nameOf={nameOf} />
+                      ) : null}
                     </>
                   )}
                 </div>

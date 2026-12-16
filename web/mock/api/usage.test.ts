@@ -104,3 +104,76 @@ it("carries the reported provider charge into request rows in the reported scena
   }
   expect(page.requests.filter((row) => row.harness !== "codex").every((row) => row.reported_cost === null)).toBe(true);
 });
+it("carries account rows on the default usage report, aligned with models and request rows", () => {
+  const api = createMockApi();
+  const report = api.handle("GET", "/api/usage?device=all").body as UsageReport;
+  const claude = report.engines.find((engine) => engine.engine === "claude")!;
+  const claudeAccounts = claude.accounts ?? [];
+  expect(claudeAccounts.map((row) => row.account).sort()).toEqual(["claude-personal", "claude-work"]);
+  const work = claudeAccounts.find((row) => row.account === "claude-work")!;
+  const personal = claudeAccounts.find((row) => row.account === "claude-personal")!;
+  expect(work).toMatchObject({ tokens: 4_250_000, input_tokens: 120_000, output_tokens: 90_000, cache_read_tokens: 4_000_000, cache_write_tokens: 40_000, models: ["claude-sonnet"], estimated_cost: 4.25 });
+  expect(personal).toMatchObject({ tokens: 1_500_000, models: ["claude-opus"], estimated_cost: 5.25 });
+  const modelTokens = claude.models.reduce((sum, model) => sum + model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens, 0);
+  expect(claudeAccounts.reduce((sum, row) => sum + row.tokens, 0)).toBe(modelTokens);
+
+  const codex = report.engines.find((engine) => engine.engine === "codex")!;
+  expect((codex.accounts ?? []).map((row) => [row.account, row.tokens])).toEqual([["codex", 1_800_000], ["linux-ws", 2_400_000]]);
+  expect((codex.accounts ?? []).reduce((sum, row) => sum + row.tokens, 0)).toBe(codex.models.reduce((sum, model) => sum + model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens, 0));
+  const cursor = report.engines.find((engine) => engine.engine === "cursor")!;
+  expect(cursor.accounts).toEqual([expect.objectContaining({ account: "cursor", tokens: 650_000, unpriced_tokens: 650_000, estimated_cost: null })]);
+  const pi = report.engines.find((engine) => engine.engine === "pi")!;
+  expect(pi.accounts).toEqual([expect.objectContaining({ account: "pi", tokens: 450_000, unpriced_tokens: 450_000, estimated_cost: null })]);
+
+  const page = requestPage(api, "?days=30");
+  const claudeRows = page.requests.filter((row) => row.harness === "claude");
+  expect(new Set(claudeRows.map((row) => `${row.account}:${row.model}`))).toEqual(new Set(["claude-work:claude-sonnet", "claude-personal:claude-opus"]));
+});
+
+it("serves usage-u4, usage-u5 and usage-u6 scenarios with the acceptance numbers", () => {
+  const api = createMockApi();
+
+  api.reset("usage-u4");
+  const u4 = api.handle("GET", "/api/usage").body as UsageReport;
+  const u4Codex = u4.engines.find((engine) => engine.engine === "codex")!;
+  expect(u4Codex.models[0]?.input_tokens).toBe(160);
+  expect(u4Codex.accounts).toEqual([expect.objectContaining({ account: "codex", tokens: 160, input_tokens: 160, unpriced_tokens: 160, models: ["gpt-5-codex"] })]);
+  const u4Page = requestPage(api, "");
+  expect(u4Page.total).toBe(3);
+  expect(u4Page.requests.map((row) => row.operation)).toEqual(["context", "billable", "billable"]);
+  expect(u4Page.requests[0]).toMatchObject({ request_id: "ctx-u4", operation: "context", billable: false, total_tokens: null });
+  expect(u4Page.requests[1]).toMatchObject({ request_id: "attempt-2", attempt: 1, total_tokens: 20, billable: true });
+  expect(u4Page.requests[2]).toMatchObject({ request_id: null, semantics: "cumulative", total_tokens: 140, billable: true });
+  expect(u4Page.coverage.join(" ")).toContain("context-occupancy");
+  expect((api.handle("POST", "/api/usage/refresh").body as UsageReport).engines[0]?.engine).toBe("codex");
+
+  api.reset("usage-u5");
+  const u5 = api.handle("GET", "/api/usage").body as UsageReport;
+  const u5Claude = u5.engines.find((engine) => engine.engine === "claude")!;
+  expect(u5Claude.accounts?.map((row) => [row.account, row.tokens, row.models])).toEqual([
+    ["claude-work", 600, ["claude-sonnet-4-5"]],
+    ["claude-personal", 400, ["claude-opus-4-1"]],
+  ]);
+  const u5Page = requestPage(api, "");
+  expect(u5Page.total).toBe(2);
+  expect(u5Page.requests.map((row) => [row.request_id, row.account, row.model])).toEqual([
+    ["m-2", "claude-personal", "claude-opus-4-1"],
+    ["m-1", "claude-work", "claude-sonnet-4-5"],
+  ]);
+
+  api.reset("usage-u6");
+  const u6 = api.handle("GET", "/api/usage").body as UsageReport;
+  const u6Claude = u6.engines.find((engine) => engine.engine === "claude")!;
+  expect(u6Claude.accounts).toEqual([expect.objectContaining({ account: "claude-work", tokens: 1050 })]);
+  expect(u6Claude.contributions).toEqual([expect.objectContaining({ tokens: 300, relation: "included_in_parent", parent_key: "claude:claude-work:-:parent-u6:a0" })]);
+  expect((u6Claude.coverage ?? []).join(" ")).toContain("included in its parent");
+  expect((u6Claude.coverage ?? []).join(" ")).toContain("unreconciled");
+  const u6Page = requestPage(api, "");
+  expect(u6Page.total).toBe(3);
+  expect(u6Page.requests.map((row) => [row.request_id, row.billable, row.overlap, row.total_tokens])).toEqual([
+    ["worker-u6b", true, "unreconciled", 50],
+    ["worker-u6", false, "included_in_parent", 300],
+    ["parent-u6", true, "includes_children", 1000],
+  ]);
+  expect(u6Page.coverage.join(" ")).toContain("unreconciled");
+});
