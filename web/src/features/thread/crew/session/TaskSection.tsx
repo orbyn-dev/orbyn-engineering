@@ -34,7 +34,7 @@ export function TaskSection({
       {rows.map((row) => {
         const open = expandedTaskId === row.task.id;
         return (
-          <div key={row.task.id} role="listitem" className="crew-sp-task">
+          <div key={row.task.id} role="listitem" className="crew-sp-task" data-task-id={row.task.id}>
             <button
               type="button"
               className={"crew-sp-row" + (open ? " focus" : "")}

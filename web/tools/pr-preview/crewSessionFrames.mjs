@@ -61,6 +61,56 @@ const sessionFixture = {
   generated_at: minutesAgo(0),
   goal_acceptance: "Escape closes the dialog and returns focus to the trigger.",
   context: threadContext,
+  questions: [
+    {
+      id: "q-approval", thread_id: "w-build", worker_thread_id: "w-build", task_id: "T-controls", state: "pending",
+      asked_at: minutesAgo(2), decided_at: null, answer_option_labels: [],
+      prompts: [{
+        header: "Command approval", question: "Run cargo test -p orbyn-core approval in the worktree?",
+        options: ["Allow once", "Always allow this command", "Deny"], multi_select: false, allow_other: false, secret: false,
+      }],
+    },
+    {
+      id: "q-keyboard", thread_id: "w-build", worker_thread_id: "w-build", task_id: "T-controls", state: "answered",
+      asked_at: minutesAgo(6), decided_at: minutesAgo(5), answer_option_labels: ["Dialog focus trap", "Escape returns focus"],
+      prompts: [{
+        header: "Scope", question: "Which keyboard checks should run for this revision?",
+        options: ["Dialog focus trap", "Narrow layout", "Escape returns focus"], multi_select: true, allow_other: true, secret: false,
+      }],
+    },
+    {
+      id: "q-passcode", thread_id: "w-build", worker_thread_id: "w-build", task_id: "T-controls", state: "answered",
+      asked_at: minutesAgo(9), decided_at: minutesAgo(8), answer_option_labels: [],
+      prompts: [{
+        header: "Sign-in", question: "Enter the staging passcode to verify the dialog",
+        options: [], multi_select: false, allow_other: false, secret: true,
+      }],
+    },
+    {
+      id: "q-review", thread_id: "w-review", worker_thread_id: "w-review", task_id: "T-keyboard", state: "answered",
+      asked_at: minutesAgo(20), decided_at: minutesAgo(18), answer_option_labels: ["Pass"],
+      prompts: [{
+        header: "Review", question: "Does the keyboard check pass for the current candidate?",
+        options: ["Pass", "Needs changes"], multi_select: false, allow_other: false, secret: false,
+      }],
+    },
+    {
+      id: "q-research", thread_id: "w-research", worker_thread_id: "w-research", task_id: null, state: "expired",
+      asked_at: minutesAgo(30), decided_at: minutesAgo(28), answer_option_labels: [],
+      prompts: [{
+        header: "Data source", question: "Which changelog should the summary use?",
+        options: ["Latest release", "Unreleased"], multi_select: false, allow_other: true, secret: false,
+      }],
+    },
+    {
+      id: "q-plan", thread_id: "t-approval", worker_thread_id: null, task_id: null, state: "dismissed",
+      asked_at: minutesAgo(40), decided_at: minutesAgo(39), answer_option_labels: [],
+      prompts: [{
+        header: "Plan", question: "Should the migration note be included?",
+        options: ["Yes", "No"], multi_select: false, allow_other: false, secret: false,
+      }],
+    },
+  ],
   environment: {
     project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef0123456789",
     goal_state: "active", execution_host: "local_service", execution_host_os: "macos",
@@ -295,6 +345,14 @@ export const crewSessionFrames = {
     scenario: "crew",
     pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
     steps: [...openBotPane, click("button", "Explain execution", { prefix: true })],
+    wait: 1400,
+  },
+  // crew-questions: the selected worker's recorded questions (pending, answered labels, secret prompt without an answer).
+  "crew-questions": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: [...openBotPane, click("button", "Explain execution", { prefix: true }), click("tab", "Questions")],
     wait: 1400,
   },
 };

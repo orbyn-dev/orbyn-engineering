@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import type { WireThreadEvent } from "../../../../api/types";
 import type { SessionContext } from "../../../../generated/SessionContext";
+import type { SessionQuestion } from "../../../../generated/SessionQuestion";
 import type { ThreadItem } from "../../../../product/timeline/types";
 import { entryForMessage, type TimelineEntry } from "../../../../product/timeline/timeline";
 import {
@@ -15,12 +16,15 @@ import {
 import { ContextEvidenceView } from "./ContextEvidenceView";
 import { contextEvidenceFromSession } from "./contextEvidence";
 import { skillEvidenceOf } from "./skillEvidence";
+import { QuestionList } from "../questions/QuestionList";
+import { questionOutlineOf } from "../questions/questionOutline";
 import "./explain.css";
 
-type TabId = "context" | "compaction" | "tools" | "outline" | "timeline" | "search" | "history";
+type TabId = "context" | "questions" | "compaction" | "tools" | "outline" | "timeline" | "search" | "history";
 
 const TABS: readonly { id: TabId; label: string }[] = [
   { id: "context", label: "Context" },
+  { id: "questions", label: "Questions" },
   { id: "compaction", label: "Compaction" },
   { id: "tools", label: "Tool calls" },
   { id: "outline", label: "Outline" },
@@ -28,6 +32,11 @@ const TABS: readonly { id: TabId; label: string }[] = [
   { id: "search", label: "Search" },
   { id: "history", label: "History" },
 ];
+
+function QuestionsTab({ questions }: { questions: readonly SessionQuestion[] | null | undefined }) {
+  const outline = useMemo(() => questionOutlineOf(questions), [questions]);
+  return <QuestionList outline={outline} scope="worker" />;
+}
 
 function CompactionTab({ entries }: { entries: readonly CompactionEntry[] }) {
   if (entries.length === 0) {
@@ -249,6 +258,7 @@ export function ExplainPanel({
   trusted = true,
   workerThreadId,
   sessionContext = null,
+  questions = null,
 }: {
   botName: string;
   items: readonly ThreadItem[];
@@ -262,6 +272,8 @@ export function ExplainPanel({
   workerThreadId?: string | null;
   /** The session view's service-attested context record for this worker, when the service reports one. */
   sessionContext?: SessionContext | null;
+  /** Recorded question rows attributed to this worker; null means the session view did not report any, [] means none. */
+  questions?: readonly SessionQuestion[] | null;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<TabId>("context");
@@ -276,6 +288,7 @@ export function ExplainPanel({
   const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
   const summary = [
     trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
+    questions && questions.length > 0 ? questions.length + " question" + (questions.length === 1 ? "" : "s") : null,
     compactions.length > 0 ? compactions.length + " checkpoint" + (compactions.length === 1 ? "" : "s") : null,
   ].filter(Boolean).join(" · ");
   return (
@@ -305,6 +318,7 @@ export function ExplainPanel({
           </div>
           <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
             {tab === "context" ? <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills /> : null}
+            {tab === "questions" ? <QuestionsTab questions={questions} /> : null}
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} /> : null}
             {tab === "outline" ? <OutlineTab items={items} /> : null}

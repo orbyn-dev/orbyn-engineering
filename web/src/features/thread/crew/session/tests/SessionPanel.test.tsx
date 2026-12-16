@@ -149,6 +149,8 @@ describe("SessionPanel", () => {
     const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
     // Environment, Workers, Shared tasks, Background jobs, Monitoring notices, Deliverables (in that order).
     expect(sections.slice(0, 4)).toEqual(["Environment", "Workers", "Shared tasks", "Background jobs"]);
+    // A pre-R4 payload carries no questions field: no Questions section is drawn, and none is claimed.
+    expect(sections).not.toContain("Questions");
     const tasksSection = screen.getByRole("region", { name: "Shared tasks" });
     expect(within(tasksSection).getByText("8 · 2 complete · 1 in progress · 5 blocked")).toBeInTheDocument();
     expect(within(tasksSection).getByRole("button", { name: /Show 4 more · 2 blocked, 2 complete/ })).toBeInTheDocument();
@@ -316,6 +318,28 @@ describe("SessionPanel", () => {
     const rich: ThreadSessionView = {
       ...baseView,
       goal_acceptance: "Escape closes the dialog and returns focus to the trigger.",
+      questions: [
+        {
+          id: "q-pending", thread_id: "w2", worker_thread_id: "w2", task_id: "T1", state: "pending",
+          asked_at: ago(2), decided_at: null, answer_option_labels: [],
+          prompts: [{ header: "Command approval", question: "Run the keyboard fixture now?", options: ["Allow once", "Deny"], multi_select: false, allow_other: false, secret: false }],
+        },
+        {
+          id: "q-answered", thread_id: "w3", worker_thread_id: "w3", task_id: "T2", state: "answered",
+          asked_at: ago(5), decided_at: ago(4), answer_option_labels: ["Dialog focus trap"],
+          prompts: [{ header: "Scope", question: "Which keyboard checks should run?", options: ["Dialog focus trap", "Narrow layout"], multi_select: true, allow_other: true, secret: false }],
+        },
+        {
+          id: "q-secret", thread_id: "w2", worker_thread_id: "w2", task_id: "T1", state: "answered",
+          asked_at: ago(6), decided_at: ago(5), answer_option_labels: [],
+          prompts: [{ header: "Sign-in", question: "Enter the staging passcode", options: [], multi_select: false, allow_other: false, secret: true }],
+        },
+        {
+          id: "q-own", thread_id: "lead", worker_thread_id: null, task_id: null, state: "dismissed",
+          asked_at: ago(8), decided_at: ago(7), answer_option_labels: [],
+          prompts: [{ header: "Plan", question: "Include the migration note?", options: ["Yes", "No"], multi_select: false, allow_other: false, secret: false }],
+        },
+      ],
       context: {
         at: ago(2), schema: 1, attempt_id: "run-chief", engine: "claude", context_sent: true, after_compaction: true,
         instructions_complete: false, omitted: ["docs/CLAUDE.md"], required_restored: ["instructions", "brief"],
@@ -400,6 +424,32 @@ describe("SessionPanel", () => {
     expect(contextSection).toHaveTextContent("Originals are not retained here");
     expect(contextSection).not.toHaveTextContent("Evidence levels");
 
+    // Question/answer outline: recorded markers, advertised choices only, secret prompts answer-free, links when present.
+    const questionsSection = screen.getByRole("region", { name: "Questions" });
+    expect(questionsSection).toHaveTextContent("4 · 1 pending · 2 answered · 1 closed");
+    expect(questionsSection).toHaveTextContent("Command approval");
+    expect(questionsSection).toHaveTextContent("Run the keyboard fixture now?");
+    expect(questionsSection).toHaveTextContent("Pending");
+    expect(questionsSection).toHaveTextContent("Awaiting answer.");
+    expect(questionsSection).toHaveTextContent("Which keyboard checks should run?");
+    expect(questionsSection).toHaveTextContent("Recorded choice: Dialog focus trap.");
+    expect(questionsSection).toHaveTextContent("Multi-select");
+    expect(questionsSection).toHaveTextContent("Other allowed");
+    expect(questionsSection).toHaveTextContent("Enter the staging passcode");
+    expect(questionsSection).toHaveTextContent("Secret · answer never shown");
+    expect(questionsSection).toHaveTextContent("Answered · secret prompt; the answer value is masked and never shown.");
+    expect(questionsSection).toHaveTextContent("Include the migration note?");
+    expect(questionsSection).toHaveTextContent("Dismissed without a recorded answer.");
+    expect(questionsSection).toHaveTextContent("Selected thread");
+    expect(within(questionsSection).getAllByRole("button", { name: "Worker U2 · Builder" }).length).toBeGreaterThan(0);
+    expect(within(questionsSection).getByRole("button", { name: "Worker U3 · Reviewer" })).toBeInTheDocument();
+    expect(within(questionsSection).getAllByRole("button", { name: "Task T1" }).length).toBeGreaterThan(0);
+    // T2 is not in the loaded shared tasks, so its link stays plain text.
+    expect(within(questionsSection).queryByRole("button", { name: "Task T2" })).toBeNull();
+    expect(within(questionsSection).getByText("Task T2")).toBeInTheDocument();
+    expect(questionsSection).not.toHaveTextContent("staging passcode answer");
+    expect(questionsSection).toHaveTextContent("injected context, retries and tool output are never treated as questions");
+
     // Worker focus detail: attempt identity, worker plan, approval/failure/verification ids, last known.
     const workers = screen.getByRole("region", { name: "Workers" });
     const u2Row = within(workers).getAllByRole("listitem").find((row) => row.textContent?.includes("U2 · Builder"))!;
@@ -463,5 +513,36 @@ describe("SessionPanel", () => {
     expect(contextSection).not.toHaveTextContent("AGENTS.md");
     expect(contextSection).not.toHaveTextContent("Included by Orbyn");
     expect(screen.queryByText("Included by Orbyn")).toBeNull();
+  });
+
+  it("links question rows to an in-view worker and shared task, and keeps unknown targets as plain text", async () => {
+    const base = sampleView();
+    const withQuestions: ThreadSessionView = {
+      ...base,
+      questions: [
+        {
+          id: "q-link", thread_id: "w2", worker_thread_id: "w2", task_id: "T1", state: "pending",
+          asked_at: ago(2), decided_at: null, answer_option_labels: [],
+          prompts: [{ header: "Command approval", question: "Run the fixture?", options: ["Allow once"], multi_select: false, allow_other: false, secret: false }],
+        },
+        {
+          id: "q-unknown", thread_id: "w9", worker_thread_id: "w9", task_id: "T9", state: "pending",
+          asked_at: ago(3), decided_at: null, answer_option_labels: [],
+          prompts: [{ header: "Other", question: "Proceed?", options: ["Yes"], multi_select: false, allow_other: false, secret: false }],
+        },
+      ],
+    };
+    installFetch((url) => (url === "/api/crew/threads/lead/session" ? new Response(JSON.stringify(withQuestions), { status: 200 }) : null));
+    const user = userEvent.setup();
+    panel();
+    const section = await screen.findByRole("region", { name: "Questions" });
+    expect(within(section).getByText("Worker thread w9")).toBeInTheDocument();
+    expect(within(section).getByText("Task T9")).toBeInTheDocument();
+
+    await user.click(within(section).getByRole("button", { name: "Task T1" }));
+    expect(await screen.findByLabelText("Shared task Shared controls")).toBeInTheDocument();
+
+    await user.click(within(section).getByRole("button", { name: "Worker U2 · Builder" }));
+    expect(useUi.getState().panelTab).toBe("bot:U2");
   });
 });
