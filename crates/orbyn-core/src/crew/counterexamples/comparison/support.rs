@@ -99,8 +99,13 @@ pub(super) fn clean_candidate_id(id: &str) -> Result<String> {
 /// One repository-relative path used only to rank relevance and scope the saved rule.
 pub(super) fn clean_path(core: &Core, text: &str) -> Result<String> {
     let path = clean_text(core, text, 160, "a candidate path", false)?;
-    let path = path.trim_start_matches("./");
-    if path.starts_with('/') || path.split('/').any(|part| part == "..") {
+    // Normalize Windows separators before checking, so `..\\..\\x`, `C:\\x` and UNC paths cannot
+    // slip past a Unix-only check and become decision scopes.
+    let normalized = path.replace('\\', "/");
+    let path = normalized.trim_start_matches("./");
+    let drive = path.as_bytes().get(1) == Some(&b':');
+    if path.is_empty() || path.starts_with('/') || drive || path.split('/').any(|part| part == "..")
+    {
         return Err(CoreError::Invalid(
             "Candidate paths are repository-relative and cannot escape the repository.".into(),
         ));

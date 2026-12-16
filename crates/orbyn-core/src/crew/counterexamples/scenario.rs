@@ -235,7 +235,14 @@ impl Core {
                 }
                 Some(id)
             }
-            None => None,
+            None => {
+                if thread_id.is_some() {
+                    return Err(CoreError::Invalid(
+                        "A correction names the person's message in its thread.".into(),
+                    ));
+                }
+                None
+            }
         };
         let message_id = match &draft.message_id {
             Some(message_id) => {

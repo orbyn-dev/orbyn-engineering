@@ -64,36 +64,9 @@ async fn execute_schedule(
     }
     // The runner is allowlisted, but its observations still name only scenario items and known
     // phases: a malformed or modified runner cannot persist raw DOM or repository text.
-    let keys: Vec<&str> = scenario
-        .spec
-        .items
-        .iter()
-        .map(|item| item.key.as_str())
-        .collect();
-    let known_phase = |phase: &str| {
-        matches!(
-            phase,
-            "idle" | "loading" | "settling" | "switching" | "settled"
-        )
-    };
-    let malformed = response.samples.iter().any(|sample| {
-        !known_phase(&sample.phase)
-            || sample
-                .actions
-                .iter()
-                .any(|key| !keys.contains(&key.as_str()))
-            || [
-                sample.selected.as_deref(),
-                sample.detail.as_deref(),
-                sample.body.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|key| !keys.contains(&key))
-    });
-    if malformed {
+    if let Err(reason) = super::super::samples::validate_samples(scenario, &response.samples) {
         return Err(RunnerFailure {
-            reason: "The runner reported an item or phase that is not part of the scenario.".into(),
+            reason: reason.into(),
             timed_out: false,
         });
     }

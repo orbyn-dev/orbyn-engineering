@@ -22,8 +22,8 @@ in the engineering workspace. This document is the product contract once impleme
 - **Routes repair**: one repair owner and a different independent verifier; repeated failed repair
   attempts stop and escalate to the person.
 - **Presents decisions**: when two valid implementations differ observably, a paired replay and an
-  accessible text explanation let the person choose one, accept both, defer or dismiss. A choice
-  becomes a person-owned decision rule and a reusable scenario; defer or dismiss binds nothing.
+  accessible text explanation let the person choose one, accept both, defer or dismiss. Choosing
+  fix 1 or fix 2 becomes a person-owned decision rule; defer, dismiss and accept both bind nothing.
 
 ## Layers
 
@@ -45,15 +45,17 @@ selector, script, executable skill or model instruction:
   `issues.switch-identity.v1`. Each fixture has a digest the runner must report.
 - `items`: 2 to 4 synthetic items `{ key, label, title }`; keys are lower-case letters, digits, `-`
   or `_`; labels and titles are short display lines without control characters or secrets.
-- `rule`: `identity` (the selected row must match the visible detail heading, body and enabled
-  action targets on every frame) or `completion` (the requested item becomes visible; a loading
-  frame passes only when it shows no mismatched content).
+- `rule`: `identity` (the visible detail heading, visible body and enabled action targets must
+  agree on every frame, and the selected row must match the shown detail outside a loading
+  transition) or `completion` (the same frame checks, with the requested item visible at
+  completion). A loading frame passes only when it shows no mismatched content: a blank panel, or
+  the previous item clearly labelled with its own heading and no enabled actions.
 - `steps`: 1 to 8 allowlisted steps: open the surface, select an item, wait for an item. The first
   step opens the surface. `identity` needs two different selections; `completion` needs a
   selection and a wait for that item.
 - `cache`: `cold` or `warm`.
-- `source`: where it came from: an explicit correction (thread and optional selected message), an
-  accepted decision, or a manual person write.
+- `source`: where it came from: an explicit correction (a thread and the person's selected
+  message in it), an accepted decision, or a manual person write.
 
 Validation rejects hostile shapes: unknown fixtures, too many items or steps, unknown items,
 control characters, secrets and credentials. A selector-looking title is harmless text; the runner
@@ -62,7 +64,7 @@ never interprets scenario text as an instruction.
 Each scenario version has a canonical digest over format, fixture version and digest, title and
 spec. A revision appends version `n + 1` and marks version `n` superseded in one transaction;
 evidence binds the exact version and digest. A scenario names at most one source; a correction
-must name a thread in the project and a message that belongs to that thread. A manual write is
+must name a thread in the project and a person message that belongs to that thread. A manual write is
 active at once; a correction-derived proposal is created as a draft and stays provisional until a
 person accepts it. Scenarios become binding project policy only through the person-owned decision
 route; a scenario never promotes itself.
@@ -129,8 +131,9 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - A finding is created only for a failing run. Its identity is the scenario version and digest, not
   a run: rerunning the same scenario version while a finding is open, assigned, verifying or
   escalated updates nothing and preserves its repair attempts; a new failure after the finding was
-  verified or dismissed starts a new finding. The base version's failure is labelled pre-existing
-  when four-version evidence is available, not attributed to a bot.
+  verified or dismissed starts a new finding. On the comparison path a repeatable base failure is
+  classified `preExisting`, not attributed to a bot; a finding from a single run is not re-labelled
+  pre-existing yet.
 
 ## Findings and repair
 
@@ -143,8 +146,9 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - Not wired yet: an explicit unseen-variation verification run, an acting-verifier identity on the
   verification record, and an assignment digest. The Person routes remain the only writers.
 - Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
-- Evidence is redacted by default; raw captures are not retained unless explicitly kept. Deleting
-  a linked source invalidates dependent evidence and yields `needs replay`, never a stale pass.
+- Evidence is redacted by default; raw captures are not retained unless explicitly kept.
+  Invalidating findings when a linked decision or source is deleted (and marking them
+  `needs replay`) is not wired yet; deletion routes for scenarios/runs/findings do not exist.
 - A finding in a Chief thread is delivered as a persisted `crew.counterexample_finding` timeline
   event plus a plain fallback message; reopening or compacting the thread redraws the same card
   from the Local finding and run reads. The card hydrates the scenario version the finding
@@ -278,8 +282,9 @@ pair is relevant, no comparison is created.
   and identifies the comparison through `source_ref_id`, its setting key and its rationale;
   dedicated `counterexample_comparison` values need a migration that rebuilds those CHECK
   constraints and are a follow-up.
-- Early fixtures cover Reviews and Issues identity while switching, driven by a real browser
-  against a real local service and a stand-in forge. No generic screen recording is used.
+- The browser runner observes the Reviews identity fixture against a real local service and a
+  stand-in forge; Issues identity is a contract-level fixture only. No generic screen recording is
+  used.
 - The local environment cannot certify macOS WebView rendering; browser results certify the
   Chromium harness under its stated viewport and synthetic data only.
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or

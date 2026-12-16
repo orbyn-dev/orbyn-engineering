@@ -53,10 +53,11 @@ impl Core {
             .is_ok_and(|current| {
                 current.version == record.scenario_version
                     && current.digest == record.scenario_digest
+                    && current.status != ScenarioStatus::Retired
             });
         if !scenario_current {
             return Some(
-                "The scenario changed after this comparison. Replay it before choosing.".into(),
+                "The scenario changed or was retired after this comparison. Replay it before choosing.".into(),
             );
         }
         let revision = match cached_revision {
@@ -130,6 +131,11 @@ impl Core {
         if scenario.status == ScenarioStatus::Retired {
             return Err(CoreError::Invalid(
                 "A retired scenario cannot be compared. Revise it or create another.".into(),
+            ));
+        }
+        if scenario.status != ScenarioStatus::Active {
+            return Err(CoreError::Invalid(
+                "Accept the draft before comparing fixes.".into(),
             ));
         }
         let candidates = support::clean_candidates(self, &body.candidates)?;

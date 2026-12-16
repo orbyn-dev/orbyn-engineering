@@ -1,0 +1,219 @@
+use orbyn_contracts::{
+    ComparisonChoice, ComparisonDecideRequest, ScenarioDecision, ScenarioRunStart,
+};
+
+use super::*;
+
+#[tokio::test]
+async fn an_unstable_fix_withholds_the_question_and_no_rule_can_be_saved() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::UnstableA)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    let record = &view.comparison;
+    assert_eq!(record.state, ComparisonState::NoQuestion);
+    assert!(record.question.is_none());
+    let decision = record.decision.as_ref().expect("a decision report");
+    assert_eq!(decision.outcome, ComparisonDecisionOutcome::Inconclusive);
+    assert!(decision.question.is_none());
+    assert_eq!(
+        record.classification,
+        Some(ComparisonClassification::Inconclusive)
+    );
+    let a = record
+        .versions
+        .iter()
+        .find(|version| version.variant == ComparisonVariant::A)
+        .expect("A was observed");
+    assert_eq!(a.outcome, ScheduleOutcome::Pass);
+    assert_eq!(a.status, ComparisonVersionStatus::Inconclusive);
+    assert!(!view.can_choose && !view.can_accept_both && !view.can_defer && !view.can_dismiss);
+    let refused = core
+        .crew_counterexample_decide(
+            &project,
+            &record.id,
+            ComparisonDecideRequest {
+                digest: record.digest.clone(),
+                choice: ComparisonChoice::ChooseFix1,
+                reason: None,
+            },
+        )
+        .await;
+    assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+    let stored = core.store.counterexample_comparisons(&project).unwrap();
+    assert!(stored.iter().all(|comparison| comparison.answer.is_none()));
+}
+
+#[tokio::test]
+async fn a_malformed_variant_observation_is_inconclusive_and_never_persists_raw_prose() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::RawTextA)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    let record = &view.comparison;
+    assert_eq!(record.state, ComparisonState::Inconclusive);
+    assert!(record.question.is_none());
+    assert!(
+        record
+            .versions
+            .iter()
+            .all(|version| version.status == ComparisonVersionStatus::Inconclusive)
+    );
+    assert!(
+        record
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("not part of the scenario"))
+    );
+    let stored =
+        serde_json::to_string(&core.store.counterexample_comparisons(&project).unwrap()).unwrap();
+    assert!(!stored.contains("raw repository prose"), "{stored}");
+    assert!(
+        !stored.contains("raw repository prose in a comparison"),
+        "{stored}"
+    );
+    let project_view = core.crew_counterexample_project(&project).await.unwrap();
+    let serialized = serde_json::to_string(&project_view).unwrap();
+    assert!(!serialized.contains("raw repository prose"), "{serialized}");
+    assert!(
+        project_view
+            .comparisons
+            .iter()
+            .all(|view| view.comparison.answer.is_none())
+    );
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_draft_scenario_cannot_be_compared() {
+    let (_dir, core, project) = setup();
+    let draft_scenario = core
+        .crew_counterexample_create(&project, draft("Draft compare"), false)
+        .unwrap();
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::TwoValidFixes)));
+    let refused = core
+        .crew_counterexample_compare_start(&project, start_body(&draft_scenario))
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, CoreError::Invalid(_)), "{refused:?}");
+    assert!(
+        core.store
+            .counterexample_comparisons(&project)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+    assert!(
+        core.crew_counterexample_project(&project)
+            .await
+            .unwrap()
+            .comparisons
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn retiring_a_scenario_after_the_question_blocks_choosing_but_not_deferring() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::TwoValidFixes)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::AwaitingDecision);
+    let id = view.comparison.id.clone();
+    let digest = view.comparison.digest.clone();
+    core.crew_counterexample_retire(
+        &project,
+        &scenario.id,
+        ScenarioDecision {
+            digest: scenario.digest.clone(),
+        },
+    )
+    .unwrap();
+    let after = core
+        .crew_counterexample_comparison(&project, &id)
+        .await
+        .unwrap();
+    assert!(after.stale);
+    assert!(!after.can_choose && !after.can_accept_both);
+    assert!(after.can_defer && after.can_dismiss);
+    for choice in [ComparisonChoice::ChooseFix1, ComparisonChoice::AcceptBoth] {
+        let refused = core
+            .crew_counterexample_decide(
+                &project,
+                &id,
+                ComparisonDecideRequest {
+                    digest: digest.clone(),
+                    choice,
+                    reason: None,
+                },
+            )
+            .await;
+        assert!(matches!(refused, Err(CoreError::Stale(_))), "{refused:?}");
+    }
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+    let deferred = core
+        .crew_counterexample_decide(
+            &project,
+            &id,
+            ComparisonDecideRequest {
+                digest,
+                choice: ComparisonChoice::DecideLater,
+                reason: Some("Wait for a fresh scenario.".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(deferred.comparison.state, ComparisonState::Deferred);
+    assert!(
+        deferred
+            .comparison
+            .answer
+            .as_ref()
+            .is_some_and(|answer| answer.rule_decision_id.is_none())
+    );
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn one_live_experiment_per_project_blocks_a_second_comparison_and_a_run() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::Slow)));
+    let first = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    assert_eq!(first.comparison.state, ComparisonState::Running);
+    let second = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap_err();
+    assert!(matches!(second, CoreError::Invalid(_)), "{second:?}");
+    let run = core
+        .crew_counterexample_start(
+            &project,
+            &scenario.id,
+            ScenarioRunStart {
+                digest: scenario.digest.clone(),
+                thread_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(run, CoreError::Invalid(_)), "{run:?}");
+    let settled = wait_comparison(&core, &project, &first.comparison.id).await;
+    assert_eq!(settled.comparison.state, ComparisonState::NoQuestion);
+}

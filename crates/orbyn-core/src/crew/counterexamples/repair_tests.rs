@@ -385,6 +385,21 @@ async fn second_failed_verification_escalates_the_linked_crew_task_to_needs_you_
     assert_eq!(reassigned.state, FindingState::Assigned);
     assert_eq!(reassigned.attempts, 0);
     assert_eq!(reassigned.assignment.as_ref().unwrap().task_id, None);
+    // The superseded repair task is stopped, so the needs-you inbox no longer keeps a
+    // non-dismissible row for an owner the person replaced.
+    assert_eq!(
+        core.store.crew_task(&task_id).unwrap().unwrap().state,
+        "stopped"
+    );
+    assert!(
+        !core
+            .crew_needs_you()
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| item.id == task_id),
+        "the superseded repair should leave needs-you"
+    );
 
     // Re-assignment is refused while a dispatched task is still linked.
     insert_finding(

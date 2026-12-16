@@ -88,7 +88,7 @@ pub(crate) fn format_counterexample_context(
     let mut by_id: BTreeMap<&str, &CounterexampleFinding> = BTreeMap::new();
     for finding in findings.iter().filter(|finding| open_state(finding.state)) {
         let slot = by_id.entry(finding.id.as_str()).or_insert(finding);
-        if finding.updated_at > slot.updated_at {
+        if newer_finding(finding, slot) {
             *slot = finding;
         }
     }
@@ -182,6 +182,18 @@ pub(crate) fn format_counterexample_context(
     }
     out.push_str("</crew-counterexample>\n");
     out
+}
+
+/// RFC 3339 timestamps from `now()` have variable fractional width, so compare parsed instants
+/// rather than ASCII strings when de-duplicating a repeated finding id.
+fn newer_finding(candidate: &CounterexampleFinding, current: &CounterexampleFinding) -> bool {
+    let parse = |text: &str| {
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()
+    };
+    match (parse(&candidate.updated_at), parse(&current.updated_at)) {
+        (Some(candidate), Some(current)) => candidate > current,
+        _ => candidate.updated_at > current.updated_at,
+    }
 }
 
 impl Core {

@@ -17,6 +17,7 @@ use super::super::{RunnerFailure, ScenarioRunner, fixture_digest};
 use crate::{Core, CoreConfig, crew::fixtures, error::CoreError, testing::TempDir};
 
 mod decisions;
+mod safety;
 mod variants;
 
 pub(super) fn open(data: &Path) -> Arc<Core> {
@@ -267,6 +268,12 @@ pub(super) enum Mode {
     Policy,
     ErrorCombined,
     UnstableCombined,
+    /// A passes its first replay and then fails every fresh repeat; B stays a valid labelled loading fix.
+    UnstableA,
+    /// A reports raw repository prose where only scenario item keys are allowed.
+    RawTextA,
+    /// Every slot passes, after a short delay so a live comparison can be observed.
+    Slow,
     MismatchPlain,
 }
 
@@ -354,6 +361,13 @@ impl VariantRunner {
                 "combined" if call == 1 => Frames::Mismatch,
                 _ => Frames::Pass,
             },
+            Mode::UnstableA => match slot {
+                "a" if call > 1 => Frames::Mismatch,
+                "b" => Frames::Labelled,
+                _ => Frames::Pass,
+            },
+            Mode::RawTextA => Frames::Pass,
+            Mode::Slow => Frames::Pass,
             Mode::ErrorCombined => Frames::Pass,
             Mode::MismatchPlain => match slot {
                 "plain" => Frames::Mismatch,
@@ -391,6 +405,9 @@ impl ScenarioRunner for VariantRunner {
             *entry += 1;
             *entry
         };
+        if matches!(self.mode, Mode::Slow) && call == 1 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
         if matches!(self.mode, Mode::ErrorCombined) && slot == "combined" {
             return Err(RunnerFailure {
                 reason: "The combined build did not start.".into(),
@@ -415,8 +432,28 @@ impl ScenarioRunner for VariantRunner {
             fixture_digest: self.fixture_digest.clone(),
             error: None,
             completed: true,
-            samples: self.frames(slot, first, target, call),
+            samples: if matches!(self.mode, Mode::RawTextA) && slot == "a" {
+                hostile_samples()
+            } else {
+                self.frames(slot, first, target, call)
+            },
             duration_ms: 12,
         })
     }
+}
+
+/// What a malformed or modified variant runner might send: repository prose where only a
+/// scenario item key is allowed. The comparison path must reject it before judging or persisting.
+fn hostile_samples() -> Vec<CounterexampleSample> {
+    vec![CounterexampleSample {
+        seq: 0,
+        t_ms: 0,
+        phase: "settled".into(),
+        selected: Some("old".into()),
+        detail: Some("old".into()),
+        body: Some("raw repository prose in a comparison".into()),
+        actions: vec!["raw repository prose".into()],
+        loading: false,
+        completed: true,
+    }]
 }

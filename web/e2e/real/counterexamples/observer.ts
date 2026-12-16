@@ -303,11 +303,15 @@ export function installFrameObserver(config?: ObserverConfig): void {
         : "body " + quote(body) + " does not match detail " + quote(detail));
     }
     const strayActions = detail === undefined ? actions : actions.filter((target) => target !== detail);
-    if (strayActions.length > 0) {
+    // Enabled actions while another row is selected are an action mismatch even during loading.
+    const wrongOwnerActions = actions.length > 0 && sample.selected !== undefined && detail !== undefined && sample.selected !== detail;
+    if (strayActions.length > 0 || wrongOwnerActions) {
       kinds.push("actionMismatch");
       reasons.push(detail === undefined
         ? "enabled action targets [" + strayActions.join(", ") + "] while the detail names no item"
-        : "enabled action targets [" + strayActions.join(", ") + "] do not match detail " + quote(detail));
+        : wrongOwnerActions
+          ? "enabled actions for " + quote(detail) + " while " + quote(sample.selected) + " is selected"
+          : "enabled action targets [" + strayActions.join(", ") + "] do not match detail " + quote(detail));
     }
     if (!sample.loading && sample.selected !== undefined && detail !== undefined && sample.selected !== detail) {
       kinds.push("detailMismatch");

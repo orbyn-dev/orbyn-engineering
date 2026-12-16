@@ -16,7 +16,8 @@ wire! {
 pub enum FindingState {
     /// Reproducible failure; no repair owner assigned yet.
     Open,
-    /// One repair owner is assigned; the verifier checks the unchanged scenario and an unseen variation.
+    /// One repair owner and a different independent verifier are assigned; the Person `verify` route
+    /// records a verdict from a passing run of the same scenario version finished after the assignment.
     Assigned,
     /// The repair was delivered and is being verified.
     Verifying,
@@ -61,8 +62,8 @@ pub struct CounterexampleFinding {
     /// The scenario digest the finding's run was admitted for.
     pub scenario_digest: String,
     pub run_id: String,
-    /// Stable identity digest of this finding (project, scenario version, scenario digest and run);
-    /// a person's decision or verification names it so a stale action is refused.
+    /// Stable identity digest of this finding (project, scenario version and scenario digest, not a
+    /// run); a person's decision or verification names it so a conflicting action is refused.
     pub digest: String,
     pub title: String,
     pub state: FindingState,

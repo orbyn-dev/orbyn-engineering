@@ -500,3 +500,32 @@ fn visible_trace_orders_by_sequence_and_folds_repeats() {
         vec!["a".to_owned(), "b".to_owned()]
     );
 }
+
+#[test]
+fn overlong_visible_traces_are_inconclusive_instead_of_an_unbounded_question() {
+    let spec = simple_spec();
+    let schedule = switch_schedule();
+    let mut frames = Vec::new();
+    let mut seq = 0u32;
+    // Both a blank panel and the previous item clearly labelled pass while loading; alternating
+    // them creates many distinct visible states without a rule violation.
+    for _ in 0..70 {
+        frames.push(blank_loading(seq, u64::from(seq) * 16, NEW));
+        seq += 1;
+        frames.push(labeled_loading(seq, u64::from(seq) * 16, NEW, OLD));
+        seq += 1;
+    }
+    frames.push(completed(seq, u64::from(seq) * 16, NEW));
+    let first = FixRun {
+        label: "Blank while loading".into(),
+        observation: Observation::completed(frames),
+    };
+    let second = FixRun {
+        label: "Keep #41, labelled".into(),
+        observation: Observation::completed(vec![blank_loading(0, 0, NEW), completed(1, 100, NEW)]),
+    };
+    let report = decision_needed(&spec, &schedule, &first, &second);
+    assert_eq!(report.outcome, DecisionOutcome::Inconclusive);
+    assert!(report.question.is_none());
+    assert!(report.reason.contains("bounded"), "{}", report.reason);
+}

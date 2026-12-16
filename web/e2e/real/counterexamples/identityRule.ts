@@ -51,6 +51,7 @@ const quote = (value: string | undefined): string => (value === undefined ? "non
 /** Same classifier as the observer's in-page `classify`, so observer and judge violations match. */
 export function classifySample(sample: CounterexampleSample): { kind: IdentityViolationKind; kinds: IdentityViolationKind[]; message: string } | null {
   const actions = sample.actions;
+  const selected = sample.selected;
   const detail = sample.detail;
   const body = sample.body;
   const reasons: string[] = [];
@@ -62,11 +63,17 @@ export function classifySample(sample: CounterexampleSample): { kind: IdentityVi
       : "body " + quote(body) + " does not match detail " + quote(detail));
   }
   const strayActions = detail === undefined ? actions : actions.filter((target) => target !== detail);
-  if (strayActions.length > 0) {
+  // Enabled actions while another row is selected are an action mismatch even during a loading
+  // transition: a loading frame passes only when the previous item is labelled and its actions are
+  // off, matching the production judge.
+  const wrongOwnerActions = actions.length > 0 && selected !== undefined && detail !== undefined && selected !== detail;
+  if (strayActions.length > 0 || wrongOwnerActions) {
     kinds.push("actionMismatch");
     reasons.push(detail === undefined
       ? "enabled action targets [" + strayActions.join(", ") + "] while the detail names no item"
-      : "enabled action targets [" + strayActions.join(", ") + "] do not match detail " + quote(detail));
+      : wrongOwnerActions
+        ? "enabled actions for " + quote(detail) + " while " + quote(selected) + " is selected"
+        : "enabled action targets [" + strayActions.join(", ") + "] do not match detail " + quote(detail));
   }
   if (!sample.loading && sample.selected !== undefined && detail !== undefined && sample.selected !== detail) {
     kinds.push("detailMismatch");
@@ -98,7 +105,14 @@ export function judgeIdentity(samples: readonly CounterexampleSample[], options:
     violations.push(violation);
     if (earliest === null) earliest = { sample, violation };
   }
-  const completed = samples.some((sample) => sample.completed && (target === null || sample.selected === target));
+  // Completion needs the requested item as selected row, detail heading and body, not only a
+  // completed flag on the selected row; this matches the production judge.
+  const completed = samples.some((sample) =>
+    sample.completed &&
+    sample.detail !== undefined &&
+    sample.selected === sample.detail &&
+    sample.body === sample.selected &&
+    (target === null || sample.selected === target));
   const mutationBoundaryViolations = violations.filter((violation) => mutationSet.has(violation.seq)).length;
   const frameBoundaryViolations = violations.length - mutationBoundaryViolations;
   const evidenceClass: IdentityVerdict["evidenceClass"] = violations.length === 0 ? "none" : frameBoundaryViolations > 0 ? "frame-boundary" : "mutation-only";

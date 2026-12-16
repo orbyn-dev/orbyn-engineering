@@ -11,13 +11,13 @@ use std::time::Duration;
 use orbyn_contracts::{
     AgUiEvent, ComparisonCandidate, ComparisonClassification, ComparisonState, ComparisonVariant,
     ComparisonVersionResult, CounterexampleComparison, CounterexampleSample,
-    CounterexampleScenario, RunnerIdentity, RunnerRequest, RunnerVariant,
+    CounterexampleScenario, RunnerIdentity, RunnerRequest, RunnerVariant, ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
-    DecisionOutcome as EngineDecisionOutcome, FixRun, FourVersion, Observation,
-    ScenarioSpec as EngineSpec, Schedule, ScheduleResult, Stability, Terminal,
-    Version as EngineVersion, VersionResult as EngineVersionResult, compare_versions,
-    decision_needed, judge,
+    DecisionOutcome as EngineDecisionOutcome, DecisionReport as EngineDecisionReport, FixRun,
+    FourVersion, Observation, ScenarioSpec as EngineSpec, Schedule, ScheduleResult, Stability,
+    Terminal, Version as EngineVersion, VersionResult as EngineVersionResult,
+    VersionStatus as EngineVersionStatus, compare_versions, decision_needed, judge,
 };
 use serde_json::json;
 use tokio::sync::watch;
@@ -90,6 +90,12 @@ async fn observe_variant(
     if !support::runner_identity_still(&response, expected) {
         return Err(RunnerFailure {
             reason: "The runner changed during the comparison.".into(),
+            timed_out: false,
+        });
+    }
+    if let Err(reason) = super::super::samples::validate_samples(scenario, &response.samples) {
+        return Err(RunnerFailure {
+            reason: reason.into(),
             timed_out: false,
         });
     }
@@ -248,6 +254,7 @@ impl Core {
             .is_ok_and(|current| {
                 current.version == record.scenario_version
                     && current.digest == record.scenario_digest
+                    && current.status != ScenarioStatus::Retired
             });
         let trusted = self.counterexample_access(&record.project_id).is_ok();
         let complete = results.iter().all(Option::is_some)
@@ -294,7 +301,20 @@ impl Core {
                 label: plan.b.label.clone(),
                 observation: observations[2].clone().expect("B was observed"),
             };
-            let decision_report = decision_needed(&plan.spec, &plan.schedule, &fix_a, &fix_b);
+            let first_decision = decision_needed(&plan.spec, &plan.schedule, &fix_a, &fix_b);
+            // A fix that passed once but disagreed with its fresh repeats is not a valid fix;
+            // never ask the person to choose between unstable evidence or save a rule from it.
+            let stable_pair = comparison_report.statuses.a == EngineVersionStatus::Pass
+                && comparison_report.statuses.b == EngineVersionStatus::Pass;
+            let decision_report = if stable_pair {
+                first_decision
+            } else {
+                EngineDecisionReport {
+                    outcome: EngineDecisionOutcome::Inconclusive,
+                    reason: "At least one fix's fresh repeats disagreed with its first pass, so there is no stable pair to ask about.".into(),
+                    question: None,
+                }
+            };
             let needed = decision_report.outcome == EngineDecisionOutcome::Needed;
             let question = if needed {
                 match decision_report.question.as_ref() {
