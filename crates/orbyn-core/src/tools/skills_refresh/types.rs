@@ -8,6 +8,7 @@ use super::validate::ValidatedLibrary;
 
 pub const LIBRARY_CACHE_DIR: &str = "skill-library";
 pub(crate) const REVISIONS_DIR: &str = "revisions";
+pub(crate) const RETAINED_DIR: &str = "retained";
 pub(crate) const CURRENT_FILE: &str = "current.json";
 pub(crate) const STAGING_PREFIX: &str = ".staging-";
 pub(crate) const CURRENT_TMP_PREFIX: &str = "current.json.tmp-";

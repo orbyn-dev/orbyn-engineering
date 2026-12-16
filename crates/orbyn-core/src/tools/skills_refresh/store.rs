@@ -11,10 +11,11 @@ use crate::error::{CoreError, Result};
 use crate::project::workspace::remove_path_no_follow;
 use crate::util::new_id;
 
-use super::fetch::{SkillLibraryFetcher, fetcher_for};
+use super::fetch::{SkillLibraryFetcher, copy_tree, fetcher_for};
 use super::types::{
-    CURRENT_FILE, CURRENT_TMP_PREFIX, LIBRARY_CACHE_DIR, PersistedCurrent, REVISIONS_DIR,
-    STAGING_PREFIX, SkillLibraryCurrent, SkillLibraryRefresh, SkillLibraryRefreshOutcome, outcome,
+    CURRENT_FILE, CURRENT_TMP_PREFIX, LIBRARY_CACHE_DIR, PersistedCurrent, RETAINED_DIR,
+    REVISIONS_DIR, STAGING_PREFIX, SkillLibraryCurrent, SkillLibraryRefresh,
+    SkillLibraryRefreshOutcome, outcome,
 };
 use super::validate::{
     MANIFEST_NAME, MANIFEST_SCHEMA, Manifest, ValidatedLibrary, expected_digest_ok, valid_revision,
@@ -109,6 +110,49 @@ impl SkillLibraryStore {
                 .map(|current| current.revision.clone());
         }
         state.previous_revisions.get(&generation).cloned()
+    }
+
+    /// Keep a private copy of the workspace library for generation 0 pins before the
+    /// workspace root moves. A no-op once generation 0 already has its own root, and
+    /// when the workspace root is not present (there is nothing to preserve).
+    pub(crate) fn retain_workspace_generation(
+        &self,
+        workspace_root: &Path,
+        revision: Option<&str>,
+    ) -> Result<()> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.previous_roots.contains_key(&0) || !workspace_root.is_dir() {
+            return Ok(());
+        }
+        let retained = self
+            .cache_dir
+            .join(RETAINED_DIR)
+            .join(format!("generation-0-{}", new_id()));
+        copy_tree(workspace_root, &retained, true)?;
+        state.previous_roots.insert(0, retained);
+        if let Some(revision) = revision {
+            state.previous_revisions.insert(0, revision.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Forget the overlay and fall back to the workspace library. Used when a different
+    /// library is installed, adopted or reset; active pins cannot survive that move.
+    pub(crate) fn clear_overlay(&self) -> Result<()> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        remove_path_no_follow(&self.cache_dir.join(CURRENT_FILE))?;
+        remove_path_no_follow(&self.cache_dir.join(RETAINED_DIR))?;
+        state.generation = 0;
+        state.current = None;
+        state.previous_roots.clear();
+        state.previous_revisions.clear();
+        Ok(())
     }
 
     /// Fetch, validate, deduplicate and publish a pinned revision.
@@ -496,7 +540,10 @@ fn recover(cache_dir: &Path, state: &mut State) -> Result<()> {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(STAGING_PREFIX) || name.starts_with(CURRENT_TMP_PREFIX) {
+        if name == RETAINED_DIR
+            || name.starts_with(STAGING_PREFIX)
+            || name.starts_with(CURRENT_TMP_PREFIX)
+        {
             let _ = remove_path_no_follow(&entry.path());
         }
     }
