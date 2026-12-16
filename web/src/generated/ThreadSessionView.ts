@@ -6,6 +6,7 @@ import type { SessionJob } from "./SessionJob";
 import type { SessionMonitoringRecord } from "./SessionMonitoringRecord";
 import type { SessionNotice } from "./SessionNotice";
 import type { SessionQuestion } from "./SessionQuestion";
+import type { SessionSkillInventory } from "./SessionSkillInventory";
 import type { SessionTask } from "./SessionTask";
 import type { SessionWorker } from "./SessionWorker";
 
@@ -41,4 +42,10 @@ deliverables?: Array<SessionDeliverable>, workers: Array<SessionWorker>, shared_
  * events on this thread, oldest first (bounded). Empty for threads that never delivered one;
  * this is the Chief-visible record of what reached its run context and what later resolved.
  */
-monitoring?: Array<SessionMonitoringRecord> | null, };
+monitoring?: Array<SessionMonitoringRecord> | null, 
+/**
+ * The selected thread's latest valid service-written `skill.inventory` change, metadata only:
+ * `origin:name` identities, omitted counts and completeness; never a skill body or description.
+ * Workers keep their own pins and normally have no such event.
+ */
+skill_inventory?: SessionSkillInventory | null, };
