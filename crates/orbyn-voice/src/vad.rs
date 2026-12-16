@@ -1,10 +1,7 @@
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
-use crate::models::ModelDirResolver;
+use crate::error::VoiceError;
+use crate::models::{ModelDirResolver, SILERO_VAD_PACK_ID, VoiceModelManifest};
 use crate::types::{VadState, VoiceConfig};
 
 /// Canonical filename for the Silero VAD v5 ONNX weights.
@@ -192,72 +189,31 @@ impl VadDetector for SileroVad {
 }
 
 fn resolve_and_verify_silero(resolver: &ModelDirResolver) -> Option<PathBuf> {
-    for dir in resolver.search_dirs() {
-        let candidate = dir.join(SILERO_VAD_MODEL_FILE);
-        if !candidate.is_file() {
-            continue;
+    let manifest = match VoiceModelManifest::load_embedded() {
+        Ok(manifest) => manifest,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "failed to load embedded voice model manifest; falling back to EnergyVad"
+            );
+            return None;
         }
-        if let Some(expected_sha) = lookup_manifest_sha256(&dir, SILERO_VAD_MODEL_FILE) {
-            match sha256_file_hex(&candidate) {
-                Ok(actual) if actual.eq_ignore_ascii_case(&expected_sha) => {
-                    return Some(candidate);
-                }
-                Ok(actual) => {
-                    tracing::warn!(
-                        path = %candidate.display(),
-                        expected = %expected_sha,
-                        actual = %actual,
-                        "Silero VAD checksum mismatch; falling back to EnergyVad"
-                    );
-                    return None;
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        path = %candidate.display(),
-                        error = %err,
-                        "failed to hash Silero VAD weights; falling back to EnergyVad"
-                    );
-                    return None;
-                }
-            }
-        }
-        return Some(candidate);
-    }
-    None
-}
+    };
 
-fn lookup_manifest_sha256(dir: &Path, filename: &str) -> Option<String> {
-    let manifest_path = dir.join("manifest.json");
-    let raw = std::fs::read_to_string(manifest_path).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let files = json.get("files")?.as_array()?;
-    for entry in files {
-        let name = entry.get("name").or_else(|| entry.get("path"))?.as_str()?;
-        if name == filename {
-            return entry.get("sha256")?.as_str().map(ToString::to_string);
+    match manifest.resolve_pack(SILERO_VAD_PACK_ID, resolver) {
+        Ok(verified) => verified
+            .file_by_role("vad")
+            .or_else(|| verified.files.first().map(|f| f.path.as_path()))
+            .map(Path::to_path_buf),
+        Err(VoiceError::ModelMissing { .. }) => None,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "Silero VAD verification failed; falling back to EnergyVad"
+            );
+            None
         }
     }
-    None
-}
-
-fn sha256_file_hex(path: &Path) -> std::io::Result<String> {
-    let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 8_192];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(hex, "{byte:02x}");
-    }
-    Ok(hex)
 }
 
 #[cfg(test)]
@@ -300,6 +256,24 @@ mod tests {
     fn silero_vad_falls_back_cleanly_when_model_missing() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let resolver = ModelDirResolver::new(Some(tmp.path().to_path_buf()));
+        let mut vad = SileroVad::new(0.05, 320, &resolver);
+
+        assert!(!vad.is_onnx_loaded());
+        assert!(vad.model_path().is_none());
+
+        let speech = FakeAudioSource::sine_wave_ms(440.0, 0.25, 160);
+        let d = vad.process_frame(&speech, 0);
+        assert_eq!(d.state, VadState::Speech);
+        assert!(d.speech_started);
+    }
+
+    #[test]
+    fn silero_vad_rejects_tampered_model_and_falls_back_to_energy_vad() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(tmp.path().join(SILERO_VAD_MODEL_FILE), b"tampered-weights")
+            .expect("write tampered model");
+        let resolver =
+            ModelDirResolver::with_overrides(Some(tmp.path().to_path_buf()), None, None, None);
         let mut vad = SileroVad::new(0.05, 320, &resolver);
 
         assert!(!vad.is_onnx_loaded());

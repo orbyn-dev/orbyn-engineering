@@ -97,8 +97,17 @@ impl TtsEngine for OsNativeTts {
                 });
             }
 
-            // Cancel any previous utterance before starting a new one.
-            self.stop()?;
+            let mut guard = self
+                .active_child
+                .lock()
+                .map_err(|_| VoiceError::Tts("TTS state lock poisoned".to_string()))?;
+
+            // Cancel and reap any previous utterance while holding the lock so concurrent
+            // speak()/stop() calls cannot leak or orphan a child process.
+            if let Some(mut previous) = guard.take() {
+                let _ = previous.kill();
+                let _ = previous.wait();
+            }
 
             let _ = locale;
             let mut command = Command::new("/usr/bin/say");
@@ -114,10 +123,6 @@ impl TtsEngine for OsNativeTts {
                 .spawn()
                 .map_err(|err| VoiceError::Tts(format!("failed to spawn /usr/bin/say: {err}")))?;
 
-            let mut guard = self
-                .active_child
-                .lock()
-                .map_err(|_| VoiceError::Tts("TTS state lock poisoned".to_string()))?;
             *guard = Some(child);
             Ok(())
         }

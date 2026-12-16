@@ -66,7 +66,9 @@ pub(super) fn spawn_driver<F>(
                             .state
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        state.last_transcript = Some(final_tx.text.clone());
+                        if state.session_id.as_deref() == Some(session_id.as_str()) {
+                            state.last_transcript = Some(final_tx.text.clone());
+                        }
                     }
                     let mut routed_thread_id = None;
                     let mut routed_turn_id = None;
@@ -109,7 +111,9 @@ pub(super) fn spawn_driver<F>(
                             .state
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        state.last_error = Some(message.clone());
+                        if state.session_id.as_deref() == Some(session_id.as_str()) {
+                            state.last_error = Some(message.clone());
+                        }
                     }
                     let _ = inner.events_tx.send(VoiceStreamEvent {
                         session_id: session_id.clone(),
@@ -138,7 +142,9 @@ pub(super) fn spawn_driver<F>(
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.last_error = Some(message.clone());
+                if state.session_id.as_deref() == Some(session_id.as_str()) {
+                    state.last_error = Some(message.clone());
+                }
             }
             let _ = inner.events_tx.send(VoiceStreamEvent {
                 session_id: session_id.clone(),

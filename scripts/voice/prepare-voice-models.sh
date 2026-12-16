@@ -87,12 +87,16 @@ cleanup() {
 trap cleanup EXIT
 
 # Emit tab-separated rows: pack_id \t relative_path \t url \t expected_sha256
-PACK_ROWS="$(python3 - "${MANIFEST_PATH}" "${INCLUDE_BILINGUAL}" <<'PY'
+PACK_ROWS="$(python3 - "${MANIFEST_PATH}" "${INCLUDE_BILINGUAL}" "${DEST_DIR}" <<'PY'
 import json
+import os
+import re
 import sys
 
 manifest_path = sys.argv[1]
 include_bilingual = sys.argv[2] == "1"
+dest_dir = os.path.realpath(sys.argv[3])
+sha256_re = re.compile(r"^[0-9a-f]{64}$")
 
 with open(manifest_path, "r", encoding="utf-8") as fh:
     data = json.load(fh)
@@ -107,7 +111,38 @@ for pack in data.get("packs", []):
     if not is_default and not (include_bilingual and pack_id == "sherpa-zipformer-bilingual-zh-en-int8"):
         continue
     for f in pack.get("files", []):
-        print("\t".join([pack_id, f["relative_path"], f["url"], f["sha256"].lower()]))
+        rel_path = f.get("relative_path", "")
+        if (
+            not isinstance(rel_path, str)
+            or not rel_path
+            or "\\" in rel_path
+            or rel_path.startswith("/")
+            or "\n" in rel_path
+            or "\r" in rel_path
+            or "\t" in rel_path
+        ):
+            sys.stderr.write(f"Error: invalid relative_path for {pack_id}: {rel_path!r}\n")
+            sys.exit(1)
+        parts = rel_path.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            sys.stderr.write(f"Error: unsafe relative_path for {pack_id}: {rel_path!r}\n")
+            sys.exit(1)
+        resolved = os.path.realpath(os.path.join(dest_dir, rel_path))
+        if os.path.commonpath([dest_dir, resolved]) != dest_dir or resolved == dest_dir:
+            sys.stderr.write(f"Error: relative_path escapes dest_dir for {pack_id}: {rel_path!r}\n")
+            sys.exit(1)
+
+        url = f.get("url", "")
+        if not isinstance(url, str) or not url.startswith("https://") or any(c in url for c in ("\n", "\r", "\t")):
+            sys.stderr.write(f"Error: invalid https url for {pack_id}/{rel_path}: {url!r}\n")
+            sys.exit(1)
+
+        sha256 = f.get("sha256", "")
+        if not isinstance(sha256, str) or not sha256_re.match(sha256):
+            sys.stderr.write(f"Error: invalid lowercase hex sha256 for {pack_id}/{rel_path}: {sha256!r}\n")
+            sys.exit(1)
+
+        print("\t".join([pack_id, rel_path, url, sha256]))
 PY
 )"
 
@@ -146,7 +181,7 @@ while IFS=$'\t' read -r pack_id rel_path url expected_sha; do
   mkdir -p "$(dirname "${target_path}")"
   staged_path="${TMP_DIR}/$(basename "${rel_path}").part"
   echo "[fetch] ${pack_id}: ${rel_path}"
-  curl -fL --retry 3 --retry-delay 2 --progress-bar "${url}" -o "${staged_path}"
+  curl --proto '=https' -fL --retry 3 --retry-delay 2 --progress-bar "${url}" -o "${staged_path}"
 
   actual_sha="$(sha256_of "${staged_path}")"
   if [[ "${actual_sha}" != "${expected_sha}" ]]; then
