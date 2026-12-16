@@ -55,13 +55,13 @@ if (process.argv.includes("--capabilities")) {
   process.exit(0);
 }
 
-let payload;
+// The core sends one RunnerRequest JSON on stdin (the wrapper adds nothing around it).
+let request = null;
 try {
-  payload = JSON.parse(readFileSync(0, "utf8"));
+  request = JSON.parse(readFileSync(0, "utf8"));
 } catch {
   // Not a JSON request: the guard below answers a protocol failure.
 }
-const request = payload?.request ?? null;
 const fixtureDigest = FIXTURES.find((one) => one.fixture === request?.fixture)?.digest ?? "";
 const runner = { name: NAME, version: VERSION, digest: capabilities.digest };
 function failure(error) {
