@@ -291,4 +291,21 @@ impl Core {
             (!crate::agents::selection::is_empty(&remembered)).then_some(remembered);
         Ok(models)
     }
+
+    /// The engine's models plus on-demand variant options for the selected/allowed models. A
+    /// model beyond the catalog-wide probe cap is probed when it is selected; only accepted
+    /// values are offered, and the notes explain a discovered, absent or failed probe for a
+    /// behavior readback. Unprobed models still offer no variant rather than a generic list.
+    pub async fn engine_models_for(
+        &self,
+        id: &str,
+        models: &[Option<&str>],
+    ) -> Result<(orbyn_contracts::EngineModels, Vec<String>)> {
+        let mut catalog = self.engine_models(id, false).await?;
+        let notes = self
+            .engines
+            .probe_models_into(id, &mut catalog, models)
+            .await;
+        Ok((catalog, notes))
+    }
 }

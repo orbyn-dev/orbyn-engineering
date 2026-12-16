@@ -1,12 +1,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{EngineFeedbackReceipt, EngineFeedbackRequest, EngineModels, ModelSelection};
+use orbyn_contracts::{
+    EngineFeedbackReceipt, EngineFeedbackRequest, EngineModels, ModelOption, ModelSelection,
+};
 
 use super::super::catalog_cache::Entry;
 use super::super::{EngineManager, lock};
 use crate::agents::driver::ModelCatalog;
-use crate::error::Result;
+use crate::agents::selection::EFFORT;
+use crate::error::{CoreError, Result};
 
 const MODELS_TTL: Duration = Duration::from_secs(5 * 60);
 /// How often an engine's catalog key is compared. Reading it starts processes.
@@ -19,6 +22,16 @@ pub(in crate::agents::engines) const MODELS_MAX_AGE: Duration = Duration::from_s
 /// A stand-in list is kept only long enough not to start a process per read.
 const MODELS_RETRY: Duration = Duration::from_secs(30);
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long an on-demand variant probe is reused for its connection and model.
+const VARIANT_PROBE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Most on-demand results kept; the oldest is dropped when full.
+const VARIANT_PROBES_MAX: usize = 256;
+/// Longest one on-demand probe may take.
+const VARIANT_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Most selected/allowed models one catalog read probes on demand.
+pub(in crate::agents::engines) const VARIANT_PROBES_PER_READ: usize = 8;
+/// Total time one catalog read may spend on on-demand probes.
+const VARIANT_PROBES_BUDGET: Duration = Duration::from_secs(25);
 
 pub(in crate::agents::engines) struct CachedModels {
     pub(in crate::agents::engines) checked: Instant,
@@ -57,6 +70,187 @@ impl EngineManager {
 
     pub fn set_notify(&self, notify: &crate::util::swr::Notify) {
         self.model_reads.set_notify(notify.clone());
+    }
+
+    /// The engine's catalog plus on-demand variant options for the selected/allowed models. A
+    /// model beyond the catalog-wide probe cap gets probed here when it is the one being read,
+    /// resolved or validated; unprobed models still offer no variant rather than a generic list.
+    pub async fn models_for(
+        self: &Arc<Self>,
+        id: &str,
+        models: &[Option<&str>],
+    ) -> Result<EngineModels> {
+        let mut catalog = self.models(id, false).await?;
+        self.probe_models_into(id, &mut catalog, models).await;
+        Ok(catalog)
+    }
+
+    /// Probes one model's options on demand (for example an ACP selected model beyond the
+    /// catalog probe cap). Results are cached per connection and model, one probe runs at a
+    /// time, and an accepted variant list is merged into the cached catalogs so later reads and
+    /// checks see the same answer. A failed probe is not cached and is reported to the caller.
+    pub async fn probe_model_options(
+        &self,
+        engine: &str,
+        model: &str,
+    ) -> Result<Option<ModelOption>> {
+        let key = (engine.to_owned(), model.to_owned());
+        if let Some(cached) = self.cached_variant(&key) {
+            return Ok(cached);
+        }
+        let _gate = self.probe_gate.lock().await;
+        if let Some(cached) = self.cached_variant(&key) {
+            return Ok(cached);
+        }
+        let driver = self.driver(engine)?;
+        let probe =
+            tokio::time::timeout(VARIANT_PROBE_TIMEOUT, driver.probe_model_options(model)).await;
+        let option = match probe {
+            Ok(Ok(option)) => option,
+            Ok(Err(error)) => return Err(error),
+            Err(_) => {
+                return Err(CoreError::EngineUnavailable(format!(
+                    "The engine did not answer the variant probe for {model} in time."
+                )));
+            }
+        };
+        self.store_variant(&key, option.clone());
+        self.merge_cached_variant(engine, model, option.as_ref())
+            .await;
+        Ok(option)
+    }
+
+    /// Probes the selected/allowed models that still have no variant options in `catalog`.
+    /// Returns short readback notes for behavior views: what was probed on demand, or why no
+    /// variant is offered. Unlisted models are not probed, and the bounded budget/order keeps
+    /// the first requested model from being starved by later ones.
+    pub async fn probe_models_into(
+        &self,
+        engine: &str,
+        catalog: &mut EngineModels,
+        models: &[Option<&str>],
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        // Only OpenCode's ACP path has model-specific variants to discover on demand; every
+        // other engine keeps the catalog-wide probe answer and its existing behavior notes.
+        let Ok(driver) = self.driver(engine) else {
+            return notes;
+        };
+        if driver.family() != "opencode" {
+            return notes;
+        }
+        let mut candidates: Vec<String> = Vec::new();
+        for model in models.iter().flatten() {
+            let model = model.trim();
+            if !model.is_empty() && !candidates.iter().any(|seen| seen == model) {
+                candidates.push(model.to_owned());
+            }
+        }
+        if let Some(default) = catalog
+            .models
+            .iter()
+            .find(|model| model.is_default)
+            .or_else(|| catalog.models.first())
+            .map(|model| model.id.clone())
+            && !candidates.contains(&default)
+        {
+            candidates.push(default);
+        }
+        let deadline = Instant::now() + VARIANT_PROBES_BUDGET;
+        let mut probes = 0;
+        for model in candidates {
+            if probes >= VARIANT_PROBES_PER_READ {
+                break;
+            }
+            let Some(known) = catalog.models.iter().find(|known| known.id == model) else {
+                continue;
+            };
+            if known.options.iter().any(|option| option.id == EFFORT) {
+                // A cached probe means this variant list was discovered on demand rather
+                // than by the catalog-wide probe; say so in the behavior readback.
+                if self
+                    .cached_variant(&(engine.to_owned(), model.clone()))
+                    .is_some()
+                {
+                    notes.push(format!(
+                        "Variant options for {model} were discovered on demand for this selected model."
+                    ));
+                }
+                continue;
+            }
+            probes += 1;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                notes.push(format!(
+                    "Variant options for {model} were not probed in time; no variant is offered."
+                ));
+                break;
+            }
+            match tokio::time::timeout(remaining, self.probe_model_options(engine, &model)).await {
+                Ok(Ok(Some(option))) => {
+                    merge_variant(catalog, &model, Some(&option));
+                    notes.push(format!(
+                        "Variant options for {model} were discovered on demand for this selected model."
+                    ));
+                }
+                Ok(Ok(None)) => {
+                    merge_variant(catalog, &model, None);
+                    notes.push(format!(
+                        "No variant is offered for {model}: the engine accepted none."
+                    ));
+                }
+                Ok(Err(error)) => notes.push(format!(
+                    "Variant options for {model} could not be retrieved ({}); no variant is offered.",
+                    error.public_message()
+                )),
+                Err(_) => {
+                    notes.push(format!(
+                        "Variant options for {model} were not probed in time; no variant is offered."
+                    ));
+                    break;
+                }
+            }
+        }
+        notes
+    }
+
+    fn cached_variant(&self, key: &(String, String)) -> Option<Option<ModelOption>> {
+        let mut cache = lock(&self.variant_probes);
+        cache.retain(|_, (_, at)| at.elapsed() < VARIANT_PROBE_TTL);
+        cache.get(key).map(|(option, _)| option.clone())
+    }
+
+    fn store_variant(&self, key: &(String, String), option: Option<ModelOption>) {
+        let mut cache = lock(&self.variant_probes);
+        if cache.len() >= VARIANT_PROBES_MAX && !cache.contains_key(key) {
+            let oldest = cache
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(key.clone(), (option, Instant::now()));
+    }
+
+    /// Merges a probed variant option into the known list, the models cache and the SWR
+    /// answer, so a later read or a sync preflight uses the variants discovered here.
+    async fn merge_cached_variant(&self, engine: &str, model: &str, option: Option<&ModelOption>) {
+        {
+            let mut cache = self.models.lock().await;
+            if let Some(cached) = cache.get_mut(engine) {
+                merge_variant(&mut cached.models, model, option);
+            }
+        }
+        if let Some(known) = lock(&self.known_models).get_mut(engine) {
+            merge_variant(known, model, option);
+        }
+        let key = crate::util::swr::key(&[engine]);
+        if let Some(mut current) = self.model_reads.peek(&key) {
+            merge_variant(&mut current, model, option);
+            self.model_reads.put(&key, current);
+        }
     }
 
     pub(in crate::agents::engines) async fn read_models(
@@ -169,10 +363,48 @@ impl EngineManager {
     /// Refuses what the last good list says the model does not offer, without
     /// waiting on an engine. With no list yet, the run's own start checks it.
     pub fn check_selection(&self, engine: &str, selection: &ModelSelection) -> Result<()> {
-        match lock(&self.known_models).get(engine) {
-            Some(catalog) => crate::agents::selection::check(catalog, selection),
-            None => Ok(()),
+        let Some(mut catalog) = lock(&self.known_models).get(engine).cloned() else {
+            return Ok(());
+        };
+        // A variant probe run on demand (for a selected model beyond the catalog cap) also
+        // answers a sync preflight that cannot wait on the engine.
+        let model = selection
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("default"))
+            .map(str::to_owned)
+            .or_else(|| {
+                catalog
+                    .models
+                    .iter()
+                    .find(|model| model.is_default)
+                    .or_else(|| catalog.models.first())
+                    .map(|model| model.id.clone())
+            });
+        if let Some(model) = model {
+            let cached = self.cached_variant(&(engine.to_owned(), model.clone()));
+            if let Some(option) = cached.as_ref() {
+                merge_variant(&mut catalog, &model, option.as_ref());
+            }
+            // An OpenCode model beyond the catalog probe cap can have no variant list yet;
+            // a sync preflight must not deny its effort before an on-demand probe ran. The
+            // turn's own ACP session validates the value and fails with the engine's error
+            // (never a substitute) if the model rejects it.
+            let unprobed = cached.is_none()
+                && catalog.models.iter().any(|known| {
+                    known.id == model && !known.options.iter().any(|o| o.id == EFFORT)
+                });
+            let opencode = self
+                .driver(engine)
+                .is_ok_and(|driver| driver.family() == "opencode");
+            if unprobed && opencode && selection.effort.is_some() {
+                let mut deferred = selection.clone();
+                deferred.effort = None;
+                return crate::agents::selection::check(&catalog, &deferred);
+            }
         }
+        crate::agents::selection::check(&catalog, selection)
     }
 
     /// The last good list an engine gave, without waiting on it. `None` means it has
@@ -190,6 +422,18 @@ fn empty_catalog() -> ModelCatalog {
     ModelCatalog {
         source: "none",
         ..ModelCatalog::default()
+    }
+}
+
+/// Replaces a model's probed effort option in a catalog (`None` removes it: the model accepted
+/// no variant). Other options of the model are kept.
+fn merge_variant(catalog: &mut EngineModels, model: &str, option: Option<&ModelOption>) {
+    let Some(known) = catalog.models.iter_mut().find(|known| known.id == model) else {
+        return;
+    };
+    known.options.retain(|existing| existing.id != EFFORT);
+    if let Some(option) = option {
+        known.options.push(option.clone());
     }
 }
 

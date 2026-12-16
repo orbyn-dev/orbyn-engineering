@@ -684,8 +684,20 @@ maps OpenCode's session `effort` config option to the canonical Variant control 
 through `session/set_config_option`; because OpenCode advertises one generic effort list for
 every model and rejects the values a model does not have (`effort not found`), the model probe
 tries each advertised value in the throwaway session and offers only the ones the model
-accepted (a model beyond the 24-model probe cap offers no variant rather than the generic
-list). An engine rejection fails the turn with its error; no variant is silently substituted.
+accepted. The catalog-wide probe covers the first 24 models; a selected or allowed model
+beyond that cap is probed on demand by the behavior read/write/resolve paths and by turn and
+selection checks, so selecting it still yields its real variant list. On-demand results are
+cached per connection and model (10-minute TTL, 256 entries, one probe at a time, at most 20
+seconds per probe and 8 models/25 seconds per read) and merged into the cached catalog and
+sync preflight answer; they are cleared when the engine set, update or sign-in changes. A
+model that has not been probed still offers no variant rather than the generic list, and a
+model with no accepted variants offers none. Behavior and resolve notes name a variant list
+discovered on demand, no accepted variants, or a probe that could not be retrieved; all of
+those leave no variant offered. An engine rejection fails the turn with its error; no variant
+is silently substituted. A sync preflight that cannot wait on the engine validates a cached
+on-demand answer; for an OpenCode model beyond the probe cap that has not been probed yet, the
+effort is deferred to the turn's ACP session, which rejects an unsupported value, rather than
+being denied as unavailable.
 OpenCode and Codex are the providers with a native endpoint override; for every other provider
 `server_url` remains a declared binding endpoint only. An endpoint written only
 inside environment variables is not detected as an endpoint change.
