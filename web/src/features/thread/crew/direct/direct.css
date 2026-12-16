@@ -280,3 +280,49 @@
   gap: 6px;
   padding: 6px 14px 10px;
 }
+
+/* Addressed quote from a bot reply: a chip beside the draft, matching the Crew quote design. */
+.quote-chip {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 8px 6px 10px;
+  border-left: 3px solid var(--color-blue);
+  background: var(--color-sunken);
+  border-radius: 0 8px 8px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.quote-chip > div { min-width: 0; flex: 1 1 auto; }
+.quote-chip b { display: block; font-size: 12px; }
+.quote-chip small { color: var(--color-muted); }
+.quote-chip button {
+  flex: none;
+  min-width: 24px;
+  justify-content: center;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.quote-chip button:hover { background: var(--color-rowHover); color: var(--color-text); }
+.quote-chip button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+
+/* The honest quote refusal: shown beside the reply or composer; the draft is unchanged. */
+.crew-quote-error {
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--color-dangerBorder);
+  border-radius: var(--radius-sm);
+  background: var(--color-dangerSoft);
+  color: var(--color-dangerText);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.crew-rcard > .crew-quote-error { margin: 0 12px 8px; }
+.crew-direct-footer-actions + .crew-quote-error { margin: 0 14px 10px; }

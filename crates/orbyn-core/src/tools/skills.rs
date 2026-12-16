@@ -18,6 +18,9 @@ use crate::store::Store;
 use crate::tools::local_skills::{LocalSkill, LocalSkillWrite, LocalSkills};
 use crate::tools::skills_index::{SkillIndex, SkillIndexStore, SkillOrigin, discovery, search_all};
 use crate::tools::skills_pin::{PinnedSkill, RunSkills, SkillPinStore};
+use crate::tools::skills_refresh::{
+    SkillLibraryRefresh, SkillLibraryRefreshOutcome, SkillLibraryStore,
+};
 
 mod inventory;
 mod load;
@@ -53,6 +56,8 @@ pub struct SkillService {
     pins: SkillPinStore,
     /// The last inventory each thread saw, for one revision-change notice.
     inventory_seen: Mutex<HashMap<String, SeenInventory>>,
+    /// Published skill library revisions; when empty the workspace library is used.
+    revisions: SkillLibraryStore,
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +113,7 @@ pub fn route_is_native(supported: &[SkillDelivery], links_ok: bool) -> bool {
 impl SkillService {
     pub fn new(store: Arc<Store>, workspace: Arc<Workspace>, data_dir: PathBuf) -> Self {
         let local = LocalSkills::new(&data_dir, store.clone());
+        let revisions = SkillLibraryStore::open(&data_dir);
         Self {
             store,
             workspace,
@@ -115,15 +121,28 @@ impl SkillService {
             index: SkillIndexStore::new(),
             pins: SkillPinStore::new(),
             inventory_seen: Mutex::new(HashMap::new()),
+            revisions,
         }
     }
 
     fn library_root(&self) -> Result<Option<PathBuf>> {
+        if let Some(root) = self.revisions.current_root() {
+            return Ok(Some(root));
+        }
         match self.workspace.root() {
             Ok(root) => Ok(Some(root)),
             Err(CoreError::WorkspaceRequired) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Fetch, validate and publish a pinned skill library revision. New assignments read
+    /// the published revision; existing pins keep reading the generation they started on.
+    pub async fn refresh_library(
+        &self,
+        request: SkillLibraryRefresh,
+    ) -> Result<SkillLibraryRefreshOutcome> {
+        self.revisions.refresh(request).await
     }
 
     /// The current validated index snapshot, built outside the chat render path.
@@ -147,7 +166,7 @@ impl SkillService {
     }
 
     pub async fn status(&self) -> Result<SkillPackStatus> {
-        let Ok(root) = self.workspace.root() else {
+        let Ok(Some(root)) = self.library_root() else {
             return Ok(SkillPackStatus {
                 version: String::new(),
                 digest: String::new(),
@@ -156,7 +175,10 @@ impl SkillService {
                 skills: Vec::new(),
             });
         };
-        let (revision, dirty) = self.workspace.identity().await?;
+        let (revision, dirty) = match self.revisions.current() {
+            Some(current) => (current.revision, false),
+            None => self.workspace.identity().await?,
+        };
         let skills = self.catalog()?;
         let enabled = default_selection(&skills);
         let short: String = revision.chars().take(12).collect();
@@ -212,7 +234,7 @@ impl SkillService {
     }
 
     pub fn route(&self, supported: &[SkillDelivery], profile: Option<&str>) -> Result<SkillRoute> {
-        let root = self.workspace.root()?;
+        let root = self.library_root()?.ok_or(CoreError::WorkspaceRequired)?;
         Ok(SkillRoute {
             native: route_is_native(supported, native_skills_available(&root)),
             selection: self.selection(profile)?,

@@ -239,7 +239,8 @@ impl SkillService {
         if !library_holds && self.local.contains(name) {
             return self.local.read(name, file).map(|text| (text, "device"));
         }
-        let root = canonicalize(&self.workspace.root()?.join("skills").join(name))
+        let library_root = self.library_root()?.ok_or(CoreError::WorkspaceRequired)?;
+        let root = canonicalize(&library_root.join("skills").join(name))
             .map_err(|_| CoreError::NotFound(format!("skill {name}")))?;
         let path = canonicalize(&root.join(relative))
             .map_err(|_| CoreError::NotFound("skill file".into()))?;

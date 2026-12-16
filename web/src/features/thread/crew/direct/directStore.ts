@@ -11,6 +11,19 @@ export interface DirectFailure {
   reason: string | null;
   /** same-id retries the durable record (declined or an unanswered request); new-id sends a fresh message. */
   retry: "same-id" | "new-id";
+  /** The typed draft of a quoted send, so a failed/retried quote restores text without duplicating the quote block. */
+  typed?: string;
+}
+
+/** One quoted bot reply attached to a bot's direct draft; the author is the replied-to bot, the key names the target. */
+export interface DirectQuote {
+  authorId: string;
+  authorName: string;
+  authorRole: string | null;
+  /** Reply timestamp (ISO); displayed as local HH:MM and never assumed current. */
+  at: string;
+  /** One-line excerpt of the reply, already bounded by the quote helper. */
+  text: string;
 }
 
 interface DirectStoreState {
@@ -18,13 +31,16 @@ interface DirectStoreState {
   failures: Record<string, DirectFailure[]>;
   /** In-progress edits of queued messages, keyed by durable message id. */
   queueEdits: Record<string, string>;
+  /** Quoted replies, keyed by project + parent thread + recipient + target bot (not a typed-text key). */
+  quotes: Record<string, DirectQuote>;
 }
 
 /**
  * Versioned localStorage key for this viewer's direct/bot composer drafts and failed sends. Each
  * entry keeps the full isolation key (project, parent thread, recipient, bot, worker session,
  * attempt), so restoring never leaks a draft to another thread, bot, session or recipient.
- * Optional e entries keep an in-progress edit of a queued message under its durable message id.
+ * Optional e entries keep an in-progress edit of a queued message under its durable message id; optional q
+ * entries keep one quoted bot reply beside that bot's direct draft (project, parent thread, recipient, bot).
  */
 export const DIRECT_DRAFT_STORE_KEY = "orbyn.crew.directDrafts.v1";
 const STORE_VERSION = 1;
@@ -35,6 +51,8 @@ const MAX_REASON = 400;
 const MAX_CLIENT_ID = 120;
 const MAX_FAILURES_PER_KEY = 20;
 const MAX_STORED_BYTES = 512_000;
+const MAX_QUOTE_TEXT = 4_000;
+const MAX_QUOTE_FIELD = 200;
 
 const ACTIONS: readonly DirectBotAction[] = ["send", "queue", "steer", "continue"];
 const STATUSES: readonly DirectFailure["status"][] = ["declined", "uncertain", "error"];
@@ -42,9 +60,11 @@ const RETRIES: readonly DirectFailure["retry"][] = ["same-id", "new-id"];
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
-const state: DirectStoreState = { drafts: {}, failures: {}, queueEdits: {} };
+const state: DirectStoreState = { drafts: {}, failures: {}, queueEdits: {}, quotes: {} };
 const listeners = new Set<() => void>();
 const EMPTY_FAILURES: readonly DirectFailure[] = [];
+/** Transient focus requests for a bot's direct composer after a quote lands; never persisted. */
+const focusRequests = new Map<string, number>();
 let loaded = false;
 
 function emit(): void {
@@ -95,6 +115,8 @@ function readFailure(raw: unknown): DirectFailure | null {
   if (!isAction(entry.action) || !isStatus(entry.status) || !isRetry(entry.retry)) return null;
   const reason = entry.reason;
   if (!(reason === null || (typeof reason === "string" && reason.length <= MAX_REASON))) return null;
+  const typed = entry.typed;
+  if (!(typed === undefined || textFits(typed))) return null;
   return {
     key: entry.key,
     clientMessageId: entry.clientMessageId,
@@ -103,6 +125,26 @@ function readFailure(raw: unknown): DirectFailure | null {
     status: entry.status,
     reason,
     retry: entry.retry,
+    ...(typed === undefined ? {} : { typed }),
+  };
+}
+
+const fieldFits = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max && !CONTROL.test(value);
+
+/** Reads one stored quote; anything not in the expected shape is dropped, never repaired. */
+function readQuote(raw: unknown): DirectQuote | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  if (!fieldFits(entry.authorId, MAX_QUOTE_FIELD) || !fieldFits(entry.authorName, MAX_QUOTE_FIELD)) return null;
+  if (!(entry.authorRole === null || (entry.authorRole === undefined || fieldFits(entry.authorRole, MAX_QUOTE_FIELD)))) return null;
+  if (!fieldFits(entry.at, MAX_QUOTE_FIELD) || !textFits(entry.text) || entry.text === "" || entry.text.length > MAX_QUOTE_TEXT) return null;
+  return {
+    authorId: entry.authorId,
+    authorName: entry.authorName,
+    authorRole: entry.authorRole ?? null,
+    at: entry.at,
+    text: entry.text,
   };
 }
 
@@ -149,6 +191,18 @@ function load(): void {
       }
       for (const key of keys.slice(0, Math.max(0, keys.length - MAX_KEYS))) delete state.failures[key];
     }
+    const quotes = (data as { q?: unknown }).q;
+    if (typeof quotes === "object" && quotes !== null && !Array.isArray(quotes)) {
+      const keys: string[] = [];
+      for (const [key, value] of Object.entries(quotes)) {
+        if (!keyFits(key)) continue;
+        const quote = readQuote(value);
+        if (!quote) continue;
+        state.quotes[key] = quote;
+        keys.push(key);
+      }
+      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_KEYS))) delete state.quotes[key];
+    }
   } catch {
     // Not JSON: discard.
   }
@@ -173,7 +227,12 @@ function save(): void {
     if (kept.length > 0) failures[key] = kept;
   }
   for (const key of Object.keys(failures).slice(0, Math.max(0, Object.keys(failures).length - MAX_KEYS))) delete failures[key];
-  const encode = () => JSON.stringify({ v: STORE_VERSION, d: drafts, f: failures, e: edits });
+  const quotes: Record<string, DirectQuote> = {};
+  for (const [key, quote] of Object.entries(state.quotes)) {
+    if (keyFits(key) && readQuote(quote)) quotes[key] = quote;
+  }
+  for (const key of Object.keys(quotes).slice(0, Math.max(0, Object.keys(quotes).length - MAX_KEYS))) delete quotes[key];
+  const encode = () => JSON.stringify({ v: STORE_VERSION, d: drafts, f: failures, e: edits, q: quotes });
   let text = encode();
   const draftKeys = Object.keys(drafts);
   while (text.length > MAX_STORED_BYTES && draftKeys.length > 0) {
@@ -190,7 +249,12 @@ function save(): void {
     delete failures[failureKeys.shift() as string];
     text = encode();
   }
-  const empty = Object.keys(drafts).length === 0 && Object.keys(failures).length === 0 && Object.keys(edits).length === 0;
+  const quoteKeys = Object.keys(quotes);
+  while (text.length > MAX_STORED_BYTES && quoteKeys.length > 0) {
+    delete quotes[quoteKeys.shift() as string];
+    text = encode();
+  }
+  const empty = Object.keys(drafts).length === 0 && Object.keys(failures).length === 0 && Object.keys(edits).length === 0 && Object.keys(quotes).length === 0;
   storage.write(empty ? null : text);
 }
 
@@ -268,6 +332,8 @@ export function clearDirectStoreForTest(): void {
   for (const key of Object.keys(state.drafts)) delete state.drafts[key];
   for (const key of Object.keys(state.failures)) delete state.failures[key];
   for (const key of Object.keys(state.queueEdits)) delete state.queueEdits[key];
+  for (const key of Object.keys(state.quotes)) delete state.quotes[key];
+  focusRequests.clear();
   storage.write(null);
   loaded = true;
   emit();
@@ -278,9 +344,55 @@ export function reloadDirectStoreForTest(): void {
   for (const key of Object.keys(state.drafts)) delete state.drafts[key];
   for (const key of Object.keys(state.failures)) delete state.failures[key];
   for (const key of Object.keys(state.queueEdits)) delete state.queueEdits[key];
+  for (const key of Object.keys(state.quotes)) delete state.quotes[key];
   loaded = false;
   load();
   emit();
+}
+
+/** The quote kept beside one bot's direct draft, or null. */
+export function getDirectQuote(key: string): DirectQuote | null {
+  load();
+  return state.quotes[key] ?? null;
+}
+
+/** Keeps or clears one addressed quote beside its draft; the typed draft itself is untouched. */
+export function setDirectQuote(key: string, quote: DirectQuote | null): void {
+  load();
+  if (quote === null) {
+    if (!(key in state.quotes)) return;
+    delete state.quotes[key];
+  } else {
+    if (!keyFits(key) || !readQuote(quote)) return;
+    const current = state.quotes[key];
+    if (current && current.authorId === quote.authorId && current.authorName === quote.authorName
+      && current.authorRole === quote.authorRole && current.at === quote.at && current.text === quote.text) return;
+    state.quotes[key] = quote;
+  }
+  save();
+  emit();
+}
+
+export function useDirectQuote(key: string): [DirectQuote | null, (quote: DirectQuote | null) => void] {
+  const value = useSyncExternalStore(subscribe, () => getDirectQuote(key), () => getDirectQuote(key));
+  return [value, (quote: DirectQuote | null) => setDirectQuote(key, quote)];
+}
+
+/** Transient focus handoff: after a quote lands, that bot's direct composer takes focus (never on load). */
+export function directFocusKey(parentThreadId: string, botId: string): string {
+  return parentThreadId + "|focus|" + botId;
+}
+
+export function requestDirectComposerFocus(parentThreadId: string, botId: string): void {
+  if (!keyFits(parentThreadId) || !keyFits(botId)) return;
+  const key = directFocusKey(parentThreadId, botId);
+  focusRequests.set(key, (focusRequests.get(key) ?? 0) + 1);
+  emit();
+}
+
+export function useDirectComposerFocus(parentThreadId: string, botId: string): number {
+  const key = directFocusKey(parentThreadId, botId);
+  return useSyncExternalStore(subscribe, () => focusRequests.get(key) ?? 0, () => 0);
 }
 
 export function useDirectDraft(key: string): [string, (text: string) => void] {
