@@ -200,4 +200,108 @@ impl BotDrainScheduler {
         });
         items
     }
+
+    /// The queued item `task_id` while it is still waiting in `(thread_id, bot_id)`'s FIFO queue.
+    /// Never returns the active item: once a task started it is no longer editable or removable here.
+    pub fn peek_queued_item(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        task_id: &str,
+    ) -> Option<BotQueueItem> {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        sessions
+            .get(&(thread_id.to_owned(), bot_id.to_owned()))
+            .and_then(|session| {
+                session
+                    .queue
+                    .iter()
+                    .find(|item| item.task_id == task_id)
+                    .cloned()
+            })
+    }
+
+    /// Edits the prompt of `task_id` only while it is still waiting in the FIFO queue. The active
+    /// item (anything already acquiring, executing, paused or compacting) and another session's
+    /// queue are never touched. The persisted row is rewritten with the item and the session
+    /// snapshot after the edit is returned.
+    pub fn edit_queued_prompt(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        task_id: &str,
+        prompt: &str,
+    ) -> Result<Vec<BotDrainSnapshot>> {
+        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let session = sessions
+            .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+            .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
+        if session
+            .active_item
+            .as_ref()
+            .is_some_and(|item| item.task_id == task_id)
+        {
+            return Err(CoreError::CrewTaskBusy(
+                "the bot already started this task".into(),
+            ));
+        }
+        let Some(index) = session
+            .queue
+            .iter()
+            .position(|item| item.task_id == task_id)
+        else {
+            return Err(CoreError::NotFound(format!("queued task {task_id}")));
+        };
+        let mut updated = session.queue[index].clone();
+        updated.prompt = prompt.to_owned();
+        if let Some(store) = &self.store
+            && !store.update_crew_bot_queue_item(&updated)?
+        {
+            return Err(CoreError::CrewTaskBusy(
+                "the queued task is no longer waiting in the store".into(),
+            ));
+        }
+        session.queue[index] = updated;
+        Ok(vec![session.snapshot()])
+    }
+
+    /// Removes `task_id` only while it is still waiting in the FIFO queue, so it never starts.
+    /// The active item and another session's queue are never touched; a task that already started
+    /// is refused. The persisted row is deleted and the session snapshot after the removal is
+    /// returned.
+    pub fn remove_queued_item(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        task_id: &str,
+    ) -> Result<Vec<BotDrainSnapshot>> {
+        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let session = sessions
+            .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+            .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
+        if session
+            .active_item
+            .as_ref()
+            .is_some_and(|item| item.task_id == task_id)
+        {
+            return Err(CoreError::CrewTaskBusy(
+                "the bot already started this task".into(),
+            ));
+        }
+        if !session.queue.iter().any(|item| item.task_id == task_id) {
+            return Err(CoreError::NotFound(format!("queued task {task_id}")));
+        }
+        if let Some(store) = &self.store {
+            store.remove_crew_bot_queue_item(task_id)?;
+        }
+        session.queue.retain(|item| item.task_id != task_id);
+        if session.active_item.is_none() {
+            session.state = if session.queue.is_empty() {
+                BotSessionState::Dormant
+            } else {
+                BotSessionState::Queued
+            };
+        }
+        Ok(vec![session.snapshot()])
+    }
 }
