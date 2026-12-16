@@ -94,6 +94,9 @@ pub struct Core {
     /// instance is a new driver on every lookup.
     pub(crate) tool_probes:
         Mutex<std::collections::HashMap<String, Arc<crate::agents::tools_report::ToolsProbe>>>,
+    /// Shared provider readiness records: one probe in flight per engine, late account answers
+    /// discarded. Served to every picker and Crew setup from the same answer.
+    pub(crate) readiness: Mutex<crate::agents::readiness::ReadinessLedger>,
     /// Fences a cleanup pass (write) from thread creation that makes a worktree (read).
     /// Lock order: creation takes the read side and never awaits the write side; a pass
     /// takes the write side for its whole pass and never creates a thread.
@@ -317,6 +320,7 @@ impl Core {
             }),
             tool_lists: Mutex::new(Default::default()),
             tool_probes: Mutex::new(Default::default()),
+            readiness: Mutex::new(Default::default()),
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,

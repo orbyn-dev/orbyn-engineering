@@ -6,12 +6,15 @@
 use std::collections::HashMap;
 
 use orbyn_contracts::{
-    AuthState, CompatibilityStatus, EngineCapabilities, EngineModels, EngineStartIssueKind,
-    EngineStatus, ProviderReadiness, ReadinessAction, ReadinessEvidence, ReadinessRoleCapabilities,
-    ReadinessRuntime, ReadinessStage, ReadinessStageStatus, ReadinessStep, RuntimeSource,
+    AuthState, CompatibilityStatus, EngineCapabilities, EngineControlMatrix, EngineModels,
+    EngineStartIssueKind, EngineStatus, EngineTier, ProviderReadiness, ReadinessAction,
+    ReadinessEvidence, ReadinessRoleCapabilities, ReadinessRuntime, ReadinessStage,
+    ReadinessStageStatus, ReadinessStep, RuntimeSource,
 };
 
 use crate::agents::engines::known::known_engine;
+use crate::app::Core;
+use crate::error::Result;
 
 /// Where an engine runtime comes from. DeepSeek is bundled in the Orbyn package; every
 /// other engine is an external program the person manages.
@@ -430,6 +433,89 @@ impl ReadinessLedger {
     }
 }
 
+/// Whether the model discovery that just ran proves the runtime can start a session. ACP model
+/// discovery opens a throwaway session in a temp folder with no prompt and closes it; a good
+/// engine answer that listed models therefore confirms session start for an ACP agent. Other
+/// families read models without starting a session, so they stay `None` (Unknown).
+fn session_started(status: &EngineStatus, models: Option<&EngineModels>) -> Option<bool> {
+    let listed = models.is_some_and(|models| {
+        models.source == "engine"
+            && !models.fallback
+            && models.error.is_none()
+            && !models.models.is_empty()
+    });
+    (status.tier == EngineTier::Acp && listed).then_some(true)
+}
+
+fn lock_ledger(
+    mutex: &std::sync::Mutex<ReadinessLedger>,
+) -> std::sync::MutexGuard<'_, ReadinessLedger> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Core {
+    /// The capability matrix for the live registry plus the known engine catalog. Read-only;
+    /// never starts a process or sends a prompt.
+    pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {
+        let statuses = self.engines.statuses(false).await?;
+        Ok(crate::agents::capabilities::capability_matrix(&statuses))
+    }
+
+    /// The shared readiness record for one engine. One probe is in flight per engine; a late
+    /// probe for an older account generation is discarded by the ledger. Discovery uses the
+    /// existing status and model list only, so it sends no prompt and no paid model traffic.
+    pub async fn engine_readiness(&self, id: &str, refresh: bool) -> Result<ProviderReadiness> {
+        self.engines.driver(id)?;
+        let current = lock_ledger(&self.readiness).record(id).cloned();
+        if !refresh && let Some(record) = current.as_ref() {
+            return Ok(record.clone());
+        }
+        let generation = lock_ledger(&self.readiness).begin_probe(id);
+        let Some(generation) = generation else {
+            // A probe is already running for this engine. Return the shared record when one is
+            // published; otherwise build from the same cached facts without starting a second
+            // probe or publishing over the in-flight answer.
+            if let Some(record) = current {
+                return Ok(record);
+            }
+            let generation = lock_ledger(&self.readiness).generation(id);
+            return self.build_readiness(id, refresh, generation).await;
+        };
+        match self.build_readiness(id, refresh, generation).await {
+            Ok(record) => {
+                lock_ledger(&self.readiness).publish(record.clone());
+                Ok(record)
+            }
+            Err(error) => {
+                lock_ledger(&self.readiness).abandon_probe(id);
+                Err(error)
+            }
+        }
+    }
+
+    async fn build_readiness(
+        &self,
+        id: &str,
+        refresh: bool,
+        generation: u64,
+    ) -> Result<ProviderReadiness> {
+        let status = self.engines.status(id).await?;
+        let models = self.engine_models(id, refresh).await.ok();
+        let started = session_started(&status, models.as_ref());
+        let probed_at = crate::util::now();
+        Ok(provider_readiness_with(
+            &status,
+            models.as_ref(),
+            started,
+            generation,
+            "local",
+            &probed_at,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -734,5 +820,19 @@ mod tests {
     #[test]
     fn engine_tier_is_read_from_the_status_contract() {
         assert_eq!(status(json!({})).tier, EngineTier::Native);
+    }
+
+    #[test]
+    fn acp_session_probe_counts_as_session_startable_only_from_a_good_model_list() {
+        let acp = status(json!({ "id": "gemini", "name": "Gemini", "tier": "acp" }));
+        let good = models(&["m"]);
+        assert_eq!(session_started(&acp, Some(&good)), Some(true));
+        let mut fallback = models(&["m"]);
+        fallback.fallback = true;
+        assert_eq!(session_started(&acp, Some(&fallback)), None);
+        let no_models = models(&[]);
+        assert_eq!(session_started(&acp, Some(&no_models)), None);
+        let native = status(json!({}));
+        assert_eq!(session_started(&native, Some(&good)), None);
     }
 }
