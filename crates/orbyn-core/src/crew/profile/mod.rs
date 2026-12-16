@@ -9,6 +9,7 @@ mod models;
 mod prober;
 mod readiness;
 mod reviewer;
+pub mod selection;
 mod store;
 mod validation;
 
@@ -23,5 +24,6 @@ use models::{bot_effort_from_wire, resolve_proposed_bot_effort};
 pub use prober::SetupProber;
 pub(in crate::crew) use readiness::goal_roster_readiness;
 pub use reviewer::{ReviewerSetupError, resolve_reviewer_bot};
+pub use selection::{legacy_label, migrate_legacy_selection};
 pub use store::ProjectCrewStore;
 pub use validation::validate_profile_transition;

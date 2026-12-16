@@ -477,6 +477,14 @@ model list never claims it. Readiness reads the existing status and model list a
 no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight
 per engine and discards an answer for an older account generation.
 
+A Crew selection is stored as a versioned record (version 2) of opaque provider, model and
+effort ids with the identity fields its controls are keyed by: runtime version, host,
+profile, connection, backend, model and configuration generation. A legacy six-label
+effort migrates only when the exact provider and model advertise exactly one matching
+value; an unmatched or ambiguous label keeps its original and stores no effort, so the
+person replaces it before a run instead of it being silently remapped. Default means no
+explicit effort; Off and Minimal are never invented from a legacy label.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing
