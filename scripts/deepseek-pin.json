@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "product": "deepseek-harness",
+  "package": "@deepseek-ai/dsh",
+  "repository": "https://github.com/deepseek-ai/deepseek-harness",
+  "license": "MIT",
+  "active": "candidate",
+  "runtime": {
+    "directory": "deepseek",
+    "profile": "acp",
+    "entry": "lib/bin.js",
+    "nodeExecutable": "node/bin/node",
+    "manifest": "runtime.json",
+    "filesManifest": "runtime.files.sha256"
+  },
+  "pins": {
+    "candidate": {
+      "channel": "candidate",
+      "tag": "dsh-v0.3.0-rc.2",
+      "commit": "3c8592f5417a5cb74e52832ac656260f3a3b58ee",
+      "version": "0.3.0-rc.2",
+      "productionQualified": false,
+      "qualifiedAt": null,
+      "source": {
+        "format": "git-archive-tar.gz",
+        "archivePrefix": "deepseek-harness-3c8592f5417a5cb74e52832ac656260f3a3b58ee/",
+        "command": "git archive --format=tar.gz --prefix=deepseek-harness-3c8592f5417a5cb74e52832ac656260f3a3b58ee/ 3c8592f5417a5cb74e52832ac656260f3a3b58ee",
+        "bytes": 57011033,
+        "sha256": "3cc706002266ab6921a97a782bf275862ad4d9892a6ac0fcb39be8b9f48f8c7f"
+      },
+      "lockfile": {
+        "path": "pnpm-lock.yaml",
+        "sha256": "cdd22db56ec40d5f140c48276e0d5a5f5cc9cf9253bd8b6b79c08c4dea4a94cd"
+      },
+      "licenseFile": {
+        "path": "LICENSE",
+        "sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+      },
+      "noticesFile": {
+        "path": "THIRD_PARTY_NOTICES.md",
+        "sha256": "bfec7ef19267a374b551bdc66cdc8797d3eb8f887a1d75b91c4887657d55ed50"
+      },
+      "toolchain": {
+        "node": {
+          "engines": "^24.22.3 || >=26.13.1",
+          "build": "26.13.1",
+          "licenseSource": "https://nodejs.org/dist/v26.13.1/LICENSE"
+        },
+        "pnpm": {
+          "packageManager": "pnpm@11.28.5",
+          "build": "11.28.5"
+        }
+      },
+      "patches": [],
+      "notes": "Release candidate built from source; production pin is qualified separately. No local upstream patches."
+    },
+    "production": null
+  },
+  "upstreamCheck": {
+    "checkedAt": "2026-12-16",
+    "latestTag": "dsh-v0.3.0-rc.2",
+    "latestTagCommit": "3c8592f5417a5cb74e52832ac656260f3a3b58ee",
+    "master": "5cbf6b8d614020bb10f4c1343b0f26c61a40767f"
+  }
+}
