@@ -132,7 +132,7 @@ describe("Restore previous version", () => {
     expect(screen.getByText("No snapshot · nothing to restore")).toBeVisible();
     expect(restoreRequests()).toHaveLength(1);
     expect(mutations().filter((call) => call.path !== "/api/engines/codex/config/restore")).toEqual([]);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    await act(async () => { await new Promise((resolve) => queueMicrotask(() => resolve(undefined))); });
     expect(restoreRequests()).toHaveLength(1);
   });
 
@@ -201,7 +201,7 @@ describe("Restore previous version", () => {
     expect(screen.getByText("Previous version · snapshot available")).toBeVisible();
     expect(restoreRequests()).toHaveLength(1);
     expect(mutations().filter((call) => call.path !== "/api/engines/codex/config/restore")).toEqual([]);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    await act(async () => { await new Promise((resolve) => queueMicrotask(() => resolve(undefined))); });
     expect(restoreRequests()).toHaveLength(1);
   });
 
