@@ -3850,7 +3850,14 @@ head) and `acceptance_checks` (configured project checks for a check step). Jobs
 reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
 preview; a recorded log path makes output available without keeping raw output. A handoff
 carries `attempt_id`. Explicit selected deliverables are not modelled yet: no store records a
-person's final-file selection, so the view does not invent one.
+person's final-file selection, so the view does not invent one. Context-source rows: the view
+reads the newest well-formed W4 `context.injection` event for the selected thread (`context`) and
+for each worker thread (`SessionWorker::context`) without merging the two. `SessionContext`
+carries the event time, schema, attempt id, engine, `context_sent`, `after_compaction`, instruction
+state/complete and omitted paths, restore names, and `SessionContextSource` rows (kind, name,
+origin, evidence level, version digest, bytes, count, included, unchanged, required names, note).
+Rows are metadata only, capped and redacted; a malformed record is ignored rather than partially
+reported, and no file body, prompt text or credential is read.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`

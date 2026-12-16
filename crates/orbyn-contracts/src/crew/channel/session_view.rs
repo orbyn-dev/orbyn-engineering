@@ -20,6 +20,11 @@ pub struct ThreadSessionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub goal_acceptance: Option<String>,
+    /// The selected thread's own latest context-injection record, when it made one. Workers carry
+    /// their own attempt's record; the two are never merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub context: Option<SessionContext>,
     pub workers: Vec<SessionWorker>,
     pub shared_tasks: Vec<SessionTask>,
     pub background_jobs: Vec<SessionJob>,
@@ -87,6 +92,73 @@ pub struct SessionPlanItem {
 }
 }
 
+wire! {
+/// One source recorded by a service-attested `context.injection` event. Metadata only: names,
+/// origins, digests, byte counts, evidence and restore flags; never file bodies or prompt text.
+pub struct SessionContextSource {
+    /// `instruction` | `context` | `brief` | `skills` | `provider` (as recorded).
+    pub kind: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub origin: Option<String>,
+    /// `available` | `selected` | `included_by_orbyn` | `confirmed_by_provider` | `unknown`.
+    pub evidence: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub included: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub unchanged: Option<bool>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub required: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub note: Option<String>,
+}
+}
+
+wire! {
+/// The latest service-attested context-injection record for one thread or worker attempt.
+pub struct SessionContext {
+    /// The injection event's time.
+    pub at: String,
+    pub schema: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub attempt_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub engine: Option<String>,
+    pub context_sent: bool,
+    pub after_compaction: bool,
+    /// Instruction discovery state (`complete`/`partial`/`unavailable`, as recorded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub instructions_state: Option<String>,
+    pub instructions_complete: bool,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub omitted: Vec<String>,
+    /// Names Orbyn re-sent after a compaction, when the record is a restore.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub required_restored: Vec<String>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<SessionContextSource>>")]
+    pub sources: Vec<SessionContextSource>,
+}
+}
 wire! {
 /// One worker under this thread: a delegated bot session or a goal attempt.
 pub struct SessionWorker {
@@ -169,6 +241,10 @@ pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub candidate_revision: Option<String>,
+    /// The worker thread's latest context-injection record, when it made one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub context: Option<SessionContext>,
 }
 }
 
