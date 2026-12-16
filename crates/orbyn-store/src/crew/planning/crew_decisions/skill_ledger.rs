@@ -4,9 +4,9 @@ use orbyn_contracts::{CrewRunSkillLedgerEntry, SkillReadState, SkillSatisfiedSta
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
+use super::Store;
 use super::{audit, check_trusted};
 use crate::error::{CoreError, Result};
-use super::Store;
 use crate::util::{new_id, now};
 
 impl Store {
