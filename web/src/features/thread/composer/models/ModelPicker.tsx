@@ -421,6 +421,13 @@ function ModelPopover({
         </div>
       </div>
       {actionError ? <p className="field-error model-path-error" role="alert">{actionError}</p> : null}
+      {visible.some(({ state }) => state == null) ? (
+        <section className="model-readiness-list" aria-label="Provider readiness">
+          {visible.filter(({ state }) => state == null).map(({ section }) => (
+            <ModelReadiness key={section.key} engine={section.engine.id} />
+          ))}
+        </section>
+      ) : null}
       <div className="model-list" data-above={more.above || undefined} data-below={more.below || undefined}>
         <div ref={list} id={listId} className="model-rows" role="listbox" aria-label="Models" onScroll={measure}>
           {visible.map(({ section, rows: groupRows, state }) => (
@@ -434,7 +441,6 @@ function ModelPopover({
                 <UnmanagedLabel engine={section.engine} />
                 <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
               </div>
-              {state ? null : <ModelReadiness engine={section.engine.id} />}
               {state ? (
                 state.kind === "gap" ? (
                   <PickerGapRow gap={state.gap} host={state.host} showChip />

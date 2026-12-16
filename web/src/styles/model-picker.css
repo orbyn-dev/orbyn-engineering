@@ -525,7 +525,52 @@ button.composer-control:hover:not(:disabled) {
   min-height: 0;
 }
 
-/* Provider readiness row in the picker (shared /api/engines/{id}/readiness record). */
+/* Provider readiness rows in the picker (shared /api/engines/{id}/readiness record).
+   Frames: picker-readiness, picker-readiness-recheck, picker-readiness-narrow (designs 92818f75). */
+.model-readiness-list {
+  display: grid;
+  gap: 4px;
+  padding: 0 8px 6px;
+}
+.model-readiness,
+.crew-setup-readiness {
+  flex-wrap: wrap;
+}
 .model-readiness {
-  margin: 2px 8px 6px;
+  margin: 0;
+}
+.model-readiness .eh-gap-text,
+.crew-setup-readiness .eh-gap-text {
+  flex: 1 1 14rem;
+}
+.model-readiness .eh-gap-end,
+.crew-setup-readiness .eh-gap-end {
+  max-width: 100%;
+}
+.readiness-error {
+  color: var(--color-amberSolid);
+}
+.readiness-spin {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: readiness-spin 0.8s linear infinite;
+}
+@keyframes readiness-spin {
+  to { transform: rotate(360deg); }
+}
+@media (max-width: 520px) {
+  .model-readiness .eh-gap-text,
+  .crew-setup-readiness .eh-gap-text {
+    flex-basis: 100%;
+  }
+  .model-readiness .eh-gap-end,
+  .crew-setup-readiness .eh-gap-end {
+    margin-left: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .readiness-spin { animation: none; }
 }
