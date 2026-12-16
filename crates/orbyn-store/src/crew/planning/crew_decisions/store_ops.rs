@@ -20,10 +20,7 @@ impl Store {
 
     /// Fail-closed read for deterministic task resolution: returns empty when the project
     /// does not exist, was removed, or is untrusted.
-    pub fn list_active_decisions_if_trusted(
-        &self,
-        project_id: &str,
-    ) -> Result<Vec<CrewDecision>> {
+    pub fn list_active_decisions_if_trusted(&self, project_id: &str) -> Result<Vec<CrewDecision>> {
         let conn = self.reader();
         let trusted: Option<(i64, Option<String>)> = conn
             .query_row(

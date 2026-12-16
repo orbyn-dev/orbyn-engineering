@@ -251,7 +251,8 @@ async fn a_limited_profile_does_not_get_a_local_skill() {
 async fn a_native_default_run_gets_a_plain_copy_of_each_local_skill() {
     let (dir, service) = fixture().await;
     seed_local(&dir, "redirect-checks", LOCAL_SKILL);
-    let release_notes = "---\nname: release-notes\ndescription: \"Write release notes.\"\n---\n\n# Release notes\n";
+    let release_notes =
+        "---\nname: release-notes\ndescription: \"Write release notes.\"\n---\n\n# Release notes\n";
     seed_local(&dir, "release-notes", release_notes);
     let view = dir.path().join("runs/run-1/skills-local-view");
     assert!(service.local_view(&native_route(), &view).unwrap());
@@ -361,7 +362,8 @@ async fn each_local_view_answers_the_current_device_area() {
     // The local skill goes away and another appears: the next run's copy holds only
     // what the device holds now, with no stale file left behind.
     std::fs::remove_dir_all(dir.path().join("data/skills-local/redirect-checks")).unwrap();
-    let release_notes = "---\nname: release-notes\ndescription: \"Write release notes.\"\n---\n\n# Release notes\n";
+    let release_notes =
+        "---\nname: release-notes\ndescription: \"Write release notes.\"\n---\n\n# Release notes\n";
     seed_local(&dir, "release-notes", release_notes);
     assert!(service.local_view(&native_route(), &view).unwrap());
     assert!(!view.join(".claude/skills/redirect-checks").exists());

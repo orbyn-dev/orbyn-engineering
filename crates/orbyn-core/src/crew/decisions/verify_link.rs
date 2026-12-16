@@ -1,16 +1,28 @@
-//! Bridges code-decided `crew/verify` gates and verified independent reviews to
+//! Bridges explicitly keyed, code-decided `crew/verify` gates to
 //! `crew_decision_evidence` for the exact tested commit SHA.
 
 use std::collections::HashSet;
 
-use orbyn_contracts::DecisionEvidenceCheckKind;
+use orbyn_contracts::{CheckKind, CheckOutcome, CrewCheck, DecisionEvidenceCheckKind, ResultCheck};
 
-use super::DecisionResolutionInput;
 use crate::app::Core;
 use crate::crew::verify::Judgement;
 use crate::store::CrewTask;
 
 impl Core {
+    // Review approval attests the whole batch without naming decision versions.
+    pub(in crate::crew) fn record_review_only(
+        &self,
+        lead: &str,
+        proof: crate::crew::channel_runner::VerifiedReview,
+    ) -> std::result::Result<(), String> {
+        self.crew
+            .channels
+            .record_verified_review(lead, proof)
+            .map_err(|err| err.public_message())?;
+        Ok(())
+    }
+
     pub(crate) fn store_and_link_gate(
         &self,
         task: &CrewTask,
@@ -42,136 +54,72 @@ impl Core {
             return;
         };
         self.link_skill_checks(&project_id, task, verdict);
-        let Ok(Some(brief)) = self.store.crew_brief(&task.id) else {
+        let Ok(Some(key)) = self.store.crew_answer_key(&task.id) else {
             return;
         };
-        let owned_paths: Vec<String> = brief
-            .files
-            .iter()
-            .map(|grant| grant.path.as_str().to_owned())
-            .collect();
-        let mut seen = HashSet::new();
-        let input = DecisionResolutionInput {
-            project_id: &project_id,
-            task_text: brief.outcome.as_str(),
-            owned_paths: &owned_paths,
-            impacted_symbols: &[],
-            current_revision: Some(verdict.commit.as_str()),
-        };
-        let Ok(resolution) = self.resolve_decisions_for_task(&input, &mut seen) else {
-            return;
-        };
-        if resolution.matches.is_empty() {
+        if key.brief.as_str() != task.id {
             return;
         }
-        let version_ids: Vec<String> = resolution
-            .matches
-            .into_iter()
-            .map(|m| m.version_id)
-            .collect();
-        let check_id = verdict
-            .failures
-            .first()
-            .map(|f| f.id.as_str())
-            .unwrap_or("crew_verify");
         let uri = format!("crew://task/{}/gate/{gate_id}", task.id);
-        if let Err(error) = self.record_verification_decision_evidence(
-            &project_id,
-            &version_ids,
-            check_id,
-            DecisionEvidenceCheckKind::ProjectTest,
-            verdict.commit.as_str(),
-            verdict.passed(),
-            Some(&uri),
-        ) {
-            tracing::debug!(
-                %error,
-                task_id = %task.id,
-                "could not link crew_verify gate evidence to project decisions"
-            );
-        }
-    }
-
-    pub(in crate::crew) fn record_review_and_link(
-        &self,
-        active: &crate::crew::channel_runner::ActiveChannelBotRun,
-        task_id: &str,
-        commit: &str,
-        proof: crate::crew::channel_runner::VerifiedReview,
-    ) -> std::result::Result<(), String> {
-        let review_id = proof.review_id().to_owned();
-        self.crew
-            .channels
-            .record_verified_review(&active.parent_thread_id, proof)
-            .map_err(|err| err.public_message())?;
-        self.link_review_decision_evidence(active, &review_id, task_id, commit);
-        Ok(())
-    }
-
-    pub(crate) fn link_review_decision_evidence(
-        &self,
-        active: &crate::crew::channel_runner::ActiveChannelBotRun,
-        review_id: &str,
-        task_id: &str,
-        commit: &str,
-    ) {
-        let project_id = active.project_id.as_str();
-        let owned_paths = &active.owned_paths;
-        if owned_paths.is_empty() {
-            return;
-        }
-        let mut seen = HashSet::new();
-        let input = DecisionResolutionInput {
-            project_id,
-            task_text: "",
-            owned_paths,
-            impacted_symbols: &[],
-            current_revision: Some(commit),
-        };
-        match self.resolve_decisions_for_task(&input, &mut seen) {
-            Ok(resolution) if !resolution.matches.is_empty() => {
-                let version_ids: Vec<String> = resolution
-                    .matches
-                    .into_iter()
-                    .map(|m| m.version_id)
-                    .collect();
-                let uri = format!("crew://review/{review_id}/task/{task_id}");
-                if let Err(error) = self.record_verification_decision_evidence(
-                    project_id,
-                    &version_ids,
-                    "independent_review",
-                    DecisionEvidenceCheckKind::ReviewVerdict,
-                    commit,
-                    true,
-                    Some(&uri),
-                ) {
-                    tracing::debug!(
-                        %error,
-                        review_id = %review_id,
-                        task = %task_id,
-                        "could not link independent review approval to project decisions"
-                    );
-                }
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::debug!(
-                    %error,
-                    review_id = %review_id,
-                    "could not resolve project decisions for verified review"
-                );
+        for check in &key.checks {
+            let Some((version, passed)) = bound_test(check, &key.checks, &verdict.checks) else {
+                continue;
+            };
+            if let Err(error) = self.record_verification_decision_evidence(
+                &project_id,
+                &[version.to_owned()],
+                check.id.as_str(),
+                DecisionEvidenceCheckKind::ProjectTest,
+                verdict.commit.as_str(),
+                passed,
+                Some(&uri),
+            ) {
+                tracing::debug!(%error, task_id = %task.id, "could not link decision test");
             }
         }
     }
 }
 
-/// A gate only speaks for the reporting worker's explicitly keyed obligations.
-/// Multiple revisions in one run cannot be attributed unambiguously.
-pub(super) fn obligation_ids(name: &str) -> Vec<String> {
+// A path match is planning context only. The protected answer key must name the
+// immutable version before execution. Neither a generic gate nor a review does.
+fn bound_test<'a>(
+    check: &'a CrewCheck,
+    key: &[CrewCheck],
+    results: &[ResultCheck],
+) -> Option<(&'a str, bool)> {
+    let version = check.id.as_str().strip_prefix("decision-")?;
+    if version.is_empty()
+        || check.kind != CheckKind::Test
+        || key.iter().filter(|c| c.id == check.id).count() != 1
+    {
+        return None;
+    }
+    let mut matches = results.iter().filter(|r| r.check == check.id);
+    let outcome = matches.next()?.outcome;
+    if matches.next().is_some() {
+        return None;
+    }
+    match outcome {
+        CheckOutcome::Pass => Some((version, true)),
+        CheckOutcome::Fail => Some((version, false)),
+        _ => None,
+    }
+}
+
+/// Stable identifiers and reviewed descriptions for trusted answer-key authors.
+/// The worker receives guidance only and never sees the protected answer key.
+pub fn skill_verification_checks(name: &str) -> Vec<(String, &'static str)> {
     crate::crew::skills::lookup_skill(name)
         .into_iter()
-        .flat_map(|spec| 1..=spec.obligations.len())
-        .map(|index| format!("skill-{name}-{index}"))
+        .flat_map(|spec| spec.obligations.iter().copied().enumerate())
+        .map(|(i, text)| (format!("skill-{name}-{}", i + 1), text))
+        .collect()
+}
+
+pub(super) fn obligation_ids(name: &str) -> Vec<String> {
+    skill_verification_checks(name)
+        .into_iter()
+        .map(|(id, _)| id)
         .collect()
 }
 
@@ -241,6 +189,40 @@ impl Core {
 mod tests {
     use super::*;
     use orbyn_contracts::SkillSatisfiedState;
+
+    #[test]
+    fn decision_requires_a_unique_versioned_test_and_conclusive_result() {
+        use orbyn_contracts::{CrewHash, CrewId, CrewShortText};
+
+        let check = CrewCheck {
+            id: CrewId::new("decision-v1").unwrap(),
+            kind: CheckKind::Test,
+            params: serde_json::json!({"run": "test"}),
+            proves: CrewShortText::new("Version one").unwrap(),
+            does_not_prove: None,
+        };
+        let mut result = ResultCheck {
+            check: check.id.clone(),
+            evidence: CrewHash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
+            outcome: CheckOutcome::Pass,
+        };
+        let bound = |r: &ResultCheck| {
+            bound_test(&check, std::slice::from_ref(&check), std::slice::from_ref(r))
+        };
+        assert_eq!(bound(&result), Some(("v1", true)));
+        result.outcome = CheckOutcome::Fail;
+        assert_eq!(bound(&result), Some(("v1", false)));
+        let duplicate = [result.clone(), result.clone()];
+        let key = std::slice::from_ref(&check);
+        assert_eq!(bound_test(&check, key, &duplicate), None);
+        result.outcome = CheckOutcome::Error;
+        assert_eq!(bound(&result), None);
+        result.outcome = CheckOutcome::Pass;
+        result.check = CrewId::new("decision-v2").unwrap();
+        assert_eq!(bound(&result), None);
+        result.check = CrewId::new("lint").unwrap();
+        assert_eq!(bound(&result), None);
+    }
 
     #[test]
     fn empty_and_missing_checks_never_prove_a_skill() {
