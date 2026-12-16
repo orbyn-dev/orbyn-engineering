@@ -3582,6 +3582,94 @@ diff/owned-path expansion, tiered token-cost gating (`Simple <= 400`, `Standard 
 `SkillService::load`, and optional per-bot `skill_profile` overrides on `CrewBotConfig`
 and `DelegateTask` (falling back to the parent thread's profile).
 
+**Counterexamples.** A trusted project can record executable engineering scenarios and run
+bounded counterexample discovery (migration 132, provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130; the final number is coordinated before merge: `crew_counterexample_scenarios`,
+`crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`),
+exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation,
+revision, acceptance and retirement, run start and cancellation, and finding assignment,
+verification and dismissal are `Person` routes that check project trust and write an append-only
+audit row (`crew.counterexamples.*`). A scenario is a closed declarative record over a
+code-owned fixture (`reviews.switch-identity.v1`, `issues.switch-identity.v1`,
+`reviews.switch-identity-fixture.v1`), 2 to 4 synthetic
+items, allowlisted steps and an identity or completion rule; it never carries a program, path,
+URL, selector, script or command. Versions are append-only: a revision supersedes the previous
+version in the same transaction and stamps a new canonical digest, and evidence binds the exact
+version and digest. A scenario names one source; a correction must name a thread and a person
+message in that thread. A correction- or decision-derived proposal is created as a draft and stays
+provisional until a person accepts it (a manual write is active at once), and only the
+person-owned decision route promotes a rule into binding project policy.
+
+Exploration is bounded (at most 8 schedules, 3 fresh repeats and a 120-second replay budget) and
+deterministic from the scenario. Each schedule runs through an explicitly configured,
+capability-verified out-of-process runner (`ORBYN_COUNTEREXAMPLES_RUNNER`); the core sends one
+closed `RunnerRequest` and judges the returned frames itself. A missing, failing, timed-out,
+cancelled, stale, interrupted or mismatched runner, fixture or digest yields an inconclusive or
+stale run, never a pass; runner samples may name only scenario items and known frame phases, so
+raw observer or repository prose is never persisted. Runner failure diagnostics are folded to one
+line, redacted and capped before entering an inconclusive run or comparison error; raw stderr is
+never stored verbatim and the thread fallback for an inconclusive comparison is fixed text. A run
+that ends without the requested
+completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
+reference judge; there is no local build fallback and no simulated Futures replay
+substitutes for a browser observation. The repository browser runner serves the real Reviews page
+and, for the calibration fixture `reviews.switch-identity-fixture.v1`, the code-owned hand-authored
+broken Reviews page; that calibration is test scaffolding, not the production app, and the clean
+real page remains the positive control. At most one live run exists per project, and a service
+restart marks a lost running run inconclusive. A failing run shrinks to the smallest failing
+sequence found within budget and repeats it from fresh state; only a repeatable failure becomes a
+finding. One active finding covers a scenario version (rerunning it does not reset repair
+attempts; verified or dismissed findings allow a new record); one repair owner and a different
+independent verifier are required, verification needs a passing run finished after the
+assignment, and a failed-verification attempt limit escalates to the person. Evidence is redacted
+by default and the scenario retired or revised mid-run makes that run stale. A repeatable
+failure records the redacted observed frames of its first failing fresh repeat for the inline
+replay; a pass records none. In a Chief thread the finding is a persisted
+`crew.counterexample_finding` event with a plain fallback message, projected in the timeline and
+hydrated from the Local finding and run reads; opening or compacting the thread redraws the same
+card, its replay with a text equivalent, its reduced sequence and evidence, repair ownership and
+escalation, and a person-only dismissal. Four-version comparisons replay one frozen schedule
+against base, A, B and A + B through a variant-aware request; the runner must advertise variant
+support. The repository browser runner advertises variants when a person-configured `--variants`
+map resolves four clean checkouts with distinct commits and trees, each with a matching build
+stamp and built UI; it returns the observed tree (commit, clean flag, custom tree digest, binary
+and UI digests), and the core requires frozen non-reserved candidate revisions, distinct four
+commits/trees and unchanged trees across repeats. A missing, dirty, duplicate, mismatched,
+shifting or unadvertised variant is inconclusive; the static calibration fixture is not
+advertised or accepted for variant requests, and the opt-in real-build spec exercises four real
+frontend trees over one shared backend (backend-changing binaries remain a follow-up). Relevance
+selection keeps at most four overlapping pairs and replays the highest-ranked one; classification
+and question detection reuse the pure engine. Only a clean four-version result with two valid
+fixes that differ observably raises a question; a pre-existing base failure, an interaction, an
+investigate result or an inconclusive combined version records the versions and classification
+without asking the person to choose. Choosing fix 1 or fix 2
+atomically records one project decision (existing source kind `person_direct` and evidence
+check `project_test`, with `source_ref_id` naming the comparison, bound to the compared
+revision and comparison digest, with repo-path scopes for the selected pair); accept both,
+decide later and dismiss record no policy. A changed scenario or checkout revision marks the
+comparison stale: choosing is refused, while decide later and dismiss remain available and still
+record no rule; the answer transaction rechecks the scenario version, digest and status, while the
+checkout revision is read before it. A question
+is a persisted `crew.counterexample_comparison` timeline event rendered as a paired card
+hydrated from the Local comparison read; routes are `POST
+/api/crew/projects/{id}/counterexamples/comparisons`, `GET
+.../comparisons/{comparison}` and `POST .../comparisons/{comparison}/decide` (Person,
+enforced, local only, audited `crew.counterexamples.comparison.*`). The full contract is in
+[docs/counterexamples.md](counterexamples.md).
+
+In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
+`<crew-counterexample trust="data">` section with the latest active scenarios and unresolved
+findings, deterministically ordered, de-duplicated and escaped so stored text cannot close the
+section; drafts, superseded and retired scenarios never enter a prompt and an untrusted project
+gets none. The Chief can call `crew_counterexample_draft` to store a provisional draft scenario
+from an explicit person correction in its thread (allowlisted spec only; never accepted, run or
+policy) and `crew_counterexample_dispatch` to route the Person-assigned repair owner through
+`crew_delegate` as exactly one task, recording the task id on the finding assignment. Assign,
+verify, dismiss and accept stay Person routes; the dispatch tool never assigns or decides. A second
+failed verification escalates the finding, moves a linked Crew repair task to `needs_person` so
+the needs-you inbox lists it, and otherwise wakes the finding's Chief thread; nothing is
+re-dispatched automatically. The independent verifier bot and an inbox row for channel-delegated
+repair tasks are not wired yet.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved

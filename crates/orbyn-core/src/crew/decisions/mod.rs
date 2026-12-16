@@ -32,12 +32,12 @@ mod phase1b_tests;
 #[cfg(test)]
 mod tests;
 
-const MAX_TITLE_CHARS: usize = 160;
-const MAX_RULE_CHARS: usize = 400;
-const MAX_RATIONALE_CHARS: usize = 1000;
-const MAX_ITEM_CHARS: usize = 240;
-const MAX_LIST_ITEMS: usize = 16;
-const MAX_SCOPES: usize = 32;
+pub(crate) const MAX_TITLE_CHARS: usize = 160;
+pub(crate) const MAX_RULE_CHARS: usize = 400;
+pub(crate) const MAX_RATIONALE_CHARS: usize = 1000;
+pub(crate) const MAX_ITEM_CHARS: usize = 240;
+pub(crate) const MAX_LIST_ITEMS: usize = 16;
+pub(crate) const MAX_SCOPES: usize = 32;
 
 /// Input to deterministic zero-LLM decision resolution.
 #[derive(Default)]
@@ -62,7 +62,7 @@ impl DecisionResolution {
     }
 }
 
-pub(super) fn validate_safe_text(
+pub(crate) fn validate_safe_text(
     text: &str,
     max_chars: usize,
     allow_empty: bool,
@@ -97,23 +97,23 @@ pub(super) fn validate_safe_text(
     Ok(trimmed.to_owned())
 }
 
-fn validate_list(items: Option<Vec<String>>, field: &str) -> Result<Option<Vec<String>>> {
+pub(crate) fn validate_list(items: Option<Vec<String>>, key: &str) -> Result<Option<Vec<String>>> {
     let Some(items) = items else {
         return Ok(None);
     };
     if items.len() > MAX_LIST_ITEMS {
         return Err(CoreError::Invalid(format!(
-            "{field} accepts at most {MAX_LIST_ITEMS} entries."
+            "{key} accepts at most {MAX_LIST_ITEMS} entries."
         )));
     }
     let mut cleaned = Vec::with_capacity(items.len());
     for item in items {
-        cleaned.push(validate_safe_text(&item, MAX_ITEM_CHARS, false, field)?);
+        cleaned.push(validate_safe_text(&item, MAX_ITEM_CHARS, false, key)?);
     }
     Ok(Some(cleaned))
 }
 
-fn validate_scopes(
+pub(crate) fn validate_scopes(
     scopes: Option<Vec<CrewDecisionScopeInput>>,
 ) -> Result<Option<Vec<CrewDecisionScopeInput>>> {
     let Some(scopes) = scopes else {

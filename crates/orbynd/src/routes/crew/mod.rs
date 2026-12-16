@@ -180,6 +180,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_briefing::writes())
         .merge(super::crew_maintenance::writes())
         .merge(super::crew_continuity::writes())
+        .merge(super::crew_counterexamples::routes())
         .merge(super::crew_decisions::routes())
         .merge(super::crew_futures::routes())
         .merge(super::crew_escapes::writes())

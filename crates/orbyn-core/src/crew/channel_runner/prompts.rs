@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{is_chief_bot, parallel};
 use crate::app::Core;
+use crate::crew::counterexamples::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_DRAFT_TOOL};
 use crate::crew::profile::{ProjectCrewStore, bot_effort_wire, goal_roster_readiness};
 use crate::crew::{DELEGATE_TOOL, START_TOOL, delegate_tool_spec, tool, tool_specs_for_thread};
 
@@ -163,6 +164,26 @@ impl Core {
         }
         let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
         let mut tools = tool_specs_for_thread(include_legacy_route);
+        // Crew workers and subagents are refused Counterexamples tool calls; do not advertise
+        // tools they cannot use.
+        let worker = self
+            .store
+            .crew_task_for_worker(thread_id)
+            .ok()
+            .flatten()
+            .is_some();
+        let subagent = self.store.thread(thread_id).ok().is_some_and(|thread| {
+            thread
+                .lifecycle
+                .as_ref()
+                .is_some_and(|life| life.relation.as_deref() == Some("subagent"))
+        });
+        if worker || subagent {
+            tools.retain(|spec| {
+                let name = spec["name"].as_str().unwrap_or_default();
+                name != COUNTEREXAMPLE_DRAFT_TOOL && name != COUNTEREXAMPLE_DISPATCH_TOOL
+            });
+        }
         if !include_legacy_route && let Ok(thread) = self.store.thread(thread_id) {
             let goals = self.goal_lead_allowed(&thread);
             let parallel = self.config.crew_writer_worktrees
@@ -240,6 +261,13 @@ impl Core {
              boundaries and affected tests; instruct delegated `Researcher`, `Builder`, and `Reviewer` \
              bots to prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` tools when \
              available, falling back cleanly to standard search/git when `available` is `false`.\n\
+             - **Counterexamples:** when the person states an explicit correction in this thread, \
+             you may call `crew_counterexample_draft` to propose a closed, allowlisted DRAFT scenario bound \
+             to that person message. It never accepts the scenario, starts a run or creates policy; only \
+             a person accepts a scenario, runs it or binds a rule. If a finding already has a \
+             Person-assigned repair owner and a different verifier, `crew_counterexample_dispatch` queues \
+             exactly one repair task for the owner; never assign, verify, dismiss or decide for the person, \
+             and never dispatch a second owner.\n\
              Constraints: `StrictDepthOne` (`max_depth = 1`) and `NoSilentModelSwap` (configured \
              bot providers/models are never silently substituted).\n\n\
              Enabled Crew Bots (call `crew_delegate` with `bot` set to `<bot_id>`):\n",

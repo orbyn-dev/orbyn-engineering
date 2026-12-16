@@ -119,6 +119,47 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",

@@ -37,6 +37,23 @@ impl Store {
              WHERE json_extract(record, '$.status') = 'running'",
             [now()],
         )?;
+        // Counterexample runs own a browser runner. A lost run is inconclusive, never a pass.
+        write.execute(
+            "UPDATE crew_counterexample_runs
+             SET record = json_set(record, '$.status', 'inconclusive', '$.error',
+                 'Service restarted during the run.', '$.updatedAt', ?1, '$.finishedAt', ?1)
+             WHERE json_extract(record, '$.status') = 'running'",
+            [now()],
+        )?;
+        // A comparison mid-replay has no complete four-version evidence. Never leave it open
+        // or treat lost work as a clean result.
+        write.execute(
+            "UPDATE crew_counterexample_comparisons
+             SET record = json_set(record, '$.state', 'inconclusive', '$.error',
+                 'Service restarted during the comparison.', '$.updatedAt', ?1)
+             WHERE json_extract(record, '$.state') = 'running'",
+            [now()],
+        )?;
         Ok(Self {
             write: Mutex::new(write),
             read: Mutex::new(connect(path)?),
@@ -243,6 +260,54 @@ fn refuse_newer(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Counterexamples first shipped under provisional migration 128, but 128 is claimed by other
+/// open stacks too: Next-Gen continuity (`crew_worker_checkpoints`, 128–131) and PR #3501's usage
+/// stack (`usage_requests`, 128–130). Counterexamples owns provisional 132. When an existing
+/// database recorded our four tables under 128, has no 132 row yet and no known foreign 128
+/// table, move that ledger row to 132 before applying migrations: our tables stay (`IF NOT
+/// EXISTS`) and the 128 slot can apply another stack later without being skipped. Never delete a
+/// 128 row when 132 is already recorded or a foreign owner is present: that would re-run the
+/// other stack's non-idempotent migration (for example `CREATE TABLE usage_requests`).
+fn reconcile_counterexample_migration(conn: &Connection) -> Result<()> {
+    let has = |name: &str| -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [name],
+            |row| row.get(0),
+        )?)
+    };
+    if !has("schema_migrations")? || !has("crew_counterexample_scenarios")? {
+        return Ok(());
+    }
+    // Known 128 owners: Next-Gen continuity (`crew_worker_checkpoints`) and the usage stack
+    // (`usage_requests`). If either is present, 128 is not ours to move.
+    if has("crew_worker_checkpoints")? || has("usage_requests")? {
+        return Ok(());
+    }
+    let legacy: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 128)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !legacy {
+        return Ok(());
+    }
+    // Never delete or re-label 128 when 132 is already recorded: the 128 row may belong to a
+    // foreign stack that shares this number, and re-applying that migration would fail.
+    let already_132: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 132)",
+        [],
+        |row| row.get(0),
+    )?;
+    if already_132 {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE schema_migrations SET version = 132 WHERE version = 128",
+        [],
+    )?;
+    Ok(())
+}
 /// Applies every missing migration and reports an upgrade of an existing database:
 /// the highest version it held before and after. A database with no recorded
 /// version, which this start creates, is not an upgrade.
@@ -253,6 +318,7 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
             applied_at TEXT NOT NULL
         )",
     )?;
+    reconcile_counterexample_migration(conn)?;
     let version = |conn: &Connection| -> Result<i64> {
         Ok(conn.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",

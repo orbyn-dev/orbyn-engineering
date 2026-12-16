@@ -126,6 +126,47 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/continuity/holds/{hold_id}",
     ),
+    ("POST", "/api/crew/projects/{id}/counterexamples/scenarios"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
@@ -247,6 +288,20 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/projects/{id}/always-on"),
     ("GET", "/api/crew/projects/{id}/briefing"),
     ("GET", "/api/crew/projects/{id}/continuity"),
+    ("GET", "/api/crew/projects/{id}/counterexamples"),
+    ("GET", "/api/crew/projects/{id}/counterexamples/runs/{run}"),
+    (
+        "GET",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+    ),
+    (
+        "GET",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+    ),
+    (
+        "GET",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
+    ),
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/maintenance"),
     ("GET", "/api/crew/projects/{id}/profile"),

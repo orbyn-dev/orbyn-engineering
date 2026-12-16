@@ -138,6 +138,8 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (129, sql!("crew_always_on_and_grants.sql")),
     (130, sql!("crew_reality.sql")),
     (131, sql!("crew_routines_and_maintenance.sql")),
+    // 128–131 are Next-Gen's; 132 is provisional for Counterexamples (`db::migrate` repairs a legacy 128 row).
+    (132, sql!("crew_planning/crew_counterexamples.sql")),
 ];
 
 // Keep the latest twenty redacted install, update and removal results per engine.
@@ -403,7 +405,6 @@ GROUP BY body.thread_id, body.run_key, body.message_id;
 const STOP_REQUESTS: &str = r#"
 ALTER TABLE runs ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0;
 "#;
-
 const MODEL_OPTIONS: &str = r#"
 ALTER TABLE threads ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE queued_messages ADD COLUMN model TEXT;

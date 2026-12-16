@@ -47,6 +47,8 @@ mod crew_capacity;
 #[path = "crew_ops/crew_channel.rs"]
 mod crew_channel;
 mod crew_continuity;
+#[path = "crew_ops/crew_counterexamples.rs"]
+mod crew_counterexamples;
 #[path = "crew_ops/crew_decisions.rs"]
 mod crew_decisions;
 #[cfg(debug_assertions)]

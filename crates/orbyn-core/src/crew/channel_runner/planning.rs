@@ -186,6 +186,14 @@ impl Core {
                     );
                 }
             }
+            // Counterexamples context is read-only and deterministic: stored active scenario metadata
+            // and unresolved findings, bounded and wrapped as data. It never starts a runner or
+            // reads repository prose, and drafts never enter a prompt.
+            if let Some(section) = self.counterexample_planning_context(&thread.project_id) {
+                let text = context.get_or_insert_with(String::new);
+                text.push('\n');
+                text.push_str(&section);
+            }
             let stack = RepoStackProfile::detect_cached(Path::new(&thread.cwd));
             if let Some(advice) =
                 advice_with_stack(task, role, &paths, &diff_paths, Some(&stack), selected)

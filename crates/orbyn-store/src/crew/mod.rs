@@ -175,6 +175,11 @@ mod crew_skill_proposals_tests;
 
 #[path = "planning/crew_added_lanes.rs"]
 mod crew_added_lanes;
+#[path = "planning/crew_counterexample_comparisons.rs"]
+mod crew_counterexample_comparisons;
+#[path = "planning/crew_counterexamples.rs"]
+mod crew_counterexamples;
+pub use crew_counterexample_comparisons::ComparisonRuleWrite;
 #[path = "planning/crew_decisions/mod.rs"]
 pub mod crew_decisions;
 #[path = "planning/crew_futures.rs"]

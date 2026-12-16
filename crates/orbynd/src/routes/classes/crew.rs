@@ -298,6 +298,61 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios",
+        "Crew Counterexamples: person key, local only, Preview, create a declarative scenario in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
+        "Crew Counterexamples: person key, local only, Preview, append one scenario revision",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
+        "Crew Counterexamples: person key, local only, Preview, accept a draft scenario version",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
+        "Crew Counterexamples: person key, local only, Preview, retire the current scenario version",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+        "Crew Counterexamples: person key, local only, Preview, admit one bounded run for the current scenario version",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+        "Crew Counterexamples: person key, local only, Preview, cancel a live run and signal its runner",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+        "Crew Counterexamples: person key, local only, Preview, assign one repair owner and an independent verifier",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+        "Crew Counterexamples: person key, local only, Preview, record an independent verification verdict",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+        "Crew Counterexamples: person key, local only, Preview, dismiss a finding without recording policy",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+        "Crew Counterexamples: person key, local only, Preview, start a four-version comparison over relevant candidate pairs",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+        "Crew Counterexamples: person key, local only, Preview, answer a comparison question; only choosing fix 1 or fix 2 records a project rule",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/decisions",
         "Crew Decisions: person key, local only, Preview, record a versioned project decision in a trusted project",
     ),

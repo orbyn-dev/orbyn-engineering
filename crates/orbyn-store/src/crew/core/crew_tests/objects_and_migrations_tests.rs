@@ -325,6 +325,10 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_briefs",
             "crew_bus_events",
             "crew_capacity_settings",
+            "crew_counterexample_comparisons",
+            "crew_counterexample_findings",
+            "crew_counterexample_runs",
+            "crew_counterexample_scenarios",
             "crew_decision_evidence",
             "crew_decision_scopes",
             "crew_decision_versions",
@@ -420,7 +424,20 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 #[test]
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
-    assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
+    // Counterexamples owns provisional 132. Above 127 the known stacks are: standalone only
+    // Counterexamples (132); Next-Gen continuity 128–131 plus 132 (contiguous); or PR #3501's
+    // usage/direct-message/skill-partial-read 128–130 plus 132. The final numbering is
+    // coordinated with those stacks before merging; every such combination is accepted here.
+    assert_eq!(versions.last(), Some(&132));
+    let prior: Vec<i64> = versions.iter().copied().filter(|v| *v <= 127).collect();
+    assert!(prior.windows(2).all(|w| w[1] == w[0] + 1));
+    let tail: Vec<i64> = versions.iter().copied().filter(|v| *v > 127).collect();
+    let contiguous = tail.windows(2).all(|w| w[1] == w[0] + 1);
+    let usage_stack = tail == [128, 129, 130, 132];
+    assert!(
+        contiguous || usage_stack,
+        "unexpected migration tail {tail:?}"
+    );
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS
         .iter()

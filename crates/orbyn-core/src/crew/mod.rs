@@ -16,6 +16,7 @@ pub(crate) use orbyn_crew::channel_wake;
 mod check_kinds;
 mod classes;
 pub mod continuity;
+pub mod counterexamples;
 pub mod decisions;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
