@@ -2,9 +2,11 @@ import { request } from "./transport.ts";
 import type { AppUpdateRequest } from "../../generated/AppUpdateRequest";
 import type { BinaryProbe } from "../../generated/BinaryProbe";
 import type { DependencyHealth } from "../../generated/DependencyHealth";
+import type { EngineControlMatrix } from "../../generated/EngineControlMatrix";
 import type { EngineUpdateOutcome } from "../../generated/EngineUpdateOutcome";
 import type { GateHistorySummary } from "../../generated/GateHistorySummary";
 import type { ProbeBinary } from "../../generated/ProbeBinary";
+import type { ProviderReadiness } from "../../generated/ProviderReadiness";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import type { TaskRun } from "../../generated/TaskRun";
 import type { WebhookAddress } from "../../generated/WebhookAddress";
@@ -114,6 +116,12 @@ export const engineEndpoints = {
     request<EngineStatus[]>("GET", "/api/engines", undefined, signal),
   models: (engine: string, signal?: AbortSignal, refresh = false) =>
     request<EngineModels>("GET", `/api/engines/${q(engine)}/models${refresh ? "?refresh=true" : ""}`, undefined, signal),
+  /** The engine control matrix: what each engine truthfully supports for model, reasoning and billing. */
+  capabilities: (signal?: AbortSignal) =>
+    request<EngineControlMatrix>("GET", "/api/engines/capabilities", undefined, signal),
+  /** One shared readiness record for an engine (the same answer Crew setup and every picker read). */
+  readiness: (engine: string, signal?: AbortSignal, refresh = false) =>
+    request<ProviderReadiness>("GET", `/api/engines/${q(engine)}/readiness${refresh ? "?refresh=true" : ""}`, undefined, signal),
   sendFeedback: (engine: string, body: EngineFeedbackRequest) =>
     request<EngineFeedbackReceipt>("POST", `/api/engines/${q(engine)}/feedback`, body),
   refreshEngines: () => request<EngineStatus[]>("POST", "/api/engines/refresh"),
