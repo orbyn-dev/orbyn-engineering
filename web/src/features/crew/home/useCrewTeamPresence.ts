@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { CrewGoal } from "../../../generated/CrewGoal";
-import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -12,6 +11,11 @@ import {
   type BotState,
 } from "../bot-faces";
 import { formatScrubbedError, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
+import { mapWireBotRole } from "./crewWireRoles";
+import { teamReactions, type BotRead, type TeamReactions } from "./teamReactions";
+
+export { mapWireBotRole } from "./crewWireRoles";
+export { teamReactions, type BotRead, type TeamReactions } from "./teamReactions";
 
 /** One live bot session in one thread, as the Team tab needs it. */
 export interface LiveTeamSession {
@@ -67,16 +71,6 @@ export function actionLabelForRole(role: BotRole, state: BotState): string {
   if (state === "compacting") return "Compacting";
   if (state === "thinking" || state === "working") return ROLE_ACTIVE_LABEL[role] ?? "Working";
   return "Idle";
-}
-
-export function mapWireBotRole(role: CrewBotRole, botId?: string): BotRole {
-  if (botId === "chief" || role === "architect") return "chief_of_staff";
-  if (role === "reviewer") return "reviewer";
-  if (role === "designer") return "designer";
-  if (role === "tester") return "qa";
-  if (role === "researcher") return "researcher";
-  if (role === "custom") return "custom";
-  return "builder";
 }
 
 export function bestBotState(states: readonly BotState[]): BotState {
@@ -390,34 +384,6 @@ export async function readPresenceBots(
   return { bots, goals, unavailable };
 }
 
-type BotRead = Record<string, DelegatedBotSummary[]>;
-type TeamReactions = Partial<Record<BotRole, { kind: "look-up" | "focus" | "success"; id: string }>>;
-
-/** Only transitions observed across consecutive, connected reads can trigger an expression. */
-export function teamReactions(previous: BotRead, next: BotRead): TeamReactions {
-  const reactions: TeamReactions = {};
-  for (const [thread, bots] of Object.entries(next)) {
-    for (const bot of bots) {
-      const before = previous[thread]?.find((entry) => entry.bot_id === bot.bot_id);
-      if (!before || before.worker_thread_id !== bot.worker_thread_id) continue;
-      const role = mapWireBotRole(bot.role, bot.bot_id);
-      const task = bot.active_task_id ?? before.active_task_id;
-      if (!task) continue;
-      const id = JSON.stringify([thread, bot.bot_id, task]);
-      const state = resolveBotFaceState(bot);
-      if (state === "waiting" && resolveBotFaceState(before) !== "waiting") {
-        reactions[role] = { kind: "look-up", id };
-      } else if (state === "working" && (before.state !== "executing" || before.active_task_id !== task)) {
-        reactions[role] = { kind: "focus", id };
-      } else if (bot.state === "dormant" && bot.status_label === "Done" && !bot.last_error
-        && !bot.active_task_id && before.active_task_id && ["executing", "compacting"].includes(before.state)) {
-        reactions[role] = { kind: "success", id };
-      }
-    }
-  }
-  return reactions;
-}
-
 /** A result needs a terminal label. An idle or retired session alone proves nothing. */
 export function recentTeamResults(threads: readonly Thread[], bots: BotRead) {
   return threads.flatMap((thread) => (bots[thread.id] ?? []).flatMap((bot) => {
@@ -475,15 +441,18 @@ export function useCrewTeamPresence(projectId: string | null) {
   const [refresh, setRefresh] = useState(0);
   const [cache] = useState(() => new PresenceReadCache());
   const previous = useRef<BotRead>({});
+  const previousGoals = useRef<Record<string, CrewGoal>>({});
 
   useEffect(() => {
     previous.current = {};
+    previousGoals.current = {};
     cache.clear();
   }, [projectId, connection, crewPreview, refresh, cache]);
 
   useEffect(() => {
     if (!crewPreview || !projectId || threads.length === 0) {
       previous.current = {};
+      previousGoals.current = {};
       cache.clear();
       setSnapshot(emptySnapshot);
       return;
@@ -508,12 +477,13 @@ export function useCrewTeamPresence(projectId: string | null) {
       loading = true;
       try {
         if (bypassLiveCache) cache.invalidateLive();
-        const { bots: next, unavailable } = await readPresenceBots(threads, controller.signal, {
+        const { bots: next, goals, unavailable } = await readPresenceBots(threads, controller.signal, {
           cache,
         });
         if (controller.signal.aborted || isHidden()) return;
-        const reactions = teamReactions(previous.current, next);
+        const reactions = teamReactions(previous.current, next, previousGoals.current, goals);
         previous.current = next;
+        previousGoals.current = goals;
         setSnapshot((last) => {
           const bots = { ...next };
           const sampled = threads.map((thread) => {
@@ -543,6 +513,7 @@ export function useCrewTeamPresence(projectId: string | null) {
     };
     const onVisibilityChange = () => {
       previous.current = {};
+      previousGoals.current = {};
       if (document.visibilityState === "hidden") {
         stopPolling();
       } else {
