@@ -1,0 +1,25 @@
+[package]
+name = "orbyn-voice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[features]
+default = ["live-audio"]
+live-audio = ["dep:cpal"]
+
+[dependencies]
+cpal = { version = "0.15", optional = true }
+libc.workspace = true
+orbyn-host = { path = "../orbyn-host" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
