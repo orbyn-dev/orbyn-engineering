@@ -21,6 +21,7 @@ export function SaveWorkflowDialog({ projectId, plan, onRequest, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const helperId = useId();
   const stepHeadingId = useId();
+  const includeId = useId();
   // Only used for honest prechecks (duplicate/cap); if the read fails, Chief still validates on save.
   const existing = useAsync("crew-workflows:" + projectId, (signal) => readWorkflows(projectId, signal));
   const checking = existing.status === "loading";
@@ -56,10 +57,16 @@ export function SaveWorkflowDialog({ projectId, plan, onRequest, onClose }: {
         />
       </label>
       <p id={helperId} className="crew-workflow-helper">1–80 characters on one line.</p>
-      <label className="crew-workflow-check">
-        <input type="checkbox" checked={includePrompts} onChange={(event) => setIncludePrompts(event.target.checked)} />
-        <span>Include step prompts</span>
-      </label>
+      <div className="crew-workflow-check">
+        <input
+          id={includeId}
+          type="checkbox"
+          aria-label="Include step prompts"
+          checked={includePrompts}
+          onChange={(event) => setIncludePrompts(event.target.checked)}
+        />
+        <label htmlFor={includeId}>Include step prompts</label>
+      </div>
       <p className="crew-workflow-helper">Keeps each step's prompt template, with {"{objective}"} for the goal's objective; off saves steps without prompts.</p>
       {precheckUnavailable ? (
         <p className="crew-workflow-notice" role="status">Couldn&apos;t check saved workflows; Chief will validate the name when it saves.</p>
