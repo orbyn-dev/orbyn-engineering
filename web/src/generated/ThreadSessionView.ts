@@ -3,6 +3,7 @@ import type { SessionContext } from "./SessionContext";
 import type { SessionEnvironment } from "./SessionEnvironment";
 import type { SessionJob } from "./SessionJob";
 import type { SessionNotice } from "./SessionNotice";
+import type { SessionQuestion } from "./SessionQuestion";
 import type { SessionTask } from "./SessionTask";
 import type { SessionWorker } from "./SessionWorker";
 
@@ -20,4 +21,9 @@ goal_acceptance?: string | null,
  * The selected thread's own latest context-injection record, when it made one. Workers carry
  * their own attempt's record; the two are never merged.
  */
-context?: SessionContext | null, workers: Array<SessionWorker>, shared_tasks: Array<SessionTask>, background_jobs: Array<SessionJob>, notices: Array<SessionNotice>, };
+context?: SessionContext | null, 
+/**
+ * Engine question/answer outline rows recorded on the selected thread or its workers, oldest
+ * first. Only recorded question requests count; free-text and secret answers are never shown.
+ */
+questions?: Array<SessionQuestion>, workers: Array<SessionWorker>, shared_tasks: Array<SessionTask>, background_jobs: Array<SessionJob>, notices: Array<SessionNotice>, };

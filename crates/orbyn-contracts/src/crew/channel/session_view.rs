@@ -25,6 +25,11 @@ pub struct ThreadSessionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub context: Option<SessionContext>,
+    /// Engine question/answer outline rows recorded on the selected thread or its workers, oldest
+    /// first. Only recorded question requests count; free-text and secret answers are never shown.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<SessionQuestion>>")]
+    pub questions: Vec<SessionQuestion>,
     pub workers: Vec<SessionWorker>,
     pub shared_tasks: Vec<SessionTask>,
     pub background_jobs: Vec<SessionJob>,
@@ -157,6 +162,55 @@ pub struct SessionContext {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<SessionContextSource>>")]
     pub sources: Vec<SessionContextSource>,
+}
+}
+wire! {
+/// One prompt inside a recorded engine question request.
+pub struct SessionQuestionPrompt {
+    pub header: String,
+    pub question: String,
+    /// Advertised option labels, in order. No free-text answer appears.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub options: Vec<String>,
+    pub multi_select: bool,
+    pub allow_other: bool,
+    /// The answer input is masked; no answer value or choice is surfaced for it.
+    pub secret: bool,
+}
+}
+
+wire! {
+/// One row of the question/answer outline. A row exists only for a recorded `QuestionRequest`
+/// (`question_requests` / its `ActivitySnapshot` `question` event): injected context, retries and
+/// tool output are never treated as questions. `answer_option_labels` carries only labels that
+/// match an advertised option for a non-secret prompt; typed free text and secret answers never
+/// leave the store through this view.
+pub struct SessionQuestion {
+    pub id: String,
+    /// The thread the question was asked on: the selected thread or one of its workers.
+    pub thread_id: String,
+    /// Set when the question was asked on a worker thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub worker_thread_id: Option<String>,
+    /// The Crew attempt/task linked to that worker, when one is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub task_id: Option<String>,
+    /// `pending` | `answered` | `dismissed` | `expired`.
+    pub state: String,
+    pub asked_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub decided_at: Option<String>,
+    /// Advertised option labels chosen for non-secret prompts, deduplicated in prompt order.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub answer_option_labels: Vec<String>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<SessionQuestionPrompt>>")]
+    pub prompts: Vec<SessionQuestionPrompt>,
 }
 }
 wire! {
