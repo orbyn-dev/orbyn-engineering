@@ -2,7 +2,6 @@ import { crewQuoteFrames } from "./crewQuoteFrames.mjs";
 import { crewSessionFrames } from "./crewSessionFrames.mjs";
 import { crewRound15Frames } from "./crewRound15Frames.mjs";
 import { crewRound16Frames } from "./crewRound16Frames.mjs";
-import { crewRound17Frames } from "./crewRound17Frames.mjs";
 import { crewWorkflowFrames } from "./crewWorkflowFrames.mjs";
 import { providerFrames } from "./providerFrames.mjs";
 
@@ -11,7 +10,6 @@ export const workspaceFrames = {
   ...crewSessionFrames,
   ...crewRound15Frames,
   ...crewRound16Frames,
-  ...crewRound17Frames,
   ...crewWorkflowFrames,
   ...crewQuoteFrames,
   // Engineering workspace, pass 617.
