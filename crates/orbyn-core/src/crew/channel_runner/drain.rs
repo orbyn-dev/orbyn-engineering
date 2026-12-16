@@ -73,6 +73,10 @@ impl Core {
         else {
             return;
         };
+        let global_roster = crew_store
+            .global_settings()
+            .map(|settings| settings.default_roster)
+            .unwrap_or_default();
 
         // Region A / NoSilentModelSwap gate: never execute queued bots on a non-Ready (Stale,
         // Unconfigured, Probing, or Proposed) profile. Fail queued items cleanly with explicit
@@ -126,7 +130,7 @@ impl Core {
                 continue;
             }
 
-            let resolved = parallel::queued_config(&profile, &item);
+            let resolved = parallel::queued_config_with_global(&profile, &global_roster, &item);
             let Some(bot_cfg) = resolved.as_ref() else {
                 self.fail_acquiring(
                     &thread_id,
@@ -266,6 +270,7 @@ impl Core {
                 }
             };
             let selection_effort = selection.effort.clone();
+            let selection_options = selection.record.options.clone();
 
             let parent_thread = match self.store.thread(&thread_id) {
                 Ok(t) => t,
@@ -475,6 +480,7 @@ impl Core {
                 driver: &driver,
                 resolved_model,
                 effort: selection_effort,
+                options: selection_options,
                 parent_thread: &parent_thread,
                 caller_thread_id,
                 worktree_path,

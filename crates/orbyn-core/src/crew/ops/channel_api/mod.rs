@@ -5,6 +5,8 @@ mod control;
 mod direct;
 mod roster;
 
+pub(crate) use direct::settle_after_restart;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;

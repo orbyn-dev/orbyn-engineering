@@ -158,13 +158,23 @@ export function isEditableQueuedMessage(message: DirectBotMessage): boolean {
 export function mergeConfirmedMessage(live: DirectBotMessage, confirmed: DirectBotMessage): DirectBotMessage {
   const liveAt = Date.parse(live.updated_at);
   const confirmedAt = Date.parse(confirmed.updated_at);
-  if (!Number.isFinite(confirmedAt) || !Number.isFinite(liveAt)) return { ...live, ...confirmed };
-  if (confirmedAt > liveAt) return { ...live, ...confirmed };
+  if (!Number.isFinite(confirmedAt) || !Number.isFinite(liveAt)) return mergeConfirmedFields(live, confirmed);
+  if (confirmedAt > liveAt) return mergeConfirmedFields(live, confirmed);
   if (confirmedAt === liveAt) {
     if (live.status !== "queued" && confirmed.status === "queued") return live;
-    return { ...live, ...confirmed };
+    return mergeConfirmedFields(live, confirmed);
   }
   return live;
+}
+
+/** The server omits queued_text when the item is no longer waiting; a spread would otherwise keep
+ * the polled row's stale prompt. An absent confirmed prompt therefore clears it explicitly. */
+function mergeConfirmedFields(live: DirectBotMessage, confirmed: DirectBotMessage): DirectBotMessage {
+  const merged = { ...live, ...confirmed };
+  if (typeof confirmed.queued_text !== "string" || confirmed.queued_text.length === 0) {
+    merged.queued_text = null;
+  }
+  return merged;
 }
 
 export interface StatusCopy {

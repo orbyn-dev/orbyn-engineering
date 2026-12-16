@@ -4,6 +4,7 @@ use orbyn_contracts::{
 };
 
 use crate::conversation::automations::rfc3339;
+use crate::crew::channel_runner::parallel;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, unix_now};
 
@@ -105,6 +106,17 @@ impl ThreadChannelService {
             rec.sync_roles_from(profile);
             self.settle_paused_for_new_dispatch(thread_id, rec, &cfg.id);
 
+            // A principal bot's own dispatch resolves its saved/global selection in drain, so it
+            // carries no copied legacy fields; only an explicit override (different provider, model
+            // or effort than the project bot) or a parallel slot's bound preset keeps them.
+            let carries_override = parallel::requires_isolation(&task_id)
+                || !profile
+                    .roster
+                    .iter()
+                    .find(|b| b.id == cfg.id)
+                    .is_some_and(|b| {
+                        b.provider == cfg.provider && b.model == cfg.model && b.effort == cfg.effort
+                    });
             let snap = self.scheduler.enqueue(BotQueueItem {
                 task_id: task_id.clone(),
                 thread_id: thread_id.to_owned(),
@@ -118,9 +130,9 @@ impl ThreadChannelService {
                 depth,
                 origin: origin.clone(),
                 batch_run_id: batch_run_id.clone(),
-                provider: Some(cfg.provider.clone()),
-                model: Some(cfg.model.clone()),
-                effort: Some(cfg.effort),
+                provider: carries_override.then(|| cfg.provider.clone()),
+                model: carries_override.then(|| cfg.model.clone()),
+                effort: carries_override.then_some(cfg.effort),
                 enqueued_at: rfc3339(unix_now()).unwrap_or_default(),
             })?;
 

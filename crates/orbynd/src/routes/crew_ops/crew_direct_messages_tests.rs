@@ -433,18 +433,86 @@ async fn queued_direct_message_is_edited_then_removed_and_a_started_item_is_refu
         )
         .unwrap();
     let orphan_url = format!("{base}/{}", orphan.id);
-    let (status, body) = call(&app, "PATCH", &orphan_url, Some(edit), Some(KEY)).await;
+    // The row says queued but no waiting item or active task exists: edit says no longer waiting
+    // (never "already started"), and DELETE settles it as removed so it cannot stay stuck queued.
+    let (status, body) = call(&app, "PATCH", &orphan_url, Some(edit.clone()), Some(KEY)).await;
     assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
-    let (status, body) = call(&app, "DELETE", &orphan_url, None, Some(KEY)).await;
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("no longer waiting in the queue")),
+        "a lost item is not reported as started: {body}"
+    );
+    assert!(
+        !body["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("already started")),
+        "{body}"
+    );
+    let (status, removed) = call(&app, "DELETE", &orphan_url, None, Some(KEY)).await;
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(removed["message"]["status"], "declined");
+    assert_eq!(removed["message"]["reason"], "Removed before it started.");
+    assert!(removed["message"].get("queued_text").is_none());
+    let (status, again) = call(&app, "DELETE", &orphan_url, None, Some(KEY)).await;
+    assert_eq!(status, 200, "removal is idempotent: {again}");
+    assert_eq!(again["message"]["status"], "declined");
+
+    // A row whose persisted queue row was lost while its in-memory item still waits: edit reports
+    // no longer waiting, and remove clears it rather than leaving it stuck.
+    let profile = profile(&app.core.store.thread(&s.thread).unwrap().project_id);
+    let builder = profile.roster[0].clone();
+    let lost_task = app
+        .core
+        .dispatch_bot_delegation_for_test(&s.thread, &profile, &builder, "lost persisted row")
+        .unwrap();
+    let (lost, _) = app
+        .core
+        .store
+        .begin_direct_bot_message(NewDirectBotMessage {
+            thread_id: &s.thread,
+            project_id: &profile.project_id,
+            bot_id: "builder",
+            client_message_id: "client-lost-row",
+            action: DirectBotAction::Send,
+        })
+        .unwrap();
+    app.core
+        .store
+        .set_direct_bot_message(
+            &lost.id,
+            DirectBotMessageStatus::Queued,
+            Some(&lost_task),
+            None,
+            None,
+        )
+        .unwrap();
+    app.core
+        .store
+        .remove_crew_bot_queue_item(&lost_task)
+        .unwrap();
+    let lost_url = format!("{base}/{}", lost.id);
+    let (status, body) = call(&app, "PATCH", &lost_url, Some(edit), Some(KEY)).await;
     assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("no longer waiting in the queue")),
+        "{body}"
+    );
+    // The in-memory item still waits, so the read shows the old prompt; removal cancels it.
+    let (status, cleared) = call(&app, "DELETE", &lost_url, None, Some(KEY)).await;
+    assert_eq!(status, 200, "{cleared}");
+    assert_eq!(cleared["message"]["status"], "declined");
+    assert_eq!(cleared["message"]["reason"], "Removed before it started.");
     assert_eq!(
         app.core
             .store
-            .direct_bot_message(&orphan.id)
+            .direct_bot_message(&lost.id)
             .unwrap()
             .unwrap()
             .status,
-        DirectBotMessageStatus::Queued
+        DirectBotMessageStatus::Declined
     );
 }
 

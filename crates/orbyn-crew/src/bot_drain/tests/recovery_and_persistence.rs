@@ -263,6 +263,7 @@ fn requeue_paused_and_retry_failed_task_cover_region_c_and_d_transitions() {
             "th-1",
             "builder",
             None,
+            None,
             Some(HelperModelOverride {
                 provider: Some("claude".to_owned()),
                 model: Some("opus".to_owned()),
@@ -281,7 +282,7 @@ fn requeue_paused_and_retry_failed_task_cover_region_c_and_d_transitions() {
     sched.grant_execution("th-1", "builder").unwrap();
     sched.fail_turn("th-1", "builder").unwrap();
     let (reassigned_id, reassigned_snap) = sched
-        .retry_failed_task("th-1", "builder", Some("designer"), None)
+        .retry_failed_task("th-1", "builder", Some("designer"), None, None)
         .unwrap();
     assert_eq!(reassigned_id, "t-1");
     assert_eq!(reassigned_snap.bot_id, "designer");

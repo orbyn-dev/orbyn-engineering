@@ -1,4 +1,4 @@
-use orbyn_contracts::{BotDrainSnapshot, BotSessionState, DelegatedTaskState};
+use orbyn_contracts::{BotDrainSnapshot, BotSessionState, CrewBotConfig, DelegatedTaskState};
 
 use super::lease::LeaseConflict;
 use super::{BotDrainScheduler, BotSession, HelperModelOverride, validate_task_transition};
@@ -209,6 +209,7 @@ impl BotDrainScheduler {
         thread_id: &str,
         failed_bot_id: &str,
         target_bot_id: Option<&str>,
+        target_bot: Option<&CrewBotConfig>,
         override_cfg: Option<HelperModelOverride>,
     ) -> Result<(String, BotDrainSnapshot)> {
         self.allow_goal_task(thread_id, None)?;
@@ -233,6 +234,18 @@ impl BotDrainScheduler {
                 item
             };
 
+            // Retrying or reassigning resolves the target bot's current saved/global selection in
+            // drain: drop the failed item's copied legacy fields (and any old override) first. The
+            // explicit override below then names only the fields it truly replaces.
+            let reassigned = target_bot_id.is_some_and(|id| {
+                let id = id.trim();
+                !id.is_empty() && id != failed_bot_id
+            });
+            if target_bot.is_some() || reassigned {
+                item.provider = None;
+                item.model = None;
+                item.effort = None;
+            }
             if let Some(ov) = override_cfg {
                 if let Some(provider) = ov.provider {
                     item.provider = Some(provider);

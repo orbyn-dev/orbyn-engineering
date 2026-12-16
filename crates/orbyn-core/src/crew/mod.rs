@@ -24,6 +24,8 @@ pub(crate) mod goal;
 pub(crate) mod goal_delivery;
 pub mod history_boundary;
 mod ops;
+
+pub(crate) use ops::channel_api::settle_after_restart;
 pub mod oracle;
 pub mod profile;
 pub mod rerun;

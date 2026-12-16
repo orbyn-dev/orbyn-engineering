@@ -43,6 +43,30 @@ pub fn with_image(mut model: ModelInfo) -> ModelInfo {
     model
 }
 
+/// A fake model that also offers a service tier, so selection tests can prove a saved v2 record's
+/// non-effort options reach the engine launch and are cleared when a later record drops them.
+pub fn with_service_tier(mut model: ModelInfo) -> ModelInfo {
+    model.options.push(orbyn_contracts::ModelOption {
+        id: "service_tier".into(),
+        label: "Service tier".into(),
+        values: vec![
+            orbyn_contracts::ModelOptionValue {
+                id: "standard".into(),
+                label: "Standard".into(),
+                default: false,
+                description: None,
+            },
+            orbyn_contracts::ModelOptionValue {
+                id: "priority".into(),
+                label: "Priority".into(),
+                default: false,
+                description: None,
+            },
+        ],
+    });
+    model
+}
+
 /// A signed-in, installed, managed engine with the models its family would list.
 pub fn engine(id: &str) -> EngineView {
     let models = match id {
