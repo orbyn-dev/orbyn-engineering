@@ -254,7 +254,7 @@ impl Core {
         let proof = self
             .check_review_proof(active, review_id, builders, task.as_str(), &commit)
             .await?;
-        self.record_review_and_link(active, task.as_str(), commit.as_str(), proof)?;
+        self.record_review_only(lead, proof)?;
         Ok(format!(
             "Independent review approved. Crew task {task} passed all keyed checks at {commit}. {summary}"
         ))

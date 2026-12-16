@@ -3559,10 +3559,13 @@ keys when `sem` is unavailable), deduplicates once per `(task, version)`, surfac
 both sides of any incompatible conflict without silent tie-breaking, treats
 evidence from a different revision as `unknown`, and wraps injected facts in
 `<crew-decision trust="data">` so stored prose never executes commands or
-grants permissions. Code-decided verification gates on unchanged, clean revisions (`crew/verification/verify/judge.rs`) and verified
-independent reviews (`crew/channel_runner/verification.rs`) link passing or failing
-results to matching decision versions for the exact tested commit SHA via
-`Core::record_verification_decision_evidence`. Successful MCP `skill_load` calls
+grants permissions. On a clean, unchanged revision, only a unique protected answer-key
+test named `decision-<version ID>` can link its own pass or failure to that version
+via `Core::record_verification_decision_evidence`. Scope matches, general reviews,
+unrelated checks, skips and execution errors leave the lifecycle unchanged.
+Trusted answer-key authors can obtain reviewed skill check IDs and descriptions
+from `crew::decisions::skill_verification_checks`. The worker sees guidance only.
+Successful MCP `skill_load` calls
 record a `verified_mcp` entry. The native observation API accepts confirmed `SKILL.md` reads under `.claude/skills/`,
 `.agents/skills/` or `skills-local/` record `verified_fs` (`Core::note_native_skill_read`)
 with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`. A native engine without a
