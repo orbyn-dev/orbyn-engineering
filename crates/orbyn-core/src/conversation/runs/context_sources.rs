@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::conversation::checkpoints::checkpoint_ref;
 use crate::error::Result;
-use crate::project::instructions::{self, InstructionReadState};
+use crate::project::instructions::{self, InjectedInstructions, InstructionReadState};
 use crate::store::Store;
 use crate::tools::skills_pin::RunSkills;
 use crate::util::sha256_hex;
@@ -96,6 +96,9 @@ pub struct Injection<'a> {
     pub skills: Option<&'a RunSkills>,
     /// Explicitly requested / required skill names (a chosen profile), when any.
     pub explicit_skills: Option<&'a [String]>,
+    /// Instruction bodies Orbyn included in the run context for this engine family
+    /// (None when the provider owns target instruction loading or the run is bare).
+    pub injected: Option<&'a InjectedInstructions>,
 }
 
 fn state_map(entries: &[Value]) -> BTreeMap<String, Option<String>> {
@@ -174,6 +177,20 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         .cloned();
 
     let discovery = instructions::discover(input.checkout, input.scope_hints);
+    let injected_included = |path: &str| {
+        input
+            .injected
+            .is_some_and(|injected| injected.included.iter().any(|included| included == path))
+    };
+    let injected_omitted = |path: &str| {
+        input.injected.and_then(|injected| {
+            injected
+                .omitted
+                .iter()
+                .find(|(omitted, _)| omitted == path)
+                .map(|(_, reason)| *reason)
+        })
+    };
     let current_versions: BTreeMap<&str, Option<&str>> = discovery
         .files
         .iter()
@@ -189,6 +206,9 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
                 let Some(version) = file.digest.as_deref() else {
                     continue;
                 };
+                if injected_omitted(&file.path).is_some() {
+                    continue;
+                }
                 match previous.get(&file.path) {
                     Some(Some(old)) if old != version => changed.push(file.path.clone()),
                     Some(Some(_)) => {}
@@ -213,7 +233,9 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         }
         None => {
             for file in &discovery.files {
-                if file.state == InstructionReadState::Available {
+                if file.state == InstructionReadState::Available
+                    && injected_omitted(&file.path).is_none()
+                {
                     added.push(file.path.clone());
                 }
             }
@@ -227,11 +249,20 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     let mut sources = Vec::new();
     for file in &discovery.files {
         let available = file.state == InstructionReadState::Available;
+        let omitted_for_injection = injected_omitted(&file.path);
+        let included = injected_included(&file.path);
+        let evidence = if included {
+            EvidenceLevel::IncludedByOrbyn.as_str()
+        } else if available {
+            EvidenceLevel::Available.as_str()
+        } else {
+            EvidenceLevel::Unknown.as_str()
+        };
         state.push(json!({
             "path": file.path,
             "scope": file.scope,
             "version": file.digest,
-            "evidence": if available { EvidenceLevel::Available.as_str() } else { EvidenceLevel::Unknown.as_str() },
+            "evidence": evidence,
         }));
         let mut source = json!({
             "kind": "instruction",
@@ -241,10 +272,13 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
             "path": file.path,
             "version": file.digest,
             "bytes": file.bytes,
-            "evidence": if available { EvidenceLevel::Available.as_str() } else { EvidenceLevel::Unknown.as_str() },
+            "evidence": evidence,
             "state": if available { "available" } else { "omitted" },
         });
-        if let Some(reason) = file.reason {
+        if input.injected.is_some() {
+            source["included"] = json!(included);
+        }
+        if let Some(reason) = file.reason.or(omitted_for_injection) {
             source["reason"] = json!(reason);
         }
         if let Some(previous) = previous_map.as_ref().and_then(|map| map.get(&file.path)) {
@@ -323,12 +357,21 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         .filter(|file| file.state == InstructionReadState::Available)
         .map(|file| file.path.as_str())
         .collect();
-    let omitted_paths: Vec<&str> = discovery
+    let mut omitted_paths: Vec<String> = discovery
         .files
         .iter()
         .filter(|file| file.state == InstructionReadState::Omitted)
-        .map(|file| file.path.as_str())
+        .map(|file| file.path.clone())
         .collect();
+    if let Some(injected) = input.injected {
+        for (path, _) in &injected.omitted {
+            if !omitted_paths.contains(path) {
+                omitted_paths.push(path.clone());
+            }
+        }
+    }
+    omitted_paths.sort();
+    let omitted_paths: Vec<&str> = omitted_paths.iter().map(String::as_str).collect();
     let restore = after_compaction.then(|| {
         let mut required = vec!["instructions"];
         if !input.brief.is_empty() {

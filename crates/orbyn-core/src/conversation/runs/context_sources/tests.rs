@@ -4,6 +4,8 @@ use serde_json::Value;
 
 use super::*;
 use crate::conversation::checkpoints::checkpoint_ref;
+
+mod delivery;
 use crate::store::{Admission, NewProject, NewThread, Store};
 use crate::testing::TempDir;
 use crate::tools::skills_index::SkillOrigin;
@@ -97,6 +99,7 @@ impl Fixture {
                 brief,
                 context,
                 context_sent: true,
+                injected: None,
                 skills: None,
                 explicit_skills: None,
             },
@@ -419,6 +422,7 @@ fn the_selected_skill_inventory_and_its_explicit_requirements_are_separate_sourc
             brief: "worker brief body\n",
             context: "<orbyn_context>ctx</orbyn_context>",
             context_sent: true,
+            injected: None,
             skills: Some(&pin),
             explicit_skills: Some(&explicit),
         },
@@ -469,6 +473,7 @@ fn a_bare_run_kind_never_claims_the_run_context_was_included() {
             brief: "/compact",
             context: "<orbyn_context>assembled but not sent</orbyn_context>",
             context_sent: false,
+            injected: None,
             skills: None,
             explicit_skills: None,
         },
@@ -508,6 +513,7 @@ fn a_bare_run_kind_never_claims_the_run_context_was_included() {
             brief: "",
             context: "<orbyn_context>not sent</orbyn_context>",
             context_sent: false,
+            injected: None,
             skills: None,
             explicit_skills: None,
         },
