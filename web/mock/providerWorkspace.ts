@@ -4,7 +4,8 @@
  * five ordered stages, first failing step, role capabilities, recovery actions and runtime evidence.
  * Never shipped; production reads GET /api/engines/capabilities and GET /api/engines/{id}/readiness.
  */
-import type { EngineModels, EngineStatus, JsonValue, ModelInfo, ModelOption, ModelOptionValue, Wired } from "../src/api/types.ts";
+import type { EngineModels, EngineStatus, JsonValue, ModelInfo, ModelOption, Wired } from "../src/api/types.ts";
+import type { ModelOptionValue } from "../src/generated/ModelOptionValue.ts";
 import type { EngineControlMatrix } from "../src/generated/EngineControlMatrix.ts";
 import type { EngineControlMatrixEntry } from "../src/generated/EngineControlMatrixEntry.ts";
 import type { ProviderReadiness } from "../src/generated/ProviderReadiness.ts";
@@ -65,7 +66,7 @@ const model = (id: string, label: string, options: ModelOption[], extra: Partial
   id, label, description: null, is_default: false, custom: false, options, ...extra,
 });
 
-const repairMessage = "One bundled runtime file is missing and one differs from the signed manifest.";
+const repairMessage = "Orbyn’s bundled DeepSeek runtime is missing. Repair Orbyn to restore it.";
 
 /** The MCP-style six priority harnesses, a limited custom adapter and two OpenCode accounts. */
 export function workspaceEngines(scenario: string): EngineStatus[] {
@@ -79,10 +80,9 @@ export function workspaceEngines(scenario: string): EngineStatus[] {
     path: null,
     installed: !repair,
     problem: repair ? repairMessage : null,
-    auth: "logged_in",
-    account: "w•••@example.com",
+    auth: "not_applicable",
     support: "untested",
-    capabilities: caps({ skill_delivery: ["prompt_bootstrap"] }),
+    capabilities: caps({ steer: false, skill_delivery: ["prompt_bootstrap"] }),
   });
   const antigravity = engine({
     id: "antigravity",
@@ -433,7 +433,6 @@ const actionsFor = (source: ReadinessRuntime["source"], first: ReadinessStep | u
 /** The same five stages, first failing step, role capabilities and actions Core builds from engine status and models. */
 export function providerReadiness(entry: EngineStatus, models: EngineModels | null, nowIso: string): Wired<ProviderReadiness> {
   const runtime = runtimeOf(entry);
-  const family = entry.instance_of ?? entry.id;
   const problem = entry.problem?.trim() || null;
   const stages: ReadinessStage[] = [];
   stages.push(entry.installed

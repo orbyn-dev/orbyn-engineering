@@ -2,17 +2,18 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus } from "../../../api/types";
 import type { ProviderList } from "../../../generated/ProviderList";
+import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { ProviderIndex } from "./ProviderIndex";
 import { ProviderPage } from "./ProviderPage";
 import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadinessUi";
 import {
-  PRIORITY_PROVIDERS, STEP_LABELS, baseEngineFor, displayedActions, familyOf, formatProbeTime, isCustomAdapter, matrixEntry,
-  readinessStagePlan, readinessStatus, recheckAllProviders, recheckProvider, shortenHome, stageOf, useCapabilitiesMatrix,
-  useReadiness, type ProviderTab, type ReadinessRecord,
+  PRIORITY_PROVIDERS, STEP_LABELS, baseEngineFor, displayedActions, formatProbeTime, isCustomAdapter, readinessStagePlan,
+  readinessStatus, shortenHome, stageOf, useEngineCapabilities, useReadiness, type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "./providerInstanceData";
 import type { InstanceStore } from "./ProviderInstances";
+import "./providerWorkspace.css";
 
 export interface ProviderWorkspaceProps {
   engines: readonly EngineStatus[];
@@ -21,9 +22,10 @@ export interface ProviderWorkspaceProps {
   offline: boolean;
   checking: boolean;
   onAddProvider(): void;
-  onRecheckCatalog(): Promise<void>;
+  onReloadCatalog(): Promise<void>;
   onEditInstance(id: string): void;
   onAddAccount(driver: string): void;
+  note?: ReactNode;
   footer?: ReactNode;
 }
 
@@ -99,16 +101,17 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
   onOpenProvider(id: string, options?: { tab?: ProviderTab; signIn?: boolean }): void;
   onOpenStates(): void;
 }) {
-  const candidate = (sharedId ? engines.find((engine) => engine.id === sharedId) ?? null : null)
-    ?? engines.find((engine) => engine.installed && !engine.instance_of && (engine.auth === "logged_out" || engine.start_issue || engine.problem))
-    ?? PRIORITY_PROVIDERS.map((provider) => baseEngineFor(engines, provider.id)).find((engine): engine is EngineStatus => engine !== null)
-    ?? engines.find((engine) => !engine.instance_of) ?? null;
-  const { record, checking } = useReadiness(candidate);
+  let candidate: EngineStatus | null = null;
+  if (sharedId) candidate = engines.find((engine) => engine.id === sharedId) ?? null;
+  if (!candidate) candidate = engines.find((engine) => engine.installed && !engine.instance_of && (engine.auth === "logged_out" || engine.start_issue || engine.problem)) ?? null;
+  if (!candidate) candidate = PRIORITY_PROVIDERS.map((provider) => baseEngineFor(engines, provider.id)).find((engine): engine is EngineStatus => engine !== null) ?? null;
+  if (!candidate) candidate = engines.find((engine) => !engine.instance_of) ?? null;
+  const { record, checking, refresh } = useReadiness(candidate);
   const [rechecking, setRechecking] = useState(false);
   const recheck = async () => {
     if (!candidate) return;
     setRechecking(true);
-    try { await recheckProvider(candidate.id); } finally { setRechecking(false); }
+    try { await useWorkspace.getState().refreshEngines(); refresh(); } finally { setRechecking(false); }
   };
   const limited = candidate ? isCustomAdapter(candidate) : false;
   const status = candidate
@@ -220,11 +223,10 @@ function SharedRecordPage({ engines, sharedId, headingRef, onOpenProvider, onOpe
   );
 }
 
-function MissingProvider({ id, engines, catalog, matrix, headingRef, onAddProvider, onRecheckAll, onOpenStates }: {
+function MissingProvider({ id, engines, catalog, headingRef, onAddProvider, onRecheckAll, onOpenStates }: {
   id: string;
   engines: readonly EngineStatus[];
   catalog: ProviderList | null;
-  matrix: ReturnType<typeof useCapabilitiesMatrix>["data"];
   headingRef: RefObject<HTMLHeadingElement | null>;
   onAddProvider(): void;
   onRecheckAll(): Promise<void>;
@@ -235,7 +237,7 @@ function MissingProvider({ id, engines, catalog, matrix, headingRef, onAddProvid
   const entry = catalog?.providers.find((provider) => provider.id === id);
   const name = family?.name ?? entry?.name ?? (id === "__custom" ? "Custom adapter" : id);
   const kind = family?.kind ?? (id === "__custom" ? "Custom ACP" : "External");
-  const matrixRow = matrixEntry(matrix, { id: family?.id ?? id });
+  const { entry: matrixRow } = useEngineCapabilities(family?.id ?? (id === "__custom" ? null : id));
   const cantStart = entry?.labels.includes("cant_start") ?? false;
   const status = id === "__custom" ? { tone: "muted" as const, label: "Not added" } : cantStart ? { tone: "wait" as const, label: "Can't start" } : { tone: "muted" as const, label: "Not found" };
   void engines;
@@ -295,11 +297,11 @@ function MissingProvider({ id, engines, catalog, matrix, headingRef, onAddProvid
 }
 
 export function ProviderWorkspace({
-  engines, catalog, store, offline, checking, onAddProvider, onRecheckCatalog, onEditInstance, onAddAccount, footer,
+  engines, catalog, store, offline, checking, onAddProvider, onReloadCatalog, onEditInstance, onAddAccount, note, footer,
 }: ProviderWorkspaceProps) {
   const instances = store.instances as readonly ProviderInstanceRecord[];
-  const { data: matrix } = useCapabilitiesMatrix();
   const [page, setPage] = useState<WsPage>({ kind: "index" });
+  const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<ProviderTab>("Runtime");
   const [signInToken, setSignInToken] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -378,8 +380,9 @@ export function ProviderWorkspace({
   };
 
   const recheckAll = async () => {
-    await recheckAllProviders(engines);
-    await onRecheckCatalog();
+    await useWorkspace.getState().refreshEngines();
+    setEpoch((value) => value + 1);
+    await onReloadCatalog();
   };
 
   const currentTab = (next: ProviderTab) => {
@@ -402,11 +405,13 @@ export function ProviderWorkspace({
         instances={instances}
         offline={offline}
         checking={checking}
+        epoch={epoch}
         onOpen={(id) => navProvider(id, id)}
         onAddProvider={onAddProvider}
-        onRecheckAll={() => void recheckAll()}
+        onRecheckAll={recheckAll}
         onOpenStates={() => openReference("states")}
         onOpenShared={() => openReference("shared")}
+        note={note}
         footer={footer}
       />
     );
@@ -431,7 +436,7 @@ export function ProviderWorkspace({
       />
     );
   } else {
-    const engine = engines.find((entry) => entry.id === page.id);
+    const engine = engines.find((entry) => entry.id === page.id) ?? engines.find((entry) => entry.instance_of === page.id);
     content = engine ? (
       <ProviderPage
         key={engine.id}
@@ -439,7 +444,6 @@ export function ProviderWorkspace({
         engine={engine}
         instances={instances}
         store={store}
-        matrix={matrix}
         offline={offline}
         tab={tab}
         signInToken={signInToken}
@@ -458,7 +462,6 @@ export function ProviderWorkspace({
         id={page.id}
         engines={engines}
         catalog={catalog}
-        matrix={matrix}
         headingRef={headingRef}
         onAddProvider={onAddProvider}
         onRecheckAll={recheckAll}
@@ -472,18 +475,21 @@ export function ProviderWorkspace({
       <div className="pw-layout">
         <nav className="pw-nav" aria-label="Providers">
           <button type="button" className="pw-nav-item" data-pw-nav="all" aria-current={navCurrent("all") ? "page" : undefined} onClick={onIndex}>All providers</button>
-          {PRIORITY_PROVIDERS.map((provider) => (
-            <button
-              key={provider.id}
-              type="button"
-              className="pw-nav-item"
-              data-pw-nav={provider.id}
-              aria-current={navCurrent(provider.id) ? "page" : undefined}
-              onClick={() => navProvider(provider.id, provider.name)}
-            >
-              {provider.name}
-            </button>
-          ))}
+          {PRIORITY_PROVIDERS.map((provider) => {
+            const label = baseEngineFor(engines, provider.id)?.name ?? provider.name;
+            return (
+              <button
+                key={provider.id}
+                type="button"
+                className="pw-nav-item"
+                data-pw-nav={provider.id}
+                aria-current={navCurrent(provider.id) ? "page" : undefined}
+                onClick={() => navProvider(provider.id, label)}
+              >
+                {label}
+              </button>
+            );
+          })}
           {customEngines.length > 0 ? customEngines.map((engine) => (
             <button
               key={engine.id}

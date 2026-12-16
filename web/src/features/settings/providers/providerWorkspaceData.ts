@@ -1,19 +1,17 @@
-/** Shared data for Settings → Providers: one readiness record per engine, one capability matrix, model lists and usage. */
-import { useCallback, useEffect, useState } from "react";
-import { create } from "zustand";
-import type { EngineModels, EngineStatus, Wired } from "../../../api/types";
-import type { EngineControlMatrix } from "../../../generated/EngineControlMatrix";
+/** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists, usage and formatted facts. */
+import { useEffect, useRef, useState } from "react";
+import type { EngineModels, EngineStatus } from "../../../api/types";
 import type { EngineControlMatrixEntry } from "../../../generated/EngineControlMatrixEntry";
 import type { ProviderReadiness } from "../../../generated/ProviderReadiness";
 import type { ReadinessAction } from "../../../generated/ReadinessAction";
 import type { ReadinessStage } from "../../../generated/ReadinessStage";
 import type { ReadinessStep } from "../../../generated/ReadinessStep";
-import { useAsync, toFailure } from "../../../lib/useAsync";
+import { useAsync } from "../../../lib/useAsync";
 import { effortOption } from "../../../product/state/modelStore";
-import { useWorkspace } from "../../../product/state/workspace";
-import { api, engineCapabilities, engineReadiness } from "../api";
+import { sessionUnverified, useEngineCapabilities, useEngineReadiness } from "../../../product/engines/readiness";
+import { api } from "../api";
 
-export type ReadinessRecord = Wired<ProviderReadiness>;
+export type ReadinessRecord = ProviderReadiness;
 export type MatrixEntry = EngineControlMatrixEntry;
 
 /** The six priority harnesses the frames list, in order. */
@@ -59,10 +57,10 @@ export function instancesOf(engines: readonly EngineStatus[], family: string): E
   return engines.filter((engine) => engine.instance_of === family);
 }
 
-/** Known first-class families outside the priority six that keep a page of their own; unknown adapters are "custom". */
+/** Known families outside the priority six that keep a page of their own; unknown adapters are "custom". */
 const KNOWN_LIMITED_FAMILIES = new Set([
   "gemini", "copilot", "cursor", "kiro", "muse", "fx", "cline", "grok", "glm", "devin", "kimi", "kilo", "hermes", "omp",
-  "mistral-vibe", "commandcode", "droid", "openbot", "aider", "goose", "codex-native",
+  "mistral-vibe", "commandcode", "droid", "openbot", "aider", "goose",
 ]);
 
 export function isCustomAdapter(engine: EngineStatus): boolean {
@@ -149,6 +147,7 @@ export function authText(engine: EngineStatus | null, record: ReadinessRecord | 
   }
 }
 
+/** Account/auth/runtime facts that change the meaning of an old readiness record. */
 export function engineSignature(engine: EngineStatus): string {
   return [
     engine.id, engine.instance_of ?? "", engine.path ?? "", engine.version ?? "", engine.auth, engine.account ?? "",
@@ -157,126 +156,43 @@ export function engineSignature(engine: EngineStatus): string {
   ].join("|");
 }
 
-/** Shared readiness cache: one record per engine, one in-flight probe per engine, late answers for an old account dropped. */
-interface ReadinessStoreState {
-  records: Record<string, ReadinessRecord>;
-  signatures: Record<string, string>;
-  errors: Record<string, string | null>;
-  checking: Record<string, boolean>;
-  read(engine: string, signature: string, refresh?: boolean): Promise<ReadinessRecord | null>;
-}
-const inflightReadiness = new Map<string, { signature: string; promise: Promise<ReadinessRecord | null> }>();
-const without = <T,>(map: Record<string, T>, key: string): Record<string, T> => {
-  const next = { ...map };
-  delete next[key];
-  return next;
-};
-
-export const useReadinessStore = create<ReadinessStoreState>((set, get) => ({
-  records: {},
-  signatures: {},
-  errors: {},
-  checking: {},
-  async read(engine, signature, refresh = false) {
-    if (get().signatures[engine] !== signature) {
-      set((state) => ({
-        signatures: { ...state.signatures, [engine]: signature },
-        records: without(state.records, engine),
-        errors: { ...state.errors, [engine]: null },
-      }));
-    }
-    const running = inflightReadiness.get(engine);
-    if (running && running.signature === signature) return running.promise;
-    if (!refresh && get().records[engine]) return get().records[engine] ?? null;
-    set((state) => ({ checking: { ...state.checking, [engine]: true }, errors: { ...state.errors, [engine]: null } }));
-    let promise: Promise<ReadinessRecord | null>;
-    promise = engineReadiness(engine, refresh).then(
-      (record) => {
-        if (get().signatures[engine] === signature) set((state) => ({ records: { ...state.records, [engine]: record } }));
-        return record;
-      },
-      (failure: unknown) => {
-        if (get().signatures[engine] === signature) set((state) => ({ errors: { ...state.errors, [engine]: toFailure(failure).message } }));
-        return null;
-      },
-    ).finally(() => {
-      if (inflightReadiness.get(engine)?.promise === promise) inflightReadiness.delete(engine);
-      set((state) => ({ checking: { ...state.checking, [engine]: false } }));
-    });
-    inflightReadiness.set(engine, { signature, promise });
-    return promise;
-  },
-}));
-
-export function useReadiness(engine: EngineStatus | null) {
+/**
+ * W2's shared readiness hook for one engine: the same record, in-flight probe and cache Crew setup and
+ * the chat pickers use. A changed account/runtime signature (sign-in, new path, version) or a Recheck
+ * epoch asks for a fresh probe; a record from before an account change is not reused.
+ */
+export function useReadiness(engine: EngineStatus | null, epoch = 0) {
+  const state = useEngineReadiness(engine?.id ?? null);
   const signature = engine ? engineSignature(engine) : "";
-  const record = useReadinessStore((state) => (engine && state.signatures[engine.id] === signature ? state.records[engine.id] ?? null : null));
-  const checking = useReadinessStore((state) => (engine ? state.checking[engine.id] === true : false));
-  const error = useReadinessStore((state) => (engine && state.signatures[engine.id] === signature ? state.errors[engine.id] ?? null : null));
-  const read = useReadinessStore((state) => state.read);
-  const id = engine?.id ?? null;
+  const lastSignature = useRef(signature);
+  const lastEpoch = useRef(epoch);
+  const { refresh } = state;
+  const [staleEngine, setStaleEngine] = useState<string | null>(null);
   useEffect(() => {
-    if (id && signature) void read(id, signature, false);
-  }, [id, signature, read]);
-  const refresh = useCallback(() => (id ? read(id, signature, true) : Promise.resolve(null)), [id, signature, read]);
-  return { record, checking, error, refresh };
-}
-
-/** Recheck one provider: refresh engine statuses, then ask the ledger for a fresh probe. */
-export async function recheckProvider(engineId: string): Promise<void> {
-  await useWorkspace.getState().refreshEngines();
-  const latest = useWorkspace.getState().engines?.find((entry) => entry.id === engineId);
-  if (!latest) return;
-  await useReadinessStore.getState().read(latest.id, engineSignature(latest), true);
-}
-
-/** Recheck every provider once (one probe per engine; shared by the index and the provider page). */
-export async function recheckAllProviders(engines: readonly EngineStatus[]): Promise<void> {
-  await useWorkspace.getState().refreshEngines();
-  const latest = useWorkspace.getState().engines ?? engines;
-  await Promise.all(latest.map((engine) => useReadinessStore.getState().read(engine.id, engineSignature(engine), true)));
-}
-
-// ---------------------------------------------------------------- capability matrix (static per service)
-
-let capabilityCache: EngineControlMatrix | null = null;
-let capabilityLoad: Promise<EngineControlMatrix> | null = null;
-export function resetCapabilityCache(): void {
-  capabilityCache = null;
-  capabilityLoad = null;
-}
-
-export function useCapabilitiesMatrix() {
-  const [state, setState] = useState<{ data: EngineControlMatrix | null; error: string | null; loading: boolean }>(() => ({
-    data: capabilityCache, error: null, loading: capabilityCache === null,
-  }));
-  useEffect(() => {
-    if (capabilityCache) {
-      setState({ data: capabilityCache, error: null, loading: false });
+    const changed = lastSignature.current !== signature;
+    const asked = lastEpoch.current !== epoch;
+    lastSignature.current = signature;
+    lastEpoch.current = epoch;
+    if (!engine) {
+      setStaleEngine(null);
       return;
     }
-    let active = true;
-    if (!capabilityLoad) {
-      capabilityLoad = engineCapabilities().then(
-        (value) => { capabilityCache = value; return value; },
-        (failure: unknown) => { capabilityLoad = null; throw failure; },
-      );
+    if (changed) {
+      setStaleEngine(engine.id);
+      refresh();
+    } else if (asked) {
+      refresh();
     }
-    capabilityLoad.then(
-      (value) => { if (active) setState({ data: value, error: null, loading: false }); },
-      (failure: unknown) => { if (active) setState({ data: null, error: toFailure(failure).message, loading: false }); },
-    );
-    return () => { active = false; };
-  }, []);
-  return state;
-}
-
-export function matrixEntry(matrix: EngineControlMatrix | null, engine: Pick<EngineStatus, "id" | "instance_of"> | null): MatrixEntry | null {
-  if (!matrix || !engine) return null;
-  const family = familyOf(engine);
-  return matrix.entries.find((entry) => entry.engine === engine.id)
-    ?? matrix.entries.find((entry) => entry.engine === family)
-    ?? null;
+  }, [engine, signature, epoch, refresh]);
+  useEffect(() => {
+    if (staleEngine !== null && !state.loading) setStaleEngine(null);
+  }, [staleEngine, state.loading]);
+  return {
+    record: engine && staleEngine === engine.id ? null : state.readiness,
+    checking: state.loading,
+    error: state.error,
+    refresh,
+  };
 }
 
 // ---------------------------------------------------------------- usage (existing endpoints; four readings stay separate)
@@ -369,13 +285,6 @@ export function useInstanceSecretKeys(id: string | null) {
   return state;
 }
 
-/** Test hook: clear the module caches between mock scenarios. */
-export function resetProviderWorkspaceCache(): void {
-  resetCapabilityCache();
-  inflightReadiness.clear();
-  useReadinessStore.setState({ records: {}, signatures: {}, errors: {}, checking: {} });
-}
-
 export const readinessActionText: Record<ReadinessAction, string> = {
   locate_executable: "Locate executable",
   sign_in: "Sign in",
@@ -430,6 +339,7 @@ export function readinessStatus(record: ReadinessRecord | null, options: {
     return { label: "Unknown", tone: "muted" };
   }
   if (!first) return { label: "Ready", tone: "good" };
+  if (sessionUnverified(record)) return { label: "Ready · session unverified", tone: "good", failing, failingNote: "not verified yet" };
   const failed = readinessStagePlan(record).filter((entry) => entry.status === "failed");
   const firstStatus = stage?.status ?? "unknown";
   if (firstStatus === "failed" && (first === "runtime_installed" || first === "runtime_reachable")) {
@@ -459,3 +369,5 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
   }
   return (["repair", "sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
 }
+
+export { useEngineCapabilities };

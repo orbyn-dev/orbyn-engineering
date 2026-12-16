@@ -316,8 +316,9 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/engines":
-        if (seg[2] === "capabilities") return { status: 200, body: providerMatrix(ctx.engines) };
-        if (seg[3] === "readiness") {
+        // Provider workspace scenarios use the richer mirrors in providerWorkspace.ts; other scenarios keep W2's readiness mock.
+        if (ctx.scenario.startsWith("providers") && seg[2] === "capabilities") return { status: 200, body: providerMatrix(ctx.engines) };
+        if (ctx.scenario.startsWith("providers") && seg[3] === "readiness") {
           const id = seg[2] ?? "";
           const entry = ctx.engines.find((engine) => engine.id === id);
           if (!entry) return err(404, "not_found", "Engine not found.");

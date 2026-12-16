@@ -42,18 +42,14 @@ export function Callout({ title, tone, role, children, actions }: {
   children: ReactNode;
   actions?: ReactNode;
 }) {
+  const classes = ["pw-callout", tone ? `pw-callout-${tone}` : ""].filter(Boolean).join(" ");
   return (
-    <div className={`pw-callout${tone ? ` pw-callout-${tone}` : ""}`} role={role}>
+    <div className={classes} role={role}>
       <b className="pw-callout-title">{title}</b>
       <div className="pw-callout-body">{children}</div>
       {actions ? <div className="pw-callout-actions">{actions}</div> : null}
     </div>
   );
-}
-
-/** Position a word after a colon in the frame's style: plain lead plus a bold value. */
-export function Lead({ label, value }: { label: string; value: ReactNode }) {
-  return <span className="pw-lead"><small>{label}</small><b>{value}</b></span>;
 }
 
 const stageWord: Record<ReadinessStage["status"], string> = {

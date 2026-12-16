@@ -1,6 +1,7 @@
 /** Settings → Providers → Models: live lists per account, advertised reasoning values, custom IDs and preserved stale choices (frame provider-codex). */
 import { useState } from "react";
 import type { EngineStatus, ModelInfo } from "../../../api/types";
+import type { ProviderInstanceRecord } from "./providerInstanceData";
 import { effortOption, useEngineModels, useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
@@ -11,7 +12,7 @@ import { useCustomModels } from "./ProviderParts";
 export interface ModelsAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
-  instances: readonly { id: string; driver: string; name?: string }[];
+  instances: readonly ProviderInstanceRecord[];
   onOpenConnections(): void;
   onOpenBehavior(): void;
   onOpenShared(): void;

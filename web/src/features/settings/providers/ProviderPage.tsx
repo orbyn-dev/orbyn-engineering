@@ -1,9 +1,11 @@
 /** One selected harness: header, tabs, area content and the repair/locate/remove dialogs (frames provider-*). */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useAppUpdateOrbyn } from "../../enginehost";
+import { EngineHostBanner } from "../engineHost/HostCard";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { NativeButton } from "../../../ui/native";
-import type { EngineControlMatrix, EngineStatus } from "../../../api/types";
+import type { EngineStatus } from "../../../api/types";
+import { useEngineCapabilities } from "../../../product/engines/readiness";
 import { useEngineModels, useModelStore } from "../../../product/state/modelStore";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -14,11 +16,12 @@ import { ConfigArea } from "./providerConfigArea";
 import { ConnectionsArea } from "./providerConnectionsArea";
 import { ModelsArea } from "./providerModelsArea";
 import { RuntimeArea } from "./providerRuntimeArea";
+import { RuntimeExtras } from "./providerRuntimeExtras";
 import { UsageArea } from "./providerUsageArea";
 import { TonePill } from "./providerReadinessUi";
 import {
-  LIMITED_TABS, PRIORITY_PROVIDERS, PROVIDER_TABS, STEP_LABELS, displayedActions, familyOf, isCustomAdapter, matrixEntry,
-  providerInitials, readinessStatus, readinessStagePlan, recheckProvider, shortenHome, useProviderUsage, useReadiness,
+  LIMITED_TABS, PROVIDER_TABS, STEP_LABELS, displayedActions, familyOf, isCustomAdapter, providerInitials,
+  readinessStatus, readinessStagePlan, shortenHome, useProviderUsage, useReadiness,
   type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "./providerInstanceData";
@@ -33,7 +36,6 @@ export interface ProviderPageProps {
   engine: EngineStatus;
   instances: readonly ProviderInstanceRecord[];
   store: InstanceStore;
-  matrix: EngineControlMatrix | null;
   offline: boolean;
   tab: ProviderTab;
   /** Incremented by the workspace when another page (such as the shared record) asks to land on the sign-in controls. */
@@ -70,7 +72,7 @@ function diagnostics(engine: EngineStatus, record: ReadinessRecord | null): stri
   return lines.join("\n");
 }
 
-function RepairDialog({ engine, onClose, onDone }: { engine: EngineStatus; onClose(): void; onDone(): void }) {
+function RepairDialog({ onClose, onDone, onRecheck }: { onClose(): void; onDone(): void; onRecheck(): void | Promise<void> }) {
   const update = useAppUpdateOrbyn();
   const body = (
     <>
@@ -95,7 +97,7 @@ function RepairDialog({ engine, onClose, onDone }: { engine: EngineStatus; onClo
         title="Repair Orbyn?"
         confirmLabel="Repair Orbyn"
         onClose={onClose}
-        onConfirm={async () => { await update(); await recheckProvider(engine.id); onDone(); }}
+        onConfirm={async () => { await update(); await onRecheck(); onDone(); }}
       >
         {body}
       </ConfirmDialog>
@@ -159,7 +161,7 @@ function LocateDialog({ engine, record, onClose, onConnections, onAddProvider, o
         <li>Recheck after changing anything outside Orbyn; no restart is needed for a recheck.</li>
       </ul>
       <p className="pw-muted">
-        Needed endpoint: a per-provider executable override (for example PUT /api/engines/{id}/executable with a validated path and a
+        Needed endpoint: a per-provider executable override (for example PUT /api/engines/:id/executable with a validated path and a
         readiness record that reports the chosen source and explains a broken override).
       </p>
     </Dialog>
@@ -168,18 +170,18 @@ function LocateDialog({ engine, record, onClose, onConnections, onAddProvider, o
 
 export function ProviderPage(props: ProviderPageProps) {
   const {
-    engines, engine, instances, store, matrix, offline, tab, signInToken, onTab, headingRef, onAddProvider, onEditInstance, onAddAccount,
+    engines, engine, instances, store, offline, tab, signInToken, onTab, headingRef, onAddProvider, onEditInstance, onAddAccount,
     onOpenStates, onOpenShared, onGone,
   } = props;
-  const { record, checking, error: readinessError } = useReadiness(engine);
+  const { record, checking, error: readinessError, refresh } = useReadiness(engine);
+  const { entry } = useEngineCapabilities(engine.id);
   const models = useEngineModels(engine.id);
   const limited = isCustomAdapter(engine);
   const family = familyOf(engine);
-  const entry = matrixEntry(matrix, engine);
   const status = readinessStatus(record, { limited, loading: checking && !record, error: readinessError !== null, offline, engine });
   const repair = record !== null && record.runtime.source === "bundled"
     && (record.first_failing_step === "runtime_installed" || record.first_failing_step === "runtime_reachable");
-  const displayName = PRIORITY_PROVIDERS.find((provider) => provider.id === family)?.name ?? engine.name;
+  const displayName = engine.name;
   const title = `${displayName}${repair ? " · Repair" : tab === "Runtime" ? "" : ` · ${AREA_TITLE[tab]}`}`;
   const tabs = limited ? LIMITED_TABS : PROVIDER_TABS;
   const usage = useProviderUsage(engine, tab === "Usage");
@@ -195,12 +197,13 @@ export function ProviderPage(props: ProviderPageProps) {
   const canModels = engine.installed && engine.auth !== "logged_out" && engine.start_issue?.kind !== "signed_out";
 
   const recheck = async () => {
-    await recheckProvider(engine.id);
+    await refreshEngines();
+    refresh();
     void useModelStore.getState().revalidate(engine.id).catch(() => undefined);
   };
   const refreshModels = async (accountId = engine.id) => {
     await useModelStore.getState().reload(accountId);
-    if (accountId === engine.id) await recheckProvider(engine.id);
+    if (accountId === engine.id) { await refreshEngines(); refresh(); }
   };
   const signIn = () => {
     if (tab === "Connections") setLocalSignIn((value) => value + 1);
@@ -281,6 +284,7 @@ export function ProviderPage(props: ProviderPageProps) {
         <TonePill tone={status.tone} label={status.label} />
         <span className="pw-head-actions">{headerActions}</span>
       </div>
+      {family !== "claude" ? <EngineHostBanner engineId={family} /> : null}
       <div className="pw-tabs" role="tablist" aria-label="Provider settings">
         {tabs.map((name, index) => {
           const selected = name === tab;
@@ -325,6 +329,9 @@ export function ProviderPage(props: ProviderPageProps) {
             onOpenShared={() => onOpenShared(engine.id)}
             onRemoveAdapter={() => setDialog("remove")}
           />
+        ) : null}
+        {tab === "Runtime" ? (
+          <RuntimeExtras engine={engine} store={store} onRecheck={() => void recheck()} onRemoved={onGone} />
         ) : null}
         {tab === "Connections" ? (
           <ConnectionsArea
@@ -373,7 +380,7 @@ export function ProviderPage(props: ProviderPageProps) {
           <UsageArea engine={engine} matrix={entry} record={record} usage={usage} />
         ) : null}
       </div>
-      {dialog === "repair" ? <RepairDialog engine={engine} onClose={() => setDialog(null)} onDone={() => setDialog(null)} /> : null}
+      {dialog === "repair" ? <RepairDialog onClose={() => setDialog(null)} onDone={() => setDialog(null)} onRecheck={recheck} /> : null}
       {dialog === "locate" ? (
         <LocateDialog
           engine={engine}

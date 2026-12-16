@@ -1,5 +1,4 @@
 /** Settings → Providers → Runtime: readiness steps, role capabilities, runtime facts and the repair state (frames provider-deepseek, provider-deepseek-repair, provider-antigravity, provider-unknown, provider-narrow). */
-import type { ReactNode } from "react";
 import { NativeButton } from "../../../ui/native";
 import type { EngineModels, EngineStatus } from "../../../api/types";
 import {

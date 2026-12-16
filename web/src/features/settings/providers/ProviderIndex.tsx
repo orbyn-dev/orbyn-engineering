@@ -5,7 +5,8 @@ import type { EngineModels, EngineStatus } from "../../../api/types";
 import type { ProviderEntry } from "../../../generated/ProviderEntry";
 import type { ProviderList } from "../../../generated/ProviderList";
 import { useEngineModels } from "../../../product/state/modelStore";
-import { NativeButton } from "../../../ui/native";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
+import { useProvidersInUse } from "./ProviderTable";
 import {
   PRIORITY_PROVIDERS, authText, baseEngineFor, defaultModelSummary, familyOf, instancesOf, isCustomAdapter, priorityFamilyOf,
   readinessStatus, shortenHome, useReadiness,
@@ -28,23 +29,27 @@ function runtimeCell(engine: EngineStatus | null, record: ReturnType<typeof useR
   return `${version} · ${state}`;
 }
 
-function accountCell(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"], instances: readonly ProviderInstanceRecord[], limited: boolean): string {
-  if (!engine) return "—";
-  if (limited) return "Declared only";
-  const own = instances.filter((instance) => instance.driver === familyOf(engine) && instance.id !== engine.id);
-  if (own.length > 0) {
-    return own.map((instance) => {
-      const name = instance.name ?? instance.id;
-      if (familyOf(engine) === "opencode") return `${name} · ${instance.server_url ? "compatible endpoint" : "native login"}`;
-      if (instance.server_url) return `${name} · compatible endpoint`;
-      if (instance.base_url) return `${name} · router endpoint`;
-      return name;
-    }).join(" and ");
+function accountLines(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"], allEngines: readonly EngineStatus[], instances: readonly ProviderInstanceRecord[], limited: boolean): string[] {
+  if (!engine) return ["—"];
+  if (limited) return ["Declared only"];
+  const family = familyOf(engine);
+  const instanceEngines = allEngines.filter((entry) => entry.instance_of === family);
+  if (instanceEngines.length > 0) {
+    const lines: string[] = [];
+    const includeBase = engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account);
+    if (includeBase) lines.push(authText(engine, record));
+    for (const instance of instanceEngines) {
+      const stored = instances.find((entry) => entry.id === instance.id);
+      const name = stored?.name ?? instance.id;
+      if (family === "opencode") lines.push(`${name} · ${stored?.server_url ? "compatible endpoint" : "native login"}`);
+      else lines.push(instance.account ? `${name} · ${instance.account}` : authText(instance, null));
+    }
+    return lines;
   }
-  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") return "Sign in required";
-  if (engine.auth === "unknown") return record?.account ? `Signed in · ${record.account}` : "Sign-in unknown";
-  if (engine.auth === "not_applicable") return "Sign-in not required";
-  return authText(engine, record);
+  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") return ["Sign in required"];
+  if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
+  if (engine.auth === "not_applicable") return ["Sign-in not required"];
+  return [authText(engine, record)];
 }
 
 function defaultModelCell({ engine, models, limited, status, canModels }: {
@@ -70,19 +75,22 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
   return { main: "—", small: canModels ? "Models not read yet" : "Not read" };
 }
 
-function IndexRow({ title, kind, openId, engine, entry, instances, limited, onOpen, openable, fallbackNote, offline }: {
+function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, inUse, limited, onOpen, openable, fallbackNote, offline, epoch }: {
   title: string;
   kind: string;
   openId: string;
   engine: EngineStatus | null;
   entry?: ProviderEntry;
+  allEngines: readonly EngineStatus[];
   instances: readonly ProviderInstanceRecord[];
+  inUse: ReturnType<typeof useProvidersInUse>;
   limited: boolean;
   openable: boolean;
   fallbackNote?: string;
   offline: boolean;
+  epoch: number;
 } & Openable) {
-  const { record, checking, error } = useReadiness(engine);
+  const { record, checking, error } = useReadiness(engine, epoch);
   const canModels = engine !== null && engine.installed && engine.auth !== "logged_out" && engine.start_issue?.kind !== "signed_out";
   const models = useEngineModels(canModels ? engine.id : null);
   const status = engine
@@ -91,7 +99,7 @@ function IndexRow({ title, kind, openId, engine, entry, instances, limited, onOp
       ? { label: "Can't start", tone: "wait" as const }
       : { label: "Not found", tone: "muted" as const };
   const model = defaultModelCell({ engine, models, limited, status, canModels });
-  const account = accountCell(engine, record, instances, limited);
+  const account = accountLines(engine, record, allEngines, instances, limited);
   const rowButton = openable ? (
     <button type="button" className="pw-row-open" data-pw-open={openId} aria-label={`Open ${title}`} onClick={() => onOpen(openId)}>
       <Mark engine={engine ?? { id: title, name: title }} />
@@ -101,9 +109,9 @@ function IndexRow({ title, kind, openId, engine, entry, instances, limited, onOp
       </span>
     </button>
   ) : (
-    <span className="pw-row-name">
+    <span className="pw-row-static">
       <Mark engine={{ id: entry?.id ?? title, name: title }} />
-      <span><b>{title}</b><small>{fallbackNote ?? entry?.note ?? "External"}</small></span>
+      <span className="pw-row-name"><b>{title}</b><small>{fallbackNote ?? entry?.note ?? "External"}</small></span>
     </span>
   );
   return (
@@ -114,22 +122,34 @@ function IndexRow({ title, kind, openId, engine, entry, instances, limited, onOp
         <TonePill tone={status.tone} label={status.label} />
         {limited && record ? <small className="pw-cell-note">Truthful limited UI · no undeclared controls</small> : null}
       </td>
-      <td>{account}</td>
+      <td>{account.map((line, index) => <span key={index} className="pw-account-line">{line}</span>)}</td>
       <td><b>{model.main}</b><small>{model.small}</small></td>
+      <td>
+        {engine ? (
+          <ToggleSwitch
+            checked={!inUse.off.includes(engine.id)}
+            onChange={(checked) => void inUse.set(engine.id, checked)}
+            label={`Use ${engine.name}`}
+            disabled={inUse.blocked}
+            className="setting-toggle-bare"
+          />
+        ) : "—"}
+      </td>
     </tr>
   );
 }
 
 /** The frame's "Installed is not usable" callout: names the first provider that is installed but failing, when there is one. */
-function InstalledNotUsable({ engines, onOpen, onOpenStates }: {
+function InstalledNotUsable({ engines, onOpen, onOpenStates, epoch }: {
   engines: readonly EngineStatus[];
   onOpen(id: string): void;
   onOpenStates(): void;
+  epoch: number;
 }) {
   const candidates = engines.filter((engine) => engine.installed && !engine.instance_of
     && (engine.auth === "logged_out" || engine.start_issue || engine.problem));
   const candidate = candidates.find((engine) => priorityFamilyOf(engine) || isCustomAdapter(engine)) ?? null;
-  const { record } = useReadiness(candidate);
+  const { record } = useReadiness(candidate, epoch);
   const instances = candidate ? instancesOf(engines, familyOf(candidate)) : [];
   if (!candidate || !record) {
     return (
@@ -167,20 +187,23 @@ function InstalledNotUsable({ engines, onOpen, onOpenStates }: {
   );
 }
 
-export function ProviderIndex({ engines, catalog, instances, offline, checking, onOpen, onAddProvider, onRecheckAll, onOpenStates, onOpenShared, footer }: {
+export function ProviderIndex({ engines, catalog, instances, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, onOpenStates, onOpenShared, note, footer }: {
   engines: readonly EngineStatus[];
   catalog: ProviderList | null;
   instances: readonly ProviderInstanceRecord[];
   offline: boolean;
   checking: boolean;
+  epoch: number;
   onOpen(id: string): void;
   onAddProvider(): void;
-  onRecheckAll(): void;
+  onRecheckAll(): Promise<void>;
   onOpenStates(): void;
   onOpenShared(): void;
+  note?: ReactNode;
   footer?: ReactNode;
 } & Openable) {
   const [rechecking, setRechecking] = useState(false);
+  const inUse = useProvidersInUse();
   const busy = checking || rechecking;
   const catalogEntries = catalog?.providers ?? [];
   const baseEngines = engines.filter((engine) => !engine.instance_of);
@@ -200,13 +223,16 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
     ...priorityRows.map(({ provider, engine, entry }) => (
       <IndexRow
         key={provider.id}
-        title={provider.name}
+        title={engine?.name ?? provider.name}
         kind={provider.kind}
-        openId={provider.id}
+        openId={engine?.id ?? provider.id}
         engine={engine}
         offline={offline}
+        epoch={epoch}
         entry={entry}
+        allEngines={engines}
         instances={instances}
+        inUse={inUse}
         limited={false}
         openable
         onOpen={onOpen}
@@ -220,8 +246,11 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
         openId={engine.id}
         engine={engine}
         offline={offline}
+        epoch={epoch}
         entry={catalogEntries.find((entry) => entry.id === engine.id)}
+        allEngines={engines}
         instances={instances}
+        inUse={inUse}
         limited
         openable
         onOpen={onOpen}
@@ -237,8 +266,11 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
         openId={engine.id}
         engine={engine}
         offline={offline}
+        epoch={epoch}
         entry={catalogEntries.find((entry) => entry.id === engine.id)}
+        allEngines={engines}
         instances={instances}
+        inUse={inUse}
         limited={false}
         openable
         onOpen={onOpen}
@@ -252,8 +284,11 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
         openId={entry.id}
         engine={null}
         offline={offline}
+        epoch={epoch}
         entry={entry}
+        allEngines={engines}
         instances={instances}
+        inUse={inUse}
         limited={false}
         openable={false}
         onOpen={onOpen}
@@ -272,10 +307,12 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
 
   return (
     <div className="pw-index">
+      {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
       <p className="pw-subtitle">
         Choose a provider to configure its runtime, connections, models, behavior and usage. One readiness record per executable,
         profile, account and host is shared by Settings, Crew setup and the chat picker.
       </p>
+      {note}
       {offline ? <p className="pw-muted">Showing the last known readiness and model lists while offline.</p> : null}
       <div className="pw-table-wrap">
         <table className="pw-table" aria-label="Providers">
@@ -286,6 +323,7 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
               <th scope="col">Readiness</th>
               <th scope="col">Account</th>
               <th scope="col">Default model</th>
+              <th scope="col">In use</th>
             </tr>
           </thead>
           <tbody>{priorityCustom}</tbody>
@@ -319,7 +357,7 @@ export function ProviderIndex({ engines, catalog, instances, offline, checking, 
           appears only for external providers; DeepSeek Harness is bundled and offers Repair Orbyn instead.
         </p>
       </Callout>
-      <InstalledNotUsable engines={engines} onOpen={onOpen} onOpenStates={onOpenStates} />
+      <InstalledNotUsable engines={engines} onOpen={onOpen} onOpenStates={onOpenStates} epoch={epoch} />
       <div className="pw-controls">
         <NativeButton size="sm" variant="primary" busy={busy} icon={!busy ? <RefreshCw size={13} strokeWidth={1.5} aria-hidden /> : undefined} onClick={() => void recheck()}>
           Recheck all

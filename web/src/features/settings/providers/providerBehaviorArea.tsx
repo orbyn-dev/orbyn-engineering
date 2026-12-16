@@ -2,7 +2,9 @@
 import { useState } from "react";
 import type { EngineStatus, ModelInfo, ModelOption } from "../../../api/types";
 import type { ModelSelection } from "../../../generated/ModelSelection";
+import type { ProviderInstanceRecord } from "./providerInstanceData";
 import { effortOption, useEngineModels } from "../../../product/state/modelStore";
+import { useEngineCapabilities } from "../../../product/engines/readiness";
 import { NativeButton } from "../../../ui/native";
 import { Callout, Facts, SummaryStrip, TonePill } from "./providerReadinessUi";
 import {
@@ -12,7 +14,7 @@ import {
 export interface BehaviorAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
-  instances: readonly { id: string; driver: string; name?: string }[];
+  instances: readonly ProviderInstanceRecord[];
   matrix: MatrixEntry | null;
   record: ReadinessRecord | null;
   onOpenModels(): void;
@@ -149,6 +151,8 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const instance = instances.find((entry) => entry.id === account.id) ?? null;
   const accountName = instance?.name ?? account.name;
   const models = useEngineModels(account.id);
+  const { entry: accountEntry } = useEngineCapabilities(account.id);
+  const effectiveMatrix = accountEntry ?? matrix;
   const keys = useInstanceSecretKeys(instance?.id ?? null);
   const list = models?.models ?? [];
   const remembered = models?.remembered ?? null;
@@ -159,18 +163,18 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const offeredEffortIds = currentModel ? (effortOption(currentModel)?.values ?? []).map((value) => value.id) : [];
   const savedEffortMissing = savedEffort !== null && currentModel !== null && !offeredEffortIds.includes(savedEffort);
   const modelLabel = currentModel?.label ?? remembered?.model ?? "No model selected";
-  const reasoning = reasoningRow(matrix, currentModel, remembered);
-  const tier = serviceTierRow(matrix, currentModel, remembered);
+  const reasoning = reasoningRow(effectiveMatrix, currentModel, remembered);
+  const tier = serviceTierRow(effectiveMatrix, currentModel, remembered);
   const rows = [reasoning, ...(tier ? [tier] : [])];
   const anyUnconfirmed = rows.some((row) => row.confirmed.label === "Unconfirmed");
   const offersOff = rows.some((row) => /(^|, )Off(,|$)/.test(row.offered));
-  const readbackText = matrix === null ? "Unknown"
-    : matrix.readback === "confirmed" ? "declared by the capability matrix"
-      : matrix.readback === "unconfirmed" ? "not confirmed by the provider"
+  const readbackText = effectiveMatrix === null ? "Unknown"
+    : effectiveMatrix.readback === "confirmed" ? "declared by the capability matrix"
+      : effectiveMatrix.readback === "unconfirmed" ? "not confirmed by the provider"
         : "none declared";
-  const isVariant = matrix?.reasoning.kind === "named_variant";
+  const isVariant = effectiveMatrix?.reasoning.kind === "named_variant";
   const customVariant = isVariant && reasoning.requested.endsWith("(not offered)") ? reasoning.requested.replace(" (not offered)", "") : "";
-  const missing = matrix?.missing ?? [];
+  const missing = effectiveMatrix?.missing ?? [];
   const effectiveReasoningLabel = reasoning.label;
   const roleCaps = record?.role_capabilities ?? null;
   const roleFit = roleCaps
@@ -420,7 +424,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           Effort is a provider-native enumeration. A thinking toggle, numeric budget, variant or service tier appears only where the
           model declares it. Permissions, MCP and tool controls appear only when the provider supports them. Not offered by this
           adapter: {missing.length > 0 ? missing.join(", ") : "none listed"}.
-          {matrix?.unverified ? " This capability row has no tested runtime version; its controls are declared, not verified." : ""}
+          {effectiveMatrix?.unverified ? " This capability row has no tested runtime version; its controls are declared, not verified." : ""}
         </p>
       </Callout>
     </div>

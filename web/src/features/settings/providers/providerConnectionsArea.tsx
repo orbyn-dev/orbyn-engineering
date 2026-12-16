@@ -1,17 +1,19 @@
 /** Settings → Providers → Connections: accounts, endpoints, credential binding, sign-in panels and add-account methods (frames provider-opencode, provider-connection-binding, provider-claude, provider-codex). */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { EngineStatus } from "../../../api/types";
-import { toFailure } from "../../../lib/useAsync";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useEngineModels } from "../../../product/state/modelStore";
 import { CopyCommand } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { NativeButton } from "../../../ui/native";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
 import { AntigravityCard } from "./antigravity/AntigravityCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
 import { ClaudeRouterTokenRow } from "./claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "./claude/ClaudeSignInPanel";
 import { CodexCard } from "./codex/CodexCard";
+import { KeyStorageRow } from "../engineHost/KeyStorage";
+import { useProvidersInUse } from "./ProviderTable";
 import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadinessUi";
 import { defaultModelSummary, familyOf, shortenHome, useInstanceSecretKeys } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "./providerInstanceData";
@@ -98,17 +100,21 @@ function EndpointBinding({ account, instance, keys, onEdit }: {
   );
 }
 
-function AccountRow({ account, base, instance, store, onEdit }: {
+function AccountRow({ account, base, instance, store, onEdit, inUse }: {
   account: EngineStatus;
   base: EngineStatus;
   instance: ProviderInstanceRecord | null;
   store: InstanceStore;
   onEdit(): void;
+  inUse: ReturnType<typeof useProvidersInUse>;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
+  const threads = useWorkspace((state) => state.threads);
+  const pushToast = useUi((state) => state.pushToast);
   const keys = useInstanceSecretKeys(instance?.id ?? null);
+  const running = instance ? Object.values(threads).find((thread) => thread.engine === account.id && thread.active_run !== null) : undefined;
+  const runningReason = running ? `A thread is running on ${account.name}: “${running.title}”. Stop it, then remove it.` : null;
   const canModels = account.installed && account.auth !== "logged_out" && account.start_issue?.kind !== "signed_out";
   const models = useEngineModels(canModels ? account.id : null);
   const summary = canModels && models ? defaultModelSummary(account, models) : null;
@@ -142,13 +148,21 @@ function AccountRow({ account, base, instance, store, onEdit }: {
         <div className="pw-account-title">
           <h4>{title}</h4>
           <small>{instance ? "Named account" : base.name + " account"}</small>
+          {account.auth === "logged_in" && account.account ? <small>Signed in as {account.account}</small> : null}
         </div>
         <TonePill tone={pill.tone} label={pill.label} />
         <span className="pw-grow" />
+        <ToggleSwitch
+          checked={!inUse.off.includes(account.id)}
+          onChange={(checked) => void inUse.set(account.id, checked)}
+          label={`Use ${account.name}`}
+          disabled={inUse.blocked}
+          className="setting-toggle-bare"
+        />
         {instance ? (
           <>
-            <NativeButton size="sm" onClick={onEdit}>{instance.server_url ? "Change endpoint" : "Edit account"}</NativeButton>
-            <NativeButton size="sm" variant="ghost" onClick={() => setConfirming(true)}>Remove…</NativeButton>
+            <NativeButton size="sm" aria-label={`Edit ${account.name}`} onClick={onEdit}>{instance.server_url ? "Change endpoint" : "Edit account"}</NativeButton>
+            <NativeButton size="sm" variant="ghost" className="set-remove" aria-label={`Remove ${account.name}`} disabled={running !== undefined} title={runningReason ?? undefined} onClick={() => setConfirming(true)}>Remove…</NativeButton>
           </>
         ) : null}
       </div>
@@ -159,27 +173,29 @@ function AccountRow({ account, base, instance, store, onEdit }: {
         ["Organization / project", orgProject],
         ["Credential", credential],
         ["Default model", summary ? `${summary.main} · ${summary.small}` : "—"],
+        ...(instance ? [["Program", instance.program ? shortenHome(instance.program) : "Default",] as const] : []),
       ]} />
+      {runningReason ? <p className="pw-muted">{runningReason}</p> : null}
       <div className="pw-row-actions">
         <NativeButton size="sm" disabled aria-describedby={testNote}>Test connection</NativeButton>
         <span className="pw-muted" id={testNote}>Test connection isn’t available from this service yet; endpoints and credential bindings are listed above.</span>
       </div>
       {instance ? <EndpointBinding account={account} instance={instance} keys={keys} onEdit={onEdit} /> : null}
-      {error ? <p className="pw-error" role="alert">{error}</p> : null}
       {confirming && instance ? (
         <ConfirmDialog
-          title={`Remove ${instance.name ?? instance.id}?`}
+          title={`Remove ${account.name}?`}
           confirmLabel="Remove"
           tone="danger"
-          onClose={() => { setConfirming(false); setError(null); }}
+          onClose={() => setConfirming(false)}
           onConfirm={async () => {
             const reason = await store.save(store.raw.filter((value) => (value as { id?: string } | null)?.id !== instance.id));
             if (reason) throw new Error(reason);
             await refreshEngines();
+            pushToast(`${account.name} removed`);
             setConfirming(false);
           }}
         >
-          <p>This removes the named account from Orbyn. Its sign-in and sessions stay with the provider.</p>
+          <p>It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.</p>
         </ConfirmDialog>
       ) : null}
     </div>
@@ -267,6 +283,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   const family = familyOf(engine);
   const signInRef = useRef<HTMLDivElement | null>(null);
   const [localFocus, setLocalFocus] = useState(0);
+  const inUse = useProvidersInUse();
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accountEngines = [...(showBase ? [engine] : []), ...instanceEngines];
@@ -281,6 +298,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
         <span>Accounts <b>{accountEngines.length}</b></span>
       </SummaryStrip>
       {offline ? <p className="pw-muted">Offline · account details are from the last known state.</p> : null}
+      {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
       {limited ? (
         <Callout title="This adapter declares no login">
           <p>
@@ -310,6 +328,7 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
                 instance={instance}
                 store={store}
                 onEdit={() => onEditInstance(account.id)}
+                inUse={inUse}
               />
             );
           })}
@@ -320,6 +339,11 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
             focusRef={signInRef}
             onAddProvider={onAddProvider}
           />
+          {family === "deepseek" ? (
+            <p className="pw-muted">Dynamic DSH_PERMISSION_MODE per run · zero keys stored in Orbyn.</p>
+          ) : (
+            <KeyStorageRow engineId={engine.id} />
+          )}
           {methods.length > 0 ? (
             <>
               <h3 className="pw-h">Add an account</h3>
