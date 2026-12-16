@@ -42,6 +42,11 @@ function instanceSecretsFor(ctx: MockContext, id: string): Set<string> {
   return keys;
 }
 
+/** Dev-only: seed stored secret key names for a preview scenario. Values are never stored. */
+export function seedInstanceSecret(ctx: MockContext, id: string, key: string): void {
+  instanceSecretsFor(ctx, id).add(key);
+}
+
 const VALID_SECRET_KEY = /^[A-Z_][A-Z0-9_]{0,127}$/;
 
 interface MockAcpAgentState {

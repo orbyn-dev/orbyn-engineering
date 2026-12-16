@@ -717,14 +717,14 @@ describe("App against the mock API", () => {
     const notice = failure.closest<HTMLElement>('[role="alert"]');
     if (!notice) throw new Error("Expected an actionable provider error");
     await user.click(within(notice).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Claude" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Claude Code" })).toBeInTheDocument();
   });
 
   it("confirms an engine update and refuses during an active run", async () => {
     const user = userEvent.setup();
     go("#/settings/providers");
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Claude" }));
+    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
     await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
     const dialog = await screen.findByRole("dialog", { name: "Update Claude Code?" });
     expect(within(dialog).getByText("npm install -g @anthropic-ai/claude-code")).toBeInTheDocument();
@@ -739,6 +739,7 @@ describe("App against the mock API", () => {
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await screen.findByRole("heading", { name: "Codex" });
+    await user.click(await screen.findByRole("tab", { name: "Connections" }));
     // The engine's own login stays the default path: the CLI sign-in command is still shown.
     expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeInTheDocument();

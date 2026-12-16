@@ -4,6 +4,7 @@ import type { AntigravityAuthMethod } from "../../src/features/settings/provider
 import * as fixtures from "../fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
+import { providerMatrix, providerReadiness } from "../providerWorkspace.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
@@ -315,6 +316,15 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/engines":
+        // Provider workspace scenarios use the richer mirrors in providerWorkspace.ts; other scenarios keep W2's readiness mock.
+        if (ctx.scenario.startsWith("providers") && seg[2] === "capabilities") return { status: 200, body: providerMatrix(ctx.engines) };
+        if (ctx.scenario.startsWith("providers") && seg[3] === "readiness") {
+          const id = seg[2] ?? "";
+          const entry = ctx.engines.find((engine) => engine.id === id);
+          if (!entry) return err(404, "not_found", "Engine not found.");
+          const models = ctx.modelLists[id] ?? fixtures.engineModels(id);
+          return { status: 200, body: providerReadiness(entry, models, ctx.now()) };
+        }
         if (seg[2] === "antigravity" && seg[3] === "status") {
           return { status: 200, body: { ...ctx.antigravity, instance_id: query.get("instance_id") ?? ctx.antigravity.instance_id } };
         }

@@ -1,0 +1,372 @@
+/** Settings → Providers index (frame providers-index): six priority harnesses, the truthful limited adapter and other providers. */
+import { Plus, RefreshCw } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import type { EngineModels, EngineStatus } from "../../../api/types";
+import type { ProviderEntry } from "../../../generated/ProviderEntry";
+import type { ProviderList } from "../../../generated/ProviderList";
+import { useEngineModels } from "../../../product/state/modelStore";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
+import { useProvidersInUse } from "./ProviderTable";
+import {
+  PRIORITY_PROVIDERS, authText, baseEngineFor, defaultModelSummary, familyOf, instancesOf, isCustomAdapter, priorityFamilyOf,
+  readinessStatus, shortenHome, useReadiness,
+} from "./providerWorkspaceData";
+import { Callout, Mark, TonePill } from "./providerReadinessUi";
+import type { ProviderInstanceRecord } from "./providerInstanceData";
+
+type Openable = { onOpen(id: string): void };
+
+function runtimeCell(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"]): string {
+  if (!engine) return "—";
+  const version = engine.version ?? record?.runtime.version ?? "—";
+  if (!engine.installed) return `${version} · not found`;
+  if (record?.runtime.source === "bundled") return `${version} · bundled`;
+  const first = record?.first_failing_step;
+  let state = "found";
+  if (first === "runtime_installed" || first === "runtime_reachable") state = "installed";
+  else if (familyOf(engine) === "opencode") state = first ? "installed" : "reachable";
+  else if (first) state = familyOf(engine) === "antigravity" ? "installed" : "found";
+  return `${version} · ${state}`;
+}
+
+function accountLines(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"], allEngines: readonly EngineStatus[], instances: readonly ProviderInstanceRecord[], limited: boolean): string[] {
+  if (!engine) return ["—"];
+  if (limited) return ["Declared only"];
+  const family = familyOf(engine);
+  const instanceEngines = allEngines.filter((entry) => entry.instance_of === family);
+  if (instanceEngines.length > 0) {
+    const lines: string[] = [];
+    const includeBase = engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account);
+    if (includeBase) lines.push(authText(engine, record));
+    for (const instance of instanceEngines) {
+      const stored = instances.find((entry) => entry.id === instance.id);
+      const name = stored?.name ?? instance.id;
+      if (family === "opencode") lines.push(`${name} · ${stored?.server_url ? "compatible endpoint" : "native login"}`);
+      else lines.push(instance.account ? `${name} · ${instance.account}` : authText(instance, null));
+    }
+    return lines;
+  }
+  if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out") return ["Sign in required"];
+  if (engine.auth === "unknown") return [record?.account ? `Signed in · ${record.account}` : "Sign-in unknown"];
+  if (engine.auth === "not_applicable") return ["Sign-in not required"];
+  return [authText(engine, record)];
+}
+
+function defaultModelCell({ engine, models, limited, status, canModels }: {
+  engine: EngineStatus | null;
+  models: EngineModels | null;
+  limited: boolean;
+  status: { label: string; failing?: string };
+  canModels: boolean;
+}): { main: string; small: string } {
+  if (!engine) return { main: "—", small: "Not set up" };
+  if (limited) {
+    const fallback = models?.models.find((model) => model.is_default) ?? models?.models[0] ?? null;
+    return fallback
+      ? { main: fallback.label, small: "Default only · unverified" }
+      : { main: "—", small: "Default only · unverified" };
+  }
+  if (status.failing && !canModels) return { main: "—", small: `First failing step: ${status.failing}` };
+  if (models && models.models.length > 0) return defaultModelSummary(engine, models);
+  if (models && models.models.length === 0) {
+    return { main: "—", small: status.failing ? `First failing step: ${status.failing}` : "No models" };
+  }
+  if (status.failing) return { main: "—", small: `First failing step: ${status.failing}` };
+  return { main: "—", small: canModels ? "Models not read yet" : "Not read" };
+}
+
+function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, inUse, limited, onOpen, openable, fallbackNote, offline, epoch }: {
+  title: string;
+  kind: string;
+  openId: string;
+  engine: EngineStatus | null;
+  entry?: ProviderEntry;
+  allEngines: readonly EngineStatus[];
+  instances: readonly ProviderInstanceRecord[];
+  inUse: ReturnType<typeof useProvidersInUse>;
+  limited: boolean;
+  openable: boolean;
+  fallbackNote?: string;
+  offline: boolean;
+  epoch: number;
+} & Openable) {
+  const { record, checking, error } = useReadiness(engine, epoch);
+  const canModels = engine !== null && engine.installed && engine.auth !== "logged_out" && engine.start_issue?.kind !== "signed_out";
+  const models = useEngineModels(canModels ? engine.id : null);
+  const status = engine
+    ? readinessStatus(record, { limited, loading: checking && !record, error: error !== null, offline, engine })
+    : entry?.labels.includes("cant_start")
+      ? { label: "Can't start", tone: "wait" as const }
+      : { label: "Not found", tone: "muted" as const };
+  const model = defaultModelCell({ engine, models, limited, status, canModels });
+  const account = accountLines(engine, record, allEngines, instances, limited);
+  const rowButton = openable ? (
+    <button type="button" className="pw-row-open" data-pw-open={openId} aria-label={`Open ${title}`} onClick={() => onOpen(openId)}>
+      <Mark engine={engine ?? { id: title, name: title }} />
+      <span className="pw-row-name">
+        <b>{title}</b>
+        <small>{engine ? kind : fallbackNote ?? entry?.note ?? "Not set up"}</small>
+      </span>
+    </button>
+  ) : (
+    <span className="pw-row-static">
+      <Mark engine={{ id: entry?.id ?? title, name: title }} />
+      <span className="pw-row-name"><b>{title}</b><small>{fallbackNote ?? entry?.note ?? "External"}</small></span>
+    </span>
+  );
+  return (
+    <tr>
+      <th scope="row" className="pw-row-provider">{rowButton}</th>
+      <td>{runtimeCell(engine, record)}</td>
+      <td>
+        <TonePill tone={status.tone} label={status.label} />
+        {limited && record ? <small className="pw-cell-note">Truthful limited UI · no undeclared controls</small> : null}
+      </td>
+      <td>{account.map((line, index) => <span key={index} className="pw-account-line">{line}</span>)}</td>
+      <td><b>{model.main}</b><small>{model.small}</small></td>
+      <td>
+        {engine ? (
+          <ToggleSwitch
+            checked={!inUse.off.includes(engine.id)}
+            onChange={(checked) => void inUse.set(engine.id, checked)}
+            label={`Use ${engine.name}`}
+            disabled={inUse.blocked}
+            className="setting-toggle-bare"
+          />
+        ) : "—"}
+      </td>
+    </tr>
+  );
+}
+
+/** The frame's "Installed is not usable" callout: names the first provider that is installed but failing, when there is one. */
+function InstalledNotUsable({ engines, onOpen, onOpenStates, epoch }: {
+  engines: readonly EngineStatus[];
+  onOpen(id: string): void;
+  onOpenStates(): void;
+  epoch: number;
+}) {
+  const candidates = engines.filter((engine) => engine.installed && !engine.instance_of
+    && (engine.auth === "logged_out" || engine.start_issue || engine.problem));
+  const candidate = candidates.find((engine) => priorityFamilyOf(engine) || isCustomAdapter(engine)) ?? null;
+  const { record } = useReadiness(candidate, epoch);
+  const instances = candidate ? instancesOf(engines, familyOf(candidate)) : [];
+  if (!candidate || !record) {
+    return (
+      <Callout
+        title="Installed is not usable"
+        tone="warn"
+        actions={<NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>}
+      >
+        <p>
+          An installed app or executable is not a usable provider. Orbyn cannot authenticate, list models or start a session
+          until the failing step passes. Installed, reachable, authenticated, model available and able to start a session are
+          separate steps; each row shows its first failing step.
+        </p>
+      </Callout>
+    );
+  }
+  const status = readinessStatus(record, { limited: isCustomAdapter(candidate), engine: candidate });
+  const action = record.actions.includes("sign_in") ? "Sign in" : record.actions.includes("repair") ? "Repair Orbyn" : "Recheck";
+  const account = authText(candidate, record);
+  return (
+    <Callout
+      title="Installed is not usable"
+      tone="warn"
+      actions={<>
+        <NativeButton size="sm" variant="primary" onClick={() => onOpen(candidate.id)}>Open {candidate.name}</NativeButton>
+        <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
+      </>}
+    >
+      <p>
+        {candidate.name}’s app and executable exist{record.runtime.path ? ` at ${shortenHome(record.runtime.path)}` : ""} on this Mac,
+        but Orbyn cannot authenticate, list models or start a session. Its row shows the first failing step ({status.failing ?? "not verified"})
+        and the {action} action. Account: {account}.{instances.length > 0 ? ` ${instances.length} named account${instances.length === 1 ? "" : "s"} kept.` : ""}
+      </p>
+    </Callout>
+  );
+}
+
+export function ProviderIndex({ engines, catalog, instances, offline, checking, epoch, onOpen, onAddProvider, onRecheckAll, onOpenStates, onOpenShared, note, footer }: {
+  engines: readonly EngineStatus[];
+  catalog: ProviderList | null;
+  instances: readonly ProviderInstanceRecord[];
+  offline: boolean;
+  checking: boolean;
+  epoch: number;
+  onOpen(id: string): void;
+  onAddProvider(): void;
+  onRecheckAll(): Promise<void>;
+  onOpenStates(): void;
+  onOpenShared(): void;
+  note?: ReactNode;
+  footer?: ReactNode;
+} & Openable) {
+  const [rechecking, setRechecking] = useState(false);
+  const inUse = useProvidersInUse();
+  const busy = checking || rechecking;
+  const catalogEntries = catalog?.providers ?? [];
+  const baseEngines = engines.filter((engine) => !engine.instance_of);
+  const priorityRows = PRIORITY_PROVIDERS.map((provider) => ({
+    provider,
+    engine: baseEngineFor(engines, provider.id),
+    entry: catalogEntries.find((entry) => entry.id === provider.id),
+  }));
+  const customEngines = baseEngines.filter((engine) => isCustomAdapter(engine));
+  const otherEngines = baseEngines.filter((engine) => !priorityFamilyOf(engine) && !isCustomAdapter(engine));
+  const claimedCatalog = new Set([
+    ...PRIORITY_PROVIDERS.map((provider) => provider.id),
+    ...baseEngines.map((engine) => engine.id),
+  ]);
+  const otherCatalog = catalogEntries.filter((entry) => !claimedCatalog.has(entry.id) && !entry.registered && !entry.labels.includes("planned"));
+  const priorityCustom = [
+    ...priorityRows.map(({ provider, engine, entry }) => (
+      <IndexRow
+        key={provider.id}
+        title={engine?.name ?? provider.name}
+        kind={provider.kind}
+        openId={engine?.id ?? provider.id}
+        engine={engine}
+        offline={offline}
+        epoch={epoch}
+        entry={entry}
+        allEngines={engines}
+        instances={instances}
+        inUse={inUse}
+        limited={false}
+        openable
+        onOpen={onOpen}
+      />
+    )),
+    ...customEngines.map((engine) => (
+      <IndexRow
+        key={engine.id}
+        title={engine.name}
+        kind="Custom ACP · limited"
+        openId={engine.id}
+        engine={engine}
+        offline={offline}
+        epoch={epoch}
+        entry={catalogEntries.find((entry) => entry.id === engine.id)}
+        allEngines={engines}
+        instances={instances}
+        inUse={inUse}
+        limited
+        openable
+        onOpen={onOpen}
+      />
+    )),
+  ];
+  const otherRows = [
+    ...otherEngines.map((engine) => (
+      <IndexRow
+        key={engine.id}
+        title={engine.name}
+        kind={engine.tier === "acp" ? "External ACP" : "External CLI"}
+        openId={engine.id}
+        engine={engine}
+        offline={offline}
+        epoch={epoch}
+        entry={catalogEntries.find((entry) => entry.id === engine.id)}
+        allEngines={engines}
+        instances={instances}
+        inUse={inUse}
+        limited={false}
+        openable
+        onOpen={onOpen}
+      />
+    )),
+    ...otherCatalog.map((entry) => (
+      <IndexRow
+        key={entry.id}
+        title={entry.name}
+        kind={entry.note ?? "External"}
+        openId={entry.id}
+        engine={null}
+        offline={offline}
+        epoch={epoch}
+        entry={entry}
+        allEngines={engines}
+        instances={instances}
+        inUse={inUse}
+        limited={false}
+        openable={false}
+        onOpen={onOpen}
+      />
+    )),
+  ];
+
+  const recheck = async () => {
+    setRechecking(true);
+    try {
+      await onRecheckAll();
+    } finally {
+      setRechecking(false);
+    }
+  };
+
+  return (
+    <div className="pw-index">
+      {inUse.error ? <p className="pw-error" role="alert">{inUse.error}</p> : null}
+      <p className="pw-subtitle">
+        Choose a provider to configure its runtime, connections, models, behavior and usage. One readiness record per executable,
+        profile, account and host is shared by Settings, Crew setup and the chat picker.
+      </p>
+      {note}
+      {offline ? <p className="pw-muted">Showing the last known readiness and model lists while offline.</p> : null}
+      <div className="pw-table-wrap">
+        <table className="pw-table" aria-label="Providers">
+          <thead>
+            <tr>
+              <th scope="col">Provider</th>
+              <th scope="col">Runtime</th>
+              <th scope="col">Readiness</th>
+              <th scope="col">Account</th>
+              <th scope="col">Default model</th>
+              <th scope="col">In use</th>
+            </tr>
+          </thead>
+          <tbody>{priorityCustom}</tbody>
+        </table>
+      </div>
+      {otherRows.length > 0 ? (
+        <>
+          <h3 className="pw-h">Other providers on this computer</h3>
+          <div className="pw-table-wrap">
+            <table className="pw-table" aria-label="Other providers">
+              <thead>
+                <tr>
+                  <th scope="col">Provider</th>
+                  <th scope="col">Runtime</th>
+                  <th scope="col">Readiness</th>
+                  <th scope="col">Account</th>
+                  <th scope="col">Default model</th>
+                </tr>
+              </thead>
+              <tbody>{otherRows}</tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+      <Callout
+        title="Readiness is shared"
+        actions={<NativeButton size="sm" onClick={onOpenShared}>See the shared record</NativeButton>}
+      >
+        <p>
+          Settings, Crew setup and the chat picker show the same steps, first failing step and last probe. Locate executable
+          appears only for external providers; DeepSeek Harness is bundled and offers Repair Orbyn instead.
+        </p>
+      </Callout>
+      <InstalledNotUsable engines={engines} onOpen={onOpen} onOpenStates={onOpenStates} epoch={epoch} />
+      <div className="pw-controls">
+        <NativeButton size="sm" variant="primary" busy={busy} icon={!busy ? <RefreshCw size={13} strokeWidth={1.5} aria-hidden /> : undefined} onClick={() => void recheck()}>
+          Recheck all
+        </NativeButton>
+        <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={onAddProvider}>
+          Add custom adapter
+        </NativeButton>
+      </div>
+      {footer}
+    </div>
+  );
+}

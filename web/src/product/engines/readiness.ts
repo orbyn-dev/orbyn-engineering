@@ -48,6 +48,9 @@ export function useEngineReadiness(engine: string | null): EngineReadinessState 
     const wantRefresh = force.current;
     force.current = false;
     setLoading(true);
+    // Consumers that join the same in-flight read share its request id; only starting a newer read
+    // (such as a refresh) makes an older answer stale. Incrementing per consumer would leave the
+    // first of two views on the same engine waiting forever for an answer it then discards.
     let read = pending.get(engine);
     let sequence = pendingSequences.get(engine) ?? sequences.get(engine) ?? 0;
     if (!read || wantRefresh) {
