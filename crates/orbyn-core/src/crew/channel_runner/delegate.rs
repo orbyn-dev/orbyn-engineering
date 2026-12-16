@@ -75,8 +75,9 @@ impl Core {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| invalid("prompt: required non-empty string"))?;
         // Optional finished turns of the parent conversation, captured at dispatch.
-        let history_selection = crate::crew::history_boundary::parse_selection(fields.get("history"))
-            .map_err(|error| invalid(error.public_message()))?;
+        let history_selection =
+            crate::crew::history_boundary::parse_selection(fields.get("history"))
+                .map_err(|error| invalid(error.public_message()))?;
         let owned_paths: Vec<String> = match fields.get("owned_paths") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(items)) => items
@@ -163,8 +164,9 @@ impl Core {
         if !project.trusted {
             return Err(invalid("project folder is not trusted"));
         }
-        let history = crate::crew::history_boundary::capture(&self.store, &thread, &history_selection)
-            .map_err(|error| invalid(error.public_message()))?;
+        let history =
+            crate::crew::history_boundary::capture(&self.store, &thread, &history_selection)
+                .map_err(|error| invalid(error.public_message()))?;
         let prompt_with_history = crate::crew::history_boundary::with_history(prompt, &history);
 
         if let Some(ref tr) = target_repo {

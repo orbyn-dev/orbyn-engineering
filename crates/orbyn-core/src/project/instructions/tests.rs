@@ -24,14 +24,14 @@ fn root_and_scoped_instruction_files_resolve_in_root_to_specific_order() {
     ];
     let discovery = discover(dir.path(), &hints);
     assert!(discovery.complete, "{:?}", discovery);
-    let paths: Vec<&str> = discovery.files.iter().map(|file| file.path.as_str()).collect();
+    let paths: Vec<&str> = discovery
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
     assert_eq!(
         paths,
-        [
-            "AGENTS.md",
-            "src/AGENTS.md",
-            "web/src/CLAUDE.md",
-        ],
+        ["AGENTS.md", "src/AGENTS.md", "web/src/CLAUDE.md",],
         "{paths:?}"
     );
     assert_eq!(discovery.files[0].scope, "");
@@ -44,7 +44,10 @@ fn root_and_scoped_instruction_files_resolve_in_root_to_specific_order() {
     let digest = discovery.files[0].digest.as_deref().unwrap();
     assert_eq!(digest.len(), 64);
     assert_eq!(discovery.files[0].bytes, Some("root policy\n".len() as u64));
-    assert_eq!(discovery.available, ["AGENTS.md", "src/AGENTS.md", "web/src/CLAUDE.md"]);
+    assert_eq!(
+        discovery.available,
+        ["AGENTS.md", "src/AGENTS.md", "web/src/CLAUDE.md"]
+    );
     assert!(discovery.omitted.is_empty());
 }
 
@@ -108,11 +111,20 @@ fn an_oversize_instruction_file_is_omitted_not_truncated() {
 #[test]
 fn scope_dirs_derive_from_owned_paths_directories_and_globs() {
     let dir = checkout();
-    assert_eq!(scope_dir_for(dir.path(), "src/main.rs").as_deref(), Some("src"));
-    assert_eq!(scope_dir_for(dir.path(), "web/src/**").as_deref(), Some("web/src"));
+    assert_eq!(
+        scope_dir_for(dir.path(), "src/main.rs").as_deref(),
+        Some("src")
+    );
+    assert_eq!(
+        scope_dir_for(dir.path(), "web/src/**").as_deref(),
+        Some("web/src")
+    );
     assert_eq!(scope_dir_for(dir.path(), "src/").as_deref(), Some("src"));
     assert_eq!(scope_dir_for(dir.path(), "./src").as_deref(), Some("src"));
-    assert_eq!(scope_dir_for(dir.path(), "dir with space/file.md").as_deref(), Some("dir with space"));
+    assert_eq!(
+        scope_dir_for(dir.path(), "dir with space/file.md").as_deref(),
+        Some("dir with space")
+    );
     assert_eq!(scope_dir_for(dir.path(), "."), None);
     assert_eq!(scope_dir_for(dir.path(), "../outside"), None);
     assert_eq!(scope_dir_for(dir.path(), "/etc"), None);

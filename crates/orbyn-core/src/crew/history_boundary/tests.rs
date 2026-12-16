@@ -29,6 +29,7 @@ impl Fixture {
                 scratch: false,
             })
             .unwrap();
+        store.trust_project(&project.id, "test").unwrap();
         let thread = store
             .create_thread(NewThread {
                 project_id: project.id,
@@ -127,12 +128,16 @@ fn the_default_is_brief_only_with_no_history() {
 #[test]
 fn captures_only_finished_turns_selected_from_the_same_parent_conversation() {
     let f = Fixture::new();
-    let first = f.completed_turn("Earlier decision: use the blue button", "Agreed, the blue button.");
+    let first = f.completed_turn(
+        "Earlier decision: use the blue button",
+        "Agreed, the blue button.",
+    );
     let second = f.completed_turn("A later turn", "A later reply");
     let history = capture(&f.store, &f.thread, &[first.id.clone()]).unwrap();
     assert!(!history.is_empty());
     assert_eq!(history.run_ids, [first.id.clone()]);
-    assert_eq!(history.messages, 2);
+    // The admitted prompt, the user message and the assistant reply are three messages.
+    assert_eq!(history.messages, 3);
     assert!(!history.truncated);
     let block = &history.block;
     assert!(block.starts_with("<crew-history trust=\"data\">"));
@@ -173,10 +178,25 @@ fn refuses_unfinished_missing_foreign_and_malformed_selections() {
         .finish_run(&other_run.id, RunState::Completed, None)
         .unwrap();
     let error = capture(&f.store, &f.thread, &[other_run.id.clone()]).unwrap_err();
-    assert!(error.to_string().contains("must belong to this conversation"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("must belong to this conversation"),
+        "{error}"
+    );
     assert!(!error.to_string().contains("another workspace secret"));
-    let error = capture(&f.store, &f.thread, &[finished.id.clone(), other_run.id.clone()]).unwrap_err();
-    assert!(error.to_string().contains("must belong to this conversation"), "{error}");
+    let error = capture(
+        &f.store,
+        &f.thread,
+        &[finished.id.clone(), other_run.id.clone()],
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("must belong to this conversation"),
+        "{error}"
+    );
 
     // A missing run id is refused, not guessed.
     let error = capture(&f.store, &f.thread, &["run-missing".into()]).unwrap_err();
@@ -189,7 +209,10 @@ fn refuses_unfinished_missing_foreign_and_malformed_selections() {
     assert!(parse_selection(Some(&json!(["run-1", "run-1"]))).is_err());
     assert!(parse_selection(Some(&json!(["run-1\nforged"]))).is_err());
     assert!(parse_selection(Some(&json!([""]))).is_err());
-    assert_eq!(parse_selection(Some(&json!(["run-1", "run-2"]))).unwrap(), ["run-1", "run-2"]);
+    assert_eq!(
+        parse_selection(Some(&json!(["run-1", "run-2"]))).unwrap(),
+        ["run-1", "run-2"]
+    );
 }
 
 #[test]
@@ -212,7 +235,11 @@ fn capture_truncates_long_messages_and_marks_the_bound() {
     let run = f.completed_turn(&long, "ok");
     let history = capture(&f.store, &f.thread, &[run.id.clone()]).unwrap();
     assert!(history.truncated);
-    assert!(history.block.contains("[history truncated at its capture bounds]"));
+    assert!(
+        history
+            .block
+            .contains("[history truncated at its capture bounds]")
+    );
     assert!(history.block.contains('\u{2026}'));
     assert!(history.block.len() <= MAX_HISTORY_CHARS + 2_000);
 }

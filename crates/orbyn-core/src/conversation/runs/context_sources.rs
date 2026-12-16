@@ -89,6 +89,9 @@ pub struct Injection<'a> {
     pub brief: &'a str,
     /// The final Orbyn context block sent with the run (only its digest and size are stored).
     pub context: &'a str,
+    /// False for a run kind that reaches the engine bare (for example /compact), so the
+    /// record never claims the run context was included when the driver leaves it out.
+    pub context_sent: bool,
     /// The pinned skill inventory for this attempt.
     pub skills: Option<&'a RunSkills>,
     /// Explicitly requested / required skill names (a chosen profile), when any.
@@ -101,7 +104,10 @@ fn state_map(entries: &[Value]) -> BTreeMap<String, Option<String>> {
         let Some(path) = entry.get("path").and_then(Value::as_str) else {
             continue;
         };
-        let version = entry.get("version").and_then(Value::as_str).map(str::to_owned);
+        let version = entry
+            .get("version")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         map.insert(path.to_owned(), version);
     }
     map
@@ -133,7 +139,12 @@ fn previous_skill_version(previous: Option<&Value>) -> Option<String> {
     let sources = previous?.get("sources")?.as_array()?;
     sources.iter().find_map(|source| {
         (source.get("kind").and_then(Value::as_str) == Some("skills"))
-            .then(|| source.get("version").and_then(Value::as_str).map(str::to_owned))
+            .then(|| {
+                source
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .flatten()
     })
 }
@@ -147,7 +158,8 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     let previous_value = previous_event.map(|(_, value)| value);
     let previous_seq = store.latest_custom_event_seq(input.worker, EVENT)?;
     let compacted_seq = store.latest_custom_event_seq(input.worker, "context.compacted")?;
-    let after_compaction = compacted_seq.is_some_and(|seq| previous_seq.is_none_or(|prev| seq > prev));
+    let after_compaction =
+        compacted_seq.is_some_and(|seq| previous_seq.is_none_or(|prev| seq > prev));
     let previous_map = previous_state(previous_value.as_ref());
     let previous_complete = previous_complete_state(previous_value.as_ref());
     let previous_state_array = previous_value
@@ -186,10 +198,15 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
                     None => added.push(file.path.clone()),
                 }
             }
-            if let Some(baseline) = &previous_complete {
-                for path in baseline.keys() {
-                    if !current_versions.contains_key(path.as_str()) {
-                        removed.push(path.clone());
+            // A removal is confirmed only by a complete scan; while the scan is partial,
+            // absence is not deletion. Once the scan recovers, compare against the last
+            // confirmed-complete state so a removal that happened while partial is shown.
+            if discovery.complete {
+                if let Some(baseline) = &previous_complete {
+                    for path in baseline.keys() {
+                        if !current_versions.contains_key(path.as_str()) {
+                            removed.push(path.clone());
+                        }
                     }
                 }
             }
@@ -237,14 +254,25 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     }
 
     let context_digest = sha256_hex(input.context.as_bytes());
-    sources.push(json!({
+    let mut context_source = json!({
         "kind": "context",
         "name": "orbyn_context",
         "origin": "orbyn",
         "version": context_digest,
         "bytes": input.context.len(),
-        "evidence": EvidenceLevel::IncludedByOrbyn.as_str(),
-    }));
+        "evidence": if input.context_sent {
+            EvidenceLevel::IncludedByOrbyn.as_str()
+        } else {
+            EvidenceLevel::Selected.as_str()
+        },
+        "included": input.context_sent,
+    });
+    if !input.context_sent {
+        context_source["note"] = json!(
+            "This run kind reaches the engine bare (for example /compact); the run context was assembled but not sent."
+        );
+    }
+    sources.push(context_source);
     if !input.brief.is_empty() {
         sources.push(json!({
             "kind": "brief",
@@ -302,8 +330,15 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         .map(|file| file.path.as_str())
         .collect();
     let restore = after_compaction.then(|| {
+        let mut required = vec!["instructions"];
+        if !input.brief.is_empty() {
+            required.push("brief");
+        }
+        if input.context_sent {
+            required.push("orbyn_context");
+        }
         json!({
-            "required_restored": ["orbyn_context", "brief", "instructions"],
+            "required_restored": required,
             "instruction_paths": available_paths,
             "tool_calls_replayed": 0,
             "skill_bodies_redelivered": 0,
@@ -313,7 +348,9 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     let last_complete = if discovery.complete {
         state.clone()
     } else {
-        previous_complete_array.or(previous_state_array).unwrap_or_default()
+        previous_complete_array
+            .or(previous_state_array)
+            .unwrap_or_default()
     };
 
     Ok(json!({
@@ -334,6 +371,7 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
             "complete": discovery.complete,
         },
         "inventory_complete": input.skills.is_some_and(RunSkills::complete),
+        "context_sent": input.context_sent,
         "provider_confirmation": EvidenceLevel::Unknown.as_str(),
         "after_compaction": after_compaction,
         "restore": restore,

@@ -286,10 +286,13 @@ impl McpService {
                     .and_then(Value::as_u64)
                     .unwrap_or(crate::tools::skills_index::DISCOVERY_MAX_SUGGESTIONS as u64)
                     as usize;
-                match self
-                    .skills
-                    .search_for_run(&binding.scope, &query, offset, limit, &binding.skills)
-                {
+                match self.skills.search_for_run(
+                    &binding.scope,
+                    &query,
+                    offset,
+                    limit,
+                    &binding.skills,
+                ) {
                     Ok(found) => Ok(text_result(&found.to_string(), false)),
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
