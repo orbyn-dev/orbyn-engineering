@@ -246,4 +246,24 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/settings/provider-instances/{id}/rebind",
         "binds a provider connection's saved credentials to its current endpoint",
     ),
+    (
+        "PUT",
+        "/api/engines/{id}/behavior",
+        "saves the person's Orbyn-only default model and effort for a provider connection",
+    ),
+    (
+        "DELETE",
+        "/api/engines/{id}/behavior",
+        "clears the person's Orbyn-only default model and effort for a provider connection",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project_id}/behavior/role-defaults/{role}",
+        "saves a project role's default selection",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project_id}/behavior/role-defaults/{role}",
+        "clears a project role's default selection",
+    ),
 ];

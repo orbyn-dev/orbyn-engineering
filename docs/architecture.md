@@ -587,6 +587,38 @@ of non-Claude connections, but OpenCode runs still start `opencode acp` and do n
 external server URL; an endpoint written only inside environment variables is not detected
 as an endpoint change.
 
+### Behavior, account defaults and project role defaults
+
+`GET /api/engines/{id}/behavior` (Local; optional `account`, `project_id` and `role`) reads a
+connection's behavior: its saved Orbyn-only default selection, the controls the engine
+offers, and for each control the `requested` (saved default), `sent` (what the last actual
+turn received) and `confirmed` (readback or `unconfirmed`) values. `sent` and `confirmed`
+come from the last `engine.selection` event on a thread for that connection and are absent
+until a turn has run; a stand-in or failed model list is never treated as authoritative, so
+it neither hides controls nor declares a saved choice unavailable. `POST
+/api/engines/{id}/behavior/resolve` (Local) previews the selection chain without saving:
+turn override, pinned assignment, project role default, account default, then the harness
+default. Each explicit layer supplies its own model, effort and options; a higher layer
+replaces all three, so a model switch never inherits an effort or option from another model
+and an explicit `off` stays distinct from the absent `default`. A saved value the engine's
+own list no longer offers is preserved in `selection` and reported in `saved_unavailable`
+with `replacement_required: true`, instead of silently falling back to the harness default.
+
+`PUT /api/engines/{id}/behavior` (Person, local-only) saves the Orbyn-only account default
+for the built-in account or a named `account`; `DELETE` clears it. The write validates the
+model, effort and options against the engine's own list when it is authoritative, drops the
+old effort and options when the model changed and new ones were not stated, and requires
+`expected_generation` when the caller read one; a stale generation is `409
+model_generation_stale` and writes nothing. Account defaults live in Orbyn's preferences
+(`provider_account_defaults`, service-owned). A new thread's model, effort and options use
+the same order after the request and project default: the account default applies only
+while its own model is the chosen one and the project did not set effort or options. Project
+role defaults live in `provider_role_defaults` (project preference, service-owned): `GET
+/api/projects/{project_id}/behavior/role-defaults` is Local and `PUT`/`DELETE` of
+`/api/projects/{project_id}/behavior/role-defaults/{role}` are Person, local-only; role slugs
+are bounded lowercase and a record is validated against its provider's list. Behavior writes
+never edit a provider's own profile files.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing

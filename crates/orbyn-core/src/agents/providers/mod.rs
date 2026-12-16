@@ -1,3 +1,4 @@
+pub(crate) mod behavior;
 pub mod capabilities;
 pub(crate) mod config_ownership;
 pub(crate) mod connections;
