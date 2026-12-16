@@ -29,9 +29,13 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
 ## Hard product rules
 
 1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
-   and opens the vendor's own sign-in flow. Under Option B, Orbyn supports two opt-in
-   per-instance auth mechanisms while keeping a strict zero-leak invariant — **zero secrets
-   ever appear in responses, logs, traces, frames, SQLite, or plain `settings.json`**:
+   and opens the vendor's own sign-in flow. A Connections entry may also explicitly choose a
+   supported API key, cloud profile or compatible endpoint. A saved credential is bound to
+   the endpoint and connection it was saved for and is never sent to a changed endpoint
+   without explicit binding; the native login path never shows a credential prompt. Under
+   Option B, Orbyn supports two opt-in per-instance auth mechanisms while keeping a strict
+   zero-leak invariant — **zero secrets ever appear in responses, logs, traces, frames,
+   SQLite, or plain `settings.json`**:
    - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
      secret environment variables the person explicitly saves for a provider instance. They
      live in the OS keychain alone, are write-only (never echoed back by any route), and
@@ -57,13 +61,19 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    reader that makes that tracker's own requests, leaves the keychain only as that tracker's authorization header to
    the connection's own host, and is in no SQLite row, frame, log, audit row, answer or error.
 2. The Codex driver reads `account/read` for status and may call `account/login/*` only for
-   an explicit, person-initiated in-app sign-in under Option B. Credentials and session
-   tokens stay in Codex's own store (or the instance's `0700` sign-in home) and are never
-   persisted in SQLite, logs, traces, frames, or plain `settings.json`.
+   an explicit, person-initiated in-app sign-in under Option B. Codex also accepts an
+   explicitly chosen OpenAI API key or supported custom provider in Connections; the API
+   key form is labelled, never submitted on open, and the key is sent only to its bound
+   endpoint. Credentials and session tokens stay in Codex's own store (or the instance's
+   `0700` sign-in home) and are never persisted in SQLite, logs, traces, frames, or plain
+   `settings.json`.
 3. Claude runs through the person's own installed `claude`. The default path is the engine host with the Claude Agent SDK
    (a dependency used as shipped, never copied or modified); the CLI driver stays a path the person can choose. Both
    run the unmodified `claude` binary, never collect, read or store Claude.ai credentials (the engine keeps its own
-   login), and never use `--bare`, which ignores subscription login. The person's `claude_engine_path` setting (`sdk`,
+   login), and never use `--bare`, which ignores subscription login. A connection may
+   explicitly choose an API key, cloud profile or compatible endpoint (with its own bound
+   base URL and router token); that credential is never sent to a changed endpoint without
+   explicit binding. The person's `claude_engine_path` setting (`sdk`,
    the default, or `cli`, a device-local preference) is read at the start of each run; `ORBYN_ENGINE_HOST_CLAUDE` is opt-out
    (only `0` turns the host off). The core default is on; the Settings › Providers › Claude Code page sets `claude_engine_path` (the engine picker rows are built), and a packaged turn on the SDK path is not yet observed
    (docs/sdk-default-plan.md). A person's choice is never switched silently: when the host is down the person sees why and may pick the CLI.

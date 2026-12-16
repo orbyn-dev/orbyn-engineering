@@ -733,15 +733,24 @@ describe("App against the mock API", () => {
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
-  it("never asks for an engine credential", async () => {
+  it("keeps native sign-in separate from the explicit Codex API key choice", async () => {
     const user = userEvent.setup();
     go("#/settings/providers");
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await screen.findByRole("heading", { name: "Codex" });
+    // The engine's own login stays the default path: the CLI sign-in command is still shown.
     expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeInTheDocument();
-    expect(document.querySelector('input[type="password"]')).toBeNull();
-    expect(document.body.textContent).not.toMatch(/api key|paste your token/i);
+    expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use device code" })).toBeInTheDocument();
+    // An API key is an explicit, labelled choice with its own explanation, empty until typed,
+    // and "Save API key" stays disabled so opening the page never captures or submits a secret.
+    expect(screen.getByText("API key sign-in")).toBeInTheDocument();
+    const apiKey = screen.getByLabelText("OpenAI API key");
+    expect(apiKey).toHaveValue("");
+    expect(apiKey).toHaveAttribute("type", "password");
+    expect(screen.getByText(/The key is not kept in this form/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save API key" })).toBeDisabled();
   });
 
   it("shows the thread activity surface with real data only", async () => {
