@@ -27,6 +27,7 @@ async fn an_uncommitted_graph_stages_nothing_and_launches_no_writer() {
         title: "Late checklist item".into(),
         kind: "work".into(),
         depends_on: vec!["T-missing".into()],
+        ..Default::default()
     });
     let refused = w
         .core

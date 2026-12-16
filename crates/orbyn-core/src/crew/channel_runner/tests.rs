@@ -13,6 +13,7 @@ mod session_plan_sync;
 mod wake_batches;
 mod wake_parent;
 mod wake_settlement;
+mod workflows;
 
 use std::sync::Arc;
 use std::time::Duration;

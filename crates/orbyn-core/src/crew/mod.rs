@@ -44,6 +44,7 @@ mod start;
 mod task_lifecycle;
 mod tool_groups;
 mod verification;
+pub(crate) mod workflows;
 mod workspace;
 pub mod workspaces;
 

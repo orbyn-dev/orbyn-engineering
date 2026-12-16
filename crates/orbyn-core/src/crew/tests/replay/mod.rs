@@ -54,6 +54,7 @@ pub(super) fn board() -> CrewGoalPlan {
         title: title.to_owned(),
         kind: kind.to_owned(),
         depends_on: deps.iter().map(|d| (*d).to_owned()).collect(),
+        ..Default::default()
     };
     CrewGoalPlan {
         objective: CHIEF_TITLE.to_owned(),
@@ -192,18 +193,24 @@ pub(super) fn single_lane() -> CrewGoalPlan {
                 title: "Recover the interrupted checklist".into(),
                 kind: "work".into(),
                 depends_on: Vec::new(),
+
+                ..Default::default()
             },
             CrewGoalStep {
                 id: "u1-check".into(),
                 title: "Re-run the release check".into(),
                 kind: "check".into(),
                 depends_on: vec!["u1-work".into()],
+
+                ..Default::default()
             },
             CrewGoalStep {
                 id: "u1-review".into(),
                 title: "Review the recovered result".into(),
                 kind: "review".into(),
                 depends_on: vec!["u1-check".into()],
+
+                ..Default::default()
             },
         ],
     }

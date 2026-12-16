@@ -72,6 +72,7 @@ fn plan() -> CrewGoalPlan {
         title: title.into(),
         kind: kind.into(),
         depends_on: deps.iter().map(|dep| (*dep).to_owned()).collect(),
+        ..Default::default()
     };
     CrewGoalPlan {
         objective: "Ship the shared controls".into(),

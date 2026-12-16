@@ -85,12 +85,12 @@ pub(crate) fn delegate_tool_spec() -> Value {
 /// bot and prompt schema separate from the lead's plan and receipt calls.
 pub(in crate::crew) fn enable_goal_actions(spec: &mut Value) {
     spec["description"] = json!(
-        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Present selected final files with action=present, goal_id, step_id and path (observed changed files or files inside the step's write scope only). Ask a running step's worker once for a progress checkpoint with action=checkpoint, goal_id, step_id and optional note (up to 500 characters): this never cancels, stops or restarts work, and a real report or progress acknowledges it. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
+        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery), or action=plan with workflow_id to start the plan from a saved project workflow. Save the current goal's plan as a reusable template with action=save_workflow, goal_id, name and optional include_prompts (default true). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Present selected final files with action=present, goal_id, step_id and path (observed changed files or files inside the step's write scope only). Ask a running step's worker once for a progress checkpoint with action=checkpoint, goal_id, step_id and optional note (up to 500 characters): this never cancels, stops or restarts work, and a real report or progress acknowledges it. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
     );
     let schema = &mut spec["inputSchema"];
     schema["required"] = json!([]);
     let fields = &mut schema["properties"];
-    fields["action"] = json!({"type":"string", "enum":["plan","status","ask","integrate","deliver","present","checkpoint","complete"]});
+    fields["action"] = json!({"type":"string", "enum":["plan","save_workflow","status","ask","integrate","deliver","present","checkpoint","complete"]});
     fields["steps"] = json!({"type":"array","minItems":3,"maxItems":24,"items":{
         "type":"object","additionalProperties":false,
         "properties":{
@@ -101,6 +101,10 @@ pub(in crate::crew) fn enable_goal_actions(spec: &mut Value) {
         },
         "required":["id","title","kind","depends_on"]
     }});
+    fields["workflow_id"] = json!({"type":"string","maxLength":80,"description":"Saved project workflow ID for action=plan; its roles, review gates, checks and prompt templates start the plan. Cannot be combined with steps."});
+    fields["objective"] = json!({"type":"string","maxLength":200,"description":"Optional objective text substituted for {objective} in a workflow's prompt templates during action=plan with workflow_id. One line, no secrets."});
+    fields["name"] = json!({"type":"string","maxLength":80,"description":"Name of the reusable workflow for action=save_workflow; unique per project, case-insensitively."});
+    fields["include_prompts"] = json!({"type":"boolean","description":"For action=save_workflow: include or generate each step's prompt template (default true)."});
     fields["goal_id"] = json!({"type":"string"});
     fields["step_id"] = json!({"type":"string"});
     fields["reason"] = json!({"type":"string","maxLength":500});
