@@ -122,14 +122,20 @@ pub fn migrate_legacy_selection(
     let model_id = model.trim();
     let exact_model = exact_provider
         .then(|| {
-            (!is_default_sentinel(model_id))
-                .then(|| {
-                    catalog
-                        .models
-                        .iter()
-                        .find(|candidate| candidate.id == model_id)
-                })
-                .flatten()
+            if is_default_sentinel(model_id) {
+                // A default model resolves to the catalog's default (or first) model, so a legacy
+                // effort can migrate when that model advertises exactly one match.
+                catalog
+                    .models
+                    .iter()
+                    .find(|candidate| candidate.is_default)
+                    .or_else(|| catalog.models.first())
+            } else {
+                catalog
+                    .models
+                    .iter()
+                    .find(|candidate| candidate.id == model_id)
+            }
         })
         .flatten();
     let mut legacy_original = None;
@@ -137,7 +143,11 @@ pub fn migrate_legacy_selection(
         None
     } else {
         let label = legacy_label(effort);
-        match unique_effort_value(exact_model, catalog, label) {
+        // A default or unknown model has no model-scoped controls: only an exact model match may
+        // migrate an effort (matching the version 2 rule that default + effort is not storable).
+        let matched =
+            exact_model.and_then(|model| unique_effort_value(Some(model), catalog, label));
+        match matched {
             Some(value) => Some(value),
             None => {
                 legacy_original = Some(label.to_owned());

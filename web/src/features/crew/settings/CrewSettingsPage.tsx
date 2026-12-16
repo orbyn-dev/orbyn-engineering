@@ -14,6 +14,7 @@ import {
 } from "../home/botRole";
 import { buildCustomCrewRole, toWireProvider } from "../home/crewProfileCodec";
 import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
+import { selectionPreflightError } from "../home/selection/crewSelection";
 import { useCrewSelection } from "../home/selection/useCrewSelection";
 import {
   CREW_PROVIDERS,
@@ -232,10 +233,7 @@ export function CrewSettingsPage() {
 
   const handleRemoveRole = (id: string) => {
     if (isCoreRoleId(id)) return;
-    if (!selectedProject || !scopedProfile) {
-      removeGlobalRole(id);
-      return;
-    }
+    if (!selectedProject || !scopedProfile) { removeGlobalRole(id); return; }
     patchScopedProject({
       roles: activeRoles.filter((role) => role.id !== id),
     });
@@ -258,17 +256,35 @@ export function CrewSettingsPage() {
     if (!role) return;
     selection.setError("");
     const view = selection.views[id];
+    const scope = selectionScope;
+    const preflight = selectionPreflightError(role, view, { [id]: effortId }, byEngine);
+    if (preflight) {
+      selection.setError(preflight);
+      return;
+    }
     selection.chooseEffort(id, effortId);
+    let updated;
     try {
-      const updated = await saveBotSelection(selectionScope, id, role, view, effortId ?? undefined);
-      selection.setViews((current) => ({ ...current, [id]: updated }));
+      updated = await saveBotSelection(scope, id, role, view, effortId ?? undefined);
     } catch (error) {
-      selection.clearEffort(id);
-      selection.setError(
-        error instanceof Error
-          ? error.message
-          : "Couldn’t save that effort. Choose an offered value and try again.",
-      );
+      if (selection.isCurrentScope(scope)) {
+        selection.clearEffort(id);
+        selection.setError(
+          error instanceof Error
+            ? error.message
+            : "Couldn’t save that effort. Choose an offered value and try again.",
+        );
+      }
+      return;
+    }
+    selection.updateView(scope, id, updated);
+    // The PUT mirrored the legacy role fields on the service; read the scope again instead of
+    // writing a second local copy in parallel with the record.
+    try {
+      if (scope === "global") await hydrateGlobal(undefined, "require-fresh");
+      else await hydrateProject(scope, undefined, "require-fresh");
+    } catch {
+      // The record is saved and its view is updated; the next load catches the role list up.
     }
   };
 

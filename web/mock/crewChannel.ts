@@ -270,6 +270,10 @@ export function createCrewChannelMock() {
         if (method === "GET") return { status: 200, body: structuredClone(settings) };
         if (method === "PUT" && body && typeof body === "object") {
           settings = structuredClone(body as CrewGlobalSettings);
+          const keep = new Set(settings.default_roster.map((bot) => bot.id));
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith("global|") && !keep.has(key.slice("global|".length))) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(settings) };
         }
       }
@@ -306,10 +310,19 @@ export function createCrewChannelMock() {
             updated_at: new Date().toISOString(),
           };
           profiles.set(projectId, structuredClone(next));
+          const prefix = `project|${projectId}|`;
+          const keep = new Set(next.roster.map((bot) => bot.id));
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith(prefix) && !keep.has(key.slice(prefix.length))) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(next) };
         }
         if (!isProbe && method === "DELETE") {
           profiles.delete(projectId);
+          const prefix = `project|${projectId}|`;
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith(prefix)) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
         }
       }
@@ -328,7 +341,7 @@ export function createCrewChannelMock() {
         }
         if (method === "PUT" && body && typeof body === "object") {
           const selection = (body as { selection?: SelectionRecord }).selection;
-          const refusal = mockSelectionError(selection);
+          const refusal = mockSelectionError(selection, bot);
           if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
           selectionRecords.set(key, structuredClone(selection));
           const mirrored = mirroredLegacyFields(bot, selection);
@@ -355,7 +368,7 @@ export function createCrewChannelMock() {
         }
         if (method === "PUT" && body && typeof body === "object") {
           const selection = (body as { selection?: SelectionRecord }).selection;
-          const refusal = mockSelectionError(selection);
+          const refusal = mockSelectionError(selection, bot);
           if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
           selectionRecords.set(key, structuredClone(selection));
           const mirrored = mirroredLegacyFields(bot, selection);

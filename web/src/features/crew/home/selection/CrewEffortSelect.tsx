@@ -6,7 +6,6 @@ import { toWireProvider } from "../crewProfileCodec";
 import { DEFAULT_CREW_MODEL, effortOptionsForModel, isDefaultCrewModel } from "../crewProfileStore";
 import type { CrewEffort, CrewRoleConfig } from "../crewProfileTypes";
 import {
-  crewEffortFromId,
   offeredEfforts,
   resolvedModelUnavailable,
   selectionNeedsChoice,
@@ -100,8 +99,9 @@ export function CrewEffortSelect({
         options={options}
         value={current}
         onChange={(value) => {
+          // The parent owns both writes: it PUTs the v2 record first and only then updates the
+          // legacy role, so a refusal never leaves a legacy edit behind.
           onEffortChange(role.id, value === "" ? null : value);
-          onUpdateRole(role.id, { effort: crewEffortFromId(value) });
         }}
       />
       {needsChoice ? (
