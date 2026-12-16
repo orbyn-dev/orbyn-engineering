@@ -552,10 +552,6 @@ button.composer-control:hover:not(:disabled) {
   border: 1.5px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
-  animation: readiness-spin 0.8s linear infinite;
-}
-@keyframes readiness-spin {
-  to { transform: rotate(360deg); }
 }
 @media (max-width: 520px) {
   .model-readiness .eh-gap-text {

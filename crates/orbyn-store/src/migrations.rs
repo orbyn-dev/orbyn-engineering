@@ -136,8 +136,8 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (127, sql!("private_security_reviews.sql")),
     (128, sql!("threads/usage_requests.sql")),
     (129, sql!("crew_planning/crew_direct_messages.sql")),
+    (130, sql!("crew_planning/crew_skill_partial_read.sql")),
 ];
-
 // What each install, update and removal of an engine did: when, whether it worked, why not, the
 // command shown to a person and the installer's last lines (already redacted). Bounded per engine
 // by the writer, which keeps the newest twenty. Nothing here is secret.

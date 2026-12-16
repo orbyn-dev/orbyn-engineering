@@ -181,7 +181,7 @@ async fn overlapping_live_writers_and_a_lost_worker_plan_raise_notices() {
         },
     );
 
-    let view = w.core.crew_thread_session(&w.lead).unwrap();
+    let view = w.core.crew_thread_session(&w.lead).await.unwrap();
     assert_eq!(
         view.workers.len(),
         3,
@@ -235,7 +235,7 @@ async fn overlapping_live_writers_and_a_lost_worker_plan_raise_notices() {
         "repeat_calls" | "stuck_quiet" | "possible_stall"
     )));
     // Reading again changes nothing and reports the same notices.
-    let again = w.core.crew_thread_session(&w.lead).unwrap();
+    let again = w.core.crew_thread_session(&w.lead).await.unwrap();
     assert_eq!(again.notices.len(), view.notices.len());
     assert_eq!(again.workers.len(), 3);
     let _ = (worker_fixtures, controls);
@@ -262,7 +262,7 @@ async fn redistribution_names_unclaimed_ready_work_and_an_idle_capable_bot() {
         .finish_crew_goal_writer(&w.lead, &controls, HEAD, &format!("Verified HEAD {HEAD}"))
         .unwrap();
 
-    let view = w.core.crew_thread_session(&w.lead).unwrap();
+    let view = w.core.crew_thread_session(&w.lead).await.unwrap();
     let moves: Vec<_> = view
         .notices
         .iter()
@@ -301,7 +301,7 @@ async fn redistribution_names_unclaimed_ready_work_and_an_idle_capable_bot() {
     let (a11y_task, _a11y_worker) = attempt_task(&w, "u3", Some("src/controls/**"));
     claim_as(&w, &goal.id, "T-a11y", &a11y_task, "U3");
     start(&w, &a11y_task);
-    let after = w.core.crew_thread_session(&w.lead).unwrap();
+    let after = w.core.crew_thread_session(&w.lead).await.unwrap();
     let moves: Vec<_> = after
         .notices
         .iter()

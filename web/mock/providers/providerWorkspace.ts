@@ -72,6 +72,7 @@ const repairMessage = "Orbyn’s bundled DeepSeek runtime is missing. Repair Orb
 export function workspaceEngines(scenario: string): EngineStatus[] {
   const repair = scenario === "providers-repair";
   const antigravityReady = scenario === "providers-antigravity-behavior";
+  const executableMissing = scenario === "providers-executable-missing";
   const deepseek = engine({
     id: "deepseek",
     name: "DeepSeek Harness",
@@ -103,7 +104,9 @@ export function workspaceEngines(scenario: string): EngineStatus[] {
       name: "Codex",
       tier: "native",
       version: "0.14.2",
-      path: "/opt/homebrew/bin/codex",
+      ...(executableMissing
+        ? { path: "/Users/dev/bin/old-codex", installed: false, problem: "No executable exists at /Users/dev/bin/old-codex." }
+        : { path: "/opt/homebrew/bin/codex" }),
       installer: "homebrew",
       account: "w•••@example.com",
       sign_in_command: "codex login",
@@ -319,7 +322,7 @@ function matrixEntry(engineId: string, row: Omit<EngineControlMatrixEntry, "engi
 
 const unknownRow = (engineId: string): EngineControlMatrixEntry => matrixEntry(engineId, {
   reasoning: reasoning({ kind: "none", label: "", values: [] }),
-  readback: "unconfirmed",
+  readback: "none",
   billing: "unknown",
   missing: ["reasoning", "service_tier", "model_readback"],
 });
@@ -471,6 +474,8 @@ export function providerReadiness(entry: EngineStatus, models: EngineModels | nu
   const profile = entry.instance_of ? entry.id : undefined;
   const key = `${entry.id}@local:${runtime.source}:${runtime.version ?? runtime.path ?? "-"}:${profile ?? "-"}:-:g1`;
   const evidence = models !== null && !models.fallback && models.error === null ? "live" : models !== null ? "cached" : "unverified";
+  // Core sets last_good_at only for a live probe with no failed stage; a failing provider records none.
+  const good = evidence === "live" && stages.every((stage) => stage.status !== "failed");
   return {
     engine: entry.id,
     key,
@@ -480,6 +485,7 @@ export function providerReadiness(entry: EngineStatus, models: EngineModels | nu
     ...(account === undefined ? {} : { account }),
     generation: 1,
     probed_at: nowIso,
+    ...(good ? { last_good_at: nowIso } : {}),
     stages,
     ...(first === undefined ? {} : { first_failing_step: first }),
     role_capabilities: roles(entry.capabilities),

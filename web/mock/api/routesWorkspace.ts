@@ -1,4 +1,4 @@
-import type { ProjectFileView, PullDetailsResponse, UpdateThread } from "../../src/api/types.ts";
+import type { ProjectFileView, PullDetailsResponse, UpdateThread, UsageReport } from "../../src/api/types.ts";
 import type { ModelInfo } from "../../src/generated/ModelInfo.ts";
 import type { AntigravityAuthMethod } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
 import * as fixtures from "../fixtures.ts";
@@ -8,6 +8,23 @@ import { providerMatrix, providerReadiness } from "../providers/providerWorkspac
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
+
+/** providers-usage-reported: Codex reports a provider charge beside its rate-card estimate, as the usage API can. */
+function withReportedUsage(ctx: MockContext, report: UsageReport): UsageReport {
+  if (ctx.scenario !== "providers-usage-reported") return report;
+  return {
+    ...report,
+    engines: report.engines.map((engine) => engine.engine === "codex"
+      ? {
+          ...engine,
+          reported_cost: 2.1,
+          reported_currency: "USD",
+          cost_currency: "USD",
+          models: engine.models.map((model) => ({ ...model, reported_cost: 2.1, reported_currency: "USD", cost_currency: "USD", pricing_source: "reported" })),
+        }
+      : engine),
+  };
+}
 
 export function handleWorkspaceRoutes(
   ctx: MockContext,
@@ -169,13 +186,13 @@ export function handleWorkspaceRoutes(
         if (seg[2] === "scan") return { status: 200, body: { running: false, engines: [] } };
         const deviceParam = query.get("device") ?? "all";
         const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
-        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+        return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "POST /api/usage": {
         if (seg[2] !== "refresh") break;
         const deviceParam = query.get("device") ?? "all";
         const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
-        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+        return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");
       }
       case "GET /api/limits": {
                 if (!ctx.scenario.startsWith("limits")) return { status: 200, body: { pooled: [], engines: [], unavailable: [] } };

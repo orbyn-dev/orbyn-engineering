@@ -103,6 +103,12 @@ export type Scenario =
   | "providers-variant"
   | "providers-binding"
   | "providers-behavior"
+  | "providers-config"
+  | "providers-config-conflict"
+  | "providers-usage-reported"
+  | "providers-behavior-stale"
+  | "providers-executable-missing"
+  | "providers-executable-conflict"
   | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;

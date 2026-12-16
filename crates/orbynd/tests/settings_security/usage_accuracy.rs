@@ -1115,3 +1115,5 @@ async fn older_history_is_kept_and_visibly_incomplete() {
     let page = service.json("/api/usage/requests").await;
     assert_eq!(page["requests"].as_array().unwrap().len(), 1);
 }
+
+mod included_history;

@@ -29,10 +29,10 @@ pub(super) const CHIEF_TITLE: &str = "Prepare the release readiness review";
 /// A synthetic commit ID used only as recorded evidence text, never a real repository object.
 pub(super) const HEAD: &str = "1111111111111111111111111111111111111111";
 
-/// A scripted engine turn: its step number and the project folder it runs in.
-pub(super) type TurnScript = Arc<dyn Fn(usize, &Path) -> Turn + Send + Sync>;
+/// The fake engine's turn script shared by the replay tests.
+pub(super) type Script = Arc<dyn Fn(usize, &Path) -> Turn + Send + Sync>;
 
-pub(super) fn arc<F>(f: F) -> TurnScript
+pub(super) fn arc<F>(f: F) -> Script
 where
     F: Fn(usize, &Path) -> Turn + Send + Sync + 'static,
 {
@@ -40,7 +40,7 @@ where
 }
 
 /// A real `Core` on the fake engine, in the invented Lighthouse project.
-pub(super) async fn lighthouse(script: TurnScript) -> World {
+pub(super) async fn lighthouse(script: Script) -> World {
     let w = world(true, script).await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
     w.core.rename_project(&project, PROJECT).unwrap();

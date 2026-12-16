@@ -103,23 +103,41 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
                 value: json!({ "taskId": task_id, "kind": "shell", "command": tool, "stoppable": true }),
             },
         );
+        let ended = if thread == &w.lead {
+            json!({ "taskId": task_id, "state": "failed", "elapsedSecs": 9, "exitCode": 2, "reason": "test failed", "outputTail": "FAIL src/x" })
+        } else {
+            json!({ "taskId": task_id, "state": "finished", "elapsedSecs": 9, "exitCode": 0, "logPath": "/tmp/job.log" })
+        };
         append(
             &w,
             thread,
             &AgUiEvent::Custom {
                 name: "background.task.ended".into(),
-                value: json!({ "taskId": task_id, "state": "finished", "elapsedSecs": 9 }),
+                value: ended,
             },
         );
     }
 
     let runs_before = w.core.store.run_count(&w.lead).unwrap();
-    let view = w.core.crew_thread_session(&w.lead).unwrap();
+    let view = w.core.crew_thread_session(&w.lead).await.unwrap();
     assert_eq!(view.thread_id, w.lead);
     assert_eq!(view.project_id, project);
     assert_eq!(view.environment.project_name, "Lighthouse");
     assert!(view.environment.trusted);
     assert_eq!(view.environment.goal_state.as_deref(), Some("active"));
+    assert_eq!(
+        view.goal_acceptance.as_deref(),
+        Some("Release checklist and calibration evidence are reviewed.")
+    );
+    assert_eq!(
+        view.environment.execution_host.as_deref(),
+        Some("local_service")
+    );
+    assert!(view.environment.execution_host_os.is_some());
+    assert_eq!(view.environment.runtime_engine.as_deref(), Some("alpha"));
+    assert!(view.environment.runtime_name.is_some());
+    assert!(view.environment.runtime_tier.is_some());
+    assert!(view.environment.profile_kind.is_some());
 
     // Workers: one per bot, the running U2 links its attempt and worker session.
     assert_eq!(view.workers.len(), 1);
@@ -165,6 +183,16 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
     assert_eq!(controls.owner_bot_id.as_deref(), Some("U2"));
     assert_eq!(controls.attempts.len(), 1);
     assert_eq!(controls.verification, "pending");
+    assert_eq!(controls.brief.as_deref(), Some("Own the shared controls."));
+    assert_eq!(controls.write_scope, vec!["src/**".to_owned()]);
+    assert_eq!(controls.planned_role.as_deref(), Some("Builder"));
+    assert!(
+        controls.planned_owner.is_none(),
+        "goal steps do not persist a planned owner"
+    );
+    assert!(controls.task_revision.is_some());
+    assert!(controls.candidate_revision.is_none());
+    assert!(controls.acceptance_checks.is_empty());
 
     // Background jobs: two rows, each attached by its reporting thread, never by text.
     assert_eq!(view.background_jobs.len(), 2);
@@ -177,11 +205,15 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
     assert!(parent_job.worker_thread_id.is_none());
     assert_eq!(
         (parent_job.kind.as_str(), parent_job.state.as_str()),
-        ("shell", "finished")
+        ("shell", "failed")
     );
     assert_eq!(parent_job.title, "cargo test");
     assert_eq!(parent_job.elapsed_secs, Some(9));
     assert!(parent_job.stoppable);
+    assert_eq!(parent_job.exit_code, Some(2));
+    assert_eq!(parent_job.failure_reason.as_deref(), Some("test failed"));
+    assert_eq!(parent_job.output_available, Some(true));
+    assert_eq!(parent_job.output_tail.as_deref(), Some("FAIL src/x"));
     let worker_job = view
         .background_jobs
         .iter()
@@ -192,6 +224,14 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
         Some(worker.as_str())
     );
     assert_eq!(worker_job.title, "cargo clippy");
+    assert_eq!(worker_job.exit_code, Some(0));
+    assert!(worker_job.failure_reason.is_none());
+    assert_eq!(
+        worker_job.output_available,
+        Some(true),
+        "a recorded log path makes output available"
+    );
+    assert!(worker_job.output_tail.is_none());
 
     // Notices: the repeated-call loop is reported once for U2's attempt; no quiet notice is
     // emitted for the looping item, and completed work with missing checks is pending.
@@ -247,7 +287,7 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
     assert_eq!(keys.len(), before);
     assert_eq!(w.core.store.run_count(&w.lead).unwrap(), runs_before);
     // Reading the view again changes nothing.
-    let again = w.core.crew_thread_session(&w.lead).unwrap();
+    let again = w.core.crew_thread_session(&w.lead).await.unwrap();
     assert_eq!(again.shared_tasks.len(), 8);
     assert_eq!(again.background_jobs.len(), 2);
     assert_eq!(w.core.store.run_count(&w.lead).unwrap(), runs_before);
@@ -269,7 +309,7 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
         start_attempt(&w, task_id);
         succeed_attempt(&w, task_id, HEAD);
     }
-    let verified = w.core.crew_thread_session(&w.lead).unwrap();
+    let verified = w.core.crew_thread_session(&w.lead).await.unwrap();
     assert!(
         verified
             .shared_tasks
@@ -291,4 +331,12 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
         .find(|worker| worker.bot_id == "U2")
         .unwrap();
     assert_eq!(u2.group, "settled");
+    assert_eq!(u2.verified_result, Some(true));
+    assert_eq!(u2.candidate_revision.as_deref(), Some(HEAD));
+    let controls = verified
+        .shared_tasks
+        .iter()
+        .find(|task| task.id == "T-controls")
+        .unwrap();
+    assert_eq!(controls.candidate_revision.as_deref(), Some(HEAD));
 }

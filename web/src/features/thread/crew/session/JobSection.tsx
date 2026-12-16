@@ -46,8 +46,9 @@ export function JobSection({
         const busy = Boolean(stopping[job.task_id]);
         const error = errors[job.task_id];
         const task = job.worker_thread_id ? undefined : threadTasks[job.task_id];
-        const tail = task?.outputTail?.trim();
+        const tail = row.outputTail ?? (job.worker_thread_id ? null : task?.outputTail?.trim() ?? null);
         const logPath = task?.logPath ?? null;
+        const outputAvailable = row.outputAvailable;
         return (
           <div key={job.task_id} role="listitem" className="crew-sp-job">
             <div className="crew-sp-row crew-sp-job-row">
@@ -81,19 +82,41 @@ export function JobSection({
             {error ? <p className="crew-sp-error" role="alert">{error}</p> : null}
             {open ? (
               <div className="crew-sp-job-output">
-                {job.worker_thread_id ? (
+                {row.exitCode !== null ? (
                   <p className="crew-sp-note">
-                    Reported by {row.sourceLabel}. Its output stays in that worker's conversation and Activity; the session view carries status and duration only.
+                    Exit code {row.exitCode}
+                    {row.failureReason ? " · " + row.failureReason : ""}
                   </p>
-                ) : tail ? (
-                  <>
-                    <pre className="crew-sp-output" tabIndex={0} aria-label={"Output of " + row.title}>{tail}</pre>
-                    <p className="crew-sp-note">Captured output tail. Missing lines are not reconstructed and gaps are not inferred.</p>
-                    {logPath ? <p className="crew-sp-note">Log: {logPath}</p> : null}
-                  </>
+                ) : row.failureReason ? (
+                  <p className="crew-sp-note">Failure: {row.failureReason}</p>
+                ) : null}
+                {outputAvailable === false ? (
+                  <p className="crew-sp-note">
+                    Output unavailable · the service recorded no output preview or log reference for this job. This is not an empty output; open Activity for the job's record.
+                  </p>
+                ) : outputAvailable === true || tail ? (
+                  tail ? (
+                    <>
+                      <pre className="crew-sp-output" tabIndex={0} aria-label={"Output of " + row.title}>{tail}</pre>
+                      <p className="crew-sp-note">
+                        {outputAvailable === true
+                          ? "Redacted, shortened preview from the service. Opening the full log is on demand in Activity; missing lines are not reconstructed."
+                          : "Captured output tail. Missing lines are not reconstructed and gaps are not inferred."}
+                      </p>
+                      {logPath ? <p className="crew-sp-note">Log: {logPath}</p> : null}
+                    </>
+                  ) : (
+                    <p className="crew-sp-note">
+                      Output was recorded, but no preview is available in the session view. Open Activity for the full log.
+                    </p>
+                  )
+                ) : job.worker_thread_id ? (
+                  <p className="crew-sp-note">
+                    Reported by {row.sourceLabel}. Its output stays in that worker's conversation and Activity; the session view carries no preview for older jobs.
+                  </p>
                 ) : (
                   <p className="crew-sp-note">
-                    No output has been captured for this job yet. The session view does not stream logs; open Activity to view it there.
+                    No output preview is recorded in the session view yet. Opening the full log is on demand in Activity; the session view does not stream logs.
                   </p>
                 )}
               </div>

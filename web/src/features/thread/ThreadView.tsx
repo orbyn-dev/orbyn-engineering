@@ -293,6 +293,7 @@ export function ThreadView({ id }: { id: string }) {
                   {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
                   <ThreadDelegationCard
                     key={id}
+                    threadId={id}
                     bots={crewChannel.bots}
                     handoff={crewChannel.handoff}
                     selectedBotId={botPanelTabs.activeBotId}

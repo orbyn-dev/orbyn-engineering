@@ -1,13 +1,14 @@
 /** Settings → Providers → Connections: accounts, endpoints, credential binding, sign-in panels and add-account methods (frames provider-opencode, provider-connection-binding, provider-claude, provider-codex). */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { EngineStatus } from "../../../../../api/types";
+import type { ConnectionTestResult } from "../../../../../generated/ConnectionTestResult";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { useEngineModels } from "../../../../../product/state/modelStore";
 import { CopyCommand } from "../../../../../ui/controls";
 import { ConfirmDialog } from "../../../../../ui/Dialog";
 import { NativeButton, ToggleSwitch } from "../../../../../ui/native";
-import { ApiFailure } from "../../../api";
+import { api, ApiFailure } from "../../../api";
 import { AntigravityCard } from "../../antigravity/AntigravityCard";
 import { ClaudePathBanner, ClaudePathSettings } from "../../ClaudePath";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
@@ -16,7 +17,7 @@ import { CodexCard } from "../../codex/CodexCard";
 import { KeyStorageRow } from "../../../engineHost/KeyStorage";
 import { useProvidersInUse } from "../../ProviderTable";
 import { Callout, Facts, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
-import { defaultModelSummary, familyOf, shortenHome, useInstanceSecretKeys } from "../providerWorkspaceData";
+import { defaultModelSummary, familyOf, formatProbeTime, shortenHome, useInstanceBinding, useInstanceSecretKeys } from "../providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../../providerInstanceData";
 import type { InstanceStore } from "../../ProviderInstances";
 
@@ -73,33 +74,58 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
 }
 
 /** Changing an endpoint never moves a stored credential silently; the instance editor asks for explicit binding. */
-function EndpointBinding({ account, instance, keys, onEdit }: {
+/** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
+function EndpointBinding({ account, endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
   account: EngineStatus;
-  instance: ProviderInstanceRecord;
-  keys: { keys: string[]; available: boolean; loading: boolean };
+  endpointKey: string;
+  binding: ReturnType<typeof useInstanceBinding>;
+  loading: boolean;
+  error: string | null;
+  covers: boolean;
   onEdit(): void;
+  onRebind(): void;
+  rebinding: boolean;
 }) {
-  const endpoint = instance.server_url ?? instance.base_url ?? "";
-  if (!endpoint) return null;
-  let host = endpoint;
-  try { host = new URL(endpoint).hostname; } catch { /* keep the entered text */ }
-  const aliases = keys.keys;
+  let host = endpointKey;
+  try { host = new URL(endpointKey).host; } catch { /* keep the entered text */ }
+  const saved = binding.data?.saved_credential_aliases ?? [];
+  if (!endpointKey && saved.length === 0) return null;
+  const boundHost = binding.data?.host ?? binding.data?.endpoint ?? "the provider default endpoint";
+  const bound = binding.data?.bound === true;
+  const title = loading
+    ? "Credential binding"
+    : saved.length === 0
+      ? "No stored credential to bind"
+      : bound && covers
+        ? "Credential bound to this endpoint"
+        : "Credential is not bound to this endpoint";
+  const tone = saved.length > 0 && !loading && !(bound && covers) ? "alert" as const : "warn" as const;
   return (
     <Callout
-      title="Credential bound to this endpoint"
-      tone="warn"
-      actions={<NativeButton size="sm" variant="primary" onClick={onEdit}>Change endpoint</NativeButton>}
+      title={title}
+      tone={tone}
+      actions={<>
+        {saved.length > 0 && !loading && !(bound && covers) ? (
+          <NativeButton size="sm" variant="primary" busy={rebinding} onClick={onRebind}>Rebind saved credentials</NativeButton>
+        ) : null}
+        <NativeButton size="sm" variant={saved.length > 0 && !(bound && covers) ? "secondary" : "primary"} onClick={onEdit}>Change endpoint</NativeButton>
+      </>}
     >
       <p>
-        {keys.loading ? "Checking stored secrets…" : !keys.available
-          ? "The OS keychain is unavailable, so Orbyn cannot list stored secret keys."
-          : aliases.length > 0
-            ? `${aliases.join(", ")} is sent only to ${host}. Changing the endpoint does not move the credential: Orbyn asks you to bind it explicitly before any request goes to the new address.`
-            : `No credential is stored in Orbyn for this account. Changing the endpoint changes the URL only; ${account.name} keeps its own login.`}
+        {loading
+          ? "Reading the saved endpoint binding…"
+          : error
+            ? `The endpoint binding could not be read: ${error}`
+            : saved.length === 0
+              ? `No credential is stored in Orbyn for this account. Changing the endpoint changes the URL only; ${account.name} keeps its own login.`
+              : bound && covers
+                ? `${saved.join(", ")} is bound to ${boundHost}. Changing the endpoint does not move the credential: Orbyn asks you to bind it explicitly, and the service withholds a saved credential that is not bound to the current endpoint.`
+                : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
       </p>
     </Callout>
   );
 }
+
 
 function AccountRow({ account, base, instance, store, onEdit, inUse }: {
   account: EngineStatus;
@@ -110,10 +136,17 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
   inUse: ReturnType<typeof useProvidersInUse>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+  const [testError, setTestError] = useState<ApiFailure | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [rebinding, setRebinding] = useState(false);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const threads = useWorkspace((state) => state.threads);
   const pushToast = useUi((state) => state.pushToast);
   const keys = useInstanceSecretKeys(instance?.id ?? null);
+  const endpointKey = instance ? (instance.server_url ?? instance.base_url ?? "") : "";
+  const binding = useInstanceBinding(instance?.id ?? null, endpointKey);
+  useEffect(() => { setTestResult(null); setTestError(null); }, [instance?.id, endpointKey]);
   const running = instance ? Object.values(threads).find((thread) => thread.engine === account.id && thread.active_run !== null) : undefined;
   const runningReason = running ? `A thread is running on ${account.name}: “${running.title}”. Stop it, then remove it.` : null;
   const canModels = account.installed && account.auth !== "logged_out" && account.start_issue?.kind !== "signed_out";
@@ -141,7 +174,60 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
           : "No credential stored in Orbyn";
   const endpoint = instance?.server_url ?? instance?.base_url ?? account.endpoint_origin ?? "Provider default";
   const orgProject = instance?.gcp_project ?? (instance?.projects?.length ? instance.projects.join(", ") : "—");
-  const testNote = `pw-test-${account.id}`;
+  const savedAliases = binding.data?.saved_credential_aliases ?? [];
+  const bindingLoading = Boolean(instance) && binding.status === "loading" && !binding.data;
+  const bindingError = binding.error?.message ?? null;
+  const covers = binding.data
+    ? savedAliases.length === binding.data.credential_aliases.length
+      && savedAliases.every((alias) => binding.data!.credential_aliases.includes(alias))
+      && (binding.data.endpoint ?? null) === (endpointKey || null)
+    : false;
+  const bindingFact = !instance
+    ? null
+    : bindingLoading
+      ? "Checking binding…"
+      : bindingError
+        ? "Binding unavailable"
+        : savedAliases.length === 0
+          ? "No credential to bind"
+          : binding.data?.bound && covers
+            ? `Bound to ${binding.data.host ?? binding.data.endpoint ?? "current endpoint"} · ${binding.data.credential_aliases.join(", ")}`
+            : binding.data?.bound
+              ? `Needs rebind · saved ${savedAliases.join(", ")}`
+              : `Unbound · ${savedAliases.join(", ")} withheld`;
+  const runTest = async () => {
+    if (!instance) return;
+    setTesting(true);
+    setTestError(null);
+    try {
+      const result = await api.testProviderInstance(instance.id);
+      setTestResult(result);
+      binding.reload();
+    } catch (failure) {
+      setTestResult(null);
+      setTestError(failure instanceof ApiFailure ? failure : new ApiFailure("unexpected", "The connection test could not run.", 0));
+    } finally {
+      setTesting(false);
+    }
+  };
+  const runRebind = async () => {
+    if (!instance || savedAliases.length === 0) return;
+    setRebinding(true);
+    setTestError(null);
+    try {
+      const result = await api.rebindProviderInstance(instance.id, {
+        credential_aliases: savedAliases,
+        ...(store.revision ? { expected_revision: store.revision } : {}),
+      });
+      pushToast(`${result.binding.credential_aliases.join(", ")} bound to ${result.binding.host ?? result.binding.endpoint ?? "the current endpoint"}`);
+      binding.reload();
+    } catch (failure) {
+      const apiFailure = failure instanceof ApiFailure ? failure : new ApiFailure("unexpected", "The credentials could not be rebound.", 0);
+      setTestError(apiFailure);
+    } finally {
+      setRebinding(false);
+    }
+  };
   return (
     <div className="pw-account">
       <div className="pw-account-head">
@@ -173,15 +259,43 @@ function AccountRow({ account, base, instance, store, onEdit, inUse }: {
         ["Endpoint", endpoint],
         ["Organization / project", orgProject],
         ["Credential", credential],
+        ...(bindingFact ? [["Binding", bindingFact] as const] : []),
         ["Default model", summary ? `${summary.main} · ${summary.small}` : "—"],
         ...(instance ? [["Program", instance.program ? shortenHome(instance.program) : "Default",] as const] : []),
       ]} />
       {runningReason ? <p className="pw-muted">{runningReason}</p> : null}
-      <div className="pw-row-actions">
-        <NativeButton size="sm" disabled aria-describedby={testNote}>Test connection</NativeButton>
-        <span className="pw-muted" id={testNote}>Test connection isn’t available from this service yet; endpoints and credential bindings are listed above.</span>
-      </div>
-      {instance ? <EndpointBinding account={account} instance={instance} keys={keys} onEdit={onEdit} /> : null}
+      {instance ? (
+        <div className="pw-row-actions">
+          <NativeButton size="sm" busy={testing} disabled={testing || bindingLoading} onClick={() => void runTest()}>Test connection</NativeButton>
+          {testError ? (
+            <span className="pw-error" role="alert">
+              {testError.message}
+              {testError.code === "endpoint_binding_required" && savedAliases.length > 0 ? (
+                <> <NativeButton size="sm" busy={rebinding} onClick={() => void runRebind()}>Rebind saved credentials</NativeButton></>
+              ) : null}
+            </span>
+          ) : testResult ? (
+            <span className="pw-muted" role="status">
+              {testResult.ok ? "Passed" : "Failed"} · {testResult.stage} · {formatProbeTime(testResult.checked_at)} · {testResult.message} No prompt or paid model traffic was sent.
+            </span>
+          ) : (
+            <span className="pw-muted">Sends one empty GET and the shared readiness probe; no credential, prompt or paid model traffic.</span>
+          )}
+        </div>
+      ) : null}
+      {instance ? (
+        <EndpointBinding
+          account={account}
+          endpointKey={endpointKey}
+          binding={binding}
+          loading={bindingLoading}
+          error={bindingError}
+          covers={covers}
+          onEdit={onEdit}
+          onRebind={() => void runRebind()}
+          rebinding={rebinding}
+        />
+      ) : null}
       {confirming && instance ? (
         <ConfirmDialog
           title={`Remove ${account.name}?`}

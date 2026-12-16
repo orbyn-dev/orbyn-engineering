@@ -9,6 +9,7 @@ import { addToChiefDraft } from "./direct/chiefDraft";
 import { DirectComposer } from "./direct/DirectComposer";
 import { WorkerStats } from "./direct/WorkerStats";
 import { ExplainPanel } from "./explain/ExplainPanel";
+import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { ToDoDock } from "./todos/ToDoDock";
 import {
@@ -59,7 +60,9 @@ export function BotSessionPanel({
 
   const resolvedThreadId = threadId ?? bot.thread_id;
   const parentId = resolvedThreadId ?? "";
-  const session = useThreadSessionView(parentId);
+  // A bot state change refreshes the session view so its attempt/approval/failure ids can drive motion.
+  const session = useThreadSessionView(parentId, bot.state + ":" + (bot.active_task_id ?? "") + ":" + (bot.worker_thread_id ?? ""));
+  const sessionReactions = useSessionReactions(parentId, session.view);
 
   // The selected worker's own row and attempt key the direct draft and its statistics.
   const worker = useMemo(() => {
@@ -69,6 +72,7 @@ export function BotSessionPanel({
       || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)) ?? null;
   }, [session.view, bot.bot_id, bot.worker_thread_id]);
   const attemptId = useMemo(() => {
+    if (worker?.attempt_id) return worker.attempt_id;
     const tasks = session.view?.shared_tasks ?? [];
     for (const task of tasks) {
       const attempt = [...task.attempts].reverse().find((entry) =>
@@ -77,13 +81,19 @@ export function BotSessionPanel({
       if (attempt) return attempt.task_id;
     }
     return bot.active_task_id ?? null;
-  }, [session.view, bot.bot_id, bot.worker_thread_id, bot.active_task_id]);
+  }, [worker, session.view, bot.bot_id, bot.worker_thread_id, bot.active_task_id]);
   const canQuote = useWorkspace((state) => {
     const parent = state.threads[parentId];
     if (!parent || state.missingThreads[parentId] || parent.project_removed || parent.lifecycle?.archived_at) return false;
     if (["side", "subagent", "crew"].includes(parent.lifecycle?.relation ?? "")) return false;
     return parent.project_id === projectId;
   });
+  // Context evidence is shown only for a trusted, non-imported, non-scratch parent thread.
+  const parentThread = useWorkspace((state) => state.threads[parentId]);
+  const evidenceAllowed = (session.view ? session.view.environment.trusted : true)
+    && parentThread?.imported_at === undefined
+    && !parentThread?.scratch
+    && !parentThread?.project_removed;
   const quoteToChief = () => {
     const assistant = transcript.lastAssistantText;
     if (!assistant) return;
@@ -96,7 +106,10 @@ export function BotSessionPanel({
       citation: bot.bot_name + " · “" + excerpt + "”",
     });
   };
-  const todoSteps = transcript.planSteps.map((step) => ({ text: step.text, status: step.status }));
+  // The worker's own to-do list comes from the session view's worker plan when the service reports
+  // it; the transcript's latest plan activity is the fallback for older payloads.
+  const workerPlan = worker?.plan ?? [];
+  const todoSteps = (workerPlan.length > 0 ? workerPlan : transcript.planSteps).map((step) => ({ text: step.text, status: step.status ?? null }));
 
   useEffect(() => {
     setDetailsOpen(false);
@@ -155,7 +168,8 @@ export function BotSessionPanel({
       <div className="crew-dhd">
         <div className="crew-dhd-main">
           <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
-            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind} />
+            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind}
+            reaction={sessionReactions[bot.bot_id]} />
           <span className="crew-dhd-name">{bot.bot_name}</span>
           <span className={pillClass}>
             <i className={botDotClassOf(role, bot)} aria-hidden="true" />
@@ -273,6 +287,8 @@ export function BotSessionPanel({
         entries={transcript.entries}
         live={transcript.live}
         cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
+        trusted={evidenceAllowed}
+        workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
       />
 
       <ToDoDock steps={todoSteps} title="To-dos" />

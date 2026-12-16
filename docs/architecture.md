@@ -937,13 +937,108 @@ the thread's next send, however late: a service restart before that send loses i
 run then resumes with the engine's full history while the view and the event still say the
 rewind was native.
 
+**Skill index and discovery.** Orbyn keeps one local metadata index of the
+library and device skills, built outside the chat render path and published
+as an immutable snapshot: origin, stable identity (origin:name), relative path,
+category, description digest, body digest and the digests of files beside each
+SKILL.md. File metadata is checked before a lookup; an unchanged lookup rescans
+nothing and rereads no body. A failed catalog scan keeps the previous good
+snapshot; a partial scan carries a previously known entry and marks the
+inventory incomplete rather than treating a read failure as a confirmed
+removal; a removal is confirmed only by a complete catalog scan. A library name
+always shadows a device name. MCP skill_search is ranked and paginated (query,
+optional offset and limit) and returns identity, total, next offset and
+inventory completeness. The rendered catalog carries at most 8 suggestions and
+1,000 tokens, whichever binds first; without a tokenizer one token is counted
+as at most 2 rendered bytes including JSON formatting. Entries left out stay
+reachable through pagination. Explicit profile selections and required
+instructions are accounted separately from optional discovery.
+
+**Pinning at assignment.** Before dispatch a run resolves its allowed skills to
+origin, relative path and body/description/referenced-file digests. A running
+attempt serves only that pinned identity: a load whose source or body changed,
+whose entry was removed, whose thread profile no longer allows it, or whose
+bytes no longer match the pinned digest is refused with a metadata-only
+skill.unavailable event (source_changed, revision_changed, revoked, missing,
+not_part_of_pinned_revision, too_large) and a replan request; it never switches
+to a same-named skill from another source or revision. A new attempt resolves
+the latest validated inventory. Search for a running attempt lists only pinned
+entries still authorized and matching the current identity. A new skill added
+after assignment is invisible to that attempt. Ordinary (Chief/person) threads
+record one metadata-only skill.inventory thread event when the inventory or its
+completeness changes since they last ran (first run is a baseline); worker pins
+are unaffected by unrelated edits.
+
 **Turn evidence.** A successful authenticated MCP `skill_load` appends
 `skill.loaded` to the active run and its owning thread before returning the
-result. The receipt contains only the allowed skill ID, device/library source,
-SHA-256 of the capped response text and, when observed clean and stable across
-the read, the library Git revision. Provider events cannot author this receipt.
-Search, native discovery and Memory records do not establish retrieval or use.
-No Memory context is loaded by this feature.
+result. The receipt contains only the allowed skill ID, skill-relative file,
+device/library source, SHA-256 of the delivered (capped) response text, the
+original digest and byte count, delivered bytes, the truncation flag, the
+pinned identity digest and, when observed clean and stable across the read, the
+library Git revision. The wire reply is exactly the delivered bytes the receipt
+accounts for (capped once, never twice). A capped response records
+`partial_mcp` in `crew_run_skill_ledger` (migration 130); only a full response
+records `verified_mcp`. Provider events cannot author `skill.loaded`,
+`skill.unavailable`, `skill.inventory` or `context.injection`. Search, native
+discovery and Memory records do not establish retrieval or use. No Memory
+context is loaded by this feature.
+
+**Context injection evidence.** Each run appends one service-attested
+`context.injection` event associated with its thread/worker, attempt, Crew task
+and start checkpoint. It records metadata only: the resolved instruction files
+at the trusted checkout root and directories in scope (relative path, scope,
+depth, digest, bytes), the run context and brief digests and byte counts, the
+selected skill inventory and explicit selections, and evidence levels
+`available`, `selected`, `included_by_orbyn`, `confirmed_by_provider` (never
+set on this capture path) or `unknown`. Provider confirmation is always
+`unknown`: inclusion by Orbyn is not confirmation that a provider delivered or
+the model applied it. Instruction diffs (`added`, `changed`, `removed`,
+`omitted`) compare against the thread's previous record; a partial scan never
+reports absence as removal, and recovery compares against the last
+confirmed-complete state so a removal during a partial scan is shown once.
+After a `context.compacted` event newer than the previous record, the record
+sets `after_compaction` and lists Orbyn's restored required context
+(`orbyn_context`, `brief`, `instructions`) with `tool_calls_replayed: 0` and
+`skill_bodies_redelivered: 0`; provider-held history is unknown and not assumed
+retained. A bare run kind (/compact reaches the engine as the user prompt
+alone) records `context_sent: false` and never claims `orbyn_context` was
+included.
+
+Instruction files are resolved again from the actual worktree on every run.
+Claude, which starts in the selected checkout and whose settings sources load
+its CLAUDE.md/AGENTS.md, owns target instruction loading: Orbyn records those
+files as `available` and does not duplicate their bodies. For every other
+family there is no repository evidence that target instructions are loaded
+(Codex starts at the workspace root; discovery across the checkout is not
+guaranteed), so Orbyn injects the resolved files into its context inside
+`<orbyn_instructions trust="project-data">` with a separate 24 KiB budget,
+digest-checking each file before inclusion and listing over-budget or changed
+files as omitted for the engine to read directly; those files are recorded as
+`included_by_orbyn`. The block states it grants no permissions and cannot
+override Orbyn's rules or the person's request. Omission never truncates an
+instruction body. The block is not sent on bare run kinds.
+
+**Long tool output.** Where Orbyn controls model-visible tool output, an MCP
+result over 256 KiB is shortened by a pure, deterministic marked reduction: the
+beginning, the end and distinct error-marker lines (including exit status) from
+the omitted middle are kept, and a header/footer states the original bytes and
+SHA-256, whether an authorized original is retained or unavailable, and that
+replaying the same output yields the same reduction. Skill responses carry
+their own partial receipt and are never reduced by this path; instruction
+bodies are not tool output. Originals are not retained in this build and the
+marker says so.
+
+**Worker history boundary.** A Crew worker receives its brief by default.
+`crew_delegate` accepts an optional `history` list of at most 8 run ids of the
+current parent conversation; at dispatch, each must exist, belong to that
+parent thread (never another conversation or workspace) and be `completed`.
+Only user/assistant message text of the selected runs is captured (never tool
+calls, tool output or reasoning, and never later messages), escaped and wrapped
+in `<crew-history trust="data">` with per-turn blocks: reference data only,
+granting no permissions, tools, authority or inherited policy. Capture bounds
+(8 runs, 32 messages per run, 4,000 chars per message, 24,000 chars total) are
+disclosed when hit. The worker's own instructions and skill pin are resolved
+freshly when its run starts.
 
 Chat shows **Skills loaded** only for recorded loads in the displayed turn.
 Open a receipt in Activity to inspect its source, revision when known and
@@ -3525,6 +3620,13 @@ receives it prepended to the turn prompt on non-compact runs so context (includi
 `<chief_of_staff_coordinator>`) is never silently dropped. The event log keeps
 the user's prompt alone.
 
+For engines that do not own target instruction loading, the resolved checkout
+instructions follow in an `<orbyn_instructions trust="project-data">` block with a
+separate 24 KiB budget; Claude loads the checkout's own instructions and is not
+double-injected. Each run also appends the service-attested `context.injection`
+record described under **Context injection evidence**; provider confirmation stays
+`unknown`.
+
 When a Ready Team-mode parent thread has enabled Project Crew bots, the approval
 gate denies built-in engine subagent tools (`subagent`, `Agent`, `Task`,
 `spawn_agent`, `runSubagent`, etc.) before policy or `FullAccess` acceptance and
@@ -3725,7 +3827,23 @@ and old-claim release before a new claim. `worker_plan_lost` fires only when a w
 its own local plan before its latest completed compaction, made progress after it and never
 reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
 edit, and the Chief's checklist is never substituted. Reading the view writes nothing and starts
-no run.
+no run. Additive session and motion fields: Environment reports `execution_host` (`local_service`
+and the host OS family), the thread engine's cached `runtime_engine`/`runtime_name`/
+`runtime_version`/`runtime_tier`/`runtime_installed` and `profile_kind` (`native`/`acp`); the
+view carries the goal's plan-level `goal_acceptance`. Workers carry `attempt_id` (the same id as
+`task_id`), `attempt_number`, `elapsed_secs`, `last_known_at`, their own last reported plan as
+`plan` items with `plan_revision`/`plan_updated_at`, a pending `approval_id` or `question_id` on
+their thread, a `failure_event_id` (`{thread}:{seq}` of the latest `RunError` or failed
+`crew.bot_result`), and `verified_result`/`candidate_revision` computed only from a passing
+check/review for the current candidate revision. Shared tasks carry the latest attempt's brief
+outcome, declared `write_scope`, `planned_role` (from the step kind), `planned_owner` (absent
+today: goal steps do not persist one, never guessed), `task_revision` (the board's last change
+time for concurrent-edit checks, not a Git revision), `candidate_revision` (a recorded writer
+head) and `acceptance_checks` (configured project checks for a check step). Jobs carry the
+reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
+preview; a recorded log path makes output available without keeping raw output. A handoff
+carries `attempt_id`. Explicit selected deliverables are not modelled yet: no store records a
+person's final-file selection, so the view does not invent one.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
@@ -3809,9 +3927,13 @@ both sides of any incompatible conflict without silent tie-breaking, treats
 evidence from a different revision as `unknown`, and wraps injected facts in
 `<crew-decision trust="data">` so stored prose never executes commands or
 grants permissions. Successful MCP `skill_load` calls record a `verified_mcp`
-entry with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`, surfaced in the
+entry with the delivered bytes' SHA-256 for a full response, or `partial_mcp`
+when the response was capped (migration 130 widened the state check by a safe
+table rebuild preserving old rows), in `crew_run_skill_ledger`, surfaced in the
 guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of
-hardcoding `"unknown"`.
+hardcoding `"unknown"`. A partial read never shows a full verified-read badge;
+the run's `skill.loaded` event carries the delivered/original digests, bytes and
+truncation flag. See **Context injection evidence** above for worker context.
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
@@ -3823,7 +3945,9 @@ so a command is governed by policy and approval, not by this check. The library 
 read-only to engines unless a thread is opened on the library's own project, which
 needs trust and never reaches `repo/`.
 
-A skill's identity is the library revision plus its dirty flag. Profiles filter what
+A library skill's checkout is described by the library revision plus its dirty flag;
+an assignment's skill identity is its origin, relative path and content digest (see
+**Pinning at assignment**). Profiles filter what
 the MCP server and the bootstrap list. On Windows `.claude/skills` and
 `.agents/skills` are Git symlinks; if they did not materialize, status says so and
 that session uses the MCP route. The tree is never rewritten.

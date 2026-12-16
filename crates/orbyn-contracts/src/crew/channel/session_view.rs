@@ -15,6 +15,11 @@ pub struct ThreadSessionView {
     pub project_id: String,
     pub generated_at: String,
     pub environment: SessionEnvironment,
+    /// The approved goal's plan-level acceptance text, when a goal exists. Steps carry no
+    /// per-step acceptance today; `SessionTask::acceptance_checks` lists configured check commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub goal_acceptance: Option<String>,
     pub workers: Vec<SessionWorker>,
     pub shared_tasks: Vec<SessionTask>,
     pub background_jobs: Vec<SessionJob>,
@@ -23,7 +28,7 @@ pub struct ThreadSessionView {
 }
 
 wire! {
-/// The checkout and project facts the panel shows beside the work.
+/// The checkout, host and runtime facts the panel shows beside the work.
 pub struct SessionEnvironment {
     pub project_name: String,
     pub trusted: bool,
@@ -39,6 +44,46 @@ pub struct SessionEnvironment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub goal_state: Option<String>,
+    /// `local_service` for the service on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub execution_host: Option<String>,
+    /// The host OS family: `macos`, `windows`, `linux` or another `std::env::consts::OS` value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub execution_host_os: Option<String>,
+    /// The engine wire id the thread runs on, and its last known identity/version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub runtime_engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub runtime_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub runtime_version: Option<String>,
+    /// `native`, `acp`, `agui` or `terminal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub runtime_tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub runtime_installed: Option<bool>,
+    /// `native` or `acp`; the panel's engine-profile kind. Absent when the engine is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub profile_kind: Option<String>,
+}
+}
+
+wire! {
+/// One item of a worker's own local to-do list, as its engine last reported it. This is not the
+/// Chief's plan and not the shared board.
+pub struct SessionPlanItem {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub status: Option<String>,
 }
 }
 
@@ -76,6 +121,54 @@ pub struct SessionWorker {
     pub mode: Option<String>,
     /// `channel` | `goal`.
     pub source: String,
+    /// The attempt/task id (same value as `task_id`, named for motion ids).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub attempt_id: Option<String>,
+    /// Which attempt of its step this is (1-based), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub attempt_number: Option<u32>,
+    /// Elapsed seconds for a running attempt (started to now) or a finished one (started to ended).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub elapsed_secs: Option<u64>,
+    /// The worker's own last reported plan items, in source order. Empty when unavailable.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<SessionPlanItem>>")]
+    pub plan: Vec<SessionPlanItem>,
+    /// How many plan snapshots the worker reported (absent when it reported none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub plan_revision: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub plan_updated_at: Option<String>,
+    /// The last known activity time, kept when a worker is offline or disconnected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub last_known_at: Option<String>,
+    /// A pending engine approval on this worker's thread, when one holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub approval_id: Option<String>,
+    /// A pending engine question on this worker's thread, when one holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub question_id: Option<String>,
+    /// A stable id for the latest recorded failure event of this worker (`{thread}:{seq}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub failure_event_id: Option<String>,
+    /// Whether a check/review attempt passed for the current candidate revision; false when a goal
+    /// worker is not verified, absent for a channel worker with no goal attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub verified_result: Option<bool>,
+    /// The candidate revision the verified result covers (latest writer head, or the goal baseline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub candidate_revision: Option<String>,
 }
 }
 
@@ -100,6 +193,34 @@ pub struct SessionTask {
     pub owner_bot_name: Option<String>,
     /// `verified` | `pending` | `stale` | `failed` | `unknown` | `not_required`.
     pub verification: String,
+    /// The latest attempt's brief outcome, when the step has a task with a brief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub brief: Option<String>,
+    /// Declared write paths from the latest attempt's brief or granted write lease.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub write_scope: Vec<String>,
+    /// The role the step kind expects; the actual owner is `owner_bot_id`/`owner_bot_name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub planned_role: Option<String>,
+    /// A recorded planned owner. Goal steps do not persist one today: absent, never guessed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub planned_owner: Option<String>,
+    /// The board's last change time, used to detect concurrent edits. This is not a Git revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub task_revision: Option<String>,
+    /// The latest writer head recorded for this step's current attempts, when one exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub candidate_revision: Option<String>,
+    /// The configured project checks a check step runs; empty for other kinds and when unconfigured.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub acceptance_checks: Vec<String>,
     #[serde(default)]
     pub attempts: Vec<SessionAttempt>,
 }
@@ -154,6 +275,22 @@ pub struct SessionJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub worker_thread_id: Option<String>,
+    /// The process exit code the provider reported, when it reported one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub exit_code: Option<i64>,
+    /// The provider's failure reason, redacted and shortened; never raw output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub failure_reason: Option<String>,
+    /// Whether any output preview or log reference was recorded; false means unavailable, not empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub output_available: Option<bool>,
+    /// A redacted, shortened output tail for the row preview; opening the full log is on demand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub output_tail: Option<String>,
 }
 }
 

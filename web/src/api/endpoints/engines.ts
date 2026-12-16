@@ -1,12 +1,30 @@
 import { request } from "./transport.ts";
 import type { AppUpdateRequest } from "../../generated/AppUpdateRequest";
+import type { BehaviorWriteResult } from "../../generated/BehaviorWriteResult";
 import type { BinaryProbe } from "../../generated/BinaryProbe";
+import type { ConnectionTestResult } from "../../generated/ConnectionTestResult";
 import type { DependencyHealth } from "../../generated/DependencyHealth";
 import type { EngineControlMatrix } from "../../generated/EngineControlMatrix";
 import type { EngineUpdateOutcome } from "../../generated/EngineUpdateOutcome";
 import type { GateHistorySummary } from "../../generated/GateHistorySummary";
 import type { ProbeBinary } from "../../generated/ProbeBinary";
+import type { ProjectRoleDefaults } from "../../generated/ProjectRoleDefaults";
+import type { ProviderConfigApplyResult } from "../../generated/ProviderConfigApplyResult";
+import type { ProviderConfigPreview } from "../../generated/ProviderConfigPreview";
+import type { ProviderConfigPreviewRequest } from "../../generated/ProviderConfigPreviewRequest";
+import type { ProviderConfigResetRequest } from "../../generated/ProviderConfigResetRequest";
+import type { ProviderConfigView } from "../../generated/ProviderConfigView";
+import type { ProviderBehaviorView } from "../../generated/ProviderBehaviorView";
+import type { ProviderConfigWriteRequest } from "../../generated/ProviderConfigWriteRequest";
+import type { ProviderExecutableRequest } from "../../generated/ProviderExecutableRequest";
+import type { ProviderExecutableView } from "../../generated/ProviderExecutableView";
+import type { ProviderInstanceBinding } from "../../generated/ProviderInstanceBinding";
+import type { ProviderInstanceBindingResult } from "../../generated/ProviderInstanceBindingResult";
+import type { ProviderInstanceEndpointRequest } from "../../generated/ProviderInstanceEndpointRequest";
+import type { ProviderInstanceRebindRequest } from "../../generated/ProviderInstanceRebindRequest";
 import type { ProviderReadiness } from "../../generated/ProviderReadiness";
+import type { SetProviderBehavior } from "../../generated/SetProviderBehavior";
+import type { SetRoleDefault } from "../../generated/SetRoleDefault";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import type { TaskRun } from "../../generated/TaskRun";
 import type { WebhookAddress } from "../../generated/WebhookAddress";
@@ -151,6 +169,68 @@ export const engineEndpoints = {
   /** Removes one secret from the OS keychain for a provider instance. */
   removeInstanceSecret: (id: string, key: string) =>
     request<InstanceSecretStatus>("DELETE", `/api/settings/provider-instances/${q(id)}/secrets/${q(key)}`),
+
+  /** Effective configuration ownership for an engine or named connection. Read-only; never echoes unknown fields or secrets. */
+  providerConfig: (engineId: string, signal?: AbortSignal) =>
+    request<ProviderConfigView>("GET", `/api/engines/${q(engineId)}/config`, undefined, signal),
+  /** A validated preview of managed-key edits against the current profile; nothing is written. */
+  previewProviderConfig: (engineId: string, body: ProviderConfigPreviewRequest, signal?: AbortSignal) =>
+    request<ProviderConfigPreview>("POST", `/api/engines/${q(engineId)}/config/preview`, body satisfies ProviderConfigPreviewRequest, signal),
+  /** Writes managed-key edits atomically; a stale generation is refused with 409 `config_conflict`. */
+  writeProviderConfig: (engineId: string, body: ProviderConfigWriteRequest) =>
+    request<ProviderConfigApplyResult>("PUT", `/api/engines/${q(engineId)}/config`, body satisfies ProviderConfigWriteRequest),
+  /** Removes every managed key from a supported profile, keeping comments and unknown fields. */
+  resetProviderConfig: (engineId: string, body: ProviderConfigResetRequest) =>
+    request<ProviderConfigApplyResult>("POST", `/api/engines/${q(engineId)}/config/reset`, body satisfies ProviderConfigResetRequest),
+
+  /** The persisted endpoint binding and saved credential names for one provider instance. */
+  providerInstanceBinding: (id: string, signal?: AbortSignal) =>
+    request<ProviderInstanceBinding>("GET", `/api/settings/provider-instances/${q(id)}/binding`, undefined, signal),
+  /** Tests a connection with one empty GET and the shared readiness probe; sends no credential and no prompt. */
+  testProviderInstance: (id: string) =>
+    request<ConnectionTestResult>("POST", `/api/settings/provider-instances/${q(id)}/test`),
+  /** Changes a connection's endpoint and explicitly binds every saved credential to it. */
+  setProviderInstanceEndpoint: (id: string, body: ProviderInstanceEndpointRequest) =>
+    request<ProviderInstanceBindingResult>("PUT", `/api/settings/provider-instances/${q(id)}/endpoint`, body satisfies ProviderInstanceEndpointRequest),
+  /** Explicitly binds every saved credential to the connection's current endpoint without moving it. */
+  rebindProviderInstance: (id: string, body: ProviderInstanceRebindRequest) =>
+    request<ProviderInstanceBindingResult>("POST", `/api/settings/provider-instances/${q(id)}/rebind`, body satisfies ProviderInstanceRebindRequest),
+
+  /** Behavior readback: saved account default, last turn's sent/confirmed values, offers and unavailable saved values. */
+  providerBehavior: (engineId: string, query: { account?: string; project_id?: string; role?: string } = {}, signal?: AbortSignal) => {
+    const search = new URLSearchParams();
+    if (query.account) search.set("account", query.account);
+    if (query.project_id) search.set("project_id", query.project_id);
+    if (query.role) search.set("role", query.role);
+    const qs = search.toString();
+    return request<ProviderBehaviorView>("GET", `/api/engines/${q(engineId)}/behavior${qs ? `?${qs}` : ""}`, undefined, signal);
+  },
+  /** Saves the Orbyn-only account default for a connection; a stale generation is refused with 409 `model_generation_stale`. */
+  setProviderBehavior: (engineId: string, body: SetProviderBehavior) =>
+    request<BehaviorWriteResult>("PUT", `/api/engines/${q(engineId)}/behavior`, body satisfies SetProviderBehavior),
+  /** Clears the Orbyn-only account default; the harness default applies again. */
+  clearProviderBehavior: (engineId: string, account?: string) =>
+    request<{ cleared: boolean }>("DELETE", `/api/engines/${q(engineId)}/behavior${account ? `?account=${q(account)}` : ""}`),
+
+  /** One project's role default selections. */
+  projectRoleDefaults: (projectId: string, signal?: AbortSignal) =>
+    request<ProjectRoleDefaults>("GET", `/api/projects/${q(projectId)}/behavior/role-defaults`, undefined, signal),
+  /** Saves one project role default selection; model/effort/options are validated against the provider's list. */
+  setProjectRoleDefault: (projectId: string, role: string, body: SetRoleDefault) =>
+    request<ProjectRoleDefaults>("PUT", `/api/projects/${q(projectId)}/behavior/role-defaults/${q(role)}`, body satisfies SetRoleDefault),
+  /** Clears one project role default. */
+  clearProjectRoleDefault: (projectId: string, role: string) =>
+    request<ProjectRoleDefaults>("DELETE", `/api/projects/${q(projectId)}/behavior/role-defaults/${q(role)}`),
+
+  /** The chosen executable for an engine or connection, with validation and the override path when one is saved. */
+  providerExecutable: (engineId: string, signal?: AbortSignal) =>
+    request<ProviderExecutableView>("GET", `/api/engines/${q(engineId)}/executable`, undefined, signal),
+  /** Saves an executable override; accepts `expected_current` and refuses a changed override with 409 `executable_conflict`. */
+  setProviderExecutable: (engineId: string, body: ProviderExecutableRequest) =>
+    request<ProviderExecutableView>("PUT", `/api/engines/${q(engineId)}/executable`, body satisfies ProviderExecutableRequest),
+  /** Clears the override, falling back to the base override, instance program or product default. */
+  clearProviderExecutable: (engineId: string) =>
+    request<ProviderExecutableView>("DELETE", `/api/engines/${q(engineId)}/executable`),
 
   gateHistory: (signal?: AbortSignal) =>
     request<GateHistorySummary>("GET", "/api/gate/history", undefined, signal),

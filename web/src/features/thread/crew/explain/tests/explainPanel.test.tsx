@@ -18,9 +18,11 @@ const items: ThreadItem[] = [
 
 const evidence: WireThreadEvent[] = [
   custom(10, "context.injection", {
+    schema: 1,
+    worker: "w2",
     attempt: "r1",
     sources: [
-      { kind: "instructions", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", evidence: "available", state: "available" },
+      { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", evidence: "available", state: "available" },
       { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", evidence: "included_by_orbyn", included: true },
       { kind: "provider", origin: "claude", evidence: "unknown" },
     ],
@@ -30,7 +32,7 @@ const evidence: WireThreadEvent[] = [
   custom(12, "context.compacted", { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 }, at(10, 27, 38)),
 ];
 
-function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEvent[]; live: boolean }> = {}) {
+function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEvent[]; live: boolean; trusted: boolean }> = {}) {
   return render(
     <ExplainPanel
       botName="U2 · Builder"
@@ -39,6 +41,8 @@ function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEv
       entries={[]}
       live={over.live ?? false}
       cancelled={false}
+      trusted={over.trusted ?? true}
+      workerThreadId="w2"
     />,
   );
 }
@@ -57,9 +61,45 @@ describe("ExplainPanel", () => {
     expect(within(panel).getByText("sha256:9f2c0000…41be")).toBeInTheDocument();
     expect(within(panel).getAllByText("Available").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("Included by Orbyn").length).toBeGreaterThan(0);
-    expect(within(panel).getByText(/Context unavailable · the provider owns its prompt/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Context unavailable · provider did not report context/)).toBeInTheDocument();
     expect(within(panel).getByText(/does not prove the instruction was followed/)).toBeInTheDocument();
     expect(within(panel).getByText(/Confirmed by provider/)).toBeInTheDocument();
+  });
+
+  it("collapses unchanged sources, shows bare-run context and restores, and hides context for an untrusted thread", async () => {
+    const user = userEvent.setup();
+    const events = [
+      custom(10, "context.injection", {
+        schema: 1,
+        worker: "w2",
+        attempt: "r1",
+        sources: [
+          { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "", version: "9f2c00000000000041be", evidence: "available", state: "available" },
+          { kind: "instruction", name: "src/AGENTS.md", origin: "checkout", path: "src/AGENTS.md", scope: "src", version: "1234567890abcdef", evidence: "unavailable", state: "available", unchanged: true },
+          { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", evidence: "selected", included: false },
+        ],
+        instructions: { complete: true, added: [], changed: [], removed: [], omitted: [] },
+        context_sent: false,
+        after_compaction: true,
+        restore: { required_restored: ["instructions", "brief"], instruction_paths: ["AGENTS.md"], tool_calls_replayed: 0, skill_bodies_redelivered: 0 },
+      }, at(10, 12)),
+    ];
+    const { unmount } = setup({ evidenceEvents: events });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    const panel = screen.getByRole("tabpanel", { name: "Context" });
+    expect(within(panel).getByText("AGENTS.md")).toBeInTheDocument();
+    expect(within(panel).queryByText("src/AGENTS.md")).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Show 1 unchanged source" }));
+    expect(within(panel).getByText("src/AGENTS.md")).toBeInTheDocument();
+    expect(within(panel).getAllByText(/Run context not sent \(bare run kind\)/).length).toBeGreaterThan(0);
+    expect(within(panel).getByText(/Required restored: instructions, brief/)).toBeInTheDocument();
+    expect(within(panel).getByText(/0 tool calls replayed/)).toBeInTheDocument();
+    unmount();
+    // Untrusted/imported threads hide context evidence instead of rendering it.
+    setup({ evidenceEvents: events, trusted: false });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    expect(screen.getByText(/Context evidence is hidden for an untrusted, imported or removed-project thread/)).toBeInTheDocument();
+    expect(screen.queryByText("AGENTS.md")).toBeNull();
   });
 
   it("shows committed compaction checkpoints without inventing covered items or savings", async () => {
@@ -84,7 +124,7 @@ describe("ExplainPanel", () => {
     expect(screen.getByText(/never complete/)).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Context" }));
     expect(screen.getAllByText(/Context unavailable\./).length).toBeGreaterThan(0);
-    expect(screen.getByText(/no context-injection record yet/)).toBeInTheDocument();
+    expect(screen.getByText(/no valid context-injection record yet/)).toBeInTheDocument();
   });
 
   it("groups tool calls, shows the outline and the event timeline, and searches only loaded records", async () => {
@@ -111,5 +151,31 @@ describe("ExplainPanel", () => {
     await user.click(screen.getByRole("tab", { name: "History" }));
     expect(screen.getByText(/brief only/)).toBeInTheDocument();
     expect(screen.getByText(/never inherits the Chief's unfinished context or permissions/)).toBeInTheDocument();
+  });
+
+  it("shows skill load receipts, partial reads and unavailable pinned skills as delivery evidence only", async () => {
+    const user = userEvent.setup();
+    const sha = (char: string) => char.repeat(64);
+    const runWire = (seq: number, event: WireThreadEvent["event"]): WireThreadEvent => ({ seq, thread_id: "w2", run_id: "r1", ts: at(10, 20, seq), event } as WireThreadEvent);
+    const events: WireThreadEvent[] = [
+      ...evidence,
+      runWire(20, { type: "RUN_STARTED", threadId: "w2", runId: "r1" }),
+      runWire(21, { type: "CUSTOM", name: "skill.loaded", value: { skill_id: "orbyn-ui-design", source: "library", digest: sha("a"), library_revision: "b".repeat(40), file: "SKILL.md", original_digest: sha("a"), original_bytes: 2000, delivered_bytes: 2000, truncated: false, pinned: true } as never }),
+      runWire(22, { type: "CUSTOM", name: "skill.loaded", value: { skill_id: "how", source: "device", digest: sha("d"), library_revision: null, file: "references/guide.md", original_digest: sha("e"), original_bytes: 10000, delivered_bytes: 1500, truncated: true, pinned: true } as never }),
+      runWire(23, { type: "CUSTOM", name: "skill.unavailable", value: { skill_id: "review", source: "library", file: "SKILL.md", reason: "revoked", pinned: true } as never }),
+      runWire(24, { type: "RUN_FINISHED", threadId: "w2", runId: "r1", outcome: { type: "success" } }),
+    ];
+    setup({ evidenceEvents: events });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    const panel = screen.getByRole("tabpanel", { name: "Context" });
+    expect(within(panel).getByText("orbyn-ui-design")).toBeInTheDocument();
+    expect(within(panel).getByText("Delivered")).toBeInTheDocument();
+    expect(within(panel).getByText("Partial read")).toBeInTheDocument();
+    expect(within(panel).getByText(/delivered 1500 of 10000 bytes/)).toBeInTheDocument();
+    expect(within(panel).getByText("review")).toBeInTheDocument();
+    expect(within(panel).getByText("Unavailable")).toBeInTheDocument();
+    expect(within(panel).getByText(/Library · revoked/)).toBeInTheDocument();
+    expect(within(panel).getByText(/never replaced by a same-named skill/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Delivery proves the skill body was served, not that the model used or followed it/)).toBeInTheDocument();
   });
 });
