@@ -2,11 +2,16 @@
 import type { CounterexampleSample } from "./CounterexampleSample";
 import type { ScenarioCache } from "./ScenarioCache";
 import type { ScenarioStep } from "./ScenarioStep";
+import type { ViolationKind } from "./ViolationKind";
 
 /**
  * The smallest failing sequence found within the run's reduction budget.
  */
 export type ReducedFailure = { steps: Array<ScenarioStep>, replyOrder: Array<string>, cache: ScenarioCache, repeats: number, failures: number, earliest?: CounterexampleSample, 
+/**
+ * Violation class of the same fresh repeat that produced `earliest` and `timeline`.
+ */
+violation?: ViolationKind, 
 /**
  * The observed redacted frames of the first failing fresh repeat, bounded; the inline replay
  * plays these recorded states rather than inventing frames.
