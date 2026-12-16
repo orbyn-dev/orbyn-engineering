@@ -526,25 +526,21 @@ button.composer-control:hover:not(:disabled) {
 }
 
 /* Provider readiness rows in the picker (shared /api/engines/{id}/readiness record).
-   Frames: picker-readiness, picker-readiness-recheck, picker-readiness-narrow (designs 92818f75). */
+   Frames: picker-readiness, picker-readiness-recheck, picker-readiness-narrow (designs 92818f75).
+   The Crew setup rows have their own stylesheet beside the component. */
 .model-readiness-list {
   display: grid;
   gap: 4px;
   padding: 0 8px 6px;
 }
-.model-readiness,
-.crew-setup-readiness {
-  flex-wrap: wrap;
-}
 .model-readiness {
+  flex-wrap: wrap;
   margin: 0;
 }
-.model-readiness .eh-gap-text,
-.crew-setup-readiness .eh-gap-text {
+.model-readiness .eh-gap-text {
   flex: 1 1 14rem;
 }
-.model-readiness .eh-gap-end,
-.crew-setup-readiness .eh-gap-end {
+.model-readiness .eh-gap-end {
   max-width: 100%;
 }
 .readiness-error {
@@ -562,12 +558,10 @@ button.composer-control:hover:not(:disabled) {
   to { transform: rotate(360deg); }
 }
 @media (max-width: 520px) {
-  .model-readiness .eh-gap-text,
-  .crew-setup-readiness .eh-gap-text {
+  .model-readiness .eh-gap-text {
     flex-basis: 100%;
   }
-  .model-readiness .eh-gap-end,
-  .crew-setup-readiness .eh-gap-end {
+  .model-readiness .eh-gap-end {
     margin-left: auto;
   }
 }

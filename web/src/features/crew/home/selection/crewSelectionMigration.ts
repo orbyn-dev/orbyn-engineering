@@ -1,9 +1,9 @@
-import type { EngineModels, ModelOption } from "../../../api/types";
-import type { ModelSelectionIdentity } from "../../../generated/ModelSelectionIdentity";
-import type { SelectionRecord } from "../../../generated/SelectionRecord";
-import type { SelectionValue } from "../../../generated/SelectionValue";
-import { effortFromModelOptionId } from "./crewProfileCodec";
-import type { CrewEffort } from "./crewProfileTypes";
+import type { EngineModels, ModelOption } from "../../../../api/types";
+import type { ModelSelectionIdentity } from "../../../../generated/ModelSelectionIdentity";
+import type { SelectionRecord } from "../../../../generated/SelectionRecord";
+import type { SelectionValue } from "../../../../generated/SelectionValue";
+import { effortFromModelOptionId } from "../crewProfileCodec";
+import type { CrewEffort } from "../crewProfileTypes";
 
 /**
  * Version of the Crew selection record written by Orbyn. Version 2 keeps the engine's own
