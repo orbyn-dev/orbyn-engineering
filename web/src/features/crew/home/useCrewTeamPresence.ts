@@ -11,11 +11,11 @@ import {
   type BotState,
 } from "../bot-faces";
 import { formatScrubbedError, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
-import { mapWireBotRole } from "./crewWireRoles";
-import { teamReactions, type BotRead, type TeamReactions } from "./teamReactions";
+import { mapWireBotRole } from "./motion/crewWireRoles";
+import { teamReactions, type BotRead, type TeamReactions } from "./motion/teamReactions";
 
-export { mapWireBotRole } from "./crewWireRoles";
-export { teamReactions, type BotRead, type TeamReactions } from "./teamReactions";
+export { mapWireBotRole } from "./motion/crewWireRoles";
+export { teamReactions, type BotRead, type TeamReactions } from "./motion/teamReactions";
 
 /** One live bot session in one thread, as the Team tab needs it. */
 export interface LiveTeamSession {

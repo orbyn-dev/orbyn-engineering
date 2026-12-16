@@ -1,18 +1,18 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "../../../api/types";
-import { useUi } from "../../../product/state/ui";
-import { resetBotReactionHistory } from "../bot-faces";
-import type { NeedsItem } from "../needsyou/model";
-import type { NeedsState } from "../needsyou/useNeedsYou";
-import { resolveCrewRoleCard } from "../redesign/crewRedesignModel";
-import { CrewActivityTab } from "./CrewActivityTab";
-import type { ActivityItem } from "./crewActivityModel";
-import { DEFAULT_CREW_ROLES } from "./crewProfileStore";
-import { CrewTeamTab } from "./CrewTeamTab";
-import { TeamRequests, TeamWork } from "./TeamOverview";
-import type { LiveTeamSession, TeamSnapshot } from "./useCrewTeamPresence";
-import type { CrewActivityData } from "./useCrewActivityData";
+import type { Project } from "../../../../api/types";
+import { useUi } from "../../../../product/state/ui";
+import { resetBotReactionHistory } from "../../bot-faces";
+import type { NeedsItem } from "../../needsyou/model";
+import type { NeedsState } from "../../needsyou/useNeedsYou";
+import { resolveCrewRoleCard } from "../../redesign/crewRedesignModel";
+import { CrewActivityTab } from "../CrewActivityTab";
+import type { ActivityItem } from "../crewActivityModel";
+import { DEFAULT_CREW_ROLES } from "../crewProfileStore";
+import { CrewTeamTab } from "../CrewTeamTab";
+import { TeamRequests, TeamWork } from "../TeamOverview";
+import type { LiveTeamSession, TeamSnapshot } from "../useCrewTeamPresence";
+import type { CrewActivityData } from "../useCrewActivityData";
 
 beforeEach(() => {
   resetBotReactionHistory();

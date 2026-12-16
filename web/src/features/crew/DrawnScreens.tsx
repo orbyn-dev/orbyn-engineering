@@ -3,7 +3,7 @@ import { WATCH_SCREENS } from "./autopilot/approvals/watchScreens";
 import { BACKTEST_LIVE_SCREENS } from "./backtest/live/screens";
 import { BACKTEST_SCREENS } from "./backtest/screens";
 import { BOARD_SCREENS } from "./board/screens";
-import BotFacesPreview from "./bot-faces/preview";
+import BotFacesPreview from "./bot-faces/preview/preview";
 import { CAPACITY_LIVE_SCREENS } from "./capacity/live/screens";
 import { CAPACITY_SCREENS } from "./capacity/screens";
 import { DASHBOARD_SCREENS } from "./dashboard/screens";
