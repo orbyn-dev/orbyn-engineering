@@ -100,8 +100,11 @@ export function createMockApi(options: MockOptions = {}) {
         return ctx.crewChannelMock.startGoal(thread.id, prompt, () => ctx.startRun(thread, prompt), expected);
       }
       if (parsed.pathname.startsWith("/api/crew")) {
+        const workflowAnswer = ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body);
+        if (workflowAnswer) return workflowAnswer;
         return (
           ctx.crewChannelMock.handle(method, parsed.pathname, body, parsed.searchParams) ??
+          ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.crewBriefMock.handle(method, parsed.pathname, body) ??
           ctx.reviewControlsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           mapMock(ctx.scenario, method, parsed.pathname, parsed.searchParams, body) ??
@@ -109,8 +112,8 @@ export function createMockApi(options: MockOptions = {}) {
           dashboardMock.handle(ctx.scenario, method, parsed.pathname, parsed.searchParams) ??
           ctx.flowStateMock.handle(ctx.scenario, method, parsed.pathname, parsed.searchParams, body) ??
           ctx.backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
-          ctx.needsYouMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.crewNotifyMock.handle(ctx.scenario, method, parsed.pathname, body) ??
+          ctx.needsYouMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
           ctx.lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
           ctx.proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ??

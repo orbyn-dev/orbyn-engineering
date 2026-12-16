@@ -8,6 +8,8 @@ export interface MockResponse {
 
 export type Scenario =
   | "default"
+  /** W3 Round-17 crash-loop held state: t-interrupted is held needs_person after repeated restarts (no automatic resume). */
+  | "crew-crash-loop"
   | "empty"
   | "first-run"
   | "no-skills"

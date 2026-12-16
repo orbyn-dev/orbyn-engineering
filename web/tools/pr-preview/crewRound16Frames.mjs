@@ -4,6 +4,7 @@
 import { click } from "./crewSessionFrames.mjs";
 
 const scrollTo = (top) => ({ do: "scroll", selector: ".crew-sp-scroll", top });
+const hoverRow = (text) => ({ do: "hover", selector: ".crew-sp-row", text });
 
 export const crewRound16Frames = {
   // crew-monitoring-delivery: Chief SessionPanel "Monitoring record" with delivered/cleared rows + note.
@@ -19,5 +20,67 @@ export const crewRound16Frames = {
     scenario: "crew-goals",
     steps: [click("button", "Session panel"), scrollTo(620)],
     wait: 1500,
+  },
+  // Round 17: F5 restore-once, W3 crash-loop held state, Z4 claim/Ready details.
+  "crew-plan-restored": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [click("button", "Session panel"), scrollTo(200), hoverRow("Plan restored at 10:42")],
+    wait: 1600,
+  },
+  // F5: the lost -> requested -> restored notice rows (plus verification unknown).
+  "crew-plan-restore-notices": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [click("button", "Session panel"), scrollTo(1690)],
+    wait: 1600,
+  },
+  // F5: Explain Context with the restored-plan source row and Required restored: worker plan.
+  "crew-plan-restore-explain": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Builder · Working", { prefix: true }),
+      click("button", "Explain execution", { prefix: true }),
+      { do: "scroll", selector: ".crew-explain-panel", top: 300 },
+    ],
+    wait: 1800,
+  },
+  // F5: unavailable (no pre-compaction plan snapshot recorded) on t-interrupted, with its notices.
+  "crew-plan-restore-unavailable": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew",
+    steps: [click("button", "Session panel"), scrollTo(190), hoverRow("Plan restore unavailable")],
+    wait: 1600,
+  },
+  // W3 crash-loop held state: Recovery with automatic resume paused and manual resume.
+  "crew-crash-loop": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew-crash-loop",
+    steps: [click("button", "Session panel"), scrollTo(1400)],
+    wait: 1600,
+  },
+  // Z4 claim / attempt-ID linkage: trace-replay expanded (Claim row + current + superseded attempt history).
+  "crew-claim-linkage": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Trace replay from the last recorded event", { prefix: true }),
+      scrollTo(1260),
+    ],
+    wait: 1600,
+  },
+  // Z4 Ready detail completeness: resume-report expanded (Claim: No claim yet, checks, brief, scope, revision).
+  "crew-ready-detail": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Report the resume behaviour", { prefix: true }),
+      scrollTo(1180),
+    ],
+    wait: 1600,
   },
 };

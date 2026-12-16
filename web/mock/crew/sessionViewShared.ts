@@ -1,4 +1,5 @@
 // Shared helpers, constants and fixture builders for the QA mock session view (W5/W10 contract).
+import type { WireThreadEvent } from "../../src/api/types.ts";
 import type { DelegatedBotSummary } from "../../src/generated/DelegatedBotSummary.ts";
 import type { Project } from "../../src/generated/Project.ts";
 import type { SessionContext } from "../../src/generated/SessionContext.ts";
@@ -115,4 +116,71 @@ export const deliveryJob = (now: string, taskId: string, title: string, state: s
     ...overrides,
   };
 };
+
+
+const PLAN_RESTORE_REQUESTED_AT = new Date(2026, 11, 16, 10, 38, 0).toISOString();
+const PLAN_RESTORE_RESTORED_AT = new Date(2026, 11, 16, 10, 42, 0).toISOString();
+const PLAN_RESTORE_UNAVAILABLE_AT = new Date(2026, 11, 16, 10, 36, 0).toISOString();
+export const PLAN_RESTORE_DIGEST = "3b7c9d1e2f4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e";
+export const PLAN_RESTORE_NOTE = "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.";
+export const PLAN_RESTORE_RESTORED = {
+  state: "restored" as const, episode: "compaction:40",
+  requested_at: PLAN_RESTORE_REQUESTED_AT, restored_at: PLAN_RESTORE_RESTORED_AT,
+  item_count: 8, unfinished: 5, plan_digest: PLAN_RESTORE_DIGEST, note: PLAN_RESTORE_NOTE,
+};
+export const PLAN_RESTORE_AWAITING = {
+  state: "awaiting" as const, episode: "compaction:38",
+  requested_at: PLAN_RESTORE_REQUESTED_AT, item_count: 8, unfinished: 5,
+  plan_digest: PLAN_RESTORE_DIGEST, note: PLAN_RESTORE_NOTE,
+};
+export const PLAN_RESTORE_UNAVAILABLE = {
+  state: "unavailable" as const, episode: "compaction:36",
+  requested_at: PLAN_RESTORE_UNAVAILABLE_AT, note: PLAN_RESTORE_NOTE,
+};
+
+/**
+ * The restored worker's own thread events: a service-attested context.injection carrying the
+ * restored plan source and the matching crew.plan_restore applied event. Invented fixture with
+ * W5's documented shape; no plan is invented beyond the worker's own 8-item checklist.
+ */
+export function planRestoreWorkerLog(threadId: string): WireThreadEvent[] {
+  const restored = PLAN_RESTORE_RESTORED_AT;
+  return [
+    { seq: 1, thread_id: threadId, run_id: "run-trace-replay-1", ts: restored, event: { type: "RUN_STARTED", threadId, runId: "run-trace-replay-1" } },
+    {
+      seq: 2, thread_id: threadId, run_id: "run-trace-replay-1", ts: restored,
+      event: {
+        type: "CUSTOM", name: "context.injection",
+        value: {
+          schema: 1, at: restored, attempt: "trace-replay-1", engine: "claude", context_sent: true, after_compaction: true,
+          instructions: { complete: true, added: [], changed: [], removed: [], omitted: [] },
+          sources: [
+            {
+              kind: "restored_plan", name: "worker_plan", origin: "orbyn", version: PLAN_RESTORE_DIGEST,
+              bytes: 612, count: 8, evidence: "included_by_orbyn", included: true, note: PLAN_RESTORE_NOTE,
+            },
+            { kind: "brief", name: "attempt_brief", origin: "crew", evidence: "included_by_orbyn", included: true },
+            { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },
+          ],
+          restore: {
+            plan_restored: true, plan_items: 8, plan_unfinished: 5, plan_digest: PLAN_RESTORE_DIGEST,
+            required_restored: ["worker_plan"], tool_calls_replayed: 0, skill_bodies_redelivered: 0,
+            note: PLAN_RESTORE_NOTE,
+          },
+        },
+      },
+    },
+    {
+      seq: 3, thread_id: threadId, run_id: "run-trace-replay-1", ts: restored,
+      event: {
+        type: "CUSTOM", name: "crew.plan_restore",
+        value: {
+          schema: 1, state: "applied", episode: "compaction:40", at: restored,
+          requested_at: PLAN_RESTORE_REQUESTED_AT, plan_digest: PLAN_RESTORE_DIGEST,
+          item_count: 8, unfinished: 5, block_digest: PLAN_RESTORE_DIGEST, block_bytes: 612,
+        },
+      },
+    },
+  ];
+}
 

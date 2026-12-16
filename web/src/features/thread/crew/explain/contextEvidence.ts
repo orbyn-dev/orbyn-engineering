@@ -224,6 +224,17 @@ function rawSourceRow(source: JsonValue, index: number): ContextSourceRow | null
       detail: note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
     };
   }
+  if (kind === "restored_plan") {
+    // W5 F5 restored-plan source: only the worker's own pre-compaction plan, recorded data, once.
+    return {
+      ...base,
+      kind: "restored_plan",
+      key: "restored_plan:" + index,
+      name: "Worker plan (restored once)" + (count !== null ? " · " + count + " item" + (count === 1 ? "" : "s") : ""),
+      origin: origin === "orbyn" || !origin ? "Orbyn plan restore" : origin,
+      detail: note ?? "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
+    };
+  }
   if (kind === "provider") {
     return {
       ...base,
@@ -398,6 +409,19 @@ function sessionSourceRow(
       name: label,
       origin: !origin || origin === "orbyn" ? "Orbyn monitoring" : origin,
       detail: note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
+    };
+  }
+  if (kind === "restored_plan") {
+    // W5 F5 restored-plan source in the session read model: the worker's own pre-compaction plan, once.
+    const items = count;
+    return {
+      ...base,
+      kind: "restored_plan",
+      key: "restored_plan:" + index,
+      name: "Worker plan (restored once)" + (items !== null ? " · " + items + " item" + (items === 1 ? "" : "s") : ""),
+      origin: !origin || origin === "orbyn" ? "Orbyn plan restore" : origin,
+      included,
+      detail: note ?? "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
     };
   }
   if (kind === "provider") {

@@ -7,6 +7,7 @@ import {
   shortClock,
   workerGroupLabel,
 } from "./sessionFormat";
+import { planRecoveryDetailLines, planRecoveryRowLine } from "./sessionNotices";
 import type { WorkerRow } from "./sessionRows";
 
 const GROUP_TONE: Record<string, string> = {
@@ -44,7 +45,7 @@ export function WorkerSection({
               <button
                 type="button"
                 className={"crew-sp-row" + (focusedId === id ? " focus" : "")}
-                aria-label={row.name + " · " + rowDetail(row) + (row.checkpoint ? " · " + checkpointWorkerLine(row.checkpoint) : "")}
+                aria-label={row.name + " · " + rowDetail(row) + (row.checkpoint ? " · " + checkpointWorkerLine(row.checkpoint) : "") + (row.planRecovery ? " · " + planRecoveryRowLine(row.planRecovery) : "")}
                 onClick={() => onOpenBot(id)}
                 onMouseEnter={() => setFocusedId(id)}
                 onMouseLeave={() => setFocusedId((current) => (current === id ? null : current))}
@@ -58,6 +59,11 @@ export function WorkerSection({
                   {row.checkpoint ? (
                     <small className="crew-sp-checkpoint-line" data-checkpoint-state={row.checkpoint.state}>
                       {checkpointWorkerLine(row.checkpoint)}
+                    </small>
+                  ) : null}
+                  {row.planRecovery ? (
+                    <small className="crew-sp-checkpoint-line crew-sp-plan-recovery-line" data-plan-recovery={row.planRecovery.state}>
+                      {planRecoveryRowLine(row.planRecovery)}
                     </small>
                   ) : null}
                 </span>
@@ -83,6 +89,9 @@ export function WorkerSection({
           </small>
           {focused.checkpoint
             ? checkpointDetailLines(focused.checkpoint, focused.group === "running").map((line) => <small key={line}>{line}</small>)
+            : null}
+          {focused.planRecovery
+            ? planRecoveryDetailLines(focused.planRecovery).map((line) => <small key={line} className="crew-sp-plan-recovery-line" data-plan-recovery={focused.planRecovery?.state}>{line}</small>)
             : null}
           <small>
             Attributable usage: {focused.tokens !== null ? formatCount(focused.tokens) + " tokens" : "Unknown"} · Context: {focused.contextPercent !== null ? focused.contextPercent + "%" : "Unknown"}
