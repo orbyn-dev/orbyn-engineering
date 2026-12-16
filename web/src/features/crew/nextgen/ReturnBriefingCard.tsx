@@ -1,4 +1,5 @@
-import { useEffect, useState, type JSX } from "react";
+import type { JSX } from "react";
+import { RecordSection } from "./ActivityRecords";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
@@ -33,6 +34,7 @@ function summarizeBucket(items: BriefingItem[]): string {
 
 export function hasBriefingContent(briefing: CrewReturnBriefing): boolean {
   return (
+    briefing.recommendedNextActions.length > 0 ||
     briefing.verifiedOutcomes.length > 0 ||
     briefing.unresolvedBlockers.length > 0 ||
     briefing.decisionsNeedingAttention.length > 0 ||
@@ -180,23 +182,13 @@ export function ReturnBriefingCard({
   );
 }
 
-/** Data-gated loader for embedding Return Briefing in Crew Activity without adding empty noise. */
-export function ProjectReturnBriefing({ projectId }: { projectId: string }): JSX.Element | null {
-  const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    setBriefing(null);
-    void getBriefing(projectId, abort.signal)
-      .then((data) => {
-        if (!abort.signal.aborted) setBriefing(data);
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setBriefing(null);
-      });
-    return () => abort.abort();
-  }, [projectId]);
-
-  if (!briefing || !hasBriefingContent(briefing)) return null;
-  return <ReturnBriefingCard briefing={briefing} />;
+/** Keep the activity feed independent of the project briefing until it is opened. */
+export function ProjectReturnBriefing({ projectId }: { projectId: string }): JSX.Element {
+  return (
+    <RecordSection title="While you were away" projectId={projectId} load={getBriefing}>
+      {(briefing) => hasBriefingContent(briefing)
+        ? <ReturnBriefingCard briefing={briefing} />
+        : <p>No updates yet.</p>}
+    </RecordSection>
+  );
 }

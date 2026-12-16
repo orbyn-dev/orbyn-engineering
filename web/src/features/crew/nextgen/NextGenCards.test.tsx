@@ -1,5 +1,5 @@
 import { ActivityRecords } from "./ActivityRecords";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../api/client";
@@ -11,6 +11,7 @@ import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState
 import {
   ContinuityCard,
   FeatureHealthCard,
+  ProjectReturnBriefing,
   RealityCompareCard,
   ReturnBriefingCard,
   WorkspacesCard,
@@ -321,4 +322,17 @@ it("reads only the requested Activity record and hides it after project change",
   view.rerender(<ActivityRecords key="p2" projectId="p2" />);
   expect(screen.queryByText("Workspace theme persistence")).toBeNull();
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("loads the briefing only on expansion and drops it on collapse", async () => {
+  const user = userEvent.setup();
+  const read = vi.spyOn(client, "request").mockResolvedValue(sampleBriefing);
+  render(<ProjectReturnBriefing projectId="p1" />);
+  expect(read).not.toHaveBeenCalled();
+  const summary = screen.getByText("While you were away");
+  await user.click(summary);
+  expect(await screen.findByRole("region", { name: "Return Briefing" })).toBeVisible();
+  expect(read).toHaveBeenCalledExactlyOnceWith("GET", "/api/crew/projects/p1/briefing", undefined, expect.any(AbortSignal));
+  await user.click(summary);
+  await waitFor(() => expect(screen.queryByText("Return Briefing")).toBeNull());
 });

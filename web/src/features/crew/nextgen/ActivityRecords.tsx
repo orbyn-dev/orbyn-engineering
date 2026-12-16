@@ -7,7 +7,7 @@ import { WorkspacesCard } from "./WorkspacesCard";
 
 type Write = (action: () => Promise<unknown>) => void;
 
-function RecordSection<T extends { projectId: string }>({
+export function RecordSection<T extends { projectId: string }>({
   title, projectId, load, children,
 }: {
   title: string;
