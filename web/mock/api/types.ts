@@ -96,7 +96,13 @@ export type Scenario =
   | "transcript-import"
   | "transcript-import-no-default"
   | "transcript-imported"
-  /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-repair" breaks the bundled DeepSeek runtime, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant and "providers-binding" stores a secret key for the endpoint-binding confirmation. */
+  /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-repair" breaks the bundled DeepSeek runtime, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant, "providers-binding" stores a secret key for the endpoint-binding confirmation and "providers-behavior" saves a valid DeepSeek effort. */
+  | "providers"
+  | "providers-repair"
+  | "providers-antigravity-behavior"
+  | "providers-variant"
+  | "providers-binding"
+  | "providers-behavior"
   | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;
