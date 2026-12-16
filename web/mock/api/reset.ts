@@ -19,7 +19,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.accountMock.reset(next === "account");
     ctx.crewMock.reset(next);
     ctx.crewBriefMock.reset();
-    ctx.crewChannelMock.reset(next === "crew-goals");
+    ctx.crewChannelMock.reset(next === "crew-goals", next === "crew-needs-choice");
     ctx.codeModeMock.reset();
     ctx.capacityMock.reset(next);
     ctx.oracleMock.reset(next);

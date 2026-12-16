@@ -67,6 +67,7 @@ fn sample_spec(dir: &TempDir, mode: PermissionMode) -> RunSpec {
         options: BTreeMap::new(),
         resume: None,
         mcp_url: Some("http://127.0.0.1:9999/mcp/tok".into()),
+        server_url: None,
         run_dir,
         confine: None,
         crew_task: None,

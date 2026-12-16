@@ -26,7 +26,11 @@ import {
   type CrewWorkMode,
   type ProjectCrewProfile,
 } from "./crewProfileStore";
+import { getBotSelection } from "./crewChannelApi";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
+import { saveTouchedSelections } from "./selection/crewSelectionActions";
+import { selectionNeedsChoice } from "./selection/crewSelection";
+import { useCrewSelection } from "./selection/useCrewSelection";
 import { CrewSetupReadiness } from "./readiness/CrewSetupReadiness";
 import "./crewHome.css";
 import "../redesign/crewRedesign.css";
@@ -100,6 +104,7 @@ function CrewProjectSetupForm({
   const [readAttempt, setReadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [selectionBlocked, setSelectionBlocked] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const table = useRef<HTMLDivElement>(null);
   const focusRow = useRef<number | null>(null);
@@ -168,6 +173,10 @@ function CrewProjectSetupForm({
     );
   });
   const initialDraft = useRef(draft);
+  const roleIdsKey = useMemo(() => draft.roles.map((role) => role.id).join(","), [draft.roles]);
+  const selection = useCrewSelection(effectiveProjectId, roleIdsKey, (id) =>
+    getBotSelection(effectiveProjectId, id),
+  );
   const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
 
   useEffect(() => {
@@ -234,12 +243,30 @@ function CrewProjectSetupForm({
   const updateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
     userEditedRef.current = true;
     setAnnouncement("");
+    setSelectionBlocked("");
     setDraft((current) => ({
       ...current,
       roles: current.roles.map((role) =>
         role.id === id ? { ...role, ...patch } : role,
       ),
     }));
+    if ("provider" in patch || "model" in patch) {
+      // A new model/provider starts from its live list; the old record no longer describes it.
+      const currentView = selection.views[id];
+      const hadV2 = Boolean(
+        currentView &&
+          (currentView.record !== null || currentView.resolved.ambiguous || currentView.resolved.from_record),
+      );
+      selection.clearView(id);
+      if (hadV2) selection.markTouched(id);
+    }
+  };
+
+  const handleEffortChange = (id: string, effortId: string | null) => {
+    userEditedRef.current = true;
+    setAnnouncement("");
+    setSelectionBlocked("");
+    selection.chooseEffort(id, effortId);
   };
 
   useEffect(() => {
@@ -336,8 +363,24 @@ function CrewProjectSetupForm({
     if (locked) return;
     userEditedRef.current = true;
     rescanAbortRef.current?.abort();
-    setSaving(true);
     setSaveFailed(false);
+    setSelectionBlocked("");
+    // Never save or start a bot whose legacy label is unmatched (or whose model disappeared)
+    // before the person picks an offered value; the backend would hold the run anyway.
+    const blocked = draft.roles.filter((role) =>
+      selectionNeedsChoice(
+        selection.views[role.id],
+        role.id in selection.efforts,
+        liveModelsFor(role.provider),
+      ),
+    );
+    if (blocked.length > 0) {
+      setSelectionBlocked(
+        `Choose effort/model for ${blocked.map((role) => role.name || role.id).join(", ")} before saving.`,
+      );
+      return;
+    }
+    setSaving(true);
     const saved = await saveTeamSetup({
       ...draft,
       projectId: effectiveProjectId,
@@ -345,9 +388,23 @@ function CrewProjectSetupForm({
       useGlobalDefaults: false,
     });
     if (!mounted.current) return;
+    if (!saved) {
+      setSaving(false);
+      setSaveFailed(true);
+      return;
+    }
+    try {
+      await saveTouchedSelections(effectiveProjectId, draft.roles, selection);
+    } catch {
+      if (mounted.current) {
+        setSaving(false);
+        setSaveFailed(true);
+      }
+      return;
+    }
+    if (!mounted.current) return;
     setSaving(false);
-    if (saved) navigate({ name: "crew", tab: "team" });
-    else setSaveFailed(true);
+    navigate({ name: "crew", tab: "team" });
   };
 
   return (
@@ -441,6 +498,7 @@ function CrewProjectSetupForm({
             </NativeButton>
           </div>
         )}
+        {selectionBlocked && <p role="alert" className="field-error">{selectionBlocked}</p>}
         {saveFailed && <p role="alert" className="field-error">Couldn’t save team setup. Review your changes and try again.</p>}
 
         <fieldset className="ch-setup-fields" disabled={locked}>
@@ -481,6 +539,9 @@ function CrewProjectSetupForm({
                 liveModelsFor={liveModelsFor}
                 onUpdateRole={updateRole}
                 onRemoveRole={handleRemoveRole}
+                selectionViews={selection.views}
+                selectionEfforts={selection.efforts}
+                onEffortChange={handleEffortChange}
               />
             </div>
           </section>

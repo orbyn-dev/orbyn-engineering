@@ -171,6 +171,7 @@ mod tests {
             options: Default::default(),
             resume: None,
             mcp_url: Some("http://127.0.0.1:9/mcp/token".into()),
+            server_url: None,
             run_dir,
             confine: None,
             crew_task: None,

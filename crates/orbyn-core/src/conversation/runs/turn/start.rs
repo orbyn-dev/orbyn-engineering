@@ -435,6 +435,7 @@ impl RunManager {
             options: chosen.options.clone(),
             resume,
             mcp_url,
+            server_url: crate::agents::run_server_url(&self.store, &thread.engine)?,
             run_dir: run_dir.to_path_buf(),
             confine,
             crew_task,

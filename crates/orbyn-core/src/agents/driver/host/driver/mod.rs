@@ -77,6 +77,9 @@ pub struct HostDriver {
     pub(super) claude_base_url: Option<String>,
     /// Optional keychain lookup for `ANTHROPIC_AUTH_TOKEN` when `claude_base_url` is set.
     pub(super) claude_router_token: Option<RouterTokenLookup>,
+    /// The named connection's non-secret environment and bound keychain secrets for its
+    /// Claude SDK child process (`sdk.env`); empty for the base engine.
+    pub(super) instance_env: Vec<(String, String)>,
     /// Tests read the Claude history from a fixture root instead of the person's folder.
     #[cfg(test)]
     pub(super) history_root: Option<PathBuf>,
@@ -252,6 +255,7 @@ impl HostDriver {
             claude_config_dir: None,
             claude_base_url: None,
             claude_router_token: None,
+            instance_env: Vec::new(),
             #[cfg(test)]
             history_root: None,
         }
@@ -274,6 +278,7 @@ impl HostDriver {
             claude_config_dir: None,
             claude_base_url: None,
             claude_router_token: None,
+            instance_env: Vec::new(),
             #[cfg(test)]
             history_root: None,
         }
@@ -388,6 +393,14 @@ impl HostDriver {
     #[must_use]
     pub fn with_claude_router_token(mut self, lookup: RouterTokenLookup) -> Self {
         self.claude_router_token = Some(lookup);
+        self
+    }
+
+    /// Sets the named connection's environment and bound keychain secrets for its Claude
+    /// SDK child process.
+    #[must_use]
+    pub fn with_instance_env(mut self, env: Vec<(String, String)>) -> Self {
+        self.instance_env = env;
         self
     }
 

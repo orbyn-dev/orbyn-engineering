@@ -123,6 +123,17 @@ impl HostDriver {
         inner: Arc<dyn EngineDriver>,
         instance: &orbyn_contracts::ProviderInstance,
     ) -> Arc<dyn EngineDriver> {
+        self.claude_instance_with_env(inner, instance, self.instance_env.clone())
+    }
+
+    /// As [`HostDriver::claude_instance`], with the connection's environment and bound
+    /// keychain secrets for its SDK child process.
+    pub(super) fn claude_instance_with_env(
+        &self,
+        inner: Arc<dyn EngineDriver>,
+        instance: &orbyn_contracts::ProviderInstance,
+        env: Vec<(String, String)>,
+    ) -> Arc<dyn EngineDriver> {
         let program = instance
             .program
             .clone()
@@ -140,7 +151,8 @@ impl HostDriver {
                 Some(instance.id.clone()),
                 instance.config_dir.clone(),
                 instance.base_url.clone(),
-            );
+            )
+            .with_instance_env(env);
         if let Some(router_token) = &self.claude_router_token {
             driver = driver.with_claude_router_token(router_token.clone());
         }
@@ -182,6 +194,7 @@ impl HostDriver {
                 config_dir: config_dir.as_deref(),
                 base_url: self.claude_base_url.as_deref(),
                 router_token: router_secret.as_ref().map(|secret| secret.expose()),
+                extra_env: &self.instance_env,
             },
         )
     }

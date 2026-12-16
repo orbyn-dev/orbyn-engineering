@@ -504,7 +504,19 @@ profile, connection, backend, model and configuration generation. A legacy six-l
 effort migrates only when the exact provider and model advertise exactly one matching
 value; an unmatched or ambiguous label keeps its original and stores no effort, so the
 person replaces it before a run instead of it being silently remapped. Default means no
-explicit effort; Off and Minimal are never invented from a legacy label.
+explicit effort; Off and Minimal are never invented from a legacy label. The per-bot selection
+route `GET /api/crew/projects/{project_id}/bots/{bot_id}/selection` (`Local`) returns the stored
+record (or null while only legacy fields exist) and the resolved provider, model, effort, options,
+`ambiguous` and `legacy_original`; `PUT` (`Person`, local only) requires version 2, a non-empty
+provider and, when the engine's own model list is authoritative, a model, effort and options it
+offers — refusals are `422 unsupported_option` naming the offered values — then mirrors the
+legacy provider/model/effort beside the record (Off, Minimal and named variants mirror as
+`Default`, and a record whose effort is not one of the six legacy labels treats that `Default`
+as its placeholder while a legacy edit to any label still wins); `DELETE` clears only the record
+so the legacy fields resolve again. A stored effort the model no longer offers is kept visible and
+blocks a send instead of being dropped. The same three routes exist for the global default roster
+at `/api/crew/settings/default-roster/bots/{bot_id}/selection` (the legacy mirror lives in
+`default_roster`). All of them require Crew Preview and answer `404` for an unknown project or bot.
 
 After a busy resume, only an explicit choice retries the failed run. The
 local recovery route checks the latest failed run, saved session and event
@@ -579,13 +591,25 @@ default endpoint only, and withheld at a custom endpoint until the person explic
 it. Moving `base_url` or `server_url` with a direct preferences write therefore cannot move a
 saved key to the new endpoint; the old binding stays and the credential is withheld until a
 rebind. Removing the last saved credential clears the binding; saving a credential binds all
-saved aliases to the current endpoint. A named ACP connection's non-secret `environment`
-and keychain secret variables are passed to its engine process. Native Claude and Codex
-instances keep their own login and instance-secret routes and do not receive instance
-environment variables at spawn yet. `server_url` is stored and bound as the declared endpoint
-of non-Claude connections, but OpenCode runs still start `opencode acp` and do not pass an
-external server URL; an endpoint written only inside environment variables is not detected
-as an endpoint change.
+saved aliases to the current endpoint. A named connection's non-secret `environment` and
+bound keychain secret variables are passed to its engine process, for ACP connections and for
+native Claude and Codex: the Claude CLI launch environment and SDK `sdk.env` (for example
+`ANTHROPIC_API_KEY` and any other saved key) and the Codex CLI spawn environment (for example
+`OPENAI_API_KEY`) receive them, added after the account's own settings. Only the selected
+connection's driver receives them; a stale or missing binding withholds them at a custom
+endpoint. Instance keychain secrets stay write-only and are never logged or returned, and the
+base Claude or Codex engine receives no instance secrets.
+
+`server_url` is stored and bound as the declared endpoint of non-Claude connections. An
+OpenCode connection whose `server_url` is set runs through the engine host's native OpenCode
+family, which attaches each run to that server through `serverUrl` in the run's `open`
+options; the base OpenCode engine and unbound connections keep the ACP path (`opencode acp`,
+which starts its own private server) and send no `serverUrl`. When the engine host is not
+active, a server-url OpenCode connection fails with a plain message instead of silently using
+the local server. That native path exists only for declared server URLs: ACP-routed OpenCode
+(the base engine and unbound connections) still has no native variant execution. For other
+providers `server_url` remains a declared binding endpoint only. An endpoint written only
+inside environment variables is not detected as an endpoint change.
 
 ### Behavior, account defaults and project role defaults
 

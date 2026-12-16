@@ -497,6 +497,7 @@ mod tests {
             options: std::collections::BTreeMap::new(),
             resume: None,
             mcp_url: None,
+            server_url: None,
             run_dir: std::path::PathBuf::from("/run"),
             confine: None,
             crew_task: None,

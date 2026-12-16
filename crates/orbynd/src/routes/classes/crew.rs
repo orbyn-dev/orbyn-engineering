@@ -268,6 +268,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "PUT",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+        "Crew write behind local_only: the person saves one default-roster bot's version 2 selection record after live-list validation and mirrors the legacy fields",
+    ),
+    (
+        "DELETE",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+        "Crew write behind local_only: the person clears one default-roster bot's version 2 selection record so its legacy fields resolve again",
+    ),
+    (
+        "PUT",
         "/api/crew/projects/{id}/futures",
         "Crew Futures: person key, local only, Preview, acknowledge legacy enable requests and reject disable requests",
     ),
@@ -330,6 +340,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/profile/probe",
         "Crew write behind local_only: the person triggers SetupProber to propose a project's Crew profile",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "Crew write behind local_only: saves one bot's version 2 model/effort/option selection after validation against the provider's live list and mirrors the legacy fields",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "Crew write behind local_only: clears one bot's version 2 selection record so its legacy fields resolve again",
     ),
     (
         "POST",

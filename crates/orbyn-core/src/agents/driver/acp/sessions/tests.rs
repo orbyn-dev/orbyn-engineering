@@ -5,7 +5,6 @@ use crate::agents::driver::{EngineDriver, EngineOutcome, RunKind, RunSpec};
 use crate::agents::engines::start_issue::{clear_start_issue, start_issue};
 use orbyn_contracts::{AgUiEvent, EngineStartIssueKind, EngineTier, PermissionMode};
 use std::collections::BTreeMap;
-
 const PEER: &str = include_str!("peer.cjs");
 
 struct Fixture {
@@ -81,6 +80,7 @@ impl Fixture {
             options: BTreeMap::new(),
             resume: resume.map(str::to_owned),
             mcp_url: None,
+            server_url: None,
             run_dir: self.dir.path().join("run"),
             confine: None,
             crew_task: None,

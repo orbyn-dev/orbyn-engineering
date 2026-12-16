@@ -1,0 +1,287 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BotSelectionView } from "../../../../generated/BotSelectionView";
+import type { EngineModels, EngineStatus, Project } from "../../../../api/types";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import * as channel from "../crewChannelApi";
+import { CrewProjectSetup } from "../CrewProjectSetup";
+import { CrewSetupRoleTable } from "../CrewSetupRoleTable";
+import { useCrewProfiles, useCrewProfileWrites, type CrewRoleConfig } from "../crewProfileStore";
+import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
+
+const project: Project = {
+  id: "p-app",
+  name: "orbyn-engineering",
+  path: "/fixture/app",
+  trusted: true,
+  is_git: true,
+  managed: false,
+  scratch: false,
+  created_at: "2026-11-01T00:00:00Z",
+};
+
+const engine = (id: string, name: string): EngineStatus =>
+  ({
+    id,
+    name,
+    tier: "cli",
+    installed: true,
+    path: `/usr/local/bin/${id}`,
+    version: "1.0.0",
+    auth: "logged_in",
+    installer: "npm",
+    latest: null,
+    support: "supported",
+    update_command: null,
+    manual_hint: null,
+    sign_in_command: null,
+    updating: false,
+    problem: null,
+    capabilities: {},
+  }) as unknown as EngineStatus;
+
+const claudeModels = {
+  engine: "claude",
+  source: "engine",
+  error: null,
+  fallback: false,
+  checked_at: "",
+  models: [
+    {
+      id: "sonnet-4.6",
+      label: "Sonnet 4.6",
+      description: null,
+      is_default: true,
+      custom: false,
+      input_modalities: ["text"],
+      options: [
+        {
+          id: "effort",
+          label: "Reasoning effort",
+          values: [
+            { id: "low", label: "Low", default: false, description: null },
+            { id: "medium", label: "Medium", default: true, description: null },
+            { id: "high", label: "High", default: false, description: null },
+            { id: "max", label: "Max", default: false, description: null },
+            { id: "ultracode", label: "Ultracode", default: false, description: null },
+          ],
+        },
+      ],
+    },
+  ],
+} as unknown as EngineModels;
+
+const ambiguousView: BotSelectionView = {
+  record: null,
+  resolved: {
+    provider: "claude",
+    model: "sonnet-4.6",
+    options: {},
+    ambiguous: true,
+    legacy_original: "Extra high",
+    from_record: false,
+  },
+};
+
+const plainView = (provider: string): BotSelectionView => ({
+  record: null,
+  resolved: { provider, options: {}, ambiguous: false, from_record: false },
+});
+
+const role: CrewRoleConfig = {
+  id: "chief",
+  role: "chief",
+  name: "Chief of Staff",
+  responsibility: "",
+  provider: "Claude SDK",
+  model: "sonnet-4.6",
+  effort: "Extra high",
+  isolatedWorktree: false,
+  enabled: true,
+};
+
+describe("Crew selection in the role table", () => {
+  it("shows Choose effort/model and offers live ids instead of defaulting an ambiguous legacy label", async () => {
+    const user = userEvent.setup();
+    const onEffortChange = vi.fn();
+    const onUpdateRole = vi.fn();
+    const { rerender } = render(
+      <CrewSetupRow onEffortChange={onEffortChange} onUpdateRole={onUpdateRole} />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Choose effort/model");
+    const effort = screen.getByLabelText("Chief of Staff effort");
+    expect(effort).toHaveTextContent("Choose effort");
+    await user.click(effort);
+    expect(screen.getByRole("option", { name: "Low" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "Ultracode" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Extra high" })).toBeNull();
+    await user.click(screen.getByRole("option", { name: "High" }));
+    expect(onEffortChange).toHaveBeenCalledWith("chief", "high");
+    expect(onUpdateRole).toHaveBeenCalledWith("chief", { effort: "High" });
+
+    rerender(
+      <CrewSetupRoleTable
+        roles={[role]}
+        providerOptions={["Claude SDK"]}
+        byEngine={{ claude: claudeModels }}
+        animated={false}
+        liveModelsFor={() => claudeModels.models}
+        onUpdateRole={onUpdateRole}
+        onRemoveRole={vi.fn()}
+        selectionViews={{ chief: ambiguousView }}
+        selectionEfforts={{ chief: "high" }}
+        onEffortChange={onEffortChange}
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("High");
+  });
+});
+
+function CrewSetupRow({
+  onEffortChange,
+  onUpdateRole,
+}: {
+  onEffortChange: (id: string, effortId: string | null) => void;
+  onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
+}) {
+  return (
+    <CrewSetupRoleTable
+      roles={[role]}
+      providerOptions={["Claude SDK"]}
+      byEngine={{ claude: claudeModels }}
+      animated={false}
+      liveModelsFor={() => claudeModels.models}
+      onUpdateRole={onUpdateRole}
+      onRemoveRole={vi.fn()}
+      selectionViews={{ chief: ambiguousView }}
+      selectionEfforts={{}}
+      onEffortChange={onEffortChange}
+    />
+  );
+}
+
+describe("Crew setup selection save", () => {
+  let mock: ReturnType<typeof installMockFetch>;
+
+  beforeEach(() => {
+    mock = installMockFetch();
+    mock.setEngineModels("claude", claudeModels);
+    window.location.hash = "#/crew/setup?project=p-app";
+    useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
+    useCrewProfiles.setState(useCrewProfiles.getInitialState(), true);
+    useWorkspace.setState({
+      projects: { data: [project], error: null, loading: false },
+      engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex")], error: null, loading: false },
+    });
+  });
+
+  it("blocks a silent save while ambiguous, then saves the profile and PUTs a v2 record with the chosen effort", async () => {
+    const user = userEvent.setup();
+    const getSelection = vi.spyOn(channel, "getBotSelection").mockImplementation(async (_project, botId) =>
+      botId === "chief" ? ambiguousView : plainView("codex"),
+    );
+    const putProfile = vi.spyOn(channel, "putProjectCrewProfile");
+    const putSelection = vi.spyOn(channel, "putBotSelection").mockImplementation(
+      async (_project, _botId, selection) => ({
+        record: selection,
+        resolved: {
+          provider: selection.provider,
+          model: selection.model,
+          effort: selection.effort?.id,
+          options: selection.options ?? {},
+          ambiguous: false,
+          from_record: true,
+        },
+      }),
+    );
+
+    render(<CrewProjectSetup projectId="p-app" />);
+    const save = screen.getByRole("button", { name: "Save team setup" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => expect(getSelection).toHaveBeenCalled());
+    await waitFor(() => expect(useModelStore.getState().byEngine.claude?.models.length ?? 0).toBeGreaterThan(0));
+    const effortControl = await screen.findByLabelText("Chief of Staff effort");
+    expect(effortControl).toHaveTextContent("Choose effort");
+    expect(await screen.findByText("Choose effort/model")).toBeVisible();
+
+    await user.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose effort/model for Chief of Staff before saving.",
+    );
+    expect(putProfile).not.toHaveBeenCalled();
+    expect(putSelection).not.toHaveBeenCalled();
+    expect(window.location.hash).toContain("/crew/setup");
+
+    const effort = screen.getByLabelText("Chief of Staff effort");
+    await user.click(effort);
+    await user.click(screen.getByRole("option", { name: "High" }));
+    expect(screen.queryByText("Choose effort/model")).toBeNull();
+    await user.click(save);
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/team"));
+    expect(putProfile).toHaveBeenCalledOnce();
+    expect(putSelection).toHaveBeenCalledOnce();
+    const [projectId, botId, selection] = putSelection.mock.calls[0]!;
+    expect(projectId).toBe("p-app");
+    expect(botId).toBe("chief");
+    expect(selection).toMatchObject({
+      version: 2,
+      provider: "claude",
+      model: "sonnet-4.6",
+      effort: { id: "high", label: "High" },
+    });
+  });
+});
+describe("Crew settings global default-roster selection", () => {
+  let mock: ReturnType<typeof installMockFetch>;
+
+  beforeEach(() => {
+    mock = installMockFetch();
+    mock.reset("crew");
+    useCrewProfileWrites.setState(new Map(), true);
+    useModelStore.setState({ byEngine: { claude: claudeModels }, loading: {}, errors: {} });
+    useWorkspace.setState({
+      projects: { data: [project], error: null, loading: false },
+      engines: { data: [engine("claude", "Claude Code")], error: null, loading: false },
+    });
+  });
+
+  it("saves a global default-roster bot's effort as a v2 selection record", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(channel, "getGlobalBotSelection").mockImplementation(async (botId) =>
+      botId === "chief" ? ambiguousView : plainView("codex"),
+    );
+    const putGlobal = vi.spyOn(channel, "putGlobalBotSelection").mockImplementation(
+      async (_botId, selection) => ({
+        record: selection,
+        resolved: {
+          provider: selection.provider,
+          model: selection.model,
+          effort: selection.effort?.id,
+          options: selection.options ?? {},
+          ambiguous: false,
+          from_record: true,
+        },
+      }),
+    );
+
+    render(<CrewSettingsPage />);
+    await waitFor(() => expect(screen.getByText("Choose effort/model")).toBeVisible());
+    await user.click(screen.getByLabelText("Effort for Chief of Staff"));
+    await user.click(screen.getByRole("option", { name: "High" }));
+    await waitFor(() => expect(putGlobal).toHaveBeenCalledOnce());
+    const [botId, selection] = putGlobal.mock.calls[0]!;
+    expect(botId).toBe("chief");
+    expect(selection).toMatchObject({
+      version: 2,
+      provider: "claude",
+      model: "sonnet-4.6",
+      effort: { id: "high", label: "High" },
+    });
+    expect(screen.queryByText("Choose effort/model")).toBeNull();
+  });
+});

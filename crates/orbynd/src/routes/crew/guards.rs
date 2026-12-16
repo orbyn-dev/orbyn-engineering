@@ -394,6 +394,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "PUT",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+        "core crew_save_global_bot_selection: Preview, person transport, local only, default-roster bot, version 2 record validated against the provider's authoritative live list (422 unsupported_option names offered values), legacy fields mirrored in global defaults; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/settings/default-roster/bots/{bot_id}/selection",
+        "core crew_clear_global_bot_selection: Preview, person transport, local only, default-roster bot, clears only the version 2 record so legacy fields resolve again; local only",
+    ),
+    (
+        "PUT",
         "/api/crew/projects/{id}/futures",
         "Crew Futures: person key, local only, Preview, acknowledge legacy enable requests and reject disable requests",
     ),
@@ -431,6 +441,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/profile",
         "core crew_reset_project_profile: Preview, person transport, known project, deletes the saved profile so the project reads global defaults again, audited in the same transaction; local only",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "core crew_save_bot_selection: Preview, person transport, local only, known project and bot, version 2 record with non-empty provider, model/effort/options validated against the provider's authoritative live list (422 unsupported_option names offered values), legacy provider/model/effort mirrored for older readers and rollback, audited profile save; no agent tool",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "core crew_clear_bot_selection: Preview, person transport, local only, known project and bot, clears only the version 2 record so the legacy fields resolve again; no agent tool",
     ),
     (
         "POST",

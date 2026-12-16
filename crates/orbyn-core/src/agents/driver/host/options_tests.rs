@@ -140,6 +140,59 @@ fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
 }
 
 #[test]
+fn opencode_options_carry_a_connections_server_url_only_when_declared() {
+    let mut spec = run_spec();
+    spec.mcp_url = None;
+    assert!(
+        super::opencode(&spec).get("serverUrl").is_none(),
+        "an unbound OpenCode connection leaves serverUrl out so the host starts its local server"
+    );
+    spec.server_url = Some(" http://127.0.0.1:4096 ".into());
+    assert_eq!(
+        super::opencode(&spec)["serverUrl"],
+        "http://127.0.0.1:4096",
+        "a declared server URL reaches the OpenCode open options"
+    );
+    spec.server_url = Some("   ".into());
+    assert!(
+        super::opencode(&spec).get("serverUrl").is_none(),
+        "a blank URL is not a declared server"
+    );
+}
+
+#[test]
+fn claude_options_carry_a_connections_env_over_the_account_defaults() {
+    let spec = run_spec();
+    let cfg = crate::testing::TempDir::new();
+    let env = vec![
+        (
+            "ANTHROPIC_API_KEY".to_owned(),
+            "sk-instance-test".to_owned(),
+        ),
+        ("PLAIN_SETTING".to_owned(), "plain-value".to_owned()),
+    ];
+    let options = claude_with(
+        &spec,
+        None,
+        false,
+        None,
+        ClaudeAccountOptions {
+            config_dir: Some(cfg.path()),
+            base_url: Some("https://router.example"),
+            router_token: Some("robot-token"),
+            extra_env: &env,
+        },
+    );
+    let sdk = &options["sdk"]["env"];
+    assert_eq!(
+        sdk["ANTHROPIC_API_KEY"], "sk-instance-test",
+        "the connection's own API key secret wins over the router's empty key"
+    );
+    assert_eq!(sdk["PLAIN_SETTING"], "plain-value");
+    assert_eq!(sdk["ANTHROPIC_AUTH_TOKEN"], "robot-token");
+}
+
+#[test]
 fn pi_options_validate_launch_arguments() {
     let dir = crate::testing::TempDir::new();
     let mut spec = run_spec();
@@ -209,6 +262,7 @@ fn claude_with_sets_config_dir_and_router_env_in_sdk_env() {
             config_dir: Some(&cfg),
             base_url: Some("https://openrouter.ai/api"),
             router_token: Some("sk-router-test"),
+            ..Default::default()
         },
     );
     let sdk = &options["sdk"];
@@ -243,6 +297,7 @@ fn claude_with_sets_config_dir_and_router_env_in_sdk_env() {
             config_dir: Some(&cfg),
             base_url: Some("https://openrouter.ai/api"),
             router_token: Some("sk-router-test"),
+            ..Default::default()
         },
     );
     assert_eq!(

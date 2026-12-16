@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use orbyn_contracts::{
     CodexAuthMethod, CodexAuthPhase, CodexAuthStartRequest, CodexAuthStatus,
-    CodexManagedRuntimeStatus, CodexMcpOauthRequest, CodexMcpOauthResponse,
+    CodexManagedRuntimeStatus, CodexMcpOauthRequest, CodexMcpOauthResponse, ProviderInstance,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -500,6 +500,27 @@ fn map_login_error(method: CodexAuthMethod, err: &CoreError) -> CoreError {
         }
     }
     unavail(&err.to_string())
+}
+
+impl super::CodexDriver {
+    /// This driver as a named connection, with the connection's environment and bound
+    /// keychain secrets for its CLI process.
+    pub(super) fn named(&self, instance: &ProviderInstance, env: Vec<(String, String)>) -> Self {
+        Self {
+            program: instance.program.clone().unwrap_or(self.program.clone()),
+            sandbox: self.sandbox.clone(),
+            named: Some((
+                instance.id.clone(),
+                instance.name.clone().unwrap_or(instance.id.clone()),
+            )),
+            data_dir: self.data_dir.clone(),
+            shadow_home: self
+                .data_dir
+                .as_deref()
+                .map(|dir| shadow_home_dir(dir, &instance.id)),
+            launch_env: env,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,62 @@
+//! Spawn capture for the engine host's native OpenCode family: the URL a connection declares
+//! must reach the run's `open` options, and an unbound run must leave it out so the host
+//! starts OpenCode's own local server.
+
+use super::tests::{Rig, fast, spec, standin_family, start};
+use super::*;
+use crate::agents::driver::acp::AcpDriver;
+use crate::agents::engines::known::known_engine;
+use serde_json::Value;
+
+fn opencode_driver(pool: &Arc<Pool>) -> HostDriver {
+    let known = known_engine("opencode").expect("OpenCode is a known engine");
+    HostDriver::new(
+        Arc::new(AcpDriver::known(known.as_custom(), known)),
+        pool.clone(),
+        "opencode".into(),
+    )
+}
+
+fn open_request(rig: &Rig) -> Value {
+    rig.raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|request| request["type"] == "open")
+        .expect("the host received an open request")
+}
+
+#[tokio::test]
+async fn a_declared_server_url_reaches_the_opencode_open_options() {
+    let Some(rig) = standin_family("opencode", &[], fast()) else {
+        return;
+    };
+    let driver = opencode_driver(&rig.pool);
+    let mut run = spec("hello");
+    run.server_url = Some("http://127.0.0.1:4096".into());
+    let started = start(&driver, run).await.unwrap();
+    let _ = started.finish().await;
+    let open = open_request(&rig);
+    assert_eq!(
+        open["options"]["serverUrl"], "http://127.0.0.1:4096",
+        "the declared server URL is what the host attaches to"
+    );
+    assert_eq!(open["operation"], "create");
+}
+
+#[tokio::test]
+async fn an_unbound_opencode_run_leaves_the_server_url_out() {
+    let Some(rig) = standin_family("opencode", &[], fast()) else {
+        return;
+    };
+    let driver = opencode_driver(&rig.pool);
+    let run = spec("hello");
+    assert!(run.server_url.is_none());
+    let started = start(&driver, run).await.unwrap();
+    let _ = started.finish().await;
+    let open = open_request(&rig);
+    assert!(
+        open["options"].get("serverUrl").is_none(),
+        "an unbound connection must not attach to a server: {open}"
+    );
+    assert_eq!(open["operation"], "create");
+}
