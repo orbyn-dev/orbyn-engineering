@@ -137,9 +137,8 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (128, sql!("crew_continuity.sql")),
 ];
 
-// What each install, update and removal of an engine did: when, whether it worked, why not, the
-// command shown to a person and the installer's last lines (already redacted). Bounded per engine
-// by the writer, which keeps the newest twenty. Nothing here is secret.
+// Keep the latest twenty install, update and removal results per engine.
+// Commands and installer output are redacted before writing.
 const ENGINE_INSTALLS: &str = r#"
 CREATE TABLE engine_installs (
     id TEXT PRIMARY KEY,
