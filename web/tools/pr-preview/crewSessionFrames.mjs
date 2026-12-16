@@ -55,6 +55,15 @@ const workerContext = {
   ],
 };
 
+// After the committed checkpoint: two steps change state and one is added, all bot-local.
+const planStepsAfter = planSteps
+  .map((step, index) =>
+    index === 3 ? { ...step, status: "completed" }
+      : index === 4 ? { ...step, status: "in_progress" }
+        : index === 5 ? { ...step, status: "completed" }
+          : step)
+  .concat([{ title: "Document shared controls", status: "pending" }]);
+
 const sessionFixture = {
   thread_id: "t-approval",
   project_id: "p-app",
@@ -305,22 +314,52 @@ const workerEvents = [
       },
     },
   }),
-  runEvent(16, {
+  // --- after the committed checkpoint (seq 14): plan update, changed files, a passed and a failed check, a pending approval ---
+  runEvent(16, { type: "ACTIVITY_SNAPSHOT", messageId: "plan-2", activityType: "plan", content: { steps: planStepsAfter }, replace: null }),
+  runEvent(17, {
+    type: "ACTIVITY_SNAPSHOT", messageId: "diff-2", activityType: "diff",
+    content: { files: [
+      { path: "src/features/settings/controls/narrow.ts", additions: 18, deletions: 4 },
+      { path: "docs/shared-controls.md", additions: 22, deletions: 0 },
+    ] },
+    replace: null,
+  }),
+  runEvent(18, { type: "TOOL_CALL_START", toolCallId: "tc-2", toolCallName: "Edit" }),
+  runEvent(19, { type: "TOOL_CALL_ARGS", toolCallId: "tc-2", delta: JSON.stringify({ file_path: "src/features/settings/controls/narrow.ts" }) }),
+  runEvent(20, { type: "TOOL_CALL_END", toolCallId: "tc-2" }),
+  runEvent(21, { type: "TOOL_CALL_RESULT", messageId: "tr-2", toolCallId: "tc-2", content: "Edited 1 file", role: "tool" }),
+  runEvent(22, { type: "CUSTOM", name: "tool.outcome", value: { toolCallId: "tc-2", outcome: "success" } }),
+  runEvent(23, { type: "TOOL_CALL_START", toolCallId: "tc-3", toolCallName: "Bash" }),
+  runEvent(24, { type: "TOOL_CALL_ARGS", toolCallId: "tc-3", delta: JSON.stringify({ command: "npm test -- keyboard" }) }),
+  runEvent(25, { type: "TOOL_CALL_END", toolCallId: "tc-3" }),
+  runEvent(26, { type: "TOOL_CALL_RESULT", messageId: "tr-3", toolCallId: "tc-3", content: "12 passed", role: "tool" }),
+  runEvent(27, { type: "CUSTOM", name: "tool.finished", value: { toolCallId: "tc-3", exitCode: 0 } }),
+  runEvent(28, { type: "TOOL_CALL_START", toolCallId: "tc-4", toolCallName: "Bash" }),
+  runEvent(29, { type: "TOOL_CALL_ARGS", toolCallId: "tc-4", delta: JSON.stringify({ command: "cargo test -p orbyn-core approval" }) }),
+  runEvent(30, { type: "TOOL_CALL_END", toolCallId: "tc-4" }),
+  runEvent(31, { type: "TOOL_CALL_RESULT", messageId: "tr-4", toolCallId: "tc-4", content: "1 failed", role: "tool" }),
+  runEvent(32, { type: "CUSTOM", name: "tool.finished", value: { toolCallId: "tc-4", exitCode: 1 } }),
+  runEvent(33, {
+    type: "ACTIVITY_SNAPSHOT", messageId: "approval-1", activityType: "approval",
+    content: { id: "approval-kb", kind: "command", summary: "Run cargo test -p orbyn-core approval", state: "pending", detail: {} },
+    replace: null,
+  }),
+  runEvent(34, {
     type: "CUSTOM", name: "skill.loaded",
     value: {
       skill_id: "orbyn-ui-design", source: "library", digest: "a".repeat(64), library_revision: "b".repeat(40),
       file: "SKILL.md", original_digest: "a".repeat(64), original_bytes: 4200, delivered_bytes: 4200, truncated: false, pinned: true,
     },
   }),
-  runEvent(17, {
+  runEvent(35, {
     type: "CUSTOM", name: "skill.loaded",
     value: {
       skill_id: "how", source: "device", digest: "d".repeat(64), library_revision: null,
       file: "references/guide.md", original_digest: "e".repeat(64), original_bytes: 12000, delivered_bytes: 1800, truncated: true, pinned: true,
     },
   }),
-  runEvent(18, { type: "CUSTOM", name: "skill.unavailable", value: { skill_id: "review", source: "library", file: "SKILL.md", reason: "revoked", pinned: true } }),
-  runEvent(19, { type: "RUN_FINISHED", threadId: "w-build", runId: "run-1", outcome: { type: "success" } }),
+  runEvent(36, { type: "CUSTOM", name: "skill.unavailable", value: { skill_id: "review", source: "library", file: "SKILL.md", reason: "revoked", pinned: true } }),
+  runEvent(37, { type: "RUN_FINISHED", threadId: "w-build", runId: "run-1", outcome: { type: "success" } }),
 ];
 
 const sessionRoute = { route: "**/api/crew/threads/t-approval/session", json: sessionFixture };
@@ -467,5 +506,21 @@ export const crewSessionFrames = {
       click("button", "Shared controls · In progress", { prefix: true }),
     ],
     wait: 1600,
+  },
+  // crew-progress-report: the loaded-records "Since previous checkpoint" card in the Explain Timeline tab.
+  "crew-progress-report": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: [...openBotPane, click("button", "Explain execution", { prefix: true }), click("tab", "Timeline")],
+    wait: 1400,
+  },
+  // crew-compaction: committed checkpoint whose affected history items read "Not reported by this provider".
+  "crew-compaction": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: [...openBotPane, click("button", "Explain execution", { prefix: true }), click("tab", "Compaction")],
+    wait: 1400,
   },
 };

@@ -15,6 +15,8 @@ import {
 } from "./evidenceModel";
 import { ContextEvidenceView } from "./ContextEvidenceView";
 import { contextEvidenceFromSession } from "./contextEvidence";
+import { ProgressReportCard } from "./ProgressReportCard";
+import { progressReportOf, type ProgressReport } from "./progressReport";
 import { skillEvidenceOf } from "./skillEvidence";
 import { QuestionList } from "../questions/QuestionList";
 import { questionOutlineOf } from "../questions/questionOutline";
@@ -53,15 +55,20 @@ function CompactionTab({ entries }: { entries: readonly CompactionEntry[] }) {
             <div key={entry.key} className="crew-explain-card" data-status="committed">
               <b>Conversation compacted{tokens ? " · " + tokens : ""}</b>
               {entry.clock ? <small>Checkpoint {entry.clock}</small> : null}
+              {entry.coveredItems === null ? (
+                <small>Affected history items: Not reported by this provider.</small>
+              ) : null}
               <div className="crew-explain-grid">
-                <div><small>Covered items</small><b>{entry.coveredItems !== null ? entry.coveredItems + (entry.coveredItems === 1 ? " history item" : " history items") : "Unavailable"}</b></div>
+                {entry.coveredItems !== null ? (
+                  <div><small>Affected history items</small><b>{entry.coveredItems + (entry.coveredItems === 1 ? " history item" : " history items")}</b></div>
+                ) : null}
                 <div><small>Before</small><b>{entry.beforeTokens !== null ? entry.beforeTokens.toLocaleString("en-US") + " tokens" : "Unavailable"}</b></div>
                 <div><small>After</small><b>{entry.afterTokens !== null ? entry.afterTokens.toLocaleString("en-US") + " tokens" : "Unavailable"}</b></div>
                 <div><small>Checkpoint summary</small><b>{entry.summaryText ? "Available" : "Unavailable · the event carries no safe preview"}</b></div>
               </div>
               {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
               <p className="crew-explain-note">
-                Covered history describes what the summary replaced. Its token count is not a savings claim; never derive a saving from it.
+                What the summary replaced is not a savings claim: its token count is not a saving and none is derived from it. When no affected-history count is reported, the row says "Not reported by this provider" — providers do not supply it and replay fixture fields are not live telemetry.
               </p>
             </div>
           );
@@ -146,21 +153,34 @@ function OutlineTab({ items }: { items: readonly ThreadItem[] }) {
   );
 }
 
-function TimelineTab({ evidenceEvents, items }: { evidenceEvents: readonly WireThreadEvent[]; items: readonly ThreadItem[] }) {
+function TimelineTab({
+  report,
+  evidenceEvents,
+  items,
+}: {
+  report: ProgressReport;
+  evidenceEvents: readonly WireThreadEvent[];
+  items: readonly ThreadItem[];
+}) {
   const rows = useMemo(() => timelineOf(evidenceEvents, items), [evidenceEvents, items]);
-  if (rows.length === 0) return <p className="crew-explain-note">No checkpoints, context assembly or evidence events are recorded on this worker yet.</p>;
   return (
     <>
-      <ul className="crew-timeline">
-        {rows.map((row) => (
-          <li key={row.key} data-tone={row.tone}>
-            <b>{row.clock ? row.clock + " · " : ""}{row.label}</b>
-            <small>{row.detail}</small>
-          </li>
-        ))}
-      </ul>
+      {/* Progress report / checkpoint summary, derived only from the loaded records below. */}
+      <ProgressReportCard report={report} />
+      {rows.length === 0 ? (
+        <p className="crew-explain-note">No checkpoints, context assembly or evidence events are recorded on this worker yet.</p>
+      ) : (
+        <ul className="crew-timeline">
+          {rows.map((row) => (
+            <li key={row.key} data-tone={row.tone}>
+              <b>{row.clock ? row.clock + " · " : ""}{row.label}</b>
+              <small>{row.detail}</small>
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="crew-explain-note">
-        Progress reports are not reported by the session view yet; this timeline lists recorded checkpoints, context assembly and evidence events in event order. It is not a second board.
+        This timeline lists recorded checkpoints, context assembly and evidence events in event order. The report above derives from the same loaded records only; it never interrupts the run and is not a second board.
       </p>
     </>
   );
@@ -286,6 +306,10 @@ export function ExplainPanel({
   );
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
   const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
+  const report = useMemo(
+    () => progressReportOf({ items, evidenceEvents, questions, live, cancelled }),
+    [items, evidenceEvents, questions, live, cancelled],
+  );
   const summary = [
     trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
     questions && questions.length > 0 ? questions.length + " question" + (questions.length === 1 ? "" : "s") : null,
@@ -322,7 +346,7 @@ export function ExplainPanel({
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} /> : null}
             {tab === "outline" ? <OutlineTab items={items} /> : null}
-            {tab === "timeline" ? <TimelineTab evidenceEvents={evidenceEvents} items={items} /> : null}
+            {tab === "timeline" ? <TimelineTab report={report} evidenceEvents={evidenceEvents} items={items} /> : null}
             {tab === "search" ? <SearchTab items={items} botName={botName} entries={entries} /> : null}
             {tab === "history" ? <HistoryTab /> : null}
           </div>
