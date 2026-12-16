@@ -7,6 +7,7 @@ mod direct;
 mod message;
 mod needs_you;
 mod person_start;
+mod session_view;
 mod state;
 
 pub use board::*;
@@ -16,4 +17,5 @@ pub use direct::*;
 pub use message::*;
 pub use needs_you::*;
 pub use person_start::*;
+pub use session_view::*;
 pub use state::*;
