@@ -31,6 +31,7 @@ mod tasks;
 mod workers;
 mod writes;
 
+use crate::crew::deliverables::deliverable_rows;
 use context::latest_context;
 use fields::{annotate_workers, environment, goal_acceptance, task_facts};
 use jobs::session_jobs;
@@ -464,6 +465,7 @@ impl Core {
                     .unwrap_or(&[]),
             ),
             questions: question_outline(self, thread_id, &threads_to_read, &task_workers),
+            deliverables: deliverable_rows(self, &thread, goal.as_ref()),
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,

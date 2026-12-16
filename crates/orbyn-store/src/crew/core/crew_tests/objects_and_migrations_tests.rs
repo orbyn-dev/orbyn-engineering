@@ -328,6 +328,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_decision_scopes",
             "crew_decision_versions",
             "crew_decisions",
+            "crew_deliverables",
             "crew_deliveries",
             "crew_digest_claims",
             "crew_direct_messages",

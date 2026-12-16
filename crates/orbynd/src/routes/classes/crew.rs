@@ -358,6 +358,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/threads/{id}/session/deliverables",
+        "Crew write behind local_only: the person presents a selected final file for a task in the thread session view",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/session/deliverables/remove",
+        "Crew write behind local_only: the person removes one presented deliverable from the thread session view",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "Crew write behind local_only: the person stops all delegated Crew bots and clears queued bot tasks on a thread",
     ),

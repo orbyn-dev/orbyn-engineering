@@ -30,6 +30,13 @@ pub struct ThreadSessionView {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<SessionQuestion>>")]
     pub questions: Vec<SessionQuestion>,
+    /// Explicitly selected final files for this parent conversation, oldest selection first (capped).
+    /// A selected file is never verified without recorded evidence for its producing attempt and
+    /// revision; the read model derives verified/presented/changed/missing/moved from stored facts
+    /// plus the workspace file, and writes nothing.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<SessionDeliverable>>")]
+    pub deliverables: Vec<SessionDeliverable>,
     pub workers: Vec<SessionWorker>,
     pub shared_tasks: Vec<SessionTask>,
     pub background_jobs: Vec<SessionJob>,
@@ -162,6 +169,75 @@ pub struct SessionContext {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<SessionContextSource>>")]
     pub sources: Vec<SessionContextSource>,
+}
+}
+wire! {
+/// One explicitly selected final file (design frame `crew-deliverables`). A row names the bot,
+/// attempt and candidate revision that produced it; its state is derived at read time.
+pub struct SessionDeliverable {
+    /// Workspace-relative path, as presented (relative to the parent conversation's checkout).
+    pub path: String,
+    pub task_id: String,
+    pub attempt_id: String,
+    pub producing_bot_id: String,
+    /// The producing bot's display name when a goal attempt or roster entry names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub producing_bot_name: Option<String>,
+    /// The candidate revision (writer head / checked commit) the presented bytes were checked against.
+    pub revision: String,
+    /// sha256 hex of the bytes at presentation time; never file contents.
+    pub digest: String,
+    /// Size in bytes at presentation time.
+    pub size: u64,
+    /// `verified` (digest matches AND recorded positive verification for this attempt/revision),
+    /// `presented` (digest matches, no positive verification yet), `changed` (current digest
+    /// differs), `missing` (path gone), `moved` (path gone but a matching digest exists at another
+    /// observed path of the task, named by `moved_to`).
+    pub state: String,
+    /// The observed path now holding the recorded digest, for `moved`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub moved_to: Option<String>,
+    /// The current sha256 when the path exists but differs from the recorded digest (`changed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub current_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub current_size: Option<u64>,
+    /// The recorded positive verification label(s) for this task and revision, e.g. a check step
+    /// title or configured check description. Present only when `state` is `verified`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub evidence: Option<String>,
+    /// `person` for the local Person route, or the agent surface that presented it (e.g. `chief`).
+    pub selected_by: String,
+    pub selected_at: String,
+    /// Last recorded time the file was known at the presented digest (presentation time), for
+    /// `missing` and `moved`. Reads never update it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub last_seen_at: Option<String>,
+}
+}
+
+wire! {
+/// Presents one selected final file for a Crew task in this conversation's session view.
+pub struct PresentDeliverableRequest {
+    /// The Crew attempt task whose work produced the file.
+    pub task_id: String,
+    /// Workspace-relative path (no leading slash, no `..`, no glob): observed changed file or
+    /// inside the task's write scope.
+    pub path: String,
+}
+}
+
+wire! {
+/// Removes one presented file from this conversation's session view; idempotent by path.
+pub struct RemoveDeliverableRequest {
+    /// Workspace-relative path as presented.
+    pub path: String,
 }
 }
 wire! {
