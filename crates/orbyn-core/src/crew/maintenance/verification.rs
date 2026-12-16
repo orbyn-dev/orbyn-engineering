@@ -44,7 +44,10 @@ impl Core {
             }
             // Check labels can recur across unrelated tasks. Require scope overlap too.
             if !feature.bound_paths.iter().any(|path| {
-                brief.files.iter().any(|file| super::path_matches(path, file.path.parts().0))
+                brief
+                    .files
+                    .iter()
+                    .any(|file| super::path_matches(path, file.path.parts().0))
             }) {
                 continue;
             }
@@ -53,11 +56,9 @@ impl Core {
                     feature.health_state,
                     FeatureHealthState::AtRisk | FeatureHealthState::Invalidated
                 );
-            let Some(evidence) = bound_result(
-                &feature.bound_check_ids,
-                &judgement.checks,
-                may_restore,
-            ) else {
+            let Some(evidence) =
+                bound_result(&feature.bound_check_ids, &judgement.checks, may_restore)
+            else {
                 continue;
             };
             let failed = evidence.outcome == CheckOutcome::Fail;
@@ -77,7 +78,6 @@ impl Core {
         Ok(())
     }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -175,19 +175,20 @@ impl Core {
         let (ts, _) = resolve_timestamp(observed_at)?;
         let status = req.status.unwrap_or(AlwaysOnObservationStatus::Open);
 
-        let (event, changed) = self.store
-            .upsert_always_on_observation(&UpsertObservationParams {
-                project_id,
-                kind: req.kind,
-                source_key: &source_key,
-                revision: &revision,
-                dedup_key: &dedup_key,
-                summary: &summary,
-                affected_decision_ids: &affected_ids,
-                evidence_uri: evidence_uri.as_deref(),
-                status,
-                observed_at: &ts,
-            })?;
+        let (event, changed) =
+            self.store
+                .upsert_always_on_observation(&UpsertObservationParams {
+                    project_id,
+                    kind: req.kind,
+                    source_key: &source_key,
+                    revision: &revision,
+                    dedup_key: &dedup_key,
+                    summary: &summary,
+                    affected_decision_ids: &affected_ids,
+                    evidence_uri: evidence_uri.as_deref(),
+                    status,
+                    observed_at: &ts,
+                })?;
         // A delayed notification must not invalidate a newer verification.
         if changed {
             self.route_observation(&event, &clean_paths)?;

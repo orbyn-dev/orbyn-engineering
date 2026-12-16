@@ -275,11 +275,14 @@ impl Core {
         }
 
         // Dispatched work is a proposal, never a claim that an action completed.
-        for receipt in self.store.list_crew_routine_receipts_by_status(
-            project_id,
-            RoutineReceiptStatus::Dispatched,
-        )? {
-            if let Some(routine) = routines.iter().find(|r| r.enabled && r.id == receipt.routine_id) {
+        for receipt in self
+            .store
+            .list_crew_routine_receipts_by_status(project_id, RoutineReceiptStatus::Dispatched)?
+        {
+            if let Some(routine) = routines
+                .iter()
+                .find(|r| r.enabled && r.id == receipt.routine_id)
+            {
                 next_actions.insert(format!(
                     "{} · {} at {}",
                     routine.name,

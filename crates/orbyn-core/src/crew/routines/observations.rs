@@ -25,7 +25,12 @@ impl Core {
         } else {
             &[]
         };
-        self.mark_features_at_risk_for_change(project, paths, frames, &event.affected_decision_ids)?;
+        self.mark_features_at_risk_for_change(
+            project,
+            paths,
+            frames,
+            &event.affected_decision_ids,
+        )?;
         let trigger = match event.kind {
             AlwaysOnObservationKind::CiFailure => RoutineTriggerKind::CiFailure,
             AlwaysOnObservationKind::DesignDrift => RoutineTriggerKind::DesignChange,
@@ -46,7 +51,9 @@ impl Core {
         for entry in &routines {
             // A descendant must never bypass an upstream approval or quiet-hours pause.
             if entry.trigger_kind != trigger
-                || routines.iter().any(|r| r.next_routine_id.as_ref() == Some(&entry.id))
+                || routines
+                    .iter()
+                    .any(|r| r.next_routine_id.as_ref() == Some(&entry.id))
             {
                 continue;
             }
@@ -57,7 +64,10 @@ impl Core {
                 {
                     break;
                 }
-                let Some(next) = routines.iter().find(|r| current.next_routine_id.as_ref() == Some(&r.id)) else {
+                let Some(next) = routines
+                    .iter()
+                    .find(|r| current.next_routine_id.as_ref() == Some(&r.id))
+                else {
                     break;
                 };
                 current = next;

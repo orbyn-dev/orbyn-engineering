@@ -111,7 +111,9 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
     );
 
     // Person authority alone cannot turn a supplied revision and URI into proof.
-    let (status, _) = served.call("POST", &features_url, true, Some(payload)).await;
+    let (status, _) = served
+        .call("POST", &features_url, true, Some(payload))
+        .await;
     assert!((400..500).contains(&status));
     let payload = json!({
         "featureKey": "checkout",

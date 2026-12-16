@@ -639,12 +639,15 @@ impl Core {
             && !verdict.waiting()
         {
             self.store_checks_gate(task, key, &run_id, &verdict)?;
-            if !dirty && commit.as_str() != ZERO_COMMIT
+            if !dirty
+                && commit.as_str() != ZERO_COMMIT
                 && head(worktree).await.as_ref() == Some(&commit)
                 && crate::source_control::git::git_hardened(worktree, &["status", "--porcelain"])
-                    .await.is_ok_and(|out| out.is_empty())
+                    .await
+                    .is_ok_and(|out| out.is_empty())
             {
-                self.apply_feature_checks(&task.id, &verdict).map_err(internal)?;
+                self.apply_feature_checks(&task.id, &verdict)
+                    .map_err(internal)?;
             }
         }
         Ok(verdict)

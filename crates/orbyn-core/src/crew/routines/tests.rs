@@ -268,7 +268,11 @@ fn observation_feeds_the_briefing_once_and_respects_the_approval_boundary() {
     }
     let briefing = core.crew_return_briefing(&project_id).unwrap();
     assert_eq!(
-        briefing.unresolved_blockers.iter().filter(|item| item.source == "routine").count(),
+        briefing
+            .unresolved_blockers
+            .iter()
+            .filter(|item| item.source == "routine")
+            .count(),
         2
     );
     let actions = briefing.recommended_next_actions.join(" ");
