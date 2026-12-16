@@ -18,7 +18,6 @@
     "crates/orbyn-core/src/agents/cursor_usage.rs": 740,
     "crates/orbyn-core/src/agents/cursor_usage_tests.rs": 912,
     "crates/orbyn-core/src/agents/driver/acp/events.rs": 987,
-    "crates/orbyn-core/src/agents/driver/acp/models.rs": 640,
     "crates/orbyn-core/src/agents/driver/acp/sessions/tests.rs": 919,
     "crates/orbyn-core/src/agents/driver/claude/events.rs": 1064,
     "crates/orbyn-core/src/agents/driver/codex/events.rs": 645,
