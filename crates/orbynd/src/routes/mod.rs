@@ -102,6 +102,10 @@ mod preview;
 mod profiles;
 #[path = "scm/projects.rs"]
 mod projects;
+#[path = "engines/provider_config.rs"]
+mod provider_config;
+#[path = "engines/provider_connections.rs"]
+mod provider_connections;
 #[path = "scm/pulls.rs"]
 mod pulls;
 #[path = "scm/raw_files.rs"]
@@ -321,6 +325,8 @@ pub fn router(state: AppState) -> Router {
         .merge(secrets::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
+        .merge(provider_config::routes(state.clone()))
+        .merge(provider_connections::routes(state.clone()))
         .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())
