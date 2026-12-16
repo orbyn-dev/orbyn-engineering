@@ -193,7 +193,7 @@
     "crates/orbyn-store/src/crew/lessons/crew_lessons.rs": 892,
     "crates/orbyn-store/src/crew/merges/crew_merges.rs": 647,
     "crates/orbyn-store/src/crew/planning/crew_decisions.rs": 861,
-    "crates/orbyn-store/src/migrations.rs": 704,
+    "crates/orbyn-store/src/migrations.rs": 707,
     "crates/orbyn-store/src/plan_preview_upgrade/tests.rs": 657,
     "crates/orbyn-store/src/projects/library.rs": 782,
     "crates/orbyn-store/src/projects/profiles.rs": 620,

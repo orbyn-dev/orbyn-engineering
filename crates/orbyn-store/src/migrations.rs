@@ -63,7 +63,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (57, sql!("crew_background/crew_background_daily.sql")),
     (58, sql!("crew_merges/crew_escape_retention.sql")),
     (59, sql!("crew_background/crew_background_events.sql")),
-    (60, sql!("crew_planning/crew_notes.sql")),
+    (60, sql!("crew_planning/deliverables/crew_notes.sql")),
     (61, sql!("threads/plan_mode_reset.sql")),
     (62, sql!("integrations/issues.sql")),
     (63, sql!("core/code_runs.sql")),
@@ -137,7 +137,10 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (128, sql!("threads/usage_requests.sql")),
     (129, sql!("crew_planning/crew_direct_messages.sql")),
     (130, sql!("crew_planning/crew_skill_partial_read.sql")),
-    (131, sql!("crew_planning/crew_deliverables.sql")),
+    (
+        131,
+        sql!("crew_planning/deliverables/crew_deliverables.sql"),
+    ),
 ];
 // What each install, update and removal of an engine did: when, whether it worked, why not, the
 // command shown to a person and the installer's last lines (already redacted). Bounded per engine
