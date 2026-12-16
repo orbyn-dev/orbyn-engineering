@@ -192,32 +192,29 @@ impl Core {
     }
 
     /// Resolves the correction message bound to this thread and turn. Without `message_id`, only
-    /// this turn's person prompt (`<run>:prompt`) is accepted; an explicit id must be a person's
-    /// message among the thread's recent messages.
+    /// this turn's person prompt (`<run>:prompt`) is accepted; an explicit id must name a person's
+    /// message in this thread.
     fn correction_message(
         &self,
         thread_id: &str,
         run_id: &str,
         explicit: Option<&str>,
     ) -> Result<ThreadMessage, CrewError> {
-        let messages = self
-            .store
-            .thread_messages(thread_id, 1000)
-            .map_err(|error| invalid(error.public_message()))?;
         let wanted = match explicit {
             Some(id) => id.to_owned(),
             None => format!("{run_id}:prompt"),
         };
-        let message = messages
-            .into_iter()
-            .find(|message| message.message_id == wanted)
-            .ok_or_else(|| {
-                if explicit.is_some() {
-                    invalid("message_id: that message is not among this thread's recent messages")
-                } else {
-                    invalid("No person correction is bound to this turn; pass message_id of the person's message.")
-                }
-            })?;
+        let message = self
+            .store
+            .thread_message(thread_id, &wanted)
+            .map_err(|error| invalid(error.public_message()))?;
+        let message = message.ok_or_else(|| {
+            if explicit.is_some() {
+                invalid("message_id: that message is not in this thread")
+            } else {
+                invalid("No person correction is bound to this turn; pass message_id of the person's message.")
+            }
+        })?;
         if !self.is_person_correction_message(&message) {
             return Err(CrewError::new(
                 ErrorCode::NotAuthorized,

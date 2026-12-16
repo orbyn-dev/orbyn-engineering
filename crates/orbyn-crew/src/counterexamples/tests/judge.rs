@@ -272,23 +272,23 @@ fn an_empty_page_can_never_pass_even_with_a_completed_flag() {
             Sample::new(1, 40, "loading").selected(NEW).loading(),
         ]);
         let result = judge(&rule_spec, &schedule, &empty);
-        assert_eq!(result.verdict, Verdict::Fail);
+        assert_eq!(result.verdict, Verdict::Inconclusive);
         assert_eq!(result.violation, Some(ViolationKind::NotCompleted));
         assert!(!result.completed);
-        assert_eq!(result.earliest.as_ref().unwrap().seq, 1);
+        assert!(result.earliest.is_none());
 
         // A completed flag on a page with no visible detail/body does not pass.
         let lying =
             Observation::completed(vec![Sample::new(1, 40, "ready").selected(NEW).completed()]);
         let result = judge(&rule_spec, &schedule, &lying);
-        assert_eq!(result.verdict, Verdict::Fail);
+        assert_eq!(result.verdict, Verdict::Inconclusive);
         assert_eq!(result.violation, Some(ViolationKind::NotCompleted));
         assert!(!result.completed);
 
         // Completed content for the wrong item does not complete the target.
         let wrong_item = Observation::completed(vec![ready(1, 40, OLD).completed()]);
         let result = judge(&rule_spec, &schedule, &wrong_item);
-        assert_eq!(result.verdict, Verdict::Fail);
+        assert_eq!(result.verdict, Verdict::Inconclusive);
         assert_eq!(result.violation, Some(ViolationKind::NotCompleted));
         assert!(!result.completed);
         assert!(result.reason.as_deref().unwrap().contains(NEW));

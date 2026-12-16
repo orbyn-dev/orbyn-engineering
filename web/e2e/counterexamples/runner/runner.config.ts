@@ -6,7 +6,7 @@ const timeoutMs = Number(process.env.COUNTEREXAMPLE_TIMEOUT_MS ?? 20000);
 
 export default defineConfig({
   testDir: ".",
-  testMatch: /runner\.spec\.ts$/,
+  testMatch: /runner\.counterexamples\.ts$/,
   timeout: timeoutMs + 30000,
   workers: 1,
   fullyParallel: false,

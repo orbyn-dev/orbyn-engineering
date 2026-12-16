@@ -87,6 +87,16 @@ describe("Counterexamples composer action", () => {
     expect(within(dialog).getByText(/No finding is recorded/)).toBeVisible();
   });
 
+  it("keeps a draft scenario from running until a person accepts it", async () => {
+    api.list.mockResolvedValue({ ...ready, scenarios: [{ ...scenario, id: "s2", status: "draft" as const }] });
+    await open();
+    const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
+    const run = await within(dialog).findByRole("button", { name: "Run" });
+    expect(run).toBeDisabled();
+    expect(run).toHaveAttribute("title", "A person accepts a draft before it can run.");
+    expect(within(dialog).getByText("Draft")).toBeVisible();
+  });
+
   it("starts a bounded run with the scenario digest and shows the live state until cancelled", async () => {
     api.list.mockResolvedValue(ready);
     api.startRun.mockResolvedValue({

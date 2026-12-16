@@ -34,6 +34,7 @@ pub struct RunnerCapabilities {
     pub digest: String,
     pub fixtures: Vec<RunnerFixture>,
     pub max_schedules: u32,
+    #[ts(type = "number")]
     pub budget_ms: u64,
 }
 }
@@ -43,6 +44,7 @@ wire! {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunnerReply {
     pub item: String,
+    #[ts(type = "number")]
     pub hold_ms: u64,
 }
 }
@@ -56,6 +58,7 @@ pub struct RunnerSchedule {
     pub steps: Vec<ScenarioStep>,
     pub cache: ScenarioCache,
     pub replies: Vec<RunnerReply>,
+    #[ts(type = "number")]
     pub seed: u64,
 }
 }
@@ -67,6 +70,7 @@ pub struct RunnerRequest {
     pub items: Vec<ScenarioItem>,
     pub rule: ScenarioRule,
     pub schedule: RunnerSchedule,
+    #[ts(type = "number")]
     pub timeout_ms: u64,
 }
 }
@@ -84,6 +88,7 @@ pub struct RunnerResponse {
     pub completed: bool,
     #[serde(default)]
     pub samples: Vec<CounterexampleSample>,
+    #[ts(type = "number")]
     pub duration_ms: u64,
 }
 }

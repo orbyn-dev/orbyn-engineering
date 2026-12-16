@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global process */
 // Orbyn Counterexamples browser runner.
 //
 // A person-configured, out-of-process runner for the Counterexamples capability. It speaks one
@@ -25,7 +26,7 @@ const FIXTURES = [
 ];
 const DIGEST_FILES = [
   "runner.mjs",
-  "runner.spec.ts",
+  "runner.counterexamples.ts",
   "runner-entry.ts",
   "runner.config.ts",
   "../../real/counterexamples/observer.ts",
@@ -54,11 +55,11 @@ if (process.argv.includes("--capabilities")) {
   process.exit(0);
 }
 
-let payload = null;
+let payload;
 try {
   payload = JSON.parse(readFileSync(0, "utf8"));
 } catch {
-  payload = null;
+  // Not a JSON request: the guard below answers a protocol failure.
 }
 const request = payload?.request ?? null;
 const fixtureDigest = FIXTURES.find((one) => one.fixture === request?.fixture)?.digest ?? "";
@@ -89,7 +90,7 @@ const responseFile = join(dir, "response.json");
 writeFileSync(requestFile, JSON.stringify({ request, runner }));
 const cli = resolve(WEB, "node_modules/@playwright/test/cli.js");
 const config = resolve(HERE, "runner.config.ts");
-const spec = resolve(HERE, "runner.spec.ts");
+const spec = resolve(HERE, "runner.counterexamples.ts");
 const started = Date.now();
 const result = spawnSync(process.execPath, [cli, "test", "--config", config, spec], {
   cwd: WEB,

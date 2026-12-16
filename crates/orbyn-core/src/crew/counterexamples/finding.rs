@@ -21,16 +21,16 @@ use crate::util::{new_id, now, sha256_hex};
 /// Failed verifications after which a finding stops dispatching and escalates to the person.
 pub const MAX_FAILED_REPAIRS: u32 = 2;
 
-/// The stable identity digest of one finding. A person's decision or verification names it so a
-/// stale or conflicting action is refused.
+/// The stable identity digest of one finding. It names the scenario version and its digest, not a
+/// run: rerunning the same scenario version does not reset repair attempts or create a duplicate
+/// active finding. A person's decision or verification names it so a conflicting action is refused.
 pub fn finding_digest(run: &CounterexampleRun) -> String {
     let identity = serde_json::to_vec(&(
-        "orbyn-counterexample-finding-v1",
+        "orbyn-counterexample-finding-v2",
         &run.project_id,
         &run.scenario_id,
         run.scenario_version,
         &run.digest,
-        &run.id,
     ))
     .unwrap_or_default();
     sha256_hex(&identity)
@@ -117,11 +117,15 @@ pub fn finding_from_run(
         return None;
     }
     let reduced = report.reduced.as_ref()?;
-    let violation = report
-        .results
-        .iter()
-        .find(|result| result.outcome == orbyn_contracts::ScheduleOutcome::Fail)
-        .and_then(|result| result.violation)?;
+    // Prefer the violation recorded with the reduced fresh-repeat evidence, so the summary, the
+    // earliest frame and the replay timeline describe the same observation.
+    let violation = reduced.violation.or_else(|| {
+        report
+            .results
+            .iter()
+            .find(|result| result.outcome == orbyn_contracts::ScheduleOutcome::Fail)
+            .and_then(|result| result.violation)
+    })?;
     let earliest = reduced.earliest.clone().or_else(|| {
         report
             .results
@@ -152,6 +156,18 @@ pub fn finding_from_run(
         created_at: created.clone(),
         updated_at: created,
     })
+}
+
+/// True when a run's finish time is unreadable or earlier than the repair assignment. RFC 3339
+/// strings are parsed (their fractional seconds do not sort lexicographically).
+fn run_finished_before(finished: &str, assigned: &str) -> bool {
+    let parse = |text: &str| {
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
+    };
+    match (parse(finished), parse(assigned)) {
+        (Ok(finished), Ok(assigned)) => finished < assigned,
+        _ => true,
+    }
 }
 
 fn bot_id(value: &str, field: &str) -> Result<String> {
@@ -233,22 +249,12 @@ impl Core {
             .counterexample_transition_finding(project, id, "assign", |finding| {
                 let allowed = matches!(
                     finding.state,
-                    FindingState::Open | FindingState::Assigned | FindingState::Escalated
+                    FindingState::Open | FindingState::Escalated
                 );
                 if !allowed {
                     return Err(CoreError::Invalid(
-                        "Only an open, assigned or escalated finding can get a repair owner."
+                        "A repair owner is already active for this finding. Wait for the bounded checks to escalate it before re-authorizing another."
                             .into(),
-                    ));
-                }
-                if finding.state == FindingState::Assigned
-                    && finding
-                        .assignment
-                        .as_ref()
-                        .is_some_and(|one| one.task_id.is_some())
-                {
-                    return Err(CoreError::Invalid(
-                        "A repair task is already dispatched for this owner. Wait for its verification, or let the finding escalate to the person.".into(),
                     ));
                 }
                 if finding.state == FindingState::Escalated {
@@ -317,13 +323,17 @@ impl Core {
                         )
                     })?;
                     let run = self.store.counterexample_run(project, run_id)?;
+                    let assignment_at = assignment.assigned_at.as_str();
+                    let finished_at = run.finished_at.as_deref().unwrap_or(run.created_at.as_str());
                     if run.status != RunStatus::Passed
                         || run.scenario_id != finding.scenario_id
                         || run.scenario_version != finding.scenario_version
                         || run.digest != finding.scenario_digest
+                        || run.id == finding.run_id
+                        || run_finished_before(finished_at, assignment_at)
                     {
                         return Err(CoreError::Invalid(
-                            "A passing verification needs a passing run of the same scenario version.".into(),
+                            "A passing verification needs a passing run of the same scenario version, finished after the repair was assigned.".into(),
                         ));
                     }
                     finding.state = FindingState::Verified;

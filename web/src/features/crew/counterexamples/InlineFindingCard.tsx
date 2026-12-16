@@ -139,7 +139,14 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
     const [finding, run] = await Promise.all([api.finding(item.findingId, signal), api.run(item.runId, signal)]);
     return { finding, run };
   }, { keep: true });
-  const scenarioRead = useAsync(`counterexample:scenario:${item.projectId}:${item.scenarioId ?? ""}`, (signal) => (item.scenarioId ? api.scenario(item.scenarioId, signal) : Promise.resolve(null)), { keep: true, enabled: !!item.scenarioId });
+  // Read the scenario version the finding recorded, not the latest: a later revision must not
+  // relabel an old replay.
+  const scenarioRead = useAsync(
+    `counterexample:scenario:${item.projectId}:${item.scenarioId ?? ""}:${item.scenarioVersion ?? ""}`,
+    (signal) =>
+      item.scenarioId ? api.scenario(item.scenarioId, item.scenarioVersion ?? undefined, signal) : Promise.resolve(null),
+    { keep: true, enabled: !!item.scenarioId },
+  );
   const finding = read.data?.finding ?? null;
   const run = read.data?.run ?? null;
   const scenario = scenarioRead.data ?? null;
@@ -188,7 +195,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
     setBusy(true);
     setActionError(null);
     try {
-      await api.dismissFinding(finding.id, { digest: finding.digest, reason: null });
+      await api.dismissFinding(finding.id, { digest: finding.digest });
       read.reload();
     } catch (failure) {
       setActionError(failure instanceof ApiFailure ? failure.message : "Couldn’t dismiss this finding.");
@@ -211,6 +218,13 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
       </header>
       <h3 className="ce-title">{title}</h3>
       <p className="ce-lede">{summary}</p>
+      {scenario && scenario.status !== "active" ? (
+        <p className="ce-note is-warn">
+          {scenario.status === "retired"
+            ? "This scenario version is retired. The replay and evidence are kept for reference."
+            : "A newer version of this scenario exists. This replay is from the recorded version."}
+        </p>
+      ) : null}
       {finding?.state === "escalated" ? (
         <p className="ce-note is-warn">Two repairs did not resolve this case, so automatic work stopped. Decide whether to try another owner, take over or stop checking it.</p>
       ) : null}
