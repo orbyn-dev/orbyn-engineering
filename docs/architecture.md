@@ -457,6 +457,26 @@ the previous run's bounded shutdown wait. Different sessions proceed independent
 Cancelling a waiting run never starts its turn. External clients still own their
 sessions independently, and Orbyn never takes their writer lease.
 
+## Provider controls and readiness
+
+A capability matrix declares, per engine, its reasoning control shape (`none`, `toggle`,
+`enumeration`, `named_variant` or `numeric_budget`), its service tier as a separate
+control, readback support, billing mode and the capabilities it lacks. A row names a
+tested runtime version only from the signed tested manifest or a version recorded as run
+on a real install; an engine without that evidence is unverified, and an unknown adapter
+claims no controls. The matrix is generated from the live registry and the known engine
+catalog.
+
+One readiness record is shared by Crew setup and every chat picker for an executable,
+profile, account and host. It orders five stages: runtime installed, runtime reachable,
+authenticated, model available and session startable. The first stage that is not ready is
+the first failing step, with the recovery actions that apply there. Locate executable is
+offered only for external runtimes; a bundled runtime offers Repair. Session startable
+stays Unknown until a real session probe ran: installation, a saved provider name or a
+model list never claims it. Readiness reads the existing status and model list and sends
+no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight
+per engine and discards an answer for an older account generation.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing
