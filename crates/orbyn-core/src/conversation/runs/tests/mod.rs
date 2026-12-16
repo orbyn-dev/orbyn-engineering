@@ -326,8 +326,9 @@ fn set_supervised(f: &Fixture) {
 /// not a latency budget: the scripted driver and the store always reach the state a test waits
 /// for, so a busy machine only makes the wait longer. A fixed budget therefore fails correct
 /// code (a 5 s budget for the auto-approve did, under load), and a wait that expires here names
-/// what never arrived and how long it actually waited.
-const HANG_GUARD: Duration = Duration::from_secs(120);
+/// what never arrived and how long it actually waited. Kept below nextest's 120 s terminate-after
+/// so this message, not the runner's timeout, reports a real hang.
+const HANG_GUARD: Duration = Duration::from_secs(90);
 
 /// Awaits a `Notify` that a script raises once its step has happened.
 async fn await_signal(what: &str, signal: &tokio::sync::Notify) {
