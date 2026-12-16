@@ -27,7 +27,7 @@ import {
   type ProjectCrewProfile,
 } from "./crewProfileStore";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
-import { CrewSetupReadiness } from "./CrewSetupReadiness";
+import { CrewSetupReadiness } from "./readiness/CrewSetupReadiness";
 import "./crewHome.css";
 import "../redesign/crewRedesign.css";
 import "../redesign/crewSetup.css";
