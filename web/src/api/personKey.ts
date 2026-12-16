@@ -114,6 +114,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/crew/projects/{id}/profile"],
   ["POST", "/api/crew/projects/{id}/profile/probe"],
   ["POST", "/api/crew/threads/{id}/channel/post"],
+  ["POST", "/api/crew/threads/{id}/bots/{bot_id}/messages"],
   ["POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"],
   ["POST", "/api/crew/threads/{id}/goal"],
   ["POST", "/api/crew/threads/{id}/goal/start"],

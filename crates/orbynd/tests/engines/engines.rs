@@ -45,7 +45,11 @@ async fn engine_capabilities_and_readiness_are_shared_reads() {
     assert_eq!(codex["service_tier"]["option_id"], "service_tier");
     assert_eq!(codex["tested_version"], "0.166.0");
     assert_eq!(codex["unverified"], false);
-    assert!(entries.iter().any(|entry| entry["engine"] == "gemini" && entry["unverified"] == true));
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["engine"] == "gemini" && entry["unverified"] == true)
+    );
 
     // One readiness record, served from the shared ledger: the repeated read is the same
     // record (same key and probe time), not a second probe.
@@ -61,7 +65,11 @@ async fn engine_capabilities_and_readiness_are_shared_reads() {
     assert_eq!(again["generation"], readiness["generation"]);
 
     // An unknown engine names the missing engine rather than fabricating readiness.
-    let missing = service.get("/api/engines/not-an-engine/readiness").send().await.unwrap();
+    let missing = service
+        .get("/api/engines/not-an-engine/readiness")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(missing.status().as_u16(), 404);
 
     service.stop().await;

@@ -130,7 +130,10 @@ impl ThreadChannelService {
         if let Some(summary) = rec.bots.get_mut(&bot_id) {
             summary.state = snap.state;
             summary.status_label = status_label_for(snap.state);
-            summary.active_task_id = snap.active_task_id.or_else(|| Some(task_id.clone()));
+            summary.active_task_id = snap
+                .active_task_id
+                .clone()
+                .or_else(|| Some(task_id.clone()));
             summary.queue_depth = snap.queue_depth;
             summary.active_tool_calls.clear();
             summary.last_error = None;
@@ -147,6 +150,60 @@ impl ThreadChannelService {
         Ok(Some((task_id, bot_id, rec.sorted_bots())))
     }
 
+    /// Explicit Continue for a paused bot session in a direct conversation: resumes the paused
+    /// task with the person's own text as its next prompt and never touches another bot or the Chief.
+    pub fn continue_paused_bot(
+        &self,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        cfg: &CrewBotConfig,
+        prompt: &str,
+    ) -> Result<Option<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)>> {
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let rec = threads.entry(thread_id.to_owned()).or_default();
+        rec.sync_roles_from(profile);
+        let Some(task_id) = rec
+            .tasks
+            .iter()
+            .rev()
+            .find(|t| t.bot_id == cfg.id && t.paused)
+            .map(|t| t.task_id.clone())
+        else {
+            return Ok(None);
+        };
+        let snap = self
+            .scheduler
+            .requeue_paused(thread_id, &cfg.id, Some(prompt.to_owned()))?;
+        if let Some(paused_task) = rec
+            .tasks
+            .iter_mut()
+            .rev()
+            .find(|t| t.task_id == task_id && t.paused)
+        {
+            paused_task.paused = false;
+            paused_task.turns_used = 0;
+        }
+        if let Some(summary) = rec.bots.get_mut(&cfg.id) {
+            summary.state = snap.state;
+            summary.status_label = status_label_for(snap.state);
+            summary.active_task_id = snap
+                .active_task_id
+                .clone()
+                .or_else(|| Some(task_id.clone()));
+            summary.queue_depth = snap.queue_depth;
+            summary.active_tool_calls.clear();
+            summary.last_error = None;
+        }
+        if is_builder_writer(cfg) {
+            rec.begin_builder_work();
+        }
+        rec.state = Self::next_state_for_dispatch(rec, &[cfg]);
+        let state = rec.state;
+        let bots = rec.sorted_bots();
+        drop(threads);
+        self.emit(thread_id, state, bots.clone());
+        Ok(Some((task_id, snap, bots)))
+    }
     /// Atomically validates and dispatches tasks to `targets`, updating `IndependentReviewGate`
     /// tracking whenever any builder/writer bot is dispatched.
     pub(super) fn dispatch_to_bots(

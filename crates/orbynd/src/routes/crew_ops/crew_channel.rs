@@ -5,6 +5,7 @@
 //! - `GET /api/crew/settings`
 //! - `GET /api/crew/projects/{id}/profile`
 //! - `GET /api/crew/threads/{id}/bots`
+//! - `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
 //! - `GET /api/crew/threads/{id}/channel/stream`
 //!
 //! Writes (`PUT`/`POST`, `Person` + `local_only` + `STATE_CHANGING`):
@@ -13,6 +14,7 @@
 //! - `DELETE /api/crew/projects/{id}/profile`
 //! - `POST /api/crew/projects/{id}/profile/probe`
 //! - `POST /api/crew/threads/{id}/channel/post`
+//! - `POST /api/crew/threads/{id}/bots/{bot_id}/messages`
 //! - `POST /api/crew/threads/{id}/bots/{bot_id}/stop`
 //! - `POST /api/crew/threads/{id}/goal`
 //! - `POST /api/crew/threads/{id}/goal/start`
@@ -41,6 +43,10 @@ pub fn reads() -> Router<AppState> {
         .route("/api/crew/projects/{id}/profile", get(get_project_profile))
         .route("/api/crew/threads/{id}/bots", get(get_thread_bots))
         .route(
+            "/api/crew/threads/{id}/bots/{bot_id}/messages",
+            get(get_thread_bot_messages),
+        )
+        .route(
             "/api/crew/threads/{id}/channel/stream",
             get(stream_thread_channel),
         )
@@ -60,6 +66,10 @@ pub fn writes() -> Router<AppState> {
         .route(
             "/api/crew/threads/{id}/channel/post",
             post(post_thread_channel),
+        )
+        .route(
+            "/api/crew/threads/{id}/bots/{bot_id}/messages",
+            post(post_thread_bot_message),
         )
         .route(
             "/api/crew/threads/{id}/bots/{bot_id}/stop",
@@ -118,6 +128,26 @@ async fn get_thread_bots(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_thread_bots(&id)?))
+}
+
+async fn get_thread_bot_messages(
+    State(state): State<AppState>,
+    Path((id, bot_id)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_direct_bot_messages(&id, &bot_id)?))
+}
+
+async fn post_thread_bot_message(
+    State(state): State<AppState>,
+    Path((id, bot_id)): Path<(String, String)>,
+    ApiJson(body): ApiJson<wire::DirectBotMessageRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .crew_send_direct_bot_message(&id, &bot_id, &body)
+            .await?,
+    ))
 }
 
 async fn post_thread_channel(

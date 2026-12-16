@@ -753,6 +753,32 @@ describe("App against the mock API", () => {
     expect(screen.getByRole("button", { name: "Save API key" })).toBeDisabled();
   });
 
+  it("keeps Settings open and returns focus when Escape leaves a provider sub-view", async () => {
+    const user = userEvent.setup();
+    go("#/settings/providers");
+    render(<App />);
+    // Add provider: keyboard activation moves focus to its first field; Escape returns to the
+    // trigger and leaves Settings open instead of closing to the home composer.
+    const add = await screen.findByRole("button", { name: "Add provider" });
+    add.focus();
+    await user.keyboard("{Enter}");
+    const search = await screen.findByLabelText("Search providers");
+    await waitFor(() => expect(search).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus());
+    expect(window.location.hash).toBe("#/settings/providers");
+
+    // A provider row: its detail heading takes focus; Escape returns to the row trigger.
+    const codex = await screen.findByRole("button", { name: "Codex" });
+    codex.focus();
+    await user.keyboard("{Enter}");
+    const heading = await screen.findByRole("heading", { name: "Codex" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Codex" })).toHaveFocus());
+    expect(window.location.hash).toBe("#/settings/providers");
+  });
+
   it("shows the thread activity surface with real data only", async () => {
     go("#/threads/t-approval");
     window.matchMedia = ((query: string) => ({
