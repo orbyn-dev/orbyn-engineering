@@ -413,7 +413,7 @@
 }
 .pw-step-ico-not_checked {
   border-style: dashed;
-  color: var(--color-faint);
+  color: var(--color-muted);
 }
 .pw-step-body {
   flex: 1;
