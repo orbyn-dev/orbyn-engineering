@@ -475,7 +475,7 @@ async fn launch_stages_masked_text_and_passes_images_natively_only_to_an_image_e
         .config
         .data_dir
         .join("crew/worker-attachments")
-        .join(&sent.message.task_id.clone().unwrap_or_default());
+        .join(sent.message.task_id.clone().unwrap_or_default());
     let copy_name = std::fs::read_dir(&worker_dir)
         .unwrap()
         .filter_map(Result::ok)
