@@ -6,6 +6,7 @@ import { installMockFetch, setViewportWidth } from "../../test-support";
 import { SettingsPage } from "./SettingsPage";
 
 beforeEach(() => {
+  vi.unstubAllGlobals();
   installMockFetch();
   window.location.hash = "";
   Element.prototype.scrollIntoView = vi.fn();
@@ -23,8 +24,38 @@ function observeWidth(width: number) {
   vi.stubGlobal("ResizeObserver", Measured);
 }
 
+describe("the wide settings panel", () => {
+  it("lists every page under its group heading, and the pages outside Settings after them", async () => {
+    render(<SettingsPage section="chat" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    const listed = within(nav).getAllByRole("group").map((group) => [
+      document.getElementById(group.getAttribute("aria-labelledby")!)?.textContent,
+      within(group).getAllByRole("link").map((link) => link.textContent),
+    ]);
+    // Crew and Account stay out until the service says they are on.
+    expect(listed).toEqual([
+      ["General", ["Overview", "Appearance", "Keybindings", "About"]],
+      ["Chat & Code", ["Chat", "Threads", "Diffs & pull requests", "Archive"]],
+      ["Projects", ["Projects", "Source control", "Worktrees", "Skills", "Memory"]],
+      ["Crew & automation", ["Schedule defaults", "Scheduled tasks"]],
+      ["Connections & access", ["Providers", "Connections", "Tools and connectors", "Browser", "Secrets"]],
+      ["Account & usage", ["Maintenance", "Labs", "Usage"]],
+    ]);
+    expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat"]);
+    expect(within(nav).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
+    expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
+  });
+
+  it("marks the parent page while one of its sub-pages is open", async () => {
+    render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("Appearance");
+  });
+});
+
 describe("the phone settings chip row (pb-k55-chips)", () => {
   it("reveals the chip that keyboard focus reaches, not only the open page", async () => {
+    observeWidth(390);
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     const last = within(nav).getByRole("link", { name: "Account & usage" });
@@ -37,6 +68,7 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
   });
 
   it("shows the six groups and the current group’s pages without mixing in history", async () => {
+    observeWidth(390);
     render(<SettingsPage section="chat" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
@@ -50,6 +82,7 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
   });
 
   it("opens Providers from Connections & access and keeps the Connections deep link", async () => {
+    observeWidth(390);
     render(<SettingsPage section="connections" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getByRole("link", { name: "Connections & access" })).toHaveAttribute("href", "#/settings/providers");

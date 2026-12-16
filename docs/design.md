@@ -226,17 +226,20 @@ Files id saved before it is dropped. Choosing a Crew view opens or focuses the C
 ## Settings
 
 The [Settings frame](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html#eng2-settings)
-keeps Settings in the main area of the app. Its search field stays above six groups.
-At 640px and below, the same links form a scrolling strip.
+keeps Settings in the main area of the app. Its side panel is 248px wide (224px on a small window): Back, the
+search field, then every page under its group heading, so no page is behind a tab. Headings are 12px medium and muted;
+rows are 29px with 14px text (`--text-panel`) and a 16px icon, and no two pages share an icon. Pages outside Settings
+end their group with an arrow. The list scrolls on its own when the window is short.
+At 640px and below, the six groups form a scrolling strip and the open group's pages sit above its settings.
 
-| Group | Pages in order |
-| --- | --- |
-| App & account | General, Account, Appearance, Keybindings, About |
-| Chat & history | Chat, Threads, Archive |
-| Projects & code review | Projects, Source control, Diffs & pull requests, Worktrees |
-| Agents & automation | Providers, Crew, Scheduled tasks |
-| Connections & access | Connections, Tools and connectors, Browser, Secrets |
-| Maintenance & experiments | Maintenance, Labs |
+| Group | Pages in order | Outside Settings |
+| --- | --- | --- |
+| General | Overview, Appearance, Keybindings, About | |
+| Chat & Code | Chat, Threads, Diffs & pull requests | Archive |
+| Projects | Projects, Source control, Worktrees | Skills, Memory |
+| Crew & automation | Crew, Schedule defaults | Scheduled tasks |
+| Connections & access | Providers, Connections, Tools and connectors, Browser, Secrets | |
+| Account & usage | Account, Maintenance, Labs | Usage |
 
 Account requires the sign-in gate. Crew requires Crew Preview. Search uses the same
 gates and respects device and permission availability. An unavailable page opens
