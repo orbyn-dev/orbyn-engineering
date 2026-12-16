@@ -5,6 +5,8 @@ mod app_update;
 mod browser;
 mod child_env;
 mod chrome;
+mod computer_overlay;
+mod computer_safety;
 mod core_process;
 mod desktop_origin;
 mod engine_host;
@@ -415,8 +417,8 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         .app
         .windows
         .first()
-        .ok_or(tauri::Error::WindowNotFound)?
-        .clone();
+        .cloned()
+        .ok_or(tauri::Error::WindowNotFound)?;
     config.url = tauri::WebviewUrl::External(desktop_origin::startup());
     let builder = WebviewWindowBuilder::from_config(app, &config)?
         .on_page_load(window_actions::quit::page_load);
@@ -453,13 +455,8 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
 
 fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Orbyn Engineering", true, None::<&str>)?;
-    let launcher = MenuItem::with_id(
-        app,
-        "open-quick-launcher",
-        "Open quick launcher",
-        true,
-        None::<&str>,
-    )?;
+    let launcher_id = "open-quick-launcher";
+    let launcher = MenuItem::with_id(app, launcher_id, "Open quick launcher", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &launcher, &quit])?;
     let mut tray = TrayIconBuilder::with_id(activity::TRAY)
@@ -580,9 +577,11 @@ fn main() {
         .manage(activity::KeepAwake::default())
         .manage(menu::QuitItem::default())
         .manage(window_actions::quit::Guard::default())
+        .manage(computer_overlay::DesktopDrawingOverlay::default())
+        .manage(computer_safety::ComputerSafety::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme, computer_overlay::computer_overlay_dispatch, computer_overlay::computer_overlay_clear, computer_overlay::computer_overlay_set_mode, computer_overlay::computer_overlay_state, computer_safety::computer_safety_start, computer_safety::computer_safety_stop, computer_safety::computer_safety_status, computer_safety::computer_safety_panic_stop, computer_safety::computer_permissions_status, computer_safety::computer_permissions_open_pane, computer_safety::computer_permissions_start_poll, computer_safety::computer_permissions_stop_poll])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -658,6 +657,7 @@ fn main() {
             ..
         } => window_actions::quit::intercept(app, api),
         RunEvent::Exit => {
+            computer_safety::shutdown(app);
             app_update::shutdown(app);
             browser::shutdown();
             app.state::<activity::KeepAwake>().set(false);
