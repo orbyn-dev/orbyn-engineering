@@ -214,6 +214,7 @@ fn open_write_db(path: &Path) -> Result<(Connection, Option<orbyn_contracts::Dat
     }
     let mut write = connect(path)?;
     refuse_newer(&write)?;
+    check_crew_history(&write)?;
     configure_wal(&write)?;
     let upgrade = migrate(&mut write)?;
     Ok((write, upgrade))
@@ -260,15 +261,11 @@ fn refuse_newer(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Counterexamples first shipped under provisional migration 128, but 128 is claimed by other
-/// open stacks too: Next-Gen continuity (`crew_worker_checkpoints`, 128–131) and PR #3501's usage
-/// stack (`usage_requests`, 128–130). Counterexamples owns provisional 132. When an existing
-/// database recorded our four tables under 128, has no 132 row yet and no known foreign 128
-/// table, move that ledger row to 132 before applying migrations: our tables stay (`IF NOT
-/// EXISTS`) and the 128 slot can apply another stack later without being skipped. Never delete a
-/// 128 row when 132 is already recorded or a foreign owner is present: that would re-run the
-/// other stack's non-idempotent migration (for example `CREATE TABLE usage_requests`).
-fn reconcile_counterexample_migration(conn: &Connection) -> Result<()> {
+// The usage and Crew previews both recorded 128–131. A number alone cannot
+// establish which SQL ran. Reject an incompatible ledger before enabling WAL,
+// then recheck under the writer lock before applying any of this window.
+// The only movable row is a complete legacy Counterexamples-only 128.
+fn check_crew_history(conn: &Connection) -> Result<bool> {
     let has = |name: &str| -> Result<bool> {
         Ok(conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
@@ -276,38 +273,56 @@ fn reconcile_counterexample_migration(conn: &Connection) -> Result<()> {
             |row| row.get(0),
         )?)
     };
-    if !has("schema_migrations")? || !has("crew_counterexample_scenarios")? {
-        return Ok(());
+    if !has("schema_migrations")? {
+        return Ok(false);
     }
-    // Known 128 owners: Next-Gen continuity (`crew_worker_checkpoints`) and the usage stack
-    // (`usage_requests`). If either is present, 128 is not ours to move.
-    if has("crew_worker_checkpoints")? || has("usage_requests")? {
-        return Ok(());
+    let recorded = |version: i64| -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?1)",
+            [version],
+            |row| row.get(0),
+        )?)
+    };
+    let legacy = recorded(128)?
+        && !has("usage_requests")?
+        && !has("crew_worker_checkpoints")?
+        && !recorded(129)?
+        && !recorded(130)?
+        && !recorded(131)?
+        && !recorded(132)?
+        && !recorded(133)?
+        && has("crew_counterexample_scenarios")?
+        && has("crew_counterexample_runs")?
+        && has("crew_counterexample_findings")?
+        && has("crew_counterexample_comparisons")?;
+    if recorded(133)? && (!recorded(130)? || !recorded(132)?) {
+        return Err(CoreError::Internal(
+            "Crew migration 133 requires migrations 130 and 132.".into(),
+        ));
     }
-    let legacy: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 128)",
-        [],
-        |row| row.get(0),
-    )?;
-    if !legacy {
-        return Ok(());
+    for (version, table) in [
+        (128, "crew_worker_checkpoints"),
+        (128, "crew_provider_holds"),
+        (128, "crew_fallback_policies"),
+        (129, "crew_always_on_observations"),
+        (129, "crew_runner_leases"),
+        (129, "crew_role_grants"),
+        (129, "crew_role_workspaces"),
+        (130, "crew_reality_runs"),
+        (130, "crew_reality_candidates"),
+        (131, "crew_routine_chains"),
+        (131, "crew_routine_receipts"),
+        (131, "crew_feature_health"),
+    ] {
+        if has(table)? != (recorded(version)? && !legacy) {
+            return Err(CoreError::Internal(format!(
+                "Incompatible Crew migration {version}. Open this database with its original build."
+            )));
+        }
     }
-    // Never delete or re-label 128 when 132 is already recorded: the 128 row may belong to a
-    // foreign stack that shares this number, and re-applying that migration would fail.
-    let already_132: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 132)",
-        [],
-        |row| row.get(0),
-    )?;
-    if already_132 {
-        return Ok(());
-    }
-    conn.execute(
-        "UPDATE schema_migrations SET version = 132 WHERE version = 128",
-        [],
-    )?;
-    Ok(())
+    Ok(legacy)
 }
+
 /// Applies every missing migration and reports an upgrade of an existing database:
 /// the highest version it held before and after. A database with no recorded
 /// version, which this start creates, is not an upgrade.
@@ -318,7 +333,7 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
             applied_at TEXT NOT NULL
         )",
     )?;
-    reconcile_counterexample_migration(conn)?;
+    check_crew_history(conn)?;
     let version = |conn: &Connection| -> Result<i64> {
         Ok(conn.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -327,13 +342,21 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
         )?)
     };
     let before = version(conn)?;
-    // Never publish a partial replacement of the preview numbering. Every
-    // migration outside this collision window keeps its own transaction.
+    // Each collision window is atomic. In particular, roll back a legacy
+    // 128 relabel if any of the Crew or Counterexamples migrations fail.
+    let crew_window = 128..=133;
     for group in migrations::MIGRATIONS.chunk_by(|(left, _), (right, _)| {
-        plan_preview_upgrade::WINDOW.contains(left) && plan_preview_upgrade::WINDOW.contains(right)
+        (plan_preview_upgrade::WINDOW.contains(left) && plan_preview_upgrade::WINDOW.contains(right))
+            || (crew_window.contains(left) && crew_window.contains(right))
     }) {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for (version, sql) in group {
+            if version == crew_window.start() && check_crew_history(&tx)? {
+                tx.execute(
+                    "UPDATE schema_migrations SET version = 132 WHERE version = 128",
+                    [],
+                )?;
+            }
             if version == plan_preview_upgrade::WINDOW.start() {
                 plan_preview_upgrade::align(&tx)?;
             }

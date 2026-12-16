@@ -1,7 +1,7 @@
 //! Counterexamples migrations 132 (records) and 133 (Reality evidence) plus legacy/foreign 128
 //! protection. 128 is claimed by more than one open stack (Next-Gen continuity 128–131; PR #3501
-//! usage 128–130), so each test constructs its pre-state explicitly; they pass standalone and on
-//! an integrated base.
+//! usage stack 128–131), so each test constructs its pre-state explicitly; incompatible owners must be rejected
+//! before any migration runs.
 
 use super::*;
 
@@ -228,7 +228,7 @@ fn foreign_usage_128_without_132_is_not_stolen_and_132_133_apply() {
 fn usage_128_without_next_gen_markers_is_not_stolen_on_an_integrated_base() {
     // A valid 1..127 database carrying the PR #3501 usage table at 128 (no Next-Gen marker)
     // plus Counterexamples tables. Reconcile must leave 128 alone because usage_requests owns it,
-    // then apply Counterexamples 132–133 and any Next-Gen migrations the base provides.
+    // then refuse to run on the incompatible schema before changing anything.
     let dir = TempDir::new();
     let path = dir.path().join("usage-no-nextgen.sqlite3");
     {
@@ -262,13 +262,72 @@ fn usage_128_without_next_gen_markers_is_not_stolen_on_an_integrated_base() {
         )
         .unwrap();
         assert!(!has_table(&conn, "crew_worker_checkpoints"));
+        // Model the same collision through the deliverables preview at 131.
+        conn.execute_batch(
+            "CREATE TABLE crew_direct_messages (id TEXT PRIMARY KEY);
+             CREATE TABLE crew_deliverables (id TEXT PRIMARY KEY);
+             INSERT INTO schema_migrations VALUES (129, 'messages'), (130, 'partial-read'),
+                 (131, 'deliverables');",
+        )
+        .unwrap();
     }
-    let reopened = Store::open(&path, "epoch-a").unwrap();
-    let versions = recorded_versions(&reopened);
-    assert!(versions.contains(&128), "the usage 128 row stays");
-    assert!(versions.contains(&132) && versions.contains(&133));
-    assert!(has_table(&reopened.reader(), "usage_requests"));
-    for table in COUNTEREXAMPLE_TABLES {
-        assert!(has_table(&reopened.reader(), table));
+    for _ in 0..2 {
+        let error = Store::open(&path, "epoch-a").err().expect("usage owns 128");
+        assert!(error.to_string().contains("Incompatible Crew migration 128"));
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        assert!(has_table(&conn, "usage_requests"));
+        assert!(!has_table(&conn, "crew_worker_checkpoints"));
+        assert!(has_table(&conn, "crew_counterexample_scenarios"));
+        assert!(!has_table(&conn, "crew_counterexample_reality_bindings"));
+        let owner: String = conn
+            .query_row(
+                "SELECT applied_at FROM schema_migrations WHERE version = 128",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(owner, "usage-stack");
+        let latest: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(latest, 131);
+    }
+}
+
+#[test]
+fn foreign_crew_window_or_missing_reality_parent_fails_before_writes() {
+    for (version, missing) in [
+        (128, "crew_worker_checkpoints"),
+        (129, "crew_runner_leases"),
+        (130, "crew_reality_runs"),
+        (131, "crew_feature_health"),
+    ] {
+        let dir = TempDir::new();
+        let path = dir.path().join("collision.sqlite3");
+        drop(Store::open(&path, "epoch-a").unwrap());
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "DROP TABLE {missing};
+             CREATE TABLE usage_requests (id TEXT PRIMARY KEY);
+             INSERT INTO usage_requests VALUES ('kept');"
+        ))
+        .unwrap();
+        let data_version = || {
+            conn.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let before = data_version();
+        let error = Store::open(&path, "epoch-b").err().expect("foreign owner");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("Incompatible Crew migration {version}"))
+        );
+        assert_eq!(data_version(), before);
+        assert!(!has_table(&conn, missing));
+        let kept: String = conn
+            .query_row("SELECT id FROM usage_requests", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, "kept");
     }
 }

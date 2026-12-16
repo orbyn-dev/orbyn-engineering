@@ -426,20 +426,9 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 #[test]
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
-    // Counterexamples owns provisional 132–133. Above 127 the known stacks are: standalone only
-    // Counterexamples (132–133); Next-Gen continuity 128–131 plus 132–133 (contiguous); or
-    // PR #3501's usage/direct-message/skill-partial-read 128–130 plus 132–133. The final
-    // numbering is coordinated with those stacks before merging; every combination is accepted.
+    // The Reality binding at 133 depends on the Crew Reality tables at 130.
     assert_eq!(versions.last(), Some(&133));
-    let prior: Vec<i64> = versions.iter().copied().filter(|v| *v <= 127).collect();
-    assert!(prior.windows(2).all(|w| w[1] == w[0] + 1));
-    let tail: Vec<i64> = versions.iter().copied().filter(|v| *v > 127).collect();
-    let contiguous = tail.windows(2).all(|w| w[1] == w[0] + 1);
-    let usage_stack = tail == [128, 129, 130, 132, 133];
-    assert!(
-        contiguous || usage_stack,
-        "unexpected migration tail {tail:?}"
-    );
+    assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS
         .iter()
