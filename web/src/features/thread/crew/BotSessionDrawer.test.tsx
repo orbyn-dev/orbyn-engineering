@@ -77,7 +77,10 @@ describe("Interactive BotSessionPanel", () => {
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     expect(container.querySelector(".crew-drawer-scrim")).toBeNull();
-    expect(within(panel).queryByRole("textbox")).toBeNull();
+    // The direct composer is the pane's own textbox; the recipient is visible before typing.
+    expect(within(panel).getByRole("radio", { name: "Message Builder directly" })).toHaveAttribute("aria-checked", "true");
+    expect(within(panel).getByRole("radio", { name: "Ask Chief about Builder" })).toHaveAttribute("aria-checked", "false");
+    expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", {name: "Ask Chief of Staff"})).toBeDisabled();
     expect(within(panel).queryByRole("button", { name: "Close drawer" })).toBeNull();
 

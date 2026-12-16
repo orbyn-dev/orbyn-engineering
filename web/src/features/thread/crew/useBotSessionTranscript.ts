@@ -4,7 +4,7 @@ import type { Thread, WireThreadEvent } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { arrangeTimeline, runningTools, type TimelineEntry } from "../../../product/timeline/timeline";
-import type { MessageItem, RunSpan, ThreadItem, ThreadLog, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
+import type { MessageItem, PlanStep, RunSpan, ThreadItem, ThreadLog, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { refreshNeedsYou } from "../../crew";
 import { api } from "../api";
 import {
@@ -37,6 +37,12 @@ export interface BotSessionTranscriptState {
   streamStatus: StreamStatus | "idle";
   threadMeta: Thread | null;
   addOptimisticMessage: (text: string) => void;
+  /** The worker's latest reported local plan, in source order; empty when none was reported. */
+  planSteps: readonly PlanStep[];
+  /** The newest assistant text, for an explicit "Quote to Chief" citation. */
+  lastAssistantText: string | null;
+  /** Distinct runs recorded in this worker's own transcript. */
+  turnCount: number;
 }
 
 const MAX_TRANSCRIPT_CACHE_ENTRIES = 32;
@@ -44,6 +50,7 @@ const transcriptCache = new Map<string, ThreadLog>();
 
 const NO_TOOLS: ToolItem[] = [];
 const NO_FALLBACK_TOOLS: BotToolCallItem[] = [];
+const NO_PLAN_STEPS: readonly PlanStep[] = [];
 
 function getCachedTranscript(workerThreadId: string): ThreadLog | undefined {
   const cached = transcriptCache.get(workerThreadId);
@@ -371,6 +378,28 @@ export function useBotSessionTranscript(
     return hasSameError ? null : lastError;
   }, [bot.last_error, timelineItems]);
 
+  // The latest reported worker plan is this bot's own to-do list; it is never merged with the
+  // Chief's plan or the shared task board.
+  const planSteps = useMemo<readonly PlanStep[]>(() => {
+    for (let index = log.items.length - 1; index >= 0; index -= 1) {
+      const item = log.items[index];
+      if (item?.kind === "plan") return item.steps;
+    }
+    return NO_PLAN_STEPS;
+  }, [log.items]);
+
+  const lastAssistantText = useMemo(() => {
+    for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
+      const item = timelineItems[index];
+      if (item?.kind === "message" && item.role !== "user" && item.text.trim().length > 0) {
+        return item.text.trim();
+      }
+    }
+    return null;
+  }, [timelineItems]);
+
+  const turnCount = useMemo(() => Object.keys(log.runs).length, [log.runs]);
+
   return {
     entries,
     runs: log.runs,
@@ -384,5 +413,8 @@ export function useBotSessionTranscript(
     streamStatus,
     threadMeta,
     addOptimisticMessage,
+    planSteps,
+    lastAssistantText,
+    turnCount,
   };
 }

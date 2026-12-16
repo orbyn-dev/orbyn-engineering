@@ -62,6 +62,7 @@ export function useThreadSessionView(threadId: string, refreshToken?: string | n
 
   const refresh = useCallback(() => {
     const requestedThread = threadRef.current;
+    if (!requestedThread) return;
     abortRef.current?.abort();
     const abort = new AbortController();
     abortRef.current = abort;

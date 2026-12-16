@@ -1,9 +1,15 @@
 import { FileDiff, Info, Square } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
+import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { IconButton } from "../../../ui/controls";
+import { Button, IconButton } from "../../../ui/controls";
 import { BotFace, formatCrewModelLabel, toWireProvider, useCrewProfiles } from "../../crew";
+import { addToChiefDraft } from "./direct/chiefDraft";
+import { DirectComposer } from "./direct/DirectComposer";
+import { WorkerStats } from "./direct/WorkerStats";
+import { useThreadSessionView } from "./session/useThreadSessionView";
+import { ToDoDock } from "./todos/ToDoDock";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -37,6 +43,7 @@ export function BotSessionPanel({
   helpers,
   toolCalls,
   onStop,
+  onRefreshBots,
   onViewDiff,
 }: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -50,6 +57,45 @@ export function BotSessionPanel({
   const transcript = useBotSessionTranscript(bot, toolCalls);
 
   const resolvedThreadId = threadId ?? bot.thread_id;
+  const parentId = resolvedThreadId ?? "";
+  const session = useThreadSessionView(parentId);
+
+  // The selected worker's own row and attempt key the direct draft and its statistics.
+  const worker = useMemo(() => {
+    const workers = session.view?.workers ?? [];
+    return workers.find((entry) =>
+      entry.bot_id === bot.bot_id
+      || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)) ?? null;
+  }, [session.view, bot.bot_id, bot.worker_thread_id]);
+  const attemptId = useMemo(() => {
+    const tasks = session.view?.shared_tasks ?? [];
+    for (const task of tasks) {
+      const attempt = [...task.attempts].reverse().find((entry) =>
+        !entry.superseded
+        && (entry.bot_id === bot.bot_id || Boolean(bot.worker_thread_id && entry.worker_thread_id === bot.worker_thread_id)));
+      if (attempt) return attempt.task_id;
+    }
+    return bot.active_task_id ?? null;
+  }, [session.view, bot.bot_id, bot.worker_thread_id, bot.active_task_id]);
+  const canQuote = useWorkspace((state) => {
+    const parent = state.threads[parentId];
+    if (!parent || state.missingThreads[parentId] || parent.project_removed || parent.lifecycle?.archived_at) return false;
+    if (["side", "subagent", "crew"].includes(parent.lifecycle?.relation ?? "")) return false;
+    return parent.project_id === projectId;
+  });
+  const quoteToChief = () => {
+    const assistant = transcript.lastAssistantText;
+    if (!assistant) return;
+    const excerpt = assistant.replace(/\s+/g, " ").trim().slice(0, 120);
+    addToChiefDraft({
+      parentThreadId: parentId,
+      projectId,
+      botName: bot.bot_name,
+      workerThreadId: bot.worker_thread_id,
+      citation: bot.bot_name + " · “" + excerpt + "”",
+    });
+  };
+  const todoSteps = transcript.planSteps.map((step) => ({ text: step.text, status: step.status }));
 
   useEffect(() => {
     setDetailsOpen(false);
@@ -219,9 +265,39 @@ export function BotSessionPanel({
         fallbackError={transcript.fallbackError}
       />
 
-      <AskChief projectId={projectId} threadId={resolvedThreadId} label={bot.bot_name}
-        detail={bot.active_task_id ?? bot.last_summary ?? bot.status_label} sourceId={bot.worker_thread_id}
+      <ToDoDock steps={todoSteps} title="To-dos" />
+
+      <DirectComposer
+        threadId={parentId}
+        projectId={projectId}
+        botId={bot.bot_id}
+        botName={bot.bot_name}
+        botState={bot.state}
+        hasSession={Boolean(bot.worker_thread_id || worker?.worker_thread_id)}
+        workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
+        attemptId={attemptId}
+        onStop={onStop}
+        onRefreshBots={onRefreshBots}
+        onSent={transcript.addOptimisticMessage}
       />
+
+      <WorkerStats
+        botName={bot.bot_name}
+        worker={worker}
+        fallbackContextPercent={contextPercent ?? bot.context_percent ?? null}
+        turns={transcript.turnCount}
+      />
+
+      <div className="crew-direct-footer-actions">
+        {transcript.lastAssistantText ? (
+          <Button small tone="quiet" disabled={!canQuote} title={canQuote ? "Quote the latest reply in your Chief draft" : "Parent chat unavailable"} onClick={quoteToChief}>
+            Quote to Chief
+          </Button>
+        ) : null}
+        <AskChief projectId={projectId} threadId={resolvedThreadId} label={bot.bot_name}
+          detail={bot.active_task_id ?? bot.last_summary ?? bot.status_label} sourceId={bot.worker_thread_id}
+        />
+      </div>
     </div>
   );
 }
