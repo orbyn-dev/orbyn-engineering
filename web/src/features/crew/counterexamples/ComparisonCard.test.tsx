@@ -51,6 +51,7 @@ const passVersion = (variant: "base" | "a" | "b" | "combined", label: string, ca
 });
 
 const baseComparison: CounterexampleComparison = {
+  elapsedMs: 1200,
   id: "c1",
   projectId: "p1",
   scenarioId: "s1",
