@@ -77,7 +77,7 @@ fn visible_frame(sample: &Sample) -> VisibleFrame {
     }
 }
 
-fn first_difference(
+pub(super) fn first_difference(
     first: &[VisibleFrame],
     second: &[VisibleFrame],
 ) -> Option<ObservableDifference> {

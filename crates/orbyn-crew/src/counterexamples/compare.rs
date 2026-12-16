@@ -14,7 +14,7 @@ use super::judge::{Observation, ScheduleResult, Verdict, judge};
 use super::scenario::ScenarioSpec;
 use super::shrink::Confidence;
 use super::trace::{
-    MAX_DECISION_FRAMES, ObservableDifference, Trace, VisibleFrame, first_difference, visible_trace,
+    MAX_DECISION_FRAMES, ObservableDifference, Trace, first_difference, visible_trace,
 };
 
 /// At most four relevant pairs are ever selected for one comparison run.

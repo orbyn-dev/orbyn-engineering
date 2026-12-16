@@ -134,12 +134,12 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (125, sql!("threads/session_plan_continuations.sql")),
     (126, sql!("threads/step_watches.sql")),
     (127, sql!("private_security_reviews.sql")),
-    (128, sql!("crew_planning/crew_counterexamples.sql")),
+    // 128–131 are Next-Gen's; 132 is provisional for Counterexamples (`db::migrate` repairs legacy 128).
+    (132, sql!("crew_planning/crew_counterexamples.sql")),
 ];
 
 // What each install, update and removal of an engine did: when, whether it worked, why not, the
-// command shown to a person and the installer's last lines (already redacted). Bounded per engine
-// by the writer, which keeps the newest twenty. Nothing here is secret.
+// command shown to a person and the installer's last lines (redacted); the writer keeps twenty.
 const ENGINE_INSTALLS: &str = r#"
 CREATE TABLE engine_installs (
     id TEXT PRIMARY KEY,
