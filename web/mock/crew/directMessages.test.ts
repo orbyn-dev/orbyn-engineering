@@ -215,7 +215,7 @@ describe("mock direct bot messages", () => {
       [sendBody({ reply_to_task_id: "task-1" }), 400, "invalid_input"],
       [sendBody({ permission_mode: "full_access" }), 400, "invalid_input"],
       [sendBody({ project_id: "" }), 400, "invalid_input"],
-      [sendBody({ attachment_ids: ["unknown-attachment"] }), 400, "invalid_input"],
+      [sendBody({ attachment_ids: ["unknown-attachment"] }), 400, "invalid_request"],
     ] as const) {
       const refused = call("POST", messagesPath(), body);
       expect(refused.status).toBe(status);

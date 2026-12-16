@@ -14,7 +14,7 @@ import { deliverableCountSummary, deliverableOutlineOf } from "../deliverables/d
 import { ContextEvidenceView } from "../explain/ContextEvidenceView";
 import { contextEvidenceFromSession } from "../explain/contextEvidence";
 import { JobSection } from "./JobSection";
-import { NoticeSection, RecoverySection } from "./NoticeSection";
+import { MonitoringRecordSection, NoticeSection, RecoverySection } from "./NoticeSection";
 import {
   JOBS_ACTIVE,
   TASKS_ACTIVE,
@@ -34,6 +34,7 @@ import {
   environmentRows,
 } from "./sessionRows";
 import type { SectionKey } from "./sessionTypes";
+import { sessionMonitoringOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
 import { useThreadSessionView } from "./useThreadSessionView";
 import { WorkerSection } from "./WorkerSection";
@@ -94,6 +95,8 @@ function FoldControl({
  */
 export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; goal: CrewGoal | null; refreshToken?: string | number }) {
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
+  // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
+  const monitoringRecords = sessionMonitoringOf((view as (typeof view & { monitoring?: unknown }) | null)?.monitoring);
   const openPanelTab = useUi((state) => state.openPanelTab);
   const closePanel = useUi((state) => state.closePanel);
   const threadTasks = useThreadLogs((state) => state.logs[thread.id]?.backgroundTasks ?? EMPTY_TASKS);
@@ -322,6 +325,12 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
             {noticeCopies.length > 0 ? (
               <SpSection label="Monitoring notices" count={String(noticeCopies.length)}>
                 <NoticeSection notices={noticeCopies} onOpenBot={openBot} />
+              </SpSection>
+            ) : null}
+
+            {monitoringRecords.length > 0 ? (
+              <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
+                <MonitoringRecordSection records={monitoringRecords} />
               </SpSection>
             ) : null}
 

@@ -16,6 +16,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.timers.clear();
     ctx.scenario = next;
     ctx.queued = [];
+    ctx.uploadedAttachments = [];
     resetProviderWorkspaceState(ctx, next);
     resetProviderSetupState(ctx, next);
     ctx.accountMock.reset(next === "account");
@@ -168,7 +169,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     if (next === "crew-invoice") seedInvoicePlan(ctx.sessionPlans);
     // Round-16 monitoring sample: a delivered + cleared Chief notice record on t-done's log
     // (context.injection monitoring source + crew.monitoring delivery record).
-    if ((next === "crew" || next === "crew-goals" || next === "crew-invoice") && ctx.logs["t-done"]) {
+    if ((next === "crew" || next === "crew-goals") && ctx.logs["t-done"]) {
       ctx.logs["t-done"] = appendMonitoringSample(ctx.logs["t-done"]!, "t-done");
     }
     ctx.managed = fixtures.workspaceStatus(ctx.projects);

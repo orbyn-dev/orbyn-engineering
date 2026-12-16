@@ -5,11 +5,14 @@ import type { WireThreadEvent } from "../../src/api/types.ts";
 
 export const MONITORING_BLOCK_DIGEST = "9f2c4d8a1b3e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8";
 export const MONITORING_BLOCK_BYTES = 123;
-const NOTE = "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used it.";
-const RECORD_NOTE = "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; a monitoring notice never starts work beyond the wake that already happened. Recorded delivery does not prove the model used or acted on it.";
+export const MONITORING_SAMPLE_AT = new Date(2026, 11, 16, 10, 40, 0).toISOString();
+export const MONITORING_DELIVERY_NOTE = "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used it.";
+export const MONITORING_RECORD_NOTE = "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; a monitoring notice never starts work beyond the wake that already happened. Recorded delivery does not prove the model used or acted on it.";
+const NOTE = MONITORING_DELIVERY_NOTE;
+const RECORD_NOTE = MONITORING_RECORD_NOTE;
 
 /** The delivered and cleared entries of the sample record: one quiet-worker notice delivered, one verification notice cleared. */
-export function monitoringSampleEntries(at: string) {
+export function monitoringSampleEntries(at: string = MONITORING_SAMPLE_AT) {
   return {
     delivered: [{
       key: "monitor:stuck_quiet:build:resume-report",
@@ -33,7 +36,7 @@ export function appendMonitoringSample(events: readonly WireThreadEvent[], threa
   if (events.length === 0) return [...events];
   const last = events[events.length - 1]!;
   const seq = events.reduce((max, event) => Math.max(max, event.seq), 0);
-  const at = new Date((Date.parse(last.ts) || Date.now()) + 2000).toISOString();
+  const at = MONITORING_SAMPLE_AT;
   const runId = last.run_id || "run";
   const { delivered, cleared } = monitoringSampleEntries(at);
   const injection: WireThreadEvent = {
