@@ -200,6 +200,59 @@ impl Store {
         })
     }
 
+    /// Bumps one direct message's `updated_at` without changing its acknowledged state, so a
+    /// server-confirmed edit can supersede a polled copy; a message that vanished is `NotFound`.
+    pub fn touch_direct_bot_message(&self, id: &str) -> Result<DirectBotMessage> {
+        self.commit(|tx, _| {
+            let changed = tx.execute(
+                "UPDATE crew_direct_messages SET updated_at = ?2 WHERE id = ?1",
+                params![id, now()],
+            )?;
+            if changed != 1 {
+                return Err(CoreError::NotFound(format!("direct message {id}")));
+            }
+            read_one(tx, id)
+        })
+    }
+
+    /// Every direct message still waiting to be delivered (`queued` or `accepted`), oldest first,
+    /// optionally for one parent thread. Used to settle rows whose queue item is gone after a stop,
+    /// archive or restart so a stuck `queued` row is never left for edit/remove to trip over.
+    pub fn pending_direct_bot_messages(
+        &self,
+        thread_id: Option<&str>,
+    ) -> Result<Vec<DirectBotMessage>> {
+        let conn = self.reader();
+        let mut rows = match thread_id {
+            Some(thread_id) => {
+                let mut statement = conn.prepare_cached(&format!(
+                    "SELECT {COLUMNS} FROM crew_direct_messages
+                     WHERE parent_thread_id = ?1 AND status IN ('queued', 'accepted')
+                     ORDER BY created_at ASC, rowid ASC LIMIT ?2"
+                ))?;
+                statement
+                    .query_map(params![thread_id, DIRECT_MESSAGES_LIMIT], row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            }
+            None => {
+                let mut statement = conn.prepare_cached(&format!(
+                    "SELECT {COLUMNS} FROM crew_direct_messages
+                     WHERE status IN ('queued', 'accepted')
+                     ORDER BY created_at ASC, rowid ASC LIMIT ?1"
+                ))?;
+                statement
+                    .query_map(params![DIRECT_MESSAGES_LIMIT], row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            }
+        };
+        rows.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        Ok(rows)
+    }
+
     /// Acknowledges every direct message still waiting on `task_id`, in the forward direction only:
     /// a later stale acknowledgment never overwrites a delivered or declined record.
     pub fn ack_direct_bot_messages_for_task(

@@ -1,4 +1,7 @@
 mod queue;
+mod reconcile;
+
+pub(crate) use reconcile::settle_after_restart;
 
 use std::sync::Arc;
 

@@ -257,9 +257,9 @@ impl BotDrainScheduler {
         if let Some(store) = &self.store
             && !store.update_crew_bot_queue_item(&updated)?
         {
-            return Err(CoreError::CrewTaskBusy(
-                "the queued task is no longer waiting in the store".into(),
-            ));
+            // The in-memory item is still waiting but its persisted row is gone (a partial
+            // removal/crash): report it as no longer waiting, never as already started.
+            return Err(CoreError::NotFound(format!("queued task {task_id}")));
         }
         session.queue[index] = updated;
         Ok(vec![session.snapshot()])

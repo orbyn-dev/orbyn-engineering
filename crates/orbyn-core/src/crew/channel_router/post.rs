@@ -161,6 +161,7 @@ impl ThreadChannelService {
                     && let Some((task_id, bot_id, bots)) = self.resume_paused_task(
                         thread_id,
                         profile,
+                        global,
                         recorded_mode,
                         Some(&found_bot_id),
                     )?
@@ -255,8 +256,13 @@ impl ThreadChannelService {
                 })?;
 
             if is_continue_command(&request.text)
-                && let Some((task_id, bot_id, bots)) =
-                    self.resume_paused_task(thread_id, profile, recorded_mode, Some(&cfg.id))?
+                && let Some((task_id, bot_id, bots)) = self.resume_paused_task(
+                    thread_id,
+                    profile,
+                    global,
+                    recorded_mode,
+                    Some(&cfg.id),
+                )?
             {
                 let state = self.thread_bots(thread_id).state;
                 self.emit(thread_id, state, bots.clone());
@@ -293,7 +299,7 @@ impl ThreadChannelService {
         // 2. DeterministicFirst: "continue" / "resume" (0 LLM calls).
         if is_continue_command(&request.text)
             && let Some((task_id, bot_id, bots)) =
-                self.resume_paused_task(thread_id, profile, recorded_mode, None)?
+                self.resume_paused_task(thread_id, profile, global, recorded_mode, None)?
         {
             let state = self.thread_bots(thread_id).state;
             self.emit(thread_id, state, bots.clone());

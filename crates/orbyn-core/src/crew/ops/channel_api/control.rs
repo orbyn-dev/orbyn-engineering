@@ -125,9 +125,11 @@ impl Core {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(failed_bot_id);
+        let global = crew_store.global_settings()?;
         let target_bot = profile
             .roster
             .iter()
+            .chain(global.default_roster.iter())
             .find(|b| b.enabled && bot_matches_identifier(b, target_needle))
             .ok_or_else(|| {
                 CoreError::Invalid(format!(

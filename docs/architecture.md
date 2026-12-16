@@ -527,6 +527,19 @@ instead of being dropped. The same three routes exist for the global default ros
 `default_roster`; the record and mirror are written in one transaction against the whole-settings
 blob). All of them require Crew Preview and answer `404` for an unknown project or bot.
 
+A project with no project-scope record for a bot inherits the global default-roster record for
+that bot (`crew_selection` subject `global`), so project > global > legacy: a project record
+(with its legacy-rollback rule) wins over a global record, a global record applies without
+comparing the project copy's legacy fields, and only with neither record do the legacy fields
+migrate. The resolved record's model, effort and options (for example a service tier) are what a
+run sends: drain forwards them to the engine launch, clears options a previous turn left on a
+reused worker, and resolves direct-bot, retry/continue/resume, goal and delegated runs through
+the same resolver. A new Chief thread resolves its first-run selection through the same
+project > global > legacy precedence and forwards the record's options; an ambiguous record holds
+thread creation with a plain reason. An unoffered effort or a stale model holds the run as
+`fail_acquiring` (or refuses the new thread) and is never silently swapped. Background/scheduled
+Crew starts select through the Crew protocol router, not through a roster bot record.
+
 After a busy resume, only an explicit choice retries the failed run. The
 local recovery route checks the latest failed run, saved session and event
 sequence again at admission. It uses that run's stored prompt, attachments
@@ -3856,6 +3869,16 @@ whose item already started is refused with `409 task_busy`; a started turn is ne
 stays on the existing steer/stop controls. Unknown, other-bot or other-thread messages answer
 `404`. Parking a queued message is not offered: the scheduler has no queue-held pause state. A
 removed row may be retried through `POST` with the same client message id.
+
+**Stopped or interrupted direct messages settle honestly.** Stop Bot, Stop All, thread archive and
+startup reconciliation settle a `queued` direct message whose scheduler item is gone as `declined`
+with a plain reason (for example `Stopped before this message started.`, `Stopped all bots before
+this message started.`, `Archived before this message started.` or `Interrupted before this
+message started.`) and an `accepted` row whose run never confirmed as `uncertain`; delivered rows
+keep their state and live waiting or active items are left alone. A queued row whose persisted
+queue row vanished is reported as no longer waiting (never as already started) and `DELETE` clears
+it as removed. `PATCH` bumps `updated_at` without changing the acknowledged state, and the
+direct-message merge drops a stale `queued_text` when the confirmed copy omits it.
 
 **Session view.** `GET /api/crew/threads/{id}/session` (`Local`, read only) returns one
 thread-scoped record in the panel's fixed order: Environment, Workers, Shared tasks, Background

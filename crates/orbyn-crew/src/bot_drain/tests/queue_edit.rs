@@ -220,12 +220,14 @@ fn store_backed_edit_and_remove_rewrite_the_persisted_queue_row() {
         vec!["t-1"]
     );
 
-    // A row that vanished from the store (already started or cleaned up) cannot be edited.
+    // A row that vanished from the store (a partial removal/crash) cannot be edited and is
+    // reported as no longer waiting, never as already started.
     store.remove_crew_bot_queue_item("t-1").unwrap();
-    assert!(busy(
+    assert!(matches!(
         sched
             .edit_queued_prompt("th-1", "builder", "t-1", "lost row")
-            .unwrap_err()
+            .unwrap_err(),
+        CoreError::NotFound(_)
     ));
     assert_eq!(
         sched
