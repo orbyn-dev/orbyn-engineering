@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use super::SpawnSecret;
 use super::backend::{self, Failure, SecretBackend};
-use super::{ConnectionBindings, binding_allows, default_connection_binding_service};
 use super::env_sets::{KeyProblem, MAX_VALUE_BYTES, check_key_name};
+use super::{ConnectionBindings, binding_allows, default_connection_binding_service};
 use crate::agents::engines::instances::valid_instance_id;
 
 /// The keychain service of a development or unsigned build.

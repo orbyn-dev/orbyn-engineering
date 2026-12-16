@@ -68,7 +68,10 @@ pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
             }
         }
     }
-    let preserved_fields = object.keys().filter(|key| !MANAGED.contains(&key.as_str())).count();
+    let preserved_fields = object
+        .keys()
+        .filter(|key| !MANAGED.contains(&key.as_str()))
+        .count();
     Ok(Snapshot {
         profile: base.clone(),
         base,
@@ -78,9 +81,7 @@ pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
 
 pub(crate) fn check_edit(key: &str, value: Option<&str>) -> Result<(), String> {
     if !MANAGED.contains(&key) {
-        return Err(format!(
-            "Orbyn does not edit `{key}` in Claude's settings."
-        ));
+        return Err(format!("Orbyn does not edit `{key}` in Claude's settings."));
     }
     let Some(value) = value else {
         return Ok(());

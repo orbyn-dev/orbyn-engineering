@@ -74,12 +74,12 @@ fn keychain_error(failure: Failure) -> CoreError {
 
 fn secret_error(error: InstanceSecretError) -> CoreError {
     let (status, code, message) = match error {
-        InstanceSecretError::InvalidInstanceId => (
-            400,
-            "invalid_instance_id",
-            "Invalid provider instance id.",
-        ),
-        InstanceSecretError::InvalidKey => (400, "invalid_key", "Invalid environment variable name."),
+        InstanceSecretError::InvalidInstanceId => {
+            (400, "invalid_instance_id", "Invalid provider instance id.")
+        }
+        InstanceSecretError::InvalidKey => {
+            (400, "invalid_key", "Invalid environment variable name.")
+        }
         InstanceSecretError::RefusedKey => (
             400,
             "refused_key",
@@ -126,11 +126,7 @@ fn credential_error(error: CredentialError) -> CoreError {
             "not_found",
             "This engine does not keep a router token.",
         ),
-        CredentialError::Off => (
-            409,
-            "opt_in_off",
-            "Keeping a token for this engine is off.",
-        ),
+        CredentialError::Off => (409, "opt_in_off", "Keeping a token for this engine is off."),
         CredentialError::InvalidKey => (
             400,
             "invalid_key",
@@ -207,8 +203,15 @@ fn check_requested_aliases(requested: &[String], saved: &[String]) -> Result<()>
     Ok(())
 }
 
-fn ensure_requested_covers(requested: &[String], saved: &[String], endpoint: Option<&str>) -> Result<()> {
-    if saved.iter().any(|alias| !requested.iter().any(|given| given == alias)) {
+fn ensure_requested_covers(
+    requested: &[String],
+    saved: &[String],
+    endpoint: Option<&str>,
+) -> Result<()> {
+    if saved
+        .iter()
+        .any(|alias| !requested.iter().any(|given| given == alias))
+    {
         return Err(binding_required(requested, saved, endpoint));
     }
     Ok(())
@@ -317,11 +320,7 @@ impl Core {
         let saved = self.saved_aliases_for(&instance);
         check_requested_aliases(&request.credential_aliases, &saved)?;
         if !saved.is_empty() {
-            ensure_requested_covers(
-                &request.credential_aliases,
-                &saved,
-                new_endpoint.as_deref(),
-            )?;
+            ensure_requested_covers(&request.credential_aliases, &saved, new_endpoint.as_deref())?;
         }
         let endpoint_changed = old_endpoint != new_endpoint;
         let mut updated = instance.clone();
@@ -383,11 +382,7 @@ impl Core {
         let saved = self.saved_aliases_for(&instance);
         check_requested_aliases(&request.credential_aliases, &saved)?;
         if !saved.is_empty() {
-            ensure_requested_covers(
-                &request.credential_aliases,
-                &saved,
-                endpoint.as_deref(),
-            )?;
+            ensure_requested_covers(&request.credential_aliases, &saved, endpoint.as_deref())?;
         }
         if saved.is_empty() {
             let _ = self.bindings().clear(instance_id);
@@ -442,21 +437,33 @@ impl Core {
         }
         let readiness = self.engine_readiness(instance_id, true).await?;
         let not_ready = |step: ReadinessStep, fallback: &str| -> Option<String> {
-            match readiness
-                .stages
-                .iter()
-                .find(|stage| stage.step == step)
-            {
+            match readiness.stages.iter().find(|stage| stage.step == step) {
                 Some(stage) if stage.status == ReadinessStageStatus::Ready => None,
                 Some(stage) => Some(stage.detail.clone().unwrap_or_else(|| fallback.to_owned())),
                 None => Some(fallback.to_owned()),
             }
         };
         let checks = [
-            (ReadinessStep::RuntimeInstalled, ConnectionTestStage::Reachable, "The runtime was not found."),
-            (ReadinessStep::RuntimeReachable, ConnectionTestStage::Reachable, "The runtime did not answer."),
-            (ReadinessStep::Authenticated, ConnectionTestStage::Authenticated, "Sign-in could not be confirmed."),
-            (ReadinessStep::ModelAvailable, ConnectionTestStage::Models, "No model list was returned."),
+            (
+                ReadinessStep::RuntimeInstalled,
+                ConnectionTestStage::Reachable,
+                "The runtime was not found.",
+            ),
+            (
+                ReadinessStep::RuntimeReachable,
+                ConnectionTestStage::Reachable,
+                "The runtime did not answer.",
+            ),
+            (
+                ReadinessStep::Authenticated,
+                ConnectionTestStage::Authenticated,
+                "Sign-in could not be confirmed.",
+            ),
+            (
+                ReadinessStep::ModelAvailable,
+                ConnectionTestStage::Models,
+                "No model list was returned.",
+            ),
         ];
         for (step, stage, fallback) in checks {
             if let Some(detail) = not_ready(step, fallback) {
@@ -623,11 +630,9 @@ impl Core {
             if aliases.is_empty() {
                 let _ = self.bindings().clear(instance_id);
             } else {
-                let _ = self.bindings().set(
-                    instance_id,
-                    record.endpoint.as_deref(),
-                    &aliases,
-                );
+                let _ = self
+                    .bindings()
+                    .set(instance_id, record.endpoint.as_deref(), &aliases);
             }
         }
         Ok(())

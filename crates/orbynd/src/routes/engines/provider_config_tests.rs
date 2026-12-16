@@ -30,8 +30,12 @@ async fn serve(name: &str, remote: bool) -> Served {
             .unwrap()
             .with_credentials(Credentials::new(memory, DEV_SERVICE)),
     );
-    let inner = fixture::serve_with_core(core, folder, fixture::person_access(KEY), remote, "token");
-    Served { inner, provider_home }
+    let inner =
+        fixture::serve_with_core(core, folder, fixture::person_access(KEY), remote, "token");
+    Served {
+        inner,
+        provider_home,
+    }
 }
 
 impl Served {
@@ -90,24 +94,39 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
     std::fs::create_dir_all(s.codex_config().parent().unwrap()).unwrap();
     std::fs::write(s.codex_config(), CODEX_FILE).unwrap();
 
-    let (code, view, raw) = s.call("GET", "/api/engines/codex/config", None, false).await;
+    let (code, view, raw) = s
+        .call("GET", "/api/engines/codex/config", None, false)
+        .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(view["engine"], "codex");
     assert_eq!(view["supported"], true);
     assert_eq!(view["format"], "toml");
     assert_eq!(view["active_profile"], "work");
-    assert_eq!(view["preserved_fields"], 2, "custom_setting and the profiles table");
+    assert_eq!(
+        view["preserved_fields"], 2,
+        "custom_setting and the profiles table"
+    );
     assert_eq!(view["applies"], "restart");
     let generation = view["generation"].as_str().expect("generation").to_owned();
     assert!(generation.starts_with("sha256:"), "{generation}");
-    let model = view["values"].as_array().unwrap().iter().find(|value| value["key"] == "model").unwrap();
+    let model = view["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|value| value["key"] == "model")
+        .unwrap();
     assert_eq!(model["effective"], "gpt-6-mini");
     assert_eq!(model["effective_source"], "harness_profile_named");
     assert_eq!(model["profile_base"], "gpt-6-astra");
 
     let preview_body = json!({ "edits": [{ "key": "model", "value": "gpt-6-max" }] });
     let (code, preview, raw) = s
-        .call("POST", "/api/engines/codex/config/preview", Some(preview_body.clone()), false)
+        .call(
+            "POST",
+            "/api/engines/codex/config/preview",
+            Some(preview_body.clone()),
+            false,
+        )
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(preview["config"]["generation"], generation);
@@ -115,7 +134,10 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
     assert_eq!(preview["changes"][0]["after"], "gpt-6-max");
     assert_eq!(preview["preserves_comments"], true);
     assert_eq!(preview["preserves_unknown_fields"], true);
-    assert_eq!(std::fs::read_to_string(s.codex_config()).unwrap(), CODEX_FILE);
+    assert_eq!(
+        std::fs::read_to_string(s.codex_config()).unwrap(),
+        CODEX_FILE
+    );
 
     // A write is the person's and needs the desktop key.
     let write_body = json!({
@@ -123,7 +145,12 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
         "expected_generation": generation,
     });
     let (code, body, raw) = s
-        .call("PUT", "/api/engines/codex/config", Some(write_body.clone()), false)
+        .call(
+            "PUT",
+            "/api/engines/codex/config",
+            Some(write_body.clone()),
+            false,
+        )
         .await;
     assert_eq!(code, 403, "{raw}");
     assert_eq!(body["code"], "person_required");
@@ -138,7 +165,10 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
         .await;
     assert_eq!(code, 409, "{raw}");
     assert_eq!(body["code"], "config_conflict");
-    assert_eq!(std::fs::read_to_string(s.codex_config()).unwrap(), CODEX_FILE);
+    assert_eq!(
+        std::fs::read_to_string(s.codex_config()).unwrap(),
+        CODEX_FILE
+    );
 
     let (code, result, raw) = s
         .call("PUT", "/api/engines/codex/config", Some(write_body), true)
@@ -167,7 +197,10 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
     let reset_file = std::fs::read_to_string(s.codex_config()).unwrap();
     assert!(!reset_file.contains("gpt-6"), "{reset_file}");
     assert!(reset_file.contains("custom_setting = true"), "{reset_file}");
-    assert!(reset_file.contains("# Codex profile, kept by hand."), "{reset_file}");
+    assert!(
+        reset_file.contains("# Codex profile, kept by hand."),
+        "{reset_file}"
+    );
     let model = reset["config"]["values"]
         .as_array()
         .unwrap()
@@ -175,7 +208,10 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
         .find(|value| value["key"] == "model")
         .unwrap();
     assert_eq!(model["effective_source"], "provider_default");
-    assert!(model.get("effective").is_none(), "no effective model after reset: {model}");
+    assert!(
+        model.get("effective").is_none(),
+        "no effective model after reset: {model}"
+    );
 }
 
 #[tokio::test]
@@ -212,8 +248,14 @@ async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_va
     assert_eq!(view["format"], "json");
     assert_eq!(view["connection"], "claude-work");
     assert_eq!(view["preserved_fields"], 2);
-    assert!(!raw.contains(SECRET), "a secret in the profile never leaves: {raw}");
-    assert!(!raw.contains("permissions"), "unknown keys stay out of the view: {raw}");
+    assert!(
+        !raw.contains(SECRET),
+        "a secret in the profile never leaves: {raw}"
+    );
+    assert!(
+        !raw.contains("permissions"),
+        "unknown keys stay out of the view: {raw}"
+    );
     let generation = view["generation"].as_str().unwrap().to_owned();
 
     // A managed policy file locks the value, and an edit is refused without touching the file.
@@ -223,7 +265,12 @@ async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_va
         .call("GET", "/api/engines/claude-work/config", None, false)
         .await;
     assert_eq!(code, 200, "{raw}");
-    let model = locked["values"].as_array().unwrap().iter().find(|value| value["key"] == "model").unwrap();
+    let model = locked["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|value| value["key"] == "model")
+        .unwrap();
     assert_eq!(model["effective"], "managed-model");
     assert_eq!(model["effective_source"], "managed_policy");
     assert_eq!(locked["managed_keys"][0]["editable"], false);
@@ -240,7 +287,8 @@ async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_va
         .await;
     assert_eq!(code, 409, "{raw}");
     assert_eq!(body["code"], "config_locked");
-    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(on_disk["model"], "claude-sonnet-4");
 
     std::fs::remove_file(&managed).unwrap();
@@ -257,7 +305,8 @@ async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_va
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(result["unchanged"], false);
-    let written: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(written["model"], "claude-opus-4");
     assert_eq!(written["env"]["ANTHROPIC_API_KEY"], SECRET);
     assert_eq!(written["permissions"]["allow"][0], "Bash(ls)");
@@ -266,21 +315,33 @@ async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_va
 #[tokio::test]
 async fn unsupported_providers_report_reopen_native_and_refuse_edits() {
     let s = serve("unsupported", false).await;
-    let (code, deepseek, raw) = s.call("GET", "/api/engines/deepseek/config", None, false).await;
+    let (code, deepseek, raw) = s
+        .call("GET", "/api/engines/deepseek/config", None, false)
+        .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(deepseek["supported"], false);
     assert_eq!(deepseek["unsupported"]["reopen_native"], false);
-    assert!(deepseek["unsupported"]["reason"].as_str().unwrap().contains("bundled runtime"));
+    assert!(
+        deepseek["unsupported"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("bundled runtime")
+    );
 
-    let (code, opencode, raw) = s.call("GET", "/api/engines/opencode/config", None, false).await;
+    let (code, opencode, raw) = s
+        .call("GET", "/api/engines/opencode/config", None, false)
+        .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(opencode["supported"], false);
     assert_eq!(opencode["unsupported"]["reopen_native"], true);
     assert!(opencode["unsupported"]["reopen_hint"].is_string());
     assert!(opencode.get("path").is_none());
 
-    let body = json!({ "edits": [{ "key": "model", "value": "x" }], "expected_generation": "absent" });
-    let (code, refused, raw) = s.call("PUT", "/api/engines/opencode/config", Some(body), true).await;
+    let body =
+        json!({ "edits": [{ "key": "model", "value": "x" }], "expected_generation": "absent" });
+    let (code, refused, raw) = s
+        .call("PUT", "/api/engines/opencode/config", Some(body), true)
+        .await;
     assert_eq!(code, 422, "{raw}");
     assert_eq!(refused["code"], "unsupported");
     let (code, refused, raw) = s
@@ -304,7 +365,9 @@ async fn unsupported_providers_report_reopen_native_and_refuse_edits() {
     assert_eq!(code, 422, "{raw}");
     assert_eq!(refused["code"], "unsupported");
 
-    let (code, missing, raw) = s.call("GET", "/api/engines/not-an-engine/config", None, false).await;
+    let (code, missing, raw) = s
+        .call("GET", "/api/engines/not-an-engine/config", None, false)
+        .await;
     assert_eq!(code, 404, "{raw}");
     assert_eq!(missing["code"], "not_found");
 }
@@ -328,11 +391,18 @@ async fn remote_writes_are_refused_and_an_unreadable_profile_is_reported() {
     let local = serve("unreadable", false).await;
     std::fs::create_dir_all(local.codex_config().parent().unwrap()).unwrap();
     std::fs::write(local.codex_config(), "model = [not valid").unwrap();
-    let (code, view, raw) = local.call("GET", "/api/engines/codex/config", None, false).await;
+    let (code, view, raw) = local
+        .call("GET", "/api/engines/codex/config", None, false)
+        .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(view["supported"], false);
     assert_eq!(view["unsupported"]["reopen_native"], true);
-    assert!(view["unsupported"]["reason"].as_str().unwrap().contains("not valid TOML"));
+    assert!(
+        view["unsupported"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("not valid TOML")
+    );
     let (code, refused, raw) = local
         .call(
             "PUT",

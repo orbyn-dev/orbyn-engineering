@@ -38,7 +38,8 @@ async fn serve(name: &str, remote: bool) -> Served {
             .unwrap()
             .with_credentials(Credentials::new(memory, DEV_SERVICE)),
     );
-    let inner = fixture::serve_with_core(core, folder, fixture::person_access(KEY), remote, "token");
+    let inner =
+        fixture::serve_with_core(core, folder, fixture::person_access(KEY), remote, "token");
     Served { inner }
 }
 
@@ -99,7 +100,12 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
     assert_eq!(code, 200, "{raw}");
 
     let (code, binding, raw) = s
-        .call("GET", "/api/settings/provider-instances/claude-work/binding", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/claude-work/binding",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(binding["instance_id"], "claude-work");
@@ -123,12 +129,23 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
     assert_eq!(saved["saved"], true);
     assert!(!raw.contains(TOKEN), "token must never be echoed: {raw}");
     let (code, binding, raw) = s
-        .call("GET", "/api/settings/provider-instances/claude-work/binding", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/claude-work/binding",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(binding["bound"], true);
-    assert_eq!(binding["credential_aliases"], json!(["ANTHROPIC_AUTH_TOKEN"]));
-    assert_eq!(binding["saved_credential_aliases"], json!(["ANTHROPIC_AUTH_TOKEN"]));
+    assert_eq!(
+        binding["credential_aliases"],
+        json!(["ANTHROPIC_AUTH_TOKEN"])
+    );
+    assert_eq!(
+        binding["saved_credential_aliases"],
+        json!(["ANTHROPIC_AUTH_TOKEN"])
+    );
     assert!(binding["bound_at"].is_string());
 
     // Changing the endpoint without listing every saved credential is refused.
@@ -147,7 +164,10 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
         json!(["ANTHROPIC_AUTH_TOKEN"])
     );
     let instance = s.instance_endpoint("claude-work").await.unwrap();
-    assert_eq!(instance["base_url"], "http://127.0.0.1:1", "the endpoint did not move");
+    assert_eq!(
+        instance["base_url"], "http://127.0.0.1:1",
+        "the endpoint did not move"
+    );
 
     // Naming a credential that is not saved is refused.
     let (code, body, raw) = s
@@ -194,13 +214,29 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
         .await;
     assert_eq!(code, 200, "{raw}");
     let (code, binding, raw) = s
-        .call("GET", "/api/settings/provider-instances/claude-work/binding", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/claude-work/binding",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 200, "{raw}");
-    assert_eq!(binding["endpoint"], "http://127.0.0.1:2", "stored binding kept");
-    assert_eq!(binding["saved_credential_aliases"], json!(["ANTHROPIC_AUTH_TOKEN"]));
+    assert_eq!(
+        binding["endpoint"], "http://127.0.0.1:2",
+        "stored binding kept"
+    );
+    assert_eq!(
+        binding["saved_credential_aliases"],
+        json!(["ANTHROPIC_AUTH_TOKEN"])
+    );
     let (code, body, raw) = s
-        .call("POST", "/api/settings/provider-instances/claude-work/test", None, false)
+        .call(
+            "POST",
+            "/api/settings/provider-instances/claude-work/test",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 409, "{raw}");
     assert_eq!(body["code"], "endpoint_binding_required");
@@ -218,7 +254,12 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
     assert_eq!(code, 200, "{raw}");
     assert_eq!(result["binding"]["endpoint"], "http://127.0.0.1:3");
     let (code, tested, raw) = s
-        .call("POST", "/api/settings/provider-instances/claude-work/test", None, false)
+        .call(
+            "POST",
+            "/api/settings/provider-instances/claude-work/test",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(tested["ok"], false);
@@ -238,7 +279,12 @@ async fn endpoint_change_needs_explicit_rebind_and_stale_preference_write_is_wit
         .await;
     assert_eq!(code, 200, "{raw}");
     let (code, binding, _) = s
-        .call("GET", "/api/settings/provider-instances/claude-work/binding", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/claude-work/binding",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 200);
     assert_eq!(binding["bound"], false);
@@ -260,7 +306,8 @@ async fn connection_test_checks_the_endpoint_without_a_credential_and_sends_no_p
             if request.contains("authorization") || request.contains("sk-router") {
                 seen.store(true, Ordering::SeqCst);
             }
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         }
     });
     let s = serve("test", false).await;
@@ -283,18 +330,29 @@ async fn connection_test_checks_the_endpoint_without_a_credential_and_sends_no_p
     assert_eq!(code, 200, "{raw}");
 
     let (code, tested, raw) = s
-        .call("POST", "/api/settings/provider-instances/claude-work/test", None, false)
+        .call(
+            "POST",
+            "/api/settings/provider-instances/claude-work/test",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(tested["sends_no_paid_traffic"], true);
     assert_eq!(tested["ok"], false);
-    assert_eq!(tested["stage"], "reachable", "endpoint answered; runtime is not installed");
+    assert_eq!(
+        tested["stage"], "reachable",
+        "endpoint answered; runtime is not installed"
+    );
     let message = tested["message"].as_str().unwrap();
     assert!(message.contains("runtime is not ready"), "{message}");
     assert!(tested["checked_at"].is_string());
     assert!(!raw.contains(TOKEN));
     server.join().unwrap();
-    assert!(!saw_credential.load(Ordering::SeqCst), "no credential was sent to the endpoint");
+    assert!(
+        !saw_credential.load(Ordering::SeqCst),
+        "no credential was sent to the endpoint"
+    );
 }
 
 #[tokio::test]
@@ -321,7 +379,12 @@ async fn secret_writes_bind_to_the_endpoint_and_refuse_while_the_binding_is_stal
     assert!(!raw.contains("sk-live-secret-value"));
 
     let (code, binding, raw) = s
-        .call("GET", "/api/settings/provider-instances/work/binding", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/work/binding",
+            None,
+            false,
+        )
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(binding["endpoint"], "https://api.example.com");
@@ -350,7 +413,12 @@ async fn secret_writes_bind_to_the_endpoint_and_refuse_while_the_binding_is_stal
     assert_eq!(code, 409, "{raw}");
     assert_eq!(body["code"], "endpoint_binding_required");
     let (_, keys, _) = s
-        .call("GET", "/api/settings/provider-instances/work/secrets", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/work/secrets",
+            None,
+            false,
+        )
         .await;
     assert_eq!(keys["keys"], json!(["OPENAI_API_KEY"]));
 
@@ -379,7 +447,12 @@ async fn secret_writes_bind_to_the_endpoint_and_refuse_while_the_binding_is_stal
         .await;
     assert_eq!(code, 200, "{raw}");
     let (_, binding, _) = s
-        .call("GET", "/api/settings/provider-instances/work/binding", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/work/binding",
+            None,
+            false,
+        )
         .await;
     assert_eq!(binding["bound"], false);
     let (code, _, raw) = s
@@ -392,7 +465,12 @@ async fn secret_writes_bind_to_the_endpoint_and_refuse_while_the_binding_is_stal
         .await;
     assert_eq!(code, 200, "{raw}");
     let (_, binding, _) = s
-        .call("GET", "/api/settings/provider-instances/work/binding", None, false)
+        .call(
+            "GET",
+            "/api/settings/provider-instances/work/binding",
+            None,
+            false,
+        )
         .await;
     assert_eq!(binding["endpoint"], "https://other.example.com");
     assert_eq!(binding["credential_aliases"], json!(["SECOND_KEY"]));

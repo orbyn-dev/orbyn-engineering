@@ -161,7 +161,9 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
             let managed = claude::read_managed(plan.managed_policy.as_deref());
             let mut notes = Vec::new();
             if !raw.exists {
-                notes.push("The settings file does not exist yet; saving a value creates it.".to_owned());
+                notes.push(
+                    "The settings file does not exist yet; saving a value creates it.".to_owned(),
+                );
             }
             notes.push(
                 "This file is JSON: it has no comments, and keys Orbyn does not manage are preserved. Claude environment variables and project settings are not shown."
@@ -290,7 +292,11 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
     }
 }
 
-fn effective_value(snapshot: &Snapshot, key: &str, orbyn: &BTreeMap<String, String>) -> Option<String> {
+fn effective_value(
+    snapshot: &Snapshot,
+    key: &str,
+    orbyn: &BTreeMap<String, String>,
+) -> Option<String> {
     snapshot
         .locks
         .get(key)
@@ -362,10 +368,7 @@ fn normalize_edits(
     Ok(out)
 }
 
-fn check_locks(
-    snapshot: &Snapshot,
-    edits: &BTreeMap<String, Option<String>>,
-) -> Result<()> {
+fn check_locks(snapshot: &Snapshot, edits: &BTreeMap<String, Option<String>>) -> Result<()> {
     if snapshot.locks_unknown && !edits.is_empty() {
         return Err(refused(
             409,
@@ -379,9 +382,7 @@ fn check_locks(
         return Err(refused(
             409,
             "config_locked",
-            format!(
-                "Claude managed policy settings lock `{key}`. Orbyn cannot change it here."
-            ),
+            format!("Claude managed policy settings lock `{key}`. Orbyn cannot change it here."),
             serde_json::json!({ "key": key, "locked_by": "Claude managed policy settings" }),
         ));
     }
@@ -448,7 +449,10 @@ impl ProfilePlan {
         Ok((raw, snapshot))
     }
 
-    pub(crate) fn preview(&self, request: &ProviderConfigPreviewRequest) -> Result<ProviderConfigPreview> {
+    pub(crate) fn preview(
+        &self,
+        request: &ProviderConfigPreviewRequest,
+    ) -> Result<ProviderConfigPreview> {
         let _guard = atomic::lock_writes();
         let (raw, snapshot) = self.state()?;
         let edits = normalize_edits(self.kind, &request.edits, request.reset)?;
@@ -487,23 +491,28 @@ impl ProfilePlan {
             });
         }
         let new_bytes = match self.kind {
-            AdapterKind::CodexToml => codex::apply(
-                &raw.bytes,
-                snapshot.active_profile.as_deref(),
-                &edits,
-            ),
+            AdapterKind::CodexToml => {
+                codex::apply(&raw.bytes, snapshot.active_profile.as_deref(), &edits)
+            }
             AdapterKind::ClaudeJson => claude::apply(&raw.bytes, &edits),
         }
         .map_err(|message| refused(500, "config_write_failed", message, Value::Null))?;
         let prior = raw.exists.then_some(raw.bytes.as_slice());
         let kind = self.kind;
-        atomic::write_atomic(&self.path, &new_bytes, prior, |written| kind.verify(written))
-            .map_err(|message| refused(500, "config_write_failed", message, Value::Null))?;
+        atomic::write_atomic(&self.path, &new_bytes, prior, |written| {
+            kind.verify(written)
+        })
+        .map_err(|message| refused(500, "config_write_failed", message, Value::Null))?;
         let raw_after = atomic::read_profile(&self.path).map_err(|reason| {
-            CoreError::Internal(format!("The written profile could not be read back: {reason}"))
+            CoreError::Internal(format!(
+                "The written profile could not be read back: {reason}"
+            ))
         })?;
-        let snapshot_after = read_snapshot(self, &raw_after)
-            .map_err(|reason| CoreError::Internal(format!("The written profile could not be read back: {reason}")))?;
+        let snapshot_after = read_snapshot(self, &raw_after).map_err(|reason| {
+            CoreError::Internal(format!(
+                "The written profile could not be read back: {reason}"
+            ))
+        })?;
         Ok(ProviderConfigApplyResult {
             config: build_view(self, &raw_after, &snapshot_after),
             changes,

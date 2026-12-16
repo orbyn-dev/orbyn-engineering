@@ -169,30 +169,64 @@ mod tests {
 
     #[test]
     fn endpoints_match_after_trim_and_trailing_slash_only() {
-        assert!(endpoint_matches(Some("https://api.example.com/"), Some("https://api.example.com")));
-        assert!(endpoint_matches(Some("  https://api.example.com  "), Some("https://api.example.com")));
+        assert!(endpoint_matches(
+            Some("https://api.example.com/"),
+            Some("https://api.example.com")
+        ));
+        assert!(endpoint_matches(
+            Some("  https://api.example.com  "),
+            Some("https://api.example.com")
+        ));
         assert!(endpoint_matches(None, Some("  ")));
-        assert!(!endpoint_matches(Some("https://a.example.com"), Some("https://b.example.com")));
+        assert!(!endpoint_matches(
+            Some("https://a.example.com"),
+            Some("https://b.example.com")
+        ));
         assert!(!endpoint_matches(Some("https://a.example.com"), None));
-        assert_eq!(normalize_endpoint(Some(" https://a.example.com/v1/ ")), Some("https://a.example.com/v1".to_owned()));
-        assert_eq!(host_of(Some("https://api.example.com:8443/v1")), Some("api.example.com:8443".to_owned()));
-        assert_eq!(host_of(Some("http://127.0.0.1:4096")), Some("127.0.0.1:4096".to_owned()));
+        assert_eq!(
+            normalize_endpoint(Some(" https://a.example.com/v1/ ")),
+            Some("https://a.example.com/v1".to_owned())
+        );
+        assert_eq!(
+            host_of(Some("https://api.example.com:8443/v1")),
+            Some("api.example.com:8443".to_owned())
+        );
+        assert_eq!(
+            host_of(Some("http://127.0.0.1:4096")),
+            Some("127.0.0.1:4096".to_owned())
+        );
         assert_eq!(host_of(None), None);
     }
 
     #[test]
     fn a_missing_binding_allows_only_the_provider_default_and_a_mismatch_withholds() {
         assert!(allows(None, None, "OPENAI_API_KEY"));
-        assert!(!allows(None, Some("https://api.example.com"), "OPENAI_API_KEY"));
+        assert!(!allows(
+            None,
+            Some("https://api.example.com"),
+            "OPENAI_API_KEY"
+        ));
         let record = BindingRecord {
             endpoint: Some("https://a.example.com".into()),
             host: Some("a.example.com".into()),
             credential_aliases: vec!["OPENAI_API_KEY".into()],
             bound_at: "2026-12-16T00:00:00Z".into(),
         };
-        assert!(allows(Some(&record), Some("https://a.example.com/"), "OPENAI_API_KEY"));
-        assert!(!allows(Some(&record), Some("https://b.example.com"), "OPENAI_API_KEY"));
-        assert!(!allows(Some(&record), Some("https://a.example.com"), "OTHER_KEY"));
+        assert!(allows(
+            Some(&record),
+            Some("https://a.example.com/"),
+            "OPENAI_API_KEY"
+        ));
+        assert!(!allows(
+            Some(&record),
+            Some("https://b.example.com"),
+            "OPENAI_API_KEY"
+        ));
+        assert!(!allows(
+            Some(&record),
+            Some("https://a.example.com"),
+            "OTHER_KEY"
+        ));
         assert!(!allows(Some(&record), None, "OPENAI_API_KEY"));
     }
 
@@ -202,11 +236,18 @@ mod tests {
         let bindings = ConnectionBindings::new(backend.clone(), CONNECTION_BINDING_DEV_SERVICE);
         assert_eq!(bindings.get("claude-work").unwrap(), None);
         let record = bindings
-            .set("claude-work", Some("https://api.example.com/"), &["B".into(), "A".into(), "A".into()])
+            .set(
+                "claude-work",
+                Some("https://api.example.com/"),
+                &["B".into(), "A".into(), "A".into()],
+            )
             .unwrap();
         assert_eq!(record.endpoint.as_deref(), Some("https://api.example.com"));
         assert_eq!(record.host.as_deref(), Some("api.example.com"));
-        assert_eq!(record.credential_aliases, vec!["A".to_owned(), "B".to_owned()]);
+        assert_eq!(
+            record.credential_aliases,
+            vec!["A".to_owned(), "B".to_owned()]
+        );
         assert!(record.bound_at.ends_with('Z'));
         let restarted = ConnectionBindings::new(backend, CONNECTION_BINDING_DEV_SERVICE);
         assert_eq!(restarted.get("claude-work").unwrap(), Some(record));

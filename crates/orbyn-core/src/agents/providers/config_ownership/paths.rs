@@ -71,9 +71,7 @@ impl ConfigPaths {
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            Some(PathBuf::from(
-                "/etc/claude-code/managed-settings.json",
-            ))
+            Some(PathBuf::from("/etc/claude-code/managed-settings.json"))
         }
     }
 
@@ -143,10 +141,7 @@ mod tests {
         let paths = ConfigPaths {
             provider_home: Some(home.clone()),
         };
-        assert_eq!(
-            paths.codex_config(),
-            Some(home.join(".codex/config.toml"))
-        );
+        assert_eq!(paths.codex_config(), Some(home.join(".codex/config.toml")));
         assert_eq!(
             paths.claude_settings(None),
             Some(home.join(".claude/settings.json"))

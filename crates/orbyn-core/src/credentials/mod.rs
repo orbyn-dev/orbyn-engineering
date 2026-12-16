@@ -401,7 +401,10 @@ impl Credentials {
         endpoint: Option<&str>,
     ) -> Result<Option<SpawnSecret>, CredentialError> {
         let account = claude_router_account(instance_id)?;
-        let binding = self.connection_bindings().get(instance_id).map_err(Self::map)?;
+        let binding = self
+            .connection_bindings()
+            .get(instance_id)
+            .map_err(Self::map)?;
         if !binding_allows(binding.as_ref(), endpoint, ROUTER_TOKEN_ALIAS) {
             return Ok(None);
         }

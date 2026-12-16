@@ -64,7 +64,8 @@ pub(crate) fn read_profile(path: &Path) -> Result<RawProfile, String> {
     if metadata.len() > MAX_PROFILE_BYTES {
         return Err("The profile file is too large for Orbyn to edit safely.".to_owned());
     }
-    let bytes = fs::read(path).map_err(|error| format!("The profile could not be read: {error}."))?;
+    let bytes =
+        fs::read(path).map_err(|error| format!("The profile could not be read: {error}."))?;
     Ok(RawProfile {
         exists: true,
         generation: generation_of(Some(&bytes)),
@@ -82,7 +83,8 @@ pub(crate) fn write_atomic(
     verify: impl FnOnce(&[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     write_bytes_atomic(path, new_bytes)?;
-    let written = fs::read(path).map_err(|error| format!("The profile could not be read back: {error}."))?;
+    let written =
+        fs::read(path).map_err(|error| format!("The profile could not be read back: {error}."))?;
     if let Err(reason) = verify(&written) {
         let restore = match prior {
             Some(bytes) => write_bytes_atomic(path, bytes),
@@ -106,8 +108,11 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    fs::create_dir_all(&parent).map_err(|error| format!("The profile folder could not be created: {error}."))?;
-    let existing_mode = fs::metadata(path).ok().map(|metadata| metadata.permissions());
+    fs::create_dir_all(&parent)
+        .map_err(|error| format!("The profile folder could not be created: {error}."))?;
+    let existing_mode = fs::metadata(path)
+        .ok()
+        .map(|metadata| metadata.permissions());
     let temp = temp_path(path)?;
     let result = (|| -> Result<(), String> {
         let mut file = open_private_temp(&temp)?;
@@ -116,11 +121,11 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .map_err(|error| format!("The profile could not be written: {error}."))?;
         drop(file);
         if let Some(permissions) = &existing_mode {
-            fs::set_permissions(&temp, permissions.clone()).map_err(|error| {
-                format!("The profile permissions could not be kept: {error}.")
-            })?;
+            fs::set_permissions(&temp, permissions.clone())
+                .map_err(|error| format!("The profile permissions could not be kept: {error}."))?;
         }
-        fs::rename(&temp, path).map_err(|error| format!("The profile could not be replaced: {error}."))?;
+        fs::rename(&temp, path)
+            .map_err(|error| format!("The profile could not be replaced: {error}."))?;
         Ok(())
     })();
     if result.is_err() {

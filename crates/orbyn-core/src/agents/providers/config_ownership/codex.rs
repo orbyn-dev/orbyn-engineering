@@ -64,9 +64,12 @@ fn parse(text: &str) -> Result<DocumentMut, String> {
 fn string_at(table: &Table, key: &str) -> Result<Option<String>, String> {
     match table.get(key) {
         None => Ok(None),
-        Some(item) => item.as_str().map(|value| Some(value.to_owned())).ok_or_else(|| {
-            format!("The Codex profile has a non-string `{key}`, so Orbyn will not edit it.")
-        }),
+        Some(item) => item
+            .as_str()
+            .map(|value| Some(value.to_owned()))
+            .ok_or_else(|| {
+                format!("The Codex profile has a non-string `{key}`, so Orbyn will not edit it.")
+            }),
     }
 }
 
@@ -133,12 +136,13 @@ pub(crate) fn check_edit(key: &str, value: Option<&str>) -> Result<(), String> {
         ));
     }
     if key == "model_reasoning_effort"
-        && !value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_'))
+        && !value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
     {
         return Err(
-            "Codex's `model_reasoning_effort` is a lowercase level such as low, medium or high.".to_owned(),
+            "Codex's `model_reasoning_effort` is a lowercase level such as low, medium or high."
+                .to_owned(),
         );
     }
     Ok(())
@@ -179,7 +183,10 @@ pub(crate) fn apply(
                     append_trailing(&mut doc, &leftover);
                 }
                 if let Some(name) = active_profile
-                    && let Some(profiles) = doc.as_table_mut().get_mut("profiles").and_then(Item::as_table_mut)
+                    && let Some(profiles) = doc
+                        .as_table_mut()
+                        .get_mut("profiles")
+                        .and_then(Item::as_table_mut)
                     && let Some(profile) = profiles.get_mut(name).and_then(Item::as_table_mut)
                 {
                     if let Some(leftover) = remove_keeping_comments(profile, key) {
@@ -189,7 +196,9 @@ pub(crate) fn apply(
                             .and_then(|prefix| prefix.as_str())
                             .unwrap_or("")
                             .to_owned();
-                        profile.decor_mut().set_prefix(format!("{leftover}{existing}"));
+                        profile
+                            .decor_mut()
+                            .set_prefix(format!("{leftover}{existing}"));
                     }
                 }
             }

@@ -82,10 +82,6 @@ mod governance;
 mod ide;
 #[path = "engines/instance_secrets.rs"]
 mod instance_secrets;
-#[path = "engines/provider_config.rs"]
-mod provider_config;
-#[path = "engines/provider_connections.rs"]
-mod provider_connections;
 #[path = "engines/interactions.rs"]
 mod interactions;
 #[path = "scm/issues.rs"]
@@ -106,6 +102,10 @@ mod preview;
 mod profiles;
 #[path = "scm/projects.rs"]
 mod projects;
+#[path = "engines/provider_config.rs"]
+mod provider_config;
+#[path = "engines/provider_connections.rs"]
+mod provider_connections;
 #[path = "scm/pulls.rs"]
 mod pulls;
 #[path = "scm/raw_files.rs"]

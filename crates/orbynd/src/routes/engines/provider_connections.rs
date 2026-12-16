@@ -20,20 +20,14 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/settings/provider-instances/{id}/endpoint",
             put(set_endpoint),
         )
-        .route(
-            "/api/settings/provider-instances/{id}/rebind",
-            post(rebind),
-        )
+        .route("/api/settings/provider-instances/{id}/rebind", post(rebind))
         .route_layer(from_fn_with_state(state.clone(), local_only));
     Router::new()
         .route(
             "/api/settings/provider-instances/{id}/binding",
             get(binding),
         )
-        .route(
-            "/api/settings/provider-instances/{id}/test",
-            post(test),
-        )
+        .route("/api/settings/provider-instances/{id}/test", post(test))
         .merge(writes)
         .route_layer(from_fn_with_state(state, redact_errors))
 }
@@ -71,10 +65,7 @@ async fn rebind(
     ApiJson(request): ApiJson<ProviderInstanceRebindRequest>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(
-        state
-            .core
-            .rebind_provider_instance(&id, &request)
-            .await?,
+        state.core.rebind_provider_instance(&id, &request).await?,
     ))
 }
 

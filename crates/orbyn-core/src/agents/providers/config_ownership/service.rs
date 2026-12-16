@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    ProviderConfigResetRequest, ProviderConfigWriteRequest, ProviderConfigView, SelectionRecord,
+    ProviderConfigResetRequest, ProviderConfigView, ProviderConfigWriteRequest, SelectionRecord,
 };
 
 use super::*;
@@ -65,12 +65,7 @@ impl Core {
             }
             None => {
                 let driver = self.engines.driver(engine_id)?;
-                (
-                    None,
-                    driver.family(),
-                    None,
-                    driver.descriptor().name,
-                )
+                (None, driver.family(), None, driver.descriptor().name)
             }
         };
         let paths = self.config_paths();
@@ -190,11 +185,7 @@ impl Core {
         request: &ProviderConfigWriteRequest,
     ) -> Result<ProviderConfigApplyResult> {
         let plan = self.supported_plan(engine_id)?;
-        let result = plan.write(
-            &request.edits,
-            false,
-            &request.expected_generation,
-        )?;
+        let result = plan.write(&request.edits, false, &request.expected_generation)?;
         if !result.unchanged {
             self.engines.invalidate().await;
         }
@@ -223,7 +214,9 @@ impl Core {
                 let reason = view
                     .unsupported
                     .map(|unsupported| unsupported.reason)
-                    .unwrap_or_else(|| "Orbyn does not edit this provider's configuration.".to_owned());
+                    .unwrap_or_else(|| {
+                        "Orbyn does not edit this provider's configuration.".to_owned()
+                    });
                 Err(CoreError::Unsupported(reason))
             }
         }

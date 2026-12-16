@@ -125,7 +125,8 @@ async fn save_secret(
     ApiJson(input): ApiJson<SecretValueInput>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    let status = blocking_core(move || core.save_connection_secret(&id, &key, &input.value)).await?;
+    let status =
+        blocking_core(move || core.save_connection_secret(&id, &key, &input.value)).await?;
     Ok(Json(status))
 }
 

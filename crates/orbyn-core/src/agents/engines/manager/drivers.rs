@@ -334,8 +334,8 @@ impl EngineManager {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         let endpoint = crate::agents::providers::instance_store::declared_endpoint(instance);
-        let secrets = lock(&self.instance_secrets)
-            .take_for_spawn_bound(&instance.id, endpoint.as_deref());
+        let secrets =
+            lock(&self.instance_secrets).take_for_spawn_bound(&instance.id, endpoint.as_deref());
         for (key, secret) in secrets {
             env.push((key, secret.expose().to_owned()));
         }

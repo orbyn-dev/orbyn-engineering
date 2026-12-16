@@ -39,7 +39,9 @@ async fn preview_config(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<ProviderConfigPreviewRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.preview_provider_config(&id, &request).await?))
+    Ok(Json(
+        state.core.preview_provider_config(&id, &request).await?,
+    ))
 }
 
 async fn write_config(
@@ -47,12 +49,7 @@ async fn write_config(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<ProviderConfigWriteRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        state
-            .core
-            .write_provider_config(&id, &request)
-            .await?,
-    ))
+    Ok(Json(state.core.write_provider_config(&id, &request).await?))
 }
 
 async fn reset_config(
@@ -60,12 +57,7 @@ async fn reset_config(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<ProviderConfigResetRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        state
-            .core
-            .reset_provider_config(&id, &request)
-            .await?,
-    ))
+    Ok(Json(state.core.reset_provider_config(&id, &request).await?))
 }
 
 #[cfg(test)]

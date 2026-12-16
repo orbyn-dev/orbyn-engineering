@@ -16,14 +16,13 @@ fn decode_map(value: serde_json::Value, label: &str) -> Result<BTreeMap<String, 
     if value.is_null() {
         return Ok(BTreeMap::new());
     }
-    let object = value.as_object().ok_or_else(|| {
-        CoreError::Unreadable(format!("The saved {label} could not be read."))
-    })?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| CoreError::Unreadable(format!("The saved {label} could not be read.")))?;
     let mut out = BTreeMap::new();
     for (key, item) in object {
-        let record: SelectionRecord = serde_json::from_value(item.clone()).map_err(|_| {
-            CoreError::Unreadable(format!("The saved {label} could not be read."))
-        })?;
+        let record: SelectionRecord = serde_json::from_value(item.clone())
+            .map_err(|_| CoreError::Unreadable(format!("The saved {label} could not be read.")))?;
         out.insert(key.clone(), record);
     }
     Ok(out)
@@ -31,7 +30,8 @@ fn decode_map(value: serde_json::Value, label: &str) -> Result<BTreeMap<String, 
 
 /// Every connection's Orbyn-only default selection, keyed by connection id.
 pub(crate) fn read_account_defaults(store: &Store) -> Result<BTreeMap<String, SelectionRecord>> {
-    let value = crate::settings::preferences::stored_preference(store, ACCOUNT_DEFAULTS, None)?.clone();
+    let value =
+        crate::settings::preferences::stored_preference(store, ACCOUNT_DEFAULTS, None)?.clone();
     decode_map(value, "provider account defaults")
 }
 
