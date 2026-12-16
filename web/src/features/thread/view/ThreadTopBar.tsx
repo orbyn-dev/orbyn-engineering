@@ -1,4 +1,4 @@
-import { GitBranch, PanelRight } from "lucide-react";
+import { GitBranch, ListChecks, PanelRight } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { isWide, useLayoutWidth } from "../../../lib/useLayout";
@@ -7,6 +7,7 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NarrowBack } from "../../../product/ui/states";
 import { IconButton } from "../../../ui/controls";
+import { useCrewFlag } from "../../crew";
 import { FamilyChip, FamilyLine } from "../../family";
 import { IssueChip } from "../../issues";
 import { ReposChip } from "../../repos";
@@ -29,6 +30,8 @@ export function TopBar({
   ideIntegrated,
   onToggleDetails,
   onTogglePanel,
+  onToggleSession,
+  sessionShown,
   bots,
 }: {
   thread: Thread;
@@ -38,12 +41,16 @@ export function TopBar({
   ideIntegrated?: boolean;
   onToggleDetails(): void;
   onTogglePanel(): void;
+  /** Opens the thread-scoped session panel (Crew Preview on). */
+  onToggleSession?: () => void;
+  sessionShown?: boolean;
   bots?: readonly DelegatedBotSummary[];
 }) {
   const layout = useLayoutWidth();
   const ideIntegratedState = useUi((state) => state.ideIntegrated);
   const inIde = ideIntegrated ?? ideIntegratedState;
   const togglePanel = useUi((state) => state.togglePanel);
+  const crewPreview = useCrewFlag();
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
   );
@@ -91,6 +98,16 @@ export function TopBar({
       {branch ? <BranchShortcut thread={thread} /> : null}
       <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
       <div className="layout-toggles" role="group" aria-label="Layout">
+        {crewPreview && onToggleSession ? (
+          <IconButton
+            label="Session panel"
+            data-crew-session-trigger
+            pressed={sessionShown}
+            onClick={onToggleSession}
+          >
+            <ListChecks size={16} aria-hidden />
+          </IconButton>
+        ) : null}
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         {inIde ? null : (
           <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
