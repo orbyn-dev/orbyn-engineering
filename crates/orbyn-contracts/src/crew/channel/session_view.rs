@@ -160,7 +160,8 @@ pub struct SessionJob {
 wire! {
 /// One monitoring notice for this thread, coalesced by goal/task/attempt and reason.
 pub struct SessionNotice {
-    /// `repeat_calls` | `stuck_quiet` | `possible_stall` | `verification_pending` | `verification_unknown`.
+    /// `repeat_calls` | `stuck_quiet` | `possible_stall` | `verification_pending` |
+    /// `verification_unknown` | `write_overlap` | `redistributable_work` | `worker_plan_lost`.
     pub code: String,
     /// `neutral` | `warning` | `error`.
     pub tone: String,

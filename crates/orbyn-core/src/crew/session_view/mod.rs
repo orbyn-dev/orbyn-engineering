@@ -10,7 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewGoalAttempt, RunState, SessionAttempt, SessionEnvironment, SessionJob,
+    BotSessionState, CrewBotConfig, CrewGoalAttempt, LeaseMode, LeaseState,
+    ProjectCrewProfileState, RunState, SessionAttempt, SessionEnvironment, SessionJob,
     SessionNotice, SessionTask, SessionWorker, ThreadEvent, ThreadSessionView,
 };
 
@@ -21,15 +22,25 @@ use crate::util::{now, parse_time, unix_now};
 
 mod jobs;
 mod monitor;
+mod notices;
+mod redistribute;
 mod tasks;
 mod workers;
+mod writes;
 
 use jobs::{JobTrack, fold_jobs};
 #[allow(unused_imports)]
-pub(crate) use monitor::{ProgressScan, QuietPolicy, notice_of_progress, scan_progress};
-pub(crate) use tasks::task_verification;
+pub(crate) use monitor::{
+    PlanHealth, ProgressScan, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
+};
+use notices::f3_f4_f5_notices;
+#[allow(unused_imports)]
+pub(crate) use redistribute::{Redistribution, eligible_work, role_label};
 use tasks::step_passed;
+pub(crate) use tasks::task_verification;
 use workers::{attempt_group, bot_role, channel_group, group_rank, mode_of};
+#[allow(unused_imports)]
+pub(crate) use writes::{WriteConflict, WriteScope, overlapping_writes};
 
 /// How many events of each thread the read folds. A longer history keeps its newest page.
 const EVENT_TAIL: u32 = 5_000;
@@ -51,9 +62,12 @@ impl Core {
         let project = self.store.project(&thread.project_id)?;
         let channel = self.crew_thread_bots(thread_id)?;
         let goal = channel.goal.clone();
-        let roster: Vec<CrewBotConfig> = ProjectCrewStore::new(self.store.clone())
+        let profile = ProjectCrewStore::new(self.store.clone())
             .profile(&thread.project_id)
-            .map(|profile| profile.roster)
+            .ok();
+        let roster: Vec<CrewBotConfig> = profile
+            .as_ref()
+            .map(|profile| profile.roster.clone())
             .unwrap_or_default();
 
         // Worker threads come from channel bots and from goal attempts, each linked by its run.
@@ -389,6 +403,14 @@ impl Core {
                 }
             }
         }
+        notices.extend(f3_f4_f5_notices(
+            self,
+            goal.as_ref(),
+            profile.as_ref(),
+            &channel.bots,
+            &task_workers,
+            &events_by_thread,
+        ));
         // Coalesce repeats by code, task, attempt and reason.
         let mut seen_notices: BTreeSet<(String, Option<String>, Option<String>, String)> =
             BTreeSet::new();

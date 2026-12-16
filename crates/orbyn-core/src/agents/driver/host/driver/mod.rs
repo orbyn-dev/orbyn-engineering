@@ -51,7 +51,7 @@ pub type SavedKeyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Lookup for a Claude instance's router auth token (`ANTHROPIC_AUTH_TOKEN`) at spawn time.
 pub type RouterTokenLookup =
-    Arc<dyn Fn(&str) -> Option<crate::credentials::SpawnSecret> + Send + Sync>;
+    Arc<dyn Fn(&str, Option<&str>) -> Option<crate::credentials::SpawnSecret> + Send + Sync>;
 
 pub struct HostDriver {
     pub(super) inner: Arc<dyn EngineDriver>,

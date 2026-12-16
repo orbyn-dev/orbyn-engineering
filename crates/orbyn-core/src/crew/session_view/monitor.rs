@@ -170,3 +170,145 @@ pub(crate) fn notice_of_progress(
     }
     None
 }
+/// What a worker's own local plan looks like around its latest completed compaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PlanHealth {
+    /// The engine reported no local plan at all: context telemetry is unavailable, not lost.
+    Unavailable,
+    /// The last plan survived the latest compaction unchanged, or no completed compaction exists.
+    Intact,
+    /// The worker reported a different plan after the compaction: an intentional edit.
+    Edited,
+    /// A plan existed before the latest completed compaction, the worker made progress after it,
+    /// and no plan was reported again. Confirmed loss (the worker's own plan, never the Chief's).
+    Lost { unfinished: Option<usize> },
+    /// Compaction settled but the worker has not shown further progress yet; not called lost.
+    Unknown,
+}
+
+fn plan_item_statuses(content: &serde_json::Value) -> Vec<Option<String>> {
+    let raw = content
+        .as_array()
+        .or_else(|| content.get("steps").and_then(serde_json::Value::as_array))
+        .or_else(|| content.get("entries").and_then(serde_json::Value::as_array))
+        .or_else(|| content.get("items").and_then(serde_json::Value::as_array));
+    let Some(items) = raw else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            if item.is_string() {
+                return Some(None);
+            }
+            let text = item
+                .get("title")
+                .or_else(|| item.get("text"))
+                .or_else(|| item.get("content"))
+                .or_else(|| item.get("description"))
+                .and_then(serde_json::Value::as_str);
+            text.map(|_| {
+                item.get("status")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+        })
+        .collect()
+}
+
+fn unfinished_items(content: &serde_json::Value) -> Option<usize> {
+    let statuses = plan_item_statuses(content);
+    if statuses.is_empty() {
+        return None;
+    }
+    Some(
+        statuses
+            .iter()
+            .filter(|status| {
+                !matches!(
+                    status.as_deref().map(str::to_ascii_lowercase).as_deref(),
+                    Some("completed" | "done" | "cancelled" | "canceled" | "skipped")
+                )
+            })
+            .count(),
+    )
+}
+
+/// Whether an event after a compaction shows the worker moved on: a distinct tool result/end, a
+/// text end, a run boundary, a plan snapshot, a background job ending, or another meaningful event.
+fn progress_event(event: &AgUiEvent) -> bool {
+    match event {
+        AgUiEvent::ToolCallEnd { .. }
+        | AgUiEvent::ToolCallResult { .. }
+        | AgUiEvent::TextMessageEnd { .. }
+        | AgUiEvent::ActivitySnapshot { .. }
+        | AgUiEvent::RunStarted { .. }
+        | AgUiEvent::RunFinished { .. }
+        | AgUiEvent::RunError { .. } => true,
+        AgUiEvent::Custom { name, .. } => !matches!(
+            name.as_str(),
+            "tool.heartbeat"
+                | "background.task.progress"
+                | "context.compacting"
+                | "context.compacted"
+        ),
+        _ => false,
+    }
+}
+
+/// Classify a worker's own plan around its latest completed `context.compacted` checkpoint.
+/// Only the worker's own plan snapshots count; the Chief's checklist, an injected context record
+/// or a retried tool output is never treated as the worker's plan.
+pub(crate) fn classify_worker_plan(events: &[ThreadEvent]) -> PlanHealth {
+    let mut plans: Vec<(usize, serde_json::Value)> = Vec::new();
+    let mut last_compaction: Option<usize> = None;
+    for (index, row) in events.iter().enumerate() {
+        match &row.event {
+            AgUiEvent::ActivitySnapshot {
+                activity_type,
+                content,
+                ..
+            } if activity_type == "plan" => {
+                // Every plan snapshot is kept: a re-reported identical plan after a compaction
+                // proves the plan survived, even though the content matches the older snapshot.
+                plans.push((index, content.clone()));
+            }
+            AgUiEvent::Custom { name, .. } if name == "context.compacted" => {
+                last_compaction = Some(index);
+            }
+            _ => {}
+        }
+    }
+    if plans.is_empty() {
+        return PlanHealth::Unavailable;
+    }
+    let Some(compaction) = last_compaction else {
+        return PlanHealth::Intact;
+    };
+    let before = plans.iter().rev().find(|(index, _)| *index < compaction);
+    let after = plans.iter().rev().find(|(index, _)| *index > compaction);
+    match (before, after) {
+        (Some((_, old)), Some((_, new))) => {
+            if old == new {
+                PlanHealth::Intact
+            } else {
+                PlanHealth::Edited
+            }
+        }
+        (None, Some(_)) => PlanHealth::Intact,
+        (Some((_, old)), None) => {
+            if events
+                .iter()
+                .skip(compaction + 1)
+                .any(|row| progress_event(&row.event))
+            {
+                PlanHealth::Lost {
+                    unfinished: unfinished_items(old),
+                }
+            } else {
+                PlanHealth::Unknown
+            }
+        }
+        (None, None) => PlanHealth::Unknown,
+    }
+}

@@ -97,7 +97,7 @@ pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_n
 pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{
     Admission, CumulativeTokens, NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal,
-    StoredUsageRequest,
+    StoredUsageRequest, WriterRecoveryInput,
 };
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;
