@@ -61,12 +61,15 @@ it("U4: renders cumulative + new attempt as 160 and keeps the 70-token context r
   server.setRequests(page([u4Context, u4Attempt, u4Snapshot], { total: 3, coverage: [u4Coverage] }));
   render(<UsagePage />);
   await screen.findByRole("heading", { name: "Measured tokens" });
-  await waitFor(() => expect(card("Total tokens")).toHaveTextContent("160"));
-  expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+  await waitFor(() => {
+    expect(card("Total tokens")).toHaveTextContent("160");
+    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+  });
   expect(card("Input")).toHaveTextContent("160");
   expect(card("Cache hit")).toHaveTextContent("0%");
-  expect(within(screen.getByRole("note")).getByText(/context-occupancy/)).toBeVisible();
-  expect(within(screen.getByRole("note")).getByText(/never adds billable tokens/)).toBeVisible();
+  const note = await screen.findByRole("note");
+  expect(within(note).getByText(/context-occupancy/)).toBeVisible();
+  expect(within(note).getByText(/never adds billable tokens/)).toBeVisible();
 
   // The context row is stored (requests total 3) but is not billable and is not counted.
   await userEvent.click(screen.getByRole("button", { name: "Coverage & partial history" }));
@@ -145,8 +148,10 @@ it("U5: renders 600 + 400 accounts, models and the deduped import once", async (
   server.setRequests(page([u5Work, u5Personal], { total: 2 }));
   render(<UsagePage />);
   await screen.findByRole("heading", { name: "Measured tokens" });
-  await waitFor(() => expect(card("Total tokens")).toHaveTextContent("1,000"));
-  expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+  await waitFor(() => {
+    expect(card("Total tokens")).toHaveTextContent("1,000");
+    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+  });
   expect(card("Total tokens")).not.toHaveTextContent("1,600");
   expect(card("Total tokens")).not.toHaveTextContent("1,400");
 
@@ -221,9 +226,11 @@ it("U6: renders 1,050 once with the unreconciled overlap visible and the include
   server.setRequests(page([u6Unreconciled, u6Worker, u6Parent], { total: 3, coverage: u6Coverage }));
   render(<UsagePage />);
   await screen.findByRole("heading", { name: "Measured tokens" });
-  await waitFor(() => expect(card("Total tokens")).toHaveTextContent("1,050"));
+  await waitFor(() => {
+    expect(card("Total tokens")).toHaveTextContent("1,050");
+    expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+  });
   expect(card("Total tokens")).not.toHaveTextContent("1,350");
-  expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
   const coverage = within(screen.getByRole("note"));
   expect(coverage.getByText(/included in its parent/)).toBeVisible();
   expect(coverage.getByText(/unreconciled/)).toBeVisible();

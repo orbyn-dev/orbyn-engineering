@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
-import { UsageAccounts } from "../UsageAccounts";
+import { UsageAccounts } from "../UsageView";
 import { UsagePage } from "../UsagePage";
 import { createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
 import { account, engine, requestRow, page, usageReport, usd } from "../support/usageTestData";
