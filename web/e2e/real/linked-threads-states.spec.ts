@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import { openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
 
 /**
@@ -33,7 +35,17 @@ const fresh = async (page: Page, prompt: string) => {
 test("the Linked threads tab lists the family and drops a member that is deleted", async ({ page }) => {
   const id = await fresh(page, "[scene:usage] root");
   await settled(service, id);
-  const side = await service.api<Listed>("POST", `/api/threads/${id}/fork`, { title: "The member", side: true });
+  // New side chats are blocked. Seed the historical relation in this disposable service, as in side-chats.spec.ts.
+  await expect(service.api("POST", `/api/threads/${id}/fork`, { title: "The member", side: true }))
+    .rejects.toThrow("Side chats are read-only");
+  const fork = await service.api<Listed>("POST", `/api/threads/${id}/fork`, { title: "The member" });
+  const db = new DatabaseSync(join(service.dataDir, "orbyn.sqlite3"));
+  try {
+    expect(db.prepare("UPDATE threads SET relation = 'side' WHERE id = ? AND relation = 'fork'").run(fork.id).changes).toBe(1);
+  } finally {
+    db.close();
+  }
+  const side = await service.api<Listed>("GET", `/api/threads/${fork.id}`);
   expect(side.lifecycle).toMatchObject({ relation: "side", parent_thread_id: id });
   await page.reload();
   const tab = await openPanelTab(page, "Linked threads");

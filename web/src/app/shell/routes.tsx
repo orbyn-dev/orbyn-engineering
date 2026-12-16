@@ -1,8 +1,11 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
-import { isFileTab, useUi } from "../../product/state/ui";
+import { useExplorer } from "../../features/workspace";
+import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
+import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { redirect, routeHref, type Route } from "../../product/state/route";
@@ -32,7 +35,6 @@ const ArchiveSection = lazy(() => import("../../features/settings").then((module
 const ScheduledTasksPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.ScheduledTasksPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace from pulling SkillsPage into initial boot
 const SkillsPage = lazy(() => import("../../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })));
-const ThreadView = lazy(() => import("../../features/thread").then((module) => ({ default: module.ThreadView })));
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
 const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in ide from pulling GateHistoryPage into initial boot
@@ -46,21 +48,46 @@ const LazyFilePanelAside = lazy(() =>
   import("../../features/panels/FilePanel").then((module) => ({ default: module.FilePanelAside })),
 );
 
-function FilePanelGate({ children }: { children: ReactNode }) {
+export function FilePanelGate({ children, projectId }: { children: ReactNode; projectId?: string }) {
+  const [draft, setDraft] = useState<PreviewScope | null>(null);
+  const scope = projectId ? { projectId, reuse: null } : draft;
   const ideIntegrated = useUi((state) => state.ideIntegrated);
   const open = useUi((state) => state.panelOpen);
-  const hasFileTab = useUi((state) => state.panelTabOrder.some(isFileTab));
+  const order = useUi((state) => state.panelTabOrder);
+  const owner = open && !ideIntegrated && scope && order.some((id) => {
+    const target = isFileTab(id) ? parseFileTab(id) : null;
+    return target?.kind === "explorer" && !target.repoId && target.projectId === scope.projectId;
+  }) ? scope.projectId : null;
+  const kept = useExplorer((state) => owner ? state.worktrees[owner] : undefined);
+  // Never mount a saved tab from a previous visit until the current checkout list confirms it.
+  const visit = useMemo(() => ({ owner }), [owner]);
+  const [verified, setVerified] = useState<typeof visit>();
+  useEffect(() => {
+    if (!owner) return;
+    let active = true;
+    const explorer = useExplorer.getState();
+    const refresh = () => explorer.loadWorktrees(owner, { thread: null, refresh: true });
+    // A fast A → B → A can share the first A request. Drain it before verifying this visit.
+    const inFlight = explorer.worktrees[owner]?.loading;
+    void refresh().then(async () => {
+      if (active && inFlight) await refresh();
+      if (active) setVerified(visit);
+    });
+    return () => { active = false; };
+  }, [owner, visit]);
+  const files = visit === verified && scope && owner && !kept?.loading && !kept?.error && kept?.data?.project_id === owner
+    ? previewFiles(order, scope, kept.data.worktrees) : [];
   const layout = useLayoutWidth();
-  const shown = !ideIntegrated && open && hasFileTab;
+  const shown = files.length > 0;
   const sheet = shown && layout === "phone";
   return (
     <div className={shown ? "thread-layout" : undefined} style={shown ? undefined : { display: "contents" }}>
       <div className={shown ? "thread-main" : undefined} style={shown ? undefined : { display: "contents" }} hidden={sheet}>
-        {children}
+        <DraftPreviewScope.Provider value={setDraft}>{children}</DraftPreviewScope.Provider>
       </div>
       {shown ? (
         <Suspense fallback={null}>
-          <LazyFilePanelAside />
+          <LazyFilePanelAside files={files} />
         </Suspense>
       ) : null}
     </div>
@@ -95,6 +122,31 @@ export function ScreenPainted({ screenKey, onScreen }: { screenKey: string; onSc
   return null;
 }
 
+// Retain only the imported component, never chat data. A warm route mounts
+// synchronously even when Code has unmounted the whole route frame.
+let loadedThread: typeof import("../../features/thread").ThreadView | undefined;
+
+// React can throttle consecutive Suspense reveals during launch. Resolve only
+// the requested chat chunk in a normal update, keeping the shell interactive
+// and reporting focus readiness after the conversation has actually mounted.
+function ThreadScreen({ id, screenKey, onScreen }: { id: string; screenKey: string; onScreen: (key: string) => void }) {
+  const [warm] = useState(() => loadedThread);
+  const screen = useAsync("thread-screen", async () => {
+    const module = await import("../../features/thread");
+    loadedThread = module.ThreadView;
+    return loadedThread;
+  }, { enabled: !warm });
+  if (screen.status === "error") throw screen.error;
+  const ThreadView = warm ?? screen.data;
+  if (!ThreadView) return <Loading label="Opening the page" />;
+  return (
+    <>
+      <ThreadView key={id} id={id} />
+      <ScreenPainted screenKey={screenKey} onScreen={onScreen} />
+    </>
+  );
+}
+
 export function RouteView({
   route,
   needsProject,
@@ -109,26 +161,32 @@ export function RouteView({
     // the whole app down, and it is keyed by the address, so moving to another screen tries that one. It
     // reports that address itself when the screen fails, so focus follows the error state as it follows a
     // screen that arrived.
-    <ScreenBoundary key={routeHref(route)} screenKey={routeHref(route)} onScreen={onScreen}>
+    <ScreenBoundary key={route.name === "pulls" || route.name === "issues" ? route.name : routeHref(route)} screenKey={routeHref(route)} onScreen={onScreen}>
       {/* The boundary sits inside the page's own frame, so the file panel, the title bar and the
           sidebar stay put while a screen's chunk loads, and Loading draws nothing at all unless the
           wait outlasts 400 ms. */}
       <Suspense fallback={<Loading label="Opening the page" />}>
-        <PageScreen route={route} needsProject={needsProject} />
-        <ScreenPainted screenKey={routeHref(route)} onScreen={onScreen} />
+        {route.name === "thread" ? (
+          <ThreadScreen id={route.id} screenKey={routeHref(route)} onScreen={onScreen} />
+        ) : (
+          <>
+            <PageScreen route={route} needsProject={needsProject} />
+            <ScreenPainted screenKey={routeHref(route)} onScreen={onScreen} />
+          </>
+        )}
       </Suspense>
     </ScreenBoundary>
   );
   if (route.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
-  if (route.name === "pulls") return <FilePanelGate><QueueScope key="pulls">{page}</QueueScope></FilePanelGate>;
+  if (route.name === "pulls") return <QueueScope key="pulls">{page}</QueueScope>;
   return route.name === "home" || route.name === "new" || route.name === "project" ? (
-    <FilePanelGate>{page}</FilePanelGate>
+    <FilePanelGate key={routeHref(route)} {...(route.name === "project" ? { projectId: route.projectId } : {})}>{page}</FilePanelGate>
   ) : (
     page
   );
 }
 
-function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: boolean }) {
+function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name: "thread" }>; needsProject: boolean }) {
   switch (route.name) {
     case "archive":
       return <section className="archive-history"><h1 data-page-title tabIndex={-1}>Archived chats</h1><ArchiveSection /></section>;
@@ -156,8 +214,6 @@ function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: b
       return <SecurityReviewPage />;
     case "crew":
       return <CrewSurface key={`${route.tab}:${route.task ?? ""}`} tab={route.tab} task={route.task} />;
-    case "thread":
-      return <ThreadView key={route.id} id={route.id} />;
     case "new":
       return <DraftView key={route.projectId ?? "draft"} projectId={route.projectId} />;
     case "project":

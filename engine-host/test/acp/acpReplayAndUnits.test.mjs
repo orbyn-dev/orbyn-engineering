@@ -456,7 +456,7 @@ test("deleteEnvKey and stripAmbientEnv remove case-varied keys on win32 and keep
       },
     },
     options: {
-      agent: { command: "antigravity", args: [], env: {}, id: "antigravity" },
+      agent: { command: "gemini", args: [], env: {}, id: "gemini" },
     },
   });
   assert.equal(openedWin.ok, true);
@@ -485,7 +485,7 @@ test("deleteEnvKey and stripAmbientEnv remove case-varied keys on win32 and keep
       },
     },
     options: {
-      agent: { command: "antigravity", args: [], env: {}, id: "antigravity" },
+      agent: { command: "gemini", args: [], env: {}, id: "gemini" },
     },
   });
   assert.equal(openedPosix.ok, true);

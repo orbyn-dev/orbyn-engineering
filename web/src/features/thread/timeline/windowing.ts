@@ -14,8 +14,18 @@ export function estimateRow(entry: TimelineEntry): number {
   switch (entry.kind) {
     case "message": {
       const per = entry.role === "user" ? 60 : LINE_CHARS;
-      const lines = entry.text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / per)), 0);
-      return entry.role === "user" ? 34 + 22 * Math.min(lines, 12) : 12 + 27 * Math.min(lines, 400);
+      const limit = entry.role === "user" ? 12 : 400;
+      // Unmeasured history is visited on every offset rebuild. Count lines
+      // without allocating substrings, stopping once the estimate is capped.
+      let lines = 0;
+      let start = 0;
+      while (lines < limit) {
+        const end = entry.text.indexOf("\n", start);
+        lines += Math.max(1, Math.ceil(((end < 0 ? entry.text.length : end) - start) / per));
+        if (end < 0) break;
+        start = end + 1;
+      }
+      return entry.role === "user" ? 34 + 22 * Math.min(lines, limit) : 12 + 27 * Math.min(lines, limit);
     }
     case "work":
       return entry.items.length > 1 ? 30 : 56;

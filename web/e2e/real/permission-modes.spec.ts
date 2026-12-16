@@ -197,6 +197,7 @@ test("per-provider offered permission modes in the composer menu", async ({ page
 
 test("saved unsupported mode displays Supervised and switching draft engine from codex Auto to opencode clamps to Supervised", async ({ page }) => {
   test.setTimeout(60_000);
+  await desktopPerson(page, personKey);
   const savedAutoThread = await createThread("opencode", "OpenCode saved auto");
   const patched = await personApi<ThreadRow>("PATCH", `/api/threads/${savedAutoThread.id}`, {
     permission_mode: "auto",

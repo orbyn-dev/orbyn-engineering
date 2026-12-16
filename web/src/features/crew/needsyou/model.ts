@@ -94,6 +94,7 @@ export interface NeedsItem {
   thread?: string;
   /** The project the item belongs to, when the source names one (a watch row opens its page on that project). */
   project?: string;
+  projectName?: string;
   /** The `crew_messages.id` of an open `crew_ask` question: when set on a `questions` row, the Inbox renders an inline reply form. */
   questionId?: string;
   /** The asking worker's scrubbed role or member label, when the source names one. */

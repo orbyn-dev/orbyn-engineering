@@ -21,7 +21,7 @@ let titleThread = "";
 let branchThread = "";
 let branch = "";
 
-const palette = (page: Page) => page.getByRole("dialog", { name: "Command palette" });
+const palette = (page: Page) => page.getByRole("dialog", { name: "Search chats" });
 const query = (dialog: ReturnType<typeof palette>) => dialog.getByRole("combobox", { name: "Search" });
 
 /** Opens the palette and types a query. */
@@ -83,7 +83,7 @@ test("a thread is found by title, project and branch, and a picked thread ranks 
 
   // Title, and the Threads group it sits in.
   const dialog = await search(page, "Palette evidence");
-  await expect(dialog.getByText("Threads", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Chats", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: /Palette evidence thread/ })).toBeVisible();
 
   // The project name finds the thread (its extra search words carry the project and the branch).

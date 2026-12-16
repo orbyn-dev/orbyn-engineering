@@ -306,7 +306,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         }
         const seq = ++globalSeq;
         try {
-          const wire = await getCrewSettings(signal);
+          const wire = await getCrewSettings(signal, read === "require-fresh");
           if (signal?.aborted) return;
           if (seq !== globalSeq) {
             if (read === "require-fresh") throw new Error("Crew settings changed while loading.");
@@ -333,7 +333,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         if (signal?.aborted || beforeWait !== projectSeq.get(projectId)) return fallback();
         const seq = nextProjectSeq(projectId);
         try {
-          const wire = await getProjectCrewProfile(projectId, signal);
+          const wire = await getProjectCrewProfile(projectId, signal, read === "require-fresh");
           if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) return fallback();
           reportWrite(projectId, null);
           const next = fromWireProjectProfile(wire, get().global, get().projects[projectId], false);

@@ -15,7 +15,7 @@ test("eng2-step-search: at 375px Enter rechecks and focuses the saved step witho
     else if (/\/(runs|session-plan|continue|crew\/tasks|channel\/post)$/.test(url.pathname)) writes.push(url.pathname);
   });
   await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Search chats" });
   const enter = palette.getByRole("button", { name: "Search plan steps" });
   await enter.click();
   const field = palette.getByRole("combobox", { name: "Search plan steps" });

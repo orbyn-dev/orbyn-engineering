@@ -29,14 +29,14 @@ async fn bot_effort_default_does_not_inherit_lead_effort_on_new_worker() {
         "{codex_models}"
     );
 
-    // 1. Same-engine `claude` lead with `effort: "max"` delegating to a brand-new `haiku` worker
-    //    configured with `effort: "default"` must NOT inherit `"max"` (which has no effort option).
+    // 1. Same-engine `claude` lead with `effort: "high"` delegating to a brand-new `haiku` worker
+    //    configured with `effort: "default"` must NOT inherit `"high"` (which has no effort option).
     let claude_lead = service.thread(&project, "claude").await;
     let (patch_status, patched_claude) = service
-        .patch(&claude_lead, json!({ "effort": "max" }))
+        .patch(&claude_lead, json!({ "effort": "high" }))
         .await;
     assert_eq!(patch_status, 200, "{patched_claude}");
-    assert_eq!(patched_claude["effort"], "max", "{patched_claude}");
+    assert_eq!(patched_claude["effort"], "high", "{patched_claude}");
 
     let (status, saved_claude) = put_json(
         &service,
@@ -62,17 +62,13 @@ async fn bot_effort_default_does_not_inherit_lead_effort_on_new_worker() {
     .await;
     assert_eq!(status, 200, "{saved_claude}");
 
-    let (status, dispatch_claude) = service
-        .send(
-            &format!("/api/crew/threads/{claude_lead}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@HaikuWorker inspect without inheriting lead effort"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch_claude}");
-    assert_eq!(dispatch_claude["state"], "dispatched", "{dispatch_claude}");
+    super::delegate(
+        &service,
+        &claude_lead,
+        "HaikuWorker",
+        "inspect without inheriting lead effort",
+    )
+    .await;
 
     let done_claude = wait_for_bot(&service, &claude_lead, "haiku_worker", |bot| {
         bot["state"] == "dormant" && bot["queue_depth"] == 0
@@ -110,7 +106,10 @@ async fn bot_effort_default_does_not_inherit_lead_effort_on_new_worker() {
     //    persist `child_thread.effort == None`.
     let codex_lead = service.thread(&project, "codex").await;
     let (patch_status, patched_codex) = service
-        .patch(&codex_lead, json!({ "effort": "xhigh" }))
+        .patch(
+            &codex_lead,
+            json!({ "model":"fake-big", "effort": "xhigh" }),
+        )
         .await;
     assert_eq!(patch_status, 200, "{patched_codex}");
     assert_eq!(patched_codex["effort"], "xhigh", "{patched_codex}");
@@ -139,17 +138,13 @@ async fn bot_effort_default_does_not_inherit_lead_effort_on_new_worker() {
     .await;
     assert_eq!(status, 200, "{saved_codex}");
 
-    let (status, dispatch_codex) = service
-        .send(
-            &format!("/api/crew/threads/{codex_lead}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@CodexWorker build with catalog default effort"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch_codex}");
-    assert_eq!(dispatch_codex["state"], "dispatched", "{dispatch_codex}");
+    super::delegate(
+        &service,
+        &codex_lead,
+        "CodexWorker",
+        "build with catalog default effort",
+    )
+    .await;
 
     let done_codex = wait_for_bot(&service, &codex_lead, "codex_worker", |bot| {
         bot["state"] == "dormant" && bot["queue_depth"] == 0

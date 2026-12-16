@@ -1,3 +1,4 @@
+import { toolbarEffort } from "../composerConstants";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ModelInfo, ModelOption, PermissionMode } from "../../../../api/types";
 import { ACCESS, MODES, oneModeLabel, oneModeReason, refusalModeName } from "../../../../product/composer/access";
@@ -224,7 +225,7 @@ export function EffortTrigger({
       {display === "bars" && !named ? (
         <EffortGlyph count={levels.filter((value) => value.id !== "max").length} filled={at + 1} />
       ) : (
-        level
+        toolbarEffort(level)
       )}
     </button>
   );

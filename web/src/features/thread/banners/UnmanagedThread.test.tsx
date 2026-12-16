@@ -200,7 +200,7 @@ describe("unmanaged-thread-open (Pass 508)", () => {
     expect(context).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
 
     // Model pick carries the Unmanaged label; profile and permissions controls are absent.
-    const modelButton = screen.getByRole("button", { name: "Default" });
+    const modelButton = screen.getByRole("button", { name: "Default model" });
     expect(within(modelButton).getByText("Unmanaged")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Profile:/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();

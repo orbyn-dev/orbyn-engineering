@@ -130,17 +130,7 @@ async fn team_mode_injects_chief_of_staff_context_and_solo_mode_omits_it() {
 
     let before_worker_contexts = codex_thread_instructions(&service).len();
     let before_worker = codex_turn_prompts(&service).len();
-    let (status, dispatch) = service
-        .send(
-            &format!("/api/crew/threads/{lead}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder check child context omission"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch}");
-    assert_eq!(dispatch["state"], "dispatched", "{dispatch}");
+    super::delegate(&service, &lead, "Builder", "check child context omission").await;
 
     wait_for_bot(&service, &lead, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done"
@@ -150,22 +140,25 @@ async fn team_mode_injects_chief_of_staff_context_and_solo_mode_omits_it() {
     assert!(
         prompts[before_worker..]
             .iter()
-            .any(|p| p.contains("check child context omission")),
+            .any(|p| p.contains("You are Crew bot") && p.contains("check child context omission")),
         "missing worker prompt in {prompts:?}"
     );
     let contexts = codex_thread_instructions(&service);
     assert!(contexts.len() > before_worker_contexts, "{contexts:?}");
-    for worker_context in &contexts[before_worker_contexts..] {
-        assert!(
-            !worker_context.contains("<chief_of_staff_coordinator>"),
-            "child worker thread must omit chief_of_staff_coordinator: {worker_context}"
-        );
-    }
+    let launched = &contexts[before_worker_contexts..];
+    assert!(
+        launched[0].contains("<chief_of_staff_coordinator>"),
+        "{launched:?}"
+    );
+    assert!(
+        launched.len() >= 2 && !launched[1].contains("<chief_of_staff_coordinator>"),
+        "child worker must omit coordinator instructions: {launched:?}"
+    );
     service.stop().await;
 }
 
 #[tokio::test]
-async fn posting_at_builder_drains_queue_executes_real_worker_and_streams_updates() {
+async fn chief_delegation_drains_queue_executes_real_worker_and_streams_updates() {
     let dir = TempDir::new();
     let launches = dir.path().join("launches.jsonl");
     let checkout = init_git_project(&dir, "project");
@@ -193,17 +186,7 @@ async fn posting_at_builder_drains_queue_executes_real_worker_and_streams_update
     assert_eq!(initial["thread_id"], thread.as_str(), "{initial}");
     assert_eq!(initial["state"], "idle", "{initial}");
 
-    let (status, decision) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder inspect project files"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{decision}");
-    assert_eq!(decision["state"], "dispatched", "{decision}");
+    super::delegate(&service, &thread, "Builder", "inspect project files").await;
 
     let mut updates = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
@@ -368,17 +351,13 @@ async fn unavailable_bot_provider_fails_cleanly_without_silent_swap_or_queue_han
     std::fs::remove_file(&temp_claude).unwrap();
     let launches_before = service.launches().len();
 
-    let (status, decision) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder attempt work on unavailable provider"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{decision}");
-    assert_eq!(decision["state"], "dispatched", "{decision}");
+    super::delegate(
+        &service,
+        &thread,
+        "Builder",
+        "attempt work on unavailable provider",
+    )
+    .await;
 
     let failed_bot = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Failed"
@@ -422,7 +401,8 @@ async fn unavailable_bot_provider_fails_cleanly_without_silent_swap_or_queue_han
     assert!(
         !new_launches
             .iter()
-            .any(|launch| launch["mode"] == "codex" || launch["mode"] == "codex-turn"),
+            .any(|launch| launch["mode"] == "codex-thread"
+                && !launch.to_string().contains("<chief_of_staff_coordinator>")),
         "fallback provider launched unexpectedly: {new_launches:?}"
     );
     service.stop().await;
@@ -453,27 +433,16 @@ async fn fifo_queue_and_max_parallel_bots_drain_sequentially_without_stranding()
     .await;
     assert_eq!(status, 200, "{saved}");
 
-    // 1. Two @Builder requests in a row drain FIFO without stranding.
-    let (status, first) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder first sequential task"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{first}");
-    let (status, second) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder second sequential task"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{second}");
+    // 1. Two Builder tasks in a row drain FIFO without stranding.
+    super::delegate_batch(
+        &service,
+        &thread,
+        &[
+            ("Builder", "first sequential task"),
+            ("Builder", "second sequential task"),
+        ],
+    )
+    .await;
 
     let builder_done = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
@@ -499,17 +468,16 @@ async fn fifo_queue_and_max_parallel_bots_drain_sequentially_without_stranding()
         })
         .await;
 
-    // 2. @everyone with max_parallel_bots = 1 drains both enabled bots sequentially.
-    let (status, everyone) = service
-        .send(
-            &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@everyone verify sequential parallel cap"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{everyone}");
+    // 2. One Chief turn with max_parallel_bots = 1 drains both enabled bots sequentially.
+    super::delegate_batch(
+        &service,
+        &thread,
+        &[
+            ("builder", "verify sequential parallel cap"),
+            ("reviewer", "verify sequential parallel cap"),
+        ],
+    )
+    .await;
 
     wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0

@@ -7,11 +7,8 @@ import { FamilyTree } from "./FamilyTree";
 import { familyRows, otherCount } from "./model";
 import "./family.css";
 
-/**
- * The panel's Linked threads tab: the family tree beside the thread. `onStart` starts the one linked thread the service can
- * make without a run to fork from, a side chat; the owner of the thread supplies it.
- */
-export function FamilyPanel({ thread, onStart }: { thread: Thread; onStart(): void }) {
+/** Historical linked threads remain available for inspection. */
+export function FamilyPanel({ thread }: { thread: Thread }) {
   const read = useFamily(thread.id);
   const rows = useMemo(
     () => (read.family ? familyRows(read.family, thread.id) : []),
@@ -45,10 +42,7 @@ export function FamilyPanel({ thread, onStart }: { thread: Thread; onStart(): vo
       <div className="fam-panel fam-note" role="region" aria-label="Linked threads">
         <Network size={18} aria-hidden />
         <b>No linked threads</b>
-        <span>Fork this thread to try another approach, or start a linked thread to ask something on the side.</span>
-        <NativeButton variant="secondary" size="sm" onClick={onStart}>
-          Start a linked thread
-        </NativeButton>
+        <span>Related work will appear here when Chief of Staff delegates a task.</span>
       </div>
     );
   }

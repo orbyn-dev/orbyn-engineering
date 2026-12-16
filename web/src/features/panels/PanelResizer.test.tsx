@@ -23,6 +23,26 @@ const drag = (handle: HTMLElement, width: number) => fireEvent.pointerMove(handl
 beforeEach(() => useUi.setState({ panelWidth: null }));
 
 describe("resizing the panel by its edge", () => {
+  it("uses the available dock width for keyboard, pointer and reported values", () => {
+    const { panel, handle } = setup();
+    panel.dataset.mode = "docked";
+    Object.defineProperty(panel.parentElement, "clientWidth", { configurable: true, value: 911 });
+    fireEvent(window, new Event("resize"));
+    expect(handle.tabIndex).toBe(0);
+    expect(handle).toHaveAttribute("aria-valuemax", "543");
+    fireEvent.keyDown(handle, { key: "ArrowLeft", shiftKey: true });
+    expect(useUi.getState().panelWidth).toBe(444);
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(useUi.getState().panelWidth).toBe(436);
+    fireEvent.keyDown(handle, { key: "Enter" });
+    expect(useUi.getState().panelWidth).toBe(380);
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 880 });
+    drag(handle, 800);
+    expect(screen.getByRole("status")).toHaveTextContent("543 px");
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(useUi.getState().panelWidth).toBe(543);
+  });
+
   it("x-panel-resized: shows the width in a pill and ticks at the snap points while dragging", () => {
     const { handle } = setup();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

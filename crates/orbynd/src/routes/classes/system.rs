@@ -47,6 +47,21 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "the person's dismissal of an agent's question",
     ),
     (
+        "POST",
+        "/api/settings/cursor-auth/cancel",
+        "cancels an in-progress Cursor browser sign-in",
+    ),
+    (
+        "POST",
+        "/api/settings/cursor-auth/login",
+        "starts a per-instance Cursor browser sign-in",
+    ),
+    (
+        "POST",
+        "/api/settings/cursor-auth/logout",
+        "stops Cursor runs for the instance and clears saved browser credentials",
+    ),
+    (
         "PUT",
         "/api/settings/engine-credentials/{engine}",
         "turns keeping an engine's API key in the keychain off or on",
@@ -65,6 +80,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/settings/engine-credentials/{engine}/key",
         "removes an engine's API key from the keychain",
+    ),
+    (
+        "PUT",
+        "/api/settings/provider-instances/{id}/secrets/{key}",
+        "saves or replaces a provider instance secret env var in the keychain",
+    ),
+    (
+        "DELETE",
+        "/api/settings/provider-instances/{id}/secrets/{key}",
+        "removes a provider instance secret env var from the keychain",
     ),
     (
         "PUT",

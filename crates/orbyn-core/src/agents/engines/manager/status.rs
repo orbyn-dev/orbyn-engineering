@@ -1,31 +1,22 @@
-use std::time::Duration;
-
 use orbyn_contracts::{
     AuthState, EngineCompatibility, EngineInstalls, EngineStartIssueKind, EngineStatus, EngineTier,
-    InstallOutcome, InstallerKind,
+    InstallOutcome,
 };
-use serde_json::Value;
 
 use super::super::known::known_engine;
 use super::super::manifest::TestedManifest;
 use super::super::{
     EngineManager, install, lock, maintenance, notice, probe, start_issue, vendor_pages,
 };
+use super::latest_versions::{LookupOptions, ProviderLatestVersions};
 use crate::agents::driver::{EngineDriver, UpdatePlan};
 use crate::error::{CoreError, Result};
 
-const LATEST_TIMEOUT: Duration = Duration::from_secs(4);
-
 impl EngineManager {
-    /// Limits-only discovery: ids of installed non-Claude engines. It filters by
-    /// family before any probe (Claude and its instances are never started) and
-    /// only checks the CLI path, so it never waits on an update lookup.
+    /// Limits-only discovery: ids of all installed engines (including Claude and its
+    /// instances). Only checks the CLI path, so it never waits on an update lookup.
     pub(crate) async fn limits_engine_ids(&self) -> Result<Vec<String>> {
-        let drivers: Vec<_> = self
-            .all_drivers()?
-            .into_iter()
-            .filter(|driver| driver.family() != "claude")
-            .collect();
+        let drivers = self.all_drivers()?;
         let probes = drivers.iter().map(|driver| driver.probe());
         let probed = futures_util::future::join_all(probes).await;
         Ok(drivers
@@ -34,6 +25,37 @@ impl EngineManager {
             .filter(|(_, probe)| probe.path.is_some())
             .map(|(driver, _)| driver.descriptor().id)
             .collect())
+    }
+
+    /// Resolves `(cursor_auth_dir, claude_instance_config_dir)` for non-secret credential
+    /// fingerprinting without touching or creating files on disk.
+    pub(crate) fn limit_fingerprint_paths(
+        &self,
+        id: &str,
+        family: &str,
+    ) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+        let cursor_auth_dir = self.config.cursor_auth_dir.clone();
+        let instance_config_dir = if family == "claude" && id != "claude" {
+            self.instances()
+                .ok()
+                .and_then(|list| list.into_iter().find(|one| one.id == id))
+                .and_then(|one| one.config_dir)
+                .and_then(|raw| {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() || trimmed.contains('\0') {
+                        None
+                    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+                        crate::util::home_dir().map(|home| home.join(rest))
+                    } else if trimmed == "~" {
+                        crate::util::home_dir()
+                    } else {
+                        Some(std::path::PathBuf::from(trimmed))
+                    }
+                })
+        } else {
+            None
+        };
+        (cursor_auth_dir, instance_config_dir)
     }
 
     /// The `enable_provider_update_checks` setting: whether engine CLI versions and model
@@ -52,8 +74,31 @@ impl EngineManager {
         if refresh || cached.is_none() {
             // With provider checks off, only an asked-for refresh looks up the latest version.
             let lookup = refresh || self.provider_checks_on();
+            let drivers = self.all_drivers()?;
+            if lookup
+                && self.config.lookup_latest
+                && let Some(data_dir) = self
+                    .config
+                    .cursor_auth_dir
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+            {
+                let acp_ids: Vec<String> = drivers
+                    .iter()
+                    .map(|driver| driver.descriptor().id)
+                    .filter(|id| id.starts_with("acp-"))
+                    .collect();
+                if !acp_ids.is_empty() {
+                    crate::agents::acp_registry::spawn_background_update_check(
+                        self.http.clone(),
+                        crate::agents::acp_registry::REGISTRY_URL.to_owned(),
+                        data_dir.to_path_buf(),
+                        acp_ids,
+                    );
+                }
+            }
             let mut statuses = Vec::new();
-            for driver in self.all_drivers()? {
+            for driver in drivers {
                 // The cache holds what the probe saw: the start issue is overlaid on
                 // every read, so a start that failed since then still shows at once.
                 statuses.push(self.probe_status(driver.as_ref(), lookup).await);
@@ -110,6 +155,7 @@ impl EngineManager {
     /// Drops the cached list so the next read sees a changed engine set.
     pub async fn invalidate(&self) {
         *self.statuses.lock().await = None;
+        ProviderLatestVersions::global().clear();
         // An engine added, removed or updated: its old model list no longer holds.
         self.model_reads.invalidate_all();
         self.model_reads.announce("models");
@@ -233,9 +279,13 @@ impl EngineManager {
                 }
             }
             if family == "fx" {
-                let fx_status = probe::probe_fx_status(&program).await;
+                let fx_status = probe::fx_probe::probe_fx_full(&program).await;
                 if fx_status.auth != AuthState::NotApplicable {
                     probe.auth = Some(fx_status.auth);
+                }
+                probe.account = fx_status.auth_label;
+                if probe.problem.is_none() {
+                    probe.problem = fx_status.problem;
                 }
                 if fx_status.modes.as_ref().is_some_and(|modes| {
                     !modes.is_empty()
@@ -250,18 +300,51 @@ impl EngineManager {
                 }
             }
         }
-        let plan = driver.update_plan(&probe).await;
+        let driver_plan = driver.update_plan(&probe).await;
+        let resolved = maintenance::resolve_provider(&family, &probe, driver_plan).await;
+        let plan = resolved.plan;
         let installed = probe.path.is_some();
-        let installer = plan
-            .as_ref()
-            .map_or(InstallerKind::Unknown, |plan| plan.installer);
+        let installer = resolved.installer;
+        if probe.version.is_none()
+            && descriptor.id.starts_with("acp-")
+            && let Some(data_dir) = self
+                .config
+                .cursor_auth_dir
+                .as_deref()
+                .and_then(std::path::Path::parent)
+        {
+            probe.version =
+                crate::agents::acp_registry::installed_version_for_engine(data_dir, &descriptor.id);
+        }
         let latest = if lookup_latest_version {
-            match (driver.latest_version().await, driver.npm_package()) {
-                (Some(latest), _) => Some(latest),
-                (None, Some(package)) if self.config.lookup_latest && installed => {
-                    self.latest_version(package).await
+            match driver.latest_version().await {
+                Some(latest) => Some(latest),
+                None if descriptor.id.starts_with("acp-") => {
+                    crate::agents::acp_registry::cached_latest_version(&descriptor.id)
                 }
-                _ => None,
+                None if self.config.lookup_latest && installed => {
+                    let source = resolved.latest_source.or_else(|| {
+                        driver
+                            .npm_package()
+                            .map(|pkg| maintenance::LatestVersionSource::Npm(pkg.to_owned()))
+                    });
+                    match source {
+                        Some(source) => {
+                            ProviderLatestVersions::global()
+                                .fetch_latest(
+                                    &self.http,
+                                    &source,
+                                    LookupOptions {
+                                        fresh: false,
+                                        fallback_to_stale: true,
+                                    },
+                                )
+                                .await
+                        }
+                        None => None,
+                    }
+                }
+                None => None,
             }
         } else {
             None
@@ -272,7 +355,7 @@ impl EngineManager {
             .as_deref()
             .and_then(|installed| compatibility(&self.manifest, &family, installed, plan.as_ref()));
         let manual_hint = if plan.is_none() {
-            driver.manual_hint()
+            resolved.manual_hint.or_else(|| driver.manual_hint())
         } else {
             None
         };
@@ -310,26 +393,6 @@ impl EngineManager {
             // A start issue is overlaid when a status is read, never kept with the probe.
             start_issue: None,
         }
-    }
-
-    async fn latest_version(&self, package: &str) -> Option<String> {
-        let url = format!(
-            "https://registry.npmjs.org/{}/latest",
-            package.replace('/', "%2f")
-        );
-        let body: Value = self
-            .http
-            .get(url)
-            .timeout(LATEST_TIMEOUT)
-            .send()
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        body.get("version")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
     }
 
     /// Keeps an outcome for the provider page. Failing to keep it never fails the work it

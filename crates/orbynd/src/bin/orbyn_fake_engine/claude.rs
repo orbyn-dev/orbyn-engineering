@@ -6,11 +6,9 @@ use crate::shared::{
 };
 
 // Claude Code stream-json.
-
 pub(crate) fn claude(args: &[String]) {
     if args.iter().any(|arg| arg == "--bare") {
         eprintln!("--bare ignores OAuth login");
-
         std::process::exit(9);
     }
 
@@ -318,7 +316,6 @@ pub(crate) fn claude(args: &[String]) {
     }
 
     let mut answer = "hello from claude".to_owned();
-
     let mut lines = lines;
 
     if has(&prompt, "approve") || has(&prompt, "crash-in-approval") {
@@ -565,9 +562,8 @@ pub(crate) fn claude(args: &[String]) {
     }
 
     // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
-    // and answer with the report's reply. It runs only in the core's worker prompt and in the
-    // retry and change-of-approach prompts the core sends that worker after a failed check.
-    if crew_worker::applies(&prompt) {
+    // or make a scripted Chief handoff using the configured server.
+    if crew_worker::applies(&prompt) || prompt.contains("[mcp-call:crew_delegate]") {
         let url = flag("--mcp-config")
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -576,7 +572,9 @@ pub(crate) fn claude(args: &[String]) {
                     .as_str()
                     .map(str::to_owned)
             });
-        if let Some(reply) = crew_worker::run(&prompt, url.as_deref()) {
+        if let Some(reply) = crew_worker::run(&prompt, url.as_deref())
+            .or_else(|| crate::shared::scripted_calls(&prompt, url.as_deref()))
+        {
             answer = reply;
         }
     }

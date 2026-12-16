@@ -11,7 +11,12 @@ test("the active face follows real work and respects a change to reduced motion"
     await send(page, "[scene:stream] Follow the active job");
     await expect(page).toHaveURL(/#\/threads\//);
     const id = threadIdOf(page);
-    const face = page.locator(".live-work .bf-root");
+    const face = page.locator(".composer .bf-root[data-role='chief_of_staff']");
+    await expect(page.locator(".live-work .run-status")).toBeVisible();
+    await expect(page.locator(".live-work .bf-root")).toHaveCount(0);
+    await expect(face).toHaveAttribute("data-state", "working");
+    await expect(face).toHaveAccessibleName("Chief of Staff");
+    await expect(page.locator(".composer-chief")).toHaveAttribute("title", "Chief of Staff");
     await expect(face).toHaveCount(1);
     await expect(face).toBeVisible();
     const running = () => face.evaluate(node => node.getAnimations({ subtree: true })
@@ -33,7 +38,8 @@ test("the active face follows real work and respects a change to reduced motion"
     await expect(message).toHaveValue("Do not send this draft");
     await expect.poll(async () => (await service.api<{ active_run: unknown }>("GET", `/api/threads/${id}`)).active_run,
       { timeout: 60_000 }).toBeNull();
-    await expect(face).toHaveCount(0);
+    await expect(face).toHaveAttribute("data-state", "idle");
+    await expect(page.locator(".live-work")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("chat-settled.png") });
   } finally {
     await service.stop();

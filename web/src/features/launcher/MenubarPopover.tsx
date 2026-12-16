@@ -281,7 +281,7 @@ export function MenubarPopover({
         </button>
 
         <button type="button" className="menubar-action" onClick={openQuickLauncher}>
-          <span>Quick jump</span>
+          <span>Search chats</span>
           <span className="menubar-shortcut">{shortcutRegistered ? shortcut : "no shortcut"}</span>
         </button>
 

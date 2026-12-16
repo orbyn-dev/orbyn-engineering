@@ -220,7 +220,10 @@ impl Core {
         // Held messages are added by the common turn launcher, not the person's queue.
         // Enqueue acceptance alone cannot say an engine has received them.
         between();
-        match self.runs.enqueue(&thread, text, &[]) {
+        match self
+            .runs
+            .enqueue_delegated(&thread, text, &Default::default())
+        {
             Ok(queued) => {
                 // A cancel that landed between the check and the queue: take the message back and stop what it started.
                 if ended() {

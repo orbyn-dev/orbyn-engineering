@@ -1,3 +1,5 @@
+import { ArrowLeft } from "lucide-react";
+import { useLayoutWidth, isWide } from "../../../lib/useLayout";
 import { allows, hostLink } from "./pullHost";
 import type { ReactNode } from "react";
 import type { PullRequestDetail } from "../../../api/types";
@@ -23,8 +25,10 @@ export const PAGE_LABELS: Record<Tab, string> = { summary: "Summary", guide: "Gu
  * `pr-detail-cards` and the other pull request frames draw them.
  */
 export function PullPageHead({ title, sub, mark, actions }: { title: ReactNode; sub: ReactNode; mark?: ReactNode; actions?: ReactNode }) {
+  const width = useLayoutWidth();
   return (
     <PageBar back={{ name: "pulls" }} actions={actions}>
+      {!isWide(width) && width !== "phone" && <a href="#/pulls" className="icon-btn" aria-label="Back to pull requests"><ArrowLeft size={16} aria-hidden /></a>}
       {title}
       {mark}
       <span className="pull-sub">{sub}</span>

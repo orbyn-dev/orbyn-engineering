@@ -113,3 +113,18 @@ it("takes the project's default effort with its default model over the remembere
   await waitFor(() => expect(second.result.current.loading).toBe(false));
   expect(second.result.current.effort).toBe("high");
 });
+
+it("uses the configured Chief instead of a manual or remembered selection and blocks signed-out providers", async () => {
+  save("p-app", "codex", "general");
+  const chief = { engine: "other", model: "chief-model", effort: "high" };
+  const { result, rerender } = renderHook((available: EngineStatus[]) =>
+    useDraftModelDefaults("p-app", available, remembered, chief), { initialProps: engines });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  act(() => result.current.choose(remembered));
+  expect(result.current.engine?.id).toBe("other");
+  expect(result.current.model).toBe("chief-model");
+  expect(result.current.effort).toBe("high");
+  rerender(engines.map((entry) => entry.id === "other" ? { ...entry, auth: "logged_out" } : entry));
+  expect(result.current.engine).toBeNull();
+  expect(result.current.error).toMatch(/Chief of Staff/);
+});

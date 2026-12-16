@@ -180,7 +180,8 @@
 .code-roots { min-width: 0; width: min(420px, 100%); max-height: 55vh; overflow-y: auto; text-align: left; }
 .code-roots h3 { margin-top: 24px; }
 .code-roots .code-row { gap: 10px; border-radius: var(--radius-sm); padding-block: 8px; }
-.code-roots .code-muted { margin-left: auto; font-size: var(--text-meta); }
+.code-roots .code-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.code-roots .code-muted { display: block; margin-top: 2px; font-size: var(--text-meta); }
 .code-picker .code-input, #code-add-root .code-input { margin-block: 6px 12px; }
 .code-patch, .code-comparison pre { overflow: auto; padding: 12px 0; margin: 0; }
 .code-patch span { display: block; width: max-content; min-width: 100%; padding-inline: 14px; }

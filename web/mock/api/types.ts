@@ -84,6 +84,7 @@ export type Scenario =
   | "limits-signedout"
   | "limits-error"
   | "limits-providers"
+  | "limits-antigravity"
   /** Settings › Browser: named profiles (one in use, one with a very long name); "browser-profiles-empty" has none. */
   | "browser-profiles"
   | "browser-profiles-empty"

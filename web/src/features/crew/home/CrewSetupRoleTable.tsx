@@ -116,7 +116,7 @@ export function CrewSetupRoleTable({
                 </div>
               </td>
               <td>{role.responsibility}</td>
-              <td>
+              <td data-field="Model">
                 <CrewModelPicker
                   provider={role.provider}
                   model={role.model}
@@ -140,7 +140,7 @@ export function CrewSetupRoleTable({
                   }}
                 />
               </td>
-              <td>
+              <td data-field="Effort">
                 <NativeSelect
                   ariaLabel={`${roleLabel} effort`}
                   className="ch-role-select"
@@ -153,7 +153,7 @@ export function CrewSetupRoleTable({
                   }
                 />
               </td>
-              <td data-align="center">
+              <td data-align="center" data-field="Isolated">
                 {canIsolate ? (
                   <ToggleSwitch
                     className="crew-table-toggle"
@@ -167,7 +167,7 @@ export function CrewSetupRoleTable({
                   <span className="ch-role-readonly">Read-only</span>
                 )}
               </td>
-              <td data-align="end">
+              <td data-align="end" data-field="Enabled">
                 <div className="ch-role-end-controls">
                   <ToggleSwitch
                     className="crew-table-toggle"

@@ -1,5 +1,7 @@
 //! Provider list, health checks, binary probing, updates, and custom engine contracts.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -173,9 +175,8 @@ pub enum EngineUpdateProgress {
 }
 
 wire! {
-/// A named setup of an engine, which threads pick like any engine. It holds what
-/// launches and nothing about an account: no environment, no credential, no config
-/// folder.
+/// A named setup of an engine, which threads pick like any engine. Non-secret launch
+/// config lives here; secret environment values live only in the OS keychain.
 pub struct ProviderInstance {
     pub id: String,
     /// The engine this runs: a built-in, custom or detected one, not an instance.
@@ -202,7 +203,68 @@ pub struct ProviderInstance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub auto_compact_window: Option<String>,
+    /// Non-secret per-instance environment variables. Dangerous system/loader keys and
+    /// secret-like key names are rejected at validation time.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, String>>")]
+    pub environment: BTreeMap<String, String>,
+    /// Optional per-project instance enablement allowlist; empty means enabled for all projects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub projects: Vec<String>,
+    /// Optional external server URL (e.g. OpenCode external server; `http://` or `https://`, no userinfo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_url: Option<String>,
+    /// Optional provider auth method selector (e.g. `oauth`, `enterprise`, `api_key`, `vertex`, `browser`, `device_code`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auth_method: Option<String>,
+    /// Optional GCP project ID (e.g. Antigravity Enterprise / Vertex).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gcp_project: Option<String>,
+    /// Optional GCP location/region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gcp_location: Option<String>,
+    /// Optional extra launch arguments (same bounds and validation as `args`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub launch_args: Vec<String>,
+    /// Claude only: custom configuration directory (`CLAUDE_CONFIG_DIR`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub config_dir: Option<String>,
+    /// Claude only: custom Anthropic-compatible API base URL (`ANTHROPIC_BASE_URL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_url: Option<String>,
 }
+}
+
+impl Default for ProviderInstance {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            driver: String::new(),
+            name: None,
+            accent: None,
+            enabled: enabled_by_default(),
+            program: None,
+            args: Vec::new(),
+            auto_compact_window: None,
+            environment: BTreeMap::new(),
+            projects: Vec::new(),
+            server_url: None,
+            auth_method: None,
+            gcp_project: None,
+            gcp_location: None,
+            launch_args: Vec::new(),
+            config_dir: None,
+            base_url: None,
+        }
+    }
 }
 
 fn enabled_by_default() -> bool {
@@ -217,5 +279,80 @@ pub struct CustomEngine {
     /// ACP or terminal launch command; AG-UI endpoint URL for `agui`.
     pub target: String,
     pub args: Vec<String>,
+}
+}
+
+wire_enum! {
+pub enum CodexAuthMethod {
+    Chatgpt,
+    DeviceCode,
+    ApiKey,
+}
+}
+
+wire_enum! {
+pub enum CodexAuthPhase {
+    Idle,
+    Starting,
+    Waiting,
+    Verifying,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+}
+
+wire! {
+pub struct CodexAuthStartRequest {
+    pub method: CodexAuthMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub api_key: Option<String>,
+}
+}
+
+wire! {
+pub struct CodexManagedRuntimeStatus {
+    pub source: String,
+    pub installed_version: Option<String>,
+    pub available_version: Option<String>,
+    pub executable_path: Option<String>,
+    pub phase: String,
+    pub message: Option<String>,
+}
+}
+
+wire! {
+pub struct CodexAuthStatus {
+    pub engine: String,
+    pub flow_id: Option<String>,
+    pub phase: CodexAuthPhase,
+    pub method: Option<CodexAuthMethod>,
+    pub auth_url: Option<String>,
+    pub user_code: Option<String>,
+    pub account: Option<String>,
+    pub plan: Option<String>,
+    pub message: Option<String>,
+    pub shadow_home: bool,
+    pub managed: CodexManagedRuntimeStatus,
+}
+}
+
+wire! {
+pub struct CodexMcpOauthRequest {
+    pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
+}
+}
+
+wire! {
+pub struct CodexMcpOauthResponse {
+    pub server: String,
+    pub already_connected: bool,
+    pub authorization_url: Option<String>,
+    pub flow_id: Option<String>,
+    pub status: String,
 }
 }

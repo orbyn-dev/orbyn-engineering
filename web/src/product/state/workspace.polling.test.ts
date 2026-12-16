@@ -99,6 +99,49 @@ describe("consolidated thread polling", () => {
     expect(state.threads.scratch).toBe(scratch);
   });
 
+  it("bounds fallback reads, starts approvals before they settle and skips superseded queued projects", async () => {
+    const projects = Array.from({ length: 9 }, (_, i) => project(String(i)));
+    useWorkspace.setState({ projects: ready(projects), threadIds: {}, threads: {}, approvals: ready([]) });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const seen: string[] = [];
+    const server = stubPollingFetch({
+      projects: () => projects,
+      allThreads: () => Promise.reject(new Error("unavailable")),
+      threads: async (id) => {
+        seen.push(id);
+        if (id !== "8") await gate;
+        return [thread(id, id)];
+      },
+    });
+    const pending = useWorkspace.getState().refreshAll({ quick: true });
+    try {
+      await vi.waitFor(() => expect(seen).toEqual(["0", "1", "2", "3"]));
+      expect(server.counts.pendingApprovals).toBe(1);
+      await useWorkspace.getState().refreshThreads("8");
+    } finally {
+      release();
+      await pending;
+    }
+    expect(seen.sort()).toEqual(projects.map(({ id }) => id));
+    expect(server.counts.pendingApprovals).toBe(1);
+    expect(useWorkspace.getState().threadIds["8"]?.data).toEqual(["8"]);
+  });
+
+  it("publishes one coherent update for a poll covering many loaded projects", async () => {
+    const projects = Array.from({ length: 30 }, (_, i) => project(String(i)));
+    const ids = projects.map(({ id }) => id);
+    useWorkspace.setState({ projects: ready(projects), threadIds: Object.fromEntries(ids.map((id) => [id, ready([])])), threads: {} });
+    stubPollingFetch({ allThreads: () => ids.map((id) => thread(id, id)) });
+    const changed = vi.fn();
+    const unsubscribe = useWorkspace.subscribe(changed);
+    try {
+      await useWorkspace.getState().refreshPolledThreads(ids);
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(Object.keys(useWorkspace.getState().threads)).toHaveLength(ids.length);
+    } finally { unsubscribe(); }
+  });
+
   it("does not replace a newer project refresh with a late global result", async () => {
     const a = project("a"), b = project("b");
     useWorkspace.setState({ projects: ready([a, b]), threadIds: {}, threads: {}, approvals: ready([]) });

@@ -89,7 +89,7 @@ describe("a clone that fails", () => {
     // Structural stand-in for a bounding box: jsdom lays nothing out, so assert the layers differ.
     // The toast is in the fixed `.toasts` stack; the Engines chip is the sidebar footer's update pill.
     const chip = await screen.findByRole("button", { name: /Updates available/ });
-    expect(chip).toHaveTextContent("Engines 1");
+    expect(chip).toHaveAccessibleName(/1 engine/);
     expect(chip.closest(".sidebar")).not.toBeNull();
     expect(chip.closest(".toasts")).toBeNull();
     expect(toast.closest(".toasts")).not.toBeNull();

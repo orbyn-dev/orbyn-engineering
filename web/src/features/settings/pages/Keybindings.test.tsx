@@ -125,7 +125,7 @@ it.each([null, "  "])("highlights both unconditional and conditional rules with 
     conflicts: [{ key: "mod+k", when: "!terminalFocus", commands: ["sidebar.toggle", "commandPalette.toggle"] }],
   });
   render(<KeybindingsSection />);
-  for (const name of ["Toggle sidebar", "Command palette"]) {
+  for (const name of ["Toggle sidebar", "Search chats"]) {
     const row = (await screen.findByText(name)).closest('[role="row"]');
     expect(row?.querySelector(".kc.warn")).not.toBeNull();
   }
@@ -173,7 +173,7 @@ it("marks only a rule that differs from its built-in with a Custom chip", async 
     ],
   });
   render(<KeybindingsSection />);
-  expect(within(await rowOf("Command palette")).getByText("Custom")).toBeVisible();
+  expect(within(await rowOf("Search chats")).getByText("Custom")).toBeVisible();
   expect(within(await rowOf("Toggle sidebar")).queryByText("Custom")).toBeNull();
 });
 
@@ -188,7 +188,7 @@ it("offers Reset to default with the built-in key only on a changed rule", async
   });
   render(<KeybindingsSection />);
 
-  const changed = await openMenu("Command palette");
+  const changed = await openMenu("Search chats");
   const reset = within(changed).getByRole("menuitem", { name: /Reset to default/ });
   expect(reset).toBeEnabled();
   expect(within(reset).getByText("⌘K")).toBeVisible();
@@ -225,12 +225,12 @@ it("resets a changed rule to its built-in key at once and offers Undo in a toast
   });
   render(<><KeybindingsSection /><Toasts /></>);
 
-  await resetToDefault("Command palette");
+  await resetToDefault("Search chats");
 
   await waitFor(() => expect(keybindingResets()).toEqual([{ command: "commandPalette.toggle", when: "!terminalFocus" }]));
   expect(keybindingSaves()).toEqual([]);
   await waitFor(() => {
-    const row = (screen.getByText("Command palette")).closest('[role="row"]') as HTMLElement;
+    const row = (screen.getByText("Search chats")).closest('[role="row"]') as HTMLElement;
     expect(within(row).queryByText("Custom")).toBeNull();
     expect(within(row).getByLabelText("⌘K")).toBeVisible();
   });
@@ -249,14 +249,14 @@ it("undoes a reset with one save of the rule's previous key", async () => {
   });
   render(<><KeybindingsSection /><Toasts /></>);
 
-  await resetToDefault("Command palette");
+  await resetToDefault("Search chats");
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
 
   await waitFor(() => expect(keybindingSaves()).toEqual([{
     key: "mod+shift+p", command: "commandPalette.toggle", when: "!terminalFocus", remove: false,
   }]));
   await waitFor(() => {
-    const row = (screen.getByText("Command palette")).closest('[role="row"]') as HTMLElement;
+    const row = (screen.getByText("Search chats")).closest('[role="row"]') as HTMLElement;
     expect(within(row).getByText("Custom")).toBeVisible();
     expect(within(row).getByLabelText("⌘⇧P")).toBeVisible();
     expect(screen.queryByText("Reset to default")).toBeNull();
@@ -276,15 +276,15 @@ it("shows a reset's clash in the amber banner and caps, and Undo clears it", asy
   });
   render(<><KeybindingsSection /><Toasts /></>);
 
-  await resetToDefault("Command palette");
-  expect(await screen.findByText(/Toggle sidebar and Command palette both use/)).toBeVisible();
-  for (const label of ["Toggle sidebar", "Command palette"]) {
+  await resetToDefault("Search chats");
+  expect(await screen.findByText(/Toggle sidebar and Search chats both use/)).toBeVisible();
+  for (const label of ["Toggle sidebar", "Search chats"]) {
     expect((await rowOf(label)).querySelector(".kc.warn")).not.toBeNull();
   }
 
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(screen.queryByText(/both use/)).toBeNull());
-  for (const label of ["Toggle sidebar", "Command palette"]) {
+  for (const label of ["Toggle sidebar", "Search chats"]) {
     expect((await rowOf(label)).querySelector(".kc.warn")).toBeNull();
   }
 });
@@ -298,9 +298,9 @@ it("shows the field error and leaves the rule when a reset fails", async () => {
   mock.fail("/api/keybindings/reset", 1, 400, "invalid_input", "A reset needs a command.", "POST");
   render(<><KeybindingsSection /><Toasts /></>);
 
-  await resetToDefault("Command palette");
+  await resetToDefault("Search chats");
   expect(await screen.findByRole("alert")).toHaveTextContent("A reset needs a command.");
-  const row = await rowOf("Command palette");
+  const row = await rowOf("Search chats");
   expect(within(row).getByText("Custom")).toBeVisible();
   expect(within(row).getByLabelText("⌘⇧P")).toBeVisible();
   expect(screen.queryByText("Reset to default")).toBeNull();
@@ -373,7 +373,7 @@ it("offers Remove shortcut on a built-in key, between Copy id and Reset to defau
   const builtIn = await openMenu("Toggle sidebar");
   expect(within(builtIn).getAllByRole("menuitem").map((item) => item.textContent?.replace(/\s+/g, " ").trim().replace(/ ⌘.*$/, ""))).toEqual(["Copy id", "Remove shortcut", "Reset to default"]);
   await closeMenu(builtIn);
-  const own = await openMenu("Command palette");
+  const own = await openMenu("Search chats");
   expect(within(own).queryByRole("menuitem", { name: "Remove shortcut" })).toBeNull();
 });
 

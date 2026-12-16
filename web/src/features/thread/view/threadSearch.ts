@@ -86,21 +86,39 @@ export function findMatches(entries: readonly TimelineEntry[], needle: string): 
   return found;
 }
 
-const rowOfItemsCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
+interface RowIndexes {
+  indexByKey: Map<string, number>;
+  entryKeys: string[];
+  rowOfItem: Map<string, number>;
+}
 
-/** Which row holds each item, including items inside a fold. */
-export function rowOfItems(entries: readonly TimelineEntry[]): Map<string, number> {
-  const cached = rowOfItemsCache.get(entries);
+const indexes = new WeakMap<readonly TimelineEntry[], RowIndexes>();
+
+/** Top-level keys anchor scrolling. Search and the minimap also need nested keys. */
+export function rowIndexes(entries: readonly TimelineEntry[]): RowIndexes {
+  const cached = indexes.get(entries);
   if (cached) return cached;
-  const rows = new Map<string, number>();
-  const visit = (entry: TimelineEntry, index: number) => {
+  const indexByKey = new Map<string, number>();
+  const entryKeys: string[] = [];
+  let nested: Map<string, number> | undefined;
+  const visit = (rows: Map<string, number>, entry: TimelineEntry, index: number) => {
     rows.set(entry.key, index);
-    if (entry.kind === "fold") for (const inner of entry.entries) visit(inner, index);
+    if (entry.kind === "fold") for (const inner of entry.entries) visit(rows, inner, index);
     else if (entry.kind === "work") for (const item of entry.items) rows.set(item.key, index);
   };
-  entries.forEach(visit);
-  rowOfItemsCache.set(entries, rows);
-  return rows;
+  entries.forEach((entry, index) => {
+    indexByKey.set(entry.key, index);
+    entryKeys.push(entry.key);
+    if (!nested && (entry.kind === "fold" || entry.kind === "work")) nested = new Map(indexByKey);
+    if (nested) visit(nested, entry, index);
+  });
+  const result = { indexByKey, entryKeys, rowOfItem: nested ?? indexByKey };
+  indexes.set(entries, result);
+  return result;
+}
+
+export function rowOfItems(entries: readonly TimelineEntry[]): Map<string, number> {
+  return rowIndexes(entries).rowOfItem;
 }
 
 /** The first row that holds an item the test accepts, or -1. */

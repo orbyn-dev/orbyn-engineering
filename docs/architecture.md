@@ -28,16 +28,23 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
 
 ## Hard product rules
 
-1. Engines keep their own login. Orbyn runs the unmodified CLI, shows status and
-   opens the vendor's own sign-in flow. It never reads, stores or forwards tokens, with
-   one owner-approved exception: an API key the person chooses to keep for an engine that
-   takes one (today only Cursor). It lives in the OS keychain alone (`orbyn-core`
-   `credentials`), only while that engine's setting is on, is never shown again, and
-   leaves the keychain only as the engine host's spawn environment, never in a frame, a
-   log or an answer. The person can remove it at any time. The routes are
-   `/api/settings/engine-credentials/{engine}` (status, `Local`, booleans only; opt-in `PUT`) and
-   `.../{engine}/key` (`PUT` save, `DELETE` remove): all writes are `Person` routes and the key travels
-   in the request body only. A second owner-approved keychain use is the **values of personal-library environment
+1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
+   and opens the vendor's own sign-in flow. Under Option B, Orbyn supports two opt-in
+   per-instance auth mechanisms while keeping a strict zero-leak invariant — **zero secrets
+   ever appear in responses, logs, traces, frames, SQLite, or plain `settings.json`**:
+   - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
+     secret environment variables the person explicitly saves for a provider instance. They
+     live in the OS keychain alone, are write-only (never echoed back by any route), and
+     leave the keychain only as the spawned engine process's environment. The person can
+     remove them at any time. Legacy engine-level routes are
+     `/api/settings/engine-credentials/{engine}` (status, `Local`, booleans only; opt-in
+     `PUT`) and `.../{engine}/key` (`PUT` save, `DELETE` remove): all writes are `Person`
+     routes and secrets travel in the request body only.
+   - **Isolated `0700` per-instance sign-in homes**: for supported providers (`antigravity`,
+     `claude`, `codex`, `cursor`, `acp`, and other multi-instance providers), an instance
+     may keep its own `0700`-permissioned home directory so vendor CLI sign-in state stays
+     isolated per instance without Orbyn reading, copying, or forwarding tokens.
+   A second owner-approved keychain use is the **values of personal-library environment
    sets** (`docs/execution-profiles-and-library.md`, Part 2): `orbyn-core` `credentials::env_sets`, its own service
    name (`app.orbyn.engineering.env-sets`, `.dev` in an unsigned build), one item per key, written through
    `PUT /api/library/env-sets/{id}/keys/{key}` (`Person`) and read back only as the environment of a workflow run the
@@ -49,7 +56,10 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    returned by any route (the GET trackers route reads it only to report whether one is saved): it is fetched for the
    reader that makes that tracker's own requests, leaves the keychain only as that tracker's authorization header to
    the connection's own host, and is in no SQLite row, frame, log, audit row, answer or error.
-2. The Codex driver never calls `account/login/*`. It reads `account/read` only.
+2. The Codex driver reads `account/read` for status and may call `account/login/*` only for
+   an explicit, person-initiated in-app sign-in under Option B. Credentials and session
+   tokens stay in Codex's own store (or the instance's `0700` sign-in home) and are never
+   persisted in SQLite, logs, traces, frames, or plain `settings.json`.
 3. Claude runs through the person's own installed `claude`. The default path is the engine host with the Claude Agent SDK
    (a dependency used as shipped, never copied or modified); the CLI driver stays a path the person can choose. Both
    run the unmodified `claude` binary, never collect, read or store Claude.ai credentials (the engine keeps its own
@@ -71,7 +81,9 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
 7. Anything unknown fails closed: an unreachable approver means deny.
 8. An engine that cannot ask permission is labelled unmanaged in every surface.
 9. Update only through the installer that provably owns the binary; otherwise
-   show manual instructions. Never update during an active run.
+   show manual instructions. Never update during an active run. When no compatible CLI is
+   on `PATH`, an optional SHA-512 verified managed runtime fallback may be used; it is
+   verified by checksum and handshake before use and never replaces a person's own binary.
 10. A read that costs a process, a forge call or an engine answers from its last known
     value once it has one, and refreshes in the background ([Instant reads](#instant-reads)).
     A request never waits on a slow source it has already heard from.
@@ -174,10 +186,31 @@ with a continuation message, unless `continue_threads_after_update` is off. Each
 gets three of those in a row; your own message resets the count. `visited_at` is the last
 time you were reading a thread, and a thread with a watch counts as working.
 
-A side chat is a fork with relation `side`: it may start while its parent runs, stays
-out of the thread list, works in the parent's folder and starts `supervised`. Bring back
-adds its own messages to the parent's handoff and leaves the parent's engine session
-alone, so the next run carries them once. It needs an idle parent.
+The parent thread is the person's conversation with the Chief of Staff. A channel
+post decides between the parent and setup. It never starts a turn. The composer
+submits the original text once through the normal parent run, steer or queue path.
+Mentions (including `@everyone`), legacy bot targets and task reply IDs cannot start,
+resume or steer a specialist. The parent can still delegate a task, including
+through its existing task API. Internal handoffs and verification retries enter
+the worker queue separately from messages sent by the person.
+Workers retain their faces, progress and result events. A worker context link opens
+its read-only record, with a link back to the parent for follow-up.
+
+For new project conversations, an enabled Chief in a Ready profile supplies the
+engine, model and effort in both Solo and Team mode. The service refuses a stale
+provider before creating a worktree. Options belong to the same model only. Chief
+selection grants no permissions. Existing threads retain their selections. Scratch
+and unconfigured threads use the chosen engine as standalone Chief. Team delegation
+still requires a Ready profile. Ordinary standalone conversation works without one.
+
+Issue and pull request conversations use the same Chief selection. Scheduled
+tasks, webhook deliveries and review guide generation keep their own engine and
+model through a service-only job path. Imported transcripts retain their history.
+
+New side chats are closed to creation. Old `side`, `subagent` and `crew` records
+remain readable and refuse direct user messages, steering and queued sends.
+Bring back adds a legacy side chat's own messages to the idle parent's next handoff
+once and leaves its engine session alone. Ordinary independent forks remain available.
 
 Project folders in the thread sidebar use the same local project-scope catalog as
 settings. The client sends its repository, repository-path or separate recipe and
@@ -3771,7 +3804,10 @@ checks and ordinary local-web Origin checks remain in force.
 
 The window stays on bundled product/startup documents and the running service.
 Other `http`, `https` and `mailto` links go to the system browser. Other schemes are
-refused, so pages cannot start arbitrary registered programs.
+refused, so pages cannot start arbitrary registered programs. When the system opener
+returns an error for a permitted link, the shell shows a fixed native error dialog parented
+to the originating window without depending on the service. It does not expose the URL or
+the OS error. If that window has already closed, no other window receives the error.
 
 `orbyn://` links come from outside the app, so they only move a window, and only to a
 place spelled as a route: `thread/<id>`, `new[/<project>]`, `settings[/<section>]`,

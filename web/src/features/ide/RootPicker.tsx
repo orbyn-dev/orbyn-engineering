@@ -89,8 +89,8 @@ export function RootPicker({ projects, select, onClose }: {
     {loading && <p role="status">Loading folders…</p>}
     {failure && <p role="alert">{failure.message}</p>}
     {projects.length > 0 && <h3>Recent folders</h3>}
-    {projects.map(project => <button type="button" className="code-row" key={project.id} onClick={() => select(project.id)}>
-      <FolderOpen size={15} />{project.name}<span className="code-muted">{project.path}</span>
+    {projects.map(project => <button type="button" className="code-row" key={project.id} title={project.path} onClick={() => select(project.id)}>
+      <FolderOpen size={15} /><span>{project.name}<bdi className="code-muted" dir="ltr">{project.path}</bdi></span>
     </button>)}
   </div>;
   if (add) return <AddRoot initial={add} onClose={() => setAdd(null)} onAdded={project => {

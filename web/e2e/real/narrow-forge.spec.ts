@@ -77,7 +77,7 @@ test("palette-prs-narrow: command palette width, truncated PR title, whole #numb
   expect(await page.evaluate(() => window.innerWidth)).toBe(NARROW.width);
 
   await page.keyboard.press("ControlOrMeta+k");
-  const dialog = page.getByRole("dialog", { name: "Command palette" });
+  const dialog = page.getByRole("dialog", { name: "Search chats" });
   await expect(dialog).toBeVisible();
 
   // `.palette` sets `width: min(576px, calc(100vw - 32px))` -> 576 px inside a 640 px viewport.

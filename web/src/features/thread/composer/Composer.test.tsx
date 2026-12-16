@@ -90,7 +90,7 @@ describe("Composer", () => {
     expect(useUi.getState().drafts).toMatchObject({ t1: "new text", t2: "other" });
   });
 
-  it.each(["/compact", "/goal resume", "/side explain"])("keeps review context when %s cannot carry it", async (command) => {
+  it.each(["/compact", "/goal resume"])("keeps review context when %s cannot carry it", async (command) => {
     useComposerChips.setState({ chips: { t1: [reviewChip] } });
     setup();
     await userEvent.type(box(), `${command}{Enter}`);
@@ -136,7 +136,7 @@ describe("Composer", () => {
     withTerminalChip();
     const view = setup();
     await userEvent.type(box(), "/side explain{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Side chats take text only");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Side chats are read-only");
     expect(box()).toHaveValue("/side explain");
     expect(useComposerChips.getState().chips.t1).toHaveLength(1);
 

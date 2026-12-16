@@ -1,7 +1,7 @@
 /* Pass 617. One main navigation list and one row per conversation. */
 .sidebar .nav-row,
 .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
-  min-height: 33px;
+  min-height: 32px;
   flex: none;
   padding-inline: 9px;
   gap: 9px;
@@ -30,8 +30,23 @@
 }
 .sidebar-actions, .sidebar .sidebar-nav { gap: 2px; }
 .sidebar .sidebar-actions { display: flex; flex-direction: column; margin-bottom: 2px; }
-.workspace-tools .side-label { margin-block: 16px 6px; }
-.sidebar-foot-row { display: flex; flex-direction: column; }
+.sidebar-nav {
+  max-height: 39dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sidebar-nav > * { flex-shrink: 0; }
+.sidebar-foot-row { display: flex; flex-direction: column; gap: 1px; }
+.sidebar-nav > .nav-row + .sidebar-ws-disclosure { margin-block-start: 6px; }
+.sidebar-foot button.nav-row {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+}
+.sidebar-foot button.nav-row:hover { background: var(--color-rowHover); }
+.sidebar-foot .nav-row[data-failed] { color: var(--color-danger); }
 
 li[data-thread-item] { position: relative; }
 .sb-bot-face {
@@ -214,3 +229,53 @@ li[data-thread-item] { position: relative; }
 }
 .project-resources button:enabled:hover { background: var(--color-rowHover); }
 .project-resources button:disabled { opacity: 0.6; }
+
+/* A collapsed desktop sidebar keeps the primary chat shortcuts within reach. */
+.shell[data-nav="hidden"]:has(> .sidebar-slim) {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+.shell[data-nav="hidden"]:has(> .sidebar-slim) > .main {
+  grid-column: 2;
+}
+.sidebar-slim {
+  grid-area: 1 / 1 / -1 / 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  padding-block: calc(var(--titlebar-h) + 6px) 8px;
+  background: var(--color-sidebar);
+}
+.sidebar-slim .sidebar-actions {
+  display: contents;
+}
+.sidebar-slim .nav-row {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-textSoft);
+  border-radius: var(--radius-7);
+  cursor: pointer;
+}
+.sidebar-slim .nav-row:hover, .sidebar-slim .nav-row[aria-current] {
+  background: var(--color-rowHover);
+}
+.sidebar-slim > .nav-row:last-child { margin-top: auto; }
+.sidebar-slim :is(.nav-row-label, kbd, .fv-nav-count) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .sidebar-slim .nav-row, .sidebar .nav-row, .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+    min-height: 44px;
+  }
+  .sidebar-slim .nav-row { width: 44px; }
+}

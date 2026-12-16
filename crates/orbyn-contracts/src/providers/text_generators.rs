@@ -39,6 +39,12 @@ pub struct TextGeneratorEngine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project: Option<TextGeneratorProject>,
+    /// Whether this engine supports one-shot text generation.
+    #[serde(default)]
+    pub supports_one_shot: bool,
+    /// Whether this engine supports hardened structured writing.
+    #[serde(default)]
+    pub supports_writing: bool,
 }
 }
 

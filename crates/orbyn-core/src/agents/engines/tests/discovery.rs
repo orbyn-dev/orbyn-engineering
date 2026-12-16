@@ -381,8 +381,12 @@ async fn pi_is_on_by_default_unless_opted_out_and_offers_only_no_approvals() {
         assert_eq!(descriptor.name, "Pi");
         assert_eq!(
             descriptor.capabilities.permission_modes,
-            [PermissionMode::NoApprovals],
-            "Pi never asks, so Supervised is not offered"
+            [
+                PermissionMode::Supervised,
+                PermissionMode::AutoEdits,
+                PermissionMode::FullAccess,
+            ],
+            "Pi supports Supervised, AutoEdits, and FullAccess"
         );
         // Wrapped by the host: Claude stays present too.
         assert!(engines.driver("claude").is_ok());

@@ -403,6 +403,8 @@ test("the Pull requests screen filters a multi-repository project by Repository 
   }
 
   await page.goto(`${service.page}#/pulls`);
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("button", { name: "All projects", exact: true }).click();

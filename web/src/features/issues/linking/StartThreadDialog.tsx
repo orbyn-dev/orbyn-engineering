@@ -91,7 +91,7 @@ How to verify the fix
           options={projects.length === 0 ? [{ value: "", label: "No project" }] : projects.map((one) => ({ value: one.id, label: one.name }))}
           onChange={setProject}
         />
-        <p className="iss-quiet">The engine, model, permission and branch are the project’s defaults, as for a new thread.</p>
+        <p className="iss-quiet">Your message goes to the Chief of Staff. If this project has a configured Chief, the chat uses that provider, model and effort.</p>
       </div>
     </ConfirmDialog>
   );
