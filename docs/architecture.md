@@ -3536,7 +3536,7 @@ guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of
 hardcoding `"unknown"`.
 
 **Counterexamples.** A trusted project can record executable engineering scenarios and run
-bounded counterexample discovery (migration 128: `crew_counterexample_scenarios`,
+bounded counterexample discovery (migration 132, provisional; 128–131 are reserved for Next-Gen: `crew_counterexample_scenarios`,
 `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`),
 exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation,
 revision, acceptance and retirement, run start and cancellation, and finding assignment,

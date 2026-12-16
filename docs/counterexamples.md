@@ -31,7 +31,7 @@ in the engineering workspace. This document is the product contract once impleme
 | --- | --- |
 | `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, comparisons, runner protocol (including the variant request) and the project view. Generated TS lives in `web/src/generated/`. |
 | `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking, four-version classification, relevant pair selection and decision-needed detection. No subprocess, no browser, no store. |
-| `orbyn-store` (migration 128) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
+| `orbyn-store` (migration 132, provisional; 128–131 are reserved for Next-Gen) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
 | `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing, planning context and draft/dispatch tools, four-version comparison orchestration and person answers. |
 | `orbynd` routes | Transport only: `/api/crew/projects/{id}/counterexamples...`. Reads are Local; mutations are Person routes behind Crew Preview and the local-device gate. |
 | Web | Native inline finding, replay and decision controls in the Crew/Chief conversation; no new dashboard. |

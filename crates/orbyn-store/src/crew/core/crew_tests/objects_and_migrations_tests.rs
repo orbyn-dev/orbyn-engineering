@@ -412,7 +412,24 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 #[test]
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
-    assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
+    // Counterexamples owns provisional 132 until the Next-Gen 128–131 stack is integrated;
+    // standalone, the only number after 127 is 132, and once integrated the range is contiguous.
+    assert_eq!(versions.last(), Some(&132));
+    let prior: Vec<i64> = versions.iter().copied().filter(|v| *v <= 127).collect();
+    assert!(prior.windows(2).all(|w| w[1] == w[0] + 1));
+    let next_gen_present = versions.iter().any(|v| (128..=131).contains(v));
+    if next_gen_present {
+        assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
+    } else {
+        assert_eq!(
+            versions
+                .iter()
+                .filter(|v| **v > 127)
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![132]
+        );
+    }
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS
         .iter()

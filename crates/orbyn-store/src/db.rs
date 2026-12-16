@@ -260,6 +260,51 @@ fn refuse_newer(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Counterexamples first shipped under provisional migration 128. Next-Gen reserves 128–131
+/// (128 is `crew_worker_checkpoints`), so Counterexamples owns provisional 132. When an existing
+/// database recorded our four tables under 128 and has no Next-Gen 128 tables, move that ledger
+/// row to 132 before applying migrations: the tables stay and the tables are created with
+/// `IF NOT EXISTS`, so the Next-Gen 128 can apply later without being skipped by a stale row.
+fn reconcile_counterexample_migration(conn: &Connection) -> Result<()> {
+    let has = |name: &str| -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [name],
+            |row| row.get(0),
+        )?)
+    };
+    if !has("schema_migrations")? || !has("crew_counterexample_scenarios")? {
+        return Ok(());
+    }
+    // `crew_worker_checkpoints` is the first table of Next-Gen migration 128. Its presence means
+    // 128 is already the continuity migration and must not be moved.
+    if has("crew_worker_checkpoints")? {
+        return Ok(());
+    }
+    let legacy: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 128)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !legacy {
+        return Ok(());
+    }
+    let already_132: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 132)",
+        [],
+        |row| row.get(0),
+    )?;
+    if already_132 {
+        conn.execute("DELETE FROM schema_migrations WHERE version = 128", [])?;
+    } else {
+        conn.execute(
+            "UPDATE schema_migrations SET version = 132 WHERE version = 128",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// Applies every missing migration and reports an upgrade of an existing database:
 /// the highest version it held before and after. A database with no recorded
 /// version, which this start creates, is not an upgrade.
@@ -270,6 +315,7 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
             applied_at TEXT NOT NULL
         )",
     )?;
+    reconcile_counterexample_migration(conn)?;
     let version = |conn: &Connection| -> Result<i64> {
         Ok(conn.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
