@@ -117,8 +117,10 @@ fn selection_store_save_is_atomic_audited_and_prunes_stale_keys() {
     );
 
     // The global default roster follows the same pruning rules.
-    let mut settings = CrewGlobalSettings::default();
-    settings.default_roster = vec![chief.clone(), build.clone()];
+    let mut settings = CrewGlobalSettings {
+        default_roster: vec![chief.clone(), build.clone()],
+        ..Default::default()
+    };
     store
         .save_crew_global_settings(&settings, "person")
         .unwrap();
