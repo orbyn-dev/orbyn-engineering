@@ -158,6 +158,21 @@ export function sessionUnverified(record: ProviderReadiness): boolean {
   return last?.status === "unknown" && stages.filter((stage) => stage.step !== "session_startable").every((stage) => stage.status === "ready");
 }
 
+/** The local HH:MM of the last record, or null when its probe time cannot be read. */
+export function lastRecordedTime(record: ProviderReadiness): string | null {
+  const at = new Date(record.probed_at);
+  if (Number.isNaN(at.getTime())) return null;
+  return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+/** The failed-Recheck line: the last record stays visible and the line names when it was probed. */
+export function recheckFailedLine(record: ProviderReadiness): string {
+  const time = lastRecordedTime(record);
+  return time
+    ? `Couldn’t recheck. Showing the last record from ${time}.`
+    : "Couldn’t recheck. Showing the last record.";
+}
+
 /** The sentence a picker or Crew setup shows for the first failing stage. */
 export function readinessSentence(record: ProviderReadiness): string {
   const step = record.first_failing_step;
