@@ -32,6 +32,7 @@ impl EngineManager {
             plain,
             secrets: secrets
                 .into_iter()
+                .filter(|(key, _)| !is_endpoint_env_key(key))
                 .map(|(key, secret)| (key, secret.expose().to_owned()))
                 .collect(),
         }

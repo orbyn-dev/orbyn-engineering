@@ -152,7 +152,13 @@ pub fn claude_with(
     // defaults, so an explicit instance secret (for example ANTHROPIC_API_KEY) reaches the
     // SDK child process. Orbyn's own runtime variables below stay authoritative.
     for (name, value) in account.extra_env {
-        if is_endpoint_env_key(name) {
+        // Endpoint variables never override the declared endpoint. A confined run also
+        // withholds secret-like legacy plain values (for example ANTHROPIC_AUTH_TOKEN),
+        // matching the bound-secret rule.
+        if is_endpoint_env_key(name)
+            || (spec.confine.is_some()
+                && crate::agents::engines::instances::is_secret_like_env_key(name))
+        {
             continue;
         }
         env.insert(name.clone(), value.clone());
@@ -350,7 +356,9 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     }
     crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
     let mut options = Map::new();
-    options.insert("agent".into(), agent.json()?);
+    // A confined worker's ACP agent receives plain settings only; bound secrets were
+    // moved to the agent's secret environment and are omitted here.
+    options.insert("agent".into(), agent.json_for(spec.confine.is_none())?);
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
     }
