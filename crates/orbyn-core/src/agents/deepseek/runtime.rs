@@ -185,12 +185,12 @@ pub struct Launch {
 /// What this build can launch for DeepSeek, when it ships a runtime at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Bundled {
-    Ready(Launch),
+    /// Boxed so an unavailable runtime (a short problem message) does not carry
+    /// the full launch description by value in every `Bundled` value.
+    Ready(Box<Launch>),
     /// The package expects a runtime here, but it cannot be used; the message is
     /// the first failing step a person sees, and repair is the next action.
-    Unavailable {
-        problem: String,
-    },
+    Unavailable { problem: String },
 }
 
 impl Bundled {
@@ -221,7 +221,7 @@ pub fn resolve(runtime_dir: Option<&Path>, data_dir: Option<&Path>) -> Option<Bu
         return Some(Bundled::Unavailable { problem });
     }
     match launch(&verified, data_dir) {
-        Ok(launch) => Some(Bundled::Ready(launch)),
+        Ok(launch) => Some(Bundled::Ready(Box::new(launch))),
         Err(problem) => Some(Bundled::Unavailable { problem }),
     }
 }
