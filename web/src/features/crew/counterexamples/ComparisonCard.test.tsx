@@ -28,7 +28,7 @@ const question: ComparisonQuestion = {
 function sample(seq: number, fields: Partial<CounterexampleSample>): CounterexampleSample {
   return {
     seq,
-    tMs: BigInt(seq) * BigInt(16),
+    tMs: seq * 16,
     phase: "switching",
     actions: [],
     loading: false,
@@ -71,10 +71,10 @@ const baseComparison: CounterexampleComparison = {
     steps: [{ kind: "open" }, { kind: "select", item: "old" }, { kind: "select", item: "new" }],
     cache: "cold",
     replies: [
-      { item: "new", holdMs: BigInt(60) },
-      { item: "old", holdMs: BigInt(1500) },
+      { item: "new", holdMs: 60 },
+      { item: "old", holdMs: 1500 },
     ],
-    seed: BigInt(7),
+    seed: 7,
   },
   candidates: [
     { id: "bot-a", label: "Blank while loading", paths: ["web/src/features/reviews/List.tsx"], behaviors: ["reviews.identity"] },
