@@ -19,7 +19,7 @@ use crate::agents::driver::{
     ModelCatalog, RunHandle, RunSpec, SteerMessage,
 };
 use crate::app::Core;
-use crate::crew::tests::support::fake::{caps, model, with_service_tier};
+use crate::crew::tests::support::fake::{caps, model, with_image, with_service_tier};
 use crate::error::Result;
 use crate::governance::approvals::RunScope;
 use crate::store::Store;
@@ -268,11 +268,11 @@ impl EngineDriver for Fake {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        let mut models: Vec<ModelInfo> = vec![with_service_tier(model(
-            &format!("{}-model", self.id),
-            &self.id,
-            true,
-        ))];
+        let mut first = with_service_tier(model(&format!("{}-model", self.id), &self.id, true));
+        if self.id.contains("image") {
+            first = with_image(first);
+        }
+        let mut models: Vec<ModelInfo> = vec![first];
         if self.tiered {
             // The review tests assign each fake's default `-model` to the lead tier (see `world_tiered`); a nondefault `-lead`
             // model stays listed to show that an assignment does not promote it. A lead-tier approver run asks for

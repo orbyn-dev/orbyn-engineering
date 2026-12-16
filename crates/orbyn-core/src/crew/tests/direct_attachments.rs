@@ -42,7 +42,7 @@ fn save_roster(w: &World, project_id: &str) {
         detected_stack: Vec::new(),
         roster: vec![
             bot("builder", "alpha", CrewBotRole::Builder),
-            bot("designer", "fake-codex", CrewBotRole::Builder),
+            bot("designer", "image-codex", CrewBotRole::Builder),
             bot("reviewer", "alpha", CrewBotRole::Reviewer),
         ],
         updated_at: None,
@@ -107,7 +107,7 @@ async fn capabilities_follow_the_real_target_engine_and_refuse_images_before_enq
     let w = world_with(
         true,
         arc(|_, _| Turn::Silent),
-        &[("alpha", true), ("fake-codex", false)],
+        &[("alpha", true), ("image-codex", false)],
     )
     .await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
@@ -402,7 +402,7 @@ async fn launch_stages_masked_text_and_passes_images_natively_only_to_an_image_e
     let w = world_with(
         true,
         arc(|_, _| Turn::Silent),
-        &[("alpha", true), ("fake-codex", false)],
+        &[("alpha", true), ("image-codex", false)],
     )
     .await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
@@ -457,8 +457,8 @@ async fn launch_stages_masked_text_and_passes_images_natively_only_to_an_image_e
     assert!(prompt.contains("notes.txt"));
     assert!(prompt.contains("shot.png"));
     assert!(prompt.contains("blob.bin"));
-    assert!(prompt.contains("file, text/plain"));
-    assert!(prompt.contains("image, image/png"));
+    assert!(prompt.contains("file, \"text/plain\""));
+    assert!(prompt.contains("image, \"image/png\""));
     assert!(
         !prompt.contains(&secret),
         "the worker block never carries a secret"
