@@ -444,8 +444,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         <>
           <Callout title={`${fileLabel} changed on disk`} tone="alert">
             <p>
-              Orbyn re-read the file before saving. Nothing was written. Your preview is kept beside the disk version so you can compare
-              them; comments and unknown fields stay untouched. {conflict.message}
+              Orbyn re-read the file before saving. Your preview is kept beside the disk version so you can compare them; comments and
+              unknown fields stay untouched. {conflict.message}
             </p>
           </Callout>
           <div className="pw-box">
@@ -453,9 +453,9 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
             <TonePill tone="wait" label="Not written" />
             <ComparePanels conflict={conflict} view={view} />
             <Facts items={[
-              ["Last read", view.generation ? `generation ${view.generation}` : "Not reported"],
+              ["Last read", conflict.expected ? `generation ${conflict.expected}` : "Not reported"],
               ["Disk generation", conflict.current ?? "Not named by the service"],
-              ["Your preview generation", conflict.expected ?? "Not named by the service"],
+              ["Your preview", "Kept · not written"],
               ["Comments", view.format === "toml" ? "Preserved" : "Not applicable (JSON)"],
               ["Unknown fields", "Preserved · never echoed"],
               ["Prior version", "Not recorded by this service"],
