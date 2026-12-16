@@ -137,6 +137,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"),
     ("POST", "/api/crew/threads/{id}/goal"),
     ("POST", "/api/crew/threads/{id}/goal/start"),
+    ("POST", "/api/crew/threads/{id}/session/deliverables"),
+    ("POST", "/api/crew/threads/{id}/session/deliverables/remove"),
     ("POST", "/api/crew/threads/{id}/stop-all"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),

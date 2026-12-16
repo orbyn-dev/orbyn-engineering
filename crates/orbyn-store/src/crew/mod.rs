@@ -177,6 +177,8 @@ mod crew_skill_proposals_tests;
 mod crew_added_lanes;
 #[path = "planning/crew_decisions.rs"]
 pub mod crew_decisions;
+#[path = "planning/crew_deliverables.rs"]
+mod crew_deliverables;
 #[path = "planning/crew_direct_messages.rs"]
 mod crew_direct_messages;
 #[path = "planning/crew_futures.rs"]
@@ -213,6 +215,9 @@ pub use crew_backtest::{
 pub use crew_bus::{CrewBusEvent, CrewDelivery, FactWrite};
 pub use crew_cancel::CancelStart;
 pub use crew_capacity::{SampleBatch, SampledTask};
+pub use crew_deliverables::{
+    CrewDeliverable, DELIVERABLE_PATH_CHARS, DELIVERABLES_LIMIT, NewCrewDeliverable,
+};
 pub use crew_direct_messages::{DIRECT_MESSAGES_LIMIT, NewDirectBotMessage};
 pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
 pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};

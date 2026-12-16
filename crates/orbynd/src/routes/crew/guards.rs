@@ -484,6 +484,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/threads/{id}/session/deliverables",
+        "core crew_present_deliverable: Preview, person transport, parent conversation only, task must be a finished work attempt or finished Crew task owned by this conversation, path must be an observed changed file or inside the declared write scope, workspace-relative and inside the checkout with no `..` or symlink escape, stores name/size/sha256 only, capped per conversation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/session/deliverables/remove",
+        "core crew_remove_deliverable: Preview, person transport, parent conversation only, workspace-relative path, idempotent removal of one presented row; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),

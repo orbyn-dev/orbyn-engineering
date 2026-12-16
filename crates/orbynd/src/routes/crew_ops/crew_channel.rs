@@ -19,6 +19,8 @@
 //! - `POST /api/crew/threads/{id}/bots/{bot_id}/stop`
 //! - `POST /api/crew/threads/{id}/goal`
 //! - `POST /api/crew/threads/{id}/goal/start`
+//! - `POST /api/crew/threads/{id}/session/deliverables`
+//! - `POST /api/crew/threads/{id}/session/deliverables/remove`
 //! - `POST /api/crew/threads/{id}/stop-all`
 
 use std::convert::Infallible;
@@ -79,6 +81,14 @@ pub fn writes() -> Router<AppState> {
         )
         .route("/api/crew/threads/{id}/goal", post(control_goal))
         .route("/api/crew/threads/{id}/goal/start", post(start_goal))
+        .route(
+            "/api/crew/threads/{id}/session/deliverables",
+            post(present_thread_deliverable),
+        )
+        .route(
+            "/api/crew/threads/{id}/session/deliverables/remove",
+            post(remove_thread_deliverable),
+        )
         .route(
             "/api/crew/threads/{id}/stop-all",
             post(stop_all_thread_bots),
@@ -157,6 +167,23 @@ async fn post_thread_bot_message(
             .crew_send_direct_bot_message(&id, &bot_id, &body)
             .await?,
     ))
+}
+
+async fn present_thread_deliverable(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<wire::PresentDeliverableRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_present_deliverable(&id, &body)?))
+}
+
+async fn remove_thread_deliverable(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<wire::RemoveDeliverableRequest>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.crew_remove_deliverable(&id, &body)?;
+    Ok(Json(()))
 }
 
 async fn post_thread_channel(
