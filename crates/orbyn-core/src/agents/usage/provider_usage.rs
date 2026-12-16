@@ -218,7 +218,8 @@ fn openai_tokens(raw: &Value) -> Option<CanonicalTokens> {
         input: cached.map(|cached| prompt.saturating_sub(cached)),
         output: output.or(Some(0)),
         cache_read: cached,
-        cache_write: Some(0),
+        // OpenAI has no cache-write counter; absent means not reported, not zero.
+        cache_write: None,
         prompt: Some(prompt),
         reasoning,
         reasoning_in_output: true,
@@ -245,7 +246,8 @@ fn deepseek_tokens(raw: &Value) -> Option<CanonicalTokens> {
         input,
         output: completion.or(Some(0)),
         cache_read,
-        cache_write: Some(0),
+        // DeepSeek reports hit/miss prompt tokens only; no cache-write counter exists.
+        cache_write: None,
         prompt: Some(prompt),
         reasoning,
         reasoning_in_output: true,
@@ -268,7 +270,10 @@ fn anthropic_tokens(raw: &Value) -> Option<CanonicalTokens> {
     // output delta (and sometimes cache counters). Absent cache counters mean zero only when
     // input_tokens is present; a lone output delta leaves them unknown for the merge to fill.
     let (cache_read, cache_write) = if input.is_some() {
-        (Some(cache_read.unwrap_or(0)), Some(cache_write.unwrap_or(0)))
+        (
+            Some(cache_read.unwrap_or(0)),
+            Some(cache_write.unwrap_or(0)),
+        )
     } else {
         (cache_read, cache_write)
     };
@@ -293,7 +298,14 @@ fn codex_token_usage(obj: &Value) -> Option<CanonicalTokens> {
     let input_raw = count(obj, &["inputTokens", "input_tokens"]);
     let cached = count(obj, &["cachedInputTokens", "cached_input_tokens"]);
     let output = count(obj, &["outputTokens", "output_tokens"]);
-    let reasoning = count(obj, &["reasoningOutputTokens", "reasoning_output_tokens", "reasoningTokens"]);
+    let reasoning = count(
+        obj,
+        &[
+            "reasoningOutputTokens",
+            "reasoning_output_tokens",
+            "reasoningTokens",
+        ],
+    );
     let cache_write = count(obj, &["cacheWriteTokens", "cache_write_tokens"]);
     if let Some(input_raw) = input_raw {
         let prompt = Some(input_raw);
@@ -346,7 +358,14 @@ fn generic_tokens(raw: &Value) -> Option<CanonicalTokens> {
             "cache_creation_input_tokens",
         ],
     );
-    let reasoning = count(raw, &["reasoningTokens", "reasoning_tokens", "reasoningOutputTokens"]);
+    let reasoning = count(
+        raw,
+        &[
+            "reasoningTokens",
+            "reasoning_tokens",
+            "reasoningOutputTokens",
+        ],
+    );
     let explicit_input = input;
     if explicit_input.is_none() && output.is_none() {
         return count(raw, &["tokens", "totalTokens", "total_tokens"]).map(|total| {
@@ -391,7 +410,10 @@ pub fn is_context_reading(raw: &Value) -> bool {
         || raw.get("total").is_some()
         || raw.get("last").is_some()
         || (raw.get("prompt_tokens").is_some() && raw.get("completion_tokens").is_some());
-    !has_billable && (raw.get("used").is_some() || raw.get("size").is_some() || raw.get("contextWindow").is_some())
+    !has_billable
+        && (raw.get("used").is_some()
+            || raw.get("size").is_some()
+            || raw.get("contextWindow").is_some())
 }
 
 /// Normalizes one provider usage block. Returns `None` when the block carries no usage at all
@@ -411,7 +433,9 @@ pub fn parse_usage(provider: Provider, raw: &Value) -> Option<ParsedUsage> {
         Provider::OpenAi => (openai_tokens(raw)?, "increment"),
         Provider::Anthropic => (anthropic_tokens(raw)?, "increment"),
         Provider::DeepSeek => (deepseek_tokens(raw)?, "increment"),
-        Provider::Codex => codex_tokens(raw).or_else(|| openai_tokens(raw).map(|tokens| (tokens, "increment")))?,
+        Provider::Codex => {
+            codex_tokens(raw).or_else(|| openai_tokens(raw).map(|tokens| (tokens, "increment")))?
+        }
         Provider::Acp | Provider::Pi | Provider::Muse | Provider::Cursor | Provider::Generic => {
             // A codex/camelCase `total` object or a bare camelCase usage block.
             if raw.get("total").is_some() || raw.get("last").is_some() {
@@ -532,17 +556,25 @@ impl UsageStream {
         let usage = frame
             .get("usage")
             .filter(|value| value.is_object())
-            .or_else(|| frame.pointer("/response/usage").filter(|value| value.is_object()));
+            .or_else(|| {
+                frame
+                    .pointer("/response/usage")
+                    .filter(|value| value.is_object())
+            });
         let _ = kind;
         let Some(usage) = usage else {
             return false;
         };
         let tokens = match self.provider {
             Provider::DeepSeek => deepseek_tokens(usage),
-            Provider::Codex => codex_tokens(usage).map(|(tokens, _)| tokens).or_else(|| openai_tokens(usage)),
-            Provider::Acp | Provider::Pi | Provider::Muse | Provider::Cursor | Provider::Generic => {
-                generic_tokens(usage).or_else(|| openai_tokens(usage))
-            }
+            Provider::Codex => codex_tokens(usage)
+                .map(|(tokens, _)| tokens)
+                .or_else(|| openai_tokens(usage)),
+            Provider::Acp
+            | Provider::Pi
+            | Provider::Muse
+            | Provider::Cursor
+            | Provider::Generic => generic_tokens(usage).or_else(|| openai_tokens(usage)),
             _ => openai_tokens(usage),
         };
         let Some(tokens) = tokens else {

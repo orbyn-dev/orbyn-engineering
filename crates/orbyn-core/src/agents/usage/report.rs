@@ -5,8 +5,8 @@ use orbyn_contracts::{ServerSettings, UsageContribution, UsageReport};
 use super::pricing::{self, split_total};
 use super::requests::ledger_entry;
 use super::summarize::{
-    DeviceMeta, Entry, LocalEngineData, Source, engine_sort_key, is_valid_snapshot_day, period_start,
-    price_for, resolve_model, summarize_device_summary, summarize_entries_with,
+    DeviceMeta, Entry, LocalEngineData, Source, engine_sort_key, is_valid_snapshot_day,
+    period_start, price_for, resolve_model, summarize_device_summary, summarize_entries_with,
 };
 use super::{CURSOR, Tokens, UsageCenter};
 use crate::account::usage_record::{
@@ -18,9 +18,7 @@ use crate::store::{RunUsageTotal, Store, StoredUsageRequest};
 use crate::util::now;
 
 fn scan_covers(scan_days: &BTreeMap<String, BTreeSet<String>>, engine: &str, day: &str) -> bool {
-    scan_days
-        .get(engine)
-        .is_some_and(|days| days.contains(day))
+    scan_days.get(engine).is_some_and(|days| days.contains(day))
 }
 
 /// The single-currency cost pairs and token total for a snapshot bucket.
@@ -79,7 +77,9 @@ impl UsageCenter {
         entry: &Entry,
         settings: &ServerSettings,
     ) -> (Option<f64>, Option<String>, Option<f64>, Option<String>) {
-        let reported = entry.reported_cost.filter(|cost| cost.is_finite() && *cost >= 0.0);
+        let reported = entry
+            .reported_cost
+            .filter(|cost| cost.is_finite() && *cost >= 0.0);
         if entry.priced {
             let estimated = entry
                 .estimated_cost
@@ -96,8 +96,8 @@ impl UsageCenter {
             );
         }
         let resolved = resolve_model(settings, &entry.model);
-        let estimated = price_for(settings, engine, &resolved, &entry.tier, &entry.day)
-            .and_then(|rate| {
+        let estimated =
+            price_for(settings, engine, &resolved, &entry.tier, &entry.day).and_then(|rate| {
                 pricing::estimate_aggregate(&rate, entry.tokens)
                     .map(|costs| (split_total(&costs), rate.currency))
             });
@@ -105,7 +105,12 @@ impl UsageCenter {
             Some((cost, currency)) => (Some(cost), Some(currency)),
             None => (None, None),
         };
-        (estimated, currency, reported, entry.reported_currency.clone())
+        (
+            estimated,
+            currency,
+            reported,
+            entry.reported_currency.clone(),
+        )
     }
 
     async fn collect_local_engines(
@@ -394,7 +399,8 @@ impl UsageCenter {
             }
         }
 
-        let mut names: BTreeSet<String> = scans.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let mut names: BTreeSet<String> =
+            scans.iter().map(|(name, _)| (*name).to_owned()).collect();
         names.extend(entries_by_engine.keys().cloned());
         names.extend(contributions_by_engine.keys().cloned());
         if cursor_present {
@@ -412,7 +418,8 @@ impl UsageCenter {
             let source = match scans.iter().find(|(scan, _)| *scan == name) {
                 Some((_, outcome)) => {
                     let mut status = outcome.status.clone();
-                    if status == "no_history" && (!entries.is_empty() || !contributions.is_empty()) {
+                    if status == "no_history" && (!entries.is_empty() || !contributions.is_empty())
+                    {
                         status = "scanned".to_owned();
                     }
                     Source {
@@ -478,8 +485,10 @@ impl UsageCenter {
                         .or_default();
                     slot.tokens.add(entry.tokens);
                     slot.unknown = slot.unknown.saturating_add(entry.unknown);
-                    slot.costs.add_estimated(estimated, estimated_currency.as_deref());
-                    slot.costs.add_reported(reported, reported_currency.as_deref());
+                    slot.costs
+                        .add_estimated(estimated, estimated_currency.as_deref());
+                    slot.costs
+                        .add_reported(reported, reported_currency.as_deref());
                 }
                 let entries = grouped
                     .into_iter()
@@ -712,7 +721,8 @@ impl UsageCenter {
                     }
                 }
                 slot.entries.extend(item.entries.iter().cloned());
-                slot.contributions.extend(item.contributions.iter().cloned());
+                slot.contributions
+                    .extend(item.contributions.iter().cloned());
             }
         }
 

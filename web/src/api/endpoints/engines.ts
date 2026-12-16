@@ -37,6 +37,7 @@ import type {
   ShellStatus,
   UpdateStatus,
   UsageReport,
+  UsageRequestPage,
   UsageScanProgress,
 } from "../types";
 
@@ -82,6 +83,14 @@ export const engineEndpoints = {
     request<UsageReport>("POST", `/api/usage/refresh?days=${days}${device && device !== "all" ? `&device=${q(device)}` : ""}`),
   /** Files done against files total per engine while a usage scan runs (a refresh during a scan joins it). */
   usageScan: (signal?: AbortSignal) => request<UsageScanProgress>("GET", "/api/usage/scan", undefined, signal),
+  /** Request-level usage rows: identity, canonical counters and reported/estimated cost. Newest first. */
+  usageRequests: (days: number, before?: number, signal?: AbortSignal) =>
+    request<UsageRequestPage>(
+      "GET",
+      `/api/usage/requests?days=${days}${before === undefined ? "" : `&before=${before}`}`,
+      undefined,
+      signal,
+    ),
   engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
     request<EngineLimits>("GET", `/api/engines/${q(engine)}/limits${force ? "?force=true" : ""}`, undefined, signal),
   limits: (force: boolean, signal?: AbortSignal) =>

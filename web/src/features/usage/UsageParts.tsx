@@ -1,4 +1,5 @@
 import type { ModelUsage } from "../../api/types";
+import type { ReactNode } from "react";
 import { cacheHit, costPerMillion, engineShares, formatPercent, formatUsd } from "./usageModel";
 
 export function Segment<T extends string | number>({
@@ -37,6 +38,12 @@ export function Stat({ label, value, note }: { label: string; value: string; not
       {note ? <small>{note}</small> : null}
     </div>
   );
+}
+
+export type ReadingTone = "measured" | "estimated" | "reported" | "unknown" | "unavailable";
+
+export function ReadingTag({ tone, children }: { tone: ReadingTone; children: ReactNode }) {
+  return <span className={`usage-tag usage-tag-${tone}`}>{children}</span>;
 }
 
 /** A model's daily tokens across the period, scaled to its own busiest day. */
