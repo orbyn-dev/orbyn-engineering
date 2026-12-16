@@ -13,7 +13,7 @@ import { DeliverablesSection } from "../deliverables/DeliverablesSection";
 import { deliverableCountSummary, deliverableOutlineOf } from "../deliverables/deliverablesModel";
 import { ContextEvidenceView } from "../explain/ContextEvidenceView";
 import { contextEvidenceFromSession } from "../explain/contextEvidence";
-import { SkillInventoryRow, sessionSkillInventoryOf } from "../explain/skillInventory";
+import { SkillInventoryRow, sessionSkillInventoryOf } from "../explain/planE/skillInventory";
 import { JobSection } from "./JobSection";
 import { MonitoringRecordSection, NoticeSection, RecoverySection } from "./NoticeSection";
 import {
@@ -101,7 +101,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
   const openPanelTab = useUi((state) => state.openPanelTab);
   const closePanel = useUi((state) => state.closePanel);
   const threadTasks = useThreadLogs((state) => state.logs[thread.id]?.backgroundTasks ?? EMPTY_TASKS);
-  const skillInventory = sessionSkillInventoryOf((view as { skill_inventory?: unknown } | null)?.skill_inventory);
+  const skillInventory = sessionSkillInventoryOf(view?.skill_inventory);
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<SectionKey>>(() => new Set());
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
 

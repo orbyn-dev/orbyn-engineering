@@ -511,7 +511,8 @@ describe("SessionPanel", () => {
       ...baseView,
       environment: { ...baseView.environment, trusted: false },
       context: {
-        at: ago(2), schema: 1, attempt_id: "run-chief", context_sent: true, after_compaction: false, instructions_complete: true, history_complete: true, attempts_omitted: 0,
+        at: ago(2), schema: 1, attempt_id: "run-chief", context_sent: true, after_compaction: false, instructions_complete: true,
+        history_complete: true, attempts_omitted: 0,
         sources: [{ kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "included_by_orbyn", bytes: 1200 as unknown as bigint }],
       },
     };

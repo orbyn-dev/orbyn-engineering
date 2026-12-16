@@ -16,7 +16,7 @@ import {
   type EvidenceLevel,
   type EvidenceTone,
 } from "./evidenceFormat";
-import { selectedSkillsOf, type SelectedSkillRow } from "./contextSelection";
+import { selectedSkillsOf, type SelectedSkillRow } from "./planE/contextSelection";
 export type { SelectedSkillRow };
 
 // ---------------------------------------------------------------- context inclusion

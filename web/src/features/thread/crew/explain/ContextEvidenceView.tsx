@@ -2,8 +2,8 @@ import { useState } from "react";
 import { shortClock } from "../session/sessionFormat";
 import type { ContextEvidence, ContextSourceRow } from "./contextEvidence";
 import type { SkillEvidenceModel } from "./skillEvidence";
-import { SkillInventoryRow, type SkillInventoryChange } from "./skillInventory";
-import { selectionBasisLabel, selectionBasisRaw, selectionPurpose, type ReceiptBasis } from "./selectionBasis";
+import { SkillInventoryRow, type SkillInventoryChange } from "./planE/skillInventory";
+import { selectionBasisLabel, selectionBasisRaw, selectionPurpose, type ReceiptBasis } from "./planE/selectionBasis";
 
 const TONE_CLASS: Record<string, string> = { good: "good", info: "info", wait: "wait", bad: "bad", error: "bad", attention: "wait", neutral: "muted", muted: "muted" };
 

@@ -3,9 +3,9 @@
 // only: identities (`origin:name`), omitted counts and completeness; never a body, description
 // or path. W5's `SessionSkillInventory` read-model shape is mirrored until its generated TS lands.
 import { useId, useState } from "react";
-import type { JsonValue, WireThreadEvent } from "../../../../api/types";
-import { shortClock } from "../session/sessionFormat";
-import { asRecord, safeText } from "./evidenceFormat";
+import type { JsonValue, WireThreadEvent } from "../../../../../api/types";
+import { shortClock } from "../../session/sessionFormat";
+import { asRecord, safeText } from "../evidenceFormat";
 
 export interface SkillInventoryChange {
   key: string;
@@ -28,7 +28,8 @@ export function skillInventoryNote(complete: boolean): string {
 const MAX_NAMES = 20;
 const MAX_NAME_CHARS = 80;
 
-function namesOf(value: unknown): string[] | null {
+function namesOf(value: unknown, missingMeansEmpty = false): string[] | null {
+  if (value === undefined && missingMeansEmpty) return [];
   if (!Array.isArray(value)) return null;
   const out: string[] = [];
   for (const raw of value) {
@@ -43,10 +44,10 @@ function omittedOf(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
-function build(key: string, at: string | null, lists: { added: unknown; removed: unknown; changed: unknown }, omittedRaw: { added: unknown; removed: unknown; changed: unknown }, complete: boolean, note?: string): SkillInventoryChange | null {
-  const added = namesOf(lists.added);
-  const removed = namesOf(lists.removed);
-  const changed = namesOf(lists.changed);
+function build(key: string, at: string | null, lists: { added: unknown; removed: unknown; changed: unknown }, omittedRaw: { added: unknown; removed: unknown; changed: unknown }, complete: boolean, note?: string, missingMeansEmpty = false): SkillInventoryChange | null {
+  const added = namesOf(lists.added, missingMeansEmpty);
+  const removed = namesOf(lists.removed, missingMeansEmpty);
+  const changed = namesOf(lists.changed, missingMeansEmpty);
   if (!added || !removed || !changed) return null;
   // The raw event may list more than the read model's 20; the rest count as omitted.
   const extra = (list: string[], raw: unknown) => Math.max(0, (Array.isArray(raw) ? raw.length : 0) - list.length);
@@ -79,7 +80,7 @@ export function sessionSkillInventoryOf(value: unknown): SkillInventoryChange | 
   if (typeof body.inventory_complete !== "boolean") return null;
   const at = typeof body.at === "string" && body.at.trim() ? body.at : null;
   const note = typeof body.note === "string" && body.note.trim() ? body.note.trim() : null;
-  return build("session:" + (at ?? "unknown"), at, { added: body.added, removed: body.removed, changed: body.changed }, { added: body.added_omitted, removed: body.removed_omitted, changed: body.changed_omitted }, body.inventory_complete, note ?? undefined);
+  return build("session:" + (at ?? "unknown"), at, { added: body.added, removed: body.removed, changed: body.changed }, { added: body.added_omitted, removed: body.removed_omitted, changed: body.changed_omitted }, body.inventory_complete, note ?? undefined, true);
 }
 
 /**

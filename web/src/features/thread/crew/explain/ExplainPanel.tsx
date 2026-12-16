@@ -19,9 +19,9 @@ import { CompactionTab } from "./compaction/CompactionTab";
 import { ProgressReportCard } from "./ProgressReportCard";
 import { progressReportOf, type ProgressReport } from "./progressReport";
 import { skillEvidenceOf } from "./skillEvidence";
-import { skillInventoryOfEvents, type SkillInventoryChange } from "./skillInventory";
-import { ContextAttemptsCompare, contextAttemptsOf } from "./contextAttempts";
-import { fallbackSkillEvidence, receiptBasisOfEvents } from "./selectionBasis";
+import { skillInventoryOfEvents, type SkillInventoryChange } from "./planE/skillInventory";
+import { ContextAttemptsCompare, contextAttemptsOf } from "./planE/contextAttempts";
+import { fallbackSkillEvidence, receiptBasisOfEvents } from "./planE/selectionBasis";
 import {
   trustedChildDuration,
   trustedChildState,

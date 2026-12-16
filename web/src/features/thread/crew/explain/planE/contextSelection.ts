@@ -1,6 +1,6 @@
 // K3-a: parses the per-choice selection basis recorded on a context.injection skills source
 // (metadata only: name, origin, basis; no purpose or prompt text here).
-import { safeText } from "./evidenceFormat";
+import { safeText } from "../evidenceFormat";
 import { SELECTION_BASIS_LABELS } from "./selectionBasis";
 
 export interface SelectedSkillRow {
