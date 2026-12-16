@@ -40,6 +40,8 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/threads/{id}/tools", get(thread_tools))
         .route("/api/engines/{id}/tools", get(engine_tools))
         .route("/api/engines/{id}/models", get(engine_models))
+        .route("/api/engines/capabilities", get(engine_capabilities))
+        .route("/api/engines/{id}/readiness", get(engine_readiness))
         .route("/api/engines/{id}/feedback", post(engine_feedback))
         .route(
             "/api/engines/{id}/native-sessions/capabilities",
@@ -146,6 +148,23 @@ async fn engine_models(
 ) -> ApiResult<impl IntoResponse> {
     let refresh = query.get("refresh").is_some_and(|value| value == "true");
     Ok(Json(state.core.engine_models(&id, refresh).await?))
+}
+
+/// The engine capability matrix: what each engine truthfully supports for model,
+/// reasoning and billing. A read; it starts no process and sends no prompt.
+async fn engine_capabilities(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.engine_capabilities().await?))
+}
+
+/// One shared readiness record for an engine, the same answer Crew setup and every picker
+/// read. `refresh=true` asks for a fresh probe; one probe runs per engine.
+async fn engine_readiness(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let refresh = query.get("refresh").is_some_and(|value| value == "true");
+    Ok(Json(state.core.engine_readiness(&id, refresh).await?))
 }
 
 async fn engine_feedback(

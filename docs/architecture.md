@@ -475,7 +475,8 @@ control, readback support, billing mode and the capabilities it lacks. A row nam
 tested runtime version only from the signed tested manifest or a version recorded as run
 on a real install; an engine without that evidence is unverified, and an unknown adapter
 claims no controls. The matrix is generated from the live registry and the known engine
-catalog.
+catalog and served at `GET /api/engines/capabilities`; one shared readiness record is
+served at `GET /api/engines/{id}/readiness`, with `?refresh=true` asking for a fresh probe.
 
 One readiness record is shared by Crew setup and every chat picker for an executable,
 profile, account and host. It orders five stages: runtime installed, runtime reachable,
