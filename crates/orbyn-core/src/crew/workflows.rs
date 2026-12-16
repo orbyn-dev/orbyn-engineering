@@ -167,15 +167,14 @@ fn validate_extras(steps: &[CrewWorkflowStep]) -> Result<()> {
                 }
             }
         }
-        if let Some(prompt) = &step.prompt_template {
-            if prompt.trim().is_empty()
+        if let Some(prompt) = &step.prompt_template
+            && (prompt.trim().is_empty()
                 || prompt.chars().count() > MAX_PROMPT_CHARS
-                || prompt.contains('\0')
-            {
-                return Err(CoreError::Invalid(format!(
-                    "Use a prompt template of up to {MAX_PROMPT_CHARS} characters for step {id}."
-                )));
-            }
+                || prompt.contains('\0'))
+        {
+            return Err(CoreError::Invalid(format!(
+                "Use a prompt template of up to {MAX_PROMPT_CHARS} characters for step {id}."
+            )));
         }
     }
     Ok(())
@@ -379,8 +378,6 @@ pub(crate) fn plan_from_workflow(
             review_kind: step.review_kind,
             check: step.check,
             prompt_template: step.prompt_template,
-
-            ..Default::default()
         })
         .collect();
     Ok(CrewGoalPlan {

@@ -266,8 +266,15 @@ async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delega
         }
     };
 
-    assert_eq!(list_crew_tools("bot-depth-0").await, vec!["crew_delegate"]);
-    assert!(list_crew_tools("bot-depth-1").await.is_empty());
+    assert_eq!(
+        list_crew_tools("bot-depth-0").await,
+        vec!["crew_delegate", "crew_restore_plan"]
+    );
+    // The restore-plan tool is a worker command, so a depth-one helper sees it and no delegate.
+    assert_eq!(
+        list_crew_tools("bot-depth-1").await,
+        vec!["crew_restore_plan"]
+    );
 
     core.runs.shutdown().await;
 }

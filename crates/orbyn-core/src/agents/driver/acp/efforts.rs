@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::models::{config_options, config_values, parse_session_options, select_model};
 use super::{CALL_TIMEOUT, CONFIG_PREFIX, MAX_PROBED_MODELS};
+use crate::agents::driver::EngineDriver;
 use crate::agents::driver::rpc::RpcClient;
 use crate::agents::selection::EFFORT;
 use crate::error::{CoreError, Result};
@@ -196,6 +197,64 @@ async fn probe_accepted_efforts(
         label: baseline.label.clone(),
         values: accepted,
     })
+}
+
+/// Probes one selected model's accepted effort values in a throwaway ACP session, for a model
+/// the catalog-wide probe did not reach (for example a selected model beyond the 24-model cap).
+/// Only the OpenCode family maps its session effort config to the canonical variant; other
+/// families return `Ok(None)` because their catalog options are already complete.
+pub(super) async fn probe_model_effort(
+    driver: &super::AcpDriver,
+    model: &str,
+) -> Result<Option<ModelOption>> {
+    if driver.family() != "opencode" {
+        return Ok(None);
+    }
+    let command = driver.resolve()?;
+    let args: Vec<std::ffi::OsString> = driver
+        .engine
+        .args
+        .iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    let dir = crate::agents::driver::ProbeDir::new()?;
+    let family = driver.family();
+    let owned = driver.base_env();
+    let env: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let process = super::spawn::spawn_confined_for(
+        &family,
+        &command,
+        &args,
+        dir.path(),
+        &env,
+        None,
+        driver.secret_source.as_ref(),
+    )?;
+    let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, true);
+    let (id, session, init) =
+        super::handshake::open_raw(&rpc, dir.path(), None, dir.path(), &driver.sign_in_slot())
+            .await
+            .map_err(|failure| *failure.error)?;
+    let found = probe_one_model(&rpc, &id, &session, model).await;
+    delete_probe_session(&rpc, &init, &id).await;
+    found
+}
+
+async fn probe_one_model(
+    rpc: &RpcClient,
+    id: &str,
+    session: &Value,
+    model: &str,
+) -> Result<Option<ModelOption>> {
+    let reply = select_model(rpc, id, session, model).await?;
+    let options = parse_session_options(&reply, "opencode");
+    let Some(effort) = options.iter().find(|option| option.id == EFFORT) else {
+        return Ok(None);
+    };
+    Ok(probe_accepted_efforts(rpc, id, &reply, effort).await)
 }
 
 #[cfg(test)]

@@ -76,7 +76,7 @@ mod crew_skill_proposals;
 mod crew_tasks;
 #[path = "crew_ops/tool_groups/mod.rs"]
 mod crew_tool_groups;
-#[path = "crew_ops/crew_workflows.rs"]
+#[path = "crew_ops/workflows/mod.rs"]
 mod crew_workflows;
 mod crew_workspaces;
 #[path = "engines/cursor_auth.rs"]
@@ -301,7 +301,7 @@ mod crew_tool_groups_tests;
 #[path = "crew/crew_worker_provider_tests.rs"]
 mod crew_worker_provider_tests;
 #[cfg(test)]
-#[path = "crew_ops/crew_workflows_tests.rs"]
+#[path = "crew_ops/workflows/tests.rs"]
 mod crew_workflows_tests;
 #[cfg(test)]
 #[path = "engines/engine_credentials_tests.rs"]

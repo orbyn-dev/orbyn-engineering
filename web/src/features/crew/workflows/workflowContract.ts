@@ -1,51 +1,19 @@
 /**
  * Reusable Crew workflows (W2 R17 contract v1): project-scoped plan templates.
  *
- * The wire shape is mirrored here until W2's generated `CrewWorkflow*` TS lands; the adapter
+ * W2's generated `CrewWorkflow*` TS is the wire contract. The adapter validates the response and
  * immediately drops prompt templates and check commands, so the UI only ever holds a safe view
- * (step label, kind, role and whether a prompt exists). Secrets and prompt text are never rendered.
+ * (step label, kind, role and whether a prompt exists). Prompt text/commands never reach the DOM.
  */
+import type { CrewWorkflowCheck } from "../../../generated/CrewWorkflowCheck";
+import type { CrewWorkflowCounts } from "../../../generated/CrewWorkflowCounts";
+import type { CrewWorkflowRole } from "../../../generated/CrewWorkflowRole";
+import type { CrewWorkflowStepKind } from "../../../generated/CrewWorkflowStepKind";
 import { ApiFailure } from "../../../api/client";
 
-export type WorkflowStepKind = "work" | "check" | "review" | "delivery";
-export type WorkflowRole = "lead" | "builder" | "reviewer" | "designer" | "tester" | "researcher" | "architect" | "custom";
-
-export interface WorkflowCheck {
-  kind: "project" | "command";
-  commands: string[];
-}
-
-/** Wire shape of one workflow step (mirror until generated TS lands). */
-export interface WorkflowStepWire {
-  id: string;
-  label: string;
-  kind: WorkflowStepKind;
-  role: WorkflowRole;
-  depends_on: string[];
-  review: boolean;
-  review_kind?: "independent";
-  check?: WorkflowCheck;
-  prompt_template?: string;
-}
-
-export interface WorkflowCounts { work: number; check: number; review: number; delivery: number; }
-
-export interface WorkflowSummaryWire {
-  id: string;
-  project_id: string;
-  name: string;
-  step_count: number;
-  counts: WorkflowCounts;
-  steps: WorkflowStepWire[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface WorkflowsResponseWire {
-  project_id: string;
-  workflows: WorkflowSummaryWire[];
-}
-
+export type WorkflowStepKind = CrewWorkflowStepKind;
+export type WorkflowRole = CrewWorkflowRole;
+export type WorkflowCounts = CrewWorkflowCounts;
 /** The safe step view: no prompt template and no check command text ever enters the DOM. */
 export interface WorkflowStepView {
   id: string;
@@ -106,7 +74,7 @@ function stepView(raw: unknown, index: number): WorkflowStepView | null {
   const kind: WorkflowStepKind = isKind(raw.kind) ? raw.kind : "work";
   const role: WorkflowRole = isRole(raw.role) ? raw.role : "builder";
   const depends = Array.isArray(raw.depends_on) ? raw.depends_on.filter((item): item is string => typeof item === "string") : [];
-  const check = isRecord(raw.check) ? raw.check : null;
+  const check: CrewWorkflowCheck | null = isRecord(raw.check) ? (raw.check as unknown as CrewWorkflowCheck) : null;
   const prompt = typeof raw.prompt_template === "string" ? raw.prompt_template : null;
   return {
     id,

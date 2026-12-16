@@ -1,7 +1,6 @@
 //! Engine drivers. A driver turns one engine's protocol into `EngineEvent`s and
 //! carries `PermissionRequest`s back and forth. It holds no store, policy or UI
 //! logic: the run manager owns all of that.
-
 pub mod acp;
 pub mod agui;
 pub mod claude;
@@ -18,30 +17,26 @@ pub mod worker_identity;
 use std::path::PathBuf;
 
 use async_trait::async_trait;
+pub use failure::{Failure, RetryInfo, RetryWhy, ThreadDisposition};
 use orbyn_contracts::{
     ActionKind, AgUiEvent, AuthState, EngineAgent, EngineCapabilities, EngineFeedbackReceipt,
     EngineFeedbackRequest, EngineTier, InstallerKind, ModelInfo, ModelOption, ModelOptionValue,
 };
 use serde_json::Value;
+pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use failure::{Failure, RetryInfo, RetryWhy, ThreadDisposition};
-pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
-
 use crate::conversation::questions::Answers;
 use crate::error::Result;
 use crate::governance::approvals::Verdict;
-
 /// The per-run MCP server's name in every engine. It is distinct from `orbyn`
 /// because a user's own engine config can already define a server by that name,
 /// and an engine merges same-named entries.
 pub const MCP_SERVER_NAME: &str = "orbyn_engineering";
-
 /// Claude's name for this server's permission tool.
 pub const CLAUDE_APPROVE_TOOL: &str = "mcp__orbyn_engineering__approve";
-
 #[derive(Clone, Debug)]
 pub struct EngineDescriptor {
     pub id: String,
@@ -49,7 +44,6 @@ pub struct EngineDescriptor {
     pub tier: EngineTier,
     pub capabilities: EngineCapabilities,
 }
-
 /// What a read-only probe learned. Probing never opens a session.
 #[derive(Clone, Debug, Default)]
 pub struct EngineProbe {
@@ -61,7 +55,6 @@ pub struct EngineProbe {
     pub problem: Option<String>,
     pub sign_in_command: Option<String>,
 }
-
 /// An update through the installer that provably owns the binary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdatePlan {
@@ -405,6 +398,13 @@ pub trait EngineDriver: Send + Sync {
     /// Models this engine offers, from the engine itself where it can say.
     /// `Ok(None)` means it has no way to report them.
     async fn models(&self) -> Result<Option<ModelCatalog>> {
+        Ok(None)
+    }
+
+    /// Probes one model's options beyond the catalog-wide probe cap (for example an ACP agent
+    /// that reveals a model's variant list only when asked). The default has nothing to probe;
+    /// `Ok(None)` means the probe found no option to add to the model.
+    async fn probe_model_options(&self, _model: &str) -> Result<Option<ModelOption>> {
         Ok(None)
     }
 

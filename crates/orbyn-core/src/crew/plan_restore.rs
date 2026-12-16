@@ -226,10 +226,8 @@ pub(crate) fn restore_state(events: &[ThreadEvent], compaction_seq: i64) -> Opti
         ("restored", found)
     } else if let Some(found) = requested {
         ("awaiting", found)
-    } else if let Some(found) = unavailable {
-        ("unavailable", found)
     } else {
-        return None;
+        ("unavailable", unavailable?)
     };
     let text = |key: &str| {
         event

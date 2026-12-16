@@ -472,6 +472,14 @@ impl EngineDriver for AcpDriver {
         }
     }
 
+    /// On-demand probe for one model's options (OpenCode variant values) beyond the catalog cap.
+    async fn probe_model_options(
+        &self,
+        model: &str,
+    ) -> Result<Option<orbyn_contracts::ModelOption>> {
+        efforts::probe_model_effort(self, model).await
+    }
+
     async fn start_run(
         &self,
         spec: RunSpec,
