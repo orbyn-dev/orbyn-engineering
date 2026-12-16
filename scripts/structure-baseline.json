@@ -242,7 +242,7 @@
     "crates/orbynd/tests/settings_security/settings.rs": 1275,
     "crates/orbynd/tests/settings_security/updates.rs": 879,
     "crates/orbynd/tests/settings_security/usage.rs": 836,
-    "crates/orbynd/tests/settings_security/usage_accuracy.rs": 1122,
+    "crates/orbynd/tests/settings_security/usage_accuracy.rs": 1124,
     "crates/orbynd/tests/support/mod.rs": 1026,
     "crates/orbynd/tests/threads/composer.rs": 891,
     "crates/orbynd/tests/threads/interactions.rs": 1196,
