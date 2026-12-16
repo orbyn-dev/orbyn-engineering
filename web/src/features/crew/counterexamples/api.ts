@@ -1,5 +1,8 @@
 import { request } from "../../../api/client";
 import type { AssignRepairRequest } from "../../../generated/AssignRepairRequest";
+import type { ComparisonDecideRequest } from "../../../generated/ComparisonDecideRequest";
+import type { ComparisonStart } from "../../../generated/ComparisonStart";
+import type { CounterexampleComparisonView } from "../../../generated/CounterexampleComparisonView";
 import type { CounterexampleFinding } from "../../../generated/CounterexampleFinding";
 import type { CounterexampleProject } from "../../../generated/CounterexampleProject";
 import type { CounterexampleRun } from "../../../generated/CounterexampleRun";
@@ -26,6 +29,7 @@ export function counterexamplesApi(projectId: string) {
   const scenarioPath = (id: string) => `${base}/scenarios/${segment(id)}`;
   const runPath = (id: string) => `${base}/runs/${segment(id)}`;
   const findingPath = (id: string) => `${base}/findings/${segment(id)}`;
+  const comparisonPath = (id: string) => `${base}/comparisons/${segment(id)}`;
   return {
     list: (signal?: AbortSignal) => request<CounterexampleProject>("GET", base, undefined, signal),
     scenario: (id: string, version?: number, signal?: AbortSignal) =>
@@ -50,5 +54,11 @@ export function counterexamplesApi(projectId: string) {
       request<CounterexampleFinding>("POST", `${findingPath(id)}/verify`, body),
     dismissFinding: (id: string, body: FindingDecision) =>
       request<CounterexampleFinding>("POST", `${findingPath(id)}/dismiss`, body),
+    compareStart: (body: ComparisonStart) =>
+      request<CounterexampleComparisonView>("POST", `${base}/comparisons`, body),
+    comparison: (id: string, signal?: AbortSignal) =>
+      request<CounterexampleComparisonView>("GET", comparisonPath(id), undefined, signal),
+    decideComparison: (id: string, body: ComparisonDecideRequest) =>
+      request<CounterexampleComparisonView>("POST", `${comparisonPath(id)}/decide`, body),
   };
 }

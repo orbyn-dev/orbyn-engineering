@@ -14,7 +14,7 @@ const MAX_SCENARIO_ROWS: i64 = 200;
 const MAX_RUNS: i64 = 200;
 const MAX_FINDINGS: i64 = 100;
 
-fn check(tx: &Transaction<'_>, project: &str) -> Result<()> {
+pub(super) fn check(tx: &Transaction<'_>, project: &str) -> Result<()> {
     let owner = tx
         .query_row("SELECT * FROM projects WHERE id=?1", [project], project_row)
         .optional()?
@@ -26,7 +26,7 @@ fn check(tx: &Transaction<'_>, project: &str) -> Result<()> {
     Ok(())
 }
 
-fn audit(tx: &Transaction<'_>, project: &str, action: &str, id: &str) -> Result<()> {
+pub(super) fn audit(tx: &Transaction<'_>, project: &str, action: &str, id: &str) -> Result<()> {
     insert_audit(
         tx,
         &AuditRecord {
@@ -43,7 +43,7 @@ fn audit(tx: &Transaction<'_>, project: &str, action: &str, id: &str) -> Result<
     Ok(())
 }
 
-fn parse<T: serde::de::DeserializeOwned>(record: String) -> Result<T> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(record: String) -> Result<T> {
     Ok(serde_json::from_str(&record)?)
 }
 

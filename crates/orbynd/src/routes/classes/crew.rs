@@ -343,6 +343,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+        "Crew Counterexamples: person key, local only, Preview, start a four-version comparison over relevant candidate pairs",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+        "Crew Counterexamples: person key, local only, Preview, answer a comparison question; only choosing fix 1 or fix 2 records a project rule",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/decisions",
         "Crew Decisions: person key, local only, Preview, record a versioned project decision in a trusted project",
     ),

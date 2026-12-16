@@ -12,35 +12,35 @@ use orbyn_crew::counterexamples::{
     ViolationKind as EngineViolation,
 };
 
-pub(super) struct Executed {
-    pub(super) result: ScheduleResult,
-    pub(super) sample_count: u32,
-    pub(super) duration_ms: u64,
-    pub(super) samples: Vec<CounterexampleSample>,
+pub(crate) struct Executed {
+    pub(crate) result: ScheduleResult,
+    pub(crate) sample_count: u32,
+    pub(crate) duration_ms: u64,
+    pub(crate) samples: Vec<CounterexampleSample>,
 }
 
-pub(super) fn engine_fixture(fixture: CounterexampleFixture) -> FixtureKind {
+pub(crate) fn engine_fixture(fixture: CounterexampleFixture) -> FixtureKind {
     match fixture {
         CounterexampleFixture::ReviewsSwitchIdentity => FixtureKind::ReviewsSwitchIdentity,
         CounterexampleFixture::IssuesSwitchIdentity => FixtureKind::IssuesSwitchIdentity,
     }
 }
 
-pub(super) fn engine_cache(cache: ScenarioCache) -> CacheMode {
+pub(crate) fn engine_cache(cache: ScenarioCache) -> CacheMode {
     match cache {
         ScenarioCache::Cold => CacheMode::Cold,
         ScenarioCache::Warm => CacheMode::Warm,
     }
 }
 
-pub(super) fn wire_cache(cache: CacheMode) -> ScenarioCache {
+pub(crate) fn wire_cache(cache: CacheMode) -> ScenarioCache {
     match cache {
         CacheMode::Cold => ScenarioCache::Cold,
         CacheMode::Warm => ScenarioCache::Warm,
     }
 }
 
-pub(super) fn engine_steps(steps: &[ScenarioStep]) -> Vec<EngineStep> {
+pub(crate) fn engine_steps(steps: &[ScenarioStep]) -> Vec<EngineStep> {
     steps
         .iter()
         .map(|step| match step {
@@ -51,7 +51,7 @@ pub(super) fn engine_steps(steps: &[ScenarioStep]) -> Vec<EngineStep> {
         .collect()
 }
 
-pub(super) fn wire_steps(steps: &[EngineStep]) -> Vec<ScenarioStep> {
+pub(crate) fn wire_steps(steps: &[EngineStep]) -> Vec<ScenarioStep> {
     steps
         .iter()
         .map(|step| match step {
@@ -62,7 +62,7 @@ pub(super) fn wire_steps(steps: &[EngineStep]) -> Vec<ScenarioStep> {
         .collect()
 }
 
-pub(super) fn engine_spec(scenario: &CounterexampleScenario, budget: EngineBudget) -> EngineSpec {
+pub(crate) fn engine_spec(scenario: &CounterexampleScenario, budget: EngineBudget) -> EngineSpec {
     let rule = match scenario.spec.rule {
         ScenarioRule::Identity => Rule::identity(),
         ScenarioRule::Completion => Rule::Completion,
@@ -88,7 +88,7 @@ pub(super) fn engine_spec(scenario: &CounterexampleScenario, budget: EngineBudge
     spec
 }
 
-pub(super) fn wire_schedule(schedule: &Schedule) -> RunnerSchedule {
+pub(crate) fn wire_schedule(schedule: &Schedule) -> RunnerSchedule {
     RunnerSchedule {
         id: schedule.id,
         label: schedule.label.clone(),
@@ -106,7 +106,7 @@ pub(super) fn wire_schedule(schedule: &Schedule) -> RunnerSchedule {
     }
 }
 
-pub(super) fn engine_sample(sample: &CounterexampleSample) -> EngineSample {
+pub(crate) fn engine_sample(sample: &CounterexampleSample) -> EngineSample {
     EngineSample {
         seq: sample.seq,
         t_ms: sample.t_ms,
@@ -120,7 +120,7 @@ pub(super) fn engine_sample(sample: &CounterexampleSample) -> EngineSample {
     }
 }
 
-pub(super) fn wire_sample(sample: &EngineSample) -> CounterexampleSample {
+pub(crate) fn wire_sample(sample: &EngineSample) -> CounterexampleSample {
     CounterexampleSample {
         seq: sample.seq,
         t_ms: sample.t_ms,
@@ -134,7 +134,7 @@ pub(super) fn wire_sample(sample: &EngineSample) -> CounterexampleSample {
     }
 }
 
-pub(super) fn wire_outcome(verdict: Verdict) -> ScheduleOutcome {
+pub(crate) fn wire_outcome(verdict: Verdict) -> ScheduleOutcome {
     match verdict {
         Verdict::Pass => ScheduleOutcome::Pass,
         Verdict::Fail => ScheduleOutcome::Fail,
@@ -142,7 +142,7 @@ pub(super) fn wire_outcome(verdict: Verdict) -> ScheduleOutcome {
     }
 }
 
-pub(super) fn wire_violation(kind: EngineViolation) -> ViolationKind {
+pub(crate) fn wire_violation(kind: EngineViolation) -> ViolationKind {
     match kind {
         EngineViolation::DetailMismatch => ViolationKind::DetailMismatch,
         EngineViolation::BodyMismatch => ViolationKind::BodyMismatch,
@@ -154,7 +154,7 @@ pub(super) fn wire_violation(kind: EngineViolation) -> ViolationKind {
     }
 }
 
-pub(super) fn wire_confidence(confidence: EngineConfidence) -> Confidence {
+pub(crate) fn wire_confidence(confidence: EngineConfidence) -> Confidence {
     match confidence {
         EngineConfidence::Repeatable => Confidence::Repeatable,
         EngineConfidence::Unstable => Confidence::Unstable,
@@ -162,7 +162,7 @@ pub(super) fn wire_confidence(confidence: EngineConfidence) -> Confidence {
     }
 }
 
-pub(super) fn summary_for(plan: &Schedule, executed: &Executed) -> ScheduleSummary {
+pub(crate) fn summary_for(plan: &Schedule, executed: &Executed) -> ScheduleSummary {
     ScheduleSummary {
         id: plan.id,
         label: plan.label.clone(),

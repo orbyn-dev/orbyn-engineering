@@ -17,7 +17,7 @@ use serde_json::json;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-mod convert;
+pub(crate) mod convert;
 mod replay;
 
 use super::finding::finding_from_run;
@@ -45,7 +45,7 @@ struct ReplayOutcome {
 }
 
 impl Core {
-    async fn scenario_revision(&self, project: &str, thread: Option<&str>) -> Result<String> {
+    pub(crate) async fn scenario_revision(&self, project: &str, thread: Option<&str>) -> Result<String> {
         let owner = self.store.project(project)?;
         if !owner.is_git {
             return Ok("runner".into());

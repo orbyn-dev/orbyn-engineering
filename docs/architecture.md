@@ -3573,7 +3573,23 @@ replay; a pass records none. In a Chief thread the finding is a persisted
 `crew.counterexample_finding` event with a plain fallback message, projected in the timeline and
 hydrated from the Local finding and run reads; opening or compacting the thread redraws the same
 card, its replay with a text equivalent, its reduced sequence and evidence, repair ownership and
-escalation, and a person-only dismissal. The full contract is in
+escalation, and a person-only dismissal. Four-version comparisons replay one frozen schedule
+against base, A, B and A + B through a variant-aware request; the runner must advertise variant
+support, and the repository browser runner reports false, so a comparison is refused rather than
+simulated on the current tree. Relevance selection keeps at most four overlapping pairs and
+replays the highest-ranked one; classification and question detection reuse the pure engine.
+Only two valid fixes that differ observably raise a question. Choosing fix 1 or fix 2
+atomically records one project decision (existing source kind `person_direct` and evidence
+check `project_test`, with `source_ref_id` naming the comparison, bound to the compared
+revision and comparison digest, with repo-path scopes for the selected pair); accept both,
+decide later and dismiss record no policy. A changed scenario or checkout revision marks the
+comparison stale: choosing is
+refused, while decide later and dismiss remain available and still record no rule. A question
+is a persisted `crew.counterexample_comparison` timeline event rendered as a paired card
+hydrated from the Local comparison read; routes are `POST
+/api/crew/projects/{id}/counterexamples/comparisons`, `GET
+.../comparisons/{comparison}` and `POST .../comparisons/{comparison}/decide` (Person,
+enforced, local only, audited `crew.counterexamples.comparison.*`). The full contract is in
 [docs/counterexamples.md](counterexamples.md).
 
 In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded

@@ -7,6 +7,7 @@
 //! simulation as a passing browser test, and never lets a stale, cancelled or interrupted run
 //! become a pass. Futures stays synthetic and separate.
 
+mod comparison;
 mod context;
 #[cfg(test)]
 mod context_tests;
@@ -205,6 +206,9 @@ impl Core {
             scenarios: self.store.counterexample_scenarios(project)?,
             runs: self.store.counterexample_runs(project)?,
             findings: self.store.counterexample_findings(project)?,
+            comparisons: self
+                .comparison_views(self.store.counterexample_comparisons(project)?)
+                .await,
         })
     }
 

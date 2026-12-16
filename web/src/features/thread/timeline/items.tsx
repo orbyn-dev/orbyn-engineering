@@ -45,7 +45,7 @@ import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { BotResultRow } from "../crew/BotResultRow";
-import { InlineFindingCard } from "../../crew";
+import { ComparisonCard, InlineFindingCard } from "../../crew";
 import { ClaudeHostActions, useHostFor } from "../../enginehost";
 import { isClaudeEngine, useClaudeEnginePath } from "../../../product/engines/claudePath";
 import type { ActivityItem, ApprovalItem, DiffSummaryItem, MessageItem, NoticeItem, ReasoningItem, StoppedItem, StoppedTask, ToolItem } from "../../../product/timeline/types";
@@ -586,6 +586,8 @@ function ItemView({ item, live }: { item: Exclude<TimelineEntry, WorkGroup | Tur
       return <BotResultRow item={item} />;
     case "counterexample_finding":
       return <InlineFindingCard item={item} />;
+    case "counterexample_comparison":
+      return <ComparisonCard item={item} />;
   }
 }
 

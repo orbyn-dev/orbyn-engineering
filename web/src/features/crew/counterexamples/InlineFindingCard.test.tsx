@@ -11,10 +11,10 @@ import { InlineFindingCard } from "./InlineFindingCard";
 vi.mock("./api", () => ({ counterexamplesApi: vi.fn() }));
 
 const timeline = [
-  { seq: 0, tMs: 0, phase: "loading", selected: "new", actions: [], loading: true, completed: false },
+  { seq: 0, tMs: BigInt(0), phase: "loading", selected: "new", actions: [], loading: true, completed: false },
   {
     seq: 1,
-    tMs: 16,
+    tMs: BigInt(16),
     phase: "switching",
     selected: "new",
     detail: "new",
@@ -25,7 +25,7 @@ const timeline = [
   },
   {
     seq: 2,
-    tMs: 48,
+    tMs: BigInt(48),
     phase: "settled",
     selected: "new",
     detail: "new",
@@ -82,8 +82,8 @@ const run: CounterexampleRun = {
     results: [],
     reduced: finding.reduced,
     confidence: "repeatable",
-    budgetMs: 120000,
-    elapsedMs: 4200,
+    budgetMs: BigInt(120000),
+    elapsedMs: BigInt(4200),
   },
   runner: { name: "orbyn-browser-runner", version: "0.4.2", digest: "r".repeat(64) },
   threadId: "t1",

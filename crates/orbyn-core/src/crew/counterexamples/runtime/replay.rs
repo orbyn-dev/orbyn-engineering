@@ -40,6 +40,7 @@ async fn execute_schedule(
         rule: scenario.spec.rule,
         schedule: wire_schedule(schedule),
         timeout_ms,
+        variant: None,
     };
     let response = runner
         .run(&request, Duration::from_millis(timeout_ms), cancel)

@@ -287,14 +287,14 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
                 <Button small tone="quiet" onClick={() => stepTo(frameIndex + 1)} disabled={frameIndex >= lastFrame}>
                   Next frame<ChevronRight size={13} aria-hidden="true" />
                 </Button>
-                <span className="ce-meta">{`${(frame.tMs / 1000).toFixed(1)} s · frame ${Math.min(frameIndex, lastFrame) + 1} of ${timeline.length}`}</span>
+                <span className="ce-meta">{`${(Number(frame.tMs) / 1000).toFixed(1)} s · frame ${Math.min(frameIndex, lastFrame) + 1} of ${timeline.length}`}</span>
               </div>
               <details className="ce-text">
                 <summary>The replay as text</summary>
                 <ol>
                   {timeline.map((one, index) => (
                     <li key={`${one.seq}:${index}`} className={index === frameIndex ? "is-current" : undefined}>
-                      <b>{(one.tMs / 1000).toFixed(1)} s</b> {describeFrame(one, labels)}
+                      <b>{(Number(one.tMs) / 1000).toFixed(1)} s</b> {describeFrame(one, labels)}
                     </li>
                   ))}
                 </ol>

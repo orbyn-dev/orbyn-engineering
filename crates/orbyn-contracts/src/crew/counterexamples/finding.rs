@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::comparison::CounterexampleComparisonView;
 use super::run::{
     Confidence, CounterexampleRun, CounterexampleSample, ReducedFailure, ViolationKind,
 };
@@ -149,5 +150,8 @@ pub struct CounterexampleProject {
     pub scenarios: Vec<CounterexampleScenario>,
     pub runs: Vec<CounterexampleRun>,
     pub findings: Vec<CounterexampleFinding>,
+    /// Newest first. Each carries its current freshness and what the person may do now.
+    #[serde(default)]
+    pub comparisons: Vec<CounterexampleComparisonView>,
 }
 }

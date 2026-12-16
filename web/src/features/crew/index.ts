@@ -37,6 +37,7 @@ export { chiefUnavailable, readChief } from "./flow/live/chief";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
 export { FuturesAction } from "./futures/Futures";
 export { CounterexamplesAction } from "./counterexamples/CounterexamplesAction";
+export { ComparisonCard } from "./counterexamples/ComparisonCard";
 export { InlineFindingCard } from "./counterexamples/InlineFindingCard";
 export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
