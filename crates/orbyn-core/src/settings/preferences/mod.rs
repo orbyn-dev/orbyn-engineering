@@ -169,6 +169,7 @@ const DEFINITIONS: &[Definition] = defs![
     "disabled_engines" Kind::List, [], true;
     "provider_instances" Kind::List, [], false;
     "provider_account_defaults" Kind::Object, {}, false;
+    "provider_role_defaults" Kind::Object, {}, true;
     "crew_digest" Kind::Object, {"time": "17:00"}, false;
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
@@ -196,6 +197,7 @@ const SERVICE_OWNED: &[&str] = &[
     "default_theme_set_at",
     CREW_BACKTEST_SETTINGS,
     "provider_account_defaults",
+    "provider_role_defaults",
 ];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.

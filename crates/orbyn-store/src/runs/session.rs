@@ -239,6 +239,26 @@ impl Store {
     }
 
     /// The run on `thread` that started last before `run`.
+    /// The last `engine.selection` record sent for a thread on `engine` (a base engine or an
+    /// instance id): the effective model, effort and options the last actual turn received.
+    pub fn last_engine_selection(
+        &self,
+        engine: &str,
+    ) -> Result<Option<orbyn_contracts::ModelSelection>> {
+        let row: Option<String> = self
+            .reader()
+            .query_row(
+                "SELECT json_extract(e.event, '$.value')
+                 FROM thread_events e JOIN threads t ON t.id = e.thread_id
+                 WHERE t.engine = ?1 AND json_extract(e.event, '$.name') = 'engine.selection'
+                 ORDER BY e.ts DESC, e.seq DESC LIMIT 1",
+                [engine],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(row.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
     pub fn previous_run(&self, thread: &str, run: &str) -> Result<Option<String>> {
         Ok(self
             .reader()

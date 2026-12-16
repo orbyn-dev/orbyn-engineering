@@ -121,6 +121,36 @@ impl Core {
         self.apply_login_preference()
     }
 
+    /// Owner-only write of a service-owned preference (`SERVICE_OWNED` keeps generic routes and
+    /// MCP tools out). The owner validates the value before this call; `None` clears it.
+    pub(crate) fn write_service_preference(
+        &self,
+        key: &str,
+        project_id: Option<&str>,
+        value: Option<Value>,
+    ) -> Result<()> {
+        let definition = definition(key)?;
+        if let Some(id) = project_id {
+            self.store.project(id)?;
+            if !definition.project {
+                return Err(CoreError::Invalid(format!("{key} is not set per project.")));
+            }
+        }
+        if let Some(value) = &value {
+            check(definition, value)?;
+        }
+        self.store.change_settings(|snapshot| {
+            if let Some(id) = project_id
+                && !snapshot.projects.iter().any(|project| project.id == id)
+            {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            let mut writes = Vec::new();
+            scoped::prepare_write(&mut writes, key, project_id, value.as_ref());
+            Ok(((), writes))
+        })
+    }
+
     /// Owner-only write for `CREW_BACKTEST_SETTINGS` (`SERVICE_OWNED` keeps generic preference routes and MCP tools out).
     pub(crate) fn set_crew_backtest_settings_internal(
         &self,
