@@ -52,7 +52,6 @@ const release = () => ({
 });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 let calls: Call[];
 let list: Array<Record<string, unknown>>;
@@ -333,8 +332,7 @@ describe("Chief plan dock mount", () => {
 
     useWorkspace.setState({ threads: {} });
     render(<ChiefPlanDock threadId="lead" />);
-    await flush();
-    expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
   });
 });
