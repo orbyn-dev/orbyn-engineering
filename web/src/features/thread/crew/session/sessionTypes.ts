@@ -37,22 +37,10 @@ export function sessionCheckpointOf(value: unknown): SessionCheckpoint | null {
   };
 }
 
-/** Local mirror of W5's SessionMonitoringRecord/SessionMonitoringEntry until generated TS lands. */
-export interface SessionMonitoringEntry {
-  code: string;
-  title: string;
-  reason?: string | null;
-  observed_at?: string | null;
-}
+import type { SessionMonitoringEntry } from "../../../../generated/SessionMonitoringEntry";
+import type { SessionMonitoringRecord } from "../../../../generated/SessionMonitoringRecord";
 
-export interface SessionMonitoringRecord {
-  at: string;
-  delivered: SessionMonitoringEntry[];
-  cleared: SessionMonitoringEntry[];
-  active_count: number;
-  no_side_effects: boolean;
-  note: string;
-}
+export type { SessionMonitoringEntry, SessionMonitoringRecord };
 
 /**
  * Reads the optional Chief monitoring delivery/clear record from the session view. Malformed

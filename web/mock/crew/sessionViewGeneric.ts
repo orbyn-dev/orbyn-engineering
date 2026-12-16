@@ -401,16 +401,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
       ...(context.sources ?? []),
     ];
   }
-  const view: ThreadSessionView & {
-    monitoring?: Array<{
-      at: string;
-      delivered: Array<{ code: string; title: string; reason?: string; observed_at?: string }>;
-      cleared: Array<{ code: string; title: string; reason?: string; observed_at?: string }>;
-      active_count: number;
-      no_side_effects: boolean;
-      note: string;
-    }>;
-  } = {
+  const view: ThreadSessionView = {
     thread_id: thread.id,
     project_id: thread.project_id,
     generated_at: now,

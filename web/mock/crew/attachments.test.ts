@@ -67,6 +67,18 @@ describe("direct attachment uploads, snapshots and validation", () => {
 
     const plain = api.handle("POST", "/api/crew/threads/t-done/bots/build/messages", sendBody({ client_message_id: "att-plain", text: "No attachments here" }));
     expect((sent(plain.body).message as unknown as { attachments: unknown[] }).attachments).toEqual([]);
+
+    // QA/W9 queued sample: keyboard-spec.png is att-qa-3 (composer chip keyboard-focus.png is att-qa-1).
+    const spec = upload("t-done", "keyboard-spec.png");
+    expect(spec.body).toMatchObject({ id: "att-qa-3", name: "keyboard-spec.png", mime: "image/png", size: 245_760 });
+    const queuedSpec = api.handle("POST", "/api/crew/threads/t-done/bots/build/messages", sendBody({
+      client_message_id: "att-spec", attachment_ids: ["att-qa-3", "att-qa-2"],
+    }));
+    expect(queuedSpec.status).toBe(200);
+    expect((sent(queuedSpec.body).message as unknown as { attachments: unknown[] }).attachments).toEqual([
+      { id: "att-qa-3", name: "keyboard-spec.png", mime: "image/png", size: 245_760, kind: "image" },
+      { id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" },
+    ]);
   });
 
   it("refuses unknown/other-thread ids, unsupported kinds, count and size caps with W2 copies, keeping declined snapshots", () => {

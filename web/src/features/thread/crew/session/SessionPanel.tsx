@@ -96,7 +96,7 @@ function FoldControl({
 export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; goal: CrewGoal | null; refreshToken?: string | number }) {
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
-  const monitoringRecords = sessionMonitoringOf((view as (typeof view & { monitoring?: unknown }) | null)?.monitoring);
+  const monitoringRecords = sessionMonitoringOf(view?.monitoring);
   const openPanelTab = useUi((state) => state.openPanelTab);
   const closePanel = useUi((state) => state.closePanel);
   const threadTasks = useThreadLogs((state) => state.logs[thread.id]?.backgroundTasks ?? EMPTY_TASKS);
