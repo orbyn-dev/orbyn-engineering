@@ -174,4 +174,51 @@ describe("behavior readback and account defaults", () => {
     await waitFor(() => expect(screen.getByText("Role default removed for reviewer.")).toBeVisible());
     expect(writes().some((call) => call.method === "DELETE" && call.path === "/api/projects/p-app/behavior/role-defaults/reviewer")).toBe(true);
   });
+
+  it("provider-role-defaults: the applied role's row reads Replacement required only when the role layer is applied and its saved choice is unavailable", async () => {
+    mock.reset("providers-role-defaults");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Pi");
+    await openTab(user, "Behavior");
+    await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
+    await screen.findByRole("table", { name: "Project role defaults" });
+    // Re-query after each layer change: the behavior read reloads and the section remounts.
+    const table = () => screen.getByRole("table", { name: "Project role defaults" });
+    const row = (name: string) => within(table()).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
+    // The three Pi role defaults preserve their saved selections; nothing is applied until a layer preview role is chosen.
+    expect(within(row("reviewer")).getByText("example/atlas-coder-2 · high")).toBeVisible();
+    expect(within(row("builder")).getByText("example/atlas-coder-2 · max")).toBeVisible();
+    expect(within(row("chief")).getByText("example/atlas-coder-2 · low")).toBeVisible();
+    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
+    expect(within(row("reviewer")).queryByText("Layer preview")).toBeNull();
+
+    // Previewing builder applies the project-role layer; its saved Max is no longer offered, so the row reads Replacement required.
+    const preview = screen.getByRole("combobox", { name: "Layer preview role" });
+    await user.selectOptions(preview, "builder");
+    expect(await within(row("builder")).findByText("Replacement required")).toBeVisible();
+    expect(within(row("builder")).getByText("Layer preview")).toBeVisible();
+    expect(within(row("reviewer")).queryByText("Replacement required")).toBeNull();
+    expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible();
+    const layerRow = (name: string) => within(screen.getByRole("table", { name: "Selection layers" })).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
+    await waitFor(() => expect(within(layerRow("Project role")).getByText("Applied")).toBeVisible());
+    expect(within(layerRow("Account default")).getByText("Not applied")).toBeVisible();
+    expect(wire().some((call) => call.path.includes("behavior?") && call.path.includes("role=builder"))).toBe(true);
+
+    // Previewing reviewer applies a role whose High is offered: no Replacement required and no warning. The behavior read
+    // remounts the section, so the preview select is queried fresh each time.
+    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "reviewer");
+    await waitFor(() => expect(within(row("reviewer")).getByText("Layer preview")).toBeVisible());
+    await waitFor(() => expect(screen.queryByText(/Saved choice Max isn’t offered/)).toBeNull());
+    expect(within(row("reviewer")).queryByText("Replacement required")).toBeNull();
+    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
+
+    // With no preview role the layer is not applied: the account default's Max is still unavailable, but no role row is marked.
+    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "");
+    await waitFor(() => expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible());
+    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
+    expect(within(row("reviewer")).queryByText("Layer preview")).toBeNull();
+    await waitFor(() => expect(within(layerRow("Project role")).getByText("Not applied")).toBeVisible());
+  });
 });
