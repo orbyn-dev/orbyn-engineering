@@ -11,8 +11,8 @@ pub fn is_bundled(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::known::known_engine;
+    use super::*;
 
     #[test]
     fn a_dsh_on_path_is_never_treated_as_deepseek_installation() {
