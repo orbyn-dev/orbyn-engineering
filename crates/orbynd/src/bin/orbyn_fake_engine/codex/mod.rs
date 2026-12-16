@@ -80,6 +80,13 @@ pub(crate) fn codex() {
                 std::process::exit(12);
             }
 
+            "thread/resume" if std::env::var_os("ORBYN_FAKE_BUSY_SESSION").is_some() => {
+                let thread = message["params"]["threadId"].as_str().unwrap_or_default();
+                send(&json!({ "id": id, "error": {
+                    "code": -32600, "message": format!("thread {thread} already has an active writer"),
+                }}));
+            }
+
             "thread/resume" if std::env::var_os("ORBYN_FAKE_LOSE_SESSION").is_some() => {
                 send(&json!({ "id": id, "error": {
 
