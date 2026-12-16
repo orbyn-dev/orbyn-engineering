@@ -298,6 +298,26 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios",
+        "Crew Counterexamples: person key, local only, Preview, create a declarative scenario in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
+        "Crew Counterexamples: person key, local only, Preview, append one scenario revision",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
+        "Crew Counterexamples: person key, local only, Preview, accept a draft scenario version",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
+        "Crew Counterexamples: person key, local only, Preview, retire the current scenario version",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/decisions",
         "Crew Decisions: person key, local only, Preview, record a versioned project decision in a trusted project",
     ),

@@ -12,6 +12,7 @@ pub mod channel_router;
 pub mod channel_wake;
 pub mod check_kinds;
 pub mod checks;
+pub mod counterexamples;
 pub mod escapes;
 pub mod flow;
 pub mod futures;

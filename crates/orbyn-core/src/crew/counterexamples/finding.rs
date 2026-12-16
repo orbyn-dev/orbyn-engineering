@@ -1,0 +1,365 @@
+//! Counterexample findings and their repair lifecycle.
+//!
+//! A finding exists only for a repeatable failure. One repair owner and a different independent
+//! verifier are assigned; failed verifications count toward a bounded limit that escalates to the
+//! person instead of looping. Only a passing run of the same scenario closes a finding as verified,
+//! and only the person-owned decision route can bind policy.
+
+use orbyn_contracts::{
+    AssignRepairRequest, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
+    CounterexampleSample, CounterexampleScenario, FindingDecision, FindingState, FindingVerdict,
+    RepairAssignment, RunStatus, ViolationKind,
+};
+
+use crate::app::Core;
+use crate::error::{CoreError, Result};
+use crate::util::{new_id, now, sha256_hex};
+
+/// Failed verifications after which a finding stops dispatching and escalates to the person.
+pub const MAX_FAILED_REPAIRS: u32 = 2;
+
+/// The stable identity digest of one finding. A person's decision or verification names it so a
+/// stale or conflicting action is refused.
+pub fn finding_digest(run: &CounterexampleRun) -> String {
+    let identity = serde_json::to_vec(&(
+        "orbyn-counterexample-finding-v1",
+        &run.project_id,
+        &run.scenario_id,
+        run.scenario_version,
+        &run.digest,
+        &run.id,
+    ))
+    .unwrap_or_default();
+    sha256_hex(&identity)
+}
+
+fn item_label(scenario: &CounterexampleScenario, key: &str) -> String {
+    scenario
+        .spec
+        .items
+        .iter()
+        .find(|item| item.key == key)
+        .map(|item| item.label.clone())
+        .unwrap_or_else(|| key.to_owned())
+}
+
+/// One plain, redacted sentence for the finding card and fallback message. Only synthetic item
+/// labels and allowlisted rule words are used; never raw DOM, repo text or model output.
+pub fn finding_summary(
+    scenario: &CounterexampleScenario,
+    violation: ViolationKind,
+    earliest: Option<&CounterexampleSample>,
+) -> String {
+    let sample = earliest;
+    let selected = sample
+        .and_then(|s| s.selected.as_deref())
+        .map(|key| item_label(scenario, key));
+    let detail = sample
+        .and_then(|s| s.detail.as_deref())
+        .map(|key| item_label(scenario, key));
+    let body = sample
+        .and_then(|s| s.body.as_deref())
+        .map(|key| item_label(scenario, key));
+    let action = sample
+        .and_then(|s| s.actions.first())
+        .map(|key| item_label(scenario, key));
+    let text = match violation {
+        ViolationKind::BodyMismatch => match (detail, body) {
+            (Some(detail), Some(body)) => format!(
+                "The detail header named {detail} while the visible body belonged to {body}."
+            ),
+            (_, Some(body)) => {
+                format!("A visible body belonged to {body} without a matching detail heading.")
+            }
+            _ => "The visible detail heading and body disagreed.".to_owned(),
+        },
+        ViolationKind::ActionMismatch => match (detail, action) {
+            (Some(detail), Some(action)) => {
+                format!("An enabled action for {action} appeared while the detail named {detail}.")
+            }
+            (None, Some(action)) => {
+                format!("An enabled action for {action} appeared with no matching detail heading.")
+            }
+            _ => "An enabled action belonged to another item than the detail heading.".to_owned(),
+        },
+        ViolationKind::DetailMismatch => match (selected, detail) {
+            (Some(selected), Some(detail)) => {
+                format!("The selected row said {selected} while the detail still named {detail}.")
+            }
+            _ => "The selected row and the visible detail disagreed.".to_owned(),
+        },
+        ViolationKind::NotCompleted => match selected {
+            Some(selected) => format!("The requested {selected} content never appeared."),
+            None => "The requested content never appeared.".to_owned(),
+        },
+        ViolationKind::ObserverMissing => "The observer did not report a usable frame.".to_owned(),
+        ViolationKind::FixtureError => {
+            "The fixture could not complete its controlled replies.".to_owned()
+        }
+        ViolationKind::TimedOut => "The replay exceeded its time limit.".to_owned(),
+    };
+    text.chars().take(300).collect()
+}
+
+/// Builds the finding for a failed run. Returns `None` for anything that is not a repeatable
+/// failure; an inconclusive, unstable or unfailed run never becomes a finding.
+pub fn finding_from_run(
+    scenario: &CounterexampleScenario,
+    run: &CounterexampleRun,
+    report: &CounterexampleRunReport,
+) -> Option<CounterexampleFinding> {
+    if run.status != RunStatus::Failed
+        || report.confidence != orbyn_contracts::Confidence::Repeatable
+    {
+        return None;
+    }
+    let reduced = report.reduced.as_ref()?;
+    let violation = report
+        .results
+        .iter()
+        .find(|result| result.outcome == orbyn_contracts::ScheduleOutcome::Fail)
+        .and_then(|result| result.violation)?;
+    let earliest = reduced.earliest.clone().or_else(|| {
+        report
+            .results
+            .iter()
+            .find(|result| result.outcome == orbyn_contracts::ScheduleOutcome::Fail)
+            .and_then(|result| result.earliest.clone())
+    });
+    let created = now();
+    Some(CounterexampleFinding {
+        id: new_id(),
+        project_id: run.project_id.clone(),
+        scenario_id: run.scenario_id.clone(),
+        scenario_version: run.scenario_version,
+        scenario_digest: run.digest.clone(),
+        run_id: run.id.clone(),
+        digest: finding_digest(run),
+        title: scenario.title.clone(),
+        state: FindingState::Open,
+        confidence: report.confidence,
+        violation,
+        summary: finding_summary(scenario, violation, earliest.as_ref()),
+        earliest,
+        reduced: Some(reduced.clone()),
+        assignment: None,
+        attempts: 0,
+        source_revision: run.revision.clone(),
+        thread_id: run.thread_id.clone(),
+        created_at: created.clone(),
+        updated_at: created,
+    })
+}
+
+fn bot_id(value: &str, field: &str) -> Result<String> {
+    let value = value.trim();
+    let valid = !value.is_empty()
+        && value.chars().count() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '@'));
+    if !valid {
+        return Err(CoreError::Invalid(format!(
+            "{field} must name one bot id (letters, digits, '_', '-', '.', ':' or '@')."
+        )));
+    }
+    Ok(value.to_owned())
+}
+
+fn safe_note(note: Option<&str>, field: &str) -> Result<Option<String>> {
+    let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) else {
+        return Ok(None);
+    };
+    if note.chars().count() > 300 {
+        return Err(CoreError::Invalid(format!(
+            "Use at most 300 characters for {field}."
+        )));
+    }
+    if note.chars().any(char::is_control) {
+        return Err(CoreError::Invalid(format!(
+            "{field} cannot contain control characters."
+        )));
+    }
+    if crate::crew::guard::find_secret(&serde_json::json!(note)).is_some()
+        || !crate::redaction::Redactor::locked().spans(note).is_empty()
+    {
+        return Err(CoreError::Invalid(format!(
+            "Use no secrets or credentials in {field}."
+        )));
+    }
+    Ok(Some(note.to_owned()))
+}
+
+impl Core {
+    fn finding_access(&self, project: &str, id: &str) -> Result<CounterexampleFinding> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_finding(project, id)
+    }
+
+    pub fn crew_counterexample_finding(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<CounterexampleFinding> {
+        self.finding_access(project, id)
+    }
+
+    /// Assigns exactly one repair owner and a different independent verifier. A second owner
+    /// cannot be set while one is active; the person re-authorizes another repair after escalation.
+    pub fn crew_counterexample_assign_repair(
+        &self,
+        project: &str,
+        id: &str,
+        body: AssignRepairRequest,
+    ) -> Result<CounterexampleFinding> {
+        self.counterexample_access(project)?;
+        let owner = bot_id(&body.owner_bot_id, "the repair owner")?;
+        let verifier = bot_id(
+            body.verifier_bot_id.as_deref().ok_or_else(|| {
+                CoreError::Invalid("Name an independent verifier for the repair.".into())
+            })?,
+            "the verifier",
+        )?;
+        if owner == verifier {
+            return Err(CoreError::Invalid(
+                "The verifier must be a different bot than the repair owner.".into(),
+            ));
+        }
+        let note = safe_note(body.note.as_deref(), "the assignment note")?;
+        self.store
+            .counterexample_transition_finding(project, id, "assign", |finding| {
+                let allowed = matches!(
+                    finding.state,
+                    FindingState::Open | FindingState::Assigned | FindingState::Escalated
+                );
+                if !allowed {
+                    return Err(CoreError::Invalid(
+                        "Only an open, assigned or escalated finding can get a repair owner."
+                            .into(),
+                    ));
+                }
+                if finding.state == FindingState::Escalated {
+                    // The person authorized another bounded repair cycle.
+                    finding.attempts = 0;
+                }
+                finding.assignment = Some(RepairAssignment {
+                    owner_bot_id: owner.clone(),
+                    verifier_bot_id: Some(verifier.clone()),
+                    task_id: None,
+                    note: note.clone(),
+                    assigned_at: now(),
+                });
+                finding.state = FindingState::Assigned;
+                Ok(())
+            })
+    }
+
+    /// Records one independent verification. Passing requires a passing run of this scenario;
+    /// failing increments attempts and escalates at the bounded limit instead of looping.
+    pub fn crew_counterexample_verify_finding(
+        &self,
+        project: &str,
+        id: &str,
+        body: FindingVerdict,
+    ) -> Result<CounterexampleFinding> {
+        self.counterexample_access(project)?;
+        let note = safe_note(body.note.as_deref(), "the verification note")?;
+        self.store.counterexample_transition_finding(
+            project,
+            id,
+            if body.passed { "verify-pass" } else { "verify-fail" },
+            |finding| {
+                if finding.digest != body.digest {
+                    return Err(CoreError::Stale(
+                        "The finding changed. Reopen it before verifying.".into(),
+                    ));
+                }
+                let assignment = finding.assignment.as_ref().ok_or_else(|| {
+                    CoreError::Invalid("Assign a repair owner and verifier before verifying.".into())
+                })?;
+                let verifier = assignment.verifier_bot_id.as_deref().ok_or_else(|| {
+                    CoreError::Invalid("Name an independent verifier before verifying.".into())
+                })?;
+                if verifier == assignment.owner_bot_id {
+                    return Err(CoreError::Invalid(
+                        "The repair owner cannot verify its own repair.".into(),
+                    ));
+                }
+                if !matches!(
+                    finding.state,
+                    FindingState::Assigned | FindingState::Verifying
+                ) {
+                    return Err(CoreError::Invalid(
+                        "Only an assigned finding can be verified.".into(),
+                    ));
+                }
+                if body.passed {
+                    let run_id = body.run_id.as_deref().ok_or_else(|| {
+                        CoreError::Invalid(
+                            "A passing verification names the passing run of this scenario.".into(),
+                        )
+                    })?;
+                    let run = self.store.counterexample_run(project, run_id)?;
+                    if run.status != RunStatus::Passed
+                        || run.scenario_id != finding.scenario_id
+                        || run.scenario_version != finding.scenario_version
+                        || run.digest != finding.scenario_digest
+                    {
+                        return Err(CoreError::Invalid(
+                            "A passing verification needs a passing run of the same scenario version.".into(),
+                        ));
+                    }
+                    finding.state = FindingState::Verified;
+                    finding.updated_at = now();
+                } else {
+                    finding.attempts = finding.attempts.saturating_add(1);
+                    finding.state = if finding.attempts >= MAX_FAILED_REPAIRS {
+                        FindingState::Escalated
+                    } else {
+                        FindingState::Assigned
+                    };
+                }
+                if let Some(note) = note.clone() {
+                    if let Some(assignment) = finding.assignment.as_mut() {
+                        assignment.note = Some(note);
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// Dismisses a finding without creating any policy. The digest guards a stale action.
+    pub fn crew_counterexample_dismiss_finding(
+        &self,
+        project: &str,
+        id: &str,
+        body: FindingDecision,
+    ) -> Result<CounterexampleFinding> {
+        self.counterexample_access(project)?;
+        let reason = safe_note(body.reason.as_deref(), "the dismissal reason")?;
+        self.store
+            .counterexample_transition_finding(project, id, "dismiss", |finding| {
+                if finding.digest != body.digest {
+                    return Err(CoreError::Stale(
+                        "The finding changed. Reopen it before dismissing.".into(),
+                    ));
+                }
+                if finding.state == FindingState::Dismissed {
+                    return Ok(());
+                }
+                if finding.state == FindingState::Verified {
+                    return Err(CoreError::Invalid(
+                        "A verified finding stays on record; retire its scenario instead.".into(),
+                    ));
+                }
+                if let Some(assignment) = finding.assignment.as_mut() {
+                    if reason.is_some() {
+                        assignment.note = reason.clone();
+                    }
+                }
+                finding.state = FindingState::Dismissed;
+                Ok(())
+            })
+    }
+}

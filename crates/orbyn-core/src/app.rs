@@ -238,6 +238,8 @@ impl Core {
         ));
         account.set_host_id(usage.host_id());
         let crew = CrewRuntime::open(&store)?;
+        crew.counterexamples
+            .configure(config.counterexamples_runner.clone());
         let environment_theme_tx = tokio::sync::watch::channel(
             crate::settings::environment::read_environment_theme(&store)
                 .ok()

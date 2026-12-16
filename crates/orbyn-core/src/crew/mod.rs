@@ -13,6 +13,7 @@ pub(crate) mod channel_runner;
 pub(crate) use orbyn_crew::channel_wake;
 mod check_kinds;
 mod classes;
+pub mod counterexamples;
 pub mod decisions;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
