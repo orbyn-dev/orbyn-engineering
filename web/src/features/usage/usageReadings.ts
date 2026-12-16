@@ -1,4 +1,4 @@
-import type { EngineUsage, ModelUsage, UsageRequestPage, UsageRequestRow } from "../../api/types";
+import type { EngineUsage, ModelUsage, UsageRequestPage, UsageRequestRow, UsageSessionPage, UsageSessionRow } from "../../api/types";
 import type { UsageDays } from "./usageModel";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
@@ -139,9 +139,116 @@ function splitField(rows: readonly UsageRequestRow[], pick: (row: UsageRequestRo
   return { value: known > 0 ? value : null, unknown };
 }
 
+const countOrNull = (value: unknown): boolean => value === null || (typeof value === "number" && Number.isFinite(value));
+
+function isRequestRow(value: unknown): value is UsageRequestRow {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.request_key === "string" &&
+    typeof row.harness === "string" &&
+    typeof row.account === "string" &&
+    typeof row.operation === "string" &&
+    typeof row.pricing_source === "string" &&
+    typeof row.semantics === "string" &&
+    typeof row.evidence === "string" &&
+    typeof row.activity === "string" &&
+    typeof row.overlap === "string" &&
+    typeof row.at === "string" &&
+    typeof row.day === "string" &&
+    typeof row.tier === "string" &&
+    typeof row.billable === "boolean" &&
+    typeof row.reasoning_in_output === "boolean" &&
+    countOrNull(row.input_tokens) &&
+    countOrNull(row.output_tokens) &&
+    countOrNull(row.cache_read_tokens) &&
+    countOrNull(row.cache_write_tokens) &&
+    countOrNull(row.prompt_tokens) &&
+    countOrNull(row.reasoning_tokens) &&
+    countOrNull(row.total_tokens) &&
+    countOrNull(row.reported_cost) &&
+    countOrNull(row.estimated_cost)
+  );
+}
+
+export type RequestPageReading =
+  | { kind: "absent" }
+  | { kind: "malformed" }
+  | { kind: "page"; page: UsageRequestPage };
+
+/**
+ * Reads a request page defensively. An absent page (a peer scope or a pending read) and a
+ * wrong-shaped answer (a report where a page was expected) are different states: the first is
+ * an honest empty reading, the second must say the service answered with another shape.
+ */
+export function readRequestPage(value: unknown): RequestPageReading {
+  if (value === null || value === undefined) return { kind: "absent" };
+  if (typeof value !== "object" || Array.isArray(value)) return { kind: "malformed" };
+  const page = value as Record<string, unknown>;
+  const rows = page.requests;
+  const total = page.total;
+  const nextBefore = page.next_before === undefined ? null : page.next_before;
+  const coverage = page.coverage === undefined ? [] : page.coverage;
+  if (
+    !Array.isArray(rows) ||
+    !rows.every(isRequestRow) ||
+    typeof total !== "number" ||
+    !Number.isFinite(total) ||
+    (nextBefore !== null && (typeof nextBefore !== "number" || !Number.isFinite(nextBefore))) ||
+    !Array.isArray(coverage) ||
+    coverage.some((note) => typeof note !== "string")
+  ) {
+    return { kind: "malformed" };
+  }
+  return { kind: "page", page: { requests: rows, total, next_before: nextBefore as number | null, coverage: coverage as string[] } };
+}
+
+function isSessionRow(value: unknown): value is UsageSessionRow {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.thread_id === "string" &&
+    typeof row.project_id === "string" &&
+    typeof row.title === "string" &&
+    typeof row.engine === "string" &&
+    typeof row.account === "string" &&
+    typeof row.last_at === "string" &&
+    typeof row.measured_zero === "boolean" &&
+    typeof row.unknown === "boolean" &&
+    typeof row.unknown_requests === "number" &&
+    countOrNull(row.turns) &&
+    countOrNull(row.steps) &&
+    countOrNull(row.cumulative_tokens) &&
+    countOrNull(row.cache_hit) &&
+    countOrNull(row.speed_tokens_per_second) &&
+    countOrNull(row.context_percent) &&
+    countOrNull(row.context_used_tokens) &&
+    countOrNull(row.context_window_tokens)
+  );
+}
+
+/** Reads a session page defensively; a wrong-shaped answer reads `null` rather than throwing. */
+export function readSessionPage(value: unknown): UsageSessionPage | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const page = value as Record<string, unknown>;
+  const sessions = page.sessions;
+  const coverage = page.coverage === undefined ? [] : page.coverage;
+  if (
+    !Array.isArray(sessions) ||
+    !sessions.every(isSessionRow) ||
+    !Array.isArray(coverage) ||
+    coverage.some((note) => typeof note !== "string")
+  ) {
+    return null;
+  }
+  return { sessions, coverage: coverage as string[] };
+}
+
 /** What the request rows prove about each counter: a sum of what was reported and how many requests left it unknown. */
-export function requestEvidence(requests: UsageRequestPage | null, only: string | null): RequestEvidence {
-  const rows = (requests?.requests ?? []).filter((row) => row.operation === "billable" && (!only || row.harness === only));
+export function requestEvidence(requests: unknown, only: string | null): RequestEvidence {
+  const reading = readRequestPage(requests);
+  const page = reading.kind === "page" ? reading.page : null;
+  const rows = (page?.requests ?? []).filter((row) => row.operation === "billable" && (!only || row.harness === only));
   return {
     hasRequests: rows.length > 0,
     requests: rows.length,
@@ -154,13 +261,14 @@ export function requestEvidence(requests: UsageRequestPage | null, only: string 
 }
 
 /** Coverage notes for the selected scope, deduplicated. */
-export function coverageNotes(engines: readonly EngineUsage[], requests: UsageRequestPage | null, only: string | null): string[] {
+export function coverageNotes(engines: readonly EngineUsage[], requests: unknown, only: string | null): string[] {
   const notes = new Set<string>();
   for (const engine of engines) {
     if (only && engine.engine !== only) continue;
     for (const note of engine.coverage ?? []) notes.add(note);
   }
-  if (!only) for (const note of requests?.coverage ?? []) notes.add(note);
+  const page = readRequestPage(requests);
+  if (!only && page.kind === "page") for (const note of page.page.coverage) notes.add(note);
   return [...notes];
 }
 

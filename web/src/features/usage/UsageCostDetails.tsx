@@ -1,6 +1,6 @@
 import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
 import type { UsageDays, UsageMetric } from "./usageModel";
-import { costByCurrency, formatClock, formatCost, formatWindow, requestPricing, formatCount } from "./usageReadings";
+import { costByCurrency, formatClock, formatCost, formatWindow, readRequestPage, requestPricing, formatCount } from "./usageReadings";
 import { ReadingTag } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
 
@@ -59,14 +59,18 @@ export function UsageCostDetails({
   const primary = currencies.find((entry) => entry.estimated !== null || entry.reported !== null) ?? currencies[0];
   const other = currencies.filter((entry) => entry !== primary);
   const currency = primary?.currency ?? "USD";
-  const scoped = (requests?.requests ?? []).filter((row) => row.operation === "billable" && (!only || row.harness === only));
+  // A missing page (a peer scope) is an honest empty reading; a wrong-shaped answer is not.
+  const requestsReading = readRequestPage(requests);
+  const requestPage = requestsReading.kind === "page" ? requestsReading.page : null;
+  const malformed = requestsReading.kind === "malformed";
+  const scoped = (requestPage?.requests ?? []).filter((row) => row.operation === "billable" && (!only || row.harness === only));
   const billable = scoped.filter((row) => row.billable);
   const included = scoped.length - billable.length;
   const unpriced = billable.filter((row) => row.pricing_source === "unpriced" && (row.total_tokens ?? 0) > 0);
   const unpricedTokens = models.reduce((sum, model) => sum + (model.unpriced_tokens ?? 0), 0);
   const estimatedRequests = billable.filter((row) => row.estimated_cost !== null).length;
   const reportedRequests = billable.filter((row) => row.reported_cost !== null).length;
-  const hasRows = requests !== null;
+  const hasRows = requestPage !== null;
   const estimatedValue = primary?.estimated ?? null;
   const reportedValue = primary?.reported ?? null;
   const unpricedValue = hasRows ? String(unpriced.length) : unpricedTokens > 0 ? formatCount(unpricedTokens) : "0";
@@ -78,8 +82,11 @@ export function UsageCostDetails({
   );
   const provenance = [
     ...engines.flatMap((engine) => engine.coverage ?? []),
-    ...(requests?.coverage ?? []),
+    ...(requestPage?.coverage ?? []),
   ].filter((note, at, all) => all.indexOf(note) === at);
+  const requestNote = hasRows
+    ? (count: number, one: string) => ` · ${count} ${one}${count === 1 ? "" : "s"}`
+    : () => " · request detail unavailable";
 
   return (
     <div className="usage-reading">
@@ -92,12 +99,12 @@ export function UsageCostDetails({
         <ReadingCard
           label="Estimated"
           value={formatCost(estimatedValue, currency)}
-          note={`Rate card applied to measured tokens · ${estimatedRequests} request${estimatedRequests === 1 ? "" : "s"}`}
+          note={`Rate card applied to measured tokens${requestNote(estimatedRequests, "request")}`}
         />
         <ReadingCard
           label="Reported"
           value={formatCost(reportedValue, currency)}
-          note={`Provider charge replaces the estimate for the same request · ${reportedRequests} request${reportedRequests === 1 ? "" : "s"}`}
+          note={`Provider charge replaces the estimate for the same request${requestNote(reportedRequests, "request")}`}
         />
         <ReadingCard label="Unpriced" value={unpricedValue} note={unpricedNote} />
         <ReadingCard
@@ -106,7 +113,14 @@ export function UsageCostDetails({
           note="A second currency appears in its own card, never converted or combined"
         />
       </div>
-      {!hasRows ? (
+      {malformed ? (
+        <div className="usage-callout usage-callout-warn" role="alert">
+          <b>Request-level usage could not be read</b>
+          <p>
+            The service answered with an unexpected shape for request-level usage. The cost totals and rate provenance below come from the report and this computer’s rate card; per-request rows are unavailable and nothing is treated as zero. Reopen the page to try the read again.
+          </p>
+        </div>
+      ) : !hasRows ? (
         <p className="usage-reading-sub">Request-level pricing evidence is not available for this scope; the estimates and reported totals come from aggregated history and this computer’s rate card.</p>
       ) : billable.length === 0 ? (
         <p className="usage-reading-sub">No billable requests with request-level evidence in this window.</p>
@@ -155,10 +169,10 @@ export function UsageCostDetails({
       {included > 0 ? (
         <p className="usage-reading-sub">{included} request{included === 1 ? " is" : "s are"} counted under another source (a parent request, local history or account billing) and not added here.</p>
       ) : null}
-      {requests && requests.requests.length < requests.total ? (
+      {requestPage && requestPage.requests.length < requestPage.total ? (
         <div className="usage-reading-controls">
-          <span className="usage-reading-sub">Showing newest {requests.requests.length} of {requests.total} requests.</span>
-          {requests.next_before !== null && loadMore ? (
+          <span className="usage-reading-sub">Showing newest {requestPage.requests.length} of {requestPage.total} requests.</span>
+          {requestPage.next_before !== null && loadMore ? (
             <button type="button" className="usage-tab-link" onClick={loadMore}>Show older</button>
           ) : null}
         </div>
@@ -207,7 +221,7 @@ export function UsageCostDetails({
         <button type="button" className="usage-tab-link" onClick={() => onTab("billing")}>Account billing</button>
         <button type="button" className="usage-tab-link" onClick={() => onTab("tokens")}>Usage overview</button>
       </div>
-      <UsageCoverage report={report} requests={requests} only={only} nameOf={nameOf} />
+      <UsageCoverage report={report} requests={requestPage} only={only} nameOf={nameOf} />
     </div>
   );
 }

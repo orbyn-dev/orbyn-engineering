@@ -248,8 +248,10 @@ export function UsageView({
                 </tr>
               </thead>
               <tbody>
-                {models.map((model) => (
-                  <tr key={`${model.engine}:${model.model}`}>
+                {models.map((model, index) => (
+                  // Two accounts can share one provider and model; the index keeps the mock's merged
+                  // codex rows (and any real same-name pair) distinct without hiding either.
+                  <tr key={`${model.engine}:${model.model}:${index}`}>
                     <td>
                       <button type="button" className="text-action" aria-label={`Set price for ${model.model}`} onClick={() => setPricing(model.model)}>
                         {model.model}

@@ -1,6 +1,6 @@
 import type { UsageReport, UsageRequestPage } from "../../api/types";
 import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
-import { formatClock, formatHit, formatWindow, requestEvidence, formatCount } from "./usageReadings";
+import { formatClock, formatHit, formatWindow, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
 import { ReadingTag, type ReadingTone } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
 
@@ -64,8 +64,11 @@ export function UsageTokensOverview({
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);
   const totals = usageTotals(engines, days, new Date(now));
-  const evidence = requestEvidence(requests, only);
-  const rows = (requests?.requests ?? []).filter((row) => row.operation === "billable" && row.billable && (!only || row.harness === only));
+  const requestsReading = readRequestPage(requests);
+  const requestPage = requestsReading.kind === "page" ? requestsReading.page : null;
+  const malformed = requestsReading.kind === "malformed";
+  const evidence = requestEvidence(requestPage, only);
+  const rows = (requestPage?.requests ?? []).filter((row) => row.operation === "billable" && row.billable && (!only || row.harness === only));
   const unknownTokens = models.reduce((sum, model) => sum + (model.unknown_tokens ?? 0), 0);
   const reasoning = models.reduce((sum, model) => sum + (model.reasoning_tokens ?? 0), 0);
   const reasoningReported = models.some((model) => model.reasoning_tokens !== undefined && model.reasoning_tokens !== null);
@@ -91,7 +94,7 @@ export function UsageTokensOverview({
   })();
   const notes = [
     ...engines.flatMap((engine) => engine.coverage ?? []),
-    ...(requests?.coverage ?? []),
+    ...(requestPage?.coverage ?? []),
   ].filter((note, at, all) => all.indexOf(note) === at);
 
   return (
@@ -182,7 +185,14 @@ export function UsageTokensOverview({
           />
         </tbody>
       </table>
-      {!hasRows && requests !== null ? (
+      {malformed ? (
+        <div className="usage-callout usage-callout-warn" role="alert">
+          <b>Request-level usage could not be read</b>
+          <p>
+            The service answered with an unexpected shape for request-level usage, so per-request evidence is unavailable. The figures below come from the report and nothing is treated as zero. Reopen the page to try the read again.
+          </p>
+        </div>
+      ) : !hasRows && requests !== null ? (
         <p className="usage-reading-sub">Request-level rows are not available for this scope; the figures come from aggregated history. Request detail is recorded on the computer that made each request.</p>
       ) : null}
       <div className="usage-callout">
@@ -207,7 +217,7 @@ export function UsageTokensOverview({
           </ul>
         </div>
       ) : null}
-      <UsageCoverage report={report} requests={requests} only={only} nameOf={nameOf} />
+      <UsageCoverage report={report} requests={requestPage} only={only} nameOf={nameOf} />
     </div>
   );
 }

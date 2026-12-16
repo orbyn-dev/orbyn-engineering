@@ -67,7 +67,9 @@ export function ContextUsageStrip({ threadId }: { threadId: string }) {
   if (!share) return null;
   const percent = Math.min((share.used / share.window) * 100, 100);
   const shown = percentText(percent);
-  const row = session.data?.sessions[0] ?? null;
+  // A wrong-shaped answer stays an honest empty reading rather than throwing in the strip.
+  const sessions = session.data && Array.isArray(session.data.sessions) ? session.data.sessions : [];
+  const row = sessions.find((entry) => entry && typeof entry === "object" && typeof entry.thread_id === "string") ?? null;
   const loading = session.status === "loading";
   const stats = sessionStats(row, loading);
   const tokensText = row
