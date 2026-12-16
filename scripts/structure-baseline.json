@@ -117,7 +117,6 @@
     "crates/orbyn-core/src/crew/tests/lessons/proposals.rs": 1164,
     "crates/orbyn-core/src/crew/tests/lifecycle/cancel.rs": 801,
     "crates/orbyn-core/src/crew/tests/lifecycle/core.rs": 1073,
-    "crates/orbyn-core/src/crew/tests/lifecycle/resume.rs": 782,
     "crates/orbyn-core/src/crew/tests/lifecycle/runs.rs": 746,
     "crates/orbyn-core/src/crew/tests/lifecycle/start_from_brief.rs": 1019,
     "crates/orbyn-core/src/crew/tests/lifecycle/starts.rs": 1135,

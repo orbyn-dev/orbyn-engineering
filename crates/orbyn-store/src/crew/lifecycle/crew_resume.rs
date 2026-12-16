@@ -119,6 +119,15 @@ impl Store {
     /// `running`, counts the lost turn, records when it happened and the downtime before it,
     /// and writes `crew.task.resumed` in the same transaction.
     pub fn resume_crew_task(&self, task_id: &str) -> Result<ResumeOutcome> {
+        self.resume_crew_task_with(task_id, None)
+    }
+
+    /// [`resume_crew_task`], recording the durable progress observed before the interruption in the resume row.
+    pub fn resume_crew_task_with(
+        &self,
+        task_id: &str,
+        progress: Option<serde_json::Value>,
+    ) -> Result<ResumeOutcome> {
         self.commit(|tx, _| {
             let task = find_task(tx, task_id)?;
             if !matches!(task.state.as_str(), "running" | "changed_approach") {
@@ -141,12 +150,11 @@ impl Store {
             let round = run.attempts.saturating_add(1);
             let now = crate::util::unix_now();
             // Rule 6: the row is written before the effect it describes, in this transaction.
-            audit(
-                tx,
-                "crew.task.resumed",
-                task_id,
-                serde_json::json!({ "round": round, "member": run.member }),
-            )?;
+            let mut detail = serde_json::json!({ "round": round, "member": run.member });
+            if let Some(progress) = progress {
+                detail["last_progress"] = progress;
+            }
+            audit(tx, "crew.task.resumed", task_id, detail)?;
             // A report is taken only while `running`, so the one retry state goes back to it.
             let task = if task.state == "changed_approach" {
                 step(tx, &task, "running", None, &[])?
@@ -205,6 +213,58 @@ impl Store {
                 return Ok(None);
             }
             Ok(Some(stop(tx, task, why)?))
+        })
+    }
+
+    /// Holds a task the restart may no longer resume automatically (a repeated interruption, or
+    /// unknown writes from the interrupted turn) as `needs_person`, with no stop reason: an honest
+    /// held state a person or the lead can act on. The `crew.task.restart_stopped` row says why in
+    /// one transaction with the move; its detail records the interruption count, whether unknown
+    /// writes are why it is held, and the last durable progress observed before the restart.
+    /// `why` keeps the existing fixed words (`already_resumed`, `uncertain_tool_effects`).
+    pub fn hold_crew_after_restart(
+        &self,
+        task_id: &str,
+        why: &'static str,
+        progress: serde_json::Value,
+        unknown_writes: bool,
+    ) -> Result<Option<(CrewTask, u32)>> {
+        self.commit(|tx, _| {
+            let task = find_task(tx, task_id)?;
+            if !matches!(task.state.as_str(), "running" | "changed_approach") {
+                return Ok(None);
+            }
+            let run = find_run(tx, task_id)?;
+            // One interruption was already spent by the automatic resume; each earlier hold is one more.
+            let held: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE target = ?1 AND action = 'crew.task.restart_stopped'",
+                [task_id],
+                |row| row.get(0),
+            )?;
+            let interruptions = u32::try_from(held.saturating_add(i64::from(run.resume_count)).saturating_add(1))
+                .unwrap_or(u32::MAX);
+            audit(
+                tx,
+                "crew.task.restart_stopped",
+                task_id,
+                serde_json::json!({
+                    "why": why,
+                    "held": "needs_person",
+                    "interruptions": interruptions,
+                    "auto_resume_paused": true,
+                    "unknown_writes": unknown_writes,
+                    "last_progress": progress,
+                }),
+            )?;
+            // The interrupted turn is one more lost attempt, as the automatic resume counts it: a held task
+            // then carries a durable count and never reads as one that could not start.
+            tx.execute(
+                "UPDATE crew_runs SET attempts = attempts + 1 WHERE task_id = ?1",
+                [task_id],
+            )?;
+            // The stop reason/detail belong only to `stopped`; `step` clears them for a held task.
+            let moved = step(tx, &task, "needs_person", None, &[])?;
+            Ok(Some((moved, interruptions)))
         })
     }
 }

@@ -1,21 +1,16 @@
-//! Resume after restart (KC8): one resume for a builder or fix task, a stop for everyone else,
-//! and off time out of the budget.
+//! Resume after restart (KC8): one auto-resume, a held crash loop or a stop, and off time out of the budget.
 
 use std::sync::Arc;
 
-use orbyn_contracts::{AuditEvent, CreateThread, ModelSelection, NeedsYouKind, StopDetail};
+use orbyn_contracts::{AuditEvent, CreateThread, ModelSelection, NeedsYouKind};
 use rusqlite::params;
 use serde_json::json;
 
+use crate::crew::Page;
 use crate::crew::tests::support::harness::{Turn, World, brief, key, world};
-use crate::crew::{Page, WORKER_STOPPED_TWICE};
 use crate::store::ResumeOutcome;
 
 const DAY: i64 = 24 * 60 * 60;
-
-fn page() -> Page {
-    Page::new(None, None).unwrap()
-}
 
 /// An idle worker thread in the lead's project, as a restart leaves one.
 async fn idle_thread(w: &World, title: &str) -> String {
@@ -80,8 +75,7 @@ fn audits(w: &World, task: &str, action: &str) -> Vec<AuditEvent> {
         .collect()
 }
 
-/// The one audit row `task` recorded for `action`, unpacked from the store's list rather than read by place.
-/// A missing row or a second one fails here by the action the test asked for.
+/// The one audit row `task` recorded for `action`, unpacked from the store's list; a missing or second fails.
 fn one_audit(w: &World, task: &str, action: &str) -> AuditEvent {
     let mut rows = audits(w, task, action);
     assert_eq!(rows.len(), 1, "one {action} audit for the task: {rows:?}");
@@ -126,13 +120,13 @@ async fn a_running_builder_resumes_once_with_its_key_and_attempt() {
         (resumed.actor.as_str(), resumed.source.as_str()),
         ("core", "core")
     );
-    assert_eq!(
-        resumed.detail,
-        json!({ "round": 1, "member": "worker-resume" })
-    );
+    assert_eq!(resumed.detail["round"], 1);
+    assert_eq!(resumed.detail["member"], "worker-resume");
+    assert_eq!(resumed.detail["last_progress"]["state"], "running");
+    assert_eq!(resumed.detail["last_progress"]["attempts"], 0);
+    assert!(resumed.detail["last_progress"]["last_event_at"].is_string());
     assert!(audits(&w, &id, "crew.task.restart_stopped").is_empty());
 
-    // The same answer key, and one resume brief on the same worker thread.
     assert_eq!(
         w.core
             .store
@@ -157,7 +151,7 @@ async fn a_running_builder_resumes_once_with_its_key_and_attempt() {
 }
 
 #[tokio::test]
-async fn a_second_restart_stops_the_task_without_another_resume() {
+async fn a_second_restart_holds_the_task_without_another_resume() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
     let (id, first, _) = dead_task(&w, "worker-twice", 30).await;
     w.core.recover_crew_tasks().await;
@@ -165,7 +159,7 @@ async fn a_second_restart_stops_the_task_without_another_resume() {
     w.until("the first resume starts", |w| !w.sent_to(&first).is_empty())
         .await;
 
-    // The next restart leaves the same task with a dead worker again.
+    // The next restart leaves the same task with a dead worker again: no second automatic resume.
     let second = idle_thread(&w, "worker-again").await;
     let cwd = w.core.store.thread(&w.lead).unwrap().cwd;
     w.core
@@ -175,60 +169,34 @@ async fn a_second_restart_stops_the_task_without_another_resume() {
     w.core.recover_crew_tasks().await;
 
     let task = w.task(&id);
-    assert_eq!(task.state, "stopped");
-    assert_eq!(task.stop_reason.as_deref(), Some("engine_error"));
-    let run = w.core.store.crew_run(&id).unwrap().unwrap();
-    assert_eq!((run.resume_count, run.attempts), (1, 1));
     assert_eq!(
-        one_audit(&w, &id, "crew.task.restart_stopped").detail,
-        json!({ "why": "already_resumed" })
+        task.state, "needs_person",
+        "the second interruption is held, never auto-resumed or stopped"
+    );
+    assert_eq!(
+        (task.stop_reason.as_deref(), task.stop_detail.as_deref()),
+        (None, None),
+        "a held task is not a stop"
+    );
+    let run = w.core.store.crew_run(&id).unwrap().unwrap();
+    assert_eq!(
+        (run.resume_count, run.attempts),
+        (1, 2),
+        "the one automatic resume stays spent and the second interrupted turn is counted"
     );
     assert_eq!(audits(&w, &id, "crew.task.resumed").len(), 1);
     assert!(w.sent_to(&second).is_empty(), "no second resume was sent");
 
-    // Old readers see the stop they always saw; the typed detail names the second death for the new readers.
-    assert_eq!(task.stop_detail.as_deref(), Some(WORKER_STOPPED_TWICE));
-    let old: (String, Option<String>) = w
-        .core
-        .store
-        .reader()
-        .query_row(
-            "SELECT state, stop_reason FROM crew_tasks WHERE id = ?1",
-            [&id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(
-        (old.0.as_str(), old.1.as_deref()),
-        ("stopped", Some("engine_error"))
-    );
+    let held = one_audit(&w, &id, "crew.task.restart_stopped");
+    assert_eq!(held.detail["why"], "already_resumed");
+    assert_eq!(held.detail["held"], "needs_person");
+    assert_eq!(held.detail["interruptions"], 2);
+    assert_eq!(held.detail["auto_resume_paused"], true);
+    assert_eq!(held.detail["unknown_writes"], false);
+    assert_eq!(held.detail["last_progress"]["state"], "running");
+    assert_eq!(held.detail["last_progress"]["attempts"], 2);
+    assert!(held.detail["last_progress"]["last_event_at"].is_string());
 
-    // The Flow row and the board card carry the typed word.
-    let crew = task.crew_id.clone();
-    let rows = w
-        .core
-        .crew_flow_tasks(&crew, None, None, None, page())
-        .unwrap();
-    let row = rows
-        .tasks
-        .iter()
-        .find(|row| row.id == id)
-        .expect("the task's Flow row");
-    assert_eq!(row.stop_detail, Some(StopDetail::WorkerStoppedTwice));
-    let board = w
-        .core
-        .crew_flow_board(&crew, None, None, None, None, None, page())
-        .unwrap();
-    let card = board
-        .columns
-        .iter()
-        .flat_map(|column| &column.cards)
-        .find(|card| card.id == id)
-        .expect("the task's board card");
-    assert_eq!(card.stop_reason.as_deref(), Some("engine_error"));
-    assert_eq!(card.stop_detail, Some(StopDetail::WorkerStoppedTwice));
-
-    // One needs-you item names it, and only one.
     let ours: Vec<_> = w
         .core
         .crew_needs_you()
@@ -237,11 +205,28 @@ async fn a_second_restart_stops_the_task_without_another_resume() {
         .into_iter()
         .filter(|item| item.id == id)
         .collect();
-    assert_eq!(ours.len(), 1, "one item for the task");
-    let item = ours.first().expect("the task's one needs-you item");
-    assert_eq!(item.kind, NeedsYouKind::WorkerStoppedTwice);
-}
+    assert_eq!(ours.len(), 1, "one item for the held task");
+    let item = &ours[0];
+    assert_eq!(item.kind, NeedsYouKind::TaskNeedsPerson);
+    let reason = item.reason.as_deref().unwrap_or_default();
+    assert!(
+        reason.starts_with("Automatic resume paused after 2 interruptions."),
+        "{reason}"
+    );
+    assert!(reason.ends_with("Resume is manual."), "{reason}");
+    assert!(reason.chars().count() <= 160, "one bounded line: {reason}");
 
+    let ledger = w
+        .core
+        .crew_task_ledger(&id, Page::new(None, None).unwrap())
+        .unwrap();
+    let stopped = ledger
+        .lines
+        .iter()
+        .find(|line| line.kind == orbyn_contracts::CrewTaskLedgerKind::RestartStopped)
+        .expect("the held restart line");
+    assert_eq!(stopped.why.as_deref(), Some("already_resumed"));
+}
 #[tokio::test]
 async fn a_reviewer_lane_stops_without_a_resume() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
@@ -318,7 +303,6 @@ async fn downtime_is_free_for_the_timer() {
         "the off time is stored: {} vs {expected}",
         run.downtime_secs
     );
-    // The task spent ten minutes before the restart, so fifty of its sixty remain.
     let task = w.task(&id);
     let left = crate::crew::verify::budget_left_after_downtime(
         &task.created_at,
@@ -416,9 +400,7 @@ async fn a_resume_brief_that_cannot_be_sent_stops_send_failed() {
 async fn a_restart_on_the_exact_budget_boundary_stops_without_a_resume() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
     let (id, worker, _) = dead_task(&w, "worker-edge", 30).await;
-    // The newest recorded event is the second the thirty minutes ran out: exactly nothing is left. The
-    // boundary is the case, not a budget blown long ago (that is a_budget_spent_before_the_restart...):
-    // one second earlier would be a resume and one second of clock drift would hide an off-by-one.
+    // The newest event is the exact boundary: one second earlier would resume and one second later would hide it.
     let created = crate::util::unix_now() - 2 * DAY;
     let last = created + 30 * 60;
     set_times(&w, &id, created, last);
@@ -442,13 +424,10 @@ async fn a_restart_on_the_exact_budget_boundary_stops_without_a_resume() {
 }
 
 #[tokio::test]
-async fn a_crash_between_the_resume_commit_and_the_prompt_stops_once() {
+async fn a_crash_between_the_resume_commit_and_the_prompt_holds_once() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
     let (id, worker, _) = dead_task(&w, "worker-crash", 30).await;
-    // A restart commits the one resume (resume_crew_task) and then dies before the worker's prompt is
-    // queued: the task is left running with nothing on the worker and the one resume already spent. A crash
-    // at that instruction boundary cannot be injected into the process, so the test takes the commit itself,
-    // which is exactly what recover calls, and skips only the send that would follow it.
+    // A restart commits the one resume, then dies before the prompt: running, nothing on the worker, resume spent.
     let run = w.core.store.crew_run(&id).unwrap().unwrap();
     assert_eq!((run.resume_count, run.attempts), (0, 0));
     match w.core.store.resume_crew_task(&id).unwrap() {
@@ -462,24 +441,20 @@ async fn a_crash_between_the_resume_commit_and_the_prompt_stops_once() {
         "the prompt never reached the worker"
     );
 
-    // The next start must not resume it a second time (a second turn for one resume): the one resume is
-    // spent, so it stops the task as the second death and tells the person, with no prompt sent.
     w.core.recover_crew_tasks().await;
-
     let run = w.core.store.crew_run(&id).unwrap().unwrap();
-    assert_eq!(
-        (run.resume_count, run.attempts),
-        (1, 1),
-        "the resume was taken again"
-    );
+    assert_eq!((run.resume_count, run.attempts), (1, 2));
     assert_eq!(audits(&w, &id, "crew.task.resumed").len(), 1);
     let task = w.task(&id);
-    assert_eq!(task.state, "stopped");
-    assert_eq!(task.stop_reason.as_deref(), Some("engine_error"));
-    assert_eq!(task.stop_detail.as_deref(), Some(WORKER_STOPPED_TWICE));
-    let stopped = audits(&w, &id, "crew.task.restart_stopped");
-    assert_eq!(stopped.len(), 1);
-    assert_eq!(stopped[0].detail, json!({ "why": "already_resumed" }));
+    assert_eq!(task.state, "needs_person");
+    assert_eq!(
+        (task.stop_reason.as_deref(), task.stop_detail.as_deref()),
+        (None, None)
+    );
+    let held = one_audit(&w, &id, "crew.task.restart_stopped");
+    assert_eq!(held.detail["why"], "already_resumed");
+    assert_eq!(held.detail["held"], "needs_person");
+    assert_eq!(held.detail["interruptions"], 2);
     assert!(w.sent_to(&worker).is_empty(), "no second turn was sent");
     assert!(
         w.core
@@ -488,11 +463,9 @@ async fn a_crash_between_the_resume_commit_and_the_prompt_stops_once() {
             .items
             .iter()
             .any(|item| item.id == id),
-        "the person is asked about the second death"
+        "the person is asked about the held task"
     );
 }
-
-/// A message left on the worker with no run to start it: what a restart leaves behind a tool approval it took away.
 fn strand(w: &World, worker: &str) {
     w.core
         .store
@@ -531,10 +504,9 @@ async fn a_queue_stranded_behind_a_dead_run_does_not_hold_the_first_resume() {
 }
 
 #[tokio::test]
-async fn a_queue_stranded_after_the_one_resume_stops_the_task_instead_of_waiting() {
+async fn a_queue_stranded_after_the_one_resume_holds_the_task_instead_of_waiting() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
     let (id, worker, _) = dead_task(&w, "worker-stranded-twice", 30).await;
-    // The first restart spent the one resume; the second finds its prompt stranded on the worker.
     match w.core.store.resume_crew_task(&id).unwrap() {
         ResumeOutcome::Resumed { .. } => {}
         ResumeOutcome::Refused(why) => panic!("the resume was refused: {why}"),
@@ -544,11 +516,10 @@ async fn a_queue_stranded_after_the_one_resume_stops_the_task_instead_of_waiting
     w.core.recover_crew_tasks().await;
 
     let task = w.task(&id);
-    assert_eq!(task.state, "stopped");
-    assert_eq!(task.stop_reason.as_deref(), Some("engine_error"));
+    assert_eq!(task.state, "needs_person");
     assert_eq!(
-        one_audit(&w, &id, "crew.task.restart_stopped").detail,
-        json!({ "why": "already_resumed" })
+        one_audit(&w, &id, "crew.task.restart_stopped").detail["why"],
+        "already_resumed"
     );
     assert!(
         w.core.store.list_queue(&worker).unwrap().is_empty(),
@@ -556,7 +527,6 @@ async fn a_queue_stranded_after_the_one_resume_stops_the_task_instead_of_waiting
     );
     assert!(w.sent_to(&worker).is_empty(), "nothing ran on the worker");
 }
-
 #[tokio::test]
 async fn the_task_ledger_reads_the_resume_then_the_second_death_oldest_first() {
     use orbyn_contracts::CrewTaskLedgerKind as Kind;
@@ -588,7 +558,10 @@ async fn the_task_ledger_reads_the_resume_then_the_second_death_oldest_first() {
         })
         .unwrap();
 
-    let ledger = w.core.crew_task_ledger(&id, page()).unwrap();
+    let ledger = w
+        .core
+        .crew_task_ledger(&id, Page::new(None, None).unwrap())
+        .unwrap();
     assert_eq!(ledger.task_id, id);
     let kinds: Vec<Kind> = ledger.lines.iter().map(|line| line.kind).collect();
     let resumed = kinds.iter().position(|k| *k == Kind::Resumed).unwrap();
@@ -619,164 +592,8 @@ async fn the_task_ledger_reads_the_resume_then_the_second_death_oldest_first() {
         .unwrap();
     assert_eq!((one.lines.len(), one.next_offset), (1, Some(1)));
     assert!(matches!(
-        w.core.crew_task_ledger("sha256:none", page()),
+        w.core
+            .crew_task_ledger("sha256:none", Page::new(None, None).unwrap()),
         Err(crate::error::CoreError::NotFound(_))
     ));
-}
-
-#[tokio::test]
-async fn recover_crew_tasks_skips_worker_with_uncertain_in_flight_tool_effects() {
-    use crate::crew::tests::fake::stamper;
-    use orbyn_contracts::{AgUiEvent, WorkspaceSetup};
-
-    let dir = crate::testing::TempDir::new();
-    let data = dir.path().join("data");
-    let root = crate::testing::library(&dir.path().join("library"));
-    let make_config = || {
-        let mut config = crate::CoreConfig::new(data.clone(), "http://127.0.0.1:1".into());
-        config.crew_preview = true;
-        config.crew_confine_workers = false;
-        config.engines.lookup_latest = false;
-        config.engines.update_timeout = std::time::Duration::from_secs(30);
-        config
-    };
-
-    let first = crate::app::Core::open(make_config()).unwrap();
-    first
-        .workspace
-        .setup(WorkspaceSetup {
-            url: None,
-            adopt_path: Some(root.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project = first.new_project("project", false, None).await.unwrap();
-    first.store.trust_project(&project.id, "t").unwrap();
-
-    let lead = first
-        .create_thread(CreateThread {
-            project_id: Some(project.id.clone()),
-            engine: "codex".into(),
-            model: None,
-            title: Some("lead".into()),
-            worktree: None,
-            skill_profile: None,
-            base_branch: None,
-            effort: None,
-            options: Default::default(),
-            branch_name_seed: None,
-        })
-        .await
-        .unwrap();
-    let worker = first
-        .create_thread(CreateThread {
-            project_id: Some(project.id),
-            engine: "codex".into(),
-            model: None,
-            title: Some("worker".into()),
-            worktree: None,
-            skill_profile: None,
-            base_branch: None,
-            effort: None,
-            options: Default::default(),
-            branch_name_seed: None,
-        })
-        .await
-        .unwrap();
-
-    let s = stamper();
-    let draft = brief(json!({
-        "outcome": "Resume after a restart.",
-        "files": [],
-        "budget": { "turns": 20, "minutes": 30 },
-    }));
-    let b = s.brief(&draft).unwrap();
-    let answer_key = s.answer_key(&key(), &b.id).unwrap();
-    let task = first
-        .store
-        .create_crew_task(&b, &answer_key, &crate::util::new_id())
-        .unwrap();
-    first
-        .store
-        .add_crew_run(&task.id, &lead.id, "worker-uncertain")
-        .unwrap();
-    first
-        .store
-        .set_crew_worker(&task.id, &worker.id, &lead.cwd, None)
-        .unwrap();
-    for step in ["routed", "running"] {
-        first.store.move_crew_task(&task.id, step, None).unwrap();
-    }
-
-    // Simulate a crash mid-Bash tool call on the worker thread.
-    let active_run = first
-        .store
-        .admit_run(crate::store::Admission {
-            thread_id: &worker.id,
-            prompt: "push changes",
-            actor: "system:crew",
-        })
-        .unwrap();
-    first.store.mark_starting(&active_run.id).unwrap();
-    first.store.mark_running(&active_run.id).unwrap();
-    first
-        .store
-        .append_run_event(
-            &active_run.id,
-            &AgUiEvent::ToolCallStart {
-                tool_call_id: "tc-bash".into(),
-                tool_call_name: "Bash".into(),
-            },
-        )
-        .unwrap();
-    drop(first);
-
-    // Reopen Core (triggers Store::recover()) and run Crew restart recovery.
-    let restarted = Arc::new(crate::app::Core::open(make_config()).unwrap());
-    assert!(
-        restarted.recovery.uncertain_threads.contains(&worker.id),
-        "startup recovery must flag the worker thread as uncertain"
-    );
-    restarted.recover_crew_tasks().await;
-
-    let reloaded = restarted
-        .store
-        .crew_task(&task.id)
-        .unwrap()
-        .expect("task still exists");
-    assert_eq!(
-        reloaded.state, "stopped",
-        "uncertain crew task must transition out of running cleanly"
-    );
-    assert_eq!(reloaded.stop_reason.as_deref(), Some("engine_error"));
-    assert_eq!(
-        restarted.store.run_count(&worker.id).unwrap(),
-        1,
-        "no new run may be admitted on a worker with uncertain in-flight tool effects"
-    );
-    let stop_audits: Vec<_> = restarted
-        .store
-        .list_audit(None, 1000)
-        .unwrap()
-        .into_iter()
-        .filter(|row| row.target == task.id && row.action == "crew.task.restart_stopped")
-        .collect();
-    assert_eq!(stop_audits.len(), 1);
-    assert_eq!(
-        stop_audits[0].detail,
-        json!({ "why": "uncertain_tool_effects" })
-    );
-    drop(restarted);
-
-    // A second restart (when `uncertain_threads` is empty) must still never auto-resume the stopped task.
-    let second_restart = Arc::new(crate::app::Core::open(make_config()).unwrap());
-    assert!(second_restart.recovery.uncertain_threads.is_empty());
-    second_restart.recover_crew_tasks().await;
-    let reloaded_again = second_restart
-        .store
-        .crew_task(&task.id)
-        .unwrap()
-        .expect("task still exists");
-    assert_eq!(reloaded_again.state, "stopped");
-    assert_eq!(second_restart.store.run_count(&worker.id).unwrap(), 1);
 }

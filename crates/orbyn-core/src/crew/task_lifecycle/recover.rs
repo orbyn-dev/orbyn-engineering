@@ -1,18 +1,22 @@
 //! After a restart. A task's verification and its budget timer live in memory, so a task left
 //! `running` or `verifying` is picked up when the core starts: a verifying task is verified now,
 //! a running builder or fix task whose worker has no run (a queue stranded behind a dead run is cleared) resumes once with the
-//! same thread and key, and every other running task (a reviewer, a second death) stops with
-//! `engine_error`. Every budget timer is set again with what is left of its budget, off time free.
+//! same thread and key. A second (or later) interruption of a builder/fix is not auto-resumed: it is
+//! held in `needs_person` so the lead can resume the same attempt explicitly, and unknown writes from
+//! an interrupted turn are surfaced first and never auto-resumed. A reviewer or a task the restart may
+//! not resume stops with `engine_error`. Every budget timer is set again with what is left of its
+//! budget, off time free, and the interrupted progress recorded is only what was durable.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use orbyn_contracts::{ResultState, StopReason};
+use serde_json::{Value, json};
 
 use crate::app::Core;
 use crate::crew::settle::resume_prompt;
 use crate::crew::verify::budget_left_after_downtime;
-use crate::store::ResumeOutcome;
+use crate::store::{CrewRun, CrewTask, Lane, ResumeOutcome, lane};
 
 impl Core {
     /// Starts `recover_crew_tasks` in the background when there is a runtime to run it in. The task holds the core weakly: it
@@ -47,8 +51,9 @@ impl Core {
                 // The forge correction owner resumes deterministic work without a worker or provider timer.
                 continue;
             }
-            if task.state != "verifying"
-                && let Some(worker) = run.worker_thread_id.as_deref()
+            // Read before any downtime credit moves the task's newest event: this is what was durable.
+            let progress = self.last_progress(&task, &run);
+            if let Some(worker) = run.worker_thread_id.as_deref()
                 && self.recovery.uncertain_threads.contains(worker)
             {
                 if self
@@ -64,7 +69,13 @@ impl Core {
                     worker = %worker,
                     "stopping crew task after restart: worker had uncertain in-flight tool effects"
                 );
-                self.stop_after_restart(&task.id, "uncertain_tool_effects");
+                // Unknown writes come before any resume: hold a resumable builder/fix so the person can see
+                // it, refuse an unsafe resume, and reconcile; a non-resumable task stops as before.
+                if self.can_hold_crash_loop(&task, &run) {
+                    self.hold_after_restart(&task, &run, "uncertain_tool_effects", &progress, true);
+                } else {
+                    self.stop_after_restart(&task.id, "uncertain_tool_effects");
+                }
                 continue;
             }
             if let Ok(Some(brief)) = self.store.crew_brief(&task.id) {
@@ -114,7 +125,10 @@ impl Core {
                 tokio::spawn(async move { core.verify_crew_task(&id).await });
                 continue;
             }
-            match self.store.resume_crew_task(&task.id) {
+            match self
+                .store
+                .resume_crew_task_with(&task.id, Some(progress.clone()))
+            {
                 Ok(ResumeOutcome::Resumed { task, run }) => {
                     if let Err(error) = self.send_to_worker(&task, &resume_prompt(run.attempts)) {
                         tracing::warn!(%error, task = %task.id, "a crew task could not be told to resume");
@@ -122,7 +136,15 @@ impl Core {
                     }
                 }
                 // The stop writes its state change and its audit row in one transaction of its own.
-                Ok(ResumeOutcome::Refused(why)) => self.stop_after_restart(&task.id, why),
+                Ok(ResumeOutcome::Refused(why)) => {
+                    // The one automatic resume is spent: hold the same attempt for an explicit resume instead
+                    // of stopping it, so a crash loop is suppressed without dead-ending the task.
+                    if why == "already_resumed" && self.can_hold_crash_loop(&task, &run) {
+                        self.hold_after_restart(&task, &run, why, &progress, false);
+                    } else {
+                        self.stop_after_restart(&task.id, why);
+                    }
+                }
                 Ok(ResumeOutcome::NotInFlight) => {}
                 Err(error) => {
                     tracing::warn!(%error, task = %task.id, "a crew task could not be resumed");
@@ -176,10 +198,10 @@ impl Core {
                 &task,
                 ResultState::Stopped,
                 Some(StopReason::EngineError),
-                if why == "plan_step" {
-                    "The assigned worker was interrupted. Check its work and explicitly assign the current plan step again."
-                } else {
-                    "The worker's engine stopped with an error."
+                match why {
+                    "plan_step" => "The assigned worker was interrupted. Check its work and explicitly assign the current plan step again.",
+                    "uncertain_tool_effects" => "The worker stopped with unknown writes from the interrupted turn; check its worktree before starting it again.",
+                    _ => "The worker's engine stopped with an error.",
                 },
                 None,
             ),
@@ -188,6 +210,140 @@ impl Core {
                 tracing::warn!(%error, task = task_id, "a crew task could not be stopped after a restart");
             }
         }
+    }
+
+    /// Whether a task can be held for an explicit resume: only a builder or fix task that is not bound to a
+    /// plan step or a merge correction. Every other task keeps its existing stop outcome.
+    fn can_hold_crash_loop(&self, task: &CrewTask, run: &CrewRun) -> bool {
+        matches!(lane(&run.member), Lane::Builder)
+            && self.store.require_unbound_crew_retry(&task.id).is_ok()
+            && self
+                .store
+                .crew_correction_for_task(&task.id)
+                .ok()
+                .flatten()
+                .is_none()
+    }
+
+    /// Holds the task in `needs_person` after a repeated interruption (or unknown writes), records the honest
+    /// reason the person and lead read, asks the lead about it and keeps the attempt, key and budget untouched.
+    fn hold_after_restart(
+        self: &Arc<Self>,
+        task: &CrewTask,
+        run: &CrewRun,
+        why: &'static str,
+        progress: &Value,
+        unknown_writes: bool,
+    ) {
+        let mut progress = progress.clone();
+        progress["attempts"] = json!(run.attempts.saturating_add(1));
+        match self
+            .store
+            .hold_crew_after_restart(&task.id, why, progress.clone(), unknown_writes)
+        {
+            Ok(Some((held, interruptions))) => {
+                let reason = held_reason(interruptions, &progress, unknown_writes);
+                self.crew_background_task_waits(&held, &reason);
+                match self.record_result(&held, ResultState::NeedsPerson, None, &reason, None) {
+                    Ok(result) => self.tell_lead(run, &result),
+                    Err(error) => {
+                        tracing::warn!(%error, task = %held.id, "could not write a held crew task's result")
+                    }
+                }
+                self.spawn_review_unpassed(&held.id);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, task = %task.id, "a crew task could not be held after a restart");
+            }
+        }
+    }
+
+    /// The durable facts an interrupted task had when the process died: its state, attempts, newest
+    /// recorded event, latest worker report and latest checkpoint request. Nothing here is inferred or invented;
+    /// a field is absent when the store has nothing durable for it.
+    fn last_progress(&self, task: &CrewTask, run: &CrewRun) -> Value {
+        let mut progress = json!({
+            "state": task.state,
+            "attempts": run.attempts,
+        });
+        if let Some(at) = self.store.crew_task_last_event(&task.id).ok().flatten() {
+            progress["last_event_at"] = json!(crate::util::format_unix(at));
+        }
+        if let Some(report) = self
+            .store
+            .crew_reports(&task.id)
+            .ok()
+            .and_then(|reports| reports.into_iter().next_back())
+        {
+            let summary = one_line(&crate::crew::redact(&report.summary), 160);
+            if !summary.is_empty() {
+                progress["last_report"] = json!(summary);
+            }
+        }
+        if let Some(checkpoint) = self
+            .store
+            .crew_checkpoint_requests(&run.lead_thread_id)
+            .ok()
+            .and_then(|requests| {
+                requests
+                    .into_iter()
+                    .rfind(|request| request.task_id == task.id)
+            })
+        {
+            progress["checkpoint"] = json!({
+                "state": if checkpoint.acknowledged_at.is_some() { "acknowledged" } else { "requested" },
+                "requested_at": checkpoint.requested_at,
+                "acknowledged_at": checkpoint.acknowledged_at,
+                "acknowledged_by": checkpoint.acknowledged_by,
+            });
+        }
+        progress
+    }
+}
+
+/// One bounded line of observed text: whitespace collapsed and hard-capped by characters.
+fn one_line(text: &str, cap: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= cap {
+        collapsed
+    } else {
+        let mut short: String = collapsed.chars().take(cap.saturating_sub(1)).collect();
+        short.push('…');
+        short
+    }
+}
+
+/// The held task's one-line reason: the interruption count and only the durable progress observed, phrased
+/// for the person and the lead (the same text `NeedsYou` and the task's needs-person note carry).
+fn held_reason(interruptions: u32, progress: &Value, unknown_writes: bool) -> String {
+    let attempts = progress
+        .get("attempts")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let report = progress
+        .get("last_report")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let checkpoint = progress
+        .get("checkpoint")
+        .and_then(|entry| entry.get("state"))
+        .and_then(Value::as_str);
+    let noun = if attempts == 1 { "attempt" } else { "attempts" };
+    let observed = match (report, checkpoint) {
+        (Some(report), _) => format!("{} ({attempts} {noun})", one_line(report, 40)),
+        (None, Some(state)) => format!("checkpoint {state}; {attempts} {noun}"),
+        (None, None) => format!("{attempts} {noun} recorded; no report yet"),
+    };
+    if unknown_writes {
+        format!(
+            "Unknown writes; automatic resume paused. Reconcile the worktree before resuming. Last durable progress: {observed}."
+        )
+    } else {
+        format!(
+            "Automatic resume paused after {interruptions} interruptions. Last durable progress: {observed}. Resume is manual."
+        )
     }
 }
 

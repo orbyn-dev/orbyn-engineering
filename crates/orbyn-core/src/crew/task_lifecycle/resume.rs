@@ -33,8 +33,9 @@ use crate::tools::mcp::McpBinding;
 /// What the worker is told when its lead resumes it. Code-owned like every retry prompt: it names no check, no part of the
 /// key and no hint, and it keeps the worker on the files its brief gave it (H1, H11).
 fn resume_prompt() -> String {
-    "Your lead resumed this task after it waited for a person. Read the repository state, finish the work that is still \
-     missing, and call crew_report again when you are done. The core runs the checks; you do not see them. Do not widen \
+    "Your lead resumed this task after it waited for a person or was interrupted by a restart. Read the repository state, \
+     finish the work that is still missing, and call crew_report again when you are done. The core runs the checks; you \
+     do not see them. Do not widen \
      your changes beyond the paths you were given."
         .to_owned()
 }
@@ -172,6 +173,13 @@ impl Core {
                 "this task has no worker to resume; start it again with crew_start",
             ));
         };
+        // Unknown writes from the interrupted turn are reconciled first: the writes may or may not have landed, and
+        // another turn could overwrite them. A held task stays held, with nothing queued, until the worktree is checked.
+        if self.recovery.uncertain_threads.contains(&worker) {
+            return Err(invalid(
+                "This task's worker has unknown writes from the interrupted run; reconcile the worktree before resuming.",
+            ));
+        }
         // A worker still running, or with a prompt queued, is not between turns. Fail closed.
         let busy = match self.store.thread(&worker) {
             Ok(thread) => thread.active_run.is_some(),
