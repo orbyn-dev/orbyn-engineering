@@ -178,6 +178,49 @@ describe("explain evidence model", () => {
     expect(entries[4]!.status).toBe("running");
   });
 
+  it("reads provider compaction provenance, estimate flags, prune and summarize-call usage without deriving covered counts", () => {
+    const events = [
+      // OpenCode: summarize-call usage is its own shape; no covered/before/after counts.
+      custom(1, "context.compacting", { trigger: "manual" }, at(10, 7, 50)),
+      custom(2, "context.compacted", {
+        trigger: "manual", summary: "OpenCode summary", summarizationModel: "opencode/big-pickle",
+        summarizationTokens: { input: 1200, output: 300, reasoning: 40, cacheRead: 800, cacheWrite: 100 }, summarizationCostUsd: 0.0123,
+      }, at(10, 8, 5)),
+      // Pi: derived item count, no covered tokens, no provider before/after guess.
+      custom(3, "context.compacting", { trigger: "manual" }, at(10, 25, 50)),
+      custom(4, "context.compacted", { trigger: "manual", beforeTokens: 1901, afterTokens: 1890, coveredItems: 8, coveredItemsSource: "derived", summary: "Pi note" }, at(10, 26, 5)),
+      // DeepSeek summary row: exact items + estimated tokens + source; prune row: prune true, no before/after.
+      custom(5, "context.compacting", { trigger: "auto" }, at(10, 47, 50)),
+      custom(6, "context.compacted", { trigger: "auto", coveredItems: 9, coveredItemsSource: "deepseek-session-log", coveredTokens: 4210, coveredTokensEstimated: true, coveredTokensSource: "dsh-shadow-price", compactionId: "cmp-1" }, at(10, 48, 5)),
+      custom(7, "context.compacting", { trigger: "auto" }, at(10, 49, 50)),
+      custom(8, "context.compacted", { trigger: "auto", coveredItems: 1, coveredItemsSource: "deepseek-session-log", coveredTokens: 210, coveredTokensEstimated: true, coveredTokensSource: "dsh-shadow-price", prune: true }, at(10, 50, 5)),
+      // A failed compaction paired with its start keeps the provider message; replay rows without provenance stay unreported.
+      custom(9, "context.compacting", { trigger: "manual" }, at(10, 55, 50)),
+      custom(10, "context.compaction_failed", { trigger: "manual", cancelled: false, message: "Nothing to compact (session too small)" }, at(10, 56)),
+      custom(11, "context.compacted", { coveredItems: 3, coveredTokens: 8806, beforeTokens: 100, afterTokens: 50 }, at(10, 57)),
+      custom(12, "context.compacted", {}, at(10, 58)),
+    ];
+    const entries = compactionEntriesOf(events);
+    expect(entries.map((entry) => entry.status)).toEqual(["committed", "committed", "committed", "committed", "failed", "committed", "committed"]);
+    const opencode = entries[0]!;
+    expect(opencode).toMatchObject({
+      trigger: "manual", beforeTokens: null, afterTokens: null, coveredItems: null, coveredItemsSource: null,
+      coveredTokens: null, coveredTokensEstimated: false, coveredTokensSource: null, prune: false,
+      summarizationTokens: 2440, summarizationCostUsd: 0.0123, summarizationModel: "opencode/big-pickle", summaryText: "OpenCode summary",
+    });
+    const pi = entries[1]!;
+    expect(pi).toMatchObject({ trigger: "manual", beforeTokens: 1901, afterTokens: 1890, coveredItems: 8, coveredItemsSource: "derived", coveredTokens: null, summarizationTokens: null });
+    const deepseek = entries[2]!;
+    expect(deepseek).toMatchObject({ trigger: "auto", coveredItems: 9, coveredItemsSource: "deepseek-session-log", coveredTokens: 4210, coveredTokensEstimated: true, coveredTokensSource: "dsh-shadow-price", prune: false, summarizationTokens: null });
+    expect(entries[3]).toMatchObject({ status: "committed", coveredItems: 1, coveredTokens: 210, coveredTokensEstimated: true, prune: true });
+    expect(entries[4]).toMatchObject({ status: "failed", trigger: "manual", message: "Nothing to compact (session too small)" });
+    expect(entries[5]).toMatchObject({ beforeTokens: 100, afterTokens: 50, coveredItems: 3, coveredItemsSource: null, coveredTokens: 8806, coveredTokensEstimated: false, coveredTokensSource: null });
+    expect(entries[6]).toMatchObject({ trigger: null, coveredItems: null, coveredTokens: null, summarizationTokens: null, summarizationCostUsd: null, summarizationModel: null, prune: false, message: null });
+    // Derived zero is preserved as 0, never null or dropped.
+    const zero = compactionEntriesOf([custom(20, "context.compacted", { coveredItems: 0, coveredItemsSource: "derived" }, at(11, 0))])[0]!;
+    expect(zero.coveredItems).toBe(0);
+    expect(zero.coveredItemsSource).toBe("derived");
+  });
   it("groups tool calls with the operation fallback, excludes source rows from the count and keeps failures visible", () => {
     const items: ThreadItem[] = [
       tool({ key: "t:r1:1", callId: "1", name: "Read", args: JSON.stringify({ file_path: "src/settings.ts" }) }),

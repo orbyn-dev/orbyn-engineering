@@ -10,15 +10,18 @@ import {
   groupedToolCalls,
   outlineOf,
   timelineOf,
-  type CompactionEntry,
   type ToolChildRow,
 } from "./evidenceModel";
 import { ContextEvidenceView } from "./ContextEvidenceView";
 import { ExplainSearch } from "./ExplainSearch";
 import { contextEvidenceFromSession } from "./contextEvidence";
+import { CompactionTab } from "./compaction/CompactionTab";
 import { ProgressReportCard } from "./ProgressReportCard";
 import { progressReportOf, type ProgressReport } from "./progressReport";
 import { skillEvidenceOf } from "./skillEvidence";
+import { skillInventoryOfEvents, type SkillInventoryChange } from "./skillInventory";
+import { ContextAttemptsCompare, contextAttemptsOf } from "./contextAttempts";
+import { fallbackSkillEvidence, receiptBasisOfEvents } from "./selectionBasis";
 import {
   trustedChildDuration,
   trustedChildState,
@@ -47,67 +50,6 @@ const TABS: readonly { id: TabId; label: string }[] = [
 function QuestionsTab({ questions }: { questions: readonly SessionQuestion[] | null | undefined }) {
   const outline = useMemo(() => questionOutlineOf(questions), [questions]);
   return <QuestionList outline={outline} scope="worker" />;
-}
-
-function CompactionTab({ entries }: { entries: readonly CompactionEntry[] }) {
-  if (entries.length === 0) {
-    return <p className="crew-explain-note">No compaction checkpoint has been recorded on this worker yet. Only a committed checkpoint counts as an available summary.</p>;
-  }
-  return (
-    <>
-      {entries.map((entry) => {
-        if (entry.status === "committed") {
-          const tokens = entry.beforeTokens !== null && entry.afterTokens !== null
-            ? entry.beforeTokens.toLocaleString("en-US") + " → " + entry.afterTokens.toLocaleString("en-US") + " tokens"
-            : null;
-          return (
-            <div key={entry.key} className="crew-explain-card" data-status="committed">
-              <b>Conversation compacted{tokens ? " · " + tokens : ""}</b>
-              {entry.clock ? <small>Checkpoint {entry.clock}</small> : null}
-              {entry.coveredItems === null ? (
-                <small>Affected history items: Not reported by this provider.</small>
-              ) : null}
-              <div className="crew-explain-grid">
-                {entry.coveredItems !== null ? (
-                  <div><small>Affected history items</small><b>{entry.coveredItems + (entry.coveredItems === 1 ? " history item" : " history items")}</b></div>
-                ) : null}
-                <div><small>Before</small><b>{entry.beforeTokens !== null ? entry.beforeTokens.toLocaleString("en-US") + " tokens" : "Unavailable"}</b></div>
-                <div><small>After</small><b>{entry.afterTokens !== null ? entry.afterTokens.toLocaleString("en-US") + " tokens" : "Unavailable"}</b></div>
-                <div><small>Checkpoint summary</small><b>{entry.summaryText ? "Available" : "Unavailable · the event carries no safe preview"}</b></div>
-              </div>
-              {entry.summaryText ? <p className="crew-explain-preview">{entry.summaryText}</p> : null}
-              <p className="crew-explain-note">
-                What the summary replaced is not a savings claim: its token count is not a saving and none is derived from it. When no affected-history count is reported, the row says "Not reported by this provider" — providers do not supply it and replay fixture fields are not live telemetry.
-              </p>
-            </div>
-          );
-        }
-        if (entry.status === "cancelled") {
-          return (
-            <div key={entry.key} className="crew-explain-card" data-status="cancelled">
-              <b>Compaction cancelled</b>
-              <small>Stopped before commit. No checkpoint was written; history remains available and readable. A cancelled compaction is never complete.</small>
-            </div>
-          );
-        }
-        if (entry.status === "failed") {
-          return (
-            <div key={entry.key} className="crew-explain-card" data-status="failed">
-              <b>Compaction failed</b>
-              <small>No committed checkpoint was written. History remains available and readable.</small>
-            </div>
-          );
-        }
-        return (
-          <div key={entry.key} className="crew-explain-card" data-status="running">
-            <b>Compacting context</b>
-            <small>In progress; not a committed checkpoint yet.</small>
-          </div>
-        );
-      })}
-      <p className="crew-explain-note">A checkpoint is not a second board and does not change the Chief's plan or the worker's to-do list. Reopening the conversation reissues no tool calls.</p>
-    </>
-  );
 }
 
 function ToolChildren({ children }: { children: readonly ToolChildRow[] }) {
@@ -314,6 +256,7 @@ export function ExplainPanel({
   trusted = true,
   workerThreadId,
   sessionContext = null,
+  threadSkillInventory = null,
   questions = null,
 }: {
   botName: string;
@@ -328,6 +271,8 @@ export function ExplainPanel({
   workerThreadId?: string | null;
   /** The session view's service-attested context record for this worker, when the service reports one. */
   sessionContext?: SessionContext | null;
+  /** K5-a: the selected thread's latest skill inventory change (never merged from a worker). */
+  threadSkillInventory?: SkillInventoryChange | null;
   /** Recorded question rows attributed to this worker; null means the session view did not report any, [] means none. */
   questions?: readonly SessionQuestion[] | null;
 }) {
@@ -341,7 +286,19 @@ export function ExplainPanel({
     [sessionContext, rawContext],
   );
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
-  const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
+  const skills = useMemo(() => {
+    const parsed = skillEvidenceOf(evidenceEvents, workerThreadId ?? "");
+    if (parsed.receipts.length > 0 || parsed.unavailable.length > 0) return parsed;
+    // W4's shared parser may still reject selection_basis/purpose keys; the fallback keeps the
+    // receipt rows (and their basis/purpose) visible until it lands. Parsed rows win once present.
+    return (fallbackSkillEvidence(evidenceEvents, workerThreadId) ?? parsed) as typeof parsed;
+  }, [evidenceEvents, workerThreadId]);
+  const skillInventory = useMemo(
+    () => threadSkillInventory ?? skillInventoryOfEvents(evidenceEvents, workerThreadId),
+    [threadSkillInventory, evidenceEvents, workerThreadId],
+  );
+  const attemptsModel = useMemo(() => contextAttemptsOf(sessionContext), [sessionContext]);
+  const receiptBasis = useMemo(() => receiptBasisOfEvents(evidenceEvents, workerThreadId), [evidenceEvents, workerThreadId]);
   const report = useMemo(
     () => progressReportOf({ items, evidenceEvents, questions, live, cancelled }),
     [items, evidenceEvents, questions, live, cancelled],
@@ -380,7 +337,12 @@ export function ExplainPanel({
             ))}
           </div>
           <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
-            {tab === "context" ? <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills /> : null}
+            {tab === "context" ? (
+              <>
+                <ContextAttemptsCompare model={attemptsModel} />
+                <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills inventory={skillInventory} receiptBasis={receiptBasis} />
+              </>
+            ) : null}
             {tab === "questions" ? <QuestionsTab questions={questions} /> : null}
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} groups={toolGroups} /> : null}

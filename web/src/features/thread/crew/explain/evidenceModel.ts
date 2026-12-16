@@ -4,7 +4,7 @@ import type { ThreadItem, ToolItem } from "../../../../product/timeline/types";
 import { callOutcome, toolFailed } from "../../../../product/timeline/toolTrace";
 import { shortClock } from "../session/sessionFormat";
 import { stripDelegationPreamble } from "../useBotSessionTranscript";
-import { asNumber, asRecord, asText } from "./evidenceFormat";
+import { asNumber, asRecord, asText, safeText } from "./evidenceFormat";
 import { trustedChildDuration, trustedChildState, trustedGroupWarning, type ToolCallGroup } from "./toolGroups";
 
 export { contextEvidenceFromSession, contextEvidenceOf, type ContextEvidence, type ContextSourceRow } from "./contextEvidence";
@@ -14,13 +14,31 @@ export { EVIDENCE_LEVEL_LABEL, type EvidenceLevel, type EvidenceTone } from "./e
 
 export type CompactionStatus = "running" | "committed" | "cancelled" | "failed";
 
+export type CompactionTrigger = "auto" | "manual";
+
 export interface CompactionEntry {
   key: string;
   status: CompactionStatus;
+  /** Why the provider compacted, when the event says: automatic or manual. */
+  trigger: CompactionTrigger | null;
   beforeTokens: number | null;
   afterTokens: number | null;
-  /** Affected history item count, when the event reports one. */
+  /** Affected history item count, when the event reports or derives one. */
   coveredItems: number | null;
+  /** W3/W10/W1 provenance: `derived` (Pi), `deepseek-session-log` (DSH, live), `reported` (design future). */
+  coveredItemsSource: string | null;
+  /** Affected-history token count, when a provider reports or estimates one (DSH only today). */
+  coveredTokens: number | null;
+  coveredTokensEstimated: boolean;
+  coveredTokensSource: string | null;
+  /** OpenCode summarize-call usage: carried buckets summed per lead decision, never covered-history counts or savings. */
+  summarizationTokens: number | null;
+  summarizationCostUsd: number | null;
+  summarizationModel: string | null;
+  /** A DSH tool-results prune row (no summary was copied). */
+  prune: boolean;
+  /** A bounded recorded failure message, when the provider sent one. */
+  message: string | null;
   summaryText: string | null;
   at: string;
   clock: string | null;
@@ -37,10 +55,71 @@ function tokenCount(body: Record<string, JsonValue | undefined>, keys: readonly 
   return null;
 }
 
+function triggerOf(body: Record<string, JsonValue | undefined>): CompactionTrigger | null {
+  const raw = asText(body.trigger) ?? asText(body.reason);
+  return raw === "manual" ? "manual" : raw === "auto" ? "auto" : null;
+}
+
+/** Sums OpenCode's carried summarize-call token buckets (per lead decision); a missing bucket is omitted, never zeroed. */
+function summarizationUsage(body: Record<string, JsonValue | undefined>): { tokens: number | null; costUsd: number | null; model: string | null } {
+  let tokens: number | null = null;
+  const raw = body.summarizationTokens ?? body.summarization_tokens;
+  const record = asRecord(raw);
+  if (record) {
+    let total = 0;
+    let any = false;
+    for (const key of ["input", "output", "reasoning", "cacheRead", "cache_read", "cacheWrite", "cache_write"]) {
+      const value = asNumber(record[key]);
+      if (value !== null && value >= 0) { total += value; any = true; }
+    }
+    if (any) tokens = total;
+  } else {
+    const value = asNumber(raw);
+    if (value !== null && value >= 0) tokens = value;
+  }
+  const cost = asNumber(body.summarizationCostUsd ?? body.summarization_cost_usd);
+  const costUsd = cost !== null && cost >= 0 ? cost : null;
+  const rawModel = asText(body.summarizationModel) ?? asText(body.summarization_model);
+  const model = rawModel ? safeText(rawModel, 80) : null;
+  return { tokens, costUsd, model };
+}
+
+function messageOf(body: Record<string, JsonValue | undefined>): string | null {
+  const raw = asText(body.message) ?? asText(body.errorMessage);
+  if (!raw) return null;
+  const bounded = raw.length > 240 ? raw.slice(0, 239) + "…" : raw;
+  return safeText(bounded, 240);
+}
+
+function emptyCompaction(body: Record<string, JsonValue | undefined>, key: string, status: CompactionStatus, at: string, clock: string | null): CompactionEntry {
+  return {
+    key,
+    status,
+    trigger: triggerOf(body),
+    beforeTokens: null,
+    afterTokens: null,
+    coveredItems: null,
+    coveredItemsSource: null,
+    coveredTokens: null,
+    coveredTokensEstimated: false,
+    coveredTokensSource: null,
+    summarizationTokens: null,
+    summarizationCostUsd: null,
+    summarizationModel: null,
+    prune: false,
+    message: null,
+    summaryText: null,
+    at,
+    clock,
+  };
+}
+
 /**
  * Compaction checkpoints from the loaded events. Only a committed checkpoint counts as an
  * available summary; covered history is never net savings and a cancelled compaction never
- * appears complete. Unsupported counts stay null rather than being derived.
+ * appears complete. Counts stay null unless the record carries them (reported, derived or
+ * estimated, with provenance); nothing is guessed from tokensBefore/tokensAfter or from a
+ * summarize call's own usage.
  */
 export function compactionEntriesOf(events: readonly WireThreadEvent[]): CompactionEntry[] {
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
@@ -51,16 +130,24 @@ export function compactionEntriesOf(events: readonly WireThreadEvent[]): Compact
     const name = wire.event.name;
     const body = asRecord(wire.event.value) ?? {};
     if (name === "context.compacting") {
-      open = { key: "compact:" + wire.seq, status: "running", beforeTokens: null, afterTokens: null, coveredItems: null, summaryText: null, at: wire.ts, clock: shortClock(wire.ts) };
+      open = emptyCompaction(body, "compact:" + wire.seq, "running", wire.ts, shortClock(wire.ts));
       entries.push(open);
       continue;
     }
     if (name !== "context.compacted" && name !== "context.compaction_failed" && name !== "context.compaction_stopped") continue;
     const cancelled = name === "context.compaction_stopped" || body.cancelled === true;
     const status: CompactionStatus = name === "context.compacted" ? "committed" : cancelled ? "cancelled" : "failed";
+    const trigger = triggerOf(body);
     const beforeTokens = tokenCount(body, ["beforeTokens", "before_tokens", "beforeTokenCount"]);
     const afterTokens = tokenCount(body, ["afterTokens", "after_tokens", "afterTokenCount"]);
     const covered = tokenCount(body, ["coveredItems", "covered_items", "coveredItemCount", "covered_count", "itemsCovered"]);
+    const coveredTokens = tokenCount(body, ["coveredTokens", "covered_tokens", "coveredTokenCount"]);
+    const coveredTokensSource = safeText(asText(body.coveredTokensSource) ?? asText(body.covered_tokens_source), 60);
+    const coveredTokensEstimated = body.coveredTokensEstimated === true || body.covered_tokens_estimated === true || coveredTokensSource === "dsh-shadow-price";
+    const coveredItemsSource = safeText(asText(body.coveredItemsSource) ?? asText(body.covered_items_source), 60);
+    const usage = summarizationUsage(body);
+    const prune = body.prune === true;
+    const message = messageOf(body);
     let summaryText: string | null = null;
     for (const key of ["safeSummary", "checkpointSummary", "summary", "preview"]) {
       const value = asText(body[key]);
@@ -68,9 +155,19 @@ export function compactionEntriesOf(events: readonly WireThreadEvent[]): Compact
     }
     if (open && open.status === "running" && name === "context.compacted") {
       open.status = status;
+      open.trigger = trigger ?? open.trigger;
       open.beforeTokens = beforeTokens;
       open.afterTokens = afterTokens;
       open.coveredItems = covered;
+      open.coveredItemsSource = coveredItemsSource;
+      open.coveredTokens = coveredTokens;
+      open.coveredTokensEstimated = coveredTokensEstimated;
+      open.coveredTokensSource = coveredTokensSource;
+      open.summarizationTokens = usage.tokens;
+      open.summarizationCostUsd = usage.costUsd;
+      open.summarizationModel = usage.model;
+      open.prune = prune;
+      open.message = message;
       open.summaryText = summaryText;
       open.at = wire.ts;
       open.clock = shortClock(wire.ts);
@@ -79,12 +176,30 @@ export function compactionEntriesOf(events: readonly WireThreadEvent[]): Compact
     }
     if (open && open.status === "running") {
       open.status = status;
+      open.trigger = trigger ?? open.trigger;
+      open.message = message;
       open.at = wire.ts;
       open.clock = shortClock(wire.ts);
       open = null;
       continue;
     }
-    entries.push({ key: "compact:" + wire.seq, status, beforeTokens, afterTokens, coveredItems: covered, summaryText, at: wire.ts, clock: shortClock(wire.ts) });
+    entries.push({
+      ...emptyCompaction(body, "compact:" + wire.seq, status, wire.ts, shortClock(wire.ts)),
+      trigger,
+      beforeTokens,
+      afterTokens,
+      coveredItems: covered,
+      coveredItemsSource,
+      coveredTokens,
+      coveredTokensEstimated,
+      coveredTokensSource,
+      summarizationTokens: usage.tokens,
+      summarizationCostUsd: usage.costUsd,
+      summarizationModel: usage.model,
+      prune,
+      message,
+      summaryText,
+    });
   }
   return entries;
 }

@@ -17,7 +17,7 @@ import {
 import {
   DIGEST_A, DIGEST_B, DIGEST_C, DIGEST_D, DIGEST_E, DIGEST_F, REV,
   PLAN_RESTORE_AWAITING, PLAN_RESTORE_RESTORED, PLAN_RESTORE_UNAVAILABLE,
-  baseEnvironment, big, deliveryJob, iso, threadContext,
+  PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliveryJob, iso, threadContext,
   type CrewSessionMockContext,
 } from "./sessionViewShared.ts";
 export { PLAN_RESTORE_DIGEST, PLAN_RESTORE_NOTE, planRestoreWorkerLog } from "./sessionViewShared.ts";
@@ -256,6 +256,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
   const rawWorkers: SessionWorker[] = [];
   if (runningAttempt && runningTask) {
     const checkpoint = thread.id === "t-approval" ? checkpointAcknowledged : thread.id === "t-tools-live" ? checkpointRequested : undefined;
+    const planEContext = ctx.scenario === "crew-plan-e" ? (thread.id === "t-done" ? PLAN_E_CONTEXT : thread.id === "t-approval" ? PLAN_E_EMPTY_CONTEXT : null) : null;
     rawWorkers.push({
       worker_thread_id: runningAttempt.worker_thread_id ?? workerThreadOf(runningTask.id),
       task_id: runningAttempt.task_id,
@@ -281,6 +282,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
       candidate_revision: null,
       ...(checkpoint ? { checkpoint } : {}),
       ...(thread.id === "t-done" ? { plan_recovery: PLAN_RESTORE_RESTORED } : {}),
+      ...(planEContext ? { context: planEContext } : {}),
     });
   }
   if (completedAttempt && completedTask) {
@@ -536,6 +538,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
       ...(context.sources ?? []),
     ];
   }
+  const skillInventoryOn = thread.id === "t-done" && ctx.scenario === "crew-plan-e";
   const view: ThreadSessionView = {
     thread_id: thread.id,
     project_id: thread.project_id,
@@ -548,6 +551,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     shared_tasks: sharedTasks,
     background_jobs: jobs,
     notices: noticeList,
+    ...(skillInventoryOn ? { skill_inventory: SKILL_INVENTORY_SAMPLE } : {}),
     ...(monitoringOn ? {
       monitoring: [{
         at: MONITORING_SAMPLE_AT,

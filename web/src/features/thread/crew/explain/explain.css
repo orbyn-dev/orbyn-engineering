@@ -352,3 +352,36 @@
   .crew-explain-grid { grid-template-columns: minmax(0, 1fr); }
   .crew-explain-panel { max-height: 260px; }
 }
+
+
+/* K5-a — compact Skill library changed row (Session + Explain) */
+.crew-skill-inventory { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--color-divider); border-radius: 8px; background: var(--color-surface); }
+.crew-skill-inventory-session { margin: 0; }
+.crew-skill-inventory-explain { margin: 0 0 10px; }
+.crew-skill-inventory-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
+.crew-skill-inventory-title { font-weight: 600; }
+.crew-skill-inventory-toggle { color: var(--color-textSoft); font-size: 12px; white-space: nowrap; }
+.crew-skill-inventory-guidance { color: var(--color-textSoft); }
+.crew-skill-inventory-incomplete { color: var(--color-warnText); }
+.crew-skill-inventory-body { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--color-divider); }
+.crew-skill-inventory-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; }
+.crew-skill-inventory-label { color: var(--color-textSoft); }
+.crew-skill-inventory-names { overflow-wrap: anywhere; }
+.crew-skill-inventory-omitted { color: var(--color-textSoft); }
+.crew-skill-inventory-note { color: var(--color-textSoft); }
+.crew-skill-inventory-at { color: var(--color-textSoft); }
+
+
+/* K7-a — bounded context attempt comparison */
+.crew-explain-attempts { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 10px; border: 1px solid var(--color-divider); border-radius: 8px; background: var(--color-surface); }
+.crew-explain-attempts-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.crew-explain-attempts-head small { color: var(--color-textSoft); }
+.crew-explain-attempts-pickers { display: flex; flex-wrap: wrap; gap: 10px; }
+.crew-explain-attempts-pickers label { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--color-textSoft); }
+.crew-explain-attempts-pickers select { min-width: 0; max-width: 100%; font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-divider); border-radius: 6px; padding: 4px 6px; }
+.crew-explain-attempt-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+.crew-explain-attempt-table th, .crew-explain-attempt-table td { text-align: left; vertical-align: top; padding: 3px 6px; border-bottom: 1px solid var(--color-divider); overflow-wrap: anywhere; }
+.crew-explain-attempt-table thead th { color: var(--color-textSoft); font-weight: 600; }
+.crew-explain-attempt-table tbody th { color: var(--color-textSoft); font-weight: 500; }
+.crew-explain-attempts-note { color: var(--color-textSoft); }
+.crew-explain-selection { color: var(--color-textSoft); }

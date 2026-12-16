@@ -8,6 +8,7 @@ import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
 import { appendMonitoringSample } from "../crew/monitoring.ts";
 import { planRestoreWorkerLog } from "../crew/sessionViewGeneric.ts";
+import { appendPlanEEvents, appendSkillInventorySample } from "../crew/sessionViewShared.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
 
@@ -23,7 +24,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.accountMock.reset(next === "account");
     ctx.crewMock.reset(next);
     ctx.crewBriefMock.reset();
-    ctx.crewChannelMock.reset(next === "crew-goals" || next === "crew-crash-loop", next === "crew-needs-choice", next === "crew-goals");
+    ctx.crewChannelMock.reset(next === "crew-goals" || next === "crew-crash-loop" || next === "crew-plan-e", next === "crew-needs-choice", next === "crew-goals" || next === "crew-plan-e");
     ctx.codeModeMock.reset();
     ctx.capacityMock.reset(next);
     ctx.oracleMock.reset(next);
@@ -161,7 +162,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     // Round-16 replay fixtures: a Chief plan (To-dos in the thread), a held queued message after
     // the interrupted run (Held after the last run stopped. + Resume), and the invoice plan on
     // crew-invoice so its thread also shows To-dos.
-    if (next === "crew" || next === "crew-goals" || next === "crew-crash-loop") {
+    if (next === "crew" || next === "crew-goals" || next === "crew-crash-loop" || next === "crew-plan-e") {
       ctx.queued = [{
         id: "q-held-interrupted", thread_id: "t-interrupted",
         prompt: "Backfill the missing audit rows after the crash.", attachment_ids: [], held: true, created_at: ctx.now(),
@@ -177,11 +178,16 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     }
     // Round-17 F5 restored-plan sample: the running Builder's own thread carries the restored-plan
     // context source and the matching crew.plan_restore applied event (Explain reads these).
-    if (next === "crew" || next === "crew-goals") {
-      ctx.logs["w-trace-replay-1"] = planRestoreWorkerLog("w-trace-replay-1");
+    if (next === "crew-plan-e" && ctx.logs["t-done"]) {
+      ctx.logs["t-done"] = appendSkillInventorySample(ctx.logs["t-done"]!, "t-done");
+    }
+    if (next === "crew" || next === "crew-goals" || next === "crew-plan-e") {
+      ctx.logs["w-trace-replay-1"] = next === "crew-plan-e"
+        ? appendPlanEEvents(planRestoreWorkerLog("w-trace-replay-1"), "w-trace-replay-1")
+        : planRestoreWorkerLog("w-trace-replay-1");
       // Worker threads for the t-done Builder workers so the bot pane and Explain can read their own log.
       const parent = ctx.threads.find((thread) => thread.id === "t-done");
-      if (parent && next === "crew-goals" && !ctx.threads.some((thread) => thread.id === "w-trace-replay-1")) {
+      if (parent && (next === "crew-goals" || next === "crew-plan-e") && !ctx.threads.some((thread) => thread.id === "w-trace-replay-1")) {
         ctx.threads = [...ctx.threads, {
           ...parent, id: "w-trace-replay-1", title: "Crew @build", updated_at: ctx.now(), active_run: null, last_run_state: "running",
           lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" },
