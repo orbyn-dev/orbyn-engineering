@@ -159,14 +159,14 @@ pub(super) fn select_rate(
             return Some(AppliedRate::from_price(price, "rate_card", version));
         }
     }
-    if tier == "standard" {
-        if let Some(price) = built_in_antigravity_price(&normalized) {
-            return Some(AppliedRate::from_price(
-                &price,
-                "built_in",
-                "built-in".to_owned(),
-            ));
-        }
+    if tier == "standard"
+        && let Some(price) = built_in_antigravity_price(&normalized)
+    {
+        return Some(AppliedRate::from_price(
+            &price,
+            "built_in",
+            "built-in".to_owned(),
+        ));
     }
     None
 }

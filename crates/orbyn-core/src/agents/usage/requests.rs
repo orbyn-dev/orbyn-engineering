@@ -444,7 +444,7 @@ impl UsageCenter {
                 "{unpriced} requests have no reported cost and no applicable rate; they are unpriced, not free."
             ));
         }
-        mapped.sort_by(|left, right| right.id.cmp(&left.id));
+        mapped.sort_by_key(|row| std::cmp::Reverse(row.id));
         if let Some(before) = before {
             mapped.retain(|row| row.id < before);
         }
