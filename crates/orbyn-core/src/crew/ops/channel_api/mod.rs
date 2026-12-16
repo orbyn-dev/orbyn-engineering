@@ -2,6 +2,7 @@
 //! ThreadChannelService routing, and per-thread delegated bot summaries / SSE subscriptions.
 
 mod control;
+mod direct;
 mod roster;
 
 use std::collections::{HashMap, HashSet};

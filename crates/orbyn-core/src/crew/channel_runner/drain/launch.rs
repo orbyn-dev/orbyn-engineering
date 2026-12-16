@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegateTask, FlowSubagents,
-    ModelSelection, ProjectCrewProfile, RunState, Thread, ThreadChannelState, UpdateThread,
-    Worktree,
+    BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegateTask,
+    DirectBotMessageStatus, FlowSubagents, ModelSelection, ProjectCrewProfile, RunState, Thread,
+    ThreadChannelState, UpdateThread, Worktree,
 };
 
 use super::super::prompts::build_worker_prompt;
@@ -69,6 +69,13 @@ impl Core {
                 return;
             }
         };
+        // A direct human message reaches its bot session: the run slot is confirmed accepted.
+        let _ = self.store.ack_direct_bot_messages_for_task(
+            &item.task_id,
+            DirectBotMessageStatus::Accepted,
+            None,
+            None,
+        );
         {
             let mut reg = self
                 .crew
@@ -334,6 +341,26 @@ impl Core {
             }
         };
 
+        match &start_result {
+            Ok(child) => {
+                // The worker run was admitted for the message: delivery is acknowledged.
+                let _ = self.store.ack_direct_bot_messages_for_task(
+                    &item.task_id,
+                    DirectBotMessageStatus::Delivered,
+                    Some(child.as_str()),
+                    None,
+                );
+            }
+            Err(_) => {
+                // The run admission failed; the message may or may not have reached the engine.
+                let _ = self.store.ack_direct_bot_messages_for_task(
+                    &item.task_id,
+                    DirectBotMessageStatus::Uncertain,
+                    None,
+                    Some("The bot session did not confirm the run."),
+                );
+            }
+        }
         if let Err(err) = start_result {
             self.crew
                 .channel_runs
