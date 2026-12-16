@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useUi } from "../../../product/state/ui";
-import { BotFace } from "./BotFace";
-import { BotStatusPill } from "./BotStatusPill";
+import { useUi } from "../../../../product/state/ui";
+import { BotFace } from "../BotFace";
+import { BotStatusPill } from "../BotStatusPill";
 import "./botFacesPreview.css";
-import { BOT_REACTION_SPECS } from "./reactions";
+import { BOT_REACTION_SPECS } from "../reactions";
 import {
   ROLE_META,
   type BotAnimMode,
@@ -12,7 +12,7 @@ import {
   type BotRole,
   type BotSize,
   type BotState,
-} from "./types";
+} from "../types";
 
 let previewSession = 0;
 

@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 type MotionWindow = Window & {
   __maxLoadReactions?: number;
   __layoutShifts?: number;
-  __motion?: { names: Record<string, boolean>; props: Record<string, boolean>; maxRunning: number; samples: number };
+  __sawReaction?: boolean;
+  __motion?: { names: Record<string, boolean>; props: Record<string, boolean>; maxRunning: number; samples: number; done?: boolean };
 };
 
 async function openPreview(page: Page, reducedMotion: "no-preference" | "reduce" = "no-preference") {
@@ -59,7 +60,7 @@ test("20 simultaneous faces react once with transform and opacity only and zero 
     });
     observer.observe({ type: "layout-shift", buffered: false });
     const row = document.querySelector(".bfp-load")!;
-    host.__motion = { names: {}, props: {}, maxRunning: 0, samples: 0 };
+    host.__motion = { names: {}, props: {}, maxRunning: 0, samples: 0, done: false };
     host.__maxLoadReactions = 0;
     const update = () => {
       const count = document.querySelectorAll("[data-bot-load-face] [data-reaction]").length;
@@ -84,12 +85,15 @@ test("20 simultaneous faces react once with transform and opacity only and zero 
         }
       }
       if (performance.now() - started < 700) requestAnimationFrame(tick);
+      else motion.done = true;
     };
     requestAnimationFrame(tick);
   });
 
   await clickReplay(page);
-  await page.waitForTimeout(800);
+  await page.waitForFunction(() => (window as unknown as MotionWindow).__motion?.done === true);
+  await page.waitForFunction(() => document.querySelectorAll("[data-bot-load-face] [data-reaction]").length === 0);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const after = await layoutSnapshot(page);
   expect(after).toEqual(before);
   const measured = await page.evaluate(() => {
@@ -115,15 +119,23 @@ test("offscreen faces do no animation work and never replay the gesture when scr
   await page.evaluate(() => {
     const host = window as unknown as MotionWindow;
     host.__maxLoadReactions = 0;
+    host.__sawReaction = false;
     const row = document.querySelector(".bfp-load")!;
     const update = () => {
       const count = document.querySelectorAll("[data-bot-load-face] [data-reaction]").length;
       host.__maxLoadReactions = Math.max(host.__maxLoadReactions ?? 0, count);
     };
     new MutationObserver(update).observe(row, { subtree: true, attributes: true, attributeFilter: ["data-reaction"] });
+    new MutationObserver(() => {
+      if (document.querySelector("[data-reaction]")) host.__sawReaction = true;
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-reaction"] });
   });
   await clickReplay(page);
-  await page.waitForTimeout(800);
+  // Wait for the visible replay reactions to start and finish; the offscreen row must have stayed out.
+  await page.waitForFunction(() => {
+    const host = window as unknown as MotionWindow;
+    return host.__sawReaction === true && document.querySelectorAll("[data-reaction]").length === 0;
+  });
   const offscreen = await page.evaluate(() => {
     const row = document.querySelector(".bfp-load")!;
     const host = window as unknown as MotionWindow;
@@ -144,7 +156,7 @@ test("offscreen faces do no animation work and never replay the gesture when scr
     const faces = Array.from(document.querySelectorAll("[data-bot-load-face] .bf-root"));
     return faces.length === 20 && faces.every((face) => !face.hasAttribute("data-offscreen"));
   });
-  await page.waitForTimeout(250);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(page.locator("[data-bot-load-face] [data-reaction]")).toHaveCount(0);
   await expect(page.locator("[data-bot-load-face] [data-reaction-static]")).toHaveCount(0);
 });
@@ -186,7 +198,7 @@ test("reduced motion keeps every face still and uses the static alternatives", a
   await clickReplay(page);
   await page.waitForFunction(() =>
     document.querySelectorAll("[data-bot-load-face] [data-reaction-static]").length === 20);
-  await page.waitForTimeout(500);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const reduced = await page.evaluate(() => ({
     stageRunning: document.querySelector(".bfp-stage")!.getAnimations({ subtree: true })
       .filter((animation) => animation.playState === "running").length,

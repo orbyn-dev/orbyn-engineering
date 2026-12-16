@@ -1,6 +1,7 @@
 import { memo, type CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
+import "./botFacesReactions.css";
 import { resolveBotReaction } from "./reactions";
 import { useFaceMotion } from "./useFaceMotion";
 import { motionPhase } from "./phase";
