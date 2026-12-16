@@ -63,7 +63,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (57, sql!("crew_background/crew_background_daily.sql")),
     (58, sql!("crew_merges/crew_escape_retention.sql")),
     (59, sql!("crew_background/crew_background_events.sql")),
-    (60, CREW_NOTES),
+    (60, sql!("crew_planning/deliverables/crew_notes.sql")),
     (61, sql!("threads/plan_mode_reset.sql")),
     (62, sql!("integrations/issues.sql")),
     (63, sql!("core/code_runs.sql")),
@@ -137,6 +137,10 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (128, sql!("threads/usage_requests.sql")),
     (129, sql!("crew_planning/crew_direct_messages.sql")),
     (130, sql!("crew_planning/crew_skill_partial_read.sql")),
+    (
+        131,
+        sql!("crew_planning/deliverables/crew_deliverables.sql"),
+    ),
 ];
 // What each install, update and removal of an engine did: when, whether it worked, why not, the
 // command shown to a person and the installer's last lines (already redacted). Bounded per engine
@@ -701,12 +705,3 @@ CREATE TABLE settings (
 // Which account the zone's local record belongs to, so a different account signing in on the same
 // data folder starts from nothing instead of inheriting the first one's changes.
 const ACCOUNT_OWNER: &str = "ALTER TABLE account_sync ADD COLUMN account TEXT;";
-
-// Crew asks its lead to read a task's result, a review, or a start it refused; the person asks the
-// lead to answer. A queued message keeps which one it was, because the run that starts from it is
-// judged by what the lead leaves behind rather than by what it says. The queued row is deleted when
-// the run starts, so the run keeps the answer too.
-const CREW_NOTES: &str = r#"
-ALTER TABLE queued_messages ADD COLUMN crew_note INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE runs ADD COLUMN crew_note INTEGER NOT NULL DEFAULT 0;
-"#;

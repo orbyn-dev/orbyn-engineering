@@ -201,6 +201,9 @@ mod crew_dashboard_tests;
 #[path = "crew_ops/crew_decisions_tests.rs"]
 mod crew_decisions_tests;
 #[cfg(test)]
+#[path = "crew_ops/crew_deliverables_tests.rs"]
+mod crew_deliverables_tests;
+#[cfg(test)]
 #[path = "crew_ops/crew_escapes_tests.rs"]
 mod crew_escapes_tests;
 #[cfg(test)]

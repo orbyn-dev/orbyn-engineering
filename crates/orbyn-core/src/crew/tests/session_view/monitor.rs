@@ -152,3 +152,280 @@ fn repeated_identical_calls_are_activity_without_progress_and_quiet_is_not_a_can
     assert_eq!(scan.running_jobs, 1);
     assert_eq!(scan.repeat_peak, 0);
 }
+
+fn call(seq: i64, second: &str, id: &str, name: &str, args: &str) -> Vec<ThreadEvent> {
+    vec![
+        at(
+            seq,
+            second,
+            AgUiEvent::ToolCallStart {
+                tool_call_id: id.into(),
+                tool_call_name: name.into(),
+            },
+        ),
+        at(
+            seq + 1,
+            second,
+            AgUiEvent::ToolCallArgs {
+                tool_call_id: id.into(),
+                delta: args.into(),
+            },
+        ),
+        at(
+            seq + 2,
+            second,
+            AgUiEvent::ToolCallEnd {
+                tool_call_id: id.into(),
+            },
+        ),
+    ]
+}
+
+fn outcome(seq: i64, second: &str, id: &str, result: &str) -> ThreadEvent {
+    at(
+        seq,
+        second,
+        AgUiEvent::Custom {
+            name: "tool.outcome".into(),
+            value: json!({ "toolCallId": id, "outcome": result }),
+        },
+    )
+}
+
+fn repeated(
+    prefix: &str,
+    name: &str,
+    args: &str,
+    count: usize,
+    start_seq: i64,
+    start_second: usize,
+) -> Vec<ThreadEvent> {
+    let mut events = Vec::new();
+    for n in 0..count {
+        let id = format!("{prefix}-{n}");
+        let second = format!("{:02}", start_second + n);
+        events.extend(call(start_seq + (n as i64) * 3, &second, &id, name, args));
+    }
+    events
+}
+
+fn notice_for(events: &[ThreadEvent]) -> Option<(&'static str, String)> {
+    let scan = scan_progress(events);
+    let last = scan.last_progress.unwrap_or(0);
+    notice_of_progress(&scan, last, last + 60, QuietPolicy::default())
+}
+
+#[test]
+fn repeated_calls_escalate_at_three_five_and_eight_and_reset_on_a_different_call() {
+    for (count, marker, absent) in [
+        (
+            3usize,
+            "activity without progress",
+            "still making no progress",
+        ),
+        (4, "activity without progress", "still making no progress"),
+        (5, "still making no progress", "Loop warning"),
+        (7, "still making no progress", "Loop warning"),
+        (8, "Loop warning", "activity without progress"),
+        (9, "Loop warning", "still making no progress"),
+    ] {
+        let events = repeated("g", "Grep", "{\"pattern\":\"focus\"}", count, 1, 0);
+        let scan = scan_progress(&events);
+        assert_eq!(scan.repeat_streak, count);
+        assert_eq!(scan.repeat_peak, count);
+        assert_eq!(scan.repeat_tool.as_deref(), Some("Grep"));
+        let (code, reason) = notice_for(&events).expect("a repeat_calls notice");
+        assert_eq!(code, "repeat_calls");
+        assert!(reason.contains("Grep"), "count {count}: {reason}");
+        assert!(
+            reason.contains(&count.to_string()),
+            "count {count}: {reason}"
+        );
+        assert!(reason.contains(marker), "count {count}: {reason}");
+        assert!(!reason.contains(absent), "count {count}: {reason}");
+    }
+
+    // Same JSON arguments in another key order or spacing are one chain; new arguments reset it.
+    let mut events = call(
+        1,
+        "01",
+        "c1",
+        "Grep",
+        "{\"pattern\":\"focus\",\"path\":\"src\"}",
+    );
+    events.extend(call(
+        4,
+        "02",
+        "c2",
+        "Grep",
+        "{\"path\": \"src\", \"pattern\": \"focus\"}",
+    ));
+    events.extend(call(
+        7,
+        "03",
+        "c3",
+        "Grep",
+        "{\"path\":\"src\",\"pattern\":\"focus\"}",
+    ));
+    let scan = scan_progress(&events);
+    assert_eq!(scan.repeat_streak, 3);
+    assert!(notice_for(&events).is_some(), "key order is canonical");
+
+    let mut reset = events.clone();
+    reset.extend(call(
+        10,
+        "04",
+        "c4",
+        "Grep",
+        "{\"path\":\"src\",\"pattern\":\"other\"}",
+    ));
+    reset.extend(call(
+        13,
+        "05",
+        "c5",
+        "Grep",
+        "{\"path\":\"src\",\"pattern\":\"other\"}",
+    ));
+    let scan = scan_progress(&reset);
+    assert_eq!(
+        scan.repeat_streak, 2,
+        "different arguments start a new chain"
+    );
+    assert_eq!(scan.repeat_peak, 3, "the earlier peak stays in history");
+    assert!(
+        notice_for(&reset).is_none(),
+        "a reset chain is no longer a loop"
+    );
+
+    // A different tool resets the chain and clears the repeat notice.
+    let mut tool_reset = repeated("g", "Grep", "{\"pattern\":\"focus\"}", 8, 1, 0);
+    tool_reset.extend(call(30, "30", "r1", "Read", "{\"path\":\"a\"}"));
+    let scan = scan_progress(&tool_reset);
+    assert_eq!(scan.repeat_streak, 1);
+    assert_eq!(scan.repeat_peak, 8);
+    assert_eq!(scan.repeat_tool, None);
+    assert!(
+        notice_for(&tool_reset).is_none(),
+        "a different tool resets the chain"
+    );
+}
+
+#[test]
+fn successful_polling_calls_end_the_chain_while_failed_and_unconfirmed_polls_count() {
+    // Three successful waits with identical arguments: no repeat, and waiting is not progress.
+    let mut polls = Vec::new();
+    for n in 0..3 {
+        let id = format!("wait-{n}");
+        let seq = 1 + n * 4;
+        polls.extend(call(
+            seq,
+            &format!("0{n}"),
+            &id,
+            "orbyn_thread_wait",
+            "{\"thread_id\":\"w1\",\"seconds\":40}",
+        ));
+        polls.push(outcome(seq + 3, &format!("1{n}"), &id, "success"));
+    }
+    let scan = scan_progress(&polls);
+    assert_eq!(scan.repeat_streak, 0);
+    assert_eq!(scan.repeat_peak, 0);
+    assert_eq!(
+        scan.last_progress, None,
+        "a successful wait is activity, not progress"
+    );
+    assert_eq!(notice_for(&polls).map(|(code, _)| code), None);
+
+    // The same tools behind the MCP server prefix are still polling tools.
+    let mut prefixed = Vec::new();
+    for n in 0..3 {
+        let id = format!("pw-{n}");
+        let seq = 1 + n * 4;
+        prefixed.extend(call(
+            seq,
+            &format!("0{n}"),
+            &id,
+            "mcp__orbyn_engineering__orbyn_thread_wait",
+            "{\"thread_id\":\"w1\"}",
+        ));
+        prefixed.push(outcome(seq + 3, &format!("1{n}"), &id, "success"));
+    }
+    assert_eq!(scan_progress(&prefixed).repeat_streak, 0);
+    assert!(notice_for(&prefixed).is_none());
+
+    // A successful poll between identical normal calls resets the chain: two Grep, one wait, two Grep.
+    let mut mixed = call(1, "01", "g1", "Grep", "{\"pattern\":\"focus\"}");
+    mixed.extend(call(4, "02", "g2", "Grep", "{\"pattern\":\"focus\"}"));
+    mixed.extend(call(
+        7,
+        "03",
+        "w-mid",
+        "orbyn_thread_wait",
+        "{\"thread_id\":\"w1\"}",
+    ));
+    mixed.push(outcome(10, "04", "w-mid", "success"));
+    mixed.extend(call(11, "05", "g3", "Grep", "{\"pattern\":\"focus\"}"));
+    mixed.extend(call(14, "06", "g4", "Grep", "{\"pattern\":\"focus\"}"));
+    let scan = scan_progress(&mixed);
+    assert_eq!(scan.repeat_streak, 2);
+    assert_eq!(
+        scan.repeat_peak, 2,
+        "the successful poll ended the chain without counting"
+    );
+    assert!(notice_for(&mixed).is_none());
+    // One more identical Grep reaches the gentle tier at three.
+    mixed.extend(call(17, "07", "g5", "Grep", "{\"pattern\":\"focus\"}"));
+    let (code, reason) = notice_for(&mixed).expect("gentle repeat after the poll");
+    assert_eq!(code, "repeat_calls");
+    assert!(reason.contains("Grep") && reason.contains("3"), "{reason}");
+
+    // Failed polls count like any call: three identical failed waits are activity without progress.
+    let mut failed = Vec::new();
+    for n in 0..3 {
+        let id = format!("fw-{n}");
+        let seq = 1 + n * 4;
+        failed.extend(call(
+            seq,
+            &format!("1{n}"),
+            &id,
+            "orbyn_thread_wait",
+            "{\"thread_id\":\"w2\",\"seconds\":40}",
+        ));
+        failed.push(outcome(seq + 3, &format!("2{n}"), &id, "failure"));
+    }
+    let scan = scan_progress(&failed);
+    assert_eq!(scan.repeat_streak, 3);
+    assert_eq!(scan.repeat_peak, 3);
+    let (code, reason) = notice_for(&failed).expect("failed polls count");
+    assert_eq!(code, "repeat_calls");
+    assert!(
+        reason.contains("orbyn_thread_wait") && reason.contains("3"),
+        "{reason}"
+    );
+    // A failed poll with different arguments starts a new chain.
+    failed.extend(call(
+        13,
+        "30",
+        "fw-b",
+        "orbyn_thread_wait",
+        "{\"thread_id\":\"w2\",\"seconds\":20}",
+    ));
+    failed.push(outcome(16, "31", "fw-b", "failure"));
+    assert_eq!(scan_progress(&failed).repeat_streak, 1);
+    assert!(notice_for(&failed).is_none());
+
+    // A poll with no reported outcome is not proven successful and counts conservatively.
+    let mut unconfirmed = Vec::new();
+    for n in 0..3 {
+        let seq = 1 + n * 3;
+        unconfirmed.extend(call(
+            seq,
+            &format!("3{n}"),
+            &format!("u-{n}"),
+            "orbyn_preview_wait_for",
+            "{\"tab_id\":\"t1\",\"selector\":\"#done\"}",
+        ));
+    }
+    let scan = scan_progress(&unconfirmed);
+    assert_eq!(scan.repeat_streak, 3);
+    assert!(notice_for(&unconfirmed).is_some());
+}

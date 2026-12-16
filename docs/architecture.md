@@ -3820,10 +3820,20 @@ blocked-by, owner, per-attempt history and a verification reading (`verified`, `
 `stale`, `failed`, `unknown`, `not_required`); jobs fold `background.task.*` from the selected
 thread and its known worker threads and attach to a worker only by the reporting thread. The
 Chief plan and each worker's local to-dos stay separate. Notices coalesce verification states
-with progress-based quiet/stall and repeated-call detection: the thresholds are configurable
-(`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), repeated identical normalized calls
-are activity without progress, declared waits, active checks, approvals and running background
-jobs are excluded, and nothing is cancelled or retried on elapsed time. Three further notices
+with progress-based quiet/stall and repeated-call detection: the quiet/stall thresholds are
+configurable (`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), declared waits, active
+checks, approvals and running background jobs are excluded, and nothing is cancelled or retried on
+elapsed time. Repeated-call detection uses the tool name plus its full canonical arguments as
+identity and reports a current run once as the Chief-facing `repeat_calls` notice, escalating at 3,
+5 and 8 consecutive identical calls (gentle, repeated, loop warning) with the count and tool named
+in its detail; Orbyn has no engine prompt injection, so this is a notice rather than an injected
+reminder and it mirrors the pinned DeepSeek `repeat-tool-reminder` thresholds `[3, 5, 8]`. A
+different tool or arguments resets the run. A successful Orbyn polling call — `orbyn_thread_wait`,
+`orbyn_preview_wait_for`, `orbyn_task_status`, `orbyn_preview_status`,
+`orbyn_pending_requests` or `orbyn_queue_list`, bare or behind an MCP server prefix such as
+`mcp__orbyn_engineering__` — ends the run without counting, and neither the call nor its outcome
+marks progress; a failed call or a poll with no reported `tool.outcome` counts like any other call.
+Repeated calls remain activity without progress. Three further notices
 cover Chief monitoring without changing state: `write_overlap` compares declared write scopes
 (brief files, granted write leases, channel owned paths) and observed changed files across live
 writers, skipping reviewers and shared reads and proposing one owner or a path split;
@@ -3849,8 +3859,28 @@ time for concurrent-edit checks, not a Git revision), `candidate_revision` (a re
 head) and `acceptance_checks` (configured project checks for a check step). Jobs carry the
 reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
 preview; a recorded log path makes output available without keeping raw output. A handoff
-carries `attempt_id`. Explicit selected deliverables are not modelled yet: no store records a
-person's final-file selection, so the view does not invent one. Context-source rows: the view
+carries `attempt_id`. Explicit deliverables (plan P1, design frame `crew-deliverables`): migration
+131 adds `crew_deliverables`, unique per `(parent_thread_id, path)`, storing the producing task and
+attempt, bot id, candidate revision (writer head for a goal work attempt, or the checked commit for
+another finished Crew task), sha256 digest, size, selector and selected time; file contents are
+never stored or returned. The Person/local-only route `POST /api/crew/threads/{id}/session/deliverables`
+presents one file and `POST /api/crew/threads/{id}/session/deliverables/remove` removes it;
+`crew_delegate(action="present", goal_id, step_id, path)` is the thin Chief command over the same
+validation and storage. A path must be workspace-relative (no leading slash, drive, tilde,
+backslash, `.`/`..`, glob, `.git`, control character), resolve inside the parent conversation's
+checkout with no symlink escape, exist as a regular file no larger than 64 MiB, and be an observed
+changed file of the task (kept `run_file_changes` for its engine run) or inside its declared write
+scope (brief write files plus granted/transferred write leases). `ThreadSessionView.deliverables`
+derives each state at read time without writing: `verified` needs both a matching current digest and
+a recorded positive verification for the task and revision (all required downstream check/review
+steps passed with `Verified HEAD <revision>` for a goal work attempt, labelled with their step
+titles; or `crew_evidence` pass rows on the candidate commit for another task, labelled with what
+the check proves); `presented` has a matching digest with no positive verification; `changed` shows
+the recorded digest beside the current digest and size; `missing` means the path is gone; `moved`
+means the path is gone but another observed path of the same task holds the recorded digest
+(`moved_to`); `last_seen_at` is the last recorded observation time (presentation time) for missing
+and moved rows. A read never claims verification without recorded evidence, at most 50 rows are
+kept per conversation, and the selection is capped at 50. Context-source rows: the view
 reads the newest well-formed W4 `context.injection` event for the selected thread (`context`) and
 for each worker thread (`SessionWorker::context`) without merging the two. `SessionContext`
 carries the event time, schema, attempt id, engine, `context_sent`, `after_compaction`, instruction
