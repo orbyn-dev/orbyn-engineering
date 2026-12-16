@@ -1,7 +1,9 @@
 //! Durable direct human-to-bot messages: one row per client message, with the last state a real
 //! acknowledgment moved it to. Text is never stored here.
 
-use orbyn_contracts::{DirectBotAction, DirectBotMessage, DirectBotMessageStatus};
+use orbyn_contracts::{
+    DirectBotAction, DirectBotAttachment, DirectBotMessage, DirectBotMessageStatus,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::Store;
@@ -75,7 +77,11 @@ fn parse_status(raw: &str) -> rusqlite::Result<DirectBotMessageStatus> {
 fn row(row: &Row<'_>) -> rusqlite::Result<DirectBotMessage> {
     let action: String = row.get("action")?;
     let status: String = row.get("status")?;
+    let attachments_raw: String = row.get("attachments")?;
+    let attachments: Vec<DirectBotAttachment> =
+        serde_json::from_str(&attachments_raw).unwrap_or_default();
     Ok(DirectBotMessage {
+        attachments,
         id: row.get("id")?,
         thread_id: row.get("parent_thread_id")?,
         project_id: row.get("project_id")?,
@@ -92,7 +98,7 @@ fn row(row: &Row<'_>) -> rusqlite::Result<DirectBotMessage> {
     })
 }
 
-const COLUMNS: &str = "id, parent_thread_id, project_id, bot_id, client_message_id, action, status, task_id, worker_thread_id, reason, created_at, updated_at";
+const COLUMNS: &str = "id, parent_thread_id, project_id, bot_id, client_message_id, action, status, task_id, worker_thread_id, reason, created_at, updated_at, attachments";
 
 fn read_one(conn: &Connection, id: &str) -> Result<DirectBotMessage> {
     conn.query_row(
@@ -130,6 +136,18 @@ impl Store {
         &self,
         input: NewDirectBotMessage<'_>,
     ) -> Result<(DirectBotMessage, bool)> {
+        self.begin_direct_bot_message_with_attachments(input, &[])
+    }
+
+    /// As [`begin_direct_bot_message`], recording the attachment snapshot the message carries. A
+    /// declined record retried with the same client id takes the retry's new snapshot; every queued
+    /// or later record replays its original snapshot and is never dispatched again.
+    pub fn begin_direct_bot_message_with_attachments(
+        &self,
+        input: NewDirectBotMessage<'_>,
+        attachments: &[DirectBotAttachment],
+    ) -> Result<(DirectBotMessage, bool)> {
+        let attachments_raw = serde_json::to_string(attachments)?;
         self.commit(|tx, _| {
             if let Some(existing) =
                 read_by_client(tx, input.thread_id, input.bot_id, input.client_message_id)?
@@ -141,9 +159,14 @@ impl Store {
                 tx.execute(
                     "UPDATE crew_direct_messages
                      SET action = ?2, status = 'queued', task_id = NULL, worker_thread_id = NULL,
-                         reason = NULL, updated_at = ?3
+                         reason = NULL, attachments = ?4, updated_at = ?3
                      WHERE id = ?1",
-                    params![existing.id, action_name(input.action), stamp],
+                    params![
+                        existing.id,
+                        action_name(input.action),
+                        stamp,
+                        attachments_raw
+                    ],
                 )?;
                 return Ok((read_one(tx, &existing.id)?, false));
             }
@@ -152,8 +175,8 @@ impl Store {
             tx.execute(
                 "INSERT INTO crew_direct_messages
                  (id, parent_thread_id, project_id, bot_id, client_message_id, action, status,
-                  task_id, worker_thread_id, reason, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', NULL, NULL, NULL, ?7, ?7)",
+                  task_id, worker_thread_id, reason, created_at, updated_at, attachments)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', NULL, NULL, NULL, ?7, ?7, ?8)",
                 params![
                     id,
                     input.thread_id,
@@ -162,10 +185,27 @@ impl Store {
                     input.client_message_id,
                     action_name(input.action),
                     stamp,
+                    attachments_raw,
                 ],
             )?;
             Ok((read_one(tx, &id)?, false))
         })
+    }
+
+    /// The newest direct message that was dispatched with `task_id` (a bot queue item the worker
+    /// launch is about to run), if any. Ordinary Crew tasks have no row and read `None`.
+    pub fn direct_bot_message_for_task(&self, task_id: &str) -> Result<Option<DirectBotMessage>> {
+        let conn = self.reader();
+        Ok(conn
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM crew_direct_messages
+                     WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                ),
+                params![task_id],
+                row,
+            )
+            .optional()?)
     }
 
     /// Moves one message to the state its real acknowledgment reported.

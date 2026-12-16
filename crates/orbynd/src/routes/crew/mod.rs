@@ -320,6 +320,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_continuity::reads())
         .merge(super::crew_selection::reads())
         .merge(super::crew_tool_groups::reads())
+        .merge(super::crew_direct_attachments::reads())
         .merge(writes)
         .merge(super::crew_backtest::reads())
         .merge(super::crew_tasks::routes())

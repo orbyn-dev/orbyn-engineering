@@ -3947,10 +3947,32 @@ eligible persisted session. One durable message id is kept per `(thread, bot, cl
 retries replay it and only a declined record may be retried. Its state moves from `queued` to
 `accepted` when the bot slot is granted and `delivered` when the worker run is admitted, or to
 `declined`/`uncertain` with a reason from the real refusal; `crew_direct_messages` stores the
-identity, target and state but never the message text. Attachments and task-specific replies
-are declined explicitly until the bot prompt can carry them, and the command accepts no
-permission, model or lease override. `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
-reads the newest 100 records; viewing history launches nothing.
+identity, target and state but never the message text; migration 139 adds the attachment
+snapshot (ids, names, mime types, sizes and kinds only — never bytes or paths), kept on queued,
+edited, removed, declined and delivered rows. Task-specific replies are declined explicitly, and
+the command accepts no permission, model or lease override.
+`GET /api/crew/threads/{id}/bots/{bot_id}/messages` reads the newest 100 records; viewing history
+launches nothing.
+
+**Direct-message attachments are honest about the target.** `DirectBotMessageRequest.attachment_ids`
+names ready attachments of the parent thread (upload and photo conversion stay the existing
+`POST /api/threads/{id}/attachments` routes); unknown, other-thread or other-project ids are
+refused before any record is created with `That attachment is not ready.` A direct message carries
+at most 10 attachments, images up to 10 MiB, other files up to 50 MiB and 80 MiB in total, refused
+before enqueue with `422 attachment_limit`. `GET /api/crew/threads/{id}/bots/{bot_id}/attachments`
+(`Local`) reports the real target capabilities: every engine takes files as readable paths, and
+images are accepted only where the engine truly takes image input (Codex's native local images and
+the `pi`/`cursor`/`muse` host attachment families, and only when the selected model's reported
+input modalities do not exclude `image`); other engines list only `file` with a plain reason, and
+an image sent to them is refused `422 unsupported_attachment_kind` before enqueue. A steer is
+text-only and refuses attachments `422 attachments_unsupported`. At worker launch the durable
+message (looked up by the queue item's task id, so an edit, removal, restart or retry follows the
+real row) builds a bounded, escaped `<crew_attachments trust="data">` block appended to the worker
+prompt: text within 1 MiB becomes a masked copy under `<data>/crew/worker-attachments/<task>/`,
+binary and image files keep their stored path, the person's upload is never rewritten, missing
+files are named unavailable, and native image paths are also handed to the run for engines that
+take them. Removing the queued message releases its attachments; switching recipients never moves
+or rewrites an attachment.
 
 **Queued direct messages are editable and removable before they start.** A waiting `queued`
 message keeps its prompt in the bot drain's FIFO; `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
