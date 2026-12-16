@@ -19,6 +19,7 @@ use crate::crew::profile::ProjectCrewStore;
 use crate::error::{CoreError, Result};
 use crate::util::{now, parse_time, unix_now};
 
+mod context;
 mod fields;
 mod jobs;
 mod monitor;
@@ -29,6 +30,7 @@ mod tasks;
 mod workers;
 mod writes;
 
+use context::latest_context;
 use fields::{annotate_workers, environment, goal_acceptance, task_facts};
 use jobs::session_jobs;
 #[allow(unused_imports)]
@@ -159,6 +161,7 @@ impl Core {
                 failure_event_id: None,
                 verified_result: None,
                 candidate_revision: None,
+                context: None,
             });
         }
         if let Some(goal) = &goal {
@@ -224,6 +227,7 @@ impl Core {
                     failure_event_id: None,
                     verified_result: None,
                     candidate_revision: None,
+                    context: None,
                 });
             }
         }
@@ -451,6 +455,12 @@ impl Core {
             project_id: thread.project_id.clone(),
             generated_at: now(),
             goal_acceptance: goal_acceptance(goal.as_ref()),
+            context: latest_context(
+                events_by_thread
+                    .get(thread_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+            ),
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,

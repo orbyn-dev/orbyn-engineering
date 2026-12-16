@@ -165,6 +165,26 @@ async fn overlapping_live_writers_and_a_lost_worker_plan_raise_notices() {
             value: json!({ "compactionId": "cmp-1" }),
         },
     );
+    // W4's context-injection record on the same worker: metadata rows only.
+    append(
+        &w,
+        &worker_controls,
+        &AgUiEvent::Custom {
+            name: "context.injection".into(),
+            value: json!({
+                "schema": 1,
+                "attempt": controls,
+                "engine": "alpha",
+                "context_sent": true,
+                "after_compaction": false,
+                "sources": [
+                    { "kind": "instruction", "name": "AGENTS.md", "origin": "repo", "version": "abc", "bytes": 12, "evidence": "included_by_orbyn" },
+                    { "kind": "provider", "name": "provider_context", "origin": "alpha", "evidence": "unknown" }
+                ],
+                "instructions": { "state": "complete", "complete": true, "omitted": [] }
+            }),
+        },
+    );
     append(
         &w,
         &worker_controls,
@@ -188,6 +208,49 @@ async fn overlapping_live_writers_and_a_lost_worker_plan_raise_notices() {
         "three live workers: {:?}",
         view.workers
     );
+    let u2 = view
+        .workers
+        .iter()
+        .find(|worker| worker.bot_id == "U2")
+        .expect("U2 is a worker");
+    assert_eq!(u2.plan.len(), 3, "U2 keeps its own local to-dos");
+    assert_eq!(u2.plan[0].text, "Check focus order");
+    assert_eq!(u2.plan[0].status.as_deref(), Some("in_progress"));
+    assert_eq!(u2.plan_revision, Some(1));
+    assert!(u2.plan_updated_at.is_some());
+    assert!(u2.failure_event_id.is_none());
+    assert!(u2.approval_id.is_none() && u2.question_id.is_none());
+    let context = u2.context.as_ref().expect("U2 context sources");
+    assert_eq!(context.attempt_id.as_deref(), Some(controls.as_str()));
+    assert_eq!(context.engine.as_deref(), Some("alpha"));
+    assert!(context.context_sent);
+    assert!(context.instructions_complete);
+    assert_eq!(context.sources.len(), 2);
+    assert_eq!(context.sources[0].name, "AGENTS.md");
+    assert_eq!(context.sources[0].evidence, "included_by_orbyn");
+    assert_eq!(context.sources[1].kind, "provider");
+    assert_eq!(context.sources[1].evidence, "unknown");
+    // The selected thread and the other worker did not make an injection record.
+    assert!(view.context.is_none());
+    let u3 = view
+        .workers
+        .iter()
+        .find(|worker| worker.bot_id == "U3")
+        .unwrap();
+    assert!(u3.context.is_none());
+    let controls_task = view
+        .shared_tasks
+        .iter()
+        .find(|task| task.id == "T-controls")
+        .unwrap();
+    assert_eq!(controls_task.brief.as_deref(), Some("Work u2."));
+    assert_eq!(
+        controls_task.write_scope,
+        vec!["src/controls/**".to_owned()]
+    );
+    assert_eq!(controls_task.planned_role.as_deref(), Some("Builder"));
+    assert!(controls_task.planned_owner.is_none());
+    assert!(controls_task.task_revision.is_some());
     // F3: exactly one competing-write notice, between the two writers; the read-only attempt
     // is not treated as a competing writer.
     let overlaps: Vec<_> = view

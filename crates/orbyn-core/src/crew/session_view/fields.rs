@@ -8,6 +8,7 @@ use orbyn_contracts::{
     QuestionState, SessionEnvironment, SessionWorker, Thread, ThreadEvent,
 };
 
+use super::context::latest_context;
 use super::motion::{attempt_number, elapsed_secs, verified_candidates, worker_motion};
 use crate::app::Core;
 
@@ -112,6 +113,7 @@ pub(super) fn annotate_workers(
             worker.plan_revision = motion.plan_revision;
             worker.plan_updated_at = motion.plan_updated_at;
             worker.failure_event_id = motion.failure_event_id;
+            worker.context = latest_context(thread_events);
             worker.last_known_at = worker.last_activity_at.clone();
             worker.approval_id = core
                 .store
