@@ -1,16 +1,10 @@
 /** Addressed attachments for one direct recipient's draft: key, metadata, restored chips and validation helpers. */
+import type { DirectBotAttachment } from "../../../../../generated/DirectBotAttachment";
 import type { ShownAttachment } from "../../../composer/attachments/AttachmentStrip";
 import type { DirectRecipient } from "../directModel";
 
-export interface DirectAttachmentMeta {
-  id: string;
-  name: string;
-  mime: string;
-  /** Bytes; 0 when the service did not report a size. */
-  size: number;
-  /** W2's kind snapshot; absent for metadata restored from older local drafts (derived from mime). */
-  kind?: "file" | "image";
-}
+/** W2's generated attachment snapshot is the one metadata shape for drafts, rows and failures. */
+export type DirectAttachmentMeta = DirectBotAttachment;
 
 /** Project + parent thread + recipient + target bot: switching recipient or bot never moves an attachment. */
 export function directAttachmentKey(input: { projectId: string; parentThreadId: string; recipient: DirectRecipient; botId: string }): string {
@@ -62,13 +56,3 @@ export function restoreShownAttachments(metas: readonly DirectAttachmentMeta[]):
   return metas.map(restoreShownAttachment);
 }
 
-/** Exposes a W2-shape attachment (e.g. from a bot row) as metadata without trusting extra fields. */
-export function attachmentMetaFromWire(raw: { id: string; name: string; mime?: string | null; size?: number | null; kind?: "file" | "image" | null }): DirectAttachmentMeta {
-  return {
-    id: raw.id,
-    name: raw.name,
-    mime: raw.mime ?? "",
-    size: typeof raw.size === "number" && Number.isFinite(raw.size) ? raw.size : 0,
-    ...(raw.kind === "file" || raw.kind === "image" ? { kind: raw.kind } : {}),
-  };
-}

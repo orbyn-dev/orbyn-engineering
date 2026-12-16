@@ -57,6 +57,7 @@ function messageFor(body: PostRecord["body"], status: DirectBotMessageStatus, re
     client_message_id: body.client_message_id,
     action: body.action,
     status,
+    attachments: [],
     task_id: null,
     worker_thread_id: null,
     reason,
@@ -237,7 +238,7 @@ const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 
     it("refuses an unsupported kind before uploading, using W2's server reason verbatim, and preserves text and existing chips", async () => {
       const user = userEvent.setup();
-      const reason = "This bot's engine can't take image attachments; it receives files as readable paths.";
+      const reason = "This bot's engine can't take image attachments; files are delivered as readable paths.";
       setup({ attachmentCapability: { supported: true, kinds: ["file"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080, reason } });
       await user.type(textbox(), "Text stays");
       await user.upload(attachmentInput(), sized("keyboard-spec.png", "image/png", 245_760));
@@ -352,5 +353,21 @@ const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
       expect(screen.getByRole("button", { name: "Remove keyboard-spec.png" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Remove keyboard-spec.png" }));
       expect(getDirectAttachments(attachmentKey)).toEqual([]);
+    });
+
+    it("keeps attachments off the text-only Steer, shows W2's refusal and lets Queue carry them", async () => {
+      const user = userEvent.setup();
+      setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
+      await user.type(textbox(), "Queue this with the image.");
+      await user.upload(attachmentInput(), sized("keyboard-focus.png", "image/png", 245_760));
+      expect(await screen.findByText("keyboard-focus.png")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Steer U2" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Queue for U2" })).toBeEnabled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Attachments can't ride a steer. Send or queue the message instead.");
+      expect(posts).toHaveLength(0);
+      await user.click(screen.getByRole("button", { name: "Queue for U2" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]!.body).toMatchObject({ action: "queue", text: "Queue this with the image.", attachment_ids: ["att-1"] });
+      await waitFor(() => expect(screen.queryByText("keyboard-focus.png")).toBeNull());
     });
   });

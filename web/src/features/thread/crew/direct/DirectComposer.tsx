@@ -10,7 +10,7 @@ import { Button } from "../../../../ui/controls";
 import { AttachFilesButton } from "../../composer/attachments/AttachFilesButton";
 import { editDirectBotMessage, postDirectBotMessage, removeDirectBotMessage } from "../session/sessionViewApi";
 import { addToChiefDraft } from "./chiefDraft";
-import { DIRECT_ATTACHMENT_REFUSAL_CODES, directMessageAttachments, type DirectAttachmentCapabilities } from "./attachments/directAttachmentContract";
+import { DIRECT_ATTACHMENT_REFUSAL_CODES, DIRECT_ATTACHMENT_STEER_COPY, directMessageAttachments, type DirectAttachmentCapabilities } from "./attachments/directAttachmentContract";
 import { attachmentIdsOf, sameAttachmentIds, type DirectAttachmentMeta } from "./attachments/directAttachments";
 import { DirectAttachmentArea } from "./attachments/DirectAttachmentArea";
 import { DirectMessageAttachments } from "./attachments/DirectMessageAttachments";
@@ -152,7 +152,6 @@ export function DirectComposer({
       setNotice("The queued message is no longer editable. Your edited text was kept, and your draft was not changed.");
     }
   }, [editingId, effectiveMessages, draftKey]);
-
   const trimmed = draft.trim();
   const chief = recipient === "chief";
   const directReadOnly = model.readOnly && !chief;
@@ -160,7 +159,9 @@ export function DirectComposer({
     ? (trimmed ? "Ask Chief about " + botName : "Ask Chief about history")
     : model.primaryLabel;
   const attachmentsReady = !attach.uploading && !attach.blockReason;
-  const canSubmit = !sending && !offline && (chief || ((trimmed.length > 0 || Boolean(quote)) && model.primary !== null && attachmentsReady));
+  const hasAttachments = attach.attachments.length > 0;
+  const steerBlocked = !chief && model.primary === "steer" && hasAttachments;
+  const canSubmit = !sending && !offline && (chief || ((trimmed.length > 0 || Boolean(quote)) && model.primary !== null && attachmentsReady && !steerBlocked));
   const ariaLabel = chief ? "Ask Chief about " + botName : model.ariaLabel;
   const placeholder = chief ? "Ask Chief about " + botName + "…" : model.placeholder;
   const enterHint = chief
@@ -229,8 +230,7 @@ export function DirectComposer({
         onRefreshBots?.();
         return;
       }
-      // The bot did not take the message. Keep the newer text if the person typed more meanwhile;
-      // a quoted send restores only the typed text and leaves the quote chip beside it for retry.
+      // The bot did not take the message: keep newer text; a quoted send restores typed text and keeps the quote for retry.
       restoreFailedDirectDraft(keyAtSend, text, typedAtSend);
       addDirectFailure(failureStoreKey, {
         key: clientMessageId,
@@ -247,8 +247,7 @@ export function DirectComposer({
     } catch (failure) {
       const api = failure instanceof ApiFailure ? failure : null;
       const message = api ? api.message : "Couldn't reach the Orbyn service.";
-      // W2's pre-enqueue attachment refusals are definitive: the message was not accepted, so the row
-      // reads declined with the server's real reason (never "uncertain"). Anything else keeps the same id.
+      // W2's pre-enqueue attachment refusals are definitive: declined with the server reason, never "uncertain".
       const refused = api !== null && DIRECT_ATTACHMENT_REFUSAL_CODES.includes(api.code);
       restoreFailedDirectDraft(keyAtSend, text, typedAtSend);
       addDirectFailure(failureStoreKey, {
@@ -277,12 +276,13 @@ export function DirectComposer({
     const sentQuote = quote;
     const text = directPromptWithQuote(typed, sentQuote);
     const attachmentIds = attach.ids;
+    if (action === "steer" && hasAttachments) return;
     if (!text.trim() || sending || offline || model.primary === null || attach.uploading || attach.blockReason) return;
     // Reuse a durable id when this exact prompt, action and attachment set was declined or left unanswered.
     const existing = failures.find((entry) => entry.text === text && entry.action === action && entry.retry === "same-id"
       && sameAttachmentIds(entry.attachmentIds ?? [], attachmentIds));
     void runSend(text, action, existing?.clientMessageId ?? newClientMessageId(), existing?.key, typed, attachmentIds, attach.ready);
-  }, [askChief, attach.blockReason, attach.ids, attach.ready, attach.uploading, draft, failures, model.primary, offline, quote, runSend, sending]);
+  }, [askChief, attach.blockReason, attach.ids, attach.ready, attach.uploading, draft, failures, hasAttachments, model.primary, offline, quote, runSend, sending]);
 
   const retry = useCallback((failure: DirectFailure) => {
     if (sending || offline) return;
@@ -531,7 +531,7 @@ export function DirectComposer({
           {offlineCopy ? <p className="crew-direct-offline" role="status">{offlineCopy}</p> : null}
           <div className="composer-box crew-direct-box">
             {quote ? <DirectQuoteChip quote={quote} onRemove={() => setQuote(null)} /> : null}
-            <DirectAttachmentArea state={attach} recipient={recipient} />
+            <DirectAttachmentArea state={attach} recipient={recipient} actionAlert={steerBlocked ? DIRECT_ATTACHMENT_STEER_COPY : null} />
             <textarea
               ref={fieldRef}
               aria-label={ariaLabel}
