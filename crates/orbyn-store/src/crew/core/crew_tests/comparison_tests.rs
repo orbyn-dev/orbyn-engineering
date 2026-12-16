@@ -65,6 +65,7 @@ fn comparison(project: &str, id: &str) -> CounterexampleComparison {
             digest: "r".repeat(64),
         }),
         question: Some("Which should happen when #42 is selected?".into()),
+        elapsed_ms: 0,
         schedule: RunnerSchedule {
             id: 2,
             label: "reversed replies".into(),

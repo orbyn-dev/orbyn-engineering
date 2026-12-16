@@ -219,7 +219,8 @@ pair is relevant, no comparison is created.
   and service binary in a disposable data directory. `web/e2e/counterexamples/runner/README.md`
   documents the map and the `.counterexample-build.json` stamp (sha256 of `tree:<git-tree>` and
   `status:<porcelain>`); `variants.mjs` writes and checks both. Each variant observation returns
-  its observed tree identity (commit, custom tree digest, clean flag, binary and UI digests). The
+  its observed tree identity (commit, git tree object id, custom tree digest, clean flag,
+  canonical physical workspace path, binary and UI digests). The
   core requires a frozen non-reserved revision for each candidate, matches the observed commit
   against the base or candidate revision, requires all four observed commits and tree digests to
   be distinct, requires the tree unchanged across repeats and records it per version. A
@@ -275,6 +276,73 @@ pair is relevant, no comparison is created.
   comparison read. The paired card plays both recorded fixes on one timeline with a text
   equivalent and "the difference in words"; when no question is asked it shows the four version
   results and the recorded failing frame instead. Only the Person can answer.
+
+
+## Reality measurement producer (Next-Gen Crew #3361)
+
+Counterexamples can export a settled four-version comparison to Parallel Reality through the
+in-process contract in `orbyn-core`'s `crew::reality::measured` module. The producer is trusted,
+Core-only and never reachable from HTTP, a plugin or a model tool: a caller can only identify an
+existing comparison and Reality run; it can never supply a score, a pass or a runner.
+
+- **Explicit binding.** `Core::crew_counterexample_bind_reality(project, run_id, comparison_id,
+  candidate_map)` binds a settled comparison to one proposed Reality run. The map is an explicit
+  one-to-one mapping from the compared pair's candidate ids to Reality candidate ids; it is never
+  inferred from order or labels, and missing, repeated or swapped entries are refused. The
+  binding freezes the project, Reality run and initiator (`run.created_by`), base commit, fixture
+  digest, scenario id/version/digest, runner identity, schedule, the four observed commits/trees,
+  canonical physical workspaces, and the `a_then_b` merge order. Candidate branches must resolve
+  to the mapped commits; each candidate must descend from the frozen base; the combined commit
+  must descend from A and B and contain a merge commit whose first parent is A and second is B (a
+  later resolution commit is recorded as the combined commit); declared `worktreePath` values
+  must equal the measured canonical workspace. Exactly two Reality candidates are currently
+  supported because the comparison measures one pair; larger runs are refused, not partially
+  imported.
+- **Independent gates.** `Core::crew_counterexample_verify_gates` runs person-configured
+  `GateProfile` commands (no shell; bounded time and output; placeholders limited to frozen ids and
+  paths) in each bound candidate workspace at its exact commit/tree. It checks HEAD, tree and a
+  clean status before and after each command. Existing tests, migration compatibility and security
+  are mandatory; offline compatibility, accessibility, latency, peak memory and custom metrics are
+  optional/required only when the Reality criteria require them. Raw stdout/stderr is never stored:
+  receipts keep the command, exit code, duration and output SHA-256/size. A command failure is
+  recorded as false evidence; a missing receipt blocks import; a changed workspace invalidates the
+  receipt. The verifier is separate from the browser runner and never derives gates from observed
+  frames.
+- **Preparation and import.** `Core::crew_counterexample_prepare_reality_import` re-checks the
+  current scenario, settled comparison, classification, budgets and gate receipts and marks the
+  binding ready with an evidence digest. `CounterexampleMeasurementSource::load` performs no
+  execution or network I/O: it reads the ready binding, comparison, scenario and receipts,
+  recomputes the binding/evidence/measurement digests, verifies the run is still proposed and
+  matches the frozen initiator/base/fixture/criteria/mapping, requires every mapped version to be
+  a repeat-consistent pass or confirmed failure (`attempts = repeats + 1`; pass failures 0;
+  confirmed-failure failures equal attempts; unconfirmed/unstable/incomplete refused), and then
+  `Core::import_reality_measurements` records atomically with actor `core:counterexamples` and
+  evidence `orbyn://counterexample/comparison/<id>@<digest>`. Refused classifications:
+  `preExisting` (baseline broken), `interaction` (combined-only failure; both candidates cannot be
+  reported as safe), `inconclusive` and any unconfirmed repeat. Candidate failures (`investigateA`,
+  `investigateB`, `investigateBoth`) import as failing candidates; a measured failure stays a
+  failure. Missing, deleted or changed gate receipts, moved candidate branches, a cancelled run or
+  an overrun budget leave the run proposed and write no candidate evaluation.
+- **Storage and migration.** Migration **133** (`crew_counterexamples_reality.sql`) adds
+  `crew_counterexample_reality_bindings` and `crew_counterexample_gate_receipts`, separate from
+  Next-Gen migrations 128–131 and Counterexamples migration 132. Bindings are immutable and gated
+  by state/digest; receipts are immutable per candidate with their digest. Binding, gate and
+  readiness transitions append their own audit rows; the Reality importer appends
+  `candidate_evaluated` rows atomically; candidate branches are never merged or moved by import.
+- **Workspace isolation and limits.** The four variant checkouts are person-configured clean
+  physical worktrees from the runner's `--variants` map; the runner reports the canonical real path
+  and the producer checks it is canonical, clean, distinct and (when declared in the Reality run)
+  the candidate's `worktreePath`. The demo executes four frontend trees over a shared service
+  binary; backend-changing candidates and Reality-managed workspace leases remain open.
+- **No UI change.** The existing Reality Compare card (`crew-reality-compare`, Pass 614) renders
+  the imported candidate matrix; this integration adds no screen or control. No design change was
+  needed, and none was invented.
+- **Proof.** The opt-in `reality_e2e` test runs the real browser runner over four built trees, real
+  candidate branches, real independent tests/migration/security commands, then the trusted source
+  and importer; its evidence is written under `web/test-results/counterexamples-reality/e2e.json`
+  and copied to `output/crew-counterexamples/evidence/`. Controlled tests use a real Git repository
+  with real worktrees, refs, merge commits and gate commands, but a deterministic frame double;
+  they are reported separately and never as real browser execution.
 
 ## Crew integration
 
@@ -366,10 +434,11 @@ pair is relevant, no comparison is created.
   row, so its escalation is the escalated finding card plus the Chief thread note); automatic owner
   dispatch on finding creation or on the second failed verification; an Issues fixture in the
   browser runner; mutation-only evidence labelling; and UI for assign/verify/draft/dispatch.
-  Backend-changing variant candidates with distinct service binaries, a production
-  Counterexamples `MeasurementSource` for #3361 (git tree id, run binding, independent gates),
-  making the real four-tree spec part of default CI, and the remaining items in issue #3502 are
-  follow-ups. A standalone decision route from a finding does not exist: a rule is saved only by
+  The trusted Reality producer is Core-only (no Person route for binding, gates or import yet);
+  it currently supports Reality runs with exactly two measured candidates, uses person-configured
+  clean variant worktrees rather than Reality-managed workspace leases, and the real four-tree
+  spec is opt-in. Backend-changing variant candidates with distinct service binaries, making the
+  real four-tree spec part of default CI, and the remaining items in issue #3502 are follow-ups. A standalone decision route from a finding does not exist: a rule is saved only by
   choosing a fix in an accepted comparison, and accept-both records no rule. Finding creation, run
   settlement and the four thread-event writes are separate transactions (a crash between them can
   leave a failed run without its card); scenario-run, finding and comparison lists are bounded

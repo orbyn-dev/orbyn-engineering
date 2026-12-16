@@ -31,7 +31,12 @@ question?: string,
 /**
  * The known check replayed against base, A, B and combined.
  */
-schedule: RunnerSchedule, candidates: Array<ComparisonCandidate>, pairSelection: ComparisonPairSelection, 
+schedule: RunnerSchedule, 
+/**
+ * Wall time the four-version execution took, measured by the core (milliseconds). A
+ * trusted comparison exports this to Reality inside its time budget.
+ */
+elapsedMs: number, candidates: Array<ComparisonCandidate>, pairSelection: ComparisonPairSelection, 
 /**
  * Base, A, B and combined, in that order, once the schedule ran.
  */

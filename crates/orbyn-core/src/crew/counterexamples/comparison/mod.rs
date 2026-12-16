@@ -8,6 +8,7 @@
 //! comparison, and an incomplete four-version observation is inconclusive, never a pass.
 
 mod decide;
+mod observed;
 mod run;
 mod support;
 #[cfg(test)]
@@ -315,6 +316,7 @@ impl Core {
             runner: Some(expected.clone()),
             question: None,
             schedule: wire_schedule(&schedule),
+            elapsed_ms: 0,
             candidates: candidates.clone(),
             pair_selection: support::wire_pair_selection(&selection, &executed),
             versions: Vec::new(),

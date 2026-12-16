@@ -15,7 +15,7 @@
 // tree and advertises supportsVariants:false, so the core refuses comparisons through it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
@@ -85,7 +85,7 @@ function treeState(root) {
   const tree = git(root, ["rev-parse", "HEAD^{tree}"]);
   const status = git(root, ["status", "--porcelain"]);
   if (!commit || !tree || status === null) return null;
-  return { commit, treeDigest: sha256(`tree:${tree}\nstatus:${status}`), clean: status === "" };
+  return { commit, tree, treeDigest: sha256(`tree:${tree}\nstatus:${status}`), clean: status === "" };
 }
 
 function buildStamp(ui) {
@@ -116,6 +116,7 @@ function loadVariants() {
         throw new Error(`incomplete ${slot}`);
       }
       const root = resolve(entry.root);
+      const workspace = realpathSync(root);
       const binary = resolve(entry.orbynd);
       const ui = resolve(entry.ui);
       const state = treeState(root);
@@ -130,10 +131,10 @@ function loadVariants() {
           throw new Error(`commit does not match the tree for ${slot}`);
         }
       }
-      targets[slot] = { slot, root, binary, ui, commit: state.commit, treeDigest: state.treeDigest };
+      targets[slot] = { slot, root, workspace, binary, ui, commit: state.commit, tree: state.tree, treeDigest: state.treeDigest };
     }
-    if (new Set(SLOTS.map((slot) => targets[slot].root)).size !== SLOTS.length) {
-      throw new Error("variant roots must be distinct");
+    if (new Set(SLOTS.map((slot) => targets[slot].workspace)).size !== SLOTS.length) {
+      throw new Error("variant checkouts must be distinct physical workspaces");
     }
     if (new Set(SLOTS.map((slot) => targets[slot].commit)).size !== SLOTS.length) {
       throw new Error("base, A, B and combined must be distinct commits");
@@ -223,6 +224,15 @@ function inspectVariant(slot, variant) {
   if (!stamp || stamp.treeDigest !== state.treeDigest) {
     return { error: "The candidate build does not match its current tree." };
   }
+  let workspace;
+  try {
+    workspace = realpathSync(target.root);
+  } catch {
+    return { error: "The candidate workspace could not be resolved." };
+  }
+  if (!workspace || workspace !== target.workspace) {
+    return { error: "The candidate workspace no longer matches the configured checkout." };
+  }
   let binaryDigest;
   let uiDigest;
   try {
@@ -240,7 +250,15 @@ function inspectVariant(slot, variant) {
     }
   }
   return {
-    tree: { commit: state.commit, treeDigest: state.treeDigest, clean: true, binaryDigest, uiDigest },
+    tree: {
+      commit: state.commit,
+      tree: state.tree,
+      treeDigest: state.treeDigest,
+      clean: true,
+      workspace,
+      binaryDigest,
+      uiDigest,
+    },
     target,
   };
 }
@@ -317,7 +335,9 @@ if (variant) {
     response.durationMs = Date.now() - started;
   } else if (
     after.tree.commit !== variant.commit ||
+    after.tree.tree !== variant.tree ||
     after.tree.treeDigest !== variant.treeDigest ||
+    after.tree.workspace !== variant.workspace ||
     after.tree.binaryDigest !== variant.binaryDigest ||
     after.tree.uiDigest !== variant.uiDigest
   ) {

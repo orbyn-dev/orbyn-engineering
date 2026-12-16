@@ -11,6 +11,12 @@ export type RunnerTree = {
  */
 commit: string, 
 /**
+ * Git tree object id (`git rev-parse HEAD^{tree}`) of the observed checkout. The custom
+ * `tree_digest` below hashes this tree plus uncommitted state; Reality's trusted importer
+ * checks the git object id against the candidate commit, so both are recorded.
+ */
+tree: string, 
+/**
  * SHA-256 of the tracked tree plus any uncommitted state; clean trees hash the commit tree.
  */
 treeDigest: string, 
@@ -18,6 +24,11 @@ treeDigest: string,
  * False when the checkout had uncommitted changes; variant runs must be clean.
  */
 clean: boolean, 
+/**
+ * Canonical real path of the physical variant checkout this observation ran in. This is
+ * the isolation receipt: four distinct clean checkouts on disk, not a display label.
+ */
+workspace: string, 
 /**
  * SHA-256 of the service binary used to execute this variant.
  */

@@ -29,6 +29,7 @@ use super::super::runner::{RunnerFailure, ScenarioRunner};
 use super::super::runtime::convert::{
     engine_sample, wire_confidence, wire_outcome, wire_sample, wire_schedule, wire_violation,
 };
+use super::observed::validate_observed_tree;
 use super::support;
 use crate::app::Core;
 use crate::error::Result;
@@ -138,62 +139,6 @@ async fn observe_variant(
     })
 }
 
-/// A variant-aware runner must identify the clean tree it executed and prove it is the frozen
-/// base or candidate revision. A missing, dirty or mismatched tree is inconclusive, never a pass.
-fn validate_observed_tree(
-    variant: &RunnerVariant,
-    observed: Option<&RunnerTree>,
-) -> std::result::Result<RunnerTree, RunnerFailure> {
-    let Some(tree) = observed else {
-        return Err(RunnerFailure {
-            reason: "The runner did not identify the candidate tree it observed.".into(),
-            timed_out: false,
-        });
-    };
-    if !tree.clean {
-        return Err(RunnerFailure {
-            reason: "The runner observed a dirty candidate tree.".into(),
-            timed_out: false,
-        });
-    }
-    if tree.commit.trim().is_empty()
-        || tree.tree_digest.trim().is_empty()
-        || tree.binary_digest.trim().is_empty()
-        || tree.ui_digest.trim().is_empty()
-    {
-        return Err(RunnerFailure {
-            reason: "The runner returned an incomplete candidate tree identity.".into(),
-            timed_out: false,
-        });
-    }
-    // Only the base slot is expected to match the frozen base revision: A, B and combined are
-    // their own candidate trees and match their candidate revision (A/B) or are recorded as
-    // observed (combined, an A+B merge with no single frozen candidate revision).
-    if variant.slot == ComparisonVariant::Base
-        && !support::revision_matches(&tree.commit, &variant.base_revision)
-    {
-        return Err(RunnerFailure {
-            reason: "The observed base tree does not match the frozen base revision.".into(),
-            timed_out: false,
-        });
-    }
-    let candidate_revision = match variant.slot {
-        ComparisonVariant::A => variant.a.revision.as_deref(),
-        ComparisonVariant::B => variant.b.revision.as_deref(),
-        ComparisonVariant::Base | ComparisonVariant::Combined => None,
-    };
-    if let Some(expected) = candidate_revision
-        && !support::revision_matches(&tree.commit, expected)
-    {
-        return Err(RunnerFailure {
-            reason: "The observed candidate tree does not match the frozen candidate revision."
-                .into(),
-            timed_out: false,
-        });
-    }
-    Ok(tree.clone())
-}
-
 fn single_timeout(now: Instant, deadline: Instant) -> u64 {
     let remaining = deadline.saturating_duration_since(now).as_millis();
     let capped = remaining.min(u128::from(MAX_SINGLE_MS)) as u64;
@@ -209,7 +154,8 @@ impl Core {
         record: CounterexampleComparison,
         plan: ComparisonPlan,
     ) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_millis(plan.budget_ms);
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(plan.budget_ms);
         let (_cancel_tx, cancel) = watch::channel(false);
         let labels = support::version_labels(&plan.a, &plan.b);
         let slots = [
@@ -374,6 +320,19 @@ impl Core {
                         .iter()
                         .any(|tree| !digests.insert(tree.tree_digest.as_str())))
         };
+        // Distinct physical workspaces are part of the isolation claim; two slots sharing one
+        // worktree cannot be four independent variant observations.
+        let duplicate_workspaces = {
+            let trees: Vec<&RunnerTree> = versions
+                .iter()
+                .filter_map(|version| version.observed_tree.as_ref())
+                .collect();
+            let mut workspaces = std::collections::HashSet::new();
+            trees.len() == 4
+                && trees
+                    .iter()
+                    .any(|tree| !workspaces.insert(tree.workspace.trim()))
+        };
         let mut next = record;
         next.versions = versions;
         if !scenario_current || !trusted {
@@ -386,8 +345,10 @@ impl Core {
             next.error = Some(reason.into());
             let digest = support::comparison_digest(&next);
             next.digest = digest;
-        } else if failed.is_some() || !complete || duplicate_trees {
-            let reason = if duplicate_trees {
+        } else if failed.is_some() || !complete || duplicate_trees || duplicate_workspaces {
+            let reason = if duplicate_workspaces {
+                "The runner observed duplicate variant workspaces; base, A, B and combined must be distinct.".into()
+            } else if duplicate_trees {
                 "The runner observed duplicate variant trees; base, A, B and combined must be distinct.".into()
             } else {
                 failed.unwrap_or_else(|| "The four versions were not all observed.".into())
@@ -486,6 +447,7 @@ impl Core {
             let digest = support::comparison_digest(&next);
             next.digest = digest;
         }
+        next.elapsed_ms = started.elapsed().as_millis().max(1) as u64;
         let project = next.project_id.clone();
         let id = next.id.clone();
         let settled = self.store.counterexample_transition_comparison(

@@ -29,9 +29,10 @@ The person-configured map names four clean checkouts, their built UIs and the se
 ```
 
 Rules enforced before a comparison starts: every checkout is clean; base, A, B and combined are
-four distinct commits and four distinct trees; `commit`, when present, equals the checkout HEAD;
-the binary exists; each UI has `index.html` and `.counterexample-build.json`; and the stamp's
-`treeDigest` equals the checkout's current tree digest. The build stamp formula is:
+four distinct commits, four distinct trees and four distinct canonical physical workspaces;
+`commit`, when present, equals the checkout HEAD; the binary exists; each UI has `index.html` and
+`.counterexample-build.json`; and the stamp's `treeDigest` equals the checkout's current tree
+digest. The build stamp formula is:
 
 ```
 treeDigest = sha256("tree:" + `git rev-parse HEAD^{tree}` + "\nstatus:" + `git status --porcelain`)
@@ -60,9 +61,12 @@ ORBYN_BIN=/abs/orbynd ORBYN_COUNTEREXAMPLES_VARIANTS=/abs/variants.json ORBYN_E2
 ```
 
 The spec is skipped unless `ORBYN_COUNTEREXAMPLES_VARIANTS` is set; default CI runs the
-single-tree discovery, fixture and clean-runner specs. The observed tree digest is a custom
-digest over the git tree id and status; the git tree id itself is available from `git rev-parse
-<commit>^{tree}` for the Reality importer.
+single-tree discovery, fixture and clean-runner specs. Each variant observation returns
+`observedTree { commit, tree, treeDigest, clean, workspace, binaryDigest, uiDigest }`: `tree` is
+the git tree object id (`git rev-parse <commit>^{tree}`), `treeDigest` is the custom SHA-256 over
+the tree id and porcelain status, and `workspace` is the canonical real checkout path (the
+isolation receipt). Reality's trusted importer checks `tree` against the candidate commit and uses
+`workspace` as the candidate's isolated workspace id.
 
 ## Trust boundary
 

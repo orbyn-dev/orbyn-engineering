@@ -309,8 +309,8 @@ async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisi
     let scenario = create(&core, &project);
     core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::TwoValidFixes)));
     let mut body = start_body(&scenario);
-    body.candidates[0].revision = Some("a-commit".into());
-    body.candidates[1].revision = Some("b-commit".into());
+    body.candidates[0].revision = Some(A_COMMIT.into());
+    body.candidates[1].revision = Some(B_COMMIT.into());
     let started = core
         .crew_counterexample_compare_start(&project, body)
         .await
@@ -324,6 +324,10 @@ async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisi
         .map(|version| {
             let tree = version.observed_tree.as_ref().expect("an observed tree");
             assert!(tree.clean);
+            assert_eq!(tree.commit.len(), 40);
+            assert_eq!(tree.tree.len(), 40);
+            assert!(tree.tree.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert!(tree.workspace.starts_with("/tmp/cx-workspace/"));
             assert_eq!(tree.tree_digest.len(), 64);
             assert!(
                 tree.tree_digest
@@ -335,10 +339,7 @@ async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisi
             tree.commit.clone()
         })
         .collect();
-    assert_eq!(
-        trees,
-        ["base-commit", "a-commit", "b-commit", "combined-commit"]
-    );
+    assert_eq!(trees, [BASE_COMMIT, A_COMMIT, B_COMMIT, COMBINED_COMMIT]);
     let digests: Vec<&str> = view
         .comparison
         .versions
@@ -348,6 +349,19 @@ async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisi
     assert_eq!(digests.len(), 4);
     assert_eq!(
         digests
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        4
+    );
+    let workspaces: Vec<&str> = view
+        .comparison
+        .versions
+        .iter()
+        .map(|version| version.observed_tree.as_ref().unwrap().workspace.as_str())
+        .collect();
+    assert_eq!(
+        workspaces
             .iter()
             .collect::<std::collections::HashSet<_>>()
             .len(),
@@ -417,7 +431,7 @@ async fn a_candidate_tree_must_match_its_frozen_revision() {
     let scenario = create(&core, &project);
     core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::MismatchedTree)));
     let mut body = start_body(&scenario);
-    body.candidates[0].revision = Some("a-commit".into());
+    body.candidates[0].revision = Some(A_COMMIT.into());
     let started = core
         .crew_counterexample_compare_start(&project, body)
         .await

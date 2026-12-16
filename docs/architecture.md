@@ -3583,7 +3583,7 @@ diff/owned-path expansion, tiered token-cost gating (`Simple <= 400`, `Standard 
 and `DelegateTask` (falling back to the parent thread's profile).
 
 **Counterexamples.** A trusted project can record executable engineering scenarios and run
-bounded counterexample discovery (migration 132, provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130; the final number is coordinated before merge: `crew_counterexample_scenarios`,
+bounded counterexample discovery (migration 132, with integration evidence in migration 133; both provisional; 128 is also claimed by Next-Gen continuity 128–131 and PR #3501's usage stack 128–130; the final numbers are coordinated before merge: `crew_counterexample_scenarios`,
 `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`),
 exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation,
 revision, acceptance and retirement, run start and cancellation, and finding assignment,
@@ -3655,6 +3655,26 @@ hydrated from the Local comparison read; routes are `POST
 .../comparisons/{comparison}` and `POST .../comparisons/{comparison}/decide` (Person,
 enforced, local only, audited `crew.counterexamples.comparison.*`). The full contract is in
 [docs/counterexamples.md](counterexamples.md).
+
+**Counterexamples → Reality measurements.** Migration 133 adds immutable Reality bindings and
+independent gate receipts beside the Counterexamples comparison record. A settled comparison can
+be explicitly bound to a proposed Reality run with a one-to-one candidate map; the binding freezes
+the initiator, base, fixture, scenario, runner, schedule, observed commits/trees, canonical
+physical workspaces and the `a_then_b` merge commit/order, and refuses mismatched refs, workspaces,
+map entries or merge order. A separate verifier runs person-configured tests, migration and
+security commands (plus required offline/accessibility/metric/primary-metric commands) in each
+bound candidate workspace at its exact commit/tree; receipts keep only command, exit status,
+duration and output hash/size. `Core::crew_counterexample_prepare_reality_import` rechecks the
+current scenario, settled repeat-consistent comparison, budgets and receipts and marks the binding
+ready with an evidence digest. The Core-only `CounterexampleMeasurementSource` reads immutable
+records without executing or using the network, recomputes the binding, receipt and measurement
+digests, verifies the run/initiator/criteria/mapping, refuses pre-existing, interaction,
+inconclusive or unconfirmed outcomes, and supplies `Measurements` to the in-process
+`Core::import_reality_measurements` importer (`actor = core:counterexamples`; evidence
+`orbyn://counterexample/comparison/<id>@<digest>`). Exactly two measured candidates are supported;
+import is atomic, leaves the run proposed on any failure, writes no candidate rows on refusal and
+never merges or moves candidate branches. No HTTP route or model tool exposes the binding, gate
+receipts or import; the existing Reality Compare card renders the imported matrix with no new UI.
 
 In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
 `<crew-counterexample trust="data">` section with the latest active scenarios and unresolved
@@ -5328,7 +5348,7 @@ every method, path and which routes need a credential.
 | `GET /api/crew/projects/:id/workspaces`, `POST /api/crew/projects/:id/workspaces/grants`, `DELETE /api/crew/projects/:id/workspaces/grants/:grant_id`, `POST, DELETE /api/crew/projects/:id/workspaces/:workspace_id/takeover`, `DELETE /api/crew/projects/:id/workspaces/:workspace_id` | Independent Crew Workspaces, Fail-Closed Expiring Role Grants & Browser Human Takeover (migration 129, `sql/crew_always_on_and_grants.sql`; read `Local`, writes `Person` + `local_only`, Preview). Assigns isolated browser profiles, disposable DB paths, ephemeral ports, and role memory budgets (`Reviewer` stays strictly read-only); enforces fail-closed expiring role grants (unset = denied, `Reviewer` denied `write`/`deploy_preview`, `Delivery` requires explicit `deploy_preview`, credentials never persisted or exposed to model context, active grants revoked on teardown/cancellation); coordinates in-memory epoch-gated browser human takeover (opaque `lease_id` never in public snapshots, 65s dead-man's switch, pauses automation with `human_takeover_active`, `SecretGuard` blocks eval/screenshots while credentials are in DOM). |
 | `GET /api/crew/projects/:id/briefing`, `POST /api/crew/projects/:id/routines`, `DELETE /api/crew/projects/:id/routines/:routine_id` | Crew Return Briefing & Connected Conditional Routines (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Return Briefing is a pure SQLite aggregation with **0 LLM calls** across decisions, continuity checkpoints, always-on observations, feature health, and paused routine receipts. Conditional routines reject cycles statically via DFS (`makes_loop`), cap runtime hops at `MAX_CHAIN_HOPS = 4`, deduplicate by `(routine_id, source_revision)` over a 7-day receipt window, honour UTC quiet hours, and pause (`paused_for_approval`) before any mutating step without human approval. |
 | `GET /api/crew/projects/:id/maintenance`, `POST /api/crew/projects/:id/maintenance/features`, `POST /api/crew/projects/:id/maintenance/features/:feature_id/watcher` | Autonomous Engineering Maintenance & Continuous Verification (migration 131, `sql/crew_routines_and_maintenance.sql`; read `Local`, writes `Person` + `local_only`, Preview). Tracks feature health `Verified -> AtRisk -> Invalidated -> Restored`, selectively marking only affected watched features `AtRisk`, never treating model confidence as proof (passing revalidation requires `evidence_uri`), capping repair proposals at `max_repair_attempts = 2` per revision with mandatory independent review, and preserving all health state and evidence when a watcher is disabled. |
-| `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migration 130, `sql/crew_reality.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer must supply trusted records before live comparisons are available. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
+| `GET, POST /api/crew/projects/:id/reality`, `POST /api/crew/projects/:id/reality/:run_id/{evaluate,cancel}` | Parallel Reality Testing (migration 130, `sql/crew_reality.sql`; read `Local`, writes `Person` + `local_only`, Preview). The HTTP evaluation route rejects client metrics. Only the in-process `Core::import_reality_measurements` adapter may atomically compare a complete batch against frozen project, base, fixture, branch, tree, isolation, budget and independent gate receipts. The Counterexamples producer supplies trusted records (migration 133 binding, independent gate receipts and the Core-only MeasurementSource); no route can supply a score. `store::crew_reality::evaluate::compare_candidates` leaves ties and unranked trade-offs for a person. Cancellation preserves branches. |
 | `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { startProject, type Service } from "../service";
 
@@ -13,8 +13,10 @@ type Variants = Record<"base" | "a" | "b" | "combined", Variant>;
 
 interface ObservedTree {
   commit: string;
+  tree: string;
   treeDigest: string;
   clean: boolean;
+  workspace: string;
   binaryDigest: string;
   uiDigest: string;
 }
@@ -221,13 +223,18 @@ test.describe("Counterexamples real variant runner", () => {
       if (!tree) return;
       expect(tree.commit).toBe(expectedCommits[index]);
       expect(tree.clean).toBe(true);
+      expect(tree.tree).toMatch(/^[0-9a-f]{40}$/);
       expect(tree.treeDigest).toMatch(/^[0-9a-f]{64}$/);
+      const expectedWorkspace = realpathSync(String(variants[(["base", "a", "b", "combined"] as const)[index] ?? "base"].root));
+      expect(tree.workspace).toBe(expectedWorkspace);
       expect(tree.binaryDigest).toMatch(/^[0-9a-f]{64}$/);
       expect(tree.uiDigest).toMatch(/^[0-9a-f]{64}$/);
     });
     const trees = comparison.versions.map((version) => version.observedTree as ObservedTree);
     expect(new Set(trees.map((tree) => tree.commit)).size).toBe(4);
     expect(new Set(trees.map((tree) => tree.treeDigest)).size).toBe(4);
+    expect(new Set(trees.map((tree) => tree.tree)).size).toBe(4);
+    expect(new Set(trees.map((tree) => tree.workspace)).size).toBe(4);
     // A and B are different built UIs; combined keeps both A and B's resolution.
     expect(trees[1]?.uiDigest).not.toBe(trees[2]?.uiDigest);
     expect(trees[0]?.uiDigest).not.toBe(trees[2]?.uiDigest);

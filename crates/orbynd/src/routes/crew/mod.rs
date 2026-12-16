@@ -40,11 +40,12 @@
 //! holds is the Windows sandbox and the store read.
 
 #[cfg(test)]
+mod counterexample_guards;
 mod guards;
 mod handlers;
 
 #[cfg(test)]
-pub use guards::GUARDS;
+pub use guards::guards;
 
 use axum::Router;
 use axum::extract::{Request, State};

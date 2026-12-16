@@ -14,6 +14,7 @@ mod context_tests;
 #[cfg(test)]
 mod draft_tool_tests;
 mod finding;
+pub mod reality;
 #[cfg(test)]
 mod repair_tests;
 pub mod runner;

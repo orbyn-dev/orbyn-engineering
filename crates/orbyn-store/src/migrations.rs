@@ -138,8 +138,9 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (129, sql!("crew_always_on_and_grants.sql")),
     (130, sql!("crew_reality.sql")),
     (131, sql!("crew_routines_and_maintenance.sql")),
-    // 128–131 are Next-Gen's; 132 is provisional for Counterexamples (`db::migrate` repairs a legacy 128 row).
+    // 128–131 are Next-Gen's; 132–133 are Counterexamples' (`db::migrate` repairs a legacy 128 row).
     (132, sql!("crew_planning/crew_counterexamples.sql")),
+    (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
 ];
 
 // Keep the latest twenty redacted install, update and removal results per engine.

@@ -1,9 +1,7 @@
-//! Counterexamples migration slot 132 (provisional) and legacy/foreign 128 protection.
-//!
-//! 128 is claimed by more than one open stack (Next-Gen continuity 128–131; PR #3501 usage
-//! stack 128–130), so these tests construct each pre-state explicitly instead of assuming the
-//! standalone Counterexamples-only migration list. They must pass both standalone and on an
-//! integrated base.
+//! Counterexamples migrations 132 (records) and 133 (Reality evidence) plus legacy/foreign 128
+//! protection. 128 is claimed by more than one open stack (Next-Gen continuity 128–131; PR #3501
+//! usage 128–130), so each test constructs its pre-state explicitly; they pass standalone and on
+//! an integrated base.
 
 use super::*;
 
@@ -27,23 +25,24 @@ fn has_table(conn: &rusqlite::Connection, name: &str) -> bool {
     .unwrap()
 }
 
-const COUNTEREXAMPLE_TABLES: [&str; 4] = [
+const COUNTEREXAMPLE_TABLES: [&str; 6] = [
     "crew_counterexample_scenarios",
     "crew_counterexample_runs",
     "crew_counterexample_findings",
     "crew_counterexample_comparisons",
+    "crew_counterexample_reality_bindings",
+    "crew_counterexample_gate_receipts",
 ];
 
 #[test]
-fn fresh_database_records_counterexamples_at_provisional_132() {
+fn fresh_database_records_counterexamples_at_132_and_133() {
     let dir = TempDir::new();
     let path = dir.path().join("fresh.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&store);
-    assert_eq!(versions.last(), Some(&132));
+    assert_eq!(versions.last(), Some(&133));
     assert!(versions.contains(&127), "prior migrations apply");
-    // 128 may or may not exist depending on the base: standalone has no 128, while the
-    // Next-Gen (128–131) or usage (128–130) stacks may provide it at integration.
+    assert!(versions.contains(&132) && versions.contains(&133));
     for table in COUNTEREXAMPLE_TABLES {
         assert!(has_table(&store.reader(), table), "{table} exists");
     }
@@ -89,6 +88,10 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
     let repaired = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&repaired);
     assert!(versions.contains(&132), "legacy row is renumbered to 132");
+    assert!(
+        versions.contains(&133),
+        "the integration evidence migration applies at 133"
+    );
     let has_128_migration = migrations::MIGRATIONS
         .iter()
         .any(|(version, _)| *version == 128);
@@ -103,16 +106,16 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
 }
 
 #[test]
-fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132() {
+fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_133() {
     let dir = TempDir::new();
     let path = dir.path().join("nextgen.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
-    assert!(recorded_versions(&store).contains(&132));
+    assert!(recorded_versions(&store).contains(&133));
     drop(store);
     // Rewind to a Next-Gen base database: 1..127 + 128 continuity, no Counterexamples tables.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM schema_migrations WHERE version = 132", [])
+        conn.execute("DELETE FROM schema_migrations WHERE version >= 132", [])
             .unwrap();
         for table in COUNTEREXAMPLE_TABLES {
             conn.execute(&format!("DROP TABLE {table}"), []).unwrap();
@@ -131,7 +134,7 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132() {
     let integrated = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&integrated);
     assert!(versions.contains(&128), "Next-Gen 128 is untouched");
-    assert!(versions.contains(&132), "Counterexamples applies at 132");
+    assert!(versions.contains(&132) && versions.contains(&133));
     assert!(has_table(&integrated.reader(), "crew_worker_checkpoints"));
     for table in COUNTEREXAMPLE_TABLES {
         assert!(has_table(&integrated.reader(), table), "{table} created");
@@ -139,12 +142,12 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132() {
 }
 
 #[test]
-fn usage_128_stack_with_counterexamples_132_keeps_both_and_reopens() {
+fn usage_128_stack_with_counterexamples_132_and_133_keeps_both_and_reopens() {
     let dir = TempDir::new();
     let path = dir.path().join("usage.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     drop(store);
-    // Simulate PR #3501's usage migration at 128 alongside Counterexamples at 132.
+    // Simulate PR #3501's usage migration at 128 alongside Counterexamples at 132–133.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute(
@@ -169,6 +172,10 @@ fn usage_128_stack_with_counterexamples_132_keeps_both_and_reopens() {
             versions.contains(&132),
             "attempt {attempt}: Counterexamples 132 must stay"
         );
+        assert!(
+            versions.contains(&133),
+            "attempt {attempt}: Counterexamples 133 must stay"
+        );
         assert!(has_table(&reopened.reader(), "usage_requests"));
         for table in COUNTEREXAMPLE_TABLES {
             assert!(
@@ -180,15 +187,15 @@ fn usage_128_stack_with_counterexamples_132_keeps_both_and_reopens() {
 }
 
 #[test]
-fn foreign_usage_128_without_132_is_not_stolen_and_132_applies() {
+fn foreign_usage_128_without_132_is_not_stolen_and_132_133_apply() {
     let dir = TempDir::new();
     let path = dir.path().join("foreign128.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     drop(store);
-    // Counterexamples tables exist, 128 belongs to the usage stack, 132 is not recorded yet.
+    // Counterexamples tables exist, 128 belongs to the usage stack, 132–133 are not recorded yet.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM schema_migrations WHERE version = 132", [])
+        conn.execute("DELETE FROM schema_migrations WHERE version >= 132", [])
             .unwrap();
         conn.execute(
             "CREATE TABLE IF NOT EXISTS usage_requests (id TEXT PRIMARY KEY)",
@@ -208,6 +215,7 @@ fn foreign_usage_128_without_132_is_not_stolen_and_132_applies() {
         "the foreign 128 row is not re-labelled"
     );
     assert!(versions.contains(&132), "Counterexamples records 132");
+    assert!(versions.contains(&133), "Counterexamples records 133");
     assert!(has_table(&reopened.reader(), "usage_requests"));
     for table in COUNTEREXAMPLE_TABLES {
         assert!(has_table(&reopened.reader(), table));

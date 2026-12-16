@@ -19,6 +19,11 @@ use crate::{Core, CoreConfig, crew::fixtures, error::CoreError, testing::TempDir
 
 mod binding;
 mod decisions;
+mod double;
+mod reality;
+mod reality_e2e;
+mod reality_edges;
+use double::*;
 mod safety;
 mod variants;
 
@@ -94,6 +99,15 @@ pub(super) fn thread(core: &Arc<Core>, dir: &TempDir, project: &str) -> orbyn_co
     )
 }
 
+/// Full object-id-shaped fake commits for the variant test double. Real runs use git commits;
+/// the core validates that observed commits and trees are 40- or 64-hex object ids.
+pub(super) const BASE_COMMIT: &str = "1111111111111111111111111111111111111111";
+pub(super) const A_COMMIT: &str = "2222222222222222222222222222222222222222";
+pub(super) const B_COMMIT: &str = "3333333333333333333333333333333333333333";
+pub(super) const COMBINED_COMMIT: &str = "4444444444444444444444444444444444444444";
+pub(super) const SHIFTED_A_COMMIT: &str = "5555555555555555555555555555555555555555";
+pub(super) const UNEXPECTED_COMMIT: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
 pub(super) fn candidate(id: &str, label: &str, path: &str) -> ComparisonCandidate {
     ComparisonCandidate {
         id: id.into(),
@@ -104,8 +118,8 @@ pub(super) fn candidate(id: &str, label: &str, path: &str) -> ComparisonCandidat
         // ordinary comparisons bind their observed trees. Tests can override a revision.
         revision: Some(
             match id {
-                "bot-a" | "bot-0" => "a-commit",
-                "bot-b" | "bot-1" => "b-commit",
+                "bot-a" | "bot-0" => A_COMMIT,
+                "bot-b" | "bot-1" => B_COMMIT,
                 other => {
                     return ComparisonCandidate {
                         id: id.into(),
@@ -252,320 +266,4 @@ pub(super) fn settled(target: &str, seq: u32) -> CounterexampleSample {
         loading: false,
         completed: true,
     }
-}
-
-#[derive(Clone, Copy)]
-enum Frames {
-    Pass,
-    Blank,
-    Labelled,
-    Mismatch,
-}
-
-fn build(kind: Frames, first: &str, target: &str) -> Vec<CounterexampleSample> {
-    match kind {
-        Frames::Pass => vec![initial(first), settled(target, 2)],
-        Frames::Blank => vec![initial(first), blank(target, 1), settled(target, 2)],
-        Frames::Labelled => vec![
-            initial(first),
-            labelled(target, first, 1),
-            settled(target, 2),
-        ],
-        Frames::Mismatch => vec![
-            initial(first),
-            mismatch(target, first, 1),
-            settled(target, 2),
-        ],
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Mode {
-    TwoValidFixes,
-    Interaction,
-    PreExisting,
-    Policy,
-    ErrorCombined,
-    UnstableCombined,
-    /// A passes its first replay and then fails every fresh repeat; B stays a valid labelled loading fix.
-    UnstableA,
-    /// A reports raw repository prose where only scenario item keys are allowed.
-    RawTextA,
-    /// Every slot passes, after a short delay so a live comparison can be observed.
-    Slow,
-    /// The runner offers only one generated schedule (baseline), so the reversed default is
-    /// unavailable.
-    SingleSchedule,
-    /// The runner omits the observed tree for variant requests.
-    MissingTree,
-    /// The runner reports a dirty candidate tree.
-    DirtyTree,
-    /// A reports a commit other than its frozen candidate revision.
-    MismatchedTree,
-    /// A reports a different tree on its second call than on its first.
-    ShiftingTree,
-    /// A and B differ observably while the combined version fails repeatably.
-    InteractionQuestion,
-    /// A and B differ observably while the combined version is unstable/inconclusive.
-    UnstableCombinedQuestion,
-    /// The combined slot reports the same commit/tree as A.
-    DuplicateTree,
-    /// The combined slot fails with raw page prose and a secret in its diagnostic.
-    LeakyCombined,
-    MismatchPlain,
-}
-
-/// A deterministic variant runner: different slots observe different recorded frames, and the
-/// request's variant slot decides which build was observed.
-pub(super) struct VariantRunner {
-    mode: Mode,
-    variants: bool,
-    calls: Mutex<HashMap<String, u32>>,
-    fixture_digest: String,
-}
-
-impl VariantRunner {
-    pub(super) fn new(mode: Mode) -> Arc<Self> {
-        Self::with_variants(mode, true)
-    }
-
-    pub(super) fn with_variants(mode: Mode, variants: bool) -> Arc<Self> {
-        Arc::new(Self {
-            mode,
-            variants,
-            calls: Mutex::new(HashMap::new()),
-            fixture_digest: fixture_digest(CounterexampleFixture::ReviewsSwitchIdentity).into(),
-        })
-    }
-
-    pub(super) fn calls(&self, slot: &str) -> u32 {
-        self.calls.lock().unwrap().get(slot).copied().unwrap_or(0)
-    }
-
-    fn identity(&self) -> RunnerIdentity {
-        RunnerIdentity {
-            name: "fake-variant-runner".into(),
-            version: "1".into(),
-            digest: "r".repeat(64),
-        }
-    }
-
-    fn caps(&self) -> RunnerCapabilities {
-        RunnerCapabilities {
-            name: "fake-variant-runner".into(),
-            version: "1".into(),
-            digest: "r".repeat(64),
-            fixtures: vec![RunnerFixture {
-                fixture: CounterexampleFixture::ReviewsSwitchIdentity,
-                version: "1".into(),
-                digest: self.fixture_digest.clone(),
-            }],
-            max_schedules: if matches!(self.mode, Mode::SingleSchedule) {
-                1
-            } else {
-                8
-            },
-            budget_ms: 120_000,
-            supports_variants: self.variants,
-        }
-    }
-
-    fn observed_tree(&self, slot: &str, call: u32) -> Option<RunnerTree> {
-        let base_commit = match slot {
-            "base" => "base-commit",
-            "a" => "a-commit",
-            "b" => "b-commit",
-            _ => "combined-commit",
-        };
-        let (commit, clean) = match self.mode {
-            Mode::MissingTree => return None,
-            Mode::DirtyTree => (base_commit, false),
-            Mode::MismatchedTree if slot == "a" => ("unexpected-commit", true),
-            Mode::ShiftingTree if slot == "a" && call > 1 => ("a-commit-2", true),
-            Mode::DuplicateTree if slot == "combined" => ("a-commit", true),
-            _ => (base_commit, true),
-        };
-        Some(RunnerTree {
-            commit: commit.into(),
-            tree_digest: fake_tree_digest(commit),
-            clean,
-            binary_digest: "b".repeat(64),
-            ui_digest: "u".repeat(64),
-        })
-    }
-
-    fn frames(
-        &self,
-        slot: &str,
-        first: &str,
-        target: &str,
-        call: u32,
-    ) -> Vec<CounterexampleSample> {
-        let kind = match self.mode {
-            Mode::TwoValidFixes => match slot {
-                "a" => Frames::Blank,
-                "b" => Frames::Labelled,
-                _ => Frames::Pass,
-            },
-            Mode::Interaction => match slot {
-                "a" | "b" => Frames::Blank,
-                "combined" => Frames::Mismatch,
-                _ => Frames::Pass,
-            },
-            Mode::PreExisting => match slot {
-                "base" => Frames::Mismatch,
-                "a" => Frames::Blank,
-                "b" => Frames::Labelled,
-                _ => Frames::Pass,
-            },
-            Mode::Policy => match slot {
-                "b" | "combined" => Frames::Mismatch,
-                "a" => Frames::Blank,
-                _ => Frames::Pass,
-            },
-            Mode::UnstableCombined => match slot {
-                "combined" if call == 1 => Frames::Mismatch,
-                _ => Frames::Pass,
-            },
-            Mode::UnstableA => match slot {
-                "a" if call > 1 => Frames::Mismatch,
-                "b" => Frames::Labelled,
-                _ => Frames::Pass,
-            },
-            Mode::RawTextA => Frames::Pass,
-            Mode::Slow => Frames::Pass,
-            Mode::SingleSchedule => match slot {
-                "a" => Frames::Blank,
-                "b" => Frames::Labelled,
-                _ => Frames::Pass,
-            },
-            Mode::InteractionQuestion => match slot {
-                "a" => Frames::Blank,
-                "b" => Frames::Labelled,
-                "combined" => Frames::Mismatch,
-                _ => Frames::Pass,
-            },
-            Mode::UnstableCombinedQuestion => match slot {
-                "a" => Frames::Blank,
-                "b" => Frames::Labelled,
-                "combined" if call == 1 => Frames::Mismatch,
-                _ => Frames::Pass,
-            },
-            Mode::DuplicateTree => match slot {
-                "a" => Frames::Blank,
-                "b" => Frames::Labelled,
-                _ => Frames::Pass,
-            },
-            Mode::MissingTree | Mode::DirtyTree | Mode::MismatchedTree | Mode::ShiftingTree => {
-                Frames::Pass
-            }
-            Mode::LeakyCombined => Frames::Pass,
-            Mode::ErrorCombined => Frames::Pass,
-            Mode::MismatchPlain => match slot {
-                "plain" => Frames::Mismatch,
-                _ => Frames::Pass,
-            },
-        };
-        build(kind, first, target)
-    }
-}
-
-#[async_trait]
-impl ScenarioRunner for VariantRunner {
-    async fn capabilities(&self) -> std::result::Result<RunnerCapabilities, RunnerFailure> {
-        Ok(self.caps())
-    }
-
-    async fn run(
-        &self,
-        request: &RunnerRequest,
-        _timeout: Duration,
-        _cancel: watch::Receiver<bool>,
-    ) -> std::result::Result<RunnerResponse, RunnerFailure> {
-        let slot = match &request.variant {
-            Some(variant) => match variant.slot {
-                ComparisonVariant::Base => "base",
-                ComparisonVariant::A => "a",
-                ComparisonVariant::B => "b",
-                ComparisonVariant::Combined => "combined",
-            },
-            None => "plain",
-        };
-        let call = {
-            let mut calls = self.calls.lock().unwrap();
-            let entry = calls.entry(slot.to_owned()).or_insert(0);
-            *entry += 1;
-            *entry
-        };
-        if matches!(self.mode, Mode::Slow) && call == 1 {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        }
-        if matches!(self.mode, Mode::ErrorCombined) && slot == "combined" {
-            return Err(RunnerFailure {
-                reason: "The combined build did not start.".into(),
-                timed_out: false,
-            });
-        }
-        if matches!(self.mode, Mode::LeakyCombined) && slot == "combined" {
-            return Err(RunnerFailure {
-                reason: "runner stderr: raw page prose sk-abcdefghijklmnopqrstuvwxyz1234567890\nsecond raw line".into(),
-                timed_out: false,
-            });
-        }
-        let selected: Vec<&str> = request
-            .schedule
-            .steps
-            .iter()
-            .filter_map(|step| match step {
-                ScenarioStep::Select { item } => Some(item.as_str()),
-                _ => None,
-            })
-            .collect();
-        let first = selected.first().copied().unwrap_or("old");
-        let target = selected.last().copied().unwrap_or("new");
-        Ok(RunnerResponse {
-            ok: true,
-            runner: self.identity(),
-            fixture: request.fixture,
-            fixture_digest: self.fixture_digest.clone(),
-            error: None,
-            completed: true,
-            samples: if matches!(self.mode, Mode::RawTextA) && slot == "a" {
-                hostile_samples()
-            } else {
-                self.frames(slot, first, target, call)
-            },
-            duration_ms: 12,
-            observed_tree: self.observed_tree(slot, call),
-        })
-    }
-}
-
-/// A deterministic 64-hex digest per observed commit, so distinct slots have distinct trees.
-fn fake_tree_digest(commit: &str) -> String {
-    let mut out = String::new();
-    for byte in commit.bytes() {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    while out.len() < 64 {
-        out.push('0');
-    }
-    out.truncate(64);
-    out
-}
-
-/// What a malformed or modified variant runner might send: repository prose where only a
-/// scenario item key is allowed. The comparison path must reject it before judging or persisting.
-fn hostile_samples() -> Vec<CounterexampleSample> {
-    vec![CounterexampleSample {
-        seq: 0,
-        t_ms: 0,
-        phase: "settled".into(),
-        selected: Some("old".into()),
-        detail: Some("old".into()),
-        body: Some("raw repository prose in a comparison".into()),
-        actions: vec!["raw repository prose".into()],
-        loading: false,
-        completed: true,
-    }]
 }

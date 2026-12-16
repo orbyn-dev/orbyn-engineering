@@ -1,7 +1,7 @@
 /// The guard of each state-changing route, as `(method, path, guard)`. The paths are `orbyn_core::crew::changes::STATE_CHANGING`
 /// with `{id}` for the task; the route-table test checks the two agree and that every route is listed there or in `READS`.
 #[cfg(test)]
-pub const GUARDS: &[(&str, &str, &str)] = &[
+static BASE_GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/crew/approvals/second-engine/{id}/dismiss",
@@ -423,61 +423,6 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
     ),
     (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/scenarios",
-        "core crew_counterexample_create: Preview, person transport, trusted project, allowlisted declarative scenario only, audited before mutation; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
-        "core crew_counterexample_revise: Preview, person transport, trusted project, digest-bound append-only revision, audited before mutation; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
-        "core crew_counterexample_accept: Preview, person transport, trusted project, current digest only, audited before mutation; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
-        "core crew_counterexample_retire: Preview, person transport, trusted project, current digest only, audited before mutation; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
-        "core crew_counterexample_start: Preview, person transport, trusted project, active scenario digest, one live run per project, bounded schedules only, capability-verified runner required; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
-        "core crew_counterexample_cancel: Preview, person transport, cancels only a live run and signals its runner, never turns a late result into a pass; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
-        "core crew_counterexample_assign_repair: Preview, person transport, one repair owner and a different independent verifier; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
-        "core crew_counterexample_verify_finding: Preview, person transport, independent verdict bound to the finding digest, passing requires a passing run of the same scenario version; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
-        "core crew_counterexample_dismiss_finding: Preview, person transport, digest-bound dismissal that records no policy; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/comparisons",
-        "core crew_counterexample_compare_start: Preview, person transport, trusted project, scenario digest, relevant overlapping pairs only (at most four), capability-verified variant runner required, bounded repeats; local only",
-    ),
-    (
-        "POST",
-        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
-        "core crew_counterexample_decide: Preview, person transport, trusted project, current digest only, one answer, stale evidence blocks choosing, only choosing fix 1 or fix 2 records a project decision atomically; local only",
-    ),
-    (
         "PUT",
         "/api/crew/projects/{id}/profile",
         "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",
@@ -623,3 +568,13 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),
 ];
+
+/// Every state-changing Crew route and its guard: the base list plus the Counterexamples block.
+#[cfg(test)]
+pub fn guards() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut all =
+        Vec::with_capacity(BASE_GUARDS.len() + super::counterexample_guards::GUARDS.len());
+    all.extend_from_slice(BASE_GUARDS);
+    all.extend_from_slice(super::counterexample_guards::GUARDS);
+    all
+}

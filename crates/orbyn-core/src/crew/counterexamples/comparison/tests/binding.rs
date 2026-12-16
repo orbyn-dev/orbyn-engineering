@@ -85,7 +85,7 @@ async fn candidates_need_distinct_non_reserved_revisions() {
     let mut reserved = start_body(&scenario);
     reserved.candidates[0].revision = Some("runner".into());
     let mut same = start_body(&scenario);
-    same.candidates[0].revision = Some("b-commit".into());
+    same.candidates[0].revision = Some(B_COMMIT.into());
     for (body, label) in [(missing, "missing"), (reserved, "reserved"), (same, "same")] {
         let refused = core
             .crew_counterexample_compare_start(&project, body)
@@ -196,5 +196,29 @@ async fn runner_diagnostics_are_redacted_bounded_and_the_thread_fallback_is_fixe
         !text.contains("sk-abcdefghijklmnopqrstuvwxyz1234567890"),
         "{text}"
     );
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn two_slots_in_one_physical_workspace_are_inconclusive() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::SameWorkspace)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+    assert!(view.comparison.question.is_none());
+    assert!(
+        view.comparison
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("duplicate variant workspaces")),
+        "{:?}",
+        view.comparison.error
+    );
+    assert!(!view.can_choose && !view.can_accept_both);
     assert!(core.store.list_decisions(&project).unwrap().is_empty());
 }

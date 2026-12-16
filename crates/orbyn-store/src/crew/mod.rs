@@ -177,9 +177,16 @@ mod crew_skill_proposals_tests;
 mod crew_added_lanes;
 #[path = "planning/crew_counterexample_comparisons.rs"]
 mod crew_counterexample_comparisons;
+#[path = "planning/crew_counterexample_reality.rs"]
+mod crew_counterexample_reality;
 #[path = "planning/crew_counterexamples.rs"]
 mod crew_counterexamples;
 pub use crew_counterexample_comparisons::ComparisonRuleWrite;
+pub use crew_counterexample_reality::{
+    GateCommandReceipt, GateReceipt, RealityBindingEvidence, RealityBindingIdentity,
+    RealityBindingState, RealityCandidateBinding, RealityComparisonBinding, gate_receipt_digest,
+    reality_binding_digest, reality_binding_evidence_digest, reality_measurement_digest,
+};
 #[path = "planning/crew_decisions/mod.rs"]
 pub mod crew_decisions;
 #[path = "planning/crew_futures.rs"]

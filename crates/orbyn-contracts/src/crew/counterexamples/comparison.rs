@@ -304,6 +304,10 @@ pub struct CounterexampleComparison {
     pub question: Option<String>,
     /// The known check replayed against base, A, B and combined.
     pub schedule: RunnerSchedule,
+    /// Wall time the four-version execution took, measured by the core (milliseconds). A
+    /// trusted comparison exports this to Reality inside its time budget.
+    #[serde(default)]
+    pub elapsed_ms: u64,
     pub candidates: Vec<ComparisonCandidate>,
     pub pair_selection: ComparisonPairSelection,
     /// Base, A, B and combined, in that order, once the schedule ran.

@@ -52,8 +52,10 @@ export interface RunnerRequest {
 
 export interface RunnerTree {
   commit: string;
+  tree: string;
   treeDigest: string;
   clean: boolean;
+  workspace: string;
   binaryDigest: string;
   uiDigest: string;
 }
