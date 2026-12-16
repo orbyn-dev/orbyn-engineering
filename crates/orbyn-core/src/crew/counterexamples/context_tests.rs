@@ -115,6 +115,8 @@ fn only_the_latest_active_scenario_version_is_listed_in_id_order() {
     superseded.superseded_by = Some(2);
     let mut retired = active("scn-e", 1, "Retired scenario");
     retired.status = ScenarioStatus::Retired;
+    let mut retired_latest = active("scn-e", 2, "Retired latest");
+    retired_latest.status = ScenarioStatus::Retired;
     let draft = scenario(
         "scn-d",
         1,
@@ -131,7 +133,7 @@ fn only_the_latest_active_scenario_version_is_listed_in_id_order() {
         active("scn-b", 2, "Second latest"),
         active("scn-a", 2, "First latest"),
         active("scn-b", 2, "Second latest"),
-        active("scn-e", 2, "Retired latest"),
+        retired_latest,
     ];
     // Reading order must not matter: shuffle by reversing.
     let mut reversed = inputs.clone();

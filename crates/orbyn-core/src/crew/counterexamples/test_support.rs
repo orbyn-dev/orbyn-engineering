@@ -337,5 +337,13 @@ pub(super) fn crew_task(core: &Arc<Core>, lead_thread: &str, outcome: &str) -> S
     core.store
         .add_crew_run(&task.id, lead_thread, "member-01")
         .unwrap();
+    // The task ran and reached verification, as a real repair task does before a failed
+    // verification escalates it; so the needs-you item is task_needs_person, not could_not_start.
+    for state in ["routed", "running"] {
+        core.store.move_crew_task(&task.id, state, None).unwrap();
+    }
+    core.store
+        .begin_crew_verification(&task.id, "run-repair", None)
+        .unwrap();
     task.id
 }

@@ -303,7 +303,7 @@ async fn second_failed_verification_escalates_the_linked_crew_task_to_needs_you_
     assert_eq!(first.attempts, 1);
     assert_eq!(
         core.store.crew_task(&task_id).unwrap().unwrap().state,
-        "briefed"
+        "verifying"
     );
     assert!(
         !core
@@ -419,6 +419,15 @@ async fn escalation_without_a_crew_task_wakes_the_chief_thread_and_writes_no_tas
     let core = stub_core(&dir);
     let (project, thread) = trusted_project(&core, &dir, "repair-note");
     save_team_profile(&core, &project).await;
+    // A workspace lets the note's run be admitted, so the note reaches the thread events.
+    let library = crate::testing::library(&dir.path().join("library"));
+    core.workspace
+        .setup(WorkspaceSetup {
+            url: None,
+            adopt_path: Some(library.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
     insert_finding(
         &core,
         &project,
