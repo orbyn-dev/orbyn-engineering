@@ -650,16 +650,42 @@ and token counts, and never opens a credential file. Claude rewrites an entry as
 streams, so each message counts once. Codex repeats its running total, so an
 unchanged total counts once. Muse writes one log per session, counts its cached
 input inside its input count and its reasoning inside its output count, and can copy
-an inference into another session's log, so each inference counts once. Costs come from
-configured `model_prices`, after `model_aliases`; a model with no price has an unknown
-cost and is never guessed. History is kept by day, model and service tier (Claude's
+an inference into another session's log, so each inference counts once. Costs prefer a
+provider-reported cost for the exact request; otherwise they come from a versioned
+`model_prices` rate card after `model_aliases`, choosing the latest effective rate on or
+before the request day and applying configured long-context rates per request. Reported,
+estimated and unpriced tokens stay apart: a zero reported charge is a real zero, a missing
+rate is unpriced, and currencies are never added together. A model with no price has an
+unknown cost and is never guessed. History is kept by day, model and service tier (Claude's
 `speed`/`service_tier`, Codex's turn `service_tier`; unknown names are `other`). A
 price applies to one tier, absent meaning standard, and another tier never borrows the
 standard rate, so its tokens stay unpriced. Each estimate is also split by token type. Unchanged files are served from memory. The Usage page keeps
 the same period's figures and chart during an explicit local refresh, dimming them
 after 150 ms while the scan is pending. A failed refresh keeps those figures and
 offers Retry. Changing the period clears them, and an earlier response cannot
-replace the new period or clear its pending state. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
+replace the new period or clear its pending state. Request-level usage lives in
+`usage_requests`, one row per observed usage event carrying its identity (workspace, account or
+connection alias, harness family, actual backend, endpoint alias, runtime version, session, run,
+bot, attempt, request ID, sequence, time and evidence source) and canonical disjoint counters:
+uncached input, output, cache read, cache write, reasoning with an explicit inclusion flag, and
+an inclusive prompt count. A request key deduplicates repeated terminal frames, reconnects and the
+same request imported again; cumulative snapshots collapse to the latest reading per session and
+attempt; replacement corrections supersede the row they name without rewriting it; retries are
+new requests. Context-occupancy readings (`used`/`size`) are stored as context and never add
+billable evidence. Provider adapters normalize OpenAI-compatible Chat Completions and Responses,
+Anthropic (the cache-write duration breakdown does not add a second write), DeepSeek (hit and miss
+split the prompt; an absent hit counter stays unknown), Codex `ThreadTokenUsage` totals and last
+readings, and generic ACP/Pi/Muse/Cursor counters; usage supplied by an interrupted or failed call
+is kept, otherwise it stays unknown. The report keeps engine rows grouped by driver family with
+separate `accounts` rows, marks attribution-only requests (workers included in a parent, requests
+also counted by history, requests also counted by account billing) as contributions, and adds
+coverage notes for overlaps, unreconciled parent/worker relations, unknown attribution and
+partial history. Historical run usage keeps unavailable attribution: a thread's current model is
+never borrowed, a provider instance keeps its account apart from its driver family, and an
+undivided count is never treated as input. `/api/usage/requests` lists effective request rows
+newest first, paginated by `before`; `/api/usage` reports measured tokens and the
+reported/estimated/unpriced split; `/api/limits` stays quota only; account billing
+(`billed_cents`) stays separate and is never added to local estimates. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
 the account's billed events in `billed_events`, one row per event, keyed by a digest of the
 conversation, timestamp, model and counters because Cursor sends no event id, and the window of
 that history it has read, with the time it read it, in `billed_reads`. The window is a fact of its

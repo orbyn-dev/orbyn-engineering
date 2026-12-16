@@ -446,8 +446,8 @@ async fn cost_splits_by_token_type_and_tier_and_a_tier_never_borrows_the_standar
     assert_eq!(
         model["days"],
         json!([
-            { "date": "2026-10-30", "tokens": 4_000_000, "estimated_cost": 12.0 },
-            { "date": "2026-10-31", "tokens": 1_500_000, "estimated_cost": 6.0 }
+            { "date": "2026-10-30", "tokens": 4_000_000, "estimated_cost": 12.0, "cost_currency": "USD" },
+            { "date": "2026-10-31", "tokens": 1_500_000, "estimated_cost": 6.0, "cost_currency": "USD" }
         ])
     );
     let engine = claude_of(&service.json("/api/usage").await);
@@ -735,11 +735,15 @@ async fn usage_route_supports_device_filter_and_peer_snapshots() {
                     day: "2026-12-05".into(),
                     model: "kiro-sonnet".into(),
                     tier: "standard".into(),
+                    account: None,
                     input: 120,
                     output: 30,
                     cache_read: 15,
                     cache_write: 5,
+                    unknown: 0,
                     estimated_cost: None,
+                    reported_cost: None,
+                    reported_currency: None,
                 }],
             },
             orbyn_core::account::usage_record::SyncedEngineUsage {
@@ -749,11 +753,15 @@ async fn usage_route_supports_device_filter_and_peer_snapshots() {
                     day: "2026-12-05".into(),
                     model: "grok-4".into(),
                     tier: "standard".into(),
+                    account: None,
                     input: 200,
                     output: 50,
                     cache_read: 0,
                     cache_write: 0,
+                    unknown: 0,
                     estimated_cost: None,
+                    reported_cost: None,
+                    reported_currency: None,
                 }],
             },
         ],

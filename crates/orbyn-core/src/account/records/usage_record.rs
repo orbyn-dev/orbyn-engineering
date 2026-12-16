@@ -61,12 +61,24 @@ pub struct SyncedUsageEntry {
     pub day: String,
     pub model: String,
     pub tier: String,
+    /// Account/connection alias inside the engine family, when it is not the engine's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Tokens reported without a token-type split.
+    #[serde(default)]
+    pub unknown: u64,
+    /// Rate-card estimate for this entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_cost: Option<f64>,
+    /// Provider-reported cost for this entry, separate from the estimate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_currency: Option<String>,
 }
 
 /// Normalizes a raw identifier to lowercase ASCII `a-z0-9_-`, max 64 chars,
@@ -281,13 +293,29 @@ fn sanitize_engine_for_emit(engine: &SyncedEngineUsage) -> SyncedEngineUsage {
             day: strip_control(&entry.day),
             model: sanitize_text(&entry.model, MAX_MODEL_LEN, "unknown"),
             tier: sanitize_text(&entry.tier, MAX_TIER_LEN, "other"),
+            account: entry.account.as_deref().map(|account| {
+                let trimmed = account.trim();
+                if trimmed.is_empty() || trimmed.chars().count() > MAX_MODEL_LEN {
+                    "unknown".to_owned()
+                } else {
+                    strip_control(trimmed)
+                }
+            }),
             input: entry.input,
             output: entry.output,
             cache_read: entry.cache_read,
             cache_write: entry.cache_write,
+            unknown: entry.unknown,
             estimated_cost: entry
                 .estimated_cost
                 .filter(|cost| cost.is_finite() && *cost >= 0.0),
+            reported_cost: entry
+                .reported_cost
+                .filter(|cost| cost.is_finite() && *cost >= 0.0),
+            reported_currency: entry
+                .reported_currency
+                .as_deref()
+                .map(|currency| sanitize_text(currency, 16, "USD").to_ascii_uppercase()),
         })
         .collect();
     SyncedEngineUsage {
@@ -367,15 +395,57 @@ fn parse_entry(value: &Value) -> Option<SyncedUsageEntry> {
         }
     };
 
+    let account = match obj.get("account") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let account = value.as_str()?;
+            if !is_valid_text(account, MAX_ENGINE_NAME_LEN) {
+                return None;
+            }
+            Some(account.to_owned())
+        }
+    };
+
+    let unknown = match obj.get("unknown") {
+        None | Some(Value::Null) => 0,
+        Some(value) => value.as_u64()?,
+    };
+
+    let reported_cost = match obj.get("reported_cost") {
+        None | Some(Value::Null) => None,
+        Some(cost_val) => {
+            let cost = cost_val.as_f64()?;
+            if !cost.is_finite() || cost < 0.0 {
+                return None;
+            }
+            Some(cost)
+        }
+    };
+
+    let reported_currency = match obj.get("reported_currency") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let currency = value.as_str()?;
+            if !is_valid_text(currency, 16) {
+                return None;
+            }
+            Some(currency.to_ascii_uppercase())
+        }
+    };
+
     Some(SyncedUsageEntry {
         day: day.to_owned(),
         model: model.to_owned(),
         tier: tier.to_owned(),
+        account,
         input,
         output,
         cache_read,
         cache_write,
+        unknown,
         estimated_cost,
+        reported_cost,
+        reported_currency,
     })
 }
 
@@ -454,11 +524,15 @@ mod tests {
             day: day.to_owned(),
             model: model.to_owned(),
             tier: "standard".to_owned(),
+            account: None,
             input: 1200,
             output: 340,
             cache_read: 500,
             cache_write: 100,
+            unknown: 0,
             estimated_cost: Some(0.042),
+            reported_cost: None,
+            reported_currency: None,
         }
     }
 
