@@ -95,6 +95,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, builder.clone());
     profile.roster.push(reviewer.clone());

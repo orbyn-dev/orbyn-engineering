@@ -1,7 +1,9 @@
 //! Project-local guidance inventory. Mappings are reviewed code. Skill prose is never executed.
 use std::collections::BTreeMap;
 
-use orbyn_contracts::{ChangeStatus, FuturesOperation, SkillDelivery, SkillReadState};
+use orbyn_contracts::{
+    ChangeStatus, FuturesOperation, SkillDelivery, SkillReadState, SkillSatisfiedState,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -156,7 +158,10 @@ pub(crate) fn resolve(
         .map(|entries| {
             let mut map = BTreeMap::new();
             for entry in entries {
-                map.insert(entry.skill_name, entry.observed_read_state);
+                map.insert(
+                    entry.skill_name,
+                    (entry.observed_read_state, entry.satisfied_state),
+                );
             }
             map
         })
@@ -177,7 +182,7 @@ fn inventory(
     profile: &str,
     capabilities: &[SkillDelivery],
     paths: Option<&[String]>,
-    observed: &BTreeMap<String, SkillReadState>,
+    observed: &BTreeMap<String, (SkillReadState, SkillSatisfiedState)>,
 ) -> Value {
     let route = service.route(capabilities, Some(profile)).ok();
     let catalog = service.catalog();
@@ -227,26 +232,35 @@ fn inventory(
             "unavailable" => "The skill or profile is unavailable",
             _ => reason.copied().unwrap_or("Outside this experiment"),
         };
-        let read_state = if state == "unavailable" {
-            SkillReadState::Unavailable.as_str()
+        let (read_state, satisfied_state) = if state == "unavailable" {
+            (
+                SkillReadState::Unavailable.as_str(),
+                SkillSatisfiedState::Unknown.as_str(),
+            )
         } else {
-            observed
+            let (r, s) = observed
                 .get(name.as_str())
                 .copied()
-                .unwrap_or(SkillReadState::Unobserved)
-                .as_str()
+                .unwrap_or((SkillReadState::Unobserved, SkillSatisfiedState::Unknown));
+            (r.as_str(), s.as_str())
         };
-        inventory.insert(name.clone(), json!({
-            "name":name, "state":state, "check":reason, "revision":revision,
-            "read":read_state, "delivery":if eligible && state != "unavailable" {path} else {"unavailable"},
-            "reason":explanation
-        }));
+        inventory.insert(
+            name.clone(),
+            json!({
+                "name":name, "state":state, "check":reason, "revision":revision,
+                "read":read_state, "satisfiedState":satisfied_state,
+                "delivery":if eligible && state != "unavailable" {path} else {"unavailable"},
+                "reason":explanation
+            }),
+        );
     }
     for (name, check) in required {
         inventory.entry(name.to_owned()).or_insert_with(|| {
             json!({
                 "name":name,"state":"unavailable","check":check,"revision":null,
-                "read":SkillReadState::Unavailable.as_str(),"delivery":"unavailable","reason":"Missing from the active library"
+                "read":SkillReadState::Unavailable.as_str(),
+                "satisfiedState":SkillSatisfiedState::Unknown.as_str(),
+                "delivery":"unavailable","reason":"Missing from the active library"
             })
         });
     }

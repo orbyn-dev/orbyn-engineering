@@ -79,6 +79,7 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
             effort: BotEffort::Medium,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         }],
         updated_at: None,
     };

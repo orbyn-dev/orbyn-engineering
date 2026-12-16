@@ -164,6 +164,7 @@ fn sub_worker_inherits_parent_crew_bot_provider_model_effort_and_honors_override
         effort: BotEffort::High,
         worktree_isolated: true,
         enabled: true,
+        skill_profile: None,
     };
 
     // 1. Default inheritance from parent Crew Bot (not Chief of Staff).

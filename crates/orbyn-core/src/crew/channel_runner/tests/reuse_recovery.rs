@@ -325,7 +325,7 @@ async fn rehydrates_persistent_child_thread_from_sqlite_across_restart() {
     // Simulate restart: in-memory persistent_child map is empty, yet SQLite has `Crew @builder`.
     assert!(core.is_channel_bot_thread(&persisted_child.id));
     let reused = core
-        .find_reusable_child_thread(&parent.id, "builder", "alpha", "/project")
+        .find_reusable_child_thread(&parent.id, "builder", "alpha", "/project", None)
         .expect("must rehydrate persistent child thread from SQLite");
     assert_eq!(reused.id, persisted_child.id);
 

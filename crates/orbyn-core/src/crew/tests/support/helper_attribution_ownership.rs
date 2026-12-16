@@ -352,7 +352,7 @@ async fn reused_worker_thread_across_attempts_never_leaks_earlier_helpers() {
                 engine: Some("claude".into()),
                 model: None,
                 effort: None,
-                options: Default::default(),
+                ..Default::default()
             },
             "crew",
         )
@@ -397,7 +397,7 @@ async fn reused_worker_thread_across_attempts_never_leaks_earlier_helpers() {
                 engine: Some("claude".into()),
                 model: None,
                 effort: None,
-                options: Default::default(),
+                ..Default::default()
             },
             "crew",
         )

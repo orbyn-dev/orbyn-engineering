@@ -370,6 +370,7 @@ fn multi_word_mentions_and_reply_to_task_priority_route_deterministically() {
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     });
     profile.roster.push(CrewBotConfig {
         id: "ui-bot".to_owned(),
@@ -382,6 +383,7 @@ fn multi_word_mentions_and_reply_to_task_priority_route_deterministically() {
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     });
     let global = CrewGlobalSettings::default();
 

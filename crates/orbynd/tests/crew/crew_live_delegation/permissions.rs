@@ -284,6 +284,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "research".into(),
@@ -296,6 +297,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "build".into(),
@@ -308,6 +310,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
         ],
         max_parallel_bots: 4,

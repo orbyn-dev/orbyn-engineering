@@ -196,6 +196,7 @@ async fn drain_project_queues_refuses_stale_profile_without_running_healthy_bot(
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut stale_ready = test_profile(&project.id, builder.clone());
     stale_ready.roster.push(reviewer);

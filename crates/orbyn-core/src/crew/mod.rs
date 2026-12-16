@@ -28,6 +28,7 @@ pub mod profile;
 pub mod rerun;
 mod review;
 mod routing;
+pub mod skills;
 mod start;
 mod task_lifecycle;
 mod verification;

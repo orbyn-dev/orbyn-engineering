@@ -346,6 +346,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let legacy_profile = ProjectCrewProfile {
         project_id: project.clone(),

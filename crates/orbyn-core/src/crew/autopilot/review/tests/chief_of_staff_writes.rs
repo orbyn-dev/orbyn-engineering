@@ -62,6 +62,7 @@ async fn team_mode_chief_of_staff_enforces_small_edit_cap_with_solo_and_no_build
         effort: BotEffort::High,
         worktree_isolated: true,
         enabled: true,
+        skill_profile: None,
     };
     let reviewer = CrewBotConfig {
         id: "review".into(),
@@ -74,6 +75,7 @@ async fn team_mode_chief_of_staff_enforces_small_edit_cap_with_solo_and_no_build
         effort: BotEffort::High,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = ProjectCrewProfile {
         project_id: project.id.clone(),
@@ -305,6 +307,7 @@ async fn approval_gate_holds_env_and_ci_under_full_access_and_releases_denied_co
             effort: BotEffort::High,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         }],
         updated_at: None,
     };

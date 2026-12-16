@@ -92,6 +92,7 @@ fn reconciles_persisted_subagent_bots_across_restart_with_names_worker_ids_and_s
             effort: BotEffort::Default,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         });
         core.crew_save_global_settings(&global).unwrap();
 

@@ -53,9 +53,9 @@ impl Core {
             deadline: std::time::Instant::now() + left,
             base: run.base_commit.as_deref(),
         };
-        let dirty = crate::source_control::git::git_hardened(worktree, &["status", "--porcelain"])
+        let dirty = !crate::source_control::git::git_hardened(worktree, &["status", "--porcelain"])
             .await
-            .is_ok_and(|out| !out.is_empty());
+            .is_ok_and(|out| out.is_empty());
         let commit = head(worktree)
             .await
             .unwrap_or_else(|| CrewCommit::new(ZERO_COMMIT).expect("a fixed commit"));
@@ -337,7 +337,14 @@ impl Core {
             && !verdict.evidence.is_empty()
             && !verdict.waiting()
         {
-            self.store_checks_gate(task, key, &run_id, &verdict)?;
+            // A dirty, missing or changed checkout cannot prove a decision at HEAD.
+            let attributable = !dirty
+                && verdict.commit.as_str() != ZERO_COMMIT
+                && head(worktree).await.as_ref() == Some(&verdict.commit)
+                && crate::source_control::git::git_hardened(worktree, &["status", "--porcelain"])
+                    .await
+                    .is_ok_and(|out| out.is_empty());
+            self.store_checks_gate(task, key, &run_id, &verdict, attributable)?;
         }
         Ok(verdict)
     }
@@ -348,6 +355,7 @@ impl Core {
         key: &AnswerKey,
         run_id: &CrewId,
         verdict: &Judgement,
+        attributable: bool,
     ) -> Result<(), CrewError> {
         let passed = verdict.passed();
         let reason = if passed {
@@ -359,6 +367,11 @@ impl Core {
                 verdict.checks.len()
             )
         };
+        let decision = if passed {
+            GateDecision::Pass
+        } else {
+            GateDecision::Fail
+        };
         let mut gate = Gate {
             v: 0,
             id: key.id.clone(),
@@ -368,11 +381,7 @@ impl Core {
             run_id: run_id.clone(),
             stage: GateStage::Checks,
             subject: key.brief.clone(),
-            decision: if passed {
-                GateDecision::Pass
-            } else {
-                GateDecision::Fail
-            },
+            decision,
             decided_by: GateDecider::Code,
             evidence: verdict.evidence.clone(),
             reason: short(&reason)?,
@@ -380,8 +389,6 @@ impl Core {
         };
         gate.validate()?;
         gate.id = CrewObject::Gate(gate.clone()).computed_id()?;
-        self.store
-            .add_crew_object(&task.id, &CrewObject::Gate(gate))
-            .map_err(internal)
+        self.store_and_link_gate(task, gate, attributable.then_some(verdict))
     }
 }
