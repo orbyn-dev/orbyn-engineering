@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use orbyn_contracts::{
     CrewRealityProject, CrewRealityRun, RealityEvaluationCriteria,
-    RecordCandidateEvaluationRequest, StartRealityRunRequest,
+    StartRealityRunRequest,
 };
 use serde_json::json;
 
@@ -25,7 +25,8 @@ use crate::store::crew_reality::{
 };
 use crate::util::{new_id, now};
 
-pub mod evaluate;
+pub use crate::store::crew_reality::evaluate;
+pub mod measured;
 #[cfg(test)]
 mod tests;
 
@@ -270,11 +271,12 @@ impl Core {
         })
     }
 
-    pub fn record_candidate_evaluation(
+    #[cfg(test)]
+    fn record_candidate_evaluation(
         &self,
         project_id: &str,
         run_id: &str,
-        req: RecordCandidateEvaluationRequest,
+        req: orbyn_contracts::RecordCandidateEvaluationRequest,
         actor: &str,
     ) -> Result<CrewRealityRun> {
         self.reality_access(project_id)?;
@@ -308,6 +310,9 @@ impl Core {
                 accessibility_passed: req.accessibility_passed,
                 security_passed: req.security_passed,
                 evidence_uri: evidence_uri.as_deref(),
+                measured_commit: None,
+                measured_tree: None,
+                gate_digest: None,
                 metrics: &metrics,
                 actor: &clean_actor,
                 now_ts: &now_ts,

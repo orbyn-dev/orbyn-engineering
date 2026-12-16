@@ -12,7 +12,7 @@ use crate::error::CoreError;
 use crate::store::{MIGRATIONS, NewProject, Store};
 use crate::testing::TempDir;
 
-fn core_with_project(trusted: bool) -> (TempDir, Core, String) {
+pub(super) fn core_with_project(trusted: bool) -> (TempDir, Core, String) {
     let dir = TempDir::new();
     let mut cfg = CoreConfig::new(dir.path().to_owned(), "http://127.0.0.1:1".into());
     cfg.crew_preview = true;
@@ -33,7 +33,7 @@ fn core_with_project(trusted: bool) -> (TempDir, Core, String) {
     (dir, core, project.id)
 }
 
-fn sample_run_request(criteria: RealityEvaluationCriteria) -> StartRealityRunRequest {
+pub(super) fn sample_run_request(criteria: RealityEvaluationCriteria) -> StartRealityRunRequest {
     StartRealityRunRequest {
         title: "Compare cache backends".into(),
         requirement: "Reduce p95 latency under 60ms without breaking offline sync".into(),

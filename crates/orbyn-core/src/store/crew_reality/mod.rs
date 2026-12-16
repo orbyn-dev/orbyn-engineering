@@ -1,7 +1,12 @@
 //! Durable state for Parallel Reality Testing runs and isolated candidates (Phase 5).
 //! Every mutation verifies project trust and writes an append-only audit row BEFORE mutating.
 
+pub mod evaluate;
+mod record;
+
 use std::collections::BTreeMap;
+
+use record::record_one;
 
 use orbyn_contracts::{
     CrewRealityCandidate, CrewRealityRun, RealityCandidateStatus, RealityEvaluationCriteria,
@@ -67,6 +72,9 @@ pub struct RecordCandidateEvaluationParams<'a> {
     pub accessibility_passed: bool,
     pub security_passed: bool,
     pub evidence_uri: Option<&'a str>,
+    pub measured_commit: Option<&'a str>,
+    pub measured_tree: Option<&'a str>,
+    pub gate_digest: Option<&'a str>,
     pub metrics: &'a BTreeMap<String, f64>,
     pub actor: &'a str,
     pub now_ts: &'a str,
@@ -294,7 +302,7 @@ fn persist_comparison(
     now_ts: &str,
     run: &CrewRealityRun,
 ) -> Result<CrewRealityRun> {
-    let outcome = crate::crew::reality::evaluate::compare_candidates(run);
+    let outcome = evaluate::compare_candidates(run);
     audit(
         tx,
         project_id,
@@ -423,110 +431,40 @@ impl Store {
         load_run(&conn, project_id, run_id)
     }
 
-    pub fn record_candidate_evaluation(
+    /// A complete batch commits together or no evidence is recorded. The trusted
+    /// runner adapter validates the receipts before entering this transaction.
+    pub(crate) fn record_reality_batch(
         &self,
-        p: RecordCandidateEvaluationParams<'_>,
+        entries: &[RecordCandidateEvaluationParams<'_>],
+        deadline: i64,
     ) -> Result<CrewRealityRun> {
-        let metrics_json = serde_json::to_string(p.metrics)
-            .map_err(|e| CoreError::Internal(format!("encode metrics json: {e}")))?;
-
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
-
-            let run = load_run(tx, p.project_id, p.run_id)?;
-            if is_terminal_run(run.status) {
-                return Err(CoreError::Invalid(format!(
-                    "cannot evaluate a finalized or cancelled reality run (status={})",
-                    run.status.as_str()
-                )));
+            let first = entries.first().ok_or_else(|| CoreError::Invalid("Empty batch.".into()))?;
+            check_trusted(tx, first.project_id)?;
+            let run = load_run(tx, first.project_id, first.run_id)?;
+            if run.status != RealityRunStatus::Proposed || entries.len() != run.candidates.len() {
+                return Err(CoreError::Stale("Reality run is no longer available.".into()));
             }
-            if run.base_revision != p.base_revision || run.fixture_digest != p.fixture_digest {
-                return Err(CoreError::Invalid(
-                    "candidate evaluation must match the run's frozen baseRevision and fixtureDigest"
-                        .into(),
-                ));
+            let mut updated = run;
+            for p in entries {
+                if p.run_id != first.run_id || p.project_id != first.project_id || !p.status.is_terminal() {
+                    return Err(CoreError::Invalid("Mismatched reality batch.".into()));
+                }
+                updated = record_one(tx, p)?;
             }
-            if !run.candidates.iter().any(|c| c.id == p.candidate_id) {
-                return Err(CoreError::NotFound("reality_candidate".into()));
-            }
-
-            audit(
-                tx,
-                p.project_id,
-                "candidate_evaluated",
-                p.actor,
-                json!({
-                    "run_id": p.run_id,
-                    "candidate_id": p.candidate_id,
-                    "status": p.status.as_str(),
-                    "functional_passed": p.functional_passed,
-                    "existing_tests_passed": p.existing_tests_passed,
-                    "migration_compatible": p.migration_compatible,
-                    "offline_compatible": p.offline_compatible,
-                    "accessibility_passed": p.accessibility_passed,
-                    "security_passed": p.security_passed,
-                }),
-            )?;
-
-            tx.execute(
-                "UPDATE crew_reality_candidates
-                 SET status = ?1,
-                     functional_passed = ?2,
-                     existing_tests_passed = ?3,
-                     latency_p95_ms = ?4,
-                     memory_peak_mb = ?5,
-                     migration_compatible = ?6,
-                     offline_compatible = ?7,
-                     accessibility_passed = ?8,
-                     security_passed = ?9,
-                     evidence_uri = ?10,
-                     metrics_json = ?11,
-                     updated_at = ?12
-                 WHERE id = ?13 AND run_id = ?14 AND project_id = ?15",
-                params![
-                    p.status.as_str(),
-                    i64::from(p.functional_passed),
-                    i64::from(p.existing_tests_passed),
-                    p.latency_p95_ms.map(i64::from),
-                    p.memory_peak_mb.map(i64::from),
-                    i64::from(p.migration_compatible),
-                    i64::from(p.offline_compatible),
-                    i64::from(p.accessibility_passed),
-                    i64::from(p.security_passed),
-                    p.evidence_uri,
-                    metrics_json,
-                    p.now_ts,
-                    p.candidate_id,
-                    p.run_id,
-                    p.project_id,
-                ],
-            )?;
-
-            let next_run_status = if run.status == RealityRunStatus::Proposed {
-                RealityRunStatus::Running.as_str()
-            } else {
-                run.status.as_str()
-            };
-            tx.execute(
-                "UPDATE crew_reality_runs
-                 SET status = ?1, updated_at = ?2
-                 WHERE id = ?3 AND project_id = ?4",
-                params![next_run_status, p.now_ts, p.run_id, p.project_id],
-            )?;
-
-            let updated = load_run(tx, p.project_id, p.run_id)?;
-            if updated.candidates.iter().all(|c| c.status.is_terminal()) {
-                return persist_comparison(
-                    tx,
-                    p.project_id,
-                    p.run_id,
-                    p.actor,
-                    p.now_ts,
-                    &updated,
-                );
+            if crate::util::unix_now() >= deadline {
+                return Err(CoreError::Stale("Reality measurement budget expired.".into()));
             }
             Ok(updated)
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_candidate_evaluation(
+        &self,
+        p: RecordCandidateEvaluationParams<'_>,
+    ) -> Result<CrewRealityRun> {
+        self.commit(|tx, _| record_one(tx, &p))
     }
 
     pub fn finalize_reality_comparison(
