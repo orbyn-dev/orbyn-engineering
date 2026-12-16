@@ -73,6 +73,12 @@ pub(crate) async fn workspace_state(root: &Path) -> Result<(String, String, bool
     if !canonical.is_dir() {
         return Err(stale("A bound candidate workspace is not a directory."));
     }
+    let top = git_stdout(&canonical, &["rev-parse", "--show-toplevel"]).await?;
+    let top = crate::util::canonicalize(Path::new(&top))
+        .map_err(|_| stale("The candidate checkout root could not be resolved."))?;
+    if top != canonical || canonical != root {
+        return Err(stale("A workspace must be the canonical checkout root."));
+    }
     let commit = resolve_commit(&canonical, "HEAD").await?;
     let tree = resolve_tree(&canonical, &commit).await?;
     let (status, bytes) =
@@ -105,29 +111,23 @@ pub(crate) fn canonical_workspace(raw: &str) -> Result<String> {
     Ok(canonical)
 }
 
-/// Resolves a merge commit whose first parent is A and second parent is B, on the ancestry path
-/// from A to the combined commit. This proves the frozen `a_then_b` merge order even when a later
-/// resolution commit sits on top of the merge (recorded as the combined commit).
+/// Only single-parent resolution commits may follow the exact two-parent A/B merge.
+/// Inspect the full parent list separately so first-parent traversal cannot hide extra parents.
 pub(crate) async fn merge_commit_for(
     root: &Path,
     a: &str,
     b: &str,
     combined: &str,
 ) -> Result<String> {
-    let range = format!("{a}..{combined}");
-    let listed = git_stdout(root, &["rev-list", "--merges", "--ancestry-path", &range]).await?;
-    for merge in listed
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    {
-        let row = git_stdout(root, &["rev-list", "--parents", "-n", "1", merge]).await?;
-        let mut parts = row.split_whitespace();
-        let _commit = parts.next();
-        let first = parts.next();
-        let second = parts.next();
-        if first == Some(a) && second == Some(b) {
-            return Ok(merge.to_owned());
+    let merge = git_stdout(
+        root,
+        &["rev-list", "--first-parent", "--merges", "-n", "1", combined],
+    )
+    .await?;
+    if object_id(&merge) {
+        let row = git_stdout(root, &["rev-list", "--parents", "-n", "1", &merge]).await?;
+        if row.split_whitespace().eq([merge.as_str(), a, b]) {
+            return Ok(merge);
         }
     }
     Err(stale(
@@ -191,4 +191,62 @@ pub(crate) fn observed_tree(
         .find(|version| version.variant == variant)
         .and_then(|version| version.observed_tree.as_ref())
         .ok_or_else(|| stale("A comparison version has no observed tree."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{TempDir, git, run_git};
+
+    fn checkout() -> TempDir {
+        let dir = TempDir::new();
+        let root = dir.path();
+        run_git(root, &["init", "-b", "main"]);
+        run_git(root, &["config", "user.name", "Reality fixture"]);
+        run_git(root, &["config", "user.email", "test@example.invalid"]);
+        run_git(root, &["commit", "--allow-empty", "-m", "base"]);
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_clean_subdirectory_is_not_a_workspace() {
+        let dir = checkout();
+        let root = crate::util::canonicalize(dir.path()).unwrap();
+        let nested = root.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        assert!(workspace_state(&root).await.unwrap().2);
+        assert!(workspace_state(&nested).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_linear_resolutions_may_follow_the_exact_pair() {
+        let dir = checkout();
+        let root = dir.path();
+        let commit = |message: &str, parents: &[&str]| {
+            let mut args = vec!["commit-tree", "HEAD^{tree}", "-m", message];
+            for parent in parents {
+                args.extend(["-p", *parent]);
+            }
+            let output = git(root, &args);
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        let a = commit("A", &["HEAD"]);
+        let b = commit("B", &["HEAD"]);
+        let c = commit("C", &["HEAD"]);
+        let pair = commit("pair", &[&a, &b]);
+        let first = commit("first resolution", &[&pair]);
+        let last = commit("second resolution", &[&first]);
+        for valid in [&pair, &last] {
+            assert_eq!(merge_commit_for(root, &a, &b, valid).await.unwrap(), pair);
+        }
+        for invalid in [
+            commit("reverse", &[&b, &a]),
+            commit("octopus", &[&a, &b, &c]),
+            commit("extra merge", &[&pair, &c]),
+            commit("side merge", &[&c, &pair]),
+        ] {
+            assert!(merge_commit_for(root, &a, &b, &invalid).await.is_err());
+        }
+    }
 }
