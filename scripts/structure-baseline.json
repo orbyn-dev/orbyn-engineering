@@ -367,7 +367,6 @@
     "web/src/features/snapshot": 20,
     "web/src/features/thread/composer/view": 16,
     "web/src/features/thread/crew": 26,
-    "web/src/features/thread/crew/explain": 17,
     "web/src/features/usage": 31,
     "web/src/features/workspace/app-chrome": 17,
     "web/src/features/workspace/explorer": 20,

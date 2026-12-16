@@ -87,7 +87,7 @@ export function threadContext(thread: Thread, now: string, attemptId: string | n
     schema: 1,
     attempt_id: attemptId,
     engine: thread.engine,
-    context_sent: true, history_complete: true, attempts_omitted: 0,
+    context_sent: true,
     after_compaction: false,
     instructions_state: "complete",
     instructions_complete: true,
