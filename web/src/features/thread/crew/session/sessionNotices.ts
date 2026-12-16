@@ -271,3 +271,15 @@ export function planRecoveryDetailLines(recovery: SessionPlanRecovery): string[]
     recovery.note || "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
   ];
 }
+
+
+/**
+ * True when the thread's session view shows a task or worker held needs_person (W3 crash-loop).
+ * The queued prompt's generic resume must not bypass that held task; when the task resumes the
+ * state clears and the prompt behaves as before.
+ */
+export function threadHeldByTask(view: Pick<ThreadSessionView, "shared_tasks" | "workers"> | null | undefined): boolean {
+  if (!view) return false;
+  return view.shared_tasks.some((task) => task.state === "needs_person")
+    || view.workers.some((worker) => worker.group === "attention" && /needs person|needs_person|automatic resume paused/i.test(worker.status_label));
+}

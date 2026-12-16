@@ -6,7 +6,7 @@ import { createMockApi } from "../../../../../../mock/api.ts";
 import { RecoverySection } from "../NoticeSection";
 import { WorkerSection } from "../WorkerSection";
 import { buildTaskRows, buildWorkerRows, type WorkerRow } from "../sessionRows";
-import { noticeCopyOf, planRecoveryDetailLines, planRecoveryRowLine, recoveryRowsOf } from "../sessionNotices";
+import { noticeCopyOf, planRecoveryDetailLines, planRecoveryRowLine, recoveryRowsOf, threadHeldByTask } from "../sessionNotices";
 import { sessionPlanRecoveryOf } from "../sessionTypes";
 
 const session = (api: ReturnType<typeof createMockApi>, thread: string): ThreadSessionView =>
@@ -91,6 +91,7 @@ describe("W3 crash-loop held state rendering", () => {
     });
 
     const view = session(api, "t-interrupted");
+    expect(threadHeldByTask(view)).toBe(true);
     const held = view.shared_tasks.find((task) => task.id === "inspect-crash")!;
     expect(held.state).toBe("needs_person");
     expect(buildTaskRows(view.shared_tasks).find((row) => row.task.id === "inspect-crash")).toMatchObject({

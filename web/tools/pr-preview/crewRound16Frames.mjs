@@ -83,4 +83,17 @@ export const crewRound16Frames = {
     ],
     wait: 1600,
   },
+  // Round 18: held queued prompt while the task needs a person (guidance, no Resume) + normal contrast.
+  "crew-held-prompt": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew-crash-loop",
+    steps: [],
+    wait: 1600,
+  },
+  "crew-held-prompt-resumed": {
+    route: "#/threads/t-interrupted",
+    scenario: "crew",
+    steps: [],
+    wait: 1600,
+  },
 };
