@@ -14,6 +14,7 @@ import { Presence } from "../../../ui/Presence";
 import { touchesOf } from "./approvalDetail";
 import { approvalFromContent } from "../../../product/timeline/projection";
 import { ViaAlways, ViaClosed, ViaContext, ViaDone, ViaFacts, useViaQueue, viaOf } from "../../codemode";
+import { ComputerConsentCard } from "../../computer";
 
 const outcome = {
   allowed: { icon: CircleCheck, label: "Approved" },
@@ -92,6 +93,17 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const reaches = touchesOf(approval.detail).filter((touch) => touch.label === "Address" || touch.label === "Folder");
   const why = approval.summary && !targets.includes(approval.summary) ? approval.summary : null;
   const securityWarning = securityWarningOf(approval.detail);
+  if (approval.kind === "computer") {
+    const isQueued = Boolean(!decided && pending && pending.current !== approval.id);
+    return (
+      <ComputerConsentCard
+        approval={approval}
+        minimapKey={minimapKey}
+        queued={isQueued}
+        onShowQueued={pending ? () => pending.show(approval.id) : undefined}
+      />
+    );
+  }
   if (!decided && pending && pending.current !== approval.id) {
     return (
       <button type="button" className="approval-queued" data-minimap={minimapKey} onClick={() => pending.show(approval.id)}>

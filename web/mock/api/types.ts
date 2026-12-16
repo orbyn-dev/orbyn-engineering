@@ -95,7 +95,9 @@ export type Scenario =
   /** Transcript import: a project default engine, so the sheet can preview; `transcript-imported` adds a thread made from a file. */
   | "transcript-import"
   | "transcript-import-no-default"
-  | "transcript-imported";
+  | "transcript-imported"
+  /** Computer Use consent & history demo with Figma computer approval on `t-approval`. */
+  | "computer-consent";
 
 export type Subscriber = (event: WireThreadEvent) => void;
 

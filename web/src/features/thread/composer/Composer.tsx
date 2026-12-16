@@ -1,4 +1,5 @@
 import { BotFace, resolveConfiguredFaceStyle, useCrewProfiles } from "../../crew";
+import { ComposerVoiceButton, ComposerVoiceTray } from "../../voice";
 import {
   useEffect,
   useLayoutEffect,
@@ -290,6 +291,7 @@ export function Composer({
               snapshotCapturing={snapshot.capturing}
               attachments={attachments}
               overBy={overBy}
+              voiceShelf={<ComposerVoiceTray threadId={thread.id} />}
               onSetDraft={setDraft}
               onCancelSnapshot={snapshot.cancel}
               setAttachments={setAttachments}
@@ -350,6 +352,7 @@ export function Composer({
               pickModel={controls.pickModel}
               stop={stop}
               snapshotButton={snapshot.button}
+              voiceButton={<ComposerVoiceButton threadId={thread.id} disabled={serviceDown} />}
               modeToggle={<>
                 <span title="Chief of Staff" className="composer-chief">
                   <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />

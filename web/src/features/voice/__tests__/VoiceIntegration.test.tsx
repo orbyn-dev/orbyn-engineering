@@ -1,0 +1,151 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
+import type { Thread } from "../../../api/types";
+import { useGlobalKeys } from "../../../app/shell/keys";
+import { useComposerChips } from "../../../product/state/composerChipStore";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { Composer } from "../../thread/composer/Composer";
+import { installComposerTransport } from "../../thread/composer/support/composerTransport";
+import { useVoiceStore } from "../state/voiceStore";
+
+const thread: Thread = {
+  id: "t-voice-1",
+  project_id: "p-1",
+  title: "Voice thread",
+  engine: "claude",
+  model: "opus",
+  cwd: "/repo",
+  worktree: null,
+  skill_profile: null,
+  scratch: false,
+  active_run: null,
+  last_run_state: null,
+  created_at: "2026-12-16T00:00:00Z",
+  updated_at: "2026-12-16T00:00:00Z",
+};
+
+function GlobalKeysHarness() {
+  useGlobalKeys({ name: "thread", id: thread.id });
+  return null;
+}
+
+describe("Voice shell & composer integration", () => {
+  beforeEach(() => {
+    useVoiceStore.getState().reset();
+    useComposerChips.setState({ chips: {}, reviewDrafts: {} });
+    useModelStore.setState(useModelStore.getInitialState(), true);
+    useUi.setState({ drafts: {} });
+    useWorkspace.setState({ approvals: { data: [], error: null, loading: false } });
+    installComposerTransport({ threads: { [thread.id]: thread } });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useVoiceStore.getState().reset();
+    vi.stubGlobal("__ORBYN_PREVIEWS__", true);
+    vi.restoreAllMocks();
+  });
+
+  it("renders ComposerVoiceButton and live ComposerVoiceTray partial caption inside Composer", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-comp-1",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+
+    render(<Composer thread={thread} engine={null} showContext />);
+
+    const micButton = screen.getByRole("button", { name: "Talk to Chief of Staff" });
+    expect(micButton).toBeEnabled();
+    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+
+    await act(async () => {
+      await useVoiceStore.getState().startListening(thread.id);
+    });
+
+    act(() => {
+      useVoiceStore.getState().handleTranscriptEvent({
+        session_id: "vs-comp-1",
+        text: "Check the failing tests",
+        is_final: false,
+        vad_active: true,
+      });
+    });
+
+    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
+    expect(tray).toBeVisible();
+    expect(tray).toHaveTextContent("Check the failing tests");
+  });
+
+  it("toggles voice pill and listening state on Option+Space via useGlobalKeys", async () => {
+    vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-key-1",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-key-1",
+      last_transcript: null,
+    });
+
+    render(<GlobalKeysHarness />);
+
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+
+    expect(startSpy).toHaveBeenCalledWith({ thread_id: thread.id });
+    expect(useVoiceStore.getState().pillOpen).toBe(true);
+    expect(useVoiceStore.getState().phase).toBe("listening");
+    expect(useVoiceStore.getState().activeThreadId).toBe(thread.id);
+
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().paused).toBe(true);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+  });
+
+  it("matches custom voice hotkey in useGlobalKeys and ignores default Option+Space when changed", async () => {
+    vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-custom-key",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+
+    useVoiceStore.setState({ hotkey: "Command+Shift+V" });
+    render(<GlobalKeysHarness />);
+
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+    expect(startSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "KeyV", key: "v", metaKey: true, shiftKey: true });
+      await Promise.resolve();
+    });
+    expect(startSpy).toHaveBeenCalledWith({ thread_id: thread.id });
+    expect(useVoiceStore.getState().pillOpen).toBe(true);
+  });
+});

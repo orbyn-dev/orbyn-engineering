@@ -1,0 +1,474 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure, NETWORK_ERROR, api } from "../../../api/client";
+import { DRAFT_KEY } from "../../../product/state/draftStore";
+import { useUi } from "../../../product/state/ui";
+import { readVoiceStatus, resolveTargetThreadId } from "../api/voiceBridge";
+import { botStateForVoicePhase, useVoiceStore } from "../state/voiceStore";
+
+describe("useVoiceStore", () => {
+  beforeEach(() => {
+    useVoiceStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    useVoiceStore.getState().reset();
+    useUi.setState({ drafts: {}, lastThreadId: null });
+    window.location.hash = "";
+    vi.stubGlobal("__ORBYN_PREVIEWS__", true);
+    vi.useRealTimers();
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    vi.restoreAllMocks();
+  });
+
+  it("starts and stops voice cleanly even when computerUseEnabled is false", async () => {
+    const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-1",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-1",
+      last_transcript: null,
+    });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      computerUseEnabled: false,
+      activeWindow: {
+        active_app_id: "com.figma.Desktop",
+        active_window_id: "win-9",
+        app_name: "Figma",
+      },
+    });
+
+    const started = await useVoiceStore.getState().startListening("t-voice");
+    expect(started).toBe(true);
+    expect(startSpy).toHaveBeenCalledWith({ thread_id: "t-voice" });
+    expect(useVoiceStore.getState().phase).toBe("listening");
+    expect(useVoiceStore.getState().pillOpen).toBe(true);
+    expect(useVoiceStore.getState().activeSessionId).toBe("vs-1");
+
+    const stopped = await useVoiceStore.getState().stopListening({ send: false });
+    expect(stopped).toBe(true);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+    expect(useVoiceStore.getState().activeSessionId).toBeNull();
+  });
+
+  it("blocks includeActiveWindow when computerUseEnabled is false and allows it when true", async () => {
+    const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-2",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+
+    useVoiceStore.setState({
+      computerUseEnabled: false,
+      includeActiveWindow: false,
+      activeWindow: {
+        active_app_id: "com.apple.Terminal",
+        active_window_id: "win-1",
+        app_name: "Terminal",
+      },
+    });
+
+    useVoiceStore.getState().toggleIncludeActiveWindow();
+    expect(useVoiceStore.getState().includeActiveWindow).toBe(false);
+
+    useVoiceStore.setState({ computerUseEnabled: true });
+    useVoiceStore.getState().toggleIncludeActiveWindow();
+    expect(useVoiceStore.getState().includeActiveWindow).toBe(true);
+
+    await useVoiceStore.getState().startListening("t-win");
+    expect(startSpy).toHaveBeenCalledWith({
+      thread_id: "t-win",
+      active_app_id: "com.apple.Terminal",
+      active_window_id: "win-1",
+      app_name: "Terminal",
+    });
+
+    useVoiceStore.getState().toggleIncludeActiveWindow();
+    expect(useVoiceStore.getState().includeActiveWindow).toBe(false);
+  });
+
+  it("updates partialText on non-final events and finalText on is_final without double-sending", () => {
+    const startRunSpy = vi.spyOn(api, "startRun");
+    useVoiceStore.setState({ phase: "listening", activeSessionId: "vs-3", activeThreadId: "t-1" });
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-3",
+      text: "Check the PR",
+      is_final: false,
+      vad_active: true,
+    });
+    expect(useVoiceStore.getState().partialText).toBe("Check the PR");
+    expect(useVoiceStore.getState().vadActive).toBe(true);
+    expect(useVoiceStore.getState().finalText).toBe("");
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-3",
+      text: "Check the PR status",
+      is_final: true,
+      vad_active: false,
+    });
+    expect(useVoiceStore.getState().partialText).toBe("");
+    expect(useVoiceStore.getState().vadActive).toBe(false);
+    expect(useVoiceStore.getState().finalText).toBe("Check the PR status");
+    expect(useVoiceStore.getState().phase).toBe("idle");
+    expect(startRunSpy).not.toHaveBeenCalled();
+  });
+
+  it("calls api.voiceStop, enters thinking while delivering, then returns to idle", async () => {
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-4",
+      last_transcript: null,
+    });
+    let resolveRun!: (value: never) => void;
+    const startRunSpy = vi.spyOn(api, "startRun").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRun = resolve;
+        }),
+    );
+
+    useVoiceStore.setState({
+      phase: "listening",
+      activeSessionId: "vs-4",
+      activeThreadId: "t-42",
+      finalText: "Ship phase five",
+    });
+
+    const stopPromise = useVoiceStore.getState().stopListening({ send: true });
+    await vi.waitFor(() => expect(startRunSpy).toHaveBeenCalledTimes(1));
+    expect(useVoiceStore.getState().phase).toBe("thinking");
+
+    resolveRun({
+      id: "r-1",
+      thread_id: "t-42",
+      state: "running",
+      prompt: "Ship phase five",
+      created_at: "2026-12-16T00:00:00Z",
+    } as never);
+    const ok = await stopPromise;
+    expect(ok).toBe(true);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(startRunSpy).toHaveBeenCalledWith("t-42", "Ship phase five", []);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+    expect(useVoiceStore.getState().finalText).toBe("");
+  });
+
+  it("routes final transcript to DRAFT_KEY and callback when no thread is active or on home/welcome routes", async () => {
+    vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-5",
+      last_transcript: "Draft a release checklist",
+    });
+    const startRunSpy = vi.spyOn(api, "startRun");
+    const onFinal = vi.fn();
+
+    useUi.setState({ drafts: {}, lastThreadId: "t-stale" });
+    window.location.hash = "#/";
+    expect(resolveTargetThreadId()).toBeNull();
+
+    window.location.hash = "#/welcome";
+    expect(resolveTargetThreadId()).toBeNull();
+
+    window.location.hash = "#/";
+    useVoiceStore.setState({
+      phase: "listening",
+      activeSessionId: "vs-5",
+      activeThreadId: null,
+      onTranscriptFinal: onFinal,
+    });
+
+    await useVoiceStore.getState().stopListening({ send: true });
+    expect(startRunSpy).not.toHaveBeenCalled();
+    expect(onFinal).toHaveBeenCalledWith("Draft a release checklist", null);
+    expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Draft a release checklist");
+  });
+
+  it("handles bootstrap offline errors gracefully and supports pause/togglePill/Tauri transcripts", async () => {
+    vi.spyOn(api, "pluginsOverview").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "voiceStatus").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "voiceConfig").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "computerConfig").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-6",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-6",
+      last_transcript: null,
+    });
+
+    await useVoiceStore.getState().bootstrap();
+    expect(useVoiceStore.getState().voiceEnabled).toBe(true);
+    expect(useVoiceStore.getState().computerUseEnabled).toBe(false);
+
+    let capturedCallback: ((event: unknown) => void) | undefined;
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      transformCallback: (cb: (event: unknown) => void) => {
+        capturedCallback = cb;
+        return 7;
+      },
+      unregisterCallback: vi.fn(),
+      invoke: vi.fn().mockResolvedValue(7),
+    };
+
+    const stopStream = useVoiceStore.getState().subscribeStream();
+    await useVoiceStore.getState().togglePill("t-tauri");
+    expect(useVoiceStore.getState().pillOpen).toBe(true);
+    expect(useVoiceStore.getState().phase).toBe("listening");
+
+    if (capturedCallback) {
+      capturedCallback({
+        payload: {
+          session_id: "vs-6",
+          text: "Native transcript",
+          is_final: false,
+          vad_active: true,
+        },
+      });
+    }
+    expect(useVoiceStore.getState().partialText).toBe("Native transcript");
+    expect(useVoiceStore.getState().vadActive).toBe(true);
+
+    await useVoiceStore.getState().togglePill();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().paused).toBe(true);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+
+    stopStream();
+  });
+
+  it("maps voice phases to Chief of Staff BotFace states", () => {
+    expect(botStateForVoicePhase("idle", false)).toBe("idle");
+    expect(botStateForVoicePhase("listening", false)).toBe("waiting");
+    expect(botStateForVoicePhase("listening", true)).toBe("working");
+    expect(botStateForVoicePhase("thinking", false)).toBe("thinking");
+    expect(botStateForVoicePhase("speaking", false)).toBe("working");
+    expect(botStateForVoicePhase("operating", false)).toBe("working");
+  });
+
+  it("skips duplicate startRun when server already routed turn via routed_turn_id", async () => {
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-routed",
+      last_transcript: "Ship it",
+    });
+    const startRunSpy = vi.spyOn(api, "startRun");
+
+    useVoiceStore.setState({
+      phase: "listening",
+      activeSessionId: "vs-routed",
+      activeThreadId: "t-routed",
+    });
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-routed",
+      text: "Ship it",
+      is_final: true,
+      vad_active: false,
+      routed_thread_id: "t-routed",
+      routed_turn_id: "turn-99",
+    });
+
+    expect(useVoiceStore.getState().routedByServerSessionId).toBe("vs-routed");
+
+    const ok = await useVoiceStore.getState().stopListening({ send: true });
+    expect(ok).toBe(true);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(startRunSpy).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().phase).toBe("idle");
+  });
+
+  it("deduplicates concurrent stopListening double-clicks and guards start->stop ordering", async () => {
+    let resolveStart!: (value: {
+      session_id: string;
+      listening: boolean;
+      engine: "builtin_sherpa";
+      ready: boolean;
+      error: null;
+    }) => void;
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const stopSpy = vi.spyOn(api, "voiceStop").mockResolvedValue({
+      stopped: true,
+      session_id: "vs-race",
+      last_transcript: "Race transcript",
+    });
+    const startRunSpy = vi.spyOn(api, "startRun").mockResolvedValue({
+      id: "r-race",
+      thread_id: "t-race",
+      state: "running",
+      prompt: "Race transcript",
+      created_at: "2026-12-16T00:00:00Z",
+    } as never);
+
+    const startPromise = useVoiceStore.getState().startListening("t-race");
+    const stop1 = useVoiceStore.getState().stopListening({ send: true });
+    const stop2 = useVoiceStore.getState().stopListening({ send: true });
+
+    // voiceStop must not be called until startVoiceSession resolves.
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    resolveStart({
+      session_id: "vs-race",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+
+    const [started, ok1, ok2] = await Promise.all([startPromise, stop1, stop2]);
+    expect(started).toBe(false);
+    expect(ok1).toBe(true);
+    expect(ok2).toBe(true);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(startRunSpy).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+  });
+
+  it("owns one capture source (no duplicate Tauri voice_start on HTTP success, { options } on transport fallback only)", async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "voice_start") {
+        return { session_id: "vs-native-1", listening: true, engine: "builtin_sherpa" };
+      }
+      if (command === "voice_stop") {
+        return { stopped: true, session_id: "vs-native-1" };
+      }
+      if (command === "voice_status") {
+        return { ready: true, listening: false, model_installed: true, engine: "builtin_sherpa" };
+      }
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    vi.spyOn(api, "voiceStart").mockResolvedValueOnce({
+      session_id: "vs-http-1",
+      listening: true,
+      engine: "builtin_sherpa",
+      ready: true,
+      error: null,
+    });
+    const httpStop = vi.spyOn(api, "voiceStop").mockResolvedValueOnce({
+      stopped: true,
+      session_id: "vs-http-1",
+      last_transcript: null,
+    });
+
+    await useVoiceStore.getState().startListening("t-own");
+    expect(invoke).not.toHaveBeenCalledWith("voice_start", expect.anything());
+    await useVoiceStore.getState().stopListening({ send: false });
+    expect(httpStop).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalledWith("voice_stop", expect.anything());
+
+    // HTTP 403 error must NOT fall back to Tauri native capture or status.
+    vi.spyOn(api, "voiceStatus").mockRejectedValueOnce(
+      new ApiFailure("forbidden", "Streaming Voice is disabled.", 403),
+    );
+    await expect(readVoiceStatus()).rejects.toThrow("Streaming Voice is disabled.");
+    expect(invoke).not.toHaveBeenCalledWith("voice_status", expect.anything());
+
+    vi.spyOn(api, "voiceStart").mockRejectedValueOnce(
+      new ApiFailure("forbidden", "Desktop required.", 403),
+    );
+    expect(await useVoiceStore.getState().startListening("t-own")).toBe(false);
+    expect(useVoiceStore.getState().error).toBe("Desktop required.");
+    expect(invoke).not.toHaveBeenCalledWith("voice_start", expect.anything());
+
+    // Transport failure falls back to Tauri { options: req } and stops only via native voice_stop.
+    vi.spyOn(api, "voiceStart").mockRejectedValueOnce(
+      new ApiFailure(NETWORK_ERROR, "Can't reach the Orbyn service.", 0),
+    );
+    expect(await useVoiceStore.getState().startListening("t-own")).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("voice_start", { options: { thread_id: "t-own" } });
+
+    await useVoiceStore.getState().stopListening({ send: false });
+    expect(invoke).toHaveBeenCalledWith("voice_stop", undefined);
+    expect(httpStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores mismatched activeSessionId events and surfaces transcript runtime errors", () => {
+    useVoiceStore.setState({
+      phase: "listening",
+      activeSessionId: "vs-current",
+      vadActive: true,
+    });
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-other",
+      text: "Stale session",
+      is_final: false,
+      vad_active: false,
+    });
+    expect(useVoiceStore.getState().partialText).toBe("");
+    expect(useVoiceStore.getState().vadActive).toBe(true);
+
+    useVoiceStore.getState().handleTranscriptEvent({
+      session_id: "vs-current",
+      text: "",
+      is_final: true,
+      vad_active: false,
+      route_error: "Thread not found",
+    });
+    expect(useVoiceStore.getState().error).toBe("Thread not found");
+    expect(useVoiceStore.getState().phase).toBe("idle");
+    expect(useVoiceStore.getState().vadActive).toBe(false);
+  });
+
+  it("cleans up stream subscription on error/close, reconnects while mounted, and gates on canSendPersonKey", async () => {
+    vi.useFakeTimers();
+    const unsubs: Array<ReturnType<typeof vi.fn>> = [];
+    const handlers: Array<{ onError?: (err: unknown) => void; onClose?: () => void }> = [];
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation((cb) => {
+      handlers.push(cb);
+      const stop = vi.fn();
+      unsubs.push(stop);
+      return stop;
+    });
+
+    const stopMount = useVoiceStore.getState().subscribeStream();
+    expect(handlers).toHaveLength(1);
+
+    handlers[0]?.onError?.(new Error("dropped"));
+    expect(unsubs[0]).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(handlers).toHaveLength(2);
+
+    stopMount();
+    expect(unsubs[1]).toHaveBeenCalledTimes(1);
+
+    // No further reconnects after unmount.
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(handlers).toHaveLength(2);
+
+    // Person-key gating blocks starting voice without desktop shell / preview.
+    vi.stubGlobal("__ORBYN_PREVIEWS__", false);
+    const startSpy = vi.spyOn(api, "voiceStart");
+    expect(await useVoiceStore.getState().startListening("t-gated")).toBe(false);
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().error).toBe("Open the desktop app to use Streaming Voice.");
+  });
+});
