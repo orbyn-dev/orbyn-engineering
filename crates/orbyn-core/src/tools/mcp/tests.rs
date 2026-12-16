@@ -130,8 +130,7 @@ fn computer_tools_become_gateway_actions() {
 }
 
 #[tokio::test]
-async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delegate_at_depth_one()
- {
+async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delegate_at_depth_one() {
     use crate::CoreConfig;
     use crate::crew::channel_runner::ActiveChannelBotRun;
     use crate::store::NewProject;
