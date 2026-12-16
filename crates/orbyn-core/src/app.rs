@@ -412,6 +412,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         Ok(self
             .codex_auth
             .status(
@@ -419,6 +420,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await)
     }
@@ -430,6 +432,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .start(
@@ -437,6 +440,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await?;
@@ -450,6 +454,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .cancel(
@@ -457,6 +462,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -469,6 +475,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .logout(
@@ -476,6 +483,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -489,11 +497,13 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexMcpOauthResponse> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         self.codex_auth
             .start_mcp_oauth(
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await

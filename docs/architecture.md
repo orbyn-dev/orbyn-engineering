@@ -658,15 +658,19 @@ and known ACP connections (`AcpDriver.launch_secrets`) and the host ACP agent (a
 `secret_env` omitted from `open` for a confined run), by the same rule that withholds the
 router token; a legacy secret-like plain value (for example `ANTHROPIC_AUTH_TOKEN`) is also
 withheld when confined. Endpoint-named keychain aliases are filtered from every spawn
-environment. One-shot and short-session spawns (titles,
-commit messages, model and limit reads) carry the selected connection's environment and bound
-secrets too; account-login and `login status` probes stay process-level and do not.
+environment. One-shot and short-session spawns (titles, commit messages, model and limit
+reads) and Codex account-login/logout, MCP OAuth and `login status` spawns carry the selected
+connection's environment, bound secrets and declared endpoint too, and never log them; Claude
+approval turns still run process-level.
 
 `server_url` is stored and bound as the declared endpoint of non-Claude connections. An
 OpenCode connection whose `server_url` is set runs through the engine host's native OpenCode
 family, which attaches each run to that server through `serverUrl` in the run's `open`
 options; the base OpenCode engine and unbound connections keep the ACP path (`opencode acp`,
-which starts its own private server) and send no `serverUrl`. When the engine host is not
+which starts its own private server) and send no `serverUrl`. Run usage takes its context
+window from the host's `usage` RPC while the session is still open (the host's `runDone`
+usage carries none); `session.tool.progress` becomes a `tool.progress` custom event, or
+`tool.output` when a progress chunk carries text. When the engine host is not
 active, a server-url OpenCode connection fails with a plain message instead of silently using
 the local server. That native path exists only for declared server URLs: ACP-routed OpenCode
 (the base engine and unbound connections) still has no native variant execution. For other

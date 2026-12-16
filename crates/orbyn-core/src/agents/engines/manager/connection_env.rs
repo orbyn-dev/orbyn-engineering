@@ -37,4 +37,25 @@ impl EngineManager {
                 .collect(),
         }
     }
+
+    /// The spawn environment for a Codex connection's auxiliary app-server processes (account
+    /// login/logout, MCP OAuth and `login status`): the same plain environment, bound keychain
+    /// secrets and declared `server_url` as its runs, so those reads use the selected account
+    /// and endpoint. Empty for the base engine or another provider's id; never logged.
+    pub fn codex_auxiliary_env(&self, engine_id: &str) -> Vec<(String, String)> {
+        let Ok(instances) = self.instances() else {
+            return Vec::new();
+        };
+        let Some(instance) = instances
+            .into_iter()
+            .find(|instance| instance.id == engine_id && instance.driver == "codex")
+        else {
+            return Vec::new();
+        };
+        let mut env = self.instance_launch_env(&instance).all();
+        if let Some(url) = crate::agents::providers::instance_store::declared_endpoint(&instance) {
+            env.push(("OPENAI_BASE_URL".to_owned(), url));
+        }
+        env
+    }
 }

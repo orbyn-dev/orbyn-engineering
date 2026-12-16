@@ -20,6 +20,17 @@ fn count(value: &Value, keys: &[&str]) -> u64 {
         .unwrap_or(0)
 }
 
+/// Progress output can be large; cap what becomes UI text without splitting a character.
+const MAX_PROGRESS_CHARS: usize = 16 * 1024;
+
+fn capped_progress(text: &str) -> String {
+    if text.chars().count() <= MAX_PROGRESS_CHARS {
+        text.to_owned()
+    } else {
+        text.chars().take(MAX_PROGRESS_CHARS).collect()
+    }
+}
+
 /// One OpenCode run's events in order.
 #[derive(Default)]
 pub(crate) struct OpenCodeMapper {
@@ -110,6 +121,15 @@ impl OpenCodeMapper {
                 .or_else(|| usage.get("context_window"))
                 .and_then(Value::as_u64)
                 .filter(|&window| window > 0);
+        }
+    }
+
+    /// The context window read through the host `"usage"` RPC after the run: OpenCode's
+    /// `runDone` usage has no context figure. Ignored when unknown; a value from `runDone`
+    /// or `session.usage.updated` still takes precedence.
+    pub(crate) fn note_context_window(&mut self, window: Option<u64>) {
+        if let Some(window) = window.filter(|&window| window > 0) {
+            self.context_window = Some(window);
         }
     }
 
@@ -211,6 +231,50 @@ impl OpenCodeMapper {
                     .or_else(|| field(data, "message"))
                     .unwrap_or("The tool failed.");
                 self.close_tool(data, Some(message), &mut events);
+            }
+            Some("session.tool.progress") => {
+                if let Some(call_id) = field(data, "id").filter(|id| !id.is_empty()) {
+                    let metadata = data.get("metadata");
+                    // Some tool progress carries a text chunk (for example shell output);
+                    // it is streamed as tool output, matching the other host families'
+                    // `tool.output` convention. Otherwise the progress itself is surfaced
+                    // with the tool call id and its status when the host names one; the
+                    // real OpenCode events carry only shell/session metadata.
+                    let text = metadata
+                        .and_then(|metadata| {
+                            metadata.get("output").or_else(|| metadata.get("text"))
+                        })
+                        .or_else(|| data.get("output"))
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty());
+                    if let Some(text) = text {
+                        events.push(
+                            AgUiEvent::Custom {
+                                name: "tool.output".into(),
+                                value: json!({
+                                    "toolCallId": call_id,
+                                    "delta": capped_progress(text),
+                                }),
+                            }
+                            .into(),
+                        );
+                    } else {
+                        let mut value = json!({ "toolCallId": call_id });
+                        if let Some(status) = metadata
+                            .and_then(|metadata| field(metadata, "status"))
+                            .filter(|status| !status.is_empty())
+                        {
+                            value["status"] = json!(status);
+                        }
+                        events.push(
+                            AgUiEvent::Custom {
+                                name: "tool.progress".into(),
+                                value,
+                            }
+                            .into(),
+                        );
+                    }
+                }
             }
             Some("session.step.ended") | Some("session.step.failed") => {
                 if let Some(used) = data.get("tokens") {

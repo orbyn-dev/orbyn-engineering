@@ -257,3 +257,105 @@ async fn one_shot_gets_the_connections_environment_endpoint_and_bound_secret() {
         "one-shot title generation uses the selected connection's account and endpoint"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_status_probe_gets_the_connections_environment_endpoint_and_bound_secret() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::testing::TempDir::new();
+    let capture = dir.path().join("env.txt");
+    let script = dir.path().join("fake-codex");
+    let body = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex 0.1.0"; exit 0; fi
+printf '%s|%s|%s' "$OPENAI_API_KEY" "$OPENAI_BASE_URL" "$PLAIN_SETTING" > 'CAPTURE'
+echo "Logged in using ChatGPT"
+exit 0
+"#
+    .replace("CAPTURE", &capture.to_string_lossy());
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let instance = ProviderInstance {
+        id: "codex-work".into(),
+        driver: "codex".into(),
+        server_url: Some("https://codex.example".into()),
+        ..ProviderInstance::default()
+    };
+    let env = InstanceEnv {
+        plain: vec![("PLAIN_SETTING".into(), "plain-value".into())],
+        secrets: vec![("OPENAI_API_KEY".into(), "sk-codex-bound".into())],
+    };
+    let driver = CodexDriver::new(
+        script.to_string_lossy().into_owned(),
+        "workspace-write".into(),
+    )
+    .named(&instance, env);
+    let probe = driver.probe().await;
+    assert_eq!(
+        wait_for(&capture),
+        "sk-codex-bound|https://codex.example|plain-value",
+        "the login-status probe uses the selected connection's account and declared endpoint"
+    );
+    let text = format!("{probe:?}");
+    assert!(
+        !text.contains("sk-codex-bound"),
+        "the probe result never carries the bound secret: {text}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_auth_status_spawn_gets_the_connections_environment_endpoint_and_bound_secret() {
+    use super::super::auth::CodexAuthDesk;
+    use orbyn_contracts::CodexAuthPhase;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::testing::TempDir::new();
+    let capture = dir.path().join("env.txt");
+    let script = dir.path().join("fake-codex");
+    let body = r#"#!/bin/sh
+printf '%s|%s|%s' "$OPENAI_API_KEY" "$OPENAI_BASE_URL" "$PLAIN_SETTING" > 'CAPTURE'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) [ -n "$id" ] && printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"account/read"'*) [ -n "$id" ] && printf '{"id":%s,"result":{"account":{"type":"apiKey"}}}\n' "$id" ;;
+    *) [ -n "$id" ] && printf '{"id":%s,"result":{}}\n' "$id" ;;
+  esac
+done
+"#
+    .replace("CAPTURE", &capture.to_string_lossy());
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let instance = ProviderInstance {
+        id: "codex-work".into(),
+        driver: "codex".into(),
+        server_url: Some("https://codex.example".into()),
+        ..ProviderInstance::default()
+    };
+    let env = InstanceEnv {
+        plain: vec![("PLAIN_SETTING".into(), "plain-value".into())],
+        secrets: vec![("OPENAI_API_KEY".into(), "sk-codex-bound".into())],
+    };
+    let driver = CodexDriver::new(
+        script.to_string_lossy().into_owned(),
+        "workspace-write".into(),
+    )
+    .named(&instance, env);
+    let launch_env = driver.instance_spawn_env(false);
+    let desk = CodexAuthDesk::new();
+    let script_path = script.to_string_lossy().into_owned();
+    let status = desk
+        .status("codex-work", &script_path, None, None, &launch_env)
+        .await;
+    assert_eq!(status.phase, CodexAuthPhase::Succeeded);
+    assert_eq!(status.account.as_deref(), Some("API key"));
+    assert_eq!(
+        wait_for(&capture),
+        "sk-codex-bound|https://codex.example|plain-value",
+        "the auth status app-server uses the selected connection's account and endpoint"
+    );
+    let text = format!("{status:?}");
+    assert!(
+        !text.contains("sk-codex-bound"),
+        "the auth status never carries the bound secret: {text}"
+    );
+}

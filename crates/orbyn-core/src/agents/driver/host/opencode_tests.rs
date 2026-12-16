@@ -92,3 +92,48 @@ async fn a_bound_server_password_reaches_the_opencode_open_options() {
         "plain environment is not an open option"
     );
 }
+
+#[tokio::test]
+async fn an_opencode_run_reports_the_host_usage_context_window() {
+    use crate::agents::driver::EngineEvent;
+    let Some(rig) = standin_family("opencode", &[], fast()) else {
+        return;
+    };
+    let driver = opencode_driver(&rig.pool);
+    let started = start(&driver, spec("[opencode-usage]")).await.unwrap();
+    let (events, _outcome) = started.outcome().await;
+    let usage = events
+        .iter()
+        .find_map(|event| match event {
+            EngineEvent::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .expect("one usage event");
+    assert_eq!(
+        usage.total_tokens,
+        Some(130),
+        "100 input + 10 cache read + 20 output from the cumulative update"
+    );
+    assert_eq!(
+        usage.context_window,
+        Some(200_000),
+        "runDone has no context figure; the host usage RPC's maxTokens supplies it"
+    );
+    assert_eq!(usage.raw["costUsd"].as_f64(), Some(0.01));
+    // The RPC asks about the run's own host session, while that session is still open.
+    let raw = rig.raw();
+    let open = raw
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|request| request["type"] == "open")
+        .expect("open request");
+    let usage_request = raw
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|request| request["type"] == "usage")
+        .expect("the host received a usage RPC request");
+    assert_eq!(
+        usage_request["sessionId"], open["sessionId"],
+        "the usage RPC names the run's host session"
+    );
+}

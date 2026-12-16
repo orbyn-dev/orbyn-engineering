@@ -211,8 +211,7 @@ impl EngineDriver for CodexDriver {
         );
         let mut probe = probe_cli(&prog, &["--version"]).await;
         if probe.path.is_some() {
-            let (auth, account) =
-                runtime::probe_login(&prog, self.shadow_home.as_deref(), parse_login).await;
+            let (auth, account) = one_shot::probe_driver_login(self, &prog, parse_login).await;
             probe.auth = Some(auth);
             probe.account = account;
         }

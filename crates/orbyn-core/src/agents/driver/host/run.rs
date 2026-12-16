@@ -470,6 +470,18 @@ impl Run {
                         // The host's result usage is the run total; a mapper that has been
                         // accumulating deltas prefers it over their sum.
                         self.mapper.note_result_usage(done.usage.as_ref());
+                        // OpenCode's runDone usage carries no context figure. The host's
+                        // usage RPC computes it for the session's model; ask while the
+                        // session is still open, best effort and never failing the run, so
+                        // the run's usage event can report the context window.
+                        if self.family == "opencode" {
+                            let window = super::muse_opencode::opencode_context_window(
+                                &self.connection,
+                                &self.session,
+                            )
+                            .await;
+                            self.mapper.note_context_window(window);
+                        }
                         break outcome;
                     }
                 },

@@ -446,3 +446,54 @@ fn a_stored_server_url_is_revalidated_and_confined_workers_refuse_external_serve
     assert!(crate::agents::refuse_confined_server_url(url.as_deref(), false).is_ok());
     assert!(crate::agents::refuse_confined_server_url(None, true).is_ok());
 }
+
+#[test]
+fn a_codex_connections_auxiliary_env_matches_its_run_environment() {
+    let dir = TempDir::new();
+    let memory = Arc::new(MemoryBackend::default());
+    let secrets = InstanceSecrets::new(memory.clone(), "test-codex-aux");
+    let engines = manager_with(&dir, memory, None, secrets.clone());
+    let mut codex = codex_instance("codex-work", Some("https://codex.example"));
+    codex
+        .environment
+        .insert("PLAIN_SETTING".into(), "plain-value".into());
+    // A legacy environment endpoint is stripped; the declared server URL is the only one.
+    codex
+        .environment
+        .insert("OPENAI_BASE_URL".into(), "https://other.example".into());
+    install_instances(&engines, vec![codex]);
+    secrets
+        .save("codex-work", "OPENAI_API_KEY", "sk-codex-bound")
+        .unwrap();
+    secrets
+        .connection_bindings()
+        .set(
+            "codex-work",
+            Some("https://codex.example"),
+            &["OPENAI_API_KEY".to_owned()],
+        )
+        .unwrap();
+    let env = env_map(&engines.codex_auxiliary_env("codex-work"));
+    assert_eq!(
+        env.get("OPENAI_API_KEY").map(String::as_str),
+        Some("sk-codex-bound"),
+        "auth and login-status spawns use the bound key"
+    );
+    assert_eq!(
+        env.get("OPENAI_BASE_URL").map(String::as_str),
+        Some("https://codex.example"),
+        "the declared endpoint wins over a legacy environment endpoint"
+    );
+    assert_eq!(
+        env.get("PLAIN_SETTING").map(String::as_str),
+        Some("plain-value")
+    );
+    assert!(
+        engines.codex_auxiliary_env("codex").is_empty(),
+        "the base Codex engine has no connection environment"
+    );
+    assert!(
+        engines.codex_auxiliary_env("claude-work").is_empty(),
+        "another provider's connection is not used for Codex auth"
+    );
+}
