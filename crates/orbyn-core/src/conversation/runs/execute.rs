@@ -240,13 +240,10 @@ impl RunManager {
             )),
             mode,
         };
-        let tool_skills = self.skills.tool_selection(&route)?;
-        self.skills
-            .pin_run(&scope.run_id, &tool_skills, route.limited)?;
         let token = self.mcp.register(McpBinding {
             scope,
             permission_prompt: driver.family() == "claude",
-            skills: tool_skills,
+            skills: self.skills.tool_selection(&route)?,
         })?;
         let url = format!("{}/mcp/{token}", self.base_url);
         let chosen = selection::of_thread(&thread);
