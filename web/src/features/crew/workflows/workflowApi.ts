@@ -1,5 +1,6 @@
 /** The one door the workflows UI uses to reach the API: project list and Person delete only (W2 R17). */
 import { ApiFailure, request } from "../../../api/client";
+import type { CrewWorkflowsResponse } from "../../../generated/CrewWorkflowsResponse";
 import { deleteFailureCopy, readWorkflowsResponse, type WorkflowView } from "./workflowContract";
 
 const q = encodeURIComponent;
@@ -7,7 +8,7 @@ const workflowsPath = (projectId: string) => `/api/crew/projects/${q(projectId)}
 
 /** GET /api/crew/projects/{id}/workflows — Local; project-level, no goal or thread required. */
 export async function readWorkflows(projectId: string, signal?: AbortSignal): Promise<{ project_id: string; workflows: WorkflowView[] }> {
-  const raw = await request<unknown>("GET", workflowsPath(projectId), undefined, signal);
+  const raw = await request<CrewWorkflowsResponse>("GET", workflowsPath(projectId), undefined, signal);
   return readWorkflowsResponse(raw, projectId);
 }
 
