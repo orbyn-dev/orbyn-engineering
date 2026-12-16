@@ -336,8 +336,8 @@ async fn second_failed_verification_escalates_the_linked_crew_task_to_needs_you_
     );
     assert_eq!(item.project_id.as_deref(), Some(project.as_str()));
     assert_eq!(item.thread_id.as_deref(), Some(thread.id.as_str()));
-    assert_eq!(
-        item.dismissible, false,
+    assert!(
+        !item.dismissible,
         "a person answers it, it is not dismissible"
     );
     assert!(

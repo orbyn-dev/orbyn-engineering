@@ -244,14 +244,14 @@ impl ScenarioRunner for FakeRunner {
         };
         // A Blocked runner waits on its first call only, so one release lets the bounded plan run to
         // the end and the scenario-change check can decide staleness; later runs in the plan are fast.
-        if call == 1 {
-            if let Mode::Blocked { started, release } = &self.mode {
-                started.notify_one();
-                tokio::select! {
-                    _ = release.notified() => {}
-                    _ = wait_cancel(&mut cancel) => {
-                        return Err(RunnerFailure { reason: "The run was cancelled.".into(), timed_out: false });
-                    }
+        if call == 1
+            && let Mode::Blocked { started, release } = &self.mode
+        {
+            started.notify_one();
+            tokio::select! {
+                _ = release.notified() => {}
+                _ = wait_cancel(&mut cancel) => {
+                    return Err(RunnerFailure { reason: "The run was cancelled.".into(), timed_out: false });
                 }
             }
         }

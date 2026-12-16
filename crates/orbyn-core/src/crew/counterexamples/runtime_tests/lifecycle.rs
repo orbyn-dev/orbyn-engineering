@@ -75,7 +75,7 @@ async fn failed_repairs_escalate_after_the_limit_and_a_person_can_reauthorize_or
     assert_eq!(failed_twice.attempts, 2);
     assert_eq!(failed_twice.state, FindingState::Escalated);
     // A stale digest is refused; the person can re-authorize one more bounded cycle.
-    assert!(matches!(
+    assert!(
         core.crew_counterexample_assign_repair(
             &project,
             &finding.id,
@@ -84,9 +84,9 @@ async fn failed_repairs_escalate_after_the_limit_and_a_person_can_reauthorize_or
                 verifier_bot_id: Some("reviewer".into()),
                 note: None,
             },
-        ),
-        Ok(_)
-    ));
+        )
+        .is_ok()
+    );
     let reactivated = core
         .crew_counterexample_finding(&project, &finding.id)
         .unwrap();
