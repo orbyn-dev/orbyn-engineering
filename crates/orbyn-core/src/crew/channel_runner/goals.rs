@@ -53,6 +53,12 @@ enum Action {
         reason: String,
         delivery: Value,
     },
+    Checkpoint {
+        goal_id: String,
+        step_id: String,
+        #[serde(default)]
+        note: Option<String>,
+    },
 }
 
 pub(super) fn user_plan(message: &str, steps: Vec<CrewGoalStep>) -> Result<CrewGoalPlan> {
@@ -328,6 +334,7 @@ impl Core {
                 return integrate::apply(self, binding, &thread, &goal_id).await;
             }
             Action::Status => {
+                let _ = self.reconcile_checkpoint_acks_for_parent(&thread.id);
                 let goal = self.crew_goal_snapshot(&thread.id).map_err(public_error)?;
                 let formal = if let Some(goal) = &goal {
                     self.formal_goal_status(goal).map_err(public_error)?
@@ -335,6 +342,18 @@ impl Core {
                     None
                 };
                 return Ok(json!({"goal":goal,"formal":formal}));
+            }
+            Action::Checkpoint {
+                goal_id,
+                step_id,
+                note,
+            } => {
+                let result = self
+                    .crew_checkpoint_request(&thread, &goal_id, &step_id, note.as_deref())
+                    .await
+                    .map_err(public_error)?;
+                self.notify_goal_action(&thread.id, args);
+                return Ok(result);
             }
             Action::Plan { steps } => {
                 let message = self

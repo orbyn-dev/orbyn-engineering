@@ -11,7 +11,7 @@ import {
   type AttemptRow,
   type VerificationCopy,
 } from "./sessionRows";
-import type { Tone } from "./sessionTypes";
+import { sessionCheckpointOf, type Tone } from "./sessionTypes";
 
 export interface NoticeCopy {
   code: string;
@@ -64,6 +64,22 @@ export function noticeCopyOf(notice: SessionNotice, view: Pick<ThreadSessionView
       title = `Remaining work can move${taskTitle ? ` · ${taskTitle}` : ""}`;
       body = `${reason} Moving active work would need a checkpoint, reconciled changes and release of the old claim first; the Chief decides within the approved plan.`;
       break;
+    case "checkpoint_requested": {
+      const checkpoint = sessionCheckpointOf(notice.checkpoint);
+      const at = checkpoint ? shortClock(checkpoint.requested_at) : null;
+      title = "Checkpoint requested" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
+      body = at
+        ? "Checkpoint requested at " + at + " · No answer yet. Work continues and was not cancelled."
+        : "Checkpoint requested; no answer yet. Work continues and was not cancelled.";
+      break;
+    }
+    case "checkpoint_acknowledged": {
+      const checkpoint = sessionCheckpointOf(notice.checkpoint);
+      const at = checkpoint?.state === "acknowledged" ? shortClock(checkpoint.acknowledged_at) : null;
+      title = "Checkpoint acknowledged" + (workerName ? " · " + workerName : "") + (taskTitle ? " · " + taskTitle : "");
+      body = at ? "Checkpoint acknowledged at " + at + " · Work continues." : "Checkpoint acknowledged. Work continues.";
+      break;
+    }
     case "worker_plan_lost":
       title = `Plan lost after compaction${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
       body = `${reason} Only a confirmed loss is reported; unavailable telemetry, an intentional edit and a just-compacted worker do not raise it. The Chief's checklist never replaces the worker's own plan.`;

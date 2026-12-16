@@ -576,3 +576,17 @@ export const crewSessionFrames = {
     wait: 1600,
   },
 };
+
+/** Fixtures and step helpers shared with the sibling Crew frame modules (round 15 frames). */
+export const crewSessionFixtures = {
+  sessionFixture,
+  botsFixture,
+  workerThreadFixture,
+  workerEvents,
+  sessionRoute,
+  botsRoute,
+  workerThreadRoute,
+  workerEventsRoute,
+  openBotPane,
+  click,
+};

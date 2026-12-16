@@ -2,8 +2,7 @@ import { isHistoricalRecord } from "../crew/AskChief";
 import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { SavedMessageActions } from "../plan-review/PlanCorrectionAction";
-import { quoteReplyToBot } from "../crew/direct/directQuote";
-import { useCrewQuoteContext } from "../crew/direct/quoteContext";
+import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { api } from "../api";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate, parseRoute } from "../../../product/state/route";
@@ -24,11 +23,9 @@ const openThread = () => {
 };
 
 /** Hover actions on a message: copy, and rewind or fork at its run. */
-export function MessageActions({ text, runId, role, done, at }: { done?: boolean; text: string; runId: string | null; role: "user" | "assistant"; at?: string }) {
+export function MessageActions({ text, runId, role, done, at, quoteToBot }: { done?: boolean; text: string; runId: string | null; role: "user" | "assistant"; at?: string; quoteToBot?: CrewQuoteAction }) {
   const [copied, setCopied] = useState(false);
   const [rewinding, setRewinding] = useState(false);
-  const crewQuote = useCrewQuoteContext();
-  const chosenBot = crewQuote?.chosenBot ?? null;
   const [restoreFiles, setRestoreFiles] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const pushToast = useUi((state) => state.pushToast);
@@ -62,16 +59,8 @@ export function MessageActions({ text, runId, role, done, at }: { done?: boolean
   };
   // Quote a Chief reply into the chosen bot's own direct draft; the Chief draft and its citations stay.
   const quoteToChosenBot = () => {
-    if (!crewQuote || !chosenBot || !threadId || !text.trim()) return;
-    const result = quoteReplyToBot({
-      projectId: crewQuote.projectId,
-      parentThreadId: threadId,
-      targetBotId: chosenBot.botId,
-      targetBotName: chosenBot.botName,
-      targetAvailable: chosenBot.available,
-      reply: { text, at: at ?? new Date().toISOString(), authorId: "chief_of_staff", authorName: "Chief of Staff", authorRole: null },
-    });
-    if (!result.ok) useUi.getState().pushToast(result.message);
+    if (!quoteToBot || !threadId || !text.trim()) return;
+    quoteToBot.onQuote(text, at);
   };
   const fork = async () => {
     if (!threadId || !runId) return;
@@ -103,8 +92,8 @@ export function MessageActions({ text, runId, role, done, at }: { done?: boolean
           <Quote size={14} aria-hidden />
         </IconButton>
       ) : null}
-      {!readOnly && role === "assistant" && threadId && chosenBot && text.trim() ? (
-        <IconButton label={"Quote to " + chosenBot.botName} onClick={quoteToChosenBot}>
+      {!readOnly && role === "assistant" && threadId && quoteToBot && text.trim() ? (
+        <IconButton label={"Quote to " + quoteToBot.name} onClick={quoteToChosenBot}>
           <Quote size={14} aria-hidden />
         </IconButton>
       ) : null}

@@ -5,6 +5,7 @@ import { callOutcome, toolFailed } from "../../../../product/timeline/toolTrace"
 import { shortClock } from "../session/sessionFormat";
 import { stripDelegationPreamble } from "../useBotSessionTranscript";
 import { asNumber, asRecord, asText } from "./evidenceFormat";
+import { trustedChildDuration, trustedChildState, trustedGroupWarning, type ToolCallGroup } from "./toolGroups";
 
 export { contextEvidenceFromSession, contextEvidenceOf, type ContextEvidence, type ContextSourceRow } from "./contextEvidence";
 export { EVIDENCE_LEVEL_LABEL, type EvidenceLevel, type EvidenceTone } from "./evidenceFormat";
@@ -95,6 +96,8 @@ export interface ToolChildRow {
   label: string;
   state: "done" | "failed" | "running" | "stopped" | "denied";
   stateLabel: string;
+  /** A recorded duration for a trusted Code Mode child call; absent for engine tool rows. */
+  meta?: string | null;
 }
 
 export interface ToolGroupRow {
@@ -312,12 +315,23 @@ export interface TimelineRow {
   label: string;
   detail: string;
   tone: "neutral" | "attention" | "error";
+  /** Trusted Code Mode child calls nested under this run row; absent for ordinary timeline rows. */
+  children?: ToolChildRow[];
+  trusted?: boolean;
 }
 
 const TIMELINE_LIMIT = 40;
 
-/** Recorded checkpoints, context assembly and evidence events, in event order. */
-export function timelineOf(evidenceEvents: readonly WireThreadEvent[], items: readonly ThreadItem[]): TimelineRow[] {
+/**
+ * Recorded checkpoints, context assembly and evidence events, in event order. When W2's trusted
+ * Code Mode groups are loaded, each matched run is added as one expandable row at its recorded
+ * parent call's position with its child calls nested; no proximity grouping is ever invented.
+ */
+export function timelineOf(
+  evidenceEvents: readonly WireThreadEvent[],
+  items: readonly ThreadItem[],
+  toolGroups: readonly ToolCallGroup[] = [],
+): TimelineRow[] {
   const rows: TimelineRow[] = [];
   for (const wire of evidenceEvents) {
     if (wire.event.type !== "CUSTOM") continue;
@@ -351,6 +365,33 @@ export function timelineOf(evidenceEvents: readonly WireThreadEvent[], items: re
       rows.push({ key: item.key, seq: item.seq, clock: shortClock(item.ts), label: "Failed call", detail: clip(toolName(item), 120), tone: "error" });
     } else if (item.kind === "notice" && item.tone === "error") {
       rows.push({ key: item.key, seq: item.seq, clock: shortClock(item.ts), label: "Error", detail: clip(item.text, 120), tone: "error" });
+    }
+  }
+  if (toolGroups.length > 0) {
+    const toolByCall = new Map<string, ToolItem>();
+    let latest = 0;
+    for (const item of items) {
+      if (item.seq > latest) latest = item.seq;
+      if (item.kind === "tool") toolByCall.set(item.callId, item);
+    }
+    let after = latest + 1;
+    for (const group of toolGroups) {
+      const parent = toolByCall.get(group.parent_tool_call_id);
+      const children: ToolChildRow[] = group.children.map((child) => {
+        const state = trustedChildState(child.status);
+        return { key: child.tool_call_id, label: child.tool, state: state.state, stateLabel: state.label, meta: trustedChildDuration(child.duration_ms) };
+      });
+      const warning = trustedGroupWarning(group.children);
+      rows.push({
+        key: "cg:" + group.parent_tool_call_id,
+        seq: parent?.seq ?? after++,
+        clock: parent ? shortClock(parent.ts) : null,
+        label: group.parent_description || "Code Mode run",
+        detail: group.child_count + (group.child_count === 1 ? " call" : " calls") + (group.parent_tool_name ? " · " + group.parent_tool_name : "") + (warning ? " · " + warning : ""),
+        tone: "neutral",
+        trusted: true,
+        children,
+      });
     }
   }
   rows.sort((a, b) => a.seq - b.seq);

@@ -55,6 +55,8 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const nameOf = (step) => (step.exact ? new RegExp(`^${escape(step.name)}$`) : step.prefix ? new RegExp(`^${escape(step.name)}`) : step.name);
 
 async function route(page, spec) {
+  // replies: one JSON body per request in order (the last repeats), for polling/log-tail fixtures.
+  let replyIndex = 0;
   await page.route(spec.route, async (request) => {
     if (spec.threadMarks) {
       const response = await request.fetch();
@@ -67,6 +69,11 @@ async function route(page, spec) {
       const last = Number(request.request().headers()["last-event-id"] ?? 0);
       const body = spec.events.filter((row) => row.seq > last).map((row) => `id: ${row.seq}\ndata: ${JSON.stringify(row)}\n\n`).join("");
       return request.fulfill({ contentType: "text/event-stream", body });
+    }
+    if (spec.replies) {
+      const reply = spec.replies[Math.min(replyIndex, spec.replies.length - 1)];
+      replyIndex += 1;
+      return request.fulfill({ json: reply });
     }
     if (spec.json !== undefined) return request.fulfill({ json: spec.json });
     if (spec.delay) await new Promise((resolve) => setTimeout(resolve, spec.delay));
@@ -124,6 +131,11 @@ async function run(page, step) {
     case "wait":
       await page.waitForTimeout(step.ms);
       return;
+    case "scroll": {
+      await page.locator(step.selector).first().evaluate((node, top) => { node.scrollTop = top; }, step.top ?? 0);
+      await page.waitForTimeout(500);
+      return;
+    }
     case "route":
       await route(page, step);
       return;

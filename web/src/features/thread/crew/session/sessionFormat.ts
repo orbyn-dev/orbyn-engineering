@@ -1,5 +1,5 @@
 import type { SessionWorker } from "../../../../generated/SessionWorker";
-import { WORKER_GROUP_ORDER, type WorkerGroup } from "./sessionTypes";
+import { WORKER_GROUP_ORDER, type SessionCheckpoint, type WorkerGroup } from "./sessionTypes";
 
 const WORKER_GROUP_LABEL: Record<WorkerGroup, string> = {
   attention: "Attention",
@@ -89,4 +89,41 @@ export function workerNameOf(worker: Pick<SessionWorker, "bot_id" | "bot_name" |
 
 export function workerGroupLabel(group: WorkerGroup): string {
   return WORKER_GROUP_LABEL[group];
+}
+
+/** The review point recorded with a checkpoint request; never an invented timer. */
+export function checkpointEpisodeLabel(episode: SessionCheckpoint["episode"]): string {
+  return episode === "possible_stall" ? "possible stall" : "quiet worker";
+}
+
+/** Worker row line: requested time + pending state, or acknowledged at its recorded time. */
+export function checkpointWorkerLine(checkpoint: SessionCheckpoint): string {
+  if (checkpoint.state === "acknowledged") {
+    const clock = shortClock(checkpoint.acknowledged_at);
+    return clock ? "Checkpoint acknowledged at " + clock : "Checkpoint acknowledged";
+  }
+  const clock = shortClock(checkpoint.requested_at);
+  return (clock ? "Checkpoint requested at " + clock : "Checkpoint requested") + " · No answer yet";
+}
+
+/**
+ * Worker detail lines: who asked and when, the Chief's plain note, and the honest answer state.
+ * A pending request says nothing was cancelled or stopped; an acknowledged one names only the
+ * recorded source (worker report/progress) and time.
+ */
+export function checkpointDetailLines(checkpoint: SessionCheckpoint, running: boolean): string[] {
+  const requested = shortClock(checkpoint.requested_at);
+  const lines = ["Chief asked for a progress checkpoint" + (requested ? " at " + requested : "") + " (" + checkpointEpisodeLabel(checkpoint.episode) + ")."];
+  if (checkpoint.note) lines.push("Chief note: " + checkpoint.note);
+  if (checkpoint.state === "acknowledged") {
+    const at = shortClock(checkpoint.acknowledged_at);
+    const by = checkpoint.acknowledged_by === "report" ? "worker report" : checkpoint.acknowledged_by === "progress" ? "worker progress" : null;
+    if (at) lines.push("Acknowledged at " + at + (by ? " by " + by : "") + ".");
+    else lines.push("Acknowledged" + (by ? " by " + by : "") + "; time not reported.");
+  } else {
+    lines.push(running
+      ? "No answer yet. The worker is still running; nothing was cancelled or stopped."
+      : "No answer yet. Nothing was cancelled or stopped.");
+  }
+  return lines;
 }

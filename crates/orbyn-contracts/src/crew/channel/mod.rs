@@ -9,6 +9,7 @@ mod needs_you;
 mod person_start;
 mod session_view;
 mod state;
+mod tool_groups;
 
 pub use board::*;
 pub use bot_drain::*;
@@ -19,3 +20,4 @@ pub use needs_you::*;
 pub use person_start::*;
 pub use session_view::*;
 pub use state::*;
+pub use tool_groups::*;

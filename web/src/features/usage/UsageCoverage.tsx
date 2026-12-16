@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { UsageReport, UsageRequestPage } from "../../api/types";
-import { coverageNotes, formatCount } from "./usageReadings";
+import { coverageNotes, formatCount, readRequestPage } from "./usageReadings";
 import { ReadingTag } from "./UsageParts";
 
 /**
@@ -11,8 +11,10 @@ import { ReadingTag } from "./UsageParts";
 export function UsageCoverage({ report, requests, only, nameOf }: { report: UsageReport; requests: UsageRequestPage | null; only: string | null; nameOf(engine: string): string }) {
   const [open, setOpen] = useState(false);
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
-  const notes = coverageNotes(report.engines, requests, only);
-  const rows = (requests?.requests ?? []).filter((row) => row.operation === "billable" && (!only || row.harness === only));
+  const requestsReading = readRequestPage(requests);
+  const requestPage = requestsReading.kind === "page" ? requestsReading.page : null;
+  const notes = coverageNotes(report.engines, requestPage, only);
+  const rows = (requestPage?.requests ?? []).filter((row) => row.operation === "billable" && (!only || row.harness === only));
   const unknownSplits = rows.filter((row) => row.input_tokens === null || row.cache_read_tokens === null || row.cache_write_tokens === null).length;
   const answered = engines.filter((engine) => engine.status === "scanned").length;
   const knownEngines = new Set(engines.filter((engine) => engine.status === "scanned").map((engine) => nameOf(engine.engine)));
@@ -31,8 +33,8 @@ export function UsageCoverage({ report, requests, only, nameOf }: { report: Usag
         <div className="usage-coverage-panel" id="usage-coverage-panel">
           <div className="usage-summary-strip">
             <span>Sources answered <b>{answered} of {engines.length}</b></span>
-            <span>Request rows <b>{requests ? `${formatCount(requests.total)} total` : "Unavailable"}</b></span>
-            <span>Unknown splits <b>{requests ? `${unknownSplits} request${unknownSplits === 1 ? "" : "s"}` : "Unavailable"}</b></span>
+            <span>Request rows <b>{requestPage ? `${formatCount(requestPage.total)} total` : "Unavailable"}</b></span>
+            <span>Unknown splits <b>{requestPage ? `${unknownSplits} request${unknownSplits === 1 ? "" : "s"}` : "Unavailable"}</b></span>
             <span>Coverage notes <b>{notes.length}</b></span>
           </div>
           {notes.length > 0 ? (

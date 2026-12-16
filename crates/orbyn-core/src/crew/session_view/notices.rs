@@ -118,6 +118,7 @@ pub(super) fn f3_f4_f5_notices(
             attempt_id: Some(second.task_id.to_owned()),
             bot_id: Some(second.bot_id.to_owned()),
             worker_thread_id: second.worker_thread_id.map(str::to_owned),
+            checkpoint: None,
         });
     }
 
@@ -166,6 +167,7 @@ pub(super) fn f3_f4_f5_notices(
                     attempt_id: None,
                     bot_id: Some(candidate.bot_id),
                     worker_thread_id: None,
+                    checkpoint: None,
                 });
         }
     }
@@ -200,6 +202,7 @@ pub(super) fn f3_f4_f5_notices(
                         attempt_id: Some(attempt.task_id.clone()),
                         bot_id: Some(attempt.bot_id.clone()),
                         worker_thread_id: worker,
+                        checkpoint: None,
                     });
             }
         }

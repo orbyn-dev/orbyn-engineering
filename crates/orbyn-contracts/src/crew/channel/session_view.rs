@@ -290,6 +290,31 @@ pub struct SessionQuestion {
 }
 }
 wire! {
+/// The Chief's latest checkpoint request for one worker attempt and whether the worker answered.
+pub struct SessionCheckpoint {
+    /// `requested` while no worker answer has been observed; `acknowledged` only after a real
+    /// worker report or meaningful progress after the request.
+    pub state: String,
+    /// RFC 3339 time the Chief asked for the checkpoint.
+    pub requested_at: String,
+    /// The quiet/stall episode at request time: `stuck_quiet` | `possible_stall`.
+    pub episode: String,
+    /// RFC 3339 worker answer time; absent while the request is pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub acknowledged_at: Option<String>,
+    /// What confirmed the answer: `report` | `progress`; absent while pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub acknowledged_by: Option<String>,
+    /// Bounded, secret-scanned Chief note; absent when none was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub note: Option<String>,
+}
+}
+
+wire! {
 /// One worker under this thread: a delegated bot session or a goal attempt.
 pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -375,6 +400,11 @@ pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub context: Option<SessionContext>,
+    /// The Chief's latest checkpoint request for this worker's attempt, when one was made.
+    /// Pending requests stay `requested`; an acknowledgement is never inferred from elapsed time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub checkpoint: Option<SessionCheckpoint>,
 }
 }
 
@@ -456,6 +486,10 @@ pub struct SessionAttempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub writer_head: Option<String>,
+    /// The Chief's latest checkpoint request for this attempt, when one was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub checkpoint: Option<SessionCheckpoint>,
 }
 }
 
@@ -503,8 +537,9 @@ pub struct SessionJob {
 wire! {
 /// One monitoring notice for this thread, coalesced by goal/task/attempt and reason.
 pub struct SessionNotice {
-    /// `repeat_calls` | `stuck_quiet` | `possible_stall` | `verification_pending` |
-    /// `verification_unknown` | `write_overlap` | `redistributable_work` | `worker_plan_lost`.
+    /// `repeat_calls` | `stuck_quiet` | `possible_stall` | `checkpoint_requested` |
+    /// `checkpoint_acknowledged` | `verification_pending` | `verification_unknown` |
+    /// `write_overlap` | `redistributable_work` | `worker_plan_lost`.
     pub code: String,
     /// `neutral` | `warning` | `error`.
     pub tone: String,
@@ -521,5 +556,32 @@ pub struct SessionNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub worker_thread_id: Option<String>,
+    /// The Chief's checkpoint request this notice is about, when the notice is a checkpoint notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub checkpoint: Option<SessionCheckpoint>,
+}
+}
+
+wire! {
+/// One bounded, redacted poll of a recorded background job's log. Only a log path recorded by a
+/// `background.task.*` event of the selected thread or its known worker threads is ever read;
+/// the request names a job, never a path.
+pub struct CrewJobLog {
+    /// Redacted UTF-8 text: the delta since the request's cursor, or the tail window on a first
+    /// poll (or on a reset when the cursor is behind the window or beyond the file).
+    pub text: String,
+    /// Raw byte offset in the log file to pass as `?cursor=` on the next poll.
+    #[ts(type = "number")]
+    pub next_cursor: u64,
+    /// True when earlier bytes were skipped (first poll of a log over 64 KiB, a cursor behind the
+    /// 64 KiB window, or a reset); replace the shown buffer with `text` instead of appending.
+    pub truncated: bool,
+    /// True when a `background.task.ended` event for this job was recorded, even when its log is
+    /// unavailable.
+    pub ended: bool,
+    /// False when no log path was recorded or the file is missing, a symlink, not regular or
+    /// unreadable; then `text` is empty and `next_cursor` is 0.
+    pub available: bool,
 }
 }

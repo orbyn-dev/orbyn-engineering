@@ -88,6 +88,14 @@ it("shows current context beside cumulative session usage and explains both in a
   expect(openUsageSession).toHaveBeenCalledTimes(1);
 });
 
+it("stays empty rather than throwing when the session answer has the wrong shape", async () => {
+  setUsage({ total_tokens: 43_520, context_window: 128_000 });
+  vi.mocked(api.usageSessions).mockResolvedValueOnce({ sessions: undefined, coverage: [] } as unknown as UsageSessionPage);
+  render(<ContextUsageStrip threadId="t" />);
+  expect(await screen.findByText("Session usage · not recorded")).toBeVisible();
+  expect(screen.queryByText("Session Unknown · provider reported no usage")).toBeNull();
+});
+
 it("keeps Unknown and a measured zero apart in the strip and the popover", async () => {
   setUsage({ total_tokens: 43_520, context_window: 128_000 });
   vi.mocked(api.usageSessions).mockResolvedValueOnce(

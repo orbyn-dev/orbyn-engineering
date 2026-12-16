@@ -334,6 +334,8 @@
 }
 .crew-sp-recovery-name { font-weight: 600; color: var(--color-text); }
 
+.crew-sp-checkpoint-line { color: var(--color-textSoft) !important; }
+.crew-sp-checkpoint-line[data-checkpoint-state="requested"] { color: var(--color-warnText) !important; }
 .crew-sp-job { min-width: 0; border-bottom: 1px solid var(--color-divider); }
 .crew-sp-job:last-child { border-bottom: 0; }
 .crew-sp-job-row { cursor: default; }
@@ -381,6 +383,37 @@
 }
 .crew-sp-output:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .crew-sp-error { margin: 2px 6px 6px 21px; color: var(--color-danger); font-size: 11.5px; }
+.crew-sp-job-log {
+  margin: 2px 6px 8px 21px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+  min-width: 0;
+}
+.crew-sp-log-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-bottom: 2px;
+}
+.crew-sp-log-status {
+  margin: 0;
+  color: var(--color-textSoft);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.crew-sp-log-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.crew-sp-log-output { margin: 4px 0; max-height: 180px; }
 
 @media (max-width: 560px) {
   .crew-sp-scroll { padding: 8px 8px 12px; }
@@ -397,4 +430,5 @@
   .crew-sp-env > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .crew-sp-task-grid { grid-template-columns: minmax(0, 1fr); }
   .crew-sp-job-output { padding-left: 6px; }
+  .crew-sp-job-log { margin-left: 6px; }
 }

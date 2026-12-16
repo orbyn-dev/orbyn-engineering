@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { todoSummary } from "../todos/ToDoDock";
-import { formatCount, shortClock, workerGroupLabel } from "./sessionFormat";
+import {
+  checkpointDetailLines,
+  checkpointWorkerLine,
+  formatCount,
+  shortClock,
+  workerGroupLabel,
+} from "./sessionFormat";
 import type { WorkerRow } from "./sessionRows";
 
 const GROUP_TONE: Record<string, string> = {
@@ -38,7 +44,7 @@ export function WorkerSection({
               <button
                 type="button"
                 className={"crew-sp-row" + (focusedId === id ? " focus" : "")}
-                aria-label={row.name + " · " + rowDetail(row)}
+                aria-label={row.name + " · " + rowDetail(row) + (row.checkpoint ? " · " + checkpointWorkerLine(row.checkpoint) : "")}
                 onClick={() => onOpenBot(id)}
                 onMouseEnter={() => setFocusedId(id)}
                 onMouseLeave={() => setFocusedId((current) => (current === id ? null : current))}
@@ -49,6 +55,11 @@ export function WorkerSection({
                 <span className="crew-sp-main">
                   <b>{row.name}</b>
                   <small>{rowDetail(row)}</small>
+                  {row.checkpoint ? (
+                    <small className="crew-sp-checkpoint-line" data-checkpoint-state={row.checkpoint.state}>
+                      {checkpointWorkerLine(row.checkpoint)}
+                    </small>
+                  ) : null}
                 </span>
                 <span className="crew-sp-meta">
                   <span className={"crew-sp-pill " + (GROUP_TONE[row.group] ?? "muted")}>{workerGroupLabel(row.group)}</span>
@@ -70,6 +81,9 @@ export function WorkerSection({
             Activity: {focused.activity}
             {focused.taskTitle ? " · Task: " + focused.taskTitle : " · No shared task linked"}
           </small>
+          {focused.checkpoint
+            ? checkpointDetailLines(focused.checkpoint, focused.group === "running").map((line) => <small key={line}>{line}</small>)
+            : null}
           <small>
             Attributable usage: {focused.tokens !== null ? formatCount(focused.tokens) + " tokens" : "Unknown"} · Context: {focused.contextPercent !== null ? focused.contextPercent + "%" : "Unknown"}
             {" · "}

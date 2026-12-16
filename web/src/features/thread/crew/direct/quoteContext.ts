@@ -1,6 +1,8 @@
 /** Which bot replies can be quoted into a chosen bot's direct draft, and which bot is chosen. */
 import { createContext, useContext } from "react";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
+import { quoteReplyToBot } from "./directQuote";
+import { useUi } from "../../../../product/state/ui";
 
 export interface CrewQuoteTarget {
   botId: string;
@@ -23,6 +25,31 @@ export const CrewQuoteContext = createContext<CrewQuoteContextValue | null>(null
 
 export function useCrewQuoteContext(): CrewQuoteContextValue | null {
   return useContext(CrewQuoteContext);
+}
+
+/** One message's "Quote to {bot}" action, built once per thread instead of a context hook per message row. */
+export interface CrewQuoteAction {
+  name: string;
+  onQuote: (text: string, at?: string) => void;
+}
+
+/** Quote a Chief reply into the chosen bot's own direct draft; the Chief draft and its citations stay. */
+export function quoteToBotAction(projectId: string, threadId: string, target: CrewQuoteTarget | null): CrewQuoteAction | undefined {
+  if (!target || !threadId || !projectId) return undefined;
+  return {
+    name: target.botName,
+    onQuote: (text, at) => {
+      const result = quoteReplyToBot({
+        projectId,
+        parentThreadId: threadId,
+        targetBotId: target.botId,
+        targetBotName: target.botName,
+        targetAvailable: target.available,
+        reply: { text, at: at ?? new Date().toISOString(), authorId: "chief_of_staff", authorName: "Chief of Staff", authorRole: null },
+      });
+      if (!result.ok) useUi.getState().pushToast(result.message);
+    },
+  };
 }
 
 /** A bot can receive a quote only while it is live in this conversation and not retired/read-only. */

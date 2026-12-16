@@ -1066,6 +1066,37 @@ record one metadata-only skill.inventory thread event when the inventory or its
 completeness changes since they last ran (first run is a baseline); worker pins
 are unaffected by unrelated edits.
 
+**Validated library revisions.** The skills library can also be refreshed as a
+pinned revision without touching the workspace Git root, `repo/` or native
+links. A refresh names a source (a Git repository plus a full pinned commit, or
+a directory tree) and revision; it is fetched or copied into a staging folder,
+then validated before anything is published: `skills/catalog.json` and
+`AGENTS.md` must exist, every listed skill must have a `SKILL.md` whose
+frontmatter names it, every reference file must stay inside its skill folder,
+and the tree must contain no traversal, no symlink under `skills/` and no link
+outside the library except the library's own host skill links into
+`skills/<name>`. Kept files are bounded (128 reference files per skill, 4 MiB
+per file, 20,000 tracked files and 128 MiB per library) and covered by per-file
+SHA-256 digests and a tree digest; a caller-pinned digest that differs refuses
+the refresh. Concurrent refreshes of the same source, revision and pinned digest
+share one download and one publication. The validated tree is published by one
+atomic rename under `<data>/skill-library/revisions/<revision>` with a manifest
+beside it; the current pointer is written atomically only after publication.
+Stale or partial staging folders and temporary pointers are removed on open and
+before a refresh, a damaged published revision is discarded and re-fetched, and
+a damaged current pointer falls back to the workspace library. When no
+revision has been published `SkillService` reads the workspace library exactly
+as before.
+
+A pin also captures the library revision generation it resolved against. A running
+attempt keeps reading its old immutable revision root while its skill name remains
+allowed by the current profile and a complete current catalog still lists it; a
+different body in the current revision does not invalidate the pin. A confirmed
+removal (a complete current catalog no longer lists the name) or a profile
+revocation takes effect immediately and records `skill.unavailable`. A new attempt
+resolves and pins the current published generation; older generations stay readable
+for their pins until those attempts end.
+
 **Turn evidence.** A successful authenticated MCP `skill_load` appends
 `skill.loaded` to the active run and its owning thread before returning the
 result. The receipt contains only the allowed skill ID, skill-relative file,
@@ -3974,8 +4005,10 @@ exist; active work is never listed, because moving it needs a checkpoint, reconc
 and old-claim release before a new claim. `worker_plan_lost` fires only when a worker reported
 its own local plan before its latest completed compaction, made progress after it and never
 reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
-edit, and the Chief's checklist is never substituted. Reading the view writes nothing and starts
-no run. Additive session and motion fields: Environment reports `execution_host` (`local_service`
+edit, and the Chief's checklist is never substituted. Reading the view starts no run and probes no
+engine; the one durable write it may make is recording a checkpoint acknowledgement already
+observed as a real worker report or meaningful progress after an ask, never inferred from elapsed
+time. Additive session and motion fields: Environment reports `execution_host` (`local_service`
 and the host OS family), the thread engine's cached `runtime_engine`/`runtime_name`/
 `runtime_version`/`runtime_tier`/`runtime_installed` and `profile_kind` (`native`/`acp`); the
 view carries the goal's plan-level `goal_acceptance`. Workers carry `attempt_id` (the same id as
@@ -3989,7 +4022,17 @@ today: goal steps do not persist one, never guessed), `task_revision` (the board
 time for concurrent-edit checks, not a Git revision), `candidate_revision` (a recorded writer
 head) and `acceptance_checks` (configured project checks for a check step). Jobs carry the
 reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
-preview; a recorded log path makes output available without keeping raw output. A handoff
+preview; a recorded log path makes output available without keeping raw output. That path is
+also the only source for the bounded live tail `GET /api/crew/threads/{id}/jobs/{job_id}/log`
+(Local): it reads only the `logPath` recorded in the selected thread's (or a known worker
+thread's) `background.task.*` events, never a path from the request, so a job unknown to that
+thread is 404 and a known job with no recorded path or a missing, symlink or non-regular file
+answers `available: false` with `ended` still accurate. One poll returns at most the last 64 KiB
+of the file as redacted UTF-8 (`[redacted]`), `truncated: true` when earlier bytes were skipped,
+`available`, `ended`, and `next_cursor`; `?cursor=<byte offset>` returns the delta since that
+offset (an absent, negative, non-numeric or out-of-range cursor is a first poll) and never lands
+inside a multibyte character. Polling while `!ended && available` and replacing the shown buffer
+when `truncated` is the live tail; there is no SSE stream. A handoff
 carries `attempt_id`. Explicit deliverables (plan P1, design frame `crew-deliverables`): migration
 137 adds `crew_deliverables`, unique per `(parent_thread_id, path)`, storing the producing task and
 attempt, bot id, candidate revision (writer head for a goal work attempt, or the checked commit for
@@ -4029,6 +4072,49 @@ question, advertised option labels, multi-select, allow-other, secret) and
 label is surfaced; typed free-text answers and secret answers (masked as `[hidden]` in storage)
 never leave the store through this view. Question text, labels and options are capped and redacted;
 at most 100 rows, 10 prompts and 20 options are returned.
+
+**Trusted tool groups.** `GET /api/crew/threads/{id}/tool-groups` (`Local`, Crew Preview
+only, `404` for an unknown thread) returns the Explain read model for grouping Code Mode calls
+without guessing: `ThreadToolGroups { thread_id, groups: ToolCallGroup[] }`. A group is
+`{ parent_tool_call_id, parent_tool_name, parent_description, run_id, trusted: true, child_count,
+children }` and its children are `{ tool_call_id, index, tool, status, duration_ms? }`; child ids
+are service-minted `code-run:<run_id>:<index>`, since inner calls record no provider event ids.
+A group is emitted only when a recorded `code_runs` row of the requested thread has non-empty
+valid `code_run_calls`, and a recorded `ToolCallStart` of that same thread names Orbyn's
+`orbyn_code_run` (bare or behind `mcp__orbyn_engineering__` / `orbyn_engineering.`) whose
+matching `ToolCallResult` reply carries that run's run id — or, when no reply run id parses, a
+resume call's recorded `run_id` argument does. The earliest matching parent call owns the run, so a
+paused/resumed run never duplicates its children; `parent_description` is the safe label
+`Code Mode run`. Runs without a matching parent, parent calls without a matching recorded run,
+zero-call runs and malformed events/replies/call rows are omitted rather than guessed; only the
+requested thread's records and events are read (no parent/worker leakage). Bounds: newest 20 runs,
+newest 2,000 tool events, at most 200 children per group (first valid calls by index).
+
+**Chief checkpoint requests.** Migration 138 adds `crew_checkpoint_requests`, one durable row per
+`(attempt task_id, episode_key)` with `parent_thread_id`, `project_id`, `goal_id`, `step_id`, `task_id`,
+`bot_id`, `worker_thread_id`, `episode_kind` (`stuck_quiet` | `possible_stall`), the bounded note,
+`requested_by` (`chief`), `requested_at`, the worker event marker at request time,
+`acknowledged_at` and `acknowledged_by` (`report` | `progress`). The goal's lead uses
+`crew_delegate(action="checkpoint", goal_id, step_id, note?)`; no other caller, unknown goal/step, an
+attempt without a running worker thread, or a worker in a declared wait, active verification, person
+needs-you wait, pending approval or with running background jobs is asked. A request is allowed only
+at or after the quiet/stall review point (`crew_quiet_secs`/`crew_stall_secs`); the episode key is the
+attempt start plus the newest meaningful progress/state event sequence, so a repeat in the same quiet
+→ stall episode returns the existing request with `deduplicated: true` and sends nothing again, while
+new meaningful progress or a run/state transition re-arms a new episode. Asking never cancels, stops,
+restarts or changes ownership: the ask reaches the worker through live steer or, when unavailable, a
+queued Crew note for its next turn, and a pending request also appears as a bounded
+`<crew-checkpoint-request trust="data">` block in the worker's turn context (the note is escaped as data
+and never repeated when the prompt already carries the block). A worker's real report/text or
+meaningful progress event after the request acknowledges it; run boundaries, errors, cancellations
+and outcome metadata never do, elapsed time never does, and the first observation is kept. Pending
+requests stay `requested` and are shown as “No answer yet”; reconciliation runs on the request, goal
+status, session-view read and worker run end from already-recorded events. The session view carries
+`SessionCheckpoint` on `SessionWorker`, `SessionAttempt` and the dedicated
+`checkpoint_requested`/`checkpoint_acknowledged` notices (`state`, `requested_at`, `episode`,
+optional `acknowledged_at`, `acknowledged_by` and `note`) for running attempts; settled rows keep the
+state but no dedicated notice. Notes are single-line, at most 500 characters, secret-scanned and
+escaped; worker output is never copied into the note or the request row.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
@@ -4137,7 +4223,7 @@ diff/owned-path expansion, tiered token-cost gating (`Simple <= 400`, `Standard 
 and `DelegateTask` (falling back to the parent thread's profile).
 
 **Counterexamples.** A trusted project can record executable engineering scenarios and run
-bounded counterexample discovery (migration 132, with integration evidence in migration 133; Next-Gen occupies 128–131 and the reconciled usage/selection stack 134–137: `crew_counterexample_scenarios`,
+bounded counterexample discovery (migration 132, with integration evidence in migration 133; Next-Gen occupies 128–131 and the reconciled usage/selection stack 134–138: `crew_counterexample_scenarios`,
 `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`),
 exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenario creation,
 revision, acceptance and retirement, run start and cancellation, and finding assignment,
@@ -4242,11 +4328,12 @@ or expiry stops verification. An interrupted batch cannot publish partial gate r
 The importer rechecks the evidence in the write transaction. Older comparison digests
 remain readable for history but require a fresh comparison for Reality.
 
-The migration ledger must identify the Crew schema for versions 128 through 137. Main's
+The migration ledger must identify the Crew schema for versions 128 through 138. Main's
 Next-Gen migrations are 128 through 131 and Counterexamples are 132–133; the usage
 preview used 128–131 independently, so in this merge the feature branch's migrations
 were renumbered in order to 134 (`usage_requests`), 135 (`crew_direct_messages`),
-136 (`crew_skill_partial_read`) and 137 (`crew_deliverables`). An incompatible
+136 (`crew_skill_partial_read`), 137 (`crew_deliverables`) and 138
+(`crew_checkpoint_requests`). An incompatible
 database created by an unmerged feature build with the old ledger must stay untouched
 until it has a supported migration path. Version 133 requires both the Reality schema
 at 130 and the Counterexamples schema at 132.
