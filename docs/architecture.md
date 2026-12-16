@@ -3804,7 +3804,10 @@ checks and ordinary local-web Origin checks remain in force.
 
 The window stays on bundled product/startup documents and the running service.
 Other `http`, `https` and `mailto` links go to the system browser. Other schemes are
-refused, so pages cannot start arbitrary registered programs.
+refused, so pages cannot start arbitrary registered programs. When the system opener
+returns an error for a permitted link, the shell shows a fixed native error dialog parented
+to the originating window without depending on the service. It does not expose the URL or
+the OS error. If that window has already closed, no other window receives the error.
 
 `orbyn://` links come from outside the app, so they only move a window, and only to a
 place spelled as a route: `thread/<id>`, `new[/<project>]`, `settings[/<section>]`,
