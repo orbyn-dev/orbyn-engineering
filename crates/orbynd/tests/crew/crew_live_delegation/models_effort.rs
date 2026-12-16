@@ -185,7 +185,7 @@ async fn crew_worker_does_not_swap_explicit_model_to_fallback_model() {
                 "face_color": "#4F8EF7",
                 "provider": "codex",
                 "model": "gone",
-                "effort": "medium",
+                "effort": "default",
                 "worktree_isolated": false,
                 "enabled": true
             }]),
@@ -222,7 +222,10 @@ async fn crew_worker_does_not_swap_explicit_model_to_fallback_model() {
         selection["model"], "gone",
         "Crew worker must keep explicit model instead of swapping to fallback_model: {selection}"
     );
-    assert_eq!(selection["effort"], "medium", "{selection}");
+    assert!(
+        selection.get("effort").is_none_or(|value| value.is_null()),
+        "engine-default effort must be omitted: {selection}"
+    );
     assert!(
         !worker_events
             .iter()
