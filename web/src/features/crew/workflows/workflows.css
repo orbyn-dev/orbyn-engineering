@@ -85,8 +85,9 @@
   font-size: 12.5px;
 }
 .crew-workflow-field input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -1px; }
-.crew-workflow-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--color-text); cursor: pointer; }
+.crew-workflow-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--color-text); }
 .crew-workflow-check input { margin: 0; }
+.crew-workflow-check label { cursor: pointer; }
 .crew-workflow-plan-preview, .crew-workflow-instruction-preview {
   display: flex;
   flex-direction: column;
