@@ -191,7 +191,11 @@ pair is relevant, no comparison is created.
   repeatable combined-only failure supports this claim on the compared schedule) or
   `inconclusive`.
 - **When the person is asked.** Only when both candidate fixes pass the rule on the same
-  schedule and their recorded visible states differ observably. One fix failing is resolved by
+  schedule, both fresh-repeat sets agree with that pass, and their recorded visible states differ
+  observably. A fix whose repeats contradict its first pass is not a valid choice: the comparison
+  stays inconclusive with no question and no rule. Question traces are bounded to 128 visible
+  states; a longer trace makes the comparison inconclusive instead of persisting an unbounded
+  question. One fix failing is resolved by
   policy; both failing is `neitherValid`; identical traces are `noObservableDifference`. The
   question carries both recorded traces and the first observable difference; the card renders
   those frames and the description derived from them.
@@ -302,4 +306,8 @@ pair is relevant, no comparison is created.
   is saved only by choosing a fix in an accepted comparison, and accept-both records no rule.
   Finding creation, run settlement and the four thread-event writes are separate transactions (a
   crash between them can leave a failed run without its card); scenario-run, finding and
-  comparison lists are bounded with no cleanup route yet.
+  comparison lists are bounded with no cleanup route yet. The composer lists scenarios, runs and
+  findings but not comparisons; a comparison without a bound thread is not visible in the UI
+  (the project view returns comparisons). The comparison stale check runs before the answer
+  transaction; a retirement or revision landing between the check and the commit is not
+  re-detected inside that transaction.

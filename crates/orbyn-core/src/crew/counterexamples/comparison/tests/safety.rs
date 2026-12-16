@@ -217,3 +217,72 @@ async fn one_live_experiment_per_project_blocks_a_second_comparison_and_a_run() 
     let settled = wait_comparison(&core, &project, &first.comparison.id).await;
     assert_eq!(settled.comparison.state, ComparisonState::NoQuestion);
 }
+
+#[tokio::test]
+async fn candidate_paths_cannot_escape_with_windows_or_unc_syntax() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::TwoValidFixes)));
+    for path in [
+        "..\\\\..\\\\secret",
+        "C:\\\\Windows\\\\x",
+        "\\\\\\\\server\\\\share\\\\x",
+        "/absolute/path",
+        "web/../../outside",
+    ] {
+        let mut body = start_body(&scenario);
+        body.candidates[0].paths = vec![path.to_owned()];
+        let refused = core
+            .crew_counterexample_compare_start(&project, body)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(refused, CoreError::Invalid(_)),
+            "{path}: {refused:?}"
+        );
+        assert!(
+            core.store
+                .counterexample_comparisons(&project)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    // A normal repository-relative path is still accepted.
+    let accepted = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &accepted.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::AwaitingDecision);
+}
+
+#[tokio::test]
+async fn retiring_during_a_comparison_makes_it_inconclusive_and_asks_nothing() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::Slow)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    core.crew_counterexample_retire(
+        &project,
+        &scenario.id,
+        ScenarioDecision {
+            digest: scenario.digest.clone(),
+        },
+    )
+    .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+    assert!(view.comparison.question.is_none());
+    assert!(
+        view.comparison
+            .error
+            .as_deref()
+            .is_some_and(|error| { error.contains("changed") || error.contains("retired") })
+    );
+    assert!(view.stale);
+    assert!(!view.can_choose && !view.can_accept_both);
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
