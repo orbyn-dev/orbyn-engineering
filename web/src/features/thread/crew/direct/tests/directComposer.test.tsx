@@ -9,7 +9,7 @@ import { useComposerChips } from "../../../../../product/state/composerChipStore
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
-import { clearDirectStoreForTest, getDirectDraft } from "../directStore";
+import { DIRECT_DRAFT_STORE_KEY, clearDirectStoreForTest, getDirectDraft, reloadDirectStoreForTest } from "../directStore";
 import { DirectComposer, type DirectComposerProps } from "../DirectComposer";
 
 const parent: Thread = {
@@ -332,5 +332,25 @@ describe("DirectComposer", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body.action).toBe("continue");
     expect(posts[0]!.body.text).toBe("resume with this");
+  });
+
+  it("restores a persisted draft after a simulated page reload and keeps the two recipients isolated", async () => {
+    const user = userEvent.setup();
+    const view = setup();
+    await user.type(textbox(), "focus the dialog after reload");
+    const key = "p1|lead|direct|U2|no-session|no-attempt";
+    expect(JSON.parse(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY) ?? "null")).toMatchObject({ v: 1, d: { [key]: "focus the dialog after reload" } });
+
+    view.unmount();
+    // Emulate a reload: memory is cleared and the stored table is read again.
+    reloadDirectStoreForTest();
+    setup();
+    expect(textbox().value).toBe("focus the dialog after reload");
+
+    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    expect(textbox().value).toBe("");
+    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+    expect(textbox().value).toBe("focus the dialog after reload");
+    expect(posts).toHaveLength(0);
   });
 });
