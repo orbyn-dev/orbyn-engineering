@@ -125,3 +125,18 @@ it("cancels a conversion: the chip goes and a late answer is ignored", async () 
   await act(async () => finish({ id: "late", name: "x.jpg", size: 1, original_name: "a", original_size: 1, action: "converted" } as never));
   expect(result.current.attachments).toEqual([]);
 });
+
+it("restores unsent files after Code without leaking them to another session or uploading twice", async () => {
+  const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "kept", name: "draft.txt" } as never);
+  const first = renderHook(() => useAttachments(thread, vi.fn(), "project/a"));
+  act(() => first.result.current.upload([sized("draft.txt", "text/plain", 4)]));
+  await waitFor(() => expect(first.result.current.attachments[0]?.id).toBe("kept"));
+  first.unmount();
+  const other = renderHook(() => useAttachments(thread, vi.fn(), "project/b"));
+  expect(other.result.current.attachments).toEqual([]);
+  other.unmount();
+  const back = renderHook(() => useAttachments(thread, vi.fn(), "project/a"));
+  expect(back.result.current.attachments[0]?.name).toBe("draft.txt");
+  expect(upload).toHaveBeenCalledTimes(1);
+  act(() => back.result.current.setAttachments([]));
+});

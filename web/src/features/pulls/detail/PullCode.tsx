@@ -11,8 +11,10 @@ import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
+import { DisclosureRow, NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { pullsApi, pullsIn } from "../api";
 import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
 
@@ -58,6 +60,7 @@ function splitPatch(patch: string): SplitPair[] {
 function FileRow({
   file,
   open,
+  onOpenChange,
   layout = "unified",
   drafts,
   readOnly = false,
@@ -68,6 +71,7 @@ function FileRow({
 }: {
   file: PullFile;
   open: boolean;
+  onOpenChange(open: boolean): void;
   layout?: "unified" | "split";
   drafts: ReviewLineComment[];
   /** A single commit: comments and viewed marks belong to the whole pull request. */
@@ -140,31 +144,40 @@ function FileRow({
     );
   };
   return (
-    <details open={open && !file.viewed}>
-      <summary tabIndex={0}>
-        <FileDiff size={14} aria-hidden />
-        <span>{file.path}</span>
-        <span className="diff-add">+{file.additions}</span>
-        <span className="diff-del">-{file.deletions}</span>
-        <IconButton
-          label={`Open the file ${file.path}`}
-          title={openDisabledReason ?? "Open the file"}
-          disabled={Boolean(openDisabledReason)}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onOpen();
-          }}
-        >
-          <SquarePen size={14} aria-hidden />
-        </IconButton>
-        {readOnly || !onViewed ? null : (
-          <label className="pull-viewed" onClick={(event) => event.stopPropagation()}>
-            <input type="checkbox" aria-label={`Viewed ${file.path}`} checked={file.viewed} onChange={(event) => onViewed(event.target.checked)} />
-            Viewed
-          </label>
-        )}
-      </summary>
+    <DisclosureRow
+      open={open}
+      onOpenChange={onOpenChange}
+      title={
+        <>
+          <FileDiff size={14} aria-hidden />
+          <span>{file.path}</span>
+        </>
+      }
+      meta={
+        <>
+          <span className="diff-add">+{file.additions}</span>
+          <span className="diff-del">-{file.deletions}</span>
+        </>
+      }
+      action={
+        <>
+          <IconButton
+            label={`Open the file ${file.path}`}
+            title={openDisabledReason ?? "Open the file"}
+            disabled={Boolean(openDisabledReason)}
+            onClick={onOpen}
+          >
+            <SquarePen size={14} aria-hidden />
+          </IconButton>
+          {readOnly || !onViewed ? null : (
+            <label className="pull-viewed">
+              <input type="checkbox" aria-label={`Viewed ${file.path}`} checked={file.viewed} onChange={(event) => onViewed(event.target.checked)} />
+              Viewed
+            </label>
+          )}
+        </>
+      }
+    >
       {file.patch ? (
         layout === "split" ? (
           <div className="pull-patch pull-patch-split" role="table" aria-label={`Changes in ${file.path}`}>
@@ -217,7 +230,7 @@ function FileRow({
       ) : (
         <p className="muted">No diff available</p>
       )}
-    </details>
+    </DisclosureRow>
   );
 }
 
@@ -269,6 +282,7 @@ export function PullCode({
   const [body, setBody] = review?.drafts?.summary ?? localSummary;
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [find, setFind] = useState("");
+  const [openByKey, setOpenByKey] = useState<Record<string, boolean>>({});
   const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<"unified" | "split">("unified");
   const [busy, setBusy] = state.busy;
@@ -294,13 +308,16 @@ export function PullCode({
   const shown = query ? files.data.filter((file) => file.path.toLowerCase().includes(query)) : files.data;
   const partial = expected != null && expected !== files.data.length;
   const nextFile = shown.findIndex((file) => !file.viewed);
+  const rowKeyFor = (path: string) => (currentHead ? `${currentHead}:${path}` : path);
   const jump = () => {
-    const section = root.current?.querySelectorAll<HTMLDetailsElement>(":scope > details")[nextFile];
-    if (!section) return;
-    section.open = true;
-    const heading = section.querySelector("summary");
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView?.({ block: "start" });
+    const target = shown[nextFile];
+    if (!target) return;
+    const key = rowKeyFor(target.path);
+    setOpenByKey((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+    const section = root.current?.querySelectorAll<HTMLElement>(":scope > .native-disclosure")[nextFile];
+    const trigger = section?.querySelector<HTMLButtonElement>(".native-disclosure-trigger");
+    trigger?.focus({ preventScroll: true });
+    trigger?.scrollIntoView?.({ block: "start" });
   };
   const names = files.data.map((file) => file.path);
   const sentence = names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -335,11 +352,10 @@ export function PullCode({
         pushToast("Couldn't open the file. No worktree found.");
         return;
       }
-      useUi.getState().openFileTab({
-        kind: "explorer",
-        projectId,
+      await openCodeLocation({
+        project_id: projectId,
         worktreeId: chosen.id,
-        path,
+        path, line: null, column: null, switch_to_ide: true,
         ...(scopedRepo ? { repoId: scopedRepo } : {}),
       });
     } catch (failure) {
@@ -383,14 +399,18 @@ export function PullCode({
   return (
     <div className="pull-files" ref={root}>
       {revisions.data && revisions.data.length > 1 ? (
-        <select aria-label="Revision" value={revision} onChange={(event) => setRevision(event.target.value)}>
-          <option value="">All changes</option>
-          {revisions.data.map((commit, at) => (
-            <option key={commit.sha} value={commit.sha}>
-              {at + 1}. {commit.message} ({commit.sha.slice(0, 7)})
-            </option>
-          ))}
-        </select>
+        <NativeSelect
+          ariaLabel="Revision"
+          value={revision}
+          options={[
+            { value: "", label: "All changes" },
+            ...revisions.data.map((commit, at) => ({
+              value: commit.sha,
+              label: `${at + 1}. ${commit.message} (${commit.sha.slice(0, 7)})`,
+            })),
+          ]}
+          onChange={setRevision}
+        />
       ) : null}
       <div className="pull-filter">
         <label className="pull-filter-field">
@@ -416,8 +436,11 @@ export function PullCode({
             {canMark && !partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
           </p>
         )}
+        {!revision && !partial && canMark && files.data.length > 0 && nextFile >= 0 ? (
+          <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
+        ) : null}
       </div>
-      {!revision && (canMark || partial || !files.data.length) ? (
+      {!revision && (partial || files.data.length === 0 || (canMark && (nextFile < 0 || query))) ? (
         <div className="pull-resume">
           {partial ? (
             <>
@@ -427,10 +450,7 @@ export function PullCode({
           ) : files.data.length === 0 ? (
             <span>No changed files</span>
           ) : nextFile >= 0 ? (
-            <>
-              <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
-              {query ? <span>{viewed} of {files.data.length} files viewed</span> : null}
-            </>
+            <span>{viewed} of {files.data.length} files viewed</span>
           ) : viewed === files.data.length ? (
             <span>All files viewed</span>
           ) : (
@@ -454,11 +474,14 @@ export function PullCode({
       {shown.map((file) => {
         const deleted = file.status === "removed" || file.status === "deleted";
         const openDisabledReason = repoUntrusted ? "Repository is untrusted" : deleted ? "File was deleted" : undefined;
+        const key = rowKeyFor(file.path);
+        const isOpen = openByKey[key] ?? (files.data.length <= 5 && !file.viewed);
         return (
           <FileRow
-            key={currentHead ? currentHead + ":" + file.path : file.path}
+            key={key}
             file={file}
-            open={files.data.length <= 5}
+            open={isOpen}
+            onOpenChange={(next) => setOpenByKey((prev) => ({ ...prev, [key]: next }))}
             layout={layout}
             drafts={stale || uncertain ? [] : drafts.filter((draft) => draft.path === file.path)}
             readOnly={revision !== "" || !canReview || stale || uncertain || busy}

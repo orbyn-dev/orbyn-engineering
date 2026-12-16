@@ -1,6 +1,7 @@
 import { Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
+import { openCodeLocation } from "../../../product/state/navigation/codeNavigation";
 import { formatBytes } from "../../../lib/format";
 import { useAsync } from "../../../lib/useAsync";
 import { useResolvedThreadPath } from "../../../product/composer/useResolvedThreadPath";
@@ -15,6 +16,7 @@ import { EditorLoading } from "../editor/EditorShell";
 import { EditorSurface } from "../editor/EditorSurface";
 import { useEditorSessions } from "../editor/editorSessions";
 import { Viewer } from "./FileViewer";
+import { AttachmentViewer } from "./attachment/AttachmentViewer";
 import { OutsideFileViewer, fullPathOf, isFullPath } from "./OutsideFileViewer";
 
 type ExplorerTarget = Extract<FileTarget, { kind: "explorer" }>;
@@ -107,12 +109,25 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
   const threads = useWorkspace((state) => state.threads);
   // The header says Read-only beside the worktree's name.
   const setLock = useEditorSessions((state) => state.lock);
-  const readOnly = notMine || locked;
+  const readOnly = threadId === null || notMine || locked;
   useEffect(() => {
     setLock(threadId ?? "", tabId, readOnly);
     return () => setLock(threadId ?? "", tabId, false);
   }, [threadId, tabId, readOnly, setLock]);
-  const banner = (
+  const openInCode = (line: number, column: number) => {
+    void openCodeLocation({
+      project_id: target.projectId, worktreeId: target.worktreeId, path: target.path,
+      line, column, switch_to_ide: true,
+      ...(worktree ? { worktreePath: worktree.path } : {}),
+      ...(target.repoId ? { repoId: target.repoId } : {}),
+    }).catch(() => useUi.getState().pushToast("Couldn’t open this checkout in Code."));
+  };
+  const banner = threadId === null ? (
+    <div className="ed-banner" role="status">
+      <Lock size={14} aria-hidden />
+      <span>{locked ? "Read-only. This checkout is locked." : worktree?.read_only ? "Read-only. Another session owns this checkout." : "Read-only preview. Open in Code to edit."}</span>
+    </div>
+  ) : (
     <>
       {locked ? (
         <div className="x2banner" role="status">
@@ -124,14 +139,8 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
         <div className="ed-banner" role="status">
           <Lock size={14} aria-hidden />
           <div>
-            {threadId === null ? (
-              "Read-only · no thread is open"
-            ) : (
-              <>
-                <b>Read-only · not this thread’s worktree.</b>
-                {names.worktree ? ` This file is in ${names.worktree}.` : ""}
-              </>
-            )}
+            <b>Read-only · not this thread’s worktree.</b>
+            {names.worktree ? ` This file is in ${names.worktree}.` : ""}
           </div>
           {worktree && canStartThreadIn(worktree, Object.values(threads)) ? (
             <div className="ed-banner-end">
@@ -145,7 +154,7 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
     </>
   );
   return (
-    <div className="explorer-file" data-read-only={notMine || locked ? "true" : undefined}>
+    <div className="explorer-file" data-read-only={readOnly ? "true" : undefined}>
       {/* A text file carries the banner inside the editor, under the folders; any other state shows it first. */}
       {file && file.kind !== "binary" && file.kind !== "too_large" ? null : banner}
       {read.status === "loading" ? (
@@ -159,7 +168,8 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
       ) : file.kind === "binary" ? (
         <Empty title={`This file isn't text (${formatBytes(file.size)}).`} />
       ) : (
-        <EditorSurface path={target.path} text={file.content} standing="read-only" banner={banner} />
+        <EditorSurface path={target.path} text={file.content} standing="read-only" banner={banner}
+          {...(threadId === null ? { onOpenInCode: openInCode } : {})} />
       )}
     </div>
   );
@@ -208,6 +218,7 @@ export function FileTab({ id, threadId, repoName: named }: { id: FileTabId; thre
   const repoName = named === undefined ? undefined : plain(named);
   if (target.kind === "issue") return <IssuePanel tracker={target.tracker} scope={target.scope} issueKey={target.key} />;
   if (target.kind === "worktree") return <MissingWorktree target={target} threadId={threadId} />;
+  if (target.kind === "attachment") return <AttachmentViewer attachmentId={target.id} name={target.name} mime={target.mime} />;
   if (target.kind === "thread") {
     if (threadId === null) return null;
     // The primary repository's file is still the thread's own tab, which now names the repository; another repository's tab

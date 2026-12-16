@@ -1,0 +1,26 @@
+[package]
+name = "orbyn-scm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[features]
+# Exposes test fixtures for forge CLI mocking across downstream crate tests.
+test-support = ["orbyn-util/test-support", "orbyn-host/test-support"]
+
+[dependencies]
+orbyn-contracts = { path = "../orbyn-contracts" }
+orbyn-host = { path = "../orbyn-host" }
+orbyn-util = { path = "../orbyn-util" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+orbyn-host = { path = "../orbyn-host", features = ["test-support"] }
+orbyn-util = { path = "../orbyn-util", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

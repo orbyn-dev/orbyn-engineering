@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import { carryDependencies, cycleCandidates, ready, validDependencies } from "../../../lib/sessionPlanSteps";

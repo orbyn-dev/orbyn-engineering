@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pushUndo, UNDO_MS, undoHasShortcut, undoLatest, useUndoNotice } from "./threadUndo";
 

@@ -479,6 +479,11 @@ impl Core {
         let before = self.store.settings_snapshot()?;
         let files = observe_files(&before, ids.iter().map(String::as_str))?;
         let root = self.workspace.root()?;
+        let targets: Vec<Option<&str>> = if ids.is_empty() {
+            vec![None]
+        } else {
+            ids.iter().map(|id| Some(id.as_str())).collect()
+        };
         // Provider configuration validation is outside SQLite and precedes all writes.
         for (key, edit) in &change.edits {
             let definition = writable(key)?;
@@ -496,12 +501,7 @@ impl Core {
                 }
                 refuse_agent_device_access(key, value)?;
                 if key == crate::agents::text_models::SETTING {
-                    let scopes: Vec<Option<&str>> = if ids.is_empty() {
-                        vec![None]
-                    } else {
-                        ids.iter().map(|id| Some(id.as_str())).collect()
-                    };
-                    for scope in scopes {
+                    for &scope in &targets {
                         let merged = set_value(&before, &files, key, scope, value)?;
                         crate::agents::text_models::check_offered(&self.engines, &merged)?;
                     }
@@ -550,36 +550,22 @@ impl Core {
                         }
                     }
                     PreferenceEdit::Set { value } => {
-                        if ids.is_empty() {
-                            let merged = set_value(snapshot, &files, key, None, value)?;
-                            prepare_write(&mut writes, key, None, Some(&merged));
-                        } else {
-                            for id in &ids {
-                                let merged = set_value(snapshot, &files, key, Some(id), value)?;
-                                prepare_write(&mut writes, key, Some(id), Some(&merged));
-                            }
+                        for &scope in &targets {
+                            let merged = set_value(snapshot, &files, key, scope, value)?;
+                            prepare_write(&mut writes, key, scope, Some(&merged));
                         }
                     }
                     PreferenceEdit::AddProjectScript { .. }
                     | PreferenceEdit::UpdateProjectScript { .. }
                     | PreferenceEdit::RemoveProjectScript { .. } => {
-                        if ids.is_empty() {
-                            let value = script_value(snapshot, &files, key, None, edit)?;
-                            prepare_write(&mut writes, key, None, Some(&value));
-                        } else {
-                            for id in &ids {
-                                let value = script_value(snapshot, &files, key, Some(id), edit)?;
-                                prepare_write(&mut writes, key, Some(id), Some(&value));
-                            }
+                        for &scope in &targets {
+                            let value = script_value(snapshot, &files, key, scope, edit)?;
+                            prepare_write(&mut writes, key, scope, Some(&value));
                         }
                     }
                     PreferenceEdit::Inherit {} => {
-                        if ids.is_empty() {
-                            prepare_write(&mut writes, key, None, None);
-                        } else {
-                            for id in &ids {
-                                prepare_write(&mut writes, key, Some(id), None);
-                            }
+                        for &scope in &targets {
+                            prepare_write(&mut writes, key, scope, None);
                         }
                     }
                 }
@@ -648,6 +634,9 @@ impl Core {
             Ok(((), writes))
         })?;
         drop(gate);
+        if ids.is_empty() && change.edits.contains_key("default_theme") {
+            self.notify_environment_theme();
+        }
         if change.edits.contains_key("prefer_saved_login") {
             self.apply_login_preference()?;
         }

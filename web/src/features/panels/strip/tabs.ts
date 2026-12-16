@@ -1,56 +1,43 @@
 import {
   Activity,
   Bot,
-  Brain,
   CircleDot,
   FileDiff,
   File as FileIcon,
   GitBranch,
   Globe,
-  Info,
-  Library,
   MessageSquareText,
-  MessagesSquare,
-  Network,
   Plug,
-  ShieldCheck,
   Smartphone,
   SquareTerminal,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { defaultOrder, fileName, issueTabLabel, parseBotTab, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
+import { fileIconComponent } from "../../content";
 
 /** Tabs whose body fills `.tabpanel` edge-to-edge with its own internal padding. */
 export const FLUSH_TABS: ReadonlySet<RightTab> = new Set([
-  "memory", "terminal", "side", "browser", "crew", "library", "diff",
+  "terminal", "browser", "crew", "diff",
 ]);
 
-/** Primary Pass 582 tabs shown in the strip before secondary tabs. */
+/** Primary tabs shown in the strip before secondary tabs. */
 export const PRIMARY_TAB_IDS: readonly BuiltinTab[] = [
-  "diff", "memory", "details", "terminal", "browser", "review",
+  "diff", "terminal", "browser", "review",
 ];
 
 /** The panel's surfaces, in the launcher's order. `label` is the tab's name and what it reads. A file tab is named by its file. */
 export const RIGHT_TABS: { id: BuiltinTab; label: string; icon: LucideIcon }[] = [
   { id: "diff", label: "Changes", icon: FileDiff },
-  { id: "memory", label: "Memory", icon: Brain },
-  { id: "details", label: "Details", icon: Info },
   { id: "terminal", label: "Terminal", icon: SquareTerminal },
   { id: "browser", label: "Browser", icon: Globe },
   { id: "review", label: "Review", icon: MessageSquareText },
   { id: "activity", label: "Activity", icon: Activity },
-  { id: "side", label: "Side chat", icon: MessagesSquare },
+  { id: "tools", label: "Tools", icon: Plug },
   // Drawn only while Crew Preview is on (docs/crew.md); the strip, the "+" and the row leave it out otherwise.
   { id: "crew", label: "Crew", icon: Workflow },
-  { id: "tools", label: "Tools", icon: Plug },
-  { id: "linked", label: "Linked threads", icon: Network },
   // Drawn only when the service reports devices (docs/devices.md); the strip and the "+" leave it out otherwise.
   { id: "devices", label: "Devices", icon: Smartphone },
-  // Drawn only when the service reports a library (docs/execution-profiles-and-library.md, Part 2); the strip and the "+" leave it out otherwise.
-  { id: "library", label: "Library", icon: Library },
-  // Drawn only when the thread reports a review gate (`t-gate` / `x-gate-*`).
-  { id: "gate", label: "Review gate", icon: ShieldCheck },
 ];
 
 /** The launcher entries that already have a shortcut, by the command it runs. The rest show none. */
@@ -62,21 +49,15 @@ export const LAUNCHER_COMMANDS: Partial<Record<BuiltinTab, string>> = {
 /** The one line under "Waiting for the Orbyn service", by tab. The Browser is not here: it stays usable. */
 export const WAITING_LINE: Partial<Record<BuiltinTab, string>> = {
   diff: "The diff comes back when the service does.",
-  memory: "Memory shows again as soon as it is back.",
-  details: "Thread details show again as soon as it is back.",
   terminal: "Terminals show again as soon as it is back.",
   activity: "Activity shows again as soon as it is back.",
-  side: "Your side chats open again as soon as it is back. Nothing is lost.",
   crew: "Crew shows again as soon as it is back.",
-  linked: "Linked threads show again as soon as it is back.",
   tools: "The tools list comes back when the service does.",
   devices: "Devices show again as soon as it is back.",
-  library: "Your library shows again as soon as it is back.",
   review: "Your comments are kept here and show again when it is back.",
-  gate: "The review gate comes back when the service does.",
 };
 /** Tabs that need this device's network. Diff, Files, Activity and the terminal keep working offline. */
-export const NEEDS_NETWORK: readonly RightTab[] = ["browser", "side"];
+export const NEEDS_NETWORK: readonly RightTab[] = ["browser"];
 
 /** `repoName` names the repository of a file tab that has one, so two files of the same name in two repositories are told apart; without a name the tab is its file's name alone. */
 export function tabOf(id: RightTab, repoName?: (repoId: string) => string | undefined): { id: RightTab; label: string; icon: LucideIcon } {
@@ -85,6 +66,7 @@ export function tabOf(id: RightTab, repoName?: (repoId: string) => string | unde
   const file = parseFileTab(id);
   if (file?.kind === "issue") return { id, label: issueTabLabel(file.key), icon: CircleDot };
   if (file?.kind === "worktree") return { id, label: "Worktree", icon: GitBranch };
+  if (file?.kind === "attachment") return { id, label: file.name, icon: fileIconComponent(file.name, file.mime) };
   if (file) {
     const where = file.kind === "thread" && file.repoId !== undefined ? repoName?.(file.repoId) : undefined;
     return { id, label: where ? `${fileName(file.path)} (${where})` : fileName(file.path), icon: FileIcon };

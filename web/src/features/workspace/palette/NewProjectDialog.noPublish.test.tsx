@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -36,7 +36,11 @@ it("draws the Icon row and Create project, withholds the publish row, and still 
   const { user, dialog } = await openNew(onClose);
   // Wait until the signed-in answer has been applied, then check what the dialog draws.
   await waitFor(() => expect(forges).toHaveBeenCalled());
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(within(dialog).getByText("Icon")).toBeVisible();
   expect(within(dialog).getByText("Automatic")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Create project" })).toBeVisible();

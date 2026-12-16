@@ -19,10 +19,16 @@ async function openThread(page: Page, layout: Layout, chatWidth: Width) {
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   await expect(page.locator(".transcript-inner")).toBeVisible();
   await expect(page.getByRole("tab", { name: "Changes", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("separator", { name: "Resize panel" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-workspace", layout);
+  await expect(page.locator(".thread-main")).toHaveAttribute("data-chat-width", chatWidth);
+  const handle = page.getByRole("separator", { name: "Resize panel" });
+  if (layout === "reading") {
+    await expect(handle).toBeHidden();
+    await expect(page.locator(".context")).toHaveCSS("position", "absolute");
+  } else await expect(handle).toBeVisible();
 }
 
-/** The text and composer share the available column. Details is a popover, so no layout reserves a rail. */
+/** The text and composer share the available column. Details lives in Activity, so no layout reserves a rail. */
 async function expectColumn(page: Page) {
   const result = await page.evaluate(() => {
     const main = document.querySelector<HTMLElement>(".thread-main")!;
@@ -33,11 +39,12 @@ async function expectColumn(page: Page) {
     const t = transcript.getBoundingClientRect();
     const ts = getComputedStyle(transcript);
     const c = composer.getBoundingClientRect();
-    const left = mainBox.left + 16;
-    const right = mainBox.right - 16;
+    const inset = Math.max(16, Math.min(36, mainBox.width * 0.04));
+    const left = mainBox.left + inset;
+    const right = mainBox.right - inset;
     const available = right - left;
-    const reading = getComputedStyle(main).getPropertyValue("--reading-w").trim();
-    const maxWidth = reading.endsWith("%") ? available : parseFloat(reading);
+    const maxWidth = document.documentElement.dataset.workspace === "reading" ? 680
+      : main.dataset.chatWidth === "full" ? available : main.dataset.chatWidth === "wide" ? 1040 : 760;
     const width = Math.min(available, maxWidth);
     const expectedLeft = left + (available - width) / 2;
     return {
@@ -101,7 +108,7 @@ for (const layout of ["console", "ledger", "reading"] as const) {
   });
 }
 
-test("the shell-ledger preview opens Ledger with no details rail", async ({ page }) => {
+test("the full-width chat preview uses the default workspace without a details rail", async ({ page }) => {
   const frame = FRAMES["shell-ledger"] as {
     route: string;
     steps: ({ do: "click"; role: "link" | "radio"; name: string; exact?: boolean; prefix?: boolean } | { do: "press"; key: string })[];
@@ -113,7 +120,7 @@ test("the shell-ledger preview opens Ledger with no details rail", async ({ page
     else await page.getByRole(step.role, { name: step.prefix ? new RegExp(`^${step.name}`) : step.name, exact: step.exact }).first().click();
   }
   await expect(page.getByRole("region", { name: "Settings" })).toHaveCount(0);
-  await expect(page.locator("html")).toHaveAttribute("data-workspace", "ledger");
+  await expect(page.locator("html")).toHaveAttribute("data-workspace", "console");
   await expect(page.locator(".thread-main")).toHaveAttribute("data-chat-width", "full");
   await expect(page.locator(".thread-main > .details")).toHaveCount(0);
   await expect(page.locator(".context")).toHaveCount(0);

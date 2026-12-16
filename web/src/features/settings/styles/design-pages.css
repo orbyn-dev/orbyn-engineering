@@ -128,9 +128,9 @@
 .settings-crumbs {
   flex: none;
   width: 100%;
-  max-width: none;
-  margin-inline: 0;
-  padding: 18px 32px 0;
+  max-width: 680px;
+  margin-inline: auto;
+  padding: 18px 24px 0;
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
@@ -170,8 +170,8 @@
 }
 .settings-crumbs-back {
   width: 100%;
-  max-width: none;
-  margin-inline: 0;
+  max-width: 680px;
+  margin-inline: auto;
   padding: 18px 16px 0;
 }
 .settings-crumbs-back a {

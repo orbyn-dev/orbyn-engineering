@@ -3,6 +3,7 @@ import type { Project } from "../../../../api/types";
 import type { OracleRun } from "../../../../generated/OracleRun";
 import { navigate } from "../../../../product/state/route";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
+import { NativeSelect } from "../../../../ui/native";
 import { useNarrow } from "../../board/useWidth";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
@@ -110,18 +111,13 @@ export function LiveOracleReport({
           </h3>
           <span style={{ marginLeft: "auto", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
             {projects.length > 1 ? (
-              <select
-                aria-label="Project"
+              <NativeSelect
+                ariaLabel="Project"
                 className="cx-sv"
+                options={projects.map((p) => ({ value: p.id, label: p.name }))}
                 value={project}
-                onChange={(event) => onPick(event.target.value)}
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                onChange={onPick}
+              />
             ) : (
               <span className="cx-t10sel">
                 <Ic n="folder" sm />

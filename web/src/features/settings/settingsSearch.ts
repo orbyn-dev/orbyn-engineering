@@ -17,7 +17,7 @@ export interface SettingSearchItem {
 
 /** Labels shared by the actual rows and search; dynamic records are not settings. */
 export const SETTINGS: readonly SettingSearchItem[] = [
-  {"id": "projects-actions", "title": "Actions", "section": "projects"},
+  {"id": "projects-actions", "title": "Actions", "section": "projects", "keywords": "commands scripts reusable"},
   {"id": "general-welcome-steps", "title": "Welcome steps", "section": "general"},
   {"id": "general-thread-notifications", "title": "Thread notifications", "section": "general", "keywords": "alerts sound ping"},
   {"id": "general-in-app-notifications", "title": "In-app notifications", "section": "general", "keywords": "toast popup alert"},
@@ -52,7 +52,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-quick-launcher", "title": "Quick launcher", "section": "general", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
   {"id": "threads-import-history", "title": "Import history", "section": "threads"},
   {"id": "about-triage", "title": "Triage a problem", "section": "about"},
-  {"id": "chat-chat-width", "title": "Chat width", "section": "chat", "keywords": "column reading narrow wide"},
+  {"id": "chat-chat-width", "title": "Chat width", "section": "chat", "keywords": "column reading width narrow wide"},
   {"id": "chat-timestamp-format", "title": "Timestamp format", "section": "chat", "keywords": "time clock 12 24"},
   {"id": "chat-word-wrap", "title": "Word wrap", "section": "chat", "keywords": "line wrap scroll"},
   {"id": "chat-math-rendering", "title": "Render maths", "section": "chat", "keywords": "latex katex equations"},
@@ -91,7 +91,6 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "source-control-automatic-pull", "title": "Automatically pull", "section": "source-control"},
   {"id": "source-control-repository-access", "title": "Repository access", "section": "source-control", "keywords": "check host Azure DevOps Forgejo automatic detection"},
   {"id": "source-control-writing-style", "title": "Writing style", "section": "source-control"},
-  {"id": "labs-multiline-rows", "title": "Multiline rows", "section": "labs"},
   {"id": "labs-context-window-indicator", "title": "Context window indicator", "section": "labs"},
   {"id": "tasks-skip-near-limit", "title": "Skip a run when a limit is near", "section": "tasks"},
   {"id": "tasks-notify-runs", "title": "Notify when a run finishes or fails", "section": "tasks"},
@@ -102,7 +101,8 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "appearance-interface-font", "title": "Interface font", "section": "appearance", "keywords": "typeface family ui"},
   {"id": "appearance-code-font", "title": "Code font", "section": "appearance", "keywords": "typeface monospace family"},
   {"id": "appearance-theme", "title": "Theme", "section": "appearance", "keywords": "dark light dim mode colour color"},
-  {"id": "appearance-layout", "title": "Layout", "section": "appearance", "keywords": "sidebar panels columns reading"},
+  {"id": "appearance-layout", "title": "Show sidebar", "section": "appearance", "keywords": "layout sidebar panels columns reading console ledger focus"},
+  {"id": "appearance-wrap-titles", "title": "Wrap long chat titles", "section": "appearance", "keywords": "sidebar density compact multiline"},
   {"id": "appearance-contrast", "title": "Contrast", "section": "appearance", "keywords": "high borders readability"},
   {"id": "appearance-font-smoothing", "title": "Font smoothing", "section": "appearance", "macClientOnly": true, "keywords": "antialiasing crisp text"},
   {"id": "appearance-environment-identification", "title": "Environment identification", "section": "appearance"},
@@ -127,6 +127,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "maintenance-logs", "title": "Logs", "section": "maintenance"},
   {"id": "worktrees-automatic-cleanup", "title": "Automatic worktree cleanup", "section": "worktrees"},
   {"id": "worktrees-delete-settled", "title": "Delete settled worktrees", "section": "worktrees"},
+  {"id": "maintenance-crew-free-disk-space", "title": "Free disk space Crew needs", "section": "maintenance", "keywords": "storage minimum GB worktrees"},
   {"id": "maintenance-browser-artifacts-days", "title": "Delete old browser artifacts", "section": "maintenance"},
   {"id": "maintenance-logs-days", "title": "Delete old rotated logs", "section": "maintenance"},
   {"id": "maintenance-run-the-rules", "title": "Delete now", "section": "maintenance"},

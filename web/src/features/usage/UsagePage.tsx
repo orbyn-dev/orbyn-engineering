@@ -9,7 +9,7 @@ import { readJson, writeJson } from "../../lib/storage";
 import { under } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { PageBar } from "../../product/ui/PageBar";
@@ -20,7 +20,7 @@ import { USAGE_PERIODS, defaultProviderLabel, formatOsLabel, orderedProviderIds,
 import { UsageView } from "./UsageView";
 import { Segment } from "./UsageParts";
 import { ScanLine, foundEngines, isStale } from "./UsageEnv";
-import { LIMITS_WAIT_MS, LimitsAsking, LimitsView } from "./UsageLimits";
+import { LIMITS_WAIT_MS, LimitsAsking, LimitsView, isAskingMeteredEngine } from "./UsageLimits";
 import { engineLimitsKey, forgetLimits, limitsRefreshOn, readLimits } from "../../lib/limitsStore";
 import { useLimitsChecked } from "../../lib/limitsChecked";
 import { LimitsAge, LimitsFailure, LimitsRefresh } from "../../product/ui/LimitsChecked";
@@ -83,8 +83,8 @@ export function UsagePage() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true'], [role='menu'], [role='dialog']")) return;
       const next = { c: "cost", t: "tokens", l: "limits" }[event.key.toLowerCase()] as UsageMetric | undefined;
       if (next) setMetric(next);
     };
@@ -184,13 +184,15 @@ export function UsagePage() {
             className="usage-picker usage-env"
             aria-haspopup="menu"
             aria-label="Environment"
+            aria-expanded={envMenu !== null}
+            title={envLabel}
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               setEnvMenu({ x: rect.left, y: rect.bottom + 4 });
             }}
           >
             {envLabel}
-            <ChevronDown size={14} aria-hidden />
+            <ChevronDown size={14} strokeWidth={1.5} aria-hidden />
           </button>
           <Segment
             label="Usage period"
@@ -201,6 +203,7 @@ export function UsagePage() {
           <button
             type="button"
             className="usage-picker"
+            aria-expanded={menu !== null}
             aria-haspopup="menu"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
@@ -208,7 +211,7 @@ export function UsagePage() {
             }}
           >
             {only ? nameOf(only) : "All providers"}
-            <ChevronDown size={14} aria-hidden />
+            <ChevronDown size={14} strokeWidth={1.5} aria-hidden />
           </button>
           <Segment
             label="Usage metric"
@@ -231,11 +234,11 @@ export function UsagePage() {
             <div className="usage-body">
               <p className="usage-note" role="status">
                 Limits didn{"\u2019"}t answer in time.{" "}
-                <Button small onClick={limits.reload}>Try again</Button>
+                <NativeButton size="sm" variant="secondary" onClick={limits.reload}>Try again</NativeButton>
               </p>
             </div>
-          ) : limitsChecking && engines?.some((engine) => engine.id === "codex" && engine.installed) ? (
-            // Codex is asked through its own app-server: its row waits, the others stay (usage-claude-windows-loading).
+          ) : limitsChecking && engines?.some(isAskingMeteredEngine) ? (
+            // Metered engines are asked through their CLI/session route: their rows wait, Claude stays (usage-claude-windows-loading).
             <LimitsAsking nameOf={nameOf} engines={engines} />
           ) : limitsChecking ? (
             // Limits can take a few seconds: after the 400 ms wait a line says so (usage-first-load).
@@ -274,9 +277,9 @@ export function UsagePage() {
                   <div className="usage-body">
                     <p className="usage-note" role="status">
                       That computer is no longer available.{" "}
-                      <Button small onClick={() => setDevice("all")}>
+                      <NativeButton size="sm" variant="secondary" onClick={() => setDevice("all")}>
                         Show all computers
-                      </Button>
+                      </NativeButton>
                     </p>
                   </div>
                 ) : null}

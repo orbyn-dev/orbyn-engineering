@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { MessageItem, ToolItem } from "../../../product/timeline/types";
 import { findMatches, rowOfItems, rowWhere } from "./threadSearch";

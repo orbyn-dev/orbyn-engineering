@@ -6,7 +6,7 @@ use crate::support;
 
 use std::io::Read as _;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 use support::TempDir;
@@ -20,23 +20,20 @@ impl ChildGuard {
         Self(Some(child))
     }
 
-    fn shutdown(mut self) {
+    async fn shutdown(mut self) {
         if let Some(mut child) = self.0.take() {
             let pid = child.id().to_string();
             let _ = Command::new("kill").args(["-TERM", &pid]).status();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    assert!(status.success(), "orbynd exited with {status}");
-                    return;
-                }
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    panic!("orbynd did not shut down cleanly within 5s");
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            let status = support::poll_until(Duration::from_secs(5), || {
+                std::future::ready(child.try_wait().unwrap())
+            })
+            .await
+            .unwrap_or_else(|| {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("orbynd did not shut down cleanly within 5s");
+            });
+            assert!(status.success(), "orbynd exited with {status}");
         }
     }
 }
@@ -73,27 +70,28 @@ async fn orbynd_starts_cleanly_without_macos_keychain_and_serves_info_and_accoun
     let mut guard = ChildGuard::new(command.spawn().expect("orbynd should spawn"));
     let service_file = data.path().join("service.json");
 
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let service: Value = loop {
-        if let Ok(text) = std::fs::read_to_string(&service_file)
-            && let Ok(parsed) = serde_json::from_str::<Value>(&text)
+    let service: Value = support::poll_until(Duration::from_secs(15), || {
+        let parsed = std::fs::read_to_string(&service_file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        if parsed.is_none()
+            && let Some(status) = guard.0.as_mut().unwrap().try_wait().unwrap()
         {
-            break parsed;
-        }
-        if let Some(status) = guard.0.as_mut().unwrap().try_wait().unwrap() {
             let mut stderr = String::new();
             if let Some(mut pipe) = guard.0.as_mut().unwrap().stderr.take() {
                 let _ = pipe.read_to_string(&mut stderr);
             }
             panic!("orbynd exited before writing service.json ({status}): {stderr}");
         }
-        assert!(
-            Instant::now() < deadline,
+        std::future::ready(parsed)
+    })
+    .await
+    .unwrap_or_else(|| {
+        panic!(
             "service.json did not appear within 15s at {}",
             service_file.display()
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+        )
+    });
 
     let url = service["url"].as_str().expect("service.json url");
     let token = service["token"].as_str().expect("service.json token");
@@ -110,5 +108,5 @@ async fn orbynd_starts_cleanly_without_macos_keychain_and_serves_info_and_accoun
         assert_eq!(response.status(), 200, "unexpected status for {path}");
     }
 
-    guard.shutdown();
+    guard.shutdown().await;
 }

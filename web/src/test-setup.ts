@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+import { clearChatHints } from "./api/endpoints/chatHints";
 import { resetSharedReadsForTests } from "./api/singleFlight";
 import { forgetKept } from "./lib/keptData";
 import { resetLimitsStore } from "./lib/limitsStore";
@@ -11,14 +12,17 @@ import { useUi } from "./product/state/ui";
 import { useWorkspace } from "./product/state/workspace";
 import { registerAllDevMocks } from "../mock/dev/registerDevMocks";
 
+const hasDom = typeof window !== "undefined";
+
 registerAllDevMocks();
 
 // 5 s: the 1 s default expires for findBy/waitFor on loaded workers; a genuinely missing element still fails.
 configure({ asyncUtilTimeout: 5_000 });
 
 afterEach(() => {
-  cleanup();
+  if (hasDom) cleanup();
   resetSharedReadsForTests();
+  clearChatHints();
   forgetKept();
   resetLimitsStore();
   resetHistoryImportForTests();
@@ -26,11 +30,13 @@ afterEach(() => {
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
   useUi.setState(useUi.getInitialState(), true);
   useConnection.setState(useConnection.getInitialState(), true);
-  localStorage.clear();
-  sessionStorage.clear();
-  window.location.hash = "";
+  if (hasDom) {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = "";
+  }
   vi.unstubAllGlobals();
-  installBrowserStandIns();
+  if (hasDom) installBrowserStandIns();
 });
 
 class ResizeObserverStub {
@@ -75,15 +81,17 @@ function installBrowserStandIns() {
     value: ResizeObserverStub,
   });
 }
-installBrowserStandIns();
+if (hasDom) {
+  installBrowserStandIns();
 
-Element.prototype.scrollTo ??= () => undefined;
-Element.prototype.scrollIntoView ??= () => undefined;
+  Element.prototype.scrollTo ??= () => undefined;
+  Element.prototype.scrollIntoView ??= () => undefined;
 
-HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) {
-  this.open = true;
-};
-HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) {
-  this.open = false;
-  this.dispatchEvent(new Event("close"));
-};
+  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+}

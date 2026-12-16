@@ -40,7 +40,7 @@ function useLinked(thread: Thread) {
   // A list still on its way reads the primary alone, exactly as a thread in one repository always has.
   const { repos, settled } = useThreadRepos(id);
   useEffect(() => {
-    void load({ id, project_id: projectId });
+    void load({ id, project_id: projectId }, true);
   }, [load, id, projectId]);
   useEffect(() => {
     if (settled) void syncRepos({ id, project_id: projectId }, repos);
@@ -255,7 +255,7 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.defaultPrevented || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
     if ((event.target as HTMLElement).closest("input[type=text], input:not([type]), select, textarea, dialog")) return;
     const rows = [...(root.current?.querySelectorAll<HTMLElement>(".pr-open") ?? [])];
     const at = rows.findIndex((row) => row.closest(".pr-row")?.contains(document.activeElement));

@@ -49,6 +49,7 @@ impl Core {
 
     fn load_or_create_signing_key(&self) -> Result<SigningKey> {
         let _guard = self
+            .crew
             .run_signing_lock
             .lock()
             .map_err(|_| CoreError::Internal("run signing lock poisoned".into()))?;
@@ -66,6 +67,7 @@ impl Core {
 
     fn load_verifying_key(&self) -> Result<LocalKey> {
         let _guard = self
+            .crew
             .run_signing_lock
             .lock()
             .map_err(|_| CoreError::Internal("run signing lock poisoned".into()))?;

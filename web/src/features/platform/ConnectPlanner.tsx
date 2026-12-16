@@ -12,7 +12,7 @@ const stateText: Record<CapabilityRow["state"], string> = {
 /** The connected-app consent: list-scoped access for a limited device that can never delete. */
 export function ConnectPlanner({ consent }: { consent: ConnectConsent }) {
   return (
-    <SettingsFrame active="Labs" title={`Connect ${consent.app}`}>
+    <SettingsFrame active="Connections & access" title={`Connect ${consent.app}`}>
       <section className="platform-card" aria-labelledby="platform-connect-title">
         <h3 id="platform-connect-title">Connect {consent.app}</h3>
         <p className="platform-lede">

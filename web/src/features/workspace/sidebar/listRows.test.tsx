@@ -219,7 +219,7 @@ describe("FolderHeader", () => {
     expect(view.container.querySelector(".project-icon-visual")).toBeNull();
     expect(view.container.querySelector(".group-count")).toHaveTextContent("0");
     expect(view.container.querySelector(".folder-needs")).toBeNull();
-    const plus = screen.getByRole("link", { name: "New thread in Alpha" });
+    const plus = screen.getByRole("link", { name: "New chat in Alpha" });
     expect(plus).toHaveAttribute("href", "#/new/p1");
 
     fireEvent.click(toggle);
@@ -239,6 +239,7 @@ describe("FolderHeader", () => {
     const { view } = folder({}, { collapsed: true, count: 5, needs: 2 });
     const toggle = screen.getByRole("button", { name: /Alpha/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("link", { name: "2 waiting on you in Alpha" })).toHaveAttribute("href", "#/crew/inbox?project=p1");
     expect(view.container.querySelector(".folder-needs .sr-only")).toHaveTextContent("2 waiting on you");
     expect(view.container.querySelector(".folder-needs [aria-hidden]")).toHaveTextContent("2");
     expect(view.container.querySelector(".group-count")).toHaveTextContent("5");

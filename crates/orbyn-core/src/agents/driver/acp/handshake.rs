@@ -8,7 +8,7 @@ use super::models::{enforce_kiro_autopilot, require_offered, select_effort, sele
 use super::replay::{RestoreFailure, resume_without_replay};
 use super::sessions;
 use super::sign_in::{SignInSlot, known_sign_in};
-use super::{AUTH_REQUIRED, CALL_TIMEOUT, CONFIG_PREFIX, mcp_servers};
+use super::{AUTH_REQUIRED, CALL_TIMEOUT, CONFIG_PREFIX, MCP_SERVER_NAME, antigravity};
 use crate::agents::driver::RunSpec;
 use crate::agents::driver::rpc::{Inbound, RpcCallError, RpcClient};
 use crate::agents::engines::start_issue::{clear_start_issue, note_start_issue};
@@ -36,13 +36,30 @@ impl StartFailure {
     /// only thing read from the agent.
     pub(super) fn agent(error: RpcCallError, reason: &'static str) -> Self {
         let RpcCallError { code, error } = error;
+        let classified = match &error {
+            CoreError::EngineUnavailable(text) => {
+                super::antigravity::classify_rpc_error(code, text)
+            }
+            _ => None,
+        };
         let auth_required = code == Some(AUTH_REQUIRED)
+            || matches!(
+                classified,
+                Some(super::antigravity::ErrorKind::AuthNoBrowser(_))
+            )
             || (code == Some(INVALID_REQUEST)
                 && matches!(&error, CoreError::EngineUnavailable(text) if text.starts_with(FX_NEEDS_SIGN_IN)));
+        let (error, reason) = match classified {
+            Some(super::antigravity::ErrorKind::AuthNoBrowser(msg))
+            | Some(super::antigravity::ErrorKind::SubscriptionRequired(msg)) => {
+                (CoreError::EngineUnavailable(msg.clone()), msg)
+            }
+            None => (error, reason.to_owned()),
+        };
         Self {
             error: Box::new(error),
             auth_required,
-            reason: reason.to_owned(),
+            reason,
         }
     }
 
@@ -185,18 +202,20 @@ pub(super) async fn open_session(
                 "This agent cannot resume its saved session.".into(),
             )));
         };
-        let params = json!({"sessionId":id,"cwd":spec.cwd,"additionalDirectories":[],"mcpServers":mcp_servers(&init,spec.mcp_url.as_deref(),&spec.run_dir)});
+        let params = json!({"sessionId":id,"cwd":spec.cwd,"additionalDirectories":[],"mcpServers":mcp_servers_for(family,&init,spec.mcp_url.as_deref(),&spec.run_dir)});
         let session = resume_without_replay(rpc, inbound, method, params, id)
             .await
             .map_err(StartFailure::restore)?;
         (id.clone(), session)
     } else {
+        let mut params = json!({"cwd":spec.cwd,"mcpServers":mcp_servers_for(family,&init,spec.mcp_url.as_deref(),&spec.run_dir)});
+        if super::antigravity::is_antigravity(family)
+            && let Some(meta) = super::antigravity::session_meta(&init, spec.mcp_url.is_some())
+        {
+            params["_meta"] = meta;
+        }
         let session = rpc
-            .call_detailed(
-                "session/new",
-                json!({"cwd":spec.cwd,"mcpServers":mcp_servers(&init,spec.mcp_url.as_deref(),&spec.run_dir)}),
-                CALL_TIMEOUT,
-            )
+            .call_detailed("session/new", params, CALL_TIMEOUT)
             .await
             .map_err(|error| StartFailure::agent(error, "the agent did not open a session"))?;
         let id = session
@@ -213,7 +232,23 @@ pub(super) async fn open_session(
     };
     // Mode first: an agent can change what it offers per mode and per model, so each
     // step reads the reply of the one before it, and the prompt waits for them all.
-    if let Some(mode) = spec.options.get(MODE) {
+    if super::antigravity::is_antigravity(family) {
+        if let Some(mode) = super::antigravity::resolve_wire_mode(
+            &session,
+            spec.mode,
+            spec.options.get(MODE).map(String::as_str),
+        ) {
+            if !matches!(mode.as_str(), "default" | "auto") {
+                require_offered(&session, MODE, &mode).map_err(|error| {
+                    StartFailure::core_at(error, "the agent did not accept the mode")
+                })?;
+            }
+            let params = json!({ "sessionId": id, "modeId": mode });
+            rpc.call_detailed("session/set_mode", params, CALL_TIMEOUT)
+                .await
+                .map_err(|error| StartFailure::agent(error, "the agent did not accept the mode"))?;
+        }
+    } else if let Some(mode) = spec.options.get(MODE) {
         require_offered(&session, MODE, mode)
             .map_err(|error| StartFailure::core_at(error, "the agent did not accept the mode"))?;
         let params = json!({ "sessionId": id, "modeId": mode });
@@ -357,6 +392,69 @@ async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure>
                     StartFailure::agent(error, "the agent did not answer its handshake")
                 })?;
             sessions::accept_version(init, v2).map_err(StartFailure::core)
+        }
+    }
+}
+
+pub(super) fn mcp_servers(init: &Value, url: Option<&str>, run_dir: &Path) -> Value {
+    mcp_servers_for("", init, url, run_dir)
+}
+
+pub(super) fn mcp_servers_for(
+    family: &str,
+    init: &Value,
+    url: Option<&str>,
+    run_dir: &Path,
+) -> Value {
+    servers_for_family(
+        family,
+        init,
+        url,
+        run_dir,
+        crate::agents::acp_mcp_bridge::bridge_program,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn servers_for(
+    init: &Value,
+    url: Option<&str>,
+    run_dir: &Path,
+    bridge: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Value {
+    servers_for_family("", init, url, run_dir, bridge)
+}
+
+/// HTTP when the agent says it supports it (or Antigravity, which accepts unadvertised HTTP).
+/// Otherwise stdio, which ACP requires of every agent, through the sibling `orbyn` bridge;
+/// none when that program is absent or the endpoint cannot be left in `run_dir`. The bridge
+/// is given that file's path, never the endpoint, so the token is in no process's arguments or environment.
+pub(super) fn servers_for_family(
+    family: &str,
+    init: &Value,
+    url: Option<&str>,
+    run_dir: &Path,
+    bridge: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Value {
+    let Some(url) = url else {
+        return json!([]);
+    };
+    let http = antigravity::is_antigravity(family)
+        || init
+            .pointer("/agentCapabilities/mcpCapabilities/http")
+            .and_then(Value::as_bool)
+            == Some(true);
+    if http {
+        return json!([{"type":"http","name":MCP_SERVER_NAME,"url":url,"headers":[]}]);
+    }
+    let Some(program) = bridge() else {
+        return json!([]);
+    };
+    match crate::agents::acp_mcp_bridge::write_endpoint(run_dir, url) {
+        Ok(file) => json!([crate::agents::acp_mcp_bridge::stdio_server(&program, &file)]),
+        Err(error) => {
+            tracing::warn!(%error, "the MCP endpoint could not be left for the stdio bridge");
+            json!([])
         }
     }
 }

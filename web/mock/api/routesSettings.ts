@@ -25,6 +25,85 @@ import {
   writePreferences,
 } from "./workspaceHelpers.ts";
 
+/** Write-only secret key names stored per provider instance; values are never retained or echoed. */
+const instanceSecretKeys = new WeakMap<MockContext, Map<string, Set<string>>>();
+
+function instanceSecretsFor(ctx: MockContext, id: string): Set<string> {
+  let byInstance = instanceSecretKeys.get(ctx);
+  if (!byInstance) {
+    byInstance = new Map();
+    instanceSecretKeys.set(ctx, byInstance);
+  }
+  let keys = byInstance.get(id);
+  if (!keys) {
+    keys = new Set();
+    byInstance.set(id, keys);
+  }
+  return keys;
+}
+
+const VALID_SECRET_KEY = /^[A-Z_][A-Z0-9_]{0,127}$/;
+
+interface MockAcpAgentState {
+  authenticated: boolean;
+  secretKeys: Set<string>;
+  providers: Map<string, { id: string; name: string; enabled: boolean; configured: boolean }>;
+}
+
+/** Write-only auth/provider state per ACP registry agent; secret values are never stored or echoed. */
+const acpAgentStates = new WeakMap<MockContext, Map<string, MockAcpAgentState>>();
+
+function acpAgentStateFor(ctx: MockContext, id: string): MockAcpAgentState {
+  let byAgent = acpAgentStates.get(ctx);
+  if (!byAgent) {
+    byAgent = new Map();
+    acpAgentStates.set(ctx, byAgent);
+  }
+  let state = byAgent.get(id);
+  if (!state) {
+    state = { authenticated: false, secretKeys: new Set(), providers: new Map() };
+    byAgent.set(id, state);
+  }
+  return state;
+}
+
+function mockAcpAuthMethods(id: string) {
+  const envKey = `${id.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`;
+  return [
+    {
+      id: "env",
+      name: "API key",
+      description: "Stored write-only in your OS keychain.",
+      kind: "env_var" as const,
+      vars: [{ name: envKey, label: `${id} API key`, secret: true, optional: false }],
+    },
+    {
+      id: "oauth",
+      name: "Browser sign-in",
+      description: "Sign in with your account in a browser window.",
+      kind: "agent" as const,
+    },
+    {
+      id: "cli",
+      name: "Terminal sign-in",
+      description: "Run this command in your terminal.",
+      kind: "terminal" as const,
+      args: ["auth", "login"],
+    },
+  ];
+}
+
+function mockAcpAuthStatus(id: string, state: MockAcpAgentState) {
+  const keys = [...state.secretKeys].sort();
+  return {
+    agent_id: id,
+    methods: mockAcpAuthMethods(id),
+    can_logout: state.authenticated || keys.length > 0,
+    can_configure_providers: true,
+    saved_secret_keys: keys,
+  };
+}
+
 export function handleSettingsRoutes(
   ctx: MockContext,
   key: string,
@@ -137,11 +216,15 @@ export function handleSettingsRoutes(
         const projectLegacy = projectId === null ? globalLegacy : ctx.preferenceOverrides[projectId]?.text_generation_model ?? globalLegacy;
         // Only the engines that are on for the project, as the service lists them.
         const disabled = (ctx.preferenceOverrides[projectId ?? ""]?.disabled_engines ?? ctx.preferenceValues.disabled_engines ?? ctx.preferenceDefaults.disabled_engines) as string[];
-        const engines: TextGeneratorEngine[] = TEXT_GENERATOR_SAMPLES.filter((sample) => !disabled.includes(sample.engine)).map((sample) => {
+        const unsupportedTextGenerators = new Set(["fx", "kiro"]);
+        type MockTextGeneratorEngine = TextGeneratorEngine & { supports_one_shot: boolean; supports_writing: boolean };
+        const engines: MockTextGeneratorEngine[] = TEXT_GENERATOR_SAMPLES.filter((sample) => !disabled.includes(sample.engine)).map((sample) => {
           const global = resolveTextModel(sample.engine, sample.models, globalMap, globalLegacy);
+          const supported = !unsupportedTextGenerators.has(sample.engine);
           return {
             engine: sample.engine, name: sample.name, models: structuredClone(sample.models),
             chosen: global.chosen, resolved: global.resolved, reason: global.reason,
+            supports_one_shot: supported, supports_writing: supported,
             ...(projectId === null ? {} : {
               project: (() => {
                 const choice = resolveTextModel(sample.engine, sample.models, { ...globalMap, ...projectMap }, projectLegacy);
@@ -212,11 +295,102 @@ export function handleSettingsRoutes(
         ctx.importedHistory.set(`${String(data.engine)}:${String(data.session_id)}`, thread_id);
         return { status: 200, body: { thread_id, imported: true } };
       }
-      case "GET /api/acp":
+      case "GET /api/acp": {
+        if (seg[2] === "registry" && seg[3] && seg.length === 5) {
+          const entry = acpRegistry.find((item) => item.id === seg[3]);
+          if (!entry) return err(404, "not_found", "That agent is not in the registry.");
+          const state = acpAgentStateFor(ctx, entry.id);
+          if (seg[4] === "auth") return { status: 200, body: mockAcpAuthStatus(entry.id, state) };
+          if (seg[4] === "providers") return { status: 200, body: { providers: [...state.providers.values()] } };
+          break;
+        }
         return { status: 200, body: acpRegistry };
-      // Installing or removing a registry agent: answered, but the mock keeps its engines as they are.
-      case "POST /api/acp":
-        return acpRegistry.some((entry) => entry.id === seg[3]) ? { status: 204 } : err(404, "not_found", "That agent is not in the registry.");
+      }
+      // Installing, updating, authenticating, or configuring providers for a registry agent.
+      case "POST /api/acp": {
+        const entry = seg[2] === "registry" ? acpRegistry.find((item) => item.id === seg[3]) : undefined;
+        if (!entry) return err(404, "not_found", "That agent is not in the registry.");
+        if (seg.length === 4) return { status: 204 };
+        const state = acpAgentStateFor(ctx, entry.id);
+        if (seg[4] === "update" && seg.length === 5) {
+          return {
+            status: 200,
+            body: {
+              id: entry.engine ?? `acp-${entry.id}`,
+              name: entry.name,
+              tier: "acp",
+              target: entry.id,
+              args: ["--acp"],
+            },
+          };
+        }
+        if (seg[4] === "auth" && seg[5] === "login" && seg.length === 6) {
+          const loginType = data.type;
+          if (loginType === "env_var") {
+            const vars = data.vars;
+            if (!vars || typeof vars !== "object" || Array.isArray(vars)) {
+              return err(400, "invalid_input", "Provide environment variable values.");
+            }
+            for (const [secretKey, secretVal] of Object.entries(vars as Record<string, unknown>)) {
+              if (!VALID_SECRET_KEY.test(secretKey)) return err(400, "invalid_key", "Invalid environment variable name.");
+              if (typeof secretVal !== "string" || !secretVal || secretVal.includes("\0")) {
+                return err(400, "invalid_value", "The secret value is empty, too long, or contains a NUL byte.");
+              }
+              state.secretKeys.add(secretKey);
+            }
+            const keys = [...state.secretKeys].sort();
+            state.authenticated = keys.length > 0;
+            return { status: 200, body: { agent_id: entry.id, status: "saved", saved_secret_keys: keys } };
+          }
+          if (loginType === "agent") {
+            if (typeof data.method_id !== "string" || !data.method_id.trim()) {
+              return err(400, "invalid_input", "Choose an authentication method.");
+            }
+            state.authenticated = true;
+            return {
+              status: 200,
+              body: {
+                agent_id: entry.id,
+                status: "url_required",
+                auth_url: `https://auth.example.test/acp/${encodeURIComponent(entry.id)}`,
+                saved_secret_keys: [...state.secretKeys].sort(),
+              },
+            };
+          }
+          if (loginType === "terminal") {
+            return {
+              status: 200,
+              body: {
+                agent_id: entry.id,
+                status: "terminal_command",
+                command: entry.id,
+                args: ["auth", "login"],
+              },
+            };
+          }
+          return err(400, "invalid_input", "Unsupported auth login type.");
+        }
+        if (seg[4] === "auth" && seg[5] === "logout" && seg.length === 6) {
+          const cleared_keys = [...state.secretKeys].sort();
+          state.secretKeys.clear();
+          state.authenticated = false;
+          return { status: 200, body: { agent_id: entry.id, logged_out: true, cleared_keys } };
+        }
+        if (seg[4] === "providers" && seg[5] === "set" && seg.length === 6) {
+          const providerId = typeof data.provider_id === "string" ? data.provider_id.trim() : "";
+          if (!providerId) return err(400, "invalid_input", "Choose a provider.");
+          state.providers.set(providerId, { id: providerId, name: providerId, enabled: true, configured: true });
+          return { status: 200, body: { providers: [...state.providers.values()] } };
+        }
+        if (seg[4] === "providers" && seg[5] === "disable" && seg.length === 6) {
+          const providerId = typeof data.provider_id === "string" ? data.provider_id.trim() : "";
+          if (!providerId) return err(400, "invalid_input", "Choose a provider.");
+          const existing = state.providers.get(providerId);
+          state.providers.set(providerId, { id: providerId, name: existing?.name ?? providerId, enabled: false, configured: existing?.configured ?? false });
+          return { status: 200, body: { providers: [...state.providers.values()] } };
+        }
+        break;
+      }
       case "GET /api/diagnostics":
         return { status: 200, body: seg[2] === "trace" ? ctx.recentRequests : { ...diagnostics(Date.now()), ...ctx.diagnosticsPatch } };
       case "POST /api/diagnostics":
@@ -241,6 +415,9 @@ export function handleSettingsRoutes(
           return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
         }
       case "GET /api/settings":
+        if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg.length === 5) {
+          return { status: 200, body: { available: true, keys: [...instanceSecretsFor(ctx, seg[3])].sort() } };
+        }
         return { status: 200, body: ctx.settings };
       // Where a kept attachment came from (docs/snapshots.md): the service answers for a Local image route.
       case "PUT /api/attachments":
@@ -258,6 +435,15 @@ export function handleSettingsRoutes(
         return { status: 200, body: { path, content, revision, size: content.length, binary: false, truncated: false } };
       }
       case "PUT /api/settings":
+        if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
+          const secretKey = seg[5];
+          if (!VALID_SECRET_KEY.test(secretKey)) return err(400, "invalid_key", "Invalid environment variable name.");
+          const value = typeof data.value === "string" ? data.value : "";
+          if (!value || value.includes("\0")) return err(400, "invalid_value", "The secret value is empty, too long, or contains a NUL byte.");
+          const keys = instanceSecretsFor(ctx, seg[3]);
+          keys.add(secretKey);
+          return { status: 200, body: { available: true, keys: [...keys].sort() } };
+        }
         if (seg[2] === "preferences") {
           const change = data as unknown as ScopedPreferencesChange;
           const before = scopedPreferences(ctx, change.scope, Object.keys(change.edits));
@@ -296,6 +482,13 @@ export function handleSettingsRoutes(
         }
         ctx.settings = data as ServerSettings;
         return { status: 200, body: ctx.settings };
+      case "DELETE /api/settings":
+        if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
+          const keys = instanceSecretsFor(ctx, seg[3]);
+          keys.delete(seg[5]);
+          return { status: 200, body: { available: true, keys: [...keys].sort() } };
+        }
+        break;
       case "GET /api/workspace":
         return { status: 200, body: workspaceBody(ctx) };
       case "POST /api/workspace":

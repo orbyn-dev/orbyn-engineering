@@ -45,45 +45,44 @@ fn options(checkout: &Path) -> Options {
 /// Waits for the fix task's Run page. The fix task is the one task in the crew besides the seeded
 /// merge's own, found on the Flow list.
 async fn fix_task(service: &Service, lead: &str, seeded: &str) -> String {
-    for _ in 0..1_200 {
-        let tasks = service
-            .json(&format!("/api/crew/flow/tasks?crew={lead}"))
-            .await;
-        let found = tasks["tasks"]
+    let last = std::sync::Mutex::new(None);
+    let path = format!("/api/crew/flow/tasks?crew={lead}");
+    support::poll_until(Duration::from_secs(60), || async {
+        let tasks = service.json(&path).await;
+        if let Some(id) = tasks["tasks"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|task| task["id"].as_str())
-            .find(|id| *id != seeded);
-        if let Some(id) = found {
-            return id.to_owned();
+            .filter_map(|t| t["id"].as_str())
+            .find(|id| *id != seeded)
+        {
+            return Some(id.to_owned());
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let queue = service.json("/api/crew/autopilot/review").await;
-    let tasks = service
-        .json(&format!("/api/crew/flow/tasks?crew={lead}"))
-        .await;
-    panic!("no fix task was admitted after the Comment: {queue} {tasks}");
+        *last.lock().unwrap() = Some(tasks);
+        None
+    })
+    .await
+    .unwrap_or_else(|| panic!("no fix task was admitted after the Comment: {last:?}"))
 }
 
 async fn passed_task(service: &Service, task: &str) -> Value {
     let path = format!("/api/crew/flow/tasks/{task}/run");
-    for _ in 0..1_200 {
+    let last = std::sync::Mutex::new(None);
+    support::poll_until(Duration::from_secs(60), || async {
         let page = service.json(&path).await;
         match page["state"].as_str().unwrap_or_default() {
-            "passed" if page["commit"].is_string() => return page,
+            "passed" if page["commit"].is_string() => Some(page),
             "failed" | "changed_approach" | "needs_person" | "stopped" | "cancelled" => {
                 panic!("the fix task did not pass: {page}")
             }
-            _ => {}
+            _ => {
+                *last.lock().unwrap() = Some(page);
+                None
+            }
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!(
-        "the fix task did not pass in time: {}",
-        service.json(&path).await
-    );
+    })
+    .await
+    .unwrap_or_else(|| panic!("the fix task did not pass in time: {last:?}"))
 }
 
 #[tokio::test]

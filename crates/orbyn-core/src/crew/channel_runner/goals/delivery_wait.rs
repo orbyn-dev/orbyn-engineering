@@ -46,7 +46,8 @@ impl Core {
         }
         let count = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let entry = reg.goal_ci_rechecks.entry(thread.to_owned()).or_default();
@@ -101,7 +102,8 @@ impl Core {
             let cap = core.max_consecutive_wakes_for_project(&lead.project_id);
             let reserved = {
                 let mut reg = core
-                    .crew_channel_runs
+                    .crew
+                    .channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if !reg.goal_ci_rechecks.get(&thread).is_some_and(|(task, n)| {

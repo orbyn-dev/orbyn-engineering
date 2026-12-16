@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../product/state/workspace";
 import { loadAll } from "./loading";

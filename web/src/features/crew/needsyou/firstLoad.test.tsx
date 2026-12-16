@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useConnection } from "../../../product/state/connection";
@@ -32,7 +32,11 @@ describe("the Inbox on its first read", () => {
     render(<NeedsYouInbox />);
     // The other sources answered empty; this one has not. Real wait: nothing visible changes while it is held back.
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(5));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByText("Nothing needs you")).toBeNull();
     release();
     const list = await screen.findByRole("list", { name: "Needs you" });

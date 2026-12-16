@@ -48,7 +48,7 @@ export function Placeholders() {
   return (
     <div role="status">
       <span className="sr-only">Loading changes</span>
-      {slow ? SKELETON.map((width, at) => <div key={at} className="x2sk" aria-hidden style={{ width: `${width}%` }} />) : null}
+      {slow ? SKELETON.map((width, at) => <div key={at} className="diff-placeholder" aria-hidden style={{ width: `${width}%` }} />) : null}
     </div>
   );
 }

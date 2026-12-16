@@ -17,7 +17,7 @@ pub(super) struct Shared<T, S, C> {
     /// The name this device's stamps carry, known once the Engine is open.
     tag: OnceLock<String>,
     /// Zone keys this device owes a device it just approved, because sending them failed.
-    owed: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    owed: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     /// A wipe was started and the keys could not all be deleted. Nothing opens the client again
     /// until a retry has finished it.
     wipe_owed: std::sync::atomic::AtomicBool,
@@ -109,28 +109,39 @@ where
         self.tag.get().cloned()
     }
 
-    fn owed(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeSet<String>> {
+    fn owed(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, String>> {
         self.owed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// A device was approved: it is owed every zone key once the Engine lists it as trusted,
-    /// which is after it has typed the digits.
-    pub(super) fn owe_keys(&self, device: &str) {
-        self.owed().insert(device.to_owned());
+    /// Enrollment can precede the signed comparison. Keep the obligation until Engine
+    /// publishes this approval, then let the SDK verify it before sealing any keys.
+    pub(super) fn owe_keys(&self, device: &str, approval: String) {
+        self.owed().insert(device.to_owned(), approval);
     }
 
     pub(super) fn owes_keys(&self) -> bool {
         !self.owed().is_empty()
     }
 
-    /// Devices that are owed keys and are trusted now; they stop being owed once sent.
-    pub(super) fn settle(&self, trusted: &[String]) -> Vec<String> {
+    /// The SDK can successfully send zero envelopes. Only count a matching approval
+    /// if the SDK verified this recipient from the same list it will use for sealing.
+    pub(super) fn settle(&self, list: &dc::DeviceList, verified: &[dc::Peer]) -> Vec<String> {
         let owed = self.owed();
-        owed.iter()
-            .filter(|id| trusted.contains(id))
-            .cloned()
+        list.devices
+            .iter()
+            .filter(|device| {
+                !device.current
+                    && device.state == dc::DeviceState::Trusted
+                    && verified.iter().any(|peer| peer.device_id == device.id)
+                    && device.approval_signature.is_some()
+                    && device
+                        .approval_id
+                        .as_ref()
+                        .is_some_and(|id| owed.get(&device.id) == Some(id))
+            })
+            .map(|device| device.id.clone())
             .collect()
     }
 

@@ -68,6 +68,9 @@ impl Core {
         before_start: impl FnOnce(&Thread) -> Result<()>,
     ) -> Result<Thread> {
         let owner = self.store.thread(parent)?;
+        if actor == "user" {
+            crate::conversation::runs::check_person_thread(&owner)?;
+        }
         if !self.store.project(&owner.project_id)?.trusted {
             return Err(CoreError::FolderUntrusted);
         }
@@ -93,7 +96,13 @@ impl Core {
             } else {
                 owner.worktree.clone()
             },
-            skill_profile: owner.skill_profile.clone(),
+            skill_profile: task
+                .skill_profile
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| owner.skill_profile.clone()),
             parent_thread_id: Some(owner.id.clone()),
             relation: Some("subagent".to_owned()),
             scratch: owner.scratch,
@@ -114,7 +123,7 @@ impl Core {
         };
         before_start(&child)?;
         self.runs
-            .enqueue_with(&child.id, &task.prompt, &[], &wanted)?;
+            .enqueue_delegated(&child.id, &task.prompt, &wanted)?;
         self.store.thread(&child.id)
     }
 }
@@ -239,6 +248,7 @@ mod tests {
             model: None,
             effort: None,
             options: Default::default(),
+            skill_profile: None,
         };
 
         let child = core
@@ -259,6 +269,62 @@ mod tests {
             )
             .unwrap();
         assert_eq!(core.store.thread(&plain_child.id).unwrap().worktree, None);
+
+        // Per-bot skill_profile override takes precedence over owner.skill_profile;
+        // when absent, child inherits owner.skill_profile.
+        let owner_with_profile = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief-profiled".into(),
+                engine: "stub".into(),
+                model: None,
+                cwd: repo_dir.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: Some("owner-profile".into()),
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let inherited_child = core
+            .delegate_then_in_checkout(
+                &owner_with_profile.id,
+                &task,
+                "crew",
+                repo_dir.to_string_lossy().as_ref(),
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(
+            core.store
+                .thread(&inherited_child.id)
+                .unwrap()
+                .skill_profile
+                .as_deref(),
+            Some("owner-profile")
+        );
+        let override_task = DelegateTask {
+            skill_profile: Some("bot-specialist-profile".into()),
+            ..task.clone()
+        };
+        let override_child = core
+            .delegate_then_in_checkout(
+                &owner_with_profile.id,
+                &override_task,
+                "crew",
+                repo_dir.to_string_lossy().as_ref(),
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(
+            core.store
+                .thread(&override_child.id)
+                .unwrap()
+                .skill_profile
+                .as_deref(),
+            Some("bot-specialist-profile")
+        );
 
         core.runs.shutdown().await;
     }

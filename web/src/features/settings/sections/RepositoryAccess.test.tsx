@@ -34,9 +34,10 @@ it("checks the selected repository on demand and never substitutes a CLI login f
   const user = userEvent.setup();
   const requests = service(Response.json(azure));
   const view = render(<RepositoryAccess {...props} />);
-  const picker = await screen.findByRole("combobox", { name: "Repository" });
+  const picker = await screen.findByRole("button", { name: "Repository" });
   expect(requests).toHaveLength(0);
-  await user.selectOptions(picker, second.id);
+  await user.click(picker);
+  await user.click(screen.getByRole("option", { name: second.name }));
   expect(picker).toHaveFocus();
   await user.tab();
   expect(await check()).toHaveFocus();
@@ -98,7 +99,8 @@ it("ignores late responses from a previous repository and prevents duplicate pro
   render(<RepositoryAccess {...props} />);
   await user.dblClick(await check());
   expect(await screen.findByText("Checking access…")).toBeVisible();
-  await user.selectOptions(screen.getByRole("combobox"), second.id);
+  await user.click(screen.getByRole("button", { name: "Repository" }));
+  await user.click(screen.getByRole("option", { name: second.name }));
   await user.click(await check());
   await waitFor(() => expect(requests).toHaveLength(2));
   await act(async () => finish(Response.json(mapped)));
@@ -140,7 +142,8 @@ it("clears the checked origin when a repository disappears or loses trust during
   vi.stubGlobal("fetch", vi.fn(async (url: string) =>
     Response.json(url.endsWith("/repos") ? { repositories: folders } : mapped)));
   const view = render(<RepositoryAccess {...props} />);
-  await user.selectOptions(await screen.findByRole("combobox"), second.id);
+  await user.click(await screen.findByRole("button", { name: "Repository" }));
+  await user.click(screen.getByRole("option", { name: second.name }));
   await user.click(await check());
   expect(await screen.findByText("Read access verified")).toBeVisible();
   folders = [{ ...project, trusted: false }];

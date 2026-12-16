@@ -154,7 +154,7 @@ impl Core {
         let base = base_commit(root).await;
         validate(
             read_class_file(root, base.as_deref()).await,
-            self.crew_bus.limits(),
+            self.crew.bus.limits(),
         )?;
         let remembered = match self.store.crew_pinned_ref(&lead.project_id) {
             Ok(pin) => pin,
@@ -163,7 +163,7 @@ impl Core {
             Err(error) => return Err(internal(error)),
         };
         if let pin::Decision::Read { file, .. } = pin::decide(root, remembered.as_ref()).await {
-            validate(file, self.crew_bus.limits())?;
+            validate(file, self.crew.bus.limits())?;
         }
         self.bus_project(lead)?;
         let current = match self.store.crew_pinned_ref(&lead.project_id) {
@@ -204,7 +204,7 @@ impl Core {
         let root = Path::new(&lead.cwd);
         let base = base_commit(root).await;
         let mut limits = from_file(read_class_file(root, base.as_deref()).await)?;
-        limits.note(self.crew_bus.limits());
+        limits.note(self.crew.bus.limits());
         let remembered = self
             .store
             .crew_pinned_ref(&lead.project_id)
@@ -213,7 +213,7 @@ impl Core {
             pin::Decision::None => {}
             pin::Decision::Read { file, .. } => {
                 let there = from_file(file)?;
-                there.note(self.crew_bus.limits());
+                there.note(self.crew.bus.limits());
                 limits = limits.tightened(there);
             }
             pin::Decision::Unreadable { file, .. } => return Err(invalid(file.problem_text())),

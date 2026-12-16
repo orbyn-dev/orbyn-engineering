@@ -20,7 +20,7 @@ Orbyn Engineering is local-first with one core service (`orbynd`) shared by all 
 Key boundaries:
 
 - **Account gate:** Release builds compile with `AccountGate::Off`. Debug builds support `AccountGate::LocalOnly` via `ORBYN_ENGINE_URL` (with `--features engine-client`, loopback IP literals `127.0.0.0/8` or `::1` only — never `localhost`) or `ORBYN_ACCOUNT_DEV=1` ([account.md#sign-in-gate](account.md#sign-in-gate)).
-- **Desktop vs. browser permissions:** Routes classified as `Person` in `crates/orbynd/src/routes/classes.rs` require the per-launch `x-orbyn-person` key held only by the Tauri desktop shell and return `403 desktop_required` in browser/headless `orbynd` deployments.
+- **Desktop vs. browser permissions:** Routes classified as `Person` in `crates/orbynd/src/routes/classes/mod.rs` require the per-launch `x-orbyn-person` key held only by the Tauri desktop shell and return `403 desktop_required` in browser/headless `orbynd` deployments.
 
 ## 2. Local and staging setup
 
@@ -144,7 +144,7 @@ When containerizing `orbynd` + `web/dist` yourself, follow the verified build an
 When fronting `orbynd` with Cloudflare (either directly to an origin reverse proxy or via Cloudflare Tunnel):
 
 - **DNS & TLS:** Point `engineer.orbyn.dev` (proxied) to the origin or Tunnel. Use **Full (strict)** SSL/TLS and ensure the edge/reverse proxy sends `X-Forwarded-Proto: https` so `POST /auth/session` marks `orbyn_session` `Secure`.
-- **Host & Origin headers:** `guard_origin` (`crates/orbynd/src/http/access.rs`) rejects requests whose `Host` is not loopback or listed via `--allowed-host` (`403 host_not_allowed`), and rejects browser `Origin` headers whose authority does not match `Host` (`403 origin_not_allowed`). Preserve `Host: engineer.orbyn.dev` through the proxy/tunnel and pass `--allowed-host engineer.orbyn.dev`.
+- **Host & Origin headers:** `guard_origin` (`crates/orbynd/src/http/access/mod.rs`) rejects requests whose `Host` is not loopback or listed via `--allowed-host` (`403 host_not_allowed`), and rejects browser `Origin` headers whose authority does not match `Host` (`403 origin_not_allowed`). Preserve `Host: engineer.orbyn.dev` through the proxy/tunnel and pass `--allowed-host engineer.orbyn.dev`.
 - **WebSockets & SSE streams:**
   - Enable **WebSockets** for `/ws/terminal/{thread_id}`, `/ws/terminal/{thread_id}/{terminal}`, `/ws/preview/{id}/{tab}`, and `/ws/preview/{id}/{tab}/pointer`.
   - Keep **Server-Sent Events** unbuffered and long-lived for `GET /api/stream` (multiplexed window stream) and `/api/shell/events`, `/api/updates/events`, `/api/environment/events`, `/api/threads/{id}/events`, `/api/engines/update-events` (`orbynd` emits 15-second keep-alives).

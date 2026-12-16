@@ -1,23 +1,39 @@
 import { resolve } from "node:path";
 import {
-  CANCEL_GRACE_MS, COMPACT_TIMEOUT_MS, HISTORY_BUDGET_BYTES, PROBE_TIMEOUT_MS, REQUEST_TIMEOUT_MS,
-  SDK_VERSION, SETTLE_FALLBACK_MS, START_TIMEOUT_MS, hostError, owned, parseCompactCommand, verifyLaunch,
+  ASYNC_SUBAGENT_WAKE_GRACE_MS, CANCEL_GRACE_MS, COMPACT_TIMEOUT_MS, HISTORY_BUDGET_BYTES, ONE_SHOT_TIMEOUT_MS,
+  PROBE_TIMEOUT_MS, REQUEST_TIMEOUT_MS, SDK_VERSION, SETTLE_FALLBACK_MS, START_TIMEOUT_MS,
+  hostError, normalizeRuntimeMode, owned, parseCompactCommand, verifyLaunch,
 } from "./launch.mjs";
+import { runPiOneShot } from "./oneShot.mjs";
 import { defaultSpawn, num, piModels, piStats, recordContextWindow, str, within } from "./protocol.mjs";
 import { createPiRuntime } from "./runtime.mjs";
 
-export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, probeTimeoutMs = PROBE_TIMEOUT_MS, settleFallbackMs = SETTLE_FALLBACK_MS, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
+export function piFamily({
+  spawn = defaultSpawn,
+  startTimeoutMs = START_TIMEOUT_MS,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  probeTimeoutMs = PROBE_TIMEOUT_MS,
+  settleFallbackMs = SETTLE_FALLBACK_MS,
+  cancelGraceMs = CANCEL_GRACE_MS,
+  asyncWakeGraceMs = ASYNC_SUBAGENT_WAKE_GRACE_MS,
+  oneShotTimeoutMs = ONE_SHOT_TIMEOUT_MS,
+} = {}) {
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
-    capabilities: ["steer", "fork", "rollback", "models", "usage", "readHistory"],
+    capabilities: [
+      "steer", "fork", "rollback", "models", "usage", "readHistory",
+      "one_shot", "compact", "setRuntimeMode", "setServiceTier", "setPreparedCompaction", "setCompactionPointReporting",
+    ],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
       const {
         sessionOf, runOf, call, failPending, failFrame, finish, lose, finalize, settle,
-        startProcess, spawnError, readEntries, branchTurns, applySelection, promptPayload,
-        throwaway, removeUncutCopy, closeProcess, promptAck, pump,
-      } = createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeTimeoutMs, settleFallbackMs });
+        startProcess, spawnError, readEntries, branchTurns, applySelection, applyRuntimeMode,
+        applyServiceTier, setPreparedCompaction, setCompactionPointReporting, promptPayload,
+        throwaway, removeUncutCopy, closeProcess, promptAck, pump, respond, cancelPendingAsks,
+        clearAsyncSubagents,
+      } = createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeTimeoutMs, settleFallbackMs, asyncWakeGraceMs });
 
       return {
         async handle(request) {
@@ -27,10 +43,13 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               if (sessions.has(sessionId)) throw hostError("SessionOpen", "this session is already open", "invalid_request");
               if (operation === "fork") throw hostError("UnsupportedFork", "Pi forks through the fork request on an open session, not through open.", "unsupported");
               if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
+              const runtimeMode = normalizeRuntimeMode(options.runtimeMode);
               const session = {
                 id: sessionId, cwd, options, proc: undefined, pending: new Map(), nextId: 0, engineSessionId: undefined, leaf: undefined, turns: [],
                 run: null, compacting: false, closing: false, broken: false, models: undefined, contextWindow: undefined, confinement: request.confinement,
                 resumeFile: operation === "resume" ? request.engineSessionId : undefined,
+                runtimeMode, serviceTier: undefined, serviceTierMayBeSet: false, compactionPoint: null,
+                asyncSubagents: new Map(), latestAsyncSnapshotRuns: [],
               };
               const launched = await verifyLaunch(options); // immediately before the launch
               session.proc = startProcess(request, session, launched);
@@ -130,6 +149,8 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               if (!session || session.broken) return { cancelled: false };
               const run = session.run;
               run.cancelling = true;
+              cancelPendingAsks(session, run);
+              clearAsyncSubagents(session, run);
               if (run.kind === "compact" || session.compacting) {
                 // A plain abort misses compaction, so Pi is stopped; the session reopens from its file (T3).
                 run.stopped = true;
@@ -153,9 +174,48 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               return { cancelled: true };
             }
             case "respond": {
-              // Pi has no permission or question frames here (see the header); nothing is ever pending.
-              ctx.log({ type: "lateRespond", requestId: request.requestId });
+              return respond(request);
+            }
+            case "one_shot": {
+              return await runPiOneShot(request, { spawn, requestTimeoutMs, settleFallbackMs, oneShotTimeoutMs });
+            }
+            case "setRuntimeMode": {
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              await applyRuntimeMode(session, request.runtimeMode);
+              return { runtimeMode: session.runtimeMode ?? null };
+            }
+            case "setServiceTier": {
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              await applyServiceTier(session, request.serviceTier);
+              return { serviceTier: session.serviceTier ?? null };
+            }
+            case "setPreparedCompaction": {
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              await setPreparedCompaction(session, request.compaction);
               return null;
+            }
+            case "setCompactionPointReporting": {
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              await setCompactionPointReporting(session, Boolean(request.enabled));
+              return { compactionPoint: session.compactionPoint };
+            }
+            case "compact": {
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              if (session.run) throw hostError("RunInProgress", "Cannot compact while a run is active.", "invalid_request");
+              const customInstructions = typeof request.customInstructions === "string" && request.customInstructions.trim() !== ""
+                ? request.customInstructions.trim()
+                : undefined;
+              const data = await call(session, { type: "compact", ...(customInstructions === undefined ? {} : { customInstructions }) }, COMPACT_TIMEOUT_MS);
+              const afterTokens = num(data, "estimatedTokensAfter") ?? num(data, "tokensAfter");
+              const usage = afterTokens !== undefined || session.contextWindow !== undefined
+                ? { compacted: true, ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}), ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}) }
+                : undefined;
+              return { result: data ?? null, ...(usage ? { usage } : {}) };
             }
             case "rollback": {
               const session = sessionOf(request.sessionId);

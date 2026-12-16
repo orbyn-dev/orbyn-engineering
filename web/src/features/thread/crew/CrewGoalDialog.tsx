@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, Field } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { hasBotMentionInText, type CrewMentionBot } from "./useComposerCrew";
 
 export function CrewGoalDialog({ bots, busy, error, blocked, onStart, onClose }: {
@@ -46,11 +47,18 @@ export function CrewGoalDialog({ bots, busy, error, blocked, onStart, onClose }:
       </Field>
       <Field label="Delivery">
         {(field) => (
-          <select {...field} className="dialog-field" value={delivery} disabled={busy} onChange={(e) => setDelivery(e.target.value)}>
-            <option value="patch">Keep changes local</option>
-            <option value="pr">Open a pull request</option>
-            <option value="merge">Merge after required checks and approvals</option>
-          </select>
+          <NativeSelect
+            {...field}
+            className="dialog-field"
+            value={delivery}
+            disabled={busy}
+            options={[
+              { value: "patch", label: "Keep changes local" },
+              { value: "pr", label: "Open a pull request" },
+              { value: "merge", label: "Merge after required checks and approvals" },
+            ]}
+            onChange={setDelivery}
+          />
         )}
       </Field>
       {mention && <p className="field-error" role="alert">Remove bot mentions so the lead can assign the work.</p>}

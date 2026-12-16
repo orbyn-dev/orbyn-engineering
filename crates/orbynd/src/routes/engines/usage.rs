@@ -6,12 +6,24 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
+use orbyn_contracts::ConsumeResetCreditRequest;
+use orbyn_core::agents::driver::claude::account::{credits, env as claude_env};
 
-use crate::http::{ApiFailure, ApiResult, AppState};
+use super::engine_credentials::redact_errors;
+use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
-pub fn routes() -> Router<AppState> {
+pub fn routes(state: AppState) -> Router<AppState> {
+    let reset_credit_routes = Router::new()
+        .route("/api/engines/{id}/reset-credits", get(reset_credits))
+        .route(
+            "/api/engines/{id}/reset-credits/redeem",
+            post(redeem_reset_credit),
+        )
+        .route_layer(from_fn_with_state(state, redact_errors));
+
     Router::new()
         .route("/api/usage", get(usage).post(usage))
         .route("/api/usage/refresh", post(refresh_usage))
@@ -19,6 +31,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/limits", get(limits_overview))
         .route("/api/threads/{id}/limits", get(thread_limits))
         .route("/api/engines/{id}/limits", get(engine_limits))
+        .merge(reset_credit_routes)
 }
 
 fn period(query: &HashMap<String, String>) -> ApiResult<Option<u32>> {
@@ -134,4 +147,26 @@ async fn engine_limits(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.engine_limits(&id, forced(&query)).await?))
+}
+
+async fn reset_credits(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let (_, config_dir, _) = state.core.engines.claude_instance_config(&id)?;
+    let resolved = claude_env::resolve_config_dir(config_dir.as_deref());
+    let result = credits::read_reset_credits(resolved.as_deref(), None).await?;
+    Ok(Json(result))
+}
+
+async fn redeem_reset_credit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<ConsumeResetCreditRequest>,
+) -> ApiResult<impl IntoResponse> {
+    let (_, config_dir, _) = state.core.engines.claude_instance_config(&id)?;
+    let resolved = claude_env::resolve_config_dir(config_dir.as_deref());
+    let result = credits::consume_reset_credit(resolved.as_deref(), None, &body).await?;
+    state.core.usage.forget();
+    Ok(Json(result))
 }

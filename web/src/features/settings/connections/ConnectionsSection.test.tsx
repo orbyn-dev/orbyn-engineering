@@ -85,7 +85,9 @@ describe("Settings › Connections routing and search", () => {
     expect(await screen.findByRole("link", { name: "Connections" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeInTheDocument();
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     expect(auditA11y(container)).toEqual([]);
   });

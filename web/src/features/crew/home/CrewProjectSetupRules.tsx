@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
-import { useRef, useState, type JSX, type KeyboardEvent } from "react";
-import { Button } from "../../../ui/controls";
+import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { NativeButton } from "../../../ui/native";
 import type { CrewWorkMode, ProjectCrewProfile } from "./crewProfileStore";
 
 export interface SetupRulesCardProps {
@@ -21,6 +21,11 @@ export function SetupRulesCard({
   const [addingCheck, setAddingCheck] = useState(false);
   const [checkDraft, setCheckDraft] = useState("");
   const workModeRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+  }, []);
 
   const onWorkModeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -35,7 +40,9 @@ export function SetupRulesCard({
     const next: CrewWorkMode =
       draft.workMode === "isolated" ? "parallel" : "isolated";
     onWorkMode(next);
-    requestAnimationFrame(() => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
       workModeRef.current
         ?.querySelector<HTMLElement>(`[data-mode="${next}"]`)
         ?.focus();
@@ -52,7 +59,10 @@ export function SetupRulesCard({
   };
 
   return (
-    <section className="ch-section-card" aria-label="Workspace rules">
+    <section
+      className="ch-section-card cr-setup-card"
+      aria-label="Workspace rules"
+    >
       <div className="ch-rules-list">
         <div className="ch-rule-row">
           <div className="ch-rule-copy">
@@ -161,18 +171,18 @@ export function SetupRulesCard({
                   }}
                   autoFocus
                 />
-                <Button type="submit" tone="secondary" small>
+                <NativeButton type="submit" variant="secondary" size="sm">
                   Add
-                </Button>
+                </NativeButton>
               </form>
             ) : (
-              <Button
-                tone="quiet"
-                small
+              <NativeButton
+                variant="ghost"
+                size="sm"
                 onClick={() => setAddingCheck(true)}
               >
                 + Add check
-              </Button>
+              </NativeButton>
             )}
           </div>
         </div>

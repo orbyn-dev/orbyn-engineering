@@ -1,6 +1,8 @@
 /** What the drawer asks of a terminal that is open: clear it, interrupt it, read what it printed. */
 export interface TerminalControls {
   clear(): void;
+  /** Fits the terminal viewport to its current host box and syncs the PTY size. */
+  fit?(): void;
   /** Types text into the shell as if it were typed in the terminal itself. Nothing when the terminal only watches. */
   write(data: string): void;
   /** Types text once this shell's socket is open, for a line that must reach a shell that has just opened. */
@@ -70,6 +72,11 @@ export function insertIntoTerminal(threadId: string, text: string): boolean {
 }
 
 export const controlsOf = (key: string): TerminalControls | undefined => open.get(key);
+
+/** Fits every registered terminal to its host container and syncs its PTY size. */
+export function fitAllTerminals(): void {
+  for (const controls of open.values()) controls.fit?.();
+}
 
 /**
  * Runs `listener` with the terminal's controls once it has registered, and again if it registers anew,

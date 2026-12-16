@@ -11,6 +11,7 @@ export function usePullReview(
   reloadEvidence: (() => void)[],
   reloadReviews: () => void,
   reloadActivity: () => void,
+  draftKey?: string,
 ) {
   const [reviewing, setReviewing] = useState(false);
   const [requested, setRequested] = useState<string | null>(null);
@@ -19,7 +20,7 @@ export function usePullReview(
     reloadDetail();
     for (const reload of reloadEvidence) reload();
   };
-  const { review, changed: reviewChanged, accept } = useReviewRevision(current?.head_sha, refreshReview);
+  const { review, changed: reviewChanged, accept } = useReviewRevision(current?.head_sha, refreshReview, draftKey);
   const link = hostLink(current);
   const reviewNotice = !current || review.head ? null : (
     <section className="pull-card" aria-label="Review revision">

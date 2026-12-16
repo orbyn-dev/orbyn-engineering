@@ -97,7 +97,8 @@ describe("the lists the service answers", () => {
     const slow = holdFetch("GET", `/api/engines/${engine}/models`);
     const first = useModelStore.getState().load(engine);
     expect(useModelStore.getState().loading[engine]).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.resolve();
+    await Promise.resolve();
     expect(reads(engine)).toEqual([`/api/engines/${engine}/models`]);
 
     slow.release();
@@ -164,7 +165,8 @@ describe("the lists the service answers", () => {
     const quiet = holdFetch("GET", `/api/engines/${engine}/models`);
 
     const revalidating = useModelStore.getState().revalidate(engine);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.resolve();
+    await Promise.resolve();
     mock.setEngineModels(engine, [model("forced")]);
     await useModelStore.getState().reload(engine);
     quiet.release();

@@ -370,7 +370,7 @@ describe("followThread on the shared stream", () => {
     // Live deltas arrive while reconciliation is still in flight -> must be buffered!
     push({ topic: "thread:t-reconcile", seq: 2, event: { seq: 2, thread_id: "t-reconcile", run_id: "r1", ts: "", event: { type: "RAW" } } });
     push({ topic: "thread:t-reconcile", seq: 3, event: { seq: 3, thread_id: "t-reconcile", run_id: "r1", ts: "", event: { type: "RAW" } } });
-    await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
     expect(received).toEqual([1]);
 
     // Reconciliation completes -> buffered events drain monotonically (seq > reconciled).

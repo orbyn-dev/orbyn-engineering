@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { crc32 as checksum } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { buildZipArchive as buildZip } from "./zipArchive.test-support";

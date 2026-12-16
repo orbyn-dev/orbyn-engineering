@@ -99,6 +99,7 @@ pub(super) fn clean_stale_run_dirs(runs_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::app::{Core, CoreConfig};
 
     #[cfg(unix)]

@@ -7,6 +7,7 @@ import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { CrewRoleNote, displayText } from "../../cursorthread";
 import {
   LANE_INSTRUCTIONS_MAX,
@@ -22,6 +23,14 @@ import "./board.css";
 
 const NOTE = "Reviewer only engines may review. They are never offered for a brief that writes.";
 const LANE_TOKEN_ERROR = "Lane name must be 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.";
+const LANE_OPTIONS: readonly NativeSelectOption[] = [
+  ...REVIEW_LANE_PRESETS.map((preset) => ({ value: preset, label: preset })),
+  { value: "custom", label: "Custom…" },
+];
+const WHEN_OPTIONS: readonly NativeSelectOption[] = [
+  { value: "now", label: "Run now (reopens review)" },
+  { value: "next_round", label: "Queue for next round" },
+];
 
 type LaneChoice = ReviewLanePreset | "custom";
 type TierChoice = "" | ReviewLaneTier;
@@ -259,38 +268,33 @@ export function ReviewerPicker({
             <div className="rv-row-fields">
               <div className="rv-field">
                 <label htmlFor={laneSelectId}>Lane</label>
-                <select
+                <NativeSelect
                   id={laneSelectId}
+                  ariaLabel="Lane"
+                  options={LANE_OPTIONS}
                   value={laneChoice}
                   disabled={busy}
-                  onChange={(event) => handleLaneChoiceChange(event.target.value as LaneChoice)}
-                >
-                  {REVIEW_LANE_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                  <option value="custom">Custom…</option>
-                </select>
+                  onChange={(value) => handleLaneChoiceChange(value as LaneChoice)}
+                />
               </div>
               <div className="rv-field">
                 <label htmlFor={tierSelectId}>Tier</label>
-                <select
+                <NativeSelect
                   id={tierSelectId}
+                  ariaLabel="Tier"
+                  options={[
+                    { value: "", label: "Default (router)" },
+                    { value: "lead", label: "Lead" },
+                    { value: "standard", label: "Standard", disabled: isSecurityLane },
+                  ]}
                   value={effectiveTier}
                   disabled={busy}
                   aria-describedby={isSecurityLane ? tierHintId : undefined}
-                  onChange={(event) => {
-                    setTier(event.target.value as TierChoice);
+                  onChange={(value) => {
+                    setTier(value as TierChoice);
                     setSubmitError(null);
                   }}
-                >
-                  <option value="">Default (router)</option>
-                  <option value="lead">Lead</option>
-                  <option value="standard" disabled={isSecurityLane}>
-                    Standard
-                  </option>
-                </select>
+                />
               </div>
             </div>
             {isSecurityLane ? (
@@ -322,18 +326,17 @@ export function ReviewerPicker({
             {isPassed ? (
               <div className="rv-field">
                 <label htmlFor={whenSelectId}>When</label>
-                <select
+                <NativeSelect
                   id={whenSelectId}
+                  ariaLabel="When"
+                  options={WHEN_OPTIONS}
                   value={whenChoice}
                   disabled={busy}
-                  onChange={(event) => {
-                    setWhenChoice(event.target.value as ReviewLaneWhen);
+                  onChange={(value) => {
+                    setWhenChoice(value as ReviewLaneWhen);
                     setSubmitError(null);
                   }}
-                >
-                  <option value="now">Run now (reopens review)</option>
-                  <option value="next_round">Queue for next round</option>
-                </select>
+                />
               </div>
             ) : (
               <p className="rv-hint">Queues for the next review round.</p>

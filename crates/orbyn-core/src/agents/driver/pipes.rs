@@ -101,6 +101,7 @@ pub(crate) fn resolve_engine(program: &str) -> Result<ResolvedCommand> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn spawn_engine(
     command: &ResolvedCommand,
     args: &[OsString],
@@ -176,6 +177,7 @@ pub(crate) fn track_worker_tree(spec: &super::RunSpec, process: &EngineProcess) 
 
 /// Runs a CLI once from a fresh neutral folder with the prompt on stdin.
 /// Drivers must separately suppress user-level hooks, tools and MCP servers.
+#[cfg(test)]
 pub(crate) async fn one_shot_cli(program: &str, args: &[&str], prompt: &str) -> Result<String> {
     let dir = super::ProbeDir::new()?;
     one_shot_at(program, args, prompt, dir.path(), &[]).await
@@ -313,3 +315,7 @@ mod one_shot_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "confine_tests.rs"]
+mod confine_tests;

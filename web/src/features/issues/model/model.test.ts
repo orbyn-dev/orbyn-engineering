@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { issueFixtures } from "../../../../mock/issues";
 import type { IssueRef, LinkedPullRequest } from "../contract";

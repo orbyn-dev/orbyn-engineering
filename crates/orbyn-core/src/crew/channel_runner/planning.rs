@@ -1,19 +1,118 @@
 //! Per-turn advice for a ready Team lead or its active worker. Only fixed checks
 //! and bounded model observations enter engine context. Nothing here approves work.
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 
-use orbyn_contracts::{CrewBotRole, FuturesFixture, FuturesOperation, Thread};
+use orbyn_contracts::{ChangeStatus, CrewBotRole, FuturesFixture, FuturesOperation, Thread};
 
 use crate::app::Core;
 use crate::crew::decisions::{DecisionResolutionInput, format_decision_context};
 use crate::crew::futures::{changed_obligations, obligations, paradox, scenarios};
+use crate::crew::skills::{RepoStackProfile, SkillSelectionInput, select_skill_obligations};
 
 impl Core {
+    pub(crate) async fn crew_ctx(
+        core: Option<&Self>,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+    ) -> Option<String> {
+        match core {
+            Some(core) => {
+                core.crew_turn_context_with_sem(thread, prompt, selected)
+                    .await
+            }
+            None => None,
+        }
+    }
+
+    pub(super) fn find_reusable_bot_child(
+        &self,
+        parent: &Thread,
+        bot_cfg: &orbyn_contracts::CrewBotConfig,
+        provider: &str,
+        expected_cwd: &str,
+    ) -> Option<Thread> {
+        let profile = crate::crew::skills::effective_skill_profile(
+            bot_cfg.skill_profile.as_deref(),
+            parent.skill_profile.as_deref(),
+        );
+        self.find_reusable_child_thread(
+            &parent.id,
+            &bot_cfg.id,
+            provider,
+            expected_cwd,
+            profile.as_deref(),
+        )
+    }
+
+    /// Async turn-context builder that enriches deterministic decision resolution with
+    /// `sem_impact` affected symbols when `sem` is available on the checkout (0 LLM calls,
+    /// graceful fallback when `sem` is unavailable).
+    pub(crate) async fn crew_turn_context_with_sem(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+    ) -> Option<String> {
+        let is_team_or_worker = self.chief_of_staff_context(thread).is_some()
+            || self
+                .crew
+                .channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active_by_child
+                .contains_key(&thread.id);
+        let impacted_symbols = if is_team_or_worker
+            && self.crew_enabled()
+            && !prompt.trim_start().starts_with("<crew-")
+            && self
+                .store
+                .project(&thread.project_id)
+                .is_ok_and(|p| p.trusted)
+        {
+            match self
+                .sem_impact(
+                    &thread.project_id,
+                    Some(&thread.id),
+                    None,
+                    None,
+                    None,
+                    false,
+                )
+                .await
+            {
+                Ok(resp) if resp.available => resp
+                    .affected_entities
+                    .into_iter()
+                    .map(|e| e.name)
+                    .filter(|n| !n.trim().is_empty())
+                    .take(64)
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        self.crew_turn_context_inner(thread, prompt, selected, &impacted_symbols)
+    }
+
+    #[cfg(test)]
     pub(crate) fn crew_turn_context(
         &self,
         thread: &Thread,
         prompt: &str,
         selected: &[String],
+    ) -> Option<String> {
+        self.crew_turn_context_inner(thread, prompt, selected, &[])
+    }
+
+    fn crew_turn_context_inner(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+        impacted_symbols: &[String],
     ) -> Option<String> {
         let mut context = self.chief_of_staff_context(thread);
         if !self.crew_enabled() || prompt.trim_start().starts_with("<crew-") {
@@ -25,7 +124,8 @@ impl Core {
             (None, Vec::new(), prompt)
         } else {
             let runs = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let run = runs.active_by_child.get(&thread.id)?;
@@ -41,11 +141,34 @@ impl Core {
             .project(&thread.project_id)
             .is_ok_and(|p| p.trusted)
         {
+            let diff_paths: Vec<String> = self
+                .store
+                .latest_run(&thread.id)
+                .ok()
+                .flatten()
+                .and_then(|run| self.store.changed_files(&run.id).ok())
+                .map(|files| {
+                    files
+                        .into_iter()
+                        .filter(|f| f.status != ChangeStatus::Unchanged)
+                        .map(|f| f.path)
+                        .take(32)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut combined_paths = paths.clone();
+            for p in &diff_paths {
+                if !combined_paths.contains(p) {
+                    combined_paths.push(p.clone());
+                }
+            }
+
             let mut seen_versions = HashSet::new();
             let input = DecisionResolutionInput {
                 project_id: &thread.project_id,
                 task_text: task,
-                owned_paths: &paths,
+                owned_paths: &combined_paths,
+                impacted_symbols,
                 current_revision: None,
             };
             match self.resolve_decisions_for_task(&input, &mut seen_versions) {
@@ -63,7 +186,10 @@ impl Core {
                     );
                 }
             }
-            if let Some(advice) = advice(task, role, &paths, selected) {
+            let stack = RepoStackProfile::detect_cached(Path::new(&thread.cwd));
+            if let Some(advice) =
+                advice_with_stack(task, role, &paths, &diff_paths, Some(&stack), selected)
+            {
                 let text = context.get_or_insert_with(String::new);
                 text.push('\n');
                 text.push_str(&advice);
@@ -201,10 +327,22 @@ fn replay(fixture: FuturesFixture, offline: bool, checks: &mut Checks) -> String
     text
 }
 
+#[cfg(test)]
 fn advice(
     task: &str,
     role: Option<CrewBotRole>,
     paths: &[String],
+    selected: &[String],
+) -> Option<String> {
+    advice_with_stack(task, role, paths, &[], None, selected)
+}
+
+fn advice_with_stack(
+    task: &str,
+    role: Option<CrewBotRole>,
+    paths: &[String],
+    diff_paths: &[String],
+    stack: Option<&RepoStackProfile>,
     selected: &[String],
 ) -> Option<String> {
     let task = if role.is_some() {
@@ -221,62 +359,84 @@ fn advice(
         .take(4096)
         .collect::<String>()
         .to_ascii_lowercase();
-    let mut checks: Checks = changed_obligations(paths).into_iter().collect();
+    let mut combined_paths: Vec<String> = paths.to_vec();
+    for p in diff_paths {
+        if !combined_paths.contains(p) {
+            combined_paths.push(p.clone());
+        }
+    }
+    let mut checks: Checks = BTreeSet::new();
     let mut result = String::new();
-    if let Some(model) = fixture(&text, paths) {
+    if let Some(model) = fixture(&text, &combined_paths) {
         result = replay(model, words(&text).any(|w| w == "offline"), &mut checks);
     }
-    if let Some((skill, check)) = match role {
-        Some(CrewBotRole::Builder) => Some((
-            "language-best-practices",
-            "Check changed contracts and callers",
-        )),
-        Some(CrewBotRole::Reviewer) => Some((
-            "how",
-            "Trace the integrated diff for conflicting assumptions",
-        )),
-        Some(CrewBotRole::Tester) => Some(("tdd", "Verify acceptance on the integrated revision")),
-        Some(CrewBotRole::Architect) => Some((
-            "architect",
-            "Compare alternatives on the same future change",
-        )),
-        Some(CrewBotRole::Designer) => {
-            Some(("orbyn-ui-design", "Verify states against the design source"))
+    let requested = crate::crew::skills::requested_skills(&text, selected);
+    // Combine the current profile with reviewed obligations and the tier budget,
+    // deduplicating by skill_name across changed_obligations and select_skill_obligations
+    // while enforcing the active tier's max skill and token caps.
+    let skill_plan = select_skill_obligations(&SkillSelectionInput {
+        task_text: task,
+        role,
+        owned_paths: paths,
+        diff_paths,
+        stack,
+        explicit_skills: &requested,
+    });
+    let changed = changed_obligations(&combined_paths);
+    let max_skills = skill_plan.tier.max_skills();
+    let token_budget = skill_plan.token_budget;
+    let mut seen_skills: HashSet<&'static str> = HashSet::new();
+    let mut used_skills: usize = 0;
+    let mut used_tokens: u32 = 0;
+
+    // 1. Prioritize changed-file obligations first (deduped by skill_name, bounded by tier).
+    for (skill, check) in changed {
+        if used_skills >= max_skills {
+            break;
         }
-        Some(CrewBotRole::Researcher) => {
-            Some(("orbyn-research", "Separate evidence from assumptions"))
-        }
-        _ => None,
-    } {
-        checks.insert((skill, check));
-    }
-    for clause in text.split(['.', '!', '?', '\n', ';']) {
-        let terms: Vec<_> = words(clause).collect();
-        if negated(&terms)
-            || (role.is_none() && !text.starts_with("run as a crew goal\n") && !substantive(&terms))
-        {
+        let cost = crate::crew::skills::lookup_skill(skill)
+            .map(|spec| spec.token_cost_hint)
+            .unwrap_or(300);
+        if used_tokens.saturating_add(cost) > token_budget {
             continue;
         }
-        for term in terms {
-            match term {
-                "api" | "backend" | "database" => {
-                    checks.insert((
-                        "orbyn-backend-design",
-                        "Check API contracts at both boundaries",
-                    ));
-                }
-                "ui" | "frontend" => {
-                    checks.insert((
-                        "orbyn-ui-design",
-                        "Check visible states and keyboard access",
-                    ));
-                }
-                "migration" | "migrations" => {
-                    checks.insert(("orbyn-data-migration", "Verify upgrade and rollback"));
-                }
-                _ => {}
-            }
+        if seen_skills.insert(skill) {
+            used_skills += 1;
+            used_tokens = used_tokens.saturating_add(cost);
+            checks.insert((skill, check));
         }
+    }
+
+    // A new profile skill needs no compiled rule. Give it a bounded load hint
+    // without interpreting its frontmatter or injecting its prose.
+    for name in &requested {
+        if used_skills >= max_skills || used_tokens.saturating_add(300) > token_budget {
+            break;
+        }
+        if crate::crew::skills::lookup_skill(name).is_none() {
+            result.push_str("- ");
+            result.push_str(name);
+            result.push_str(" — load the current skill before applying its guidance.\n");
+            used_skills += 1;
+            used_tokens += 300;
+        }
+    }
+
+    // 2. Fill remaining tier budget from select_skill_obligations without duplicating skill_name.
+    for item in &skill_plan.skills {
+        if used_skills >= max_skills {
+            break;
+        }
+        if seen_skills.contains(item.skill_name) {
+            continue;
+        }
+        if used_tokens.saturating_add(item.token_cost_hint) > token_budget {
+            continue;
+        }
+        seen_skills.insert(item.skill_name);
+        used_skills += 1;
+        used_tokens = used_tokens.saturating_add(item.token_cost_hint);
+        checks.insert((item.skill_name, item.obligation));
     }
     if !checks.is_empty() {
         result.push_str("Use relevant available skills within the assignment. Verify these checks even if a skill is unavailable.\n");
@@ -296,6 +456,17 @@ fn advice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn planning_discovers_only_current_profile_skills_and_caps_the_hints() {
+        let names: Vec<_> = (0..10).map(|i| format!("future-check-{i}")).collect();
+        let task = names.join(" ");
+        let message = advice(&task, None, &[], &names).unwrap();
+        assert!(message.contains("future-check-0"));
+        assert!(message.matches("load the current skill").count() <= 6);
+        let removed = advice(&task, None, &[], &[]).unwrap_or_default();
+        assert!(!removed.contains("future-check-"));
+    }
 
     #[test]
     fn replay_shows_computed_outcomes_and_only_names_allowed_skills() {

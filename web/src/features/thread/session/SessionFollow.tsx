@@ -8,7 +8,7 @@ import { useAsync } from "../../../lib/useAsync";
 import { eligiblePlanThread, usePlanStepTarget } from "../../../product/state/planStep";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
-import { onSessionPlanChanged, readSessionPlan } from "../api";
+import { onSessionPlanChanged, readChatHint, readSessionPlan } from "../api";
 import { SessionPlanDialog } from "../session-plan/SessionPlanDialog";
 import "./sessionFollow.css";
 
@@ -30,11 +30,14 @@ export function useSessionHeader(thread: Thread, project: Project | null) {
 /** Keep only a mounted title's summary. Never carry a previous project's checklist through a move. */
 export function useSessionFollow(threadId: string, projectId: string | null) {
   const scope = JSON.stringify(["session-follow", projectId, threadId]);
-  const read = useAsync(scope, async (signal) => {
-    const { plan } = await readSessionPlan(threadId, signal);
-    return { scope, summary: plan ? describe(plan) : null };
+  const read = useAsync(scope, async (signal, context) => {
+    const summary = await readChatHint(scope, async () => {
+      const { plan } = await readSessionPlan(threadId, signal);
+      return plan ? describe(plan) : null;
+    }, (value) => value === null, () => null, signal, context.force || context.background);
+    return { scope, summary };
   }, { enabled: !!projectId, fresh: true, refreshOn: topics(AWAKE, `session-plan:${threadId}`) });
-  const reload = read.reload;
+  const reload = read.reloadNow;
   useEffect(() => {
     if (!projectId) return;
     return onSessionPlanChanged((id) => { if (id === threadId) void reload(); });

@@ -66,9 +66,19 @@ export function useCodeRun(runId: string | null, keepWatching = false): CodeRunR
   useEffect(() => {
     if (!runId || !watching) return;
     const tick = () => void refresh(runId);
+    const poll = () => {
+      if (!document.hidden) tick();
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) tick();
+    };
     tick();
-    const timer = setInterval(tick, POLL_MS);
-    return () => clearInterval(timer);
+    const timer = setInterval(poll, POLL_MS);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [runId, watching]);
   return record ?? null;
 }

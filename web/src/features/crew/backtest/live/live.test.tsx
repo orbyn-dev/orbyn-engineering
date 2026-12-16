@@ -173,7 +173,8 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
     expect(calls.some(({ url }) => url.includes("/api/crew/backtest/estimate") && url.includes("history_days=180"))).toBe(true);
 
     // Switch back to 365 days via the history selector and test Option 3: Run one lane.
-    await user.selectOptions(screen.getByLabelText("History window in days"), "365");
+    await user.click(screen.getByLabelText("History window in days"));
+    await user.click(screen.getByRole("option", { name: "Last 365 days" }));
     const dlg2 = await screen.findByRole("dialog", { name: /This backtest is over your budget/ });
     await user.click(within(dlg2).getByRole("button", { name: /Run one lane/ }));
     await user.click(within(dlg2).getByRole("button", { name: /^Run one lane$/ }));

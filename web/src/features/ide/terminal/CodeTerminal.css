@@ -1,0 +1,28 @@
+.code-pty {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-raised);
+  color: var(--color-text);
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+}
+.code-pty[data-expanded] { position: absolute; inset: 0; z-index: 3; }
+.code-pty-tools, .code-pty-tools form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.code-pty-tools { min-height: 34px; padding: 2px 8px; }
+.code-pty-tools strong { margin-right: auto; font-weight: 500; }
+.code-pty-tools :is(select, input) { min-width: 70px; max-width: 180px; color: inherit; background: var(--color-raised); }
+.code-pty button { color: inherit; background: transparent; padding: 5px; border: 0; border-radius: 5px; white-space: nowrap; }
+.code-pty button:hover { background: var(--color-selected); }
+.code-pty button svg { display: block; width: 15px; height: 15px; }
+.code-pty-empty { margin: auto; }
+.code-pty-screen { flex: 1; overflow: hidden; min-height: 0; padding: 6px 8px; background: var(--color-surface); }
+.code-pty :is([role="alert"], [role="status"]) { padding-inline: 10px; }

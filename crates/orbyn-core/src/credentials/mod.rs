@@ -25,6 +25,7 @@
 mod app;
 mod backend;
 mod env_sets;
+mod instance_secrets;
 
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,10 @@ pub use backend::{Failure, SecretBackend};
 pub use env_sets::{
     ENV_DEV_SERVICE, ENV_RELEASE_SERVICE, EnvError, EnvSecret, EnvSets, KeyProblem, MAX_KEY_NAME,
     MAX_VALUE_BYTES, check_key_name, default_env_service,
+};
+pub use instance_secrets::{
+    INSTANCE_ENV_DEV_SERVICE, INSTANCE_ENV_RELEASE_SERVICE, InstanceSecretError,
+    InstanceSecretStatus, InstanceSecrets, MAX_INSTANCE_SECRETS, default_instance_env_service,
 };
 
 /// The keychain service name of a development or unsigned build; a signed release uses its own, so
@@ -77,10 +82,20 @@ pub struct EngineKey {
 }
 
 /// The allowlist. Adding an engine is a code change and a security-review item, never a setting.
-pub const ENGINES: &[EngineKey] = &[EngineKey {
-    engine: "cursor",
-    env: "CURSOR_API_KEY",
-}];
+pub const ENGINES: &[EngineKey] = &[
+    EngineKey {
+        engine: "cursor",
+        env: "CURSOR_API_KEY",
+    },
+    EngineKey {
+        engine: "antigravity-gemini",
+        env: "GEMINI_API_KEY",
+    },
+    EngineKey {
+        engine: "antigravity-vertex",
+        env: "GOOGLE_API_KEY",
+    },
+];
 
 /// The issue trackers that read with a keychain token (docs/issues.md). GitHub reads through the person's own
 /// `gh` and keeps nothing. Adding one is a code change and a security-review item, never a setting.
@@ -89,6 +104,18 @@ pub const TRACKERS: &[&str] = &["gitlab", "azure_devops", "forgejo", "linear"];
 fn tracker_account(tracker: &str) -> Result<String, CredentialError> {
     if TRACKERS.contains(&tracker) {
         Ok(format!("tracker:{tracker}"))
+    } else {
+        Err(CredentialError::UnknownEngine)
+    }
+}
+
+fn claude_router_account(instance_id: &str) -> Result<String, CredentialError> {
+    let mut chars = instance_id.chars();
+    let valid = chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && instance_id.len() <= 64
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid {
+        Ok(format!("claude-router:{instance_id}"))
     } else {
         Err(CredentialError::UnknownEngine)
     }
@@ -133,6 +160,13 @@ pub struct SpawnSecret {
 }
 
 impl SpawnSecret {
+    pub(crate) fn from_value(env: &'static str, value: String) -> Self {
+        Self {
+            env,
+            value: Zeroizing::new(value),
+        }
+    }
+
     /// The value, for `Command::env` only.
     pub fn expose(&self) -> &str {
         &self.value
@@ -165,6 +199,11 @@ impl Credentials {
     /// The macOS login keychain; on other platforms there is no backend, so every call says unavailable.
     pub fn system(service: impl Into<String>) -> Self {
         Self::new(backend::system(), service)
+    }
+
+    /// The underlying keychain backend, shared with sibling services under separate service names.
+    pub(crate) fn backend(&self) -> &Arc<dyn SecretBackend> {
+        &self.backend
     }
 
     fn entry(engine: &str) -> Result<&'static EngineKey, CredentialError> {
@@ -300,6 +339,68 @@ impl Credentials {
             Some(bytes) if !bytes.is_empty() => String::from_utf8(bytes.to_vec())
                 .map(|value| Some(Zeroizing::new(value)))
                 .map_err(|_| CredentialError::Failed),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl Credentials {
+    /// Whether a Claude router auth token is saved for this instance. Never the token.
+    pub fn claude_router_token_saved(&self, instance_id: &str) -> Result<bool, CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        match self.backend.get(&self.service, &account) {
+            Ok(Some(bytes)) => Ok(!bytes.is_empty()),
+            Ok(None) => Ok(false),
+            Err(failure) => Err(Self::map(failure)),
+        }
+    }
+
+    /// Saves or replaces a Claude router auth token for this instance.
+    pub fn claude_router_token_save(
+        &self,
+        instance_id: &str,
+        token: &str,
+    ) -> Result<(), CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        let token = token.trim();
+        if token.is_empty()
+            || token.len() > MAX_KEY_LEN
+            || token.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(CredentialError::InvalidKey);
+        }
+        self.backend
+            .set(&self.service, &account, token.as_bytes())
+            .map_err(Self::map)
+    }
+
+    /// Deletes the saved Claude router auth token. Fine when there is none.
+    pub fn claude_router_token_remove(&self, instance_id: &str) -> Result<(), CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        self.backend
+            .delete(&self.service, &account)
+            .map_err(Self::map)
+    }
+
+    /// The Claude router auth token for a child's `ANTHROPIC_AUTH_TOKEN` environment variable.
+    pub fn claude_router_token_for_spawn(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<SpawnSecret>, CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        match self
+            .backend
+            .get(&self.service, &account)
+            .map_err(Self::map)?
+        {
+            Some(bytes) if !bytes.is_empty() => {
+                let value =
+                    String::from_utf8(bytes.to_vec()).map_err(|_| CredentialError::Failed)?;
+                Ok(Some(SpawnSecret {
+                    env: "ANTHROPIC_AUTH_TOKEN",
+                    value: Zeroizing::new(value),
+                }))
+            }
             _ => Ok(None),
         }
     }

@@ -60,6 +60,7 @@ impl TakeoverEntry {
 #[derive(Default)]
 pub struct BrowserTakeoverCoordinator {
     entries: Mutex<HashMap<String, TakeoverEntry>>,
+    pub(super) runs: Mutex<HashMap<String, super::runtime::BoundWorkspace>>,
 }
 
 impl BrowserTakeoverCoordinator {

@@ -70,33 +70,33 @@ describe("where a dragged tab lands", () => {
     });
     const onMove = vi.fn();
     try {
-      render(createElement(VariableTabStrip, { shown: ["diff", "memory", "terminal"], onMove }));
+      render(createElement(VariableTabStrip, { shown: ["diff", "activity", "terminal"], onMove }));
       // Pressing the close button must never start a drag.
-      fireEvent.pointerDown(screen.getByRole("button", { name: "Close memory" }), { button: 0, pointerId: 1, clientX: listLeft + 230, clientY: 15 });
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Close activity" }), { button: 0, pointerId: 1, clientX: listLeft + 230, clientY: 15 });
       fireEvent.pointerMove(window, { pointerId: 1, clientX: listLeft + 10, clientY: 15 });
       expect(screen.queryByTestId("drag-state")).toBeNull();
       fireEvent.pointerUp(window, { pointerId: 1, clientX: listLeft + 10, clientY: 15 });
 
-      // Dragging the 140px "memory" tab to the first slot reports its width and drop slot left edge (0).
-      fireEvent.pointerDown(screen.getByRole("tab", { name: "memory" }), { button: 0, pointerId: 2, clientX: listLeft + 170, clientY: 15 });
+      // Dragging the 140px "activity" tab to the first slot reports its width and drop slot left edge (0).
+      fireEvent.pointerDown(screen.getByRole("tab", { name: "activity" }), { button: 0, pointerId: 2, clientX: listLeft + 170, clientY: 15 });
       fireEvent.pointerMove(window, { pointerId: 2, clientX: listLeft + 10, clientY: 15 });
-      expect(screen.getByTestId("drag-state")).toHaveTextContent("memory:1->0:w=140:ins=0");
+      expect(screen.getByTestId("drag-state")).toHaveTextContent("activity:1->0:w=140:ins=0");
 
       // Dragging past the end sets insertLeft to the last tab's right edge (244 + 90 = 334).
       fireEvent.pointerMove(window, { pointerId: 2, clientX: listLeft + 350, clientY: 15 });
-      expect(screen.getByTestId("drag-state")).toHaveTextContent("memory:1->2:w=140:ins=334");
+      expect(screen.getByTestId("drag-state")).toHaveTextContent("activity:1->2:w=140:ins=334");
       fireEvent.pointerUp(window, { pointerId: 2, clientX: listLeft + 350, clientY: 15 });
-      expect(onMove).toHaveBeenCalledWith("memory", 2);
+      expect(onMove).toHaveBeenCalledWith("activity", 2);
     } finally {
       spy.mockRestore();
     }
   });
 
   it("gives the store the index in the whole row, past tabs that are closed or folded away", () => {
-    const order: RightTab[] = ["diff", "browser", "activity", "side", "tools", "file:%5B%22t%22%2C%22a.ts%22%5D"];
-    // Tools is closed and the file is folded: only diff, browser, activity and side are shown.
-    const shown: RightTab[] = ["diff", "browser", "activity", "side"];
-    expect(moveIndex(order, shown, "side", 0)).toBe(0);
+    const order: RightTab[] = ["diff", "browser", "activity", "review", "tools", "file:%5B%22t%22%2C%22a.ts%22%5D"];
+    // Tools is closed and the file is folded: only diff, browser, activity and review are shown.
+    const shown: RightTab[] = ["diff", "browser", "activity", "review"];
+    expect(moveIndex(order, shown, "review", 0)).toBe(0);
     expect(moveIndex(order, shown, "diff", 3)).toBe(3);
     expect(moveIndex(order, shown, "browser", 2)).toBe(2);
     expect(moveIndex(order, shown, "activity", 1)).toBe(1);

@@ -3,6 +3,7 @@ import { relativeTime } from "../../../lib/format";
 import { pullChanged } from "../model/pullTopics";
 import { useAsync } from "../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { NativeSelect } from "../../../ui/native";
 import { pullsIn } from "../api";
 import { repoPart, usePullRepo } from "./pullRepo";
 
@@ -35,14 +36,12 @@ export function TimelineList({ events }: { events: TimelineRead }) {
   if (!events.data || events.data.length === 0) return <p className="muted">No activity yet.</p>;
   return (
     <>
-      <select aria-label="Filter activity" value={kind} onChange={(event) => setKind(event.target.value)}>
-        <option value="all">All activity</option>
-        {kinds.map((entry) => (
-          <option key={entry} value={entry}>
-            {entry}
-          </option>
-        ))}
-      </select>
+      <NativeSelect
+        ariaLabel="Filter activity"
+        value={kind}
+        options={[{ value: "all", label: "All activity" }, ...kinds.map((entry) => ({ value: entry, label: entry }))]}
+        onChange={setKind}
+      />
       <ol className="pull-timeline">
         {events.data
           .filter((event) => kind === "all" || event.kind === kind)

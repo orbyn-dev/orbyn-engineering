@@ -75,6 +75,8 @@ describe("the Browser while the Orbyn service is away", () => {
     render(<BrowserPanel threadId="t" />);
     expect(await screen.findByRole("combobox", { name: "Search or enter URL" })).toBeEnabled();
     expect(await screen.findByRole("button", { name: "Pick element, unavailable" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Take control" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start recording" })).toBeDisabled();
     expect(await screen.findByRole("button", { name: "Reload" })).toBeEnabled();
     expect(await screen.findByText("Sending to the thread is paused while the service is away.")).toBeInTheDocument();
   });

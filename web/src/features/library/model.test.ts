@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { Param } from "./contract";
 import { capped, checkItem, checkKeyName, confirmFromFailure, describeAppliedSets, duplicateWorkflowName, exportFileName, importNotice, isOneLine, keychainNote, placeholdersOf, plain, runGrantText, sourceLabel, scrubValue, startValues, valueProblems, valuesBody, workflowReadOnlyState } from "./model";

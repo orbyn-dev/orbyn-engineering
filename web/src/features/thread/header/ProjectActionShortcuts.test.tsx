@@ -188,3 +188,17 @@ it("says an action could not run when the script list fails", async () => {
   await waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toBe("Couldn't run that action. The service is offline."));
   expect(run).not.toHaveBeenCalled();
 });
+
+it("reuses an empty shortcut catalog on return but reloads it for an explicit change", async () => {
+  const list = vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue(view([]));
+  const mount = () => render(<ProjectActionShortcuts threadId="t" />);
+  const first = mount();
+  await loaded(list);
+  first.unmount();
+  mount();
+  await loaded(list);
+  expect(list).toHaveBeenCalledTimes(1);
+  list.mockResolvedValue(view([script]));
+  await act(async () => { runHandlers("projectActions.reload"); });
+  expect(list).toHaveBeenCalledTimes(2);
+});

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { PullListEntry } from "../../../api/types";
 import { detailsKey, type DetailsByKey, type PullDetails } from "./pullModel";

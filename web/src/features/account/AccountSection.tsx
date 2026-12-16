@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { clearConnectRequest } from "./changes";
 import { Dialog } from "../../ui/Dialog";
@@ -35,7 +35,7 @@ export function AccountSection() {
   const stale = account.status === "error";
 
   if (view && !view.available) return null;
-  const reload = () => account.reload();
+  const reload = account.reload;
   let body;
   if (!view) {
     body = account.status === "error"
@@ -43,7 +43,7 @@ export function AccountSection() {
         <div className="ac-loadfail" role="alert">
           <Failure>Couldn’t load your account.</Failure>
           <small>Orbyn didn’t answer. Your settings on this computer are unchanged.</small>
-          <Button small onClick={reload}>Try again</Button>
+          <NativeButton size="sm" onClick={reload}>Try again</NativeButton>
         </div>
       )
       : skeleton ? <Loading /> : null;
@@ -58,7 +58,7 @@ export function AccountSection() {
           <div className="ac-loadfail" role="alert">
             <Failure>Couldn’t load your account.</Failure>
             <small>Orbyn didn’t answer. Your settings on this computer are unchanged.</small>
-            <Button small onClick={reload}>Try again</Button>
+            <NativeButton size="sm" onClick={reload}>Try again</NativeButton>
           </div>
         ) : null}
         {view.sync.kind === "offline" ? (
@@ -89,8 +89,8 @@ export function AccountSection() {
           onClose={dismissEnded}
           footer={
             <>
-              <Button onClick={dismissEnded}>Not now</Button>
-              <Button tone="primary" onClick={() => { dismissEnded(); setMode("sign-in"); }}>Sign in again</Button>
+              <NativeButton onClick={dismissEnded}>Not now</NativeButton>
+              <NativeButton variant="primary" onClick={() => { dismissEnded(); setMode("sign-in"); }}>Sign in again</NativeButton>
             </>
           }
         >

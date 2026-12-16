@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { MessageItem } from "../../../product/timeline/types";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
@@ -21,6 +22,17 @@ describe("row windowing model", () => {
 
   it("estimates a long message taller than a short one", () => {
     expect(estimateRow(row(0, "x".repeat(900)))).toBeGreaterThan(estimateRow(row(0, "short")) * 3);
+  });
+
+  it("preserves blank lines, wrapping boundaries and height caps", () => {
+    for (const role of ["user", "assistant"] as const) {
+      const per = role === "user" ? 60 : 90;
+      for (const text of ["", "\n", "x".repeat(per), "x".repeat(per + 1) + "\n\n", "a\n".repeat(500)]) {
+        const lines = text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / per)), 0);
+        const expected = role === "user" ? 34 + 22 * Math.min(lines, 12) : 12 + 27 * Math.min(lines, 400);
+        expect(estimateRow({ ...row(0, text), role })).toBe(expected);
+      }
+    }
   });
 
   it("finds the row under a position, clamped to the ends", () => {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { PullListEntry } from "../../../api/types";
 import {
@@ -210,6 +211,15 @@ describe("the pull request page", () => {
     [{ review_state: "approved" }, "mergeable", false, true, "No conflicts"],
   ] as const)("gates Merge for %j: enabled %s, saying %s", (over, mergeable, offline, enabled, hint) => {
     expect(mergeGate(pull(over as Partial<PullListEntry["pull"]>), mergeable, { offline, auto: false, forge: "GitHub" })).toMatchObject({ enabled, hint });
+  });
+
+  it.each(["unknown", null])("requires a verified Forgejo dependency list for %s", (mergeable) => {
+    const approved = pull({ checks_state: "pass", review_state: "approved" });
+    const options = { offline: false, auto: false };
+    expect(mergeGate(approved, mergeable, { ...options, forge: "Forgejo" })).toEqual({
+      enabled: false, hint: "Couldn’t verify dependencies. Refresh the pull request.",
+    });
+    expect(mergeGate(approved, mergeable, { ...options, forge: "GitHub" }).enabled).toBe(true);
   });
 
   it("lets Merge wait for checks once auto-merge is chosen", () => {

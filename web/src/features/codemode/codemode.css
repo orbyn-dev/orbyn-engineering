@@ -91,13 +91,13 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.cm-sf button:hover {
+.cm-sf button:hover:not(:disabled) {
   background: var(--color-selected);
   color: var(--color-text);
 }
 .cm-sf button:focus-visible,
 .cm-skip button:focus-visible {
-  outline: 2px solid var(--color-text);
+  outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
 
@@ -156,6 +156,7 @@
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  font-variant-ligatures: none;
   text-align: right;
 }
 .cm-c .ct {
@@ -188,6 +189,7 @@
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  font-variant-ligatures: none;
   white-space: nowrap;
 }
 .cm-fail .cr,
@@ -203,17 +205,20 @@
 .cm-pend .cm-c {
   min-height: 26px;
 }
-.cm-skip button {
+.cm-skip button.cm-skip-btn {
   min-width: 0;
-  padding: 0;
+  height: auto;
+  padding: 2px 4px;
   border: 0;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--color-textSoft);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.cm-skip button:hover {
+.cm-skip button.cm-skip-btn:hover:not(:disabled) {
+  background: var(--color-rowHover);
   color: var(--color-text);
 }
 
@@ -265,7 +270,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-xl);
   background: var(--color-sunken);
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
 }
 .cm-closed .cm-banner {
   margin: 0;
@@ -291,6 +296,7 @@
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 12px;
+  font-variant-ligatures: none;
 }
 .cm-callno {
   margin-left: auto;
@@ -329,9 +335,19 @@
 }
 
 /* Settings: the Code Mode group. */
+.cm-toggle {
+  width: 100%;
+}
+.cm-set-note code,
+.cm-set-note .mono,
+.cb pre.co,
+.cb .co .mono,
+.approval-kv b.mono {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
 .cm-set-note code,
 .cm-set-note .mono {
-  font-family: var(--font-mono);
   font-size: 0.95em;
 }
 
@@ -358,11 +374,24 @@
   width: 100%;
   padding: 8px 10px;
   border: 0;
+  border-radius: var(--radius-lg);
   background: none;
   color: inherit;
   text-align: left;
   font: inherit;
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-out);
+}
+.cm-run-row:hover:not(:disabled) {
+  background: var(--color-rowHover);
+}
+.cm-run-row:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.cm-run-row:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
 }
 .cm-run-top {
   display: flex;
@@ -370,11 +399,8 @@
   justify-content: space-between;
   gap: 8px;
 }
-.cm-run-status.fail {
-  color: var(--color-danger);
-}
-.cm-run-status.wait {
-  color: var(--color-warning, var(--color-muted));
+.cm-run-status {
+  flex: 0 0 auto;
 }
 .cm-run-when,
 .cm-runs-foot {
@@ -384,7 +410,9 @@
 .cm-run-head {
   overflow: hidden;
   color: var(--color-textSoft);
+  font-family: var(--font-mono);
   font-size: var(--text-label);
+  font-variant-ligatures: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -396,14 +424,20 @@
   gap: 10px;
 }
 .cm-link {
-  padding: 0;
+  height: auto;
+  padding: 1px 4px;
   border: 0;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--color-text);
   font: inherit;
   font-size: 12px;
   text-decoration: underline;
   cursor: pointer;
+}
+.cm-link:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
 }
 .cm-link:focus-visible {
   outline: 2px solid var(--color-focus);

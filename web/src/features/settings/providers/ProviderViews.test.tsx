@@ -35,7 +35,7 @@ it("s-x-acp-registry, s-x-acp-states: says in each row what it installs with and
   expect((await screen.findAllByText("Checksummed binary")).length).toBe(2);
   expect(screen.getByText("Runs with uvx · downloads when you start it")).toBeVisible();
   expect(screen.getAllByText("Runs with npx · downloads when you start it").length).toBeGreaterThan(0);
-  for (const pill of ["Binary", "uvx", "Installed"]) expect(screen.getAllByText(pill, { selector: ".set-pill" }).length).toBeGreaterThan(0);
+  for (const pill of ["Binary", "uvx", "Installed"]) expect(screen.getAllByText(pill, { selector: ".native-status-pill-label" }).length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: "Install Kimi Code" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove Gemini CLI" })).toBeVisible();
   expect(screen.getByText("Can't be installed here")).toBeVisible();
@@ -86,7 +86,7 @@ it("install-registry: lists binary, npx, and uvx registry agents, installs only 
   expect(kimiLogo).toHaveAttribute("aria-hidden", "true");
   expect(kimiLogo).toHaveAttribute("width", "16");
   expect(within(kimi).getByText("Checksummed binary")).toBeVisible();
-  expect(within(kimi).getByText("Binary", { selector: ".set-pill" })).toBeVisible();
+  expect(within(kimi).getByText("Binary", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(within(kimi).getByRole("button", { name: "Install Kimi Code" })).toBeVisible();
 
   const vibe = rowOf("Mistral Vibe");
@@ -97,16 +97,16 @@ it("install-registry: lists binary, npx, and uvx registry agents, installs only 
   expect(vibeLogo).toHaveAttribute("aria-hidden", "true");
   expect(vibeLogo).toHaveAttribute("width", "16");
   expect(within(vibe).getByText("Runs with uvx · downloads when you start it")).toBeVisible();
-  expect(within(vibe).getByText("uvx", { selector: ".set-pill" })).toBeVisible();
+  expect(within(vibe).getByText("uvx", { selector: ".native-status-pill-label" })).toBeVisible();
 
   const opencode = rowOf("OpenCode");
   expect(within(opencode).getByText("Runs with npx · downloads when you start it")).toBeVisible();
-  expect(within(opencode).getByText("npx", { selector: ".set-pill" })).toBeVisible();
+  expect(within(opencode).getByText("npx", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(within(opencode).getByRole("button", { name: "Install OpenCode" })).toBeVisible();
 
   const gemini = rowOf("Gemini CLI");
   expect(within(gemini).getByText("Installed · 0.9.2")).toBeVisible();
-  expect(within(gemini).getByText("Installed", { selector: ".set-pill" })).toBeVisible();
+  expect(within(gemini).getByText("Installed", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(within(gemini).getByRole("button", { name: "Remove Gemini CLI" })).toBeVisible();
 
   await user.click(within(vibe).getByRole("button", { name: "Install Mistral Vibe" }));
@@ -212,7 +212,7 @@ it("renders canonical 16px ProviderLogo marks in the Providers table for every b
     expect(logo).toHaveAttribute("height", "16");
   }
   const deepseekRow = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(within(deepseekRow).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+  expect(within(deepseekRow).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
 });
 
 it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key ProviderDetail without KeyStorageRow", async () => {
@@ -236,7 +236,7 @@ it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key Pro
   );
   const table = await screen.findByRole("table", { name: "Providers" });
   const row = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(within(row).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+  expect(within(row).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(within(row).getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();
   unmount();
 
@@ -249,7 +249,7 @@ it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key Pro
     />,
   );
   expect(screen.getByRole("heading", { name: "DeepSeek" })).toBeVisible();
-  expect(screen.getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+  expect(screen.getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(screen.getByText(/zero keys stored in Orbyn/i)).toBeVisible();
   expect(screen.getByText("DSH_PERMISSION_MODE")).toBeVisible();
   expect(screen.getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();

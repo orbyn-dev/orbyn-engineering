@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VcsBranch } from "../generated/VcsBranch";
 import type { HubSink } from "./streamHub";

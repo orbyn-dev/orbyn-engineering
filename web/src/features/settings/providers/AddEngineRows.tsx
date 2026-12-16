@@ -1,5 +1,5 @@
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { GEMINI_HOMEBREW_COMMAND, GEMINI_LOGIN_NOTE } from "./providerDetailFamily";
 import { LABEL_TEXT } from "./providerLabels";
 
@@ -36,8 +36,8 @@ export function InstallProviderButton({
 }) {
   const busy = installingIds.has(`provider:${id}`);
   return (
-    <Button
-      small
+    <NativeButton
+      size="sm"
       aria-label={`Install ${name}`}
       title={command}
       busy={busy}
@@ -45,7 +45,7 @@ export function InstallProviderButton({
       onClick={() => onInstall(id)}
     >
       {busy ? "Installing…" : "Install"}
-    </Button>
+    </NativeButton>
   );
 }
 
@@ -88,11 +88,17 @@ export function MissingProviderRow({
         {preview ? (
           <span className="prov-name-row">
             <span className="name">{name}</span>
-            <span className="prov-preview-pill">Preview</span>
+            <StatusPill tone="preview" label="Preview" />
           </span>
         ) : (
           <span className="name">{name}</span>
         )}
+        {id === "deepseek" ? (
+          <>
+            <br />
+            <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span>
+          </>
+        ) : null}
         {installError ? (
           <>
             <br />
@@ -110,11 +116,12 @@ export function MissingProviderRow({
       </span>
       <span role="cell" className="eh-chips">
         {installError ? (
-          <span className="set-pill err">Error</span>
+          <StatusPill tone="failed" label="Error" />
         ) : (
-          <span className={isCantStart ? "set-pill err" : "set-pill dot"}>
-            {isCantStart ? LABEL_TEXT.cant_start : emptyLabel}
-          </span>
+          <StatusPill
+            tone={isCantStart ? "failed" : "idle"}
+            label={isCantStart ? LABEL_TEXT.cant_start : emptyLabel}
+          />
         )}
       </span>
       <span role="cell" className="row-actions prov-add-actions">

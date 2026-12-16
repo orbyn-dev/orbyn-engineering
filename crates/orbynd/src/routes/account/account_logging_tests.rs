@@ -5,6 +5,7 @@
 //! at run time and named by their label, so no secret is written in this file.
 
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use orbyn_core::account::AccountGate;
 use serde_json::{Value, json};
@@ -81,6 +82,30 @@ pub(super) fn text() -> String {
     String::from_utf8_lossy(&captured().0.lock().unwrap()).into_owned()
 }
 
+async fn poll_until<T>(timeout: Duration, mut check: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut delay = Duration::from_millis(1);
+    loop {
+        if let Some(value) = check() {
+            return Some(value);
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        tokio::time::sleep(delay.min(remaining)).await;
+        delay = (delay * 2).min(Duration::from_millis(15));
+    }
+}
+
+async fn flush_logs() {
+    tokio::task::yield_now().await;
+    poll_until(Duration::from_secs(2), || {
+        (!text().is_empty()).then_some(())
+    })
+    .await;
+}
+
 /// A value nobody could guess and no source file holds: `label` and a random tail.
 pub(super) fn canary(label: &str) -> String {
     let mut bytes = [0u8; 12];
@@ -106,79 +131,51 @@ async fn no_account_request_leaves_a_password_a_code_the_digits_or_a_nonce_in_a_
 
     // Each route is sent with its secret, and once more with the wrong shape, so a failure that
     // echoes its input is caught as well as a success. Answers are not the point; the logs are.
-    let calls: Vec<(&str, &str, Value, Option<&str>)> = vec![
-        (
-            "POST",
-            "/api/account/sign-up/invite",
-            json!({ "invite": invite }),
-            None,
-        ),
-        (
-            "POST",
-            "/api/account/sign-up/start",
-            json!({ "invite": invite, "email": "new@example.com", "password": password }),
-            None,
-        ),
-        (
-            "POST",
-            "/api/account/sign-up/code",
-            json!({ "code": sign_up_code }),
-            None,
-        ),
-        (
-            "POST",
-            "/api/account/sign-in",
-            json!({ "email": "dev@example.com", "password": password }),
-            None,
-        ),
-        (
-            "POST",
-            "/api/account/sign-in/second-factor",
-            json!({ "code": second_code }),
-            None,
-        ),
-        (
-            "POST",
-            "/api/account/sign-in/digits",
-            json!({ "digits": digits }),
-            None,
-        ),
-        (
-            "POST",
-            "/api/account/confirm",
-            json!({ "password": again, "action": "sign_out_everywhere" }),
-            None,
-        ),
-        (
-            "POST",
-            "/api/account/confirm/cancel",
-            json!({ "nonce": nonce }),
-            None,
-        ),
-        (
+    let post = |p, b| served.call_with("POST", p, b, None);
+    post("/api/account/sign-up/invite", json!({ "invite": invite })).await;
+    post(
+        "/api/account/sign-up/start",
+        json!({ "invite": invite, "email": "new@example.com", "password": password }),
+    )
+    .await;
+    post("/api/account/sign-up/code", json!({ "code": sign_up_code })).await;
+    post(
+        "/api/account/sign-in",
+        json!({ "email": "dev@example.com", "password": password }),
+    )
+    .await;
+    post(
+        "/api/account/sign-in/second-factor",
+        json!({ "code": second_code }),
+    )
+    .await;
+    post("/api/account/sign-in/digits", json!({ "digits": digits })).await;
+    post(
+        "/api/account/confirm",
+        json!({ "password": again, "action": "sign_out_everywhere" }),
+    )
+    .await;
+    post("/api/account/confirm/cancel", json!({ "nonce": nonce })).await;
+    served
+        .call_with(
             "POST",
             "/api/account/approvals/request-1/approve",
             json!({}),
             Some(nonce.as_str()),
-        ),
-        // The wrong shape: a number where the text should be, and an unknown field.
-        (
-            "POST",
-            "/api/account/sign-in",
-            json!({ "email": "dev@example.com", "password": wrong_type, "extra": password }),
-            None,
-        ),
-    ];
-    for (method, path, body, header) in &calls {
-        served.call_with(method, path, body.clone(), *header).await;
-    }
+        )
+        .await;
+    post(
+        "/api/account/sign-in",
+        json!({ "email": "dev@example.com", "password": wrong_type, "extra": password }),
+    )
+    .await;
 
     // And the real thing: a sign-in and a confirmation that succeed with the stand-in's password.
     served.sign_in().await;
     let confirmed = served.nonce_for("sign_out_everywhere", None).await;
 
-    // Let any task or blocking thread finish its writes.
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    // Let any ready task flush its log writes.
+    flush_logs().await;
 
     let logged = text();
     assert!(
@@ -204,10 +201,7 @@ async fn no_account_request_leaves_a_password_a_code_the_digits_or_a_nonce_in_a_
         assert!(
             !logged.contains(value),
             "the {label} is in a log line: {}",
-            logged
-                .lines()
-                .find(|line| line.contains(value))
-                .unwrap_or_default()
+            line_with(&logged, value)
         );
         assert!(
             !events.contains(value),
@@ -253,7 +247,13 @@ async fn a_server_error_is_logged_at_error_level_and_carries_no_request_value() 
         )
         .await;
     assert_eq!(status, 503, "the request must fail as a server error");
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    poll_until(Duration::from_secs(2), || {
+        text()
+            .lines()
+            .any(|line| line.contains("ERROR") && line.contains("request failed"))
+            .then_some(())
+    })
+    .await;
 
     let logged = text();
     assert!(
@@ -286,7 +286,7 @@ async fn wrong_shape(label: &str) -> (String, String, String, String) {
         )
         .await;
     assert_eq!(status, 400, "{body}");
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    flush_logs().await;
     (password, action, body.to_string(), text())
 }
 
@@ -361,7 +361,7 @@ async fn a_code_of_the_wrong_type_is_not_echoed_or_logged() {
             );
         }
     }
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    flush_logs().await;
     let logged = text();
     assert!(
         !logged.is_empty(),

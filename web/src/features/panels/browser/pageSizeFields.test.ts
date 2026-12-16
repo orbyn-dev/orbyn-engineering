@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { SIZE_RANGE_SENTENCE, lockedPage, parseSize } from "./viewportResize";
 

@@ -9,7 +9,7 @@ mod lane;
 mod ledger;
 mod notify;
 mod post;
-pub(super) mod rules;
+pub(super) use orbyn_crew::bus::rules;
 mod wait;
 
 use std::collections::HashSet;

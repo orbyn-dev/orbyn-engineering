@@ -10,6 +10,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use orbyn_contracts::{AnswerQuestion, ApprovalState, DecideApproval, QuestionState};
 use orbyn_core::CoreError;
+use orbyn_core::governance::approvals::ApprovalPersistence;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -81,10 +82,25 @@ async fn decide_approval(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<DecideApproval>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.gate.decide_with(
+    let persistence = match body
+        .persistence
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        None | Some("") => None,
+        Some("session") => Some(ApprovalPersistence::Session),
+        Some("permanent" | "always") => Some(ApprovalPersistence::Permanent),
+        Some("once" | "one-time") => Some(ApprovalPersistence::Once),
+        Some(_) => {
+            return Err(CoreError::Invalid("Unknown approval persistence scope.".into()).into());
+        }
+    };
+    Ok(Json(state.core.gate.decide_with_persistence(
         &id,
         body.allow,
         body.remember,
+        persistence,
         body.feedback,
         LOCAL_USER,
     )?))

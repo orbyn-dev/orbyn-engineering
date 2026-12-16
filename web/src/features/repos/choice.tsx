@@ -1,10 +1,9 @@
-import { ChevronDown, FolderGit2 } from "lucide-react";
-import { useState } from "react";
+import { Check, ChevronDown, FolderGit2 } from "lucide-react";
+import { useRef, useState } from "react";
 import { create } from "zustand";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
-import { Menu } from "../../ui/Menu";
-import { Presence } from "../../ui/Presence";
+import { ContextMenu, NativeButton } from "../../ui/native";
 import { useThreadRepos } from "./api";
 import type { ThreadRepo } from "./contract";
 import { plain } from "./model";
@@ -72,27 +71,43 @@ export function useRepoChoice(threadId: string): RepoChoice {
  * for a thread that works in one repository or none. A repository that is not trusted can be chosen; its actions are then refused.
  */
 export function RepoChooser({ choice }: { choice: RepoChoice }) {
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const chipRef = useRef<HTMLButtonElement>(null);
   if (!choice.multi || !choice.selected) return null;
   const name = repoLabel(choice.selected.name);
   return (
     <>
-      <button type="button" className="repos-chip" aria-label={`Repository: ${name}`} aria-haspopup="menu" aria-expanded={menu !== null}
-        onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ x: box.left, y: box.bottom + 4 }); }}>
-        <FolderGit2 size={14} aria-hidden /><span className="repos-chip-label">{name}</span><ChevronDown size={12} aria-hidden />
-      </button>
-      <Presence>
-        {menu ? (
-          <Menu x={menu.x} y={menu.y} label="Repository" heading="Act on repository" onClose={() => setMenu(null)}
-            items={choice.repos.map((repo) => ({
-              label: repoLabel(repo.name),
-              selected: repo.repo_id === choice.selected?.repo_id,
-              leadCheck: true,
-              ...(repo.trusted ? {} : { shortcut: "Not trusted" }),
-              onSelect: () => choice.choose(repo.repo_id),
-            }))} />
-        ) : null}
-      </Presence>
+      <NativeButton
+        ref={chipRef}
+        variant="ghost"
+        size="sm"
+        className="repos-chip"
+        aria-label={`Repository: ${name}`}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        icon={<FolderGit2 size={14} aria-hidden />}
+        onClick={() => setMenuOpen((prev) => !prev)}
+      >
+        <span className="repos-chip-label">{name}</span>
+        <ChevronDown size={12} aria-hidden />
+      </NativeButton>
+      <ContextMenu
+        anchorRef={chipRef}
+        open={menuOpen}
+        ariaLabel="Repository"
+        sections={[{
+          id: "repos",
+          label: "Act on repository",
+          items: choice.repos.map((repo) => ({
+            id: repo.repo_id,
+            label: repoLabel(repo.name),
+            icon: repo.repo_id === choice.selected?.repo_id ? <Check size={14} data-selected-check="true" aria-hidden /> : undefined,
+            ...(repo.trusted ? {} : { shortcut: "Not trusted" }),
+            onSelect: () => choice.choose(repo.repo_id),
+          })),
+        }]}
+        onClose={() => setMenuOpen(false)}
+      />
     </>
   );
 }

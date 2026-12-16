@@ -295,10 +295,13 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(toWireProvider("Codex")).toBe("codex");
     expect(toWireProvider("OpenCode")).toBe("opencode");
     expect(toWireProvider("Gemini CLI")).toBe("gemini");
+    expect(toWireProvider("Antigravity")).toBe("antigravity");
+    expect(toWireProvider("agy")).toBe("antigravity");
     expect(fromWireProvider("claude")).toBe("Claude SDK");
     expect(fromWireProvider("codex")).toBe("Codex");
     expect(fromWireProvider("opencode")).toBe("OpenCode");
     expect(fromWireProvider("gemini")).toBe("Gemini CLI");
+    expect(fromWireProvider("antigravity")).toBe("Antigravity");
 
     const bodies: Array<{ method: string; path: string; body: unknown }> = [];
     const mock = createCrewChannelMock();
@@ -999,6 +1002,11 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
   });
 
   it("normalizes DeepSeek provider names, maps wire aliases, and resolves ACP config:reasoning_effort options", () => {
+    expect(PROVIDER_MODELS).toHaveProperty("Antigravity");
+    expect(PROVIDER_MODELS).not.toHaveProperty("Gemini CLI");
+    expect(normalizeProviderName("antigravity")).toBe("Antigravity");
+    expect(normalizeProviderName("agy")).toBe("Antigravity");
+    expect(normalizeProviderName("gemini")).toBe("Gemini CLI");
     expect(PROVIDER_MODELS).toHaveProperty("DeepSeek");
     expect(normalizeProviderName("deepseek")).toBe("DeepSeek");
     expect(normalizeProviderName("DeepSeek Harness")).toBe("DeepSeek");
@@ -1011,14 +1019,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(fromWireProvider("deepseek")).toBe("DeepSeek");
 
     // Fallback effort list when no authoritative catalog is loaded
-    expect(effortOptionsForModel("DeepSeek").map((o) => o.value)).toEqual([
-      "Default",
-      "Low",
-      "Medium",
-      "High",
-      "Extra high",
-      "Max",
-    ]);
+    expect(effortOptionsForModel("DeepSeek").map((o) => o.value)).toEqual(["Default", "Low", "Medium", "High", "Extra high", "Max"]);
 
     const deepseekCatalog: EngineModels = {
       engine: "deepseek",
@@ -1050,9 +1051,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       ],
     };
 
-    expect(
-      effortOptionsForModel("DeepSeek", "deepseek-reasoner", undefined, deepseekCatalog).map((o) => o.value),
-    ).toEqual(["Default", "Low", "Medium", "High", "Max"]);
+    expect(effortOptionsForModel("DeepSeek", "deepseek-reasoner", undefined, deepseekCatalog).map((o) => o.value)).toEqual(["Default", "Low", "Medium", "High", "Max"]);
     expect(defaultEffortForModel("DeepSeek", "deepseek-reasoner", "Extra high", deepseekCatalog)).toBe("Medium");
     expect(defaultEffortForModel("DeepSeek", "deepseek-reasoner", "High", deepseekCatalog)).toBe("High");
   });

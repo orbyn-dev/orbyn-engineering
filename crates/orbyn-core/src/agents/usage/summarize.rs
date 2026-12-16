@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
@@ -5,6 +6,7 @@ use orbyn_contracts::{
     TokenCosts,
 };
 
+use super::antigravity::antigravity_rate_model;
 #[cfg(test)]
 use super::scan::ScanResult;
 use super::{FIRST_CLASS_PROVIDERS, STANDARD_TIER, Tokens};
@@ -23,19 +25,58 @@ pub(super) fn split_total(costs: &TokenCosts) -> f64 {
     costs.input + costs.output + costs.cache_read + costs.cache_write
 }
 
+/// Built-in fallback standard-tier pricing (USD per 1M tokens) for Gemini 4 and 3.8 Flash.
+fn built_in_antigravity_price(model: &str) -> Option<ModelPrice> {
+    let (input, output, cache_read) = match model {
+        "gemini-4-neon" => (2.0, 12.0, 0.2),
+        "gemini-4-carbon" => (2.0, 10.0, 0.2),
+        "gemini-4-hydrogen" => (1.5, 7.5, 0.15),
+        "gemini-4-argon" => (2.0, 10.0, 0.1),
+        "gemini-3.8-flash" => (0.75, 3.75, 0.075),
+        _ => return None,
+    };
+    Some(ModelPrice {
+        model: model.to_owned(),
+        input,
+        output,
+        cache_read,
+        cache_write: 0.0,
+        tier: None,
+    })
+}
+
 /// A tier's own rate, or the model's standard rate for the standard tier. Another
 /// tier never borrows the standard rate, since engines bill those differently.
+/// Provider-prefixed ids (`<provider>/<rateModel>`, such as Pi's) fall back to
+/// `<rateModel>` when no exact provider-prefixed rate is configured.
 pub(super) fn price_for<'a>(
     settings: &'a ServerSettings,
     model: &str,
     tier: &str,
-) -> Option<&'a ModelPrice> {
-    let tier_of_price =
-        |price: &ModelPrice| price.tier.as_deref().unwrap_or(STANDARD_TIER).to_owned();
-    settings
-        .model_prices
-        .iter()
-        .find(|price| price.model == model && tier_of_price(price) == tier)
+) -> Option<Cow<'a, ModelPrice>> {
+    let find_user = |name: &str| {
+        settings.model_prices.iter().find(|price| {
+            price.model == name && price.tier.as_deref().unwrap_or(STANDARD_TIER) == tier
+        })
+    };
+    if let Some(price) = find_user(model) {
+        return Some(Cow::Borrowed(price));
+    }
+    let normalized = antigravity_rate_model(model);
+    if normalized != model
+        && let Some(price) = find_user(&normalized)
+    {
+        return Some(Cow::Borrowed(price));
+    }
+    if let Some((_, rate_model)) = model.split_once('/')
+        && let Some(price) = find_user(rate_model)
+    {
+        return Some(Cow::Borrowed(price));
+    }
+    if tier == STANDARD_TIER {
+        return built_in_antigravity_price(&normalized).map(Cow::Owned);
+    }
+    None
 }
 
 /// One day's tokens and the priced part of their cost.
@@ -64,44 +105,131 @@ fn daily(days: BTreeMap<String, Day>) -> Vec<DailyUsage> {
         .collect()
 }
 
+fn zero_price() -> &'static ModelPrice {
+    static FREE: std::sync::OnceLock<ModelPrice> = std::sync::OnceLock::new();
+    FREE.get_or_init(|| ModelPrice {
+        model: String::new(),
+        input: 0.0,
+        output: 0.0,
+        cache_read: 0.0,
+        cache_write: 0.0,
+        tier: None,
+    })
+}
+
+fn price_for_engine<'a>(
+    engine: &str,
+    settings: &'a ServerSettings,
+    model: &str,
+    tier: &str,
+) -> Option<Cow<'a, ModelPrice>> {
+    if engine == "opencode" && super::opencode_usage::is_free_model(model) {
+        return Some(Cow::Borrowed(zero_price()));
+    }
+    price_for(settings, model, tier)
+}
+
+#[derive(Clone, Copy, Default)]
+struct TierAccum {
+    tokens: Tokens,
+    table_tokens: Tokens,
+    reported_cost: Option<f64>,
+}
+
+impl TierAccum {
+    fn add(&mut self, tokens: Tokens, reported_cost: Option<f64>) {
+        self.tokens.add(tokens);
+        if let Some(cost) = reported_cost {
+            self.reported_cost = Some(self.reported_cost.unwrap_or(0.0) + cost);
+        } else {
+            self.table_tokens.add(tokens);
+        }
+    }
+}
+
+#[cfg(test)]
 pub(super) fn model_usage(
+    engine: &str,
     model: String,
     tiers: BTreeMap<String, Tokens>,
     days: BTreeMap<String, Day>,
     settings: &ServerSettings,
 ) -> ModelUsage {
+    let accum = tiers
+        .into_iter()
+        .map(|(tier, tokens)| {
+            (
+                tier,
+                TierAccum {
+                    tokens,
+                    table_tokens: tokens,
+                    reported_cost: None,
+                },
+            )
+        })
+        .collect();
+    model_usage_accum(engine, model, accum, days, settings)
+}
+
+fn model_usage_accum(
+    engine: &str,
+    model: String,
+    tiers: BTreeMap<String, TierAccum>,
+    days: BTreeMap<String, Day>,
+    settings: &ServerSettings,
+) -> ModelUsage {
     let mut tokens = Tokens::default();
     let mut split: Option<TokenCosts> = None;
+    let mut reported_total: Option<f64> = None;
     let mut unpriced = 0;
     let tiers = tiers
         .into_iter()
-        .map(|(tier, counted)| {
-            tokens.add(counted);
-            let costs = price_for(settings, &model, &tier).map(|price| cost_split(counted, price));
-            match &costs {
-                Some(costs) => {
-                    let sum = split.get_or_insert(TokenCosts {
-                        input: 0.0,
-                        output: 0.0,
-                        cache_read: 0.0,
-                        cache_write: 0.0,
-                    });
-                    sum.input += costs.input;
-                    sum.output += costs.output;
-                    sum.cache_read += costs.cache_read;
-                    sum.cache_write += costs.cache_write;
-                }
-                None => unpriced += counted.total(),
+        .map(|(tier, accum)| {
+            tokens.add(accum.tokens);
+            let table_costs = if accum.table_tokens.total() > 0 {
+                price_for_engine(engine, settings, &model, &tier)
+                    .map(|price| cost_split(accum.table_tokens, price.as_ref()))
+            } else {
+                None
+            };
+            if let Some(costs) = &table_costs {
+                let sum = split.get_or_insert(TokenCosts {
+                    input: 0.0,
+                    output: 0.0,
+                    cache_read: 0.0,
+                    cache_write: 0.0,
+                });
+                sum.input += costs.input;
+                sum.output += costs.output;
+                sum.cache_read += costs.cache_read;
+                sum.cache_write += costs.cache_write;
+            } else if accum.table_tokens.total() > 0 {
+                unpriced += accum.table_tokens.total();
             }
+            if let Some(cost) = accum.reported_cost {
+                reported_total = Some(reported_total.unwrap_or(0.0) + cost);
+            }
+            let tier_cost = match (accum.reported_cost, table_costs.as_ref().map(split_total)) {
+                (Some(a), Some(b)) => Some(a + b),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
             TierUsage {
                 tier,
-                tokens: counted.total(),
-                estimated_cost: costs.as_ref().map(split_total),
+                tokens: accum.tokens.total(),
+                estimated_cost: tier_cost,
             }
         })
         .collect();
+    let estimated_cost = match (reported_total, split.as_ref().map(split_total)) {
+        (Some(a), Some(b)) => Some(a + b),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
     ModelUsage {
-        estimated_cost: split.as_ref().map(split_total),
+        estimated_cost,
         cost_split: split,
         tiers,
         unpriced_tokens: unpriced,
@@ -127,6 +255,7 @@ pub(super) struct Entry {
     pub(super) model: String,
     pub(super) tier: String,
     pub(super) tokens: Tokens,
+    pub(super) reported_cost: Option<f64>,
 }
 
 /// What reading one engine's history found, apart from its tokens.
@@ -159,7 +288,7 @@ pub(super) fn summarize_entries(
         skipped,
         history_path,
     } = source;
-    let mut models: BTreeMap<String, BTreeMap<String, Tokens>> = BTreeMap::new();
+    let mut models: BTreeMap<String, BTreeMap<String, TierAccum>> = BTreeMap::new();
     let mut model_days: BTreeMap<String, BTreeMap<String, Day>> = BTreeMap::new();
     let mut days: BTreeMap<String, Day> = BTreeMap::new();
     for Entry {
@@ -167,16 +296,17 @@ pub(super) fn summarize_entries(
         model,
         tier,
         tokens,
+        reported_cost,
     } in entries
     {
         if since.is_some_and(|since| day.as_str() < since) {
             continue;
         }
         let model = resolve_model(settings, &model);
-        // One source of cost for every engine: the configured price table. An amount the account
-        // reports is not mixed in here, since a day row and its model row would then disagree.
-        let cost =
-            price_for(settings, &model, &tier).map(|price| split_total(&cost_split(tokens, price)));
+        let cost = reported_cost.or_else(|| {
+            price_for_engine(engine, settings, &model, &tier)
+                .map(|price| split_total(&cost_split(tokens, price.as_ref())))
+        });
         model_days
             .entry(model.clone())
             .or_default()
@@ -188,7 +318,7 @@ pub(super) fn summarize_entries(
             .or_default()
             .entry(tier)
             .or_default()
-            .add(tokens);
+            .add(tokens, reported_cost);
         days.entry(day).or_default().add(tokens, cost);
     }
     EngineUsage {
@@ -201,10 +331,11 @@ pub(super) fn summarize_entries(
             .into_iter()
             .map(|(model, tiers)| {
                 let days = model_days.remove(&model).unwrap_or_default();
-                model_usage(model, tiers, days, settings)
+                model_usage_accum(engine, model, tiers, days, settings)
             })
             .collect(),
         days: daily(days),
+        billed_cents: None,
     }
 }
 
@@ -222,6 +353,7 @@ pub(super) fn summarize(
             model,
             tier,
             tokens,
+            reported_cost: None,
         });
     let source = Source {
         status,

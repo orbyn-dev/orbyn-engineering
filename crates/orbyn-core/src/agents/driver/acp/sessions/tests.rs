@@ -373,14 +373,9 @@ async fn child_gone(pid: u32) {
     let pid = sysinfo::Pid::from_u32(pid);
     let mut system = sysinfo::System::new();
     // The child must exit; how fast depends on the runner's load (#215).
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
-            if system.process(pid).is_none() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    crate::testing::poll_until(Duration::from_secs(20), || {
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+        system.process(pid).is_none().then_some(())
     })
     .await
     .expect("the operation's owned child must exit");
@@ -398,10 +393,8 @@ async fn cancellation_drops_owned_process_and_io_without_prompt() {
     });
     // Only the agent's start is bounded here, not the cancellation under test. A
     // loaded Windows runner has taken longer than 5 seconds to start it.
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !f.methods().contains(&"session/load".into()) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    crate::testing::poll_until(Duration::from_secs(30), || {
+        f.methods().contains(&"session/load".into()).then_some(())
     })
     .await
     .expect("the agent must reach session/load");

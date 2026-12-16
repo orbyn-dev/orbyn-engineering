@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import { installMockFetch } from "../../../test-support";
@@ -14,13 +14,16 @@ beforeEach(() => {
 const page = () => <SettingsScopeProvider section="threads"><ThreadsSection /></SettingsScopeProvider>;
 
 it("s-threads: groups threads by project, names new threads, settles idle ones and offers the history import", async () => {
+  const user = userEvent.setup();
   render(page());
   expect(await screen.findByRole("switch", { name: "Group threads by project" })).toBeVisible();
   expect(screen.getByText("In the sidebar")).toBeVisible();
-  expect(await screen.findByText("Name new threads automatically")).toBeVisible();
+  expect(await screen.findByText("Name new threads automatically", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("From the first message")).toBeVisible();
-  const settle = await screen.findByRole("combobox", { name: "Settle idle threads" });
-  expect(within(settle).getByRole("option", { name: "After 30 days" })).toBeInTheDocument();
+  const settle = await screen.findByRole("button", { name: "Settle idle threads" });
+  await user.click(settle);
+  expect(screen.getByRole("option", { name: "After 30 days" })).toBeInTheDocument();
+  await user.click(settle);
   expect(screen.getByText("Move a thread out of the way after it has been idle")).toBeVisible();
   expect(screen.getByText("Import history")).toBeVisible();
   expect(screen.getByText("Sessions your coding agents kept on this computer")).toBeVisible();
@@ -33,13 +36,13 @@ it("s-threads: groups threads by project, names new threads, settles idle ones a
 it("s-x-threads-settle: the settling rows, the browser row and Continue threads after an update each carry the design's words", async () => {
   render(page());
   expect(await screen.findByText("Settle idle threads")).toBeVisible();
-  expect(screen.getByText("Settle on merge")).toBeVisible();
+  expect(screen.getByText("Settle on merge", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("When its pull request merges")).toBeVisible();
-  expect(screen.getByText("Keep threads with open pull requests")).toBeVisible();
+  expect(screen.getByText("Keep threads with open pull requests", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Never settle a thread whose pull request is still open")).toBeVisible();
-  expect(screen.getByText("Let agents use the browser")).toBeVisible();
+  expect(screen.getByText("Let agents use the browser", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Agents can open pages and click in the Browser panel")).toBeVisible();
-  expect(screen.getByText("Continue threads after an update")).toBeVisible();
+  expect(screen.getByText("Continue threads after an update", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("Resume threads the update interrupted")).toBeVisible();
 });
 
@@ -48,7 +51,7 @@ it("s-x-threads-titles: Title instructions, Title model and the Snooze presets w
   render(page());
   expect(await screen.findByText("Title instructions")).toBeVisible();
   expect(screen.getByText("How a thread’s name is written")).toBeVisible();
-  expect(await screen.findByRole("combobox", { name: "Title model" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Title model" })).toBeVisible();
   expect(screen.getByText("Snooze presets")).toBeVisible();
   const name = screen.getByRole("textbox", { name: "Preset name" });
   expect(name).toHaveAttribute("placeholder", "Name");

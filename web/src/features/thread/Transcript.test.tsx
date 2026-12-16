@@ -29,6 +29,7 @@ const VIEW = 600;
 const HEIGHT = 100;
 const heights = new Map<string, number>();
 let width = 800;
+let deferScroll = false;
 let callbacks: ResizeObserverCallback[] = [];
 
 const stackHeight = (children: Element[]): number =>
@@ -50,7 +51,7 @@ function layout() {
     set(this: HTMLElement, value: number) {
       const max = Math.max(0, (this as HTMLElement).scrollHeight - VIEW);
       scrollTops.set(this, Math.min(max, Math.max(0, value)));
-      this.dispatchEvent(new Event("scroll"));
+      if (!deferScroll) this.dispatchEvent(new Event("scroll"));
     },
   });
   Object.defineProperty(proto, "clientHeight", { configurable: true, get: () => VIEW });
@@ -121,11 +122,7 @@ const scroller = () => screen.getByRole("log", { name: "Thread messages" });
 const later = () => new Date(Date.now() + 60_000).toISOString();
 const mountedRows = () => document.querySelectorAll(".transcript .item").length;
 const mountedKeys = () => [...document.querySelectorAll<HTMLElement>(".transcript .item")].map((row) => row.dataset.entry);
-const scrollTo = (top: number) => {
-  act(() => {
-    scroller().scrollTop = top;
-  });
-};
+const scrollTo = (top: number) => act(() => { scroller().scrollTop = top; });
 const resize = () =>
   act(() => {
     const rows = [...document.querySelectorAll<HTMLElement>(".transcript .item")].map((target) => ({ target }) as unknown as ResizeObserverEntry);
@@ -134,6 +131,7 @@ const resize = () =>
 
 beforeEach(() => {
   heights.clear();
+  deferScroll = false;
   width = 800;
   callbacks = [];
   layout();
@@ -149,11 +147,11 @@ afterEach(() => {
 });
 
 describe("Transcript windowing", () => {
-  it("mounts only the rows near the view and keeps the full scroll height", () => {
-    const items = turns(500); // 1,000 rows
+  it("keeps the full scroll height with fewer than 40 mounted rows across 10,000 messages", () => {
+    const items = turns(5_000);
     load("t-window", items);
     render(<Transcript threadId="t-window" active={false} />);
-    expect(mountedRows()).toBeGreaterThan(0);
+    expect(mountedKeys()).toContain("msg:a4999");
     expect(mountedRows()).toBeLessThan(40);
     // The page is as tall as if every row were mounted: each row at its measured height, or at its
     // estimate until it has been on screen, with the 16px gaps and the column's 24px padding.
@@ -207,12 +205,9 @@ describe("Transcript windowing", () => {
   it("lets go of the end for a jump to the top even when no earlier scroll event was seen", () => {
     load("t-first", turns(300));
     // The scroll events of opening at the end never reach the view, as when a frame coalesces them.
-    const dispatch = vi.spyOn(HTMLElement.prototype, "dispatchEvent");
-    dispatch.mockImplementation(function (this: HTMLElement, event: Event) {
-      return event.type === "scroll" ? true : Object.getPrototypeOf(HTMLElement.prototype).dispatchEvent.call(this, event);
-    });
+    deferScroll = true;
     render(<Transcript threadId="t-first" active={false} />);
-    dispatch.mockRestore();
+    deferScroll = false;
     scrollTo(0);
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
   });
@@ -364,10 +359,10 @@ describe("Transcript windowing", () => {
   it("lets the prompts strip reach a prompt that is not mounted", async () => {
     load("t-mini", turns(400));
     render(<Transcript threadId="t-mini" active={false} />);
-    const ticks = screen.getAllByRole("button", { name: /^Go to prompt: Question/ });
-    expect(ticks.length).toBe(400);
+    const range = screen.getByRole("slider", { name: "Go to prompt" });
+    expect(range).toHaveAttribute("max", "399");
     expect(screen.queryByText("Question 3")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Go to prompt: Question 3" }));
+    fireEvent.change(range, { target: { value: "3" } });
     await waitFor(() => expect(document.querySelector('[data-entry="msg:u3"]')).not.toBeNull());
     const top = document.querySelector<HTMLElement>('[data-entry="msg:u3"]')!.getBoundingClientRect().top;
     expect(Math.abs(top)).toBeLessThan(HEIGHT);
@@ -580,9 +575,7 @@ describe("Scroll targets", () => {
     act(() => {
       arrived = transcriptFor("t-goal")!.reveal(300, "center");
     });
-    await act(async () => {
-      await arrived;
-    });
+    await act(async () => { await arrived; });
     const calls = aligned.mock.calls.length;
     expect(calls).toBeGreaterThan(0);
     expect(calls).toBeLessThanOrEqual(3);
@@ -606,15 +599,25 @@ describe("Scroll targets", () => {
       arrived = transcriptFor("t-wheel")!.reveal(300, "center");
       scroller().dispatchEvent(new Event("wheel"));
     });
-    await act(async () => {
-      await arrived;
-    });
+    await act(async () => { await arrived; });
     expect(aligned).not.toHaveBeenCalled();
     aligned.mockRestore();
   });
 });
 
 describe("Following the end", () => {
+  it("keeps a reader’s position when a streaming commit beats the scroll event", () => {
+    load("t-pending", turns(100));
+    render(<Transcript threadId="t-pending" active />);
+    const top = scroller().scrollHeight - VIEW - 800;
+    deferScroll = true;
+    scrollTo(top);
+    deferScroll = false;
+    act(() => load("t-pending", turns(101)));
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+    expect(scroller().scrollTop).toBe(top);
+  });
+
   it("stays on the end when the browser clamps the view after content shrinks", () => {
     load("t-clamp", turns(100));
     render(<Transcript threadId="t-clamp" active />);
@@ -622,9 +625,7 @@ describe("Following the end", () => {
     expect(scroller().scrollTop).toBe(end);
     // The last row measures shorter, so the page gets 90px shorter and the browser pulls the view up.
     heights.set("msg:a99", 10);
-    act(() => {
-      scroller().scrollTop = end - 90;
-    });
+    scrollTo(end - 90);
     expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
   });
 
@@ -632,9 +633,7 @@ describe("Following the end", () => {
     load("t-away", turns(100));
     render(<Transcript threadId="t-away" active />);
     const end = scroller().scrollHeight - VIEW;
-    act(() => {
-      scroller().scrollTop = end - 600;
-    });
+    scrollTo(end - 600);
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
   });
 });

@@ -95,7 +95,7 @@ describe("tc-phone-sheet: tool-call bottom sheet below 600 px", () => {
     // Sticky header holds title, Failed status, Copy and Close.
     const head = sheet.querySelector<HTMLElement>(".tc-sheet-head")!;
     expect(head.querySelector("b")).toHaveTextContent("npm test -- --reporter=dot");
-    expect(head.querySelector(".tc-sheet-status.fail")).toHaveTextContent("Failed · exit code 1");
+    expect(head.querySelector('.native-status-pill[data-tone="failed"]')).toHaveTextContent("Failed · exit code 1");
     const copyButton = within(head).getByRole("button", { name: "Copy" });
     const closeButton = within(head).getByRole("button", { name: "Close" });
     expect(copyButton).toBeInTheDocument();

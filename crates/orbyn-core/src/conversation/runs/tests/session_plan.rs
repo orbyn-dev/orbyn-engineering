@@ -33,14 +33,14 @@ async fn solo_turn_refreshes_the_masked_plan_after_compaction_and_stops_after_de
                     id: secret.clone(),
                     title: format!("Step {secret}"),
                     completed: false,
+                    ..Default::default()
                 },
                 SessionPlanStep {
                     id: "follow-up".into(),
                     title: "Follow up".into(),
                     completed: false,
-                    acceptance: None,
-                    evidence: None,
                     depends_on: Some(vec![secret.clone()]),
+                    ..Default::default()
                 },
             ],
         }),
@@ -238,12 +238,11 @@ async fn forced_compaction_after_500_calls_keeps_the_accepted_step_and_resumes_o
             ]
             .into_iter()
             .map(|(id, title)| SessionPlanStep {
-                acceptance: None,
-                evidence: None,
                 depends_on: (id == "verify").then(|| vec!["inspect".into()]),
                 id: id.into(),
                 title: title.into(),
                 completed: false,
+                ..Default::default()
             })
             .collect(),
         },

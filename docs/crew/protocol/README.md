@@ -41,7 +41,7 @@ error code has a table row in the spec and a case, and every hard rule `H1` to `
 CI runs it with the rest of `cargo test --workspace`, and a change under
 `docs/crew/protocol/` triggers the Rust job even though it is documentation.
 
-This test suite runs the protocol conformance cases against the reference model (`model.rs`) without an engine; the production router (`crates/orbyn-core/src/crew/router.rs`) and bus (`crates/orbyn-core/src/crew/bus/`) now live in `orbyn-core`.
+This test suite runs the protocol conformance cases against the reference model (`model.rs`) without an engine; the production router (`crates/orbyn-core/src/crew/routing/router.rs`) and bus (`crates/orbyn-core/src/crew/bus/`) now live in `orbyn-core`.
 
 ## Rust types and store tables (slice 1)
 

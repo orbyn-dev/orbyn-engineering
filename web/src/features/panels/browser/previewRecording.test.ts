@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { PreviewRecordings } from "./previewRecording";

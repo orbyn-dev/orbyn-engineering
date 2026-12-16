@@ -1,18 +1,10 @@
-import { Plus } from "lucide-react";
 import { useEffect } from "react";
-import { redirect, navigate, routeHref } from "../../product/state/route";
+import { redirect, routeHref } from "../../product/state/route";
 import { useWorkspace, useVisibleProjects } from "../../product/state/workspace";
-import { Button } from "../../ui/controls";
-import { Logo } from "../../product/ui/Logo";
 import { ErrorState, Loading } from "../../product/ui/states";
 import "./onboarding.css";
 
-/**
- * A project with no threads (Engineer Designs, "Blank state and splash"): the 48 px mark, a headline and one
- * way in. It decides only once the project and its thread list are known, so a reload or a deep link never
- * shows it for a project that has threads. A project that has threads, or is not trusted yet, is passed on to
- * the new-thread composer for it, replacing this history entry.
- */
+/** Legacy project links resolve into a draft or a trust request, without creating a thread. */
 export function EmptyProject({ projectId }: { projectId: string }) {
   const projects = useVisibleProjects();
   const loaded = useWorkspace((state) => state.projects);
@@ -20,10 +12,10 @@ export function EmptyProject({ projectId }: { projectId: string }) {
   const refreshProjects = useWorkspace((state) => state.refreshProjects);
   const refreshThreads = useWorkspace((state) => state.refreshThreads);
   const project = projects?.find((entry) => entry.id === projectId);
-  const passOn = project !== undefined && list?.data != null && (list.data.length > 0 || !project.trusted);
+  const passOn = project !== undefined && (!project.trusted || list?.data != null);
   useEffect(() => {
-    if (passOn) redirect({ name: "new", projectId });
-  }, [passOn, projectId]);
+    if (passOn) redirect(project?.trusted ? { name: "new", projectId } : { name: "trust", projectId, threadId: null });
+  }, [passOn, projectId, project?.trusted]);
 
   if (!projects) {
     return loaded.error ? (
@@ -47,6 +39,7 @@ export function EmptyProject({ projectId }: { projectId: string }) {
       </div>
     );
   }
+  if (!project.trusted) return null;
   if (list?.data == null) {
     return list?.error ? (
       <div className="empty-project">
@@ -56,19 +49,5 @@ export function EmptyProject({ projectId }: { projectId: string }) {
       <Loading label="Loading project" rows={3} />
     );
   }
-  if (passOn) return null;
-  return (
-    <div className="empty-project">
-      <span className="empty-project-mark">
-        <Logo size={48} />
-      </span>
-      <h1 tabIndex={-1} data-page-title>
-        No threads yet
-      </h1>
-      <p>{project.name}</p>
-      <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => navigate({ name: "new", projectId })}>
-        New thread
-      </Button>
-    </div>
-  );
+  return null;
 }

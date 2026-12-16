@@ -24,13 +24,12 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{CrewError, CrewMessage, MessageKind};
+use orbyn_contracts::{CrewMessage, MessageKind};
 use serde_json::json;
 
 use crate::agents::driver::SteerMessage;
 
-use super::super::guard::{key_needles, refuse_leak, refuse_secret};
-use super::super::leases::internal;
+use super::super::guard::{refuse_leak, refuse_secret};
 use super::{DeliveryClaims, DeliveryKey};
 use crate::app::Core;
 use crate::store::{CrewRun, CrewTask};
@@ -94,24 +93,6 @@ fn announcement(message: &CrewMessage) -> String {
 }
 
 impl Core {
-    /// What the answer keys of a crew's tasks must never share with a worker (H1).
-    pub(crate) fn crew_key_needles(&self, crew_id: &str) -> Result<Vec<String>, CrewError> {
-        let mut needles = Vec::new();
-        for (task, _) in self.store.crew_tasks_in_crew(crew_id).map_err(internal)? {
-            if let Some(key) = self.store.crew_answer_key(&task.id).map_err(internal)? {
-                needles.extend(key_needles(&key));
-            }
-            // A repro the lead used to decide a finding is stored apart from any key, and is as secret as one.
-            for repro in self.store.crew_repros_of(&task.id).map_err(internal)? {
-                if let Ok(check) = serde_json::from_str::<orbyn_contracts::CrewCheck>(&repro.repro)
-                {
-                    needles.extend(crate::crew::guard::check_needles(&[check]));
-                }
-            }
-        }
-        Ok(needles)
-    }
-
     /// The text for a recipient, or a plain notice when the message may not leave the core.
     /// True when it was withheld.
     pub(crate) fn outbound(
@@ -174,7 +155,7 @@ impl Core {
         // The bridge records the engine's steer id before the engine can refuse it, so a refusal
         // sent back at once cannot arrive before the bus knows which message it refuses.
         let handed = self.runs.steer_live(thread, &text, CREW_ROLE, |handed| {
-            self.crew_bus.live_steers.add(
+            self.crew.bus.live_steers.add(
                 thread,
                 &handed.message_id,
                 message.id.as_str(),
@@ -197,7 +178,7 @@ impl Core {
     /// crew hand-over; a steer the bus did not hand over writes no row rather than guess one.
     pub(crate) fn crew_steer_failed(&self, thread_id: &str, steer: &SteerMessage) {
         let Some((message_id, recipient)) =
-            self.crew_bus.live_steers.take(thread_id, &steer.message_id)
+            self.crew.bus.live_steers.take(thread_id, &steer.message_id)
         else {
             return;
         };
@@ -214,7 +195,7 @@ impl Core {
 
     /// A run ended: nothing its thread was handed live can be refused any more.
     pub(crate) fn crew_forget_live_steers(&self, thread_id: &str) {
-        self.crew_bus.live_steers.clear(thread_id);
+        self.crew.bus.live_steers.clear(thread_id);
     }
 
     /// The messages held for `recipient`, each checked again on the way out, as much as one
@@ -253,7 +234,7 @@ impl Core {
             thread: thread.to_owned(),
             mode,
             claims: Claims {
-                active: self.crew_bus.deliveries.clone(),
+                active: self.crew.bus.deliveries.clone(),
                 keys: Vec::new(),
             },
         };
@@ -269,7 +250,7 @@ impl Core {
         } else {
             Vec::new()
         };
-        let active = self.crew_bus.deliveries.clone();
+        let active = self.crew.bus.deliveries.clone();
         let mut claims = active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

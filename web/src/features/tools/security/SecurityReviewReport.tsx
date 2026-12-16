@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { shortSha } from "../../../lib/format";
+import { NativeSelect } from "../../../ui/native";
 import type {
   SecurityFindingDisposition,
   SecurityFindingSeverity,
@@ -179,32 +180,34 @@ export function SecurityReviewReport({
         <div className="psr-filters" role="group" aria-label="Filter findings">
           <label className="psr-filter-field">
             <span>Severity</span>
-            <select
-              aria-label="Filter by severity"
+            <NativeSelect
+              ariaLabel="Filter by severity"
               className="psr-select"
               value={severityFilter}
-              onChange={(e) => onSeverityFilterChange(e.target.value as SeverityFilter)}
-            >
-              <option value="all">All severities</option>
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-              <option value="info">Info</option>
-            </select>
+              options={[
+                { value: "all", label: "All severities" },
+                { value: "critical", label: "Critical" },
+                { value: "high", label: "High" },
+                { value: "medium", label: "Medium" },
+                { value: "low", label: "Low" },
+                { value: "info", label: "Info" },
+              ]}
+              onChange={(value) => onSeverityFilterChange(value as SeverityFilter)}
+            />
           </label>
           <label className="psr-filter-field">
             <span>Disposition</span>
-            <select
-              aria-label="Filter by disposition"
+            <NativeSelect
+              ariaLabel="Filter by disposition"
               className="psr-select"
               value={dispositionFilter}
-              onChange={(e) => onDispositionFilterChange(e.target.value as DispositionFilter)}
-            >
-              <option value="all">All dispositions</option>
-              <option value="open">Open</option>
-              <option value="dismissed">Dismissed</option>
-            </select>
+              options={[
+                { value: "all", label: "All dispositions" },
+                { value: "open", label: "Open" },
+                { value: "dismissed", label: "Dismissed" },
+              ]}
+              onChange={(value) => onDispositionFilterChange(value as DispositionFilter)}
+            />
           </label>
         </div>
 

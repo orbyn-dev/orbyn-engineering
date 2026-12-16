@@ -14,7 +14,7 @@ it("shows the two terminal-agent settings in General with the service's values",
   const user = userEvent.setup();
   render(<GeneralSection />);
   await user.click(screen.getByRole("button", { name: /^Advanced/ }));
-  expect(await screen.findByText("Terminal agents waiting for you")).toBeVisible();
+  expect(await screen.findByText("Terminal agents waiting for you", { selector: ".setting-line-title" })).toBeVisible();
   const quiet = await screen.findByLabelText("Quiet time before it counts as waiting");
   expect(quiet).toHaveValue(20);
   expect(quiet).toHaveAttribute("min", "10");

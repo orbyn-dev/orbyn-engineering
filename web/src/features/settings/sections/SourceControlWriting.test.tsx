@@ -6,7 +6,8 @@ import { WritingStyleControl } from "./SourceControlWriting";
 it("preserves custom instructions when changing style and templates", async () => {
   const user = userEvent.setup(); const save = vi.fn();
   render(<WritingStyleControl value={{ mode: "repo_conventions", custom_instructions: "Keep issue IDs", follow_templates: true }} save={save} />);
-  await user.selectOptions(screen.getByLabelText("Source control writing style"), "custom");
+  await user.click(screen.getByRole("button", { name: "Source control writing style" }));
+  await user.click(screen.getByRole("option", { name: "Custom instructions" }));
   expect(screen.getByLabelText("Custom source control writing instructions")).toHaveValue("Keep issue IDs");
   await user.clear(screen.getByLabelText("Custom source control writing instructions"));
   await user.type(screen.getByLabelText("Custom source control writing instructions"), "Use short French summaries");
@@ -18,7 +19,7 @@ it("preserves custom instructions when changing style and templates", async () =
 
 it("represents mixed settings without silently choosing a mode", () => {
   const save = vi.fn(); render(<WritingStyleControl value={{}} mixed save={save} />);
-  expect(screen.getByLabelText("Source control writing style")).toHaveValue("mixed");
+  expect(screen.getByRole("button", { name: "Source control writing style" })).toHaveTextContent("Mixed");
   expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "mixed");
   expect(save).not.toHaveBeenCalled();
 });

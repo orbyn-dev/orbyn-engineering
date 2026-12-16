@@ -31,13 +31,13 @@ afterEach(() => {
 const skeletonRows = () => document.querySelectorAll(".pull-skel > li");
 
 it("pr-list-loading: says Loading in the header, with the table header already there", () => {
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
   expect(screen.getByText("Title and state")).toBeInTheDocument();
 });
 
 it("pr-list-loading: shows nothing under the header before 400 ms and 6 skeleton rows after", () => {
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   act(() => void vi.advanceTimersByTime(MOTION.wait - 1));
   expect(skeletonRows()).toHaveLength(0);
   act(() => void vi.advanceTimersByTime(1));
@@ -45,7 +45,7 @@ it("pr-list-loading: shows nothing under the header before 400 ms and 6 skeleton
 });
 
 it("removes the skeleton when the data arrives", async () => {
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   act(() => void vi.advanceTimersByTime(MOTION.wait));
   expect(skeletonRows()).toHaveLength(6);
   await act(async () => finish({ pulls: [], failed: [] }));
@@ -54,7 +54,7 @@ it("removes the skeleton when the data arrives", async () => {
 
 it("keeps the desktop Filters popover at 700 px; only a phone gets the sheet", () => {
   setViewportWidth(700);
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   fireEvent.click(screen.getByRole("button", { name: "Filters" }));
   expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument();
   expect(document.querySelector(".pulls-sheet")).toBeNull();
@@ -71,7 +71,7 @@ it("reads again in the background when the service says pull requests changed, w
   forgetKept();
   const stop = startDataRefresh();
   const list = vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(1)], failed: [] });
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
   expect(screen.getByText("Pull 1")).toBeInTheDocument();
   const before = list.mock.calls.length;
@@ -106,7 +106,7 @@ describe("the Crew run marker on a row", () => {
     const fetch = linkRead(142);
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(list).toHaveBeenCalled();
@@ -127,8 +127,7 @@ describe("the Crew run marker on a row", () => {
     expect(screen.getByText("Pull 143").closest("li")).not.toHaveTextContent("Crew run");
   });
 
-  // The app's own route shell: it keys the screen by the address, so moving to another screen remounts it. Rendering it
-  // is what lets these tests see the remount the page's own state does not survive.
+  // Exercise the actual queue boundary and its detail route transitions.
   function Shell() {
     const route = useRoute();
     return <RouteView route={route as PageRoute} needsProject={false} onScreen={() => {}} />;
@@ -151,6 +150,10 @@ describe("the Crew run marker on a row", () => {
     vi.stubGlobal("fetch", linkRead(142));
     useConnection.setState({ crewPreview: true });
     await opened();
+    fireEvent.click(screen.getByRole("button", { name: "More review options" }));
+    expect(screen.queryByRole("button", { name: /^Crew run/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Table view" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     fireEvent.click(screen.getByRole("button", { name: /^Crew run/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
@@ -181,7 +184,7 @@ describe("the Crew run marker on a row", () => {
     vi.stubGlobal("fetch", linkRead(142));
     useConnection.setState({ crewPreview: true });
     await opened();
-    fireEvent.click(document.querySelector<HTMLButtonElement>(".pull-open")!);
+    fireEvent.click(screen.getByRole("option", { name: /Pull 142/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     // Every other way in names no tab, so the page opens on the Summary.
@@ -193,7 +196,7 @@ describe("the Crew run marker on a row", () => {
     vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
     vi.stubGlobal("fetch", linkRead(142));
     useConnection.setState({ crewPreview: true });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(screen.getAllByText("Crew run")).toHaveLength(1);
@@ -205,7 +208,7 @@ describe("the Crew run marker on a row", () => {
     vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
     const fetch = linkRead(142);
     vi.stubGlobal("fetch", fetch);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(fetch.mock.calls.filter(([input]) => String(input).includes("/api/crew/"))).toHaveLength(0);
     expect(screen.queryByText("Crew run")).toBeNull();
@@ -215,7 +218,7 @@ describe("the Crew run marker on a row", () => {
 it("sends a real read when the person presses Refresh", async () => {
   forgetKept();
   const list = vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(1)], failed: [] });
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
   const before = list.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -228,7 +231,7 @@ it("sends a real read when the person presses Refresh", async () => {
 it("pr-tb-refreshing: Refresh says Refreshing in the header and marks the button busy while the read runs", async () => {
   forgetKept();
   const list = vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(1)], failed: [] });
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
   expect(screen.getByText("Pull 1")).toBeInTheDocument();
 

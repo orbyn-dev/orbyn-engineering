@@ -9,7 +9,7 @@ test("exact setting search reveals its row and saves through the real service", 
     const search = page.getByRole("searchbox", { name: "Search settings" });
     await search.fill("Branch prefix"); // Neither this label nor 'prefix' occurred in the old section keywords.
     await page.getByRole("link", { name: "Branch prefix · Worktrees", exact: true }).click();
-    await expect(page).toHaveURL(/#\/settings\/worktrees$/);
+    await expect(page).toHaveURL(/#\/settings\/worktrees\/branch-prefix$/);
     const row = page.locator("#worktrees-branch-prefix");
     await expect(row).toBeVisible();
     await expect(row).toBeFocused();

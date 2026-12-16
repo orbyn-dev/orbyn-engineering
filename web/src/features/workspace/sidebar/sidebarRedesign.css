@@ -1,77 +1,84 @@
-.sidebar-search.sidebar-toprow {
-  container: sidebar-search / inline-size;
-  font-size: var(--text-nav);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-.sidebar-search.sidebar-toprow .search-trigger {
-  flex: 1;
-  min-width: 0;
-}
-@container sidebar-search (max-width: 15em) {
-  .search-trigger kbd {
-    display: none;
-  }
-}
-@container sidebar-search (max-width: 11em) {
-  .search-trigger > svg {
-    display: none;
-  }
-  .sidebar-search.sidebar-toprow .search-trigger {
-    padding-inline: 4px;
-  }
-}
-.sidebar-new-btn {
-  width: 32px;
-  height: 32px;
+/* Pass 617. One main navigation list and one row per conversation. */
+.sidebar .nav-row,
+.sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+  min-height: 32px;
   flex: none;
-  border-radius: var(--radius-9);
-  background: var(--color-text);
-  color: var(--color-background);
-  display: inline-grid;
-  place-items: center;
-  text-decoration: none;
-  transition: opacity var(--m-fast) var(--m-io);
+  padding-inline: 9px;
+  gap: 9px;
+  font-size: var(--text-nav);
+  color: var(--color-textSoft);
+  border-radius: var(--radius-7);
 }
-.sidebar-new-btn:hover {
-  opacity: 0.9;
-}
-.sidebar-new-btn:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
-.sidebar-ws-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
+.sidebar .sidebar-actions > button.nav-row {
+  text-align: start;
   border: 0;
-  border-radius: var(--radius-sm);
   background: transparent;
+  box-shadow: none;
+  appearance: none;
+  cursor: pointer;
+}
+.sidebar .sidebar-actions > button.nav-row:hover { background: var(--color-rowHover); }
+.sidebar-actions kbd {
+  margin-inline-start: auto;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-label);
+}
+.sidebar .nav-row[aria-current="page"] {
+  font-weight: 550;
+  color: var(--color-text);
+}
+.sidebar-actions, .sidebar .sidebar-nav { gap: 2px; }
+.sidebar .sidebar-actions { display: flex; flex-direction: column; margin-bottom: 2px; }
+.sidebar-nav {
+  max-height: 39dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sidebar-nav > * { flex-shrink: 0; }
+.sidebar-foot-row { display: flex; flex-direction: column; gap: 1px; }
+.sidebar-nav > .nav-row + .sidebar-ws-disclosure { margin-block-start: 6px; }
+.sidebar-foot button.nav-row {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+}
+.sidebar-foot button.nav-row:hover { background: var(--color-rowHover); }
+.sidebar-foot .nav-row[data-failed] { color: var(--color-danger); }
+
+li[data-thread-item] { position: relative; }
+.sb-bot-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.sidebar .thread-row[data-nested] { padding-inline-start: 22px; }
+.sidebar-ws-disclosure .native-disclosure-head {
+  min-height: 28px;
+}
+.sidebar-ws-disclosure .native-disclosure-trigger {
+  min-height: 28px;
+  gap: 8px;
+  padding: 0 8px;
   color: var(--color-muted);
   font-size: var(--text-nav);
-  text-align: left;
-  cursor: pointer;
+  font-weight: 400;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
-.sidebar-ws-btn:hover {
+.sidebar-ws-disclosure .native-disclosure-trigger:hover {
   background: var(--color-rowHover);
   color: var(--color-textSoft);
 }
-.sidebar-ws-btn:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
+.sidebar-ws-disclosure .native-disclosure-chevron {
+  color: inherit;
 }
-.sidebar-ws-btn .chev {
-  flex: none;
-  transition: transform var(--m-fast) var(--m-out);
-}
-.sidebar-ws-btn[aria-expanded="true"] .chev {
-  transform: rotate(90deg);
+.sidebar-ws-disclosure .native-disclosure-body {
+  padding: 0;
 }
 .sidebar-ws-list {
   display: flex;
@@ -91,54 +98,14 @@
   gap: 2px;
   margin: 0;
 }
-.sidebar-thread-filter {
-  display: inline-flex;
+.sidebar-ws-disclosure .native-disclosure-title {
+  display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--color-sunken);
+  gap: 9px;
 }
-/* The heading and its actions share the same edges as Working. Let the
-   filter take its own line before a narrow sidebar clips the Add button. */
-@container projects-heading (max-width: 18em) {
-  .side-label-tools.sidebar-proj-ctrls {
-    display: contents;
-  }
-  .sidebar-proj-hd > span:first-child {
-    margin-right: auto;
-  }
-  .sidebar-thread-filter {
-    order: 1;
-    flex-basis: 100%;
-  }
-  .sidebar-filter-tab {
-    flex: 1;
-  }
-}
-.sidebar-filter-tab {
-  min-height: 20px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-muted);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
-}
-.sidebar-filter-tab:hover {
-  color: var(--color-textSoft);
-}
-.sidebar-filter-tab[aria-selected="true"] {
-  background: var(--color-background);
-  color: var(--color-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--color-border);
-}
-.sidebar-filter-tab:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -1px;
+.sidebar-ws-disclosure .native-disclosure-chevron {
+  order: 2;
+  margin-inline-start: auto;
 }
 .sidebar-hd-ic {
   display: inline-grid;
@@ -156,6 +123,8 @@
 .sidebar-proj-hd .sidebar-proj-ctrls .icon-btn {
   width: 20px;
   height: 20px;
+  padding: 0;
+  border-radius: var(--radius-sm);
 }
 .sidebar-hd-ic:hover {
   background: var(--color-rowHover);
@@ -169,29 +138,28 @@
   outline: 2px solid var(--color-focus);
   outline-offset: -1px;
 }
-.explorer-embedded-tools {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
-  padding: 0 8px 4px;
+.sidebar-proj-hd .project-filter {
+  flex: 1;
+  min-width: 0;
 }
-.explorer-embedded-actions {
+.sidebar-proj-hd .project-scope {
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 2px;
+  gap: 5px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
 }
-.explorer-embedded-tools .icon-btn {
-  width: 24px;
-  height: 24px;
-  color: var(--color-faint);
+.project-scope-name {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-new-btn {
-  width: 38px;
-  height: 38px;
-}
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-btn {
-  height: 34px;
+.project-scope > svg { flex: none; }
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-disclosure .native-disclosure-head,
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+  min-height: 34px;
   font-size: var(--text-nav);
 }
 
@@ -229,4 +197,85 @@
   justify-content: flex-end;
   padding: 0;
   background: linear-gradient(var(--row-state), var(--row-state)), var(--color-sidebar);
+}
+
+.project-resources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px 2px;
+  border-top: 1px solid var(--color-border);
+}
+.project-resources span {
+  grid-column: 1 / -1;
+  padding-inline: 6px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-resources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-textSoft);
+}
+.project-resources button:enabled:hover { background: var(--color-rowHover); }
+.project-resources button:disabled { opacity: 0.6; }
+
+/* A collapsed desktop sidebar keeps the primary chat shortcuts within reach. */
+.shell[data-nav="hidden"]:has(> .sidebar-slim) {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+.shell[data-nav="hidden"]:has(> .sidebar-slim) > .main {
+  grid-column: 2;
+}
+.sidebar-slim {
+  grid-area: 1 / 1 / -1 / 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  padding-block: calc(var(--titlebar-h) + 6px) 8px;
+  background: var(--color-sidebar);
+}
+.sidebar-slim .sidebar-actions {
+  display: contents;
+}
+.sidebar-slim .nav-row {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-textSoft);
+  border-radius: var(--radius-7);
+  cursor: pointer;
+}
+.sidebar-slim .nav-row:hover, .sidebar-slim .nav-row[aria-current] {
+  background: var(--color-rowHover);
+}
+.sidebar-slim > .nav-row:last-child { margin-top: auto; }
+.sidebar-slim :is(.nav-row-label, kbd, .fv-nav-count) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .sidebar-slim .nav-row, .sidebar .nav-row, .sidebar .sidebar-ws-disclosure .native-disclosure-trigger {
+    min-height: 44px;
+  }
+  .sidebar-slim .nav-row { width: 44px; }
 }

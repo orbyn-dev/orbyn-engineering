@@ -16,7 +16,7 @@ fn engine_refuses(key: &str) -> bool {
     )
 }
 
-/// The catalog keys outside the allowlist that the Engine never syncs. At `engine-v0.2.4` its
+/// The catalog keys outside the allowlist that the Engine never syncs. At `194ddb75` its
 /// list has 28 keys and every one of them is a catalog key of the app.
 const ENGINE_NEVER_SYNC: [&str; 28] = [
     "add_project_base_directory",

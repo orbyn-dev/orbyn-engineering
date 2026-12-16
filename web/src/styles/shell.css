@@ -40,6 +40,7 @@
   position: relative;
   grid-area: 1 / 1 / 2 / -1;
   width: auto;
+  border-bottom: 1px solid var(--color-border);
   background: var(--color-background);
 }
 .shell[data-layout="phone"] > .titlebar[data-nav="shown"] {
@@ -50,20 +51,22 @@
   position: absolute;
   grid-area: auto;
   width: auto;
+  border-bottom: 0;
   background: transparent;
   pointer-events: none;
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) {
-  --bar-lead: calc(16px + 3 * 28px + 2 * 2px + 12px);
+  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 3 * 28px + 2 * 2px + 12px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px);
 }
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) {
   grid-template-rows: minmax(0, 1fr);
 }
-.shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) > .main {
-  grid-area: 1 / 1;
+.shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) .main {
+  /* Only the row changes here. A collapsed desktop rail still owns column one. */
+  grid-row: 1;
 }
 /* The bar's right end (environment pill, waiting count) takes the corner; the page header's actions stop short of it. */
 .shell:has(> .titlebar[data-bar="float"]) :is(.topbar, .settings-head, .skills-heading) {
@@ -74,7 +77,7 @@
     padding-right: max(16px, calc(var(--bar-end-w, 0px) + 14px + 12px));
   }
 }
-.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.topbar, .skills-heading) {
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.topbar, .skills-heading) {
   padding-left: max(28px, var(--bar-lead, 0px));
 }
 /* The full 44px strip drags the window; see useDragStrip for when it takes the pointer. */
@@ -87,6 +90,10 @@
   pointer-events: auto;
 }
 /* Room for the macOS traffic lights, in the desktop app only. */
+/* At the 180px minimum, keep the full native traffic-light inset and a gutter after Forward. */
+.titlebar[data-nav="shown"][data-bar="float"][data-lights] > .tbi {
+  width: clamp(24px, calc((var(--sidebar-w) - var(--lights-w) - 34px) / 3), 28px);
+}
 .titlebar-lights {
   flex: none;
   width: var(--lights-w);
@@ -103,9 +110,12 @@
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
+.tbi[aria-pressed="true"],
 .tbi:hover:not([data-dim]) {
   background: var(--color-rowHover);
+  color: var(--color-text);
 }
 .tbi[data-dim] {
   color: var(--color-faint);
@@ -154,11 +164,11 @@
   border-left: 1px solid var(--color-border);
   overflow: auto;
 }
-.shell[data-nav="hidden"] > .main,
-.shell[data-layout="phone"] > .main {
+.shell[data-nav="hidden"] .main,
+.shell[data-layout="phone"] .main {
   grid-area: 2 / 1;
 }
-.shell[data-nav="hidden"] > .main {
+.shell[data-nav="hidden"] .main {
   border-left: 0;
 }
 /* Holds the routed page without changing how it lays out in .main. */
@@ -168,3 +178,32 @@
 .main:focus {
   outline: none;
 }
+
+.titlebar .code-project-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: calc(100% - var(--bar-end-w, 0px) - 28px);
+  pointer-events: none;
+  color: var(--color-text);
+  font-weight: 550;
+}
+.code-project-title > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 500px) {
+  .titlebar[data-frame="windows"] .code-project-title { display: none; }
+}
+
+.archive-history {
+  box-sizing: border-box;
+  overflow: auto;
+  width: min(100%, 840px);
+  margin-inline: auto;
+  padding: 60px clamp(16px, 4vw, 40px) 40px;
+}
+.archive-history h1 { font-size: 20px; margin: 0 0 24px; }

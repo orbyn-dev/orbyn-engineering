@@ -42,8 +42,8 @@ describe("controlsMenuItems", () => {
     });
 
     expect(items.map((item) => item.label)).toEqual([
-      "claude-opus · High",
-      "Effort",
+      "claude-opus",
+      "Effort: High",
       "Permissions: Supervised",
     ]);
     expect(items.map((item) => item.label)).not.toContain("Profile");

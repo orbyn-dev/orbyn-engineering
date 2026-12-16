@@ -211,7 +211,11 @@ it("keeps the dialog mounted and busy through a preview reload while the deletio
   const reads = previewReads().length;
   act(() => useUi.getState().bumpPreferencesRevision());
   await waitFor(() => expect(previewReads().length).toBeGreaterThan(reads));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();

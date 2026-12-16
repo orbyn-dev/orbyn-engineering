@@ -1,4 +1,4 @@
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { LimitsOverview } from "../../api/types";
@@ -6,9 +6,17 @@ import { readLimits } from "../../lib/limitsStore";
 import { useUi } from "../../product/state/ui";
 import { useWaitingThreadIds } from "../../product/state/waitingThreads";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
-import { buildPopoverGroups, formatPlanUsage } from "./model";
+import { Logo } from "../../product/ui/Logo";
+import { StatusPill, UsageMeter, type StatusPillTone } from "../../ui/native";
+import {
+  buildPopoverGroups,
+  extractPlanUsage,
+  parsePlanUsageText,
+  type PlanUsageView,
+  type PopoverThreadItem,
+} from "./model";
 import { useQuickLauncher } from "./runtime";
-import type { LauncherPlatform } from "./types";
+import { DEFAULT_QUICK_LAUNCHER_SHORTCUT, quickLauncherShortcutText, type LauncherPlatform } from "./types";
 import "./launcher.css";
 
 export interface MenubarPopoverProps {
@@ -23,12 +31,82 @@ export interface MenubarPopoverProps {
   onFocusThread?(threadId: string): void;
   onOpenOrbyn?(): void;
   onOpenQuickLauncher?(): void;
+  onOpenSettings?(): void;
   onNewThread?(): void;
   onQuit?(): void;
 }
 
+const CHECKING_USAGE: PlanUsageView = {
+  text: "Checking plan usage…",
+  plan: null,
+  usedPercent: null,
+  resetsLabel: null,
+  tone: "normal",
+};
+
+function ThreadStatusGlyph({ item }: { item: PopoverThreadItem }) {
+  if (item.kind === "needs") {
+    return (
+      <span className="menubar-glyph" data-kind="needs">
+        <span className="menubar-dot" aria-label="Needs you" />
+      </span>
+    );
+  }
+  if (item.kind === "running") {
+    return (
+      <span className="menubar-glyph" data-kind="running">
+        <Loader2 size={12} strokeWidth={2} className="spin" aria-label="Running" />
+      </span>
+    );
+  }
+  if (item.thread.last_run_state === "failed" || item.stateSummary === "Failed") {
+    return (
+      <span className="menubar-glyph" data-kind="failed">
+        <X size={12} strokeWidth={2} aria-label="Failed" />
+      </span>
+    );
+  }
+  return (
+    <span className="menubar-glyph" data-kind="finished">
+      <Check size={12} strokeWidth={2} aria-label="Finished" />
+    </span>
+  );
+}
+
+function MenubarThreadSection({
+  label,
+  items,
+  onSelect,
+}: {
+  label: string;
+  items: readonly PopoverThreadItem[];
+  onSelect: (threadId: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <>
+      <div className="menubar-group-label">{label}</div>
+      {items.map((item) => (
+        <button
+          key={item.thread.id}
+          type="button"
+          className="menubar-row"
+          onClick={() => onSelect(item.thread.id)}
+        >
+          <ThreadStatusGlyph item={item} />
+          <span className="menubar-row-body">
+            <span className="menubar-row-title">{item.thread.title}</span>
+            <span className="menubar-row-meta">{item.projectName} · {item.stateSummary}</span>
+          </span>
+          <span className="menubar-row-age">{item.age}</span>
+        </button>
+      ))}
+    </>
+  );
+}
+
 /**
- * Menu-bar popover (Pass 514 `menubar-popover`, `menubar-popover-empty`, `quick-launcher-shortcut-failed`).
+ * Menu-bar popover (Pass 514 / Pass 613 `menubar-popover`, `menubar-popover-empty`, `quick-launcher-shortcut-failed`).
  * Lists Needs you, Running, and today's Finished (capped at 3) with zero in-popover approve/answer controls.
  */
 export function MenubarPopover({
@@ -40,6 +118,7 @@ export function MenubarPopover({
   onFocusThread,
   onOpenOrbyn,
   onOpenQuickLauncher,
+  onOpenSettings,
   onNewThread,
   onQuit,
 }: MenubarPopoverProps) {
@@ -52,12 +131,14 @@ export function MenubarPopover({
   const launcherState = useQuickLauncher((state) => state.state);
   const runAction = useQuickLauncher((state) => state.runAction);
 
-  const [usageText, setUsageText] = useState<string>(usageTextOverride ?? "Checking plan usage…");
+  const [usage, setUsage] = useState<PlanUsageView>(() =>
+    usageTextOverride !== undefined ? parsePlanUsageText(usageTextOverride) : CHECKING_USAGE,
+  );
   const limitsAbortRef = useRef<AbortController | null>(null);
 
   const refreshLimits = useCallback(() => {
     if (usageTextOverride !== undefined) {
-      setUsageText(usageTextOverride);
+      setUsage(parsePlanUsageText(usageTextOverride));
       return;
     }
     limitsAbortRef.current?.abort();
@@ -68,10 +149,10 @@ export function MenubarPopover({
       : () => readLimits("overview", (force) => api.limits(force, controller.signal), { signal: controller.signal });
     void fetchLimits()
       .then((overview) => {
-        if (!controller.signal.aborted) setUsageText(formatPlanUsage(overview));
+        if (!controller.signal.aborted) setUsage(extractPlanUsage(overview));
       })
       .catch(() => {
-        if (!controller.signal.aborted) setUsageText("Free / local engines");
+        if (!controller.signal.aborted) setUsage(extractPlanUsage(null));
       });
   }, [usageTextOverride, loadLimits]);
 
@@ -103,7 +184,8 @@ export function MenubarPopover({
     ?? launcherState?.platform
     ?? (/mac/i.test(navigator.platform || navigator.userAgent) ? "macos" : "windows");
 
-  const shortcutRegistered = registeredOverride ?? launcherState?.shortcut_registered ?? true;
+  const shortcutRegistered = registeredOverride ?? launcherState?.shortcut_registered ?? false;
+  const shortcut = quickLauncherShortcutText(launcherState?.shortcut ?? DEFAULT_QUICK_LAUNCHER_SHORTCUT, platform);
   const groups = buildPopoverGroups({
     threads: Object.values(threadsMap),
     projects,
@@ -114,6 +196,8 @@ export function MenubarPopover({
 
   const mod = platform === "macos" ? "⌘" : "Ctrl+";
   const noneActive = groups.needsYou.length === 0 && groups.running.length === 0;
+  const pillTone: StatusPillTone =
+    groups.needsYou.length > 0 ? "waiting" : groups.running.length > 0 ? "working" : "idle";
 
   const focusThread = (threadId: string) => {
     if (onFocusThread) onFocusThread(threadId);
@@ -130,6 +214,11 @@ export function MenubarPopover({
     else void runAction({ type: "open_quick_launcher" });
   };
 
+  const openSettings = () => {
+    if (onOpenSettings) onOpenSettings();
+    else void runAction({ type: "open_settings_quick_launcher" });
+  };
+
   const newThread = () => {
     if (onNewThread) onNewThread();
     else void runAction({ type: "new_thread", project_id: draftProject, draft: null });
@@ -143,111 +232,71 @@ export function MenubarPopover({
   return (
     <div className="menubar-popover" role="dialog" aria-label="Orbyn menu">
       <div className="menubar-head">
-        <span className="menubar-brand">Orbyn</span>
-        <span className="menubar-subtitle">{groups.subtitle}</span>
+        <span className="menubar-brand">
+          <Logo size={16} />
+          <span>Orbyn Engineering</span>
+        </span>
+        <StatusPill tone={pillTone} label={groups.subtitle} />
       </div>
 
       <div className="menubar-scroll">
         {noneActive ? (
-          <div className="menubar-empty">No thread is running or waiting for you.</div>
+          <div className="menubar-empty">No chats need attention.</div>
         ) : null}
 
-        {groups.needsYou.length > 0 ? (
-          <>
-            <div className="menubar-group-label">Needs you</div>
-            {groups.needsYou.map((item) => (
-              <button
-                key={item.thread.id}
-                type="button"
-                className="menubar-row"
-                onClick={() => focusThread(item.thread.id)}
-              >
-                <span className="menubar-glyph">
-                  <span className="menubar-dot" aria-label="Needs you" />
-                </span>
-                <span className="menubar-row-body">
-                  <span className="menubar-row-title">{item.thread.title}</span>
-                  <span className="menubar-row-meta">{item.projectName} · {item.stateSummary}</span>
-                </span>
-                <span className="menubar-row-age">{item.age}</span>
-              </button>
-            ))}
-          </>
-        ) : null}
-
-        {groups.running.length > 0 ? (
-          <>
-            <div className="menubar-group-label">Running</div>
-            {groups.running.map((item) => (
-              <button
-                key={item.thread.id}
-                type="button"
-                className="menubar-row"
-                onClick={() => focusThread(item.thread.id)}
-              >
-                <span className="menubar-glyph">
-                  <Loader2 size={14} className="spin" aria-label="Running" />
-                </span>
-                <span className="menubar-row-body">
-                  <span className="menubar-row-title">{item.thread.title}</span>
-                  <span className="menubar-row-meta">{item.projectName} · {item.stateSummary}</span>
-                </span>
-                <span className="menubar-row-age">{item.age}</span>
-              </button>
-            ))}
-          </>
-        ) : null}
-
-        {groups.finished.length > 0 ? (
-          <>
-            <div className="menubar-group-label">Finished</div>
-            {groups.finished.map((item) => (
-              <button
-                key={item.thread.id}
-                type="button"
-                className="menubar-row"
-                onClick={() => focusThread(item.thread.id)}
-              >
-                <span className="menubar-glyph">
-                  <Check size={14} aria-label="Finished" />
-                </span>
-                <span className="menubar-row-body">
-                  <span className="menubar-row-title">{item.thread.title}</span>
-                  <span className="menubar-row-meta">{item.projectName} · {item.stateSummary}</span>
-                </span>
-                <span className="menubar-row-age">{item.age}</span>
-              </button>
-            ))}
-          </>
-        ) : null}
+        <MenubarThreadSection label="Needs you" items={groups.needsYou} onSelect={focusThread} />
+        <MenubarThreadSection label="Running" items={groups.running} onSelect={focusThread} />
+        <MenubarThreadSection label="Finished" items={groups.finished} onSelect={focusThread} />
       </div>
 
-      <div className="menubar-group-label">Plan usage</div>
-      <div className="menubar-usage">{usageText}</div>
+      <div className="menubar-usage">
+        <div className="menubar-usage-head">
+          <span className="menubar-usage-title">Plan usage</span>
+          {usage.plan ? <StatusPill tone="idle" label={usage.plan} /> : null}
+        </div>
+        {usage.usedPercent !== null ? (
+          <UsageMeter
+            value={usage.usedPercent}
+            valueLabel={usage.text}
+            sublabel={usage.resetsLabel ?? undefined}
+            ariaLabel="Plan usage"
+          />
+        ) : (
+          <div className="menubar-usage-sub">
+            <span className="menubar-usage-text">{usage.text}</span>
+            {usage.resetsLabel ? <span className="menubar-usage-reset">{usage.resetsLabel}</span> : null}
+          </div>
+        )}
+      </div>
 
-      <div className="menubar-divider" />
-
-      <button type="button" className="menubar-action" onClick={openOrbyn}>
-        <span>Open Orbyn</span>
-        <span className="menubar-shortcut">{mod}O</span>
-      </button>
-
-      {!shortcutRegistered ? (
-        <button type="button" className="menubar-action" onClick={openQuickLauncher}>
-          <span>Open quick launcher</span>
-          <span className="menubar-shortcut">no shortcut</span>
+      <div className="menubar-menu">
+        <button type="button" className="menubar-action" onClick={openOrbyn}>
+          <span>Open Orbyn</span>
+          <span className="menubar-shortcut">{mod}O</span>
         </button>
-      ) : null}
 
-      <button type="button" className="menubar-action" onClick={newThread}>
-        <span>New thread</span>
-        <span className="menubar-shortcut">{mod}N</span>
-      </button>
+        <button type="button" className="menubar-action" onClick={newThread}>
+          <span>New chat</span>
+          <span className="menubar-shortcut">{mod}N</span>
+        </button>
 
-      <button type="button" className="menubar-action" onClick={quit}>
-        <span>Quit Orbyn</span>
-        <span className="menubar-shortcut">{mod}Q</span>
-      </button>
+        <button type="button" className="menubar-action" onClick={openQuickLauncher}>
+          <span>Search chats</span>
+          <span className="menubar-shortcut">{shortcutRegistered ? shortcut : "no shortcut"}</span>
+        </button>
+
+        <button type="button" className="menubar-action" onClick={openSettings}>
+          <span>Settings…</span>
+          <span className="menubar-shortcut">{mod},</span>
+        </button>
+
+        <div className="menubar-divider" />
+
+        <button type="button" className="menubar-action menubar-action-quit" onClick={quit}>
+          <span>Quit Orbyn</span>
+          <span className="menubar-shortcut">{mod}Q</span>
+        </button>
+      </div>
     </div>
   );
 }
