@@ -21,6 +21,7 @@ import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/clipboard/pasteFiles";
+import { canDrawImageThumbnail } from "../../../product/composer/attachments/imagePreview";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger, sizeComposerField } from "../../thread";
@@ -29,6 +30,7 @@ import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product
 import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
 import { DraftCheckoutFields } from "./DraftCheckoutFields";
 import { DraftFallbackBanner } from "./DraftFallbackBanner";
+import { DraftThumbnail } from "./attachments/DraftThumbnail";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
@@ -38,17 +40,6 @@ import { chiefSelectionLabel, useDraftCrewControls } from "./DraftCrewControls";
 import { branchNameSeed, recentWorktreePurposes, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
-
-function DraftThumbnail({ file }: { file: File }) {
-  const image = useRef<HTMLImageElement>(null);
-  useLayoutEffect(() => {
-    if (!image.current) return;
-    const url = URL.createObjectURL(file);
-    image.current.src = url;
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  return <img ref={image} alt="" className="attachment-thumb" width={28} height={28} />;
-}
 
 /** The default screen: a composer for a thread that doesn't exist until you send. */
 export function DraftView({ projectId }: { projectId: string | null }) {
@@ -427,8 +418,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   {files.length > 0 ? (
                     <ul className="attachment-strip" aria-label="Attachments">
                       {files.map((file, at) => (
-                        <li key={`${file.name}:${at}`} data-photo={file.type.startsWith("image/") ? "" : undefined}>
-                          {file.type.startsWith("image/") ? <DraftThumbnail file={file} /> : null}
+                        <li key={`${file.name}:${at}`} data-photo={canDrawImageThumbnail(file) ? "" : undefined}>
+                          {canDrawImageThumbnail(file) ? <DraftThumbnail file={file} /> : null}
                           <span>{file.name}</span>
                           <button
                             type="button"

@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineStatus, Project } from "../../../api/types";
-import { installMockFetch } from "../../../test-support";
-import { wire, wireWrites } from "../../../wire.test-support";
-import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { DRAFT_KEY, useDraftStore } from "../../../product/state/draftStore";
-import { DraftView } from "./index";
+import type { EngineStatus, Project } from "../../../../api/types";
+import { installMockFetch } from "../../../../test-support";
+import { wire, wireWrites } from "../../../../wire.test-support";
+import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { DRAFT_KEY, useDraftStore } from "../../../../product/state/draftStore";
+import { DraftView } from "../index";
 
 const created = () => wireWrites().filter((call) => call.method === "POST" && call.path === "/api/threads");
 const uploads = () => wire().filter((call) => /^\/api\/threads\/[^/]+\/attachments\?/.test(call.path));
@@ -74,5 +74,16 @@ describe("clipboard attachments in the new-thread composer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove shot.png" }));
     expect(revoke).toHaveBeenCalledWith(preview);
     expect(useDraftStore.getState().files).toHaveLength(0);
+  });
+
+  it("draws no thumbnail for an image the browser cannot display", () => {
+    render(<DraftView projectId="p-app" />);
+    const field = screen.getByRole("textbox", { name: "Message" });
+    const heic = new File(["heic"], "IMG_4021.HEIC", { type: "image/heic" });
+    fireEvent.paste(field, { clipboardData: { files: [heic] } });
+    const shelf = screen.getByRole("list", { name: "Attachments" });
+    expect(within(shelf).getByText("IMG_4021.HEIC")).toBeVisible();
+    expect(within(shelf).queryByRole("presentation")).toBeNull();
+    expect(within(shelf).getByRole("listitem")).not.toHaveAttribute("data-photo");
   });
 });

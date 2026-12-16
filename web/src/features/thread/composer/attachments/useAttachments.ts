@@ -4,6 +4,7 @@ import { api } from "../../api";
 import type { Thread } from "../../../../api/types";
 import { formatBytes } from "../../../../lib/format";
 import { toFailure } from "../../../../lib/useAsync";
+import { canDrawImageThumbnail } from "../../../../product/composer/attachments/imagePreview";
 import type { ShownAttachment } from "./AttachmentStrip";
 import { conversionKindOf, photoConversionApi, type ConversionKind, type ConvertedPhoto } from "./photoConversion";
 
@@ -98,8 +99,8 @@ export function useAttachments(thread: Thread, setError: (message: string | null
         key: crypto.randomUUID(),
         file,
         name: file.name,
-        // A HEIC photo is not a picture a browser can draw, so its chip shows no thumbnail until it is a JPEG.
-        preview: file.type.startsWith("image/") && kind !== "convert" ? URL.createObjectURL(file) : null,
+        // A photo the browser cannot draw, or one going through conversion, shows no thumbnail until it is ready.
+        preview: canDrawImageThumbnail(file) && kind !== "convert" ? URL.createObjectURL(file) : null,
         id: null,
         failure: null,
         ...(kind ? { conversion: { kind, phase: "converting" as const, note: workingNote(kind, file) } } : {}),
