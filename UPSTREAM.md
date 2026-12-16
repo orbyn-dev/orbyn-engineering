@@ -46,6 +46,14 @@ Each keeps its own login and license.
 - **The skills library.** Change the commit in `scripts/library.lock` to a merged
   library commit. Start the service on a fresh data folder with the new bundle and
   confirm it provisions with no problem. Label the pull request `area: library`.
+  In the app, an update or snapshot upgrade validates the target commit (catalog,
+  every `SKILL.md`, reference files, hashes and caps) and publishes it as a skill
+  library revision before moving the live root; a bad or incomplete target is
+  refused with the previous revision kept. Rollback publishes the target before
+  resetting and restores the prior pointer if the reset fails, and old revisions
+  are pruned to the current revision, a small recent set and active pins. See
+  [docs/architecture.md](docs/architecture.md) (`Validated library revisions`,
+  `Update and upgrade wiring`).
 - **Engines.** Users update their engines from the app. When an engine changes its
   protocol, fix the driver and name the engine version you tested in the pull
   request, with the engine label.
