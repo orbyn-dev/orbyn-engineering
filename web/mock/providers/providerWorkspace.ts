@@ -72,6 +72,7 @@ const repairMessage = "Orbyn’s bundled DeepSeek runtime is missing. Repair Orb
 export function workspaceEngines(scenario: string): EngineStatus[] {
   const repair = scenario === "providers-repair";
   const antigravityReady = scenario === "providers-antigravity-behavior";
+  const executableMissing = scenario === "providers-executable-missing";
   const deepseek = engine({
     id: "deepseek",
     name: "DeepSeek Harness",
@@ -103,7 +104,9 @@ export function workspaceEngines(scenario: string): EngineStatus[] {
       name: "Codex",
       tier: "native",
       version: "0.14.2",
-      path: "/opt/homebrew/bin/codex",
+      ...(executableMissing
+        ? { path: "/Users/dev/bin/old-codex", installed: false, problem: "No executable exists at /Users/dev/bin/old-codex." }
+        : { path: "/opt/homebrew/bin/codex" }),
       installer: "homebrew",
       account: "w•••@example.com",
       sign_in_command: "codex login",

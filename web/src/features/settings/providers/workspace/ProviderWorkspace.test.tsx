@@ -464,7 +464,7 @@ describe("models, behavior and connections", () => {
     expect(within(effort).getByText("effort=high")).toBeVisible();
     expect(within(effort).getByText("Unconfirmed")).toBeVisible();
     expect(screen.getByText("A CLI command is not an ACP option")).toBeVisible();
-    expect(screen.getByText(/ACP does not return the applied effort, so Orbyn shows Unconfirmed/)).toBeVisible();
+    expect(screen.getByText(/ACP returns no stable option id, so Orbyn shows Unconfirmed even after a turn/)).toBeVisible();
     expect(screen.getByText("Effort is scoped to the current model")).toBeVisible();
     expect(screen.getByText("What this adapter does not declare")).toBeVisible();
   });
