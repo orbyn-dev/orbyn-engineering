@@ -460,8 +460,6 @@ async fn queued_direct_message_is_edited_then_removed_and_a_started_item_is_refu
 
     // A row whose persisted queue row was lost while its in-memory item still waits: edit reports
     // no longer waiting, and remove clears it rather than leaving it stuck.
-    let profile = profile(&app.core.store.thread(&s.thread).unwrap().project_id);
-    let builder = profile.roster[0].clone();
     let lost_task = app
         .core
         .dispatch_bot_delegation_for_test(&s.thread, &profile, &builder, "lost persisted row")
