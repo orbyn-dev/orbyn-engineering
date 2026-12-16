@@ -214,7 +214,7 @@ it("usage-env-stale: a scan from days ago keeps the figures, dims them and says 
   expect(line).toHaveTextContent("Showing the last scan: 3 days ago · 412 files read");
   expect(within(line).getByRole("button", { name: "Scan again" })).toBeEnabled();
   expect(line.closest("[data-stale]")).not.toBeNull();
-  expect(screen.getByRole("table")).toBeInTheDocument();
+  expect(screen.getAllByRole("table").length).toBeGreaterThan(0);
   expect(line.querySelector("[class*=amber], [class*=warn]")).toBeNull();
 });
 

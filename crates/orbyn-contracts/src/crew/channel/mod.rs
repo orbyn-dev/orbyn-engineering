@@ -3,6 +3,7 @@
 mod board;
 mod bot_drain;
 mod brief;
+mod direct;
 mod message;
 mod needs_you;
 mod person_start;
@@ -11,6 +12,7 @@ mod state;
 pub use board::*;
 pub use bot_drain::*;
 pub use brief::*;
+pub use direct::*;
 pub use message::*;
 pub use needs_you::*;
 pub use person_start::*;

@@ -28,18 +28,12 @@ fn isolated_env(dir: &TempDir) -> Options {
                 "CLAUDE_CONFIG_DIR".into(),
                 claude.to_string_lossy().into_owned(),
             ),
-            (
-                "CODEX_HOME".into(),
-                codex.to_string_lossy().into_owned(),
-            ),
+            ("CODEX_HOME".into(), codex.to_string_lossy().into_owned()),
             (
                 "PI_CODING_AGENT_DIR".into(),
                 pi.to_string_lossy().into_owned(),
             ),
-            (
-                "XDG_DATA_HOME".into(),
-                xdg.to_string_lossy().into_owned(),
-            ),
+            ("XDG_DATA_HOME".into(), xdg.to_string_lossy().into_owned()),
             ("HOME".into(), home.to_string_lossy().into_owned()),
         ],
         ..Options::default()
@@ -100,7 +94,9 @@ fn engine_tokens(engine: &Value) -> u64 {
 }
 
 fn assert_close(actual: &Value, expected: f64, label: &str) {
-    let actual = actual.as_f64().unwrap_or_else(|| panic!("{label}: not a number: {actual}"));
+    let actual = actual
+        .as_f64()
+        .unwrap_or_else(|| panic!("{label}: not a number: {actual}"));
     assert!(
         (actual - expected).abs() < 1e-9,
         "{label}: expected {expected}, got {actual}"
@@ -163,6 +159,10 @@ async fn u1_openai_compatible_cached_prompt_and_reasoning_count_once() {
     assert_eq!(parsed.tokens.input, Some(400));
     assert_eq!(parsed.tokens.output, Some(200));
     assert_eq!(parsed.tokens.cache_read, Some(600));
+    assert_eq!(
+        parsed.tokens.cache_write, None,
+        "OpenAI-compatible reports no cache write: unknown, not zero"
+    );
     assert_eq!(parsed.tokens.reasoning, Some(50));
     assert!((parsed.tokens.cache_hit().unwrap() - 0.6).abs() < 1e-9);
 
@@ -175,7 +175,11 @@ async fn u1_openai_compatible_cached_prompt_and_reasoning_count_once() {
     assert!(!store.record_usage_request(&row).unwrap());
     let stored = store.usage_request(&row.request_key).unwrap().unwrap();
     assert!(
-        stored.raw_usage.as_deref().unwrap().contains("x_vendor_extra"),
+        stored
+            .raw_usage
+            .as_deref()
+            .unwrap()
+            .contains("x_vendor_extra"),
         "unknown provider fields are preserved in the stored usage block"
     );
 
@@ -185,7 +189,10 @@ async fn u1_openai_compatible_cached_prompt_and_reasoning_count_once() {
     assert_eq!(model["output_tokens"], 200);
     assert_eq!(model["cache_read_tokens"], 600);
     assert_eq!(model["cache_write_tokens"], 0);
-    assert_eq!(model["reasoning_tokens"], 50, "reasoning is a subset of output");
+    assert_eq!(
+        model["reasoning_tokens"], 50,
+        "reasoning is a subset of output"
+    );
     assert_eq!(model["unknown_tokens"].as_u64().unwrap_or(0), 0);
     assert!((cache_hit(&model) - 0.6).abs() < 1e-9);
     assert_eq!(engine_tokens(&engine_of(&report, "pi")), 1200);
@@ -196,6 +203,10 @@ async fn u1_openai_compatible_cached_prompt_and_reasoning_count_once() {
     assert_eq!(row["total_tokens"], 1200);
     assert_eq!(row["input_tokens"], 400);
     assert_eq!(row["cache_read_tokens"], 600);
+    assert!(
+        row["cache_write_tokens"].is_null(),
+        "unreported cache write stays null, not 0"
+    );
     assert_eq!(row["reasoning_tokens"], 50);
     assert_eq!(row["attempt"], 0);
     assert_eq!(row["billable"], true);
@@ -233,7 +244,11 @@ async fn u2_anthropic_cache_write_breakdown_is_not_charged_twice() {
     assert_eq!(parsed.tokens.input, Some(300));
     assert_eq!(parsed.tokens.output, Some(200));
     assert_eq!(parsed.tokens.cache_read, Some(600));
-    assert_eq!(parsed.tokens.cache_write, Some(100), "5m + 1h is a breakdown of 100, not 200");
+    assert_eq!(
+        parsed.tokens.cache_write,
+        Some(100),
+        "5m + 1h is a breakdown of 100, not 200"
+    );
     assert_eq!(parsed.tokens.effective_input(), Some(1000));
     assert!((parsed.tokens.cache_hit().unwrap() - 0.6).abs() < 1e-9);
 
@@ -244,7 +259,11 @@ async fn u2_anthropic_cache_write_breakdown_is_not_charged_twice() {
     assert!(store.record_usage_request(&row).unwrap());
     let stored = store.usage_request(&row.request_key).unwrap().unwrap();
     assert!(
-        stored.raw_usage.as_deref().unwrap().contains("ephemeral_5m_input_tokens"),
+        stored
+            .raw_usage
+            .as_deref()
+            .unwrap()
+            .contains("ephemeral_5m_input_tokens"),
         "the write-duration breakdown is kept as evidence, not charged again"
     );
 
@@ -308,7 +327,10 @@ async fn u3_deepseek_hit_and_miss_split_and_absent_hit_counter_unknown() {
     assert_eq!(model["input_tokens"], 250);
     assert_eq!(model["cache_read_tokens"], 750);
     assert_eq!(model["output_tokens"], 400, "200 + 200");
-    assert_eq!(model["unknown_tokens"], 1000, "the second prompt's split is unknown");
+    assert_eq!(
+        model["unknown_tokens"], 1000,
+        "the second prompt's split is unknown"
+    );
     assert_eq!(engine_tokens(&engine_of(&report, "deepseek")), 2400);
 
     let page = service.json("/api/usage/requests").await;
@@ -317,8 +339,14 @@ async fn u3_deepseek_hit_and_miss_split_and_absent_hit_counter_unknown() {
     assert_eq!(known["input_tokens"], 250);
     assert_eq!(known["total_tokens"], 1200);
     let missing = row_of(&page, "ds-unknown");
-    assert!(missing["cache_read_tokens"].is_null(), "absent is not zero: {missing}");
-    assert!(missing["input_tokens"].is_null(), "absent is not zero: {missing}");
+    assert!(
+        missing["cache_read_tokens"].is_null(),
+        "absent is not zero: {missing}"
+    );
+    assert!(
+        missing["input_tokens"].is_null(),
+        "absent is not zero: {missing}"
+    );
     assert_eq!(missing["prompt_tokens"], 1000);
     assert_eq!(missing["total_tokens"], 1200);
     assert_eq!(missing["pricing_source"], "unpriced");
@@ -334,7 +362,12 @@ async fn u4_cumulative_snapshots_new_attempt_and_context_reading() {
             "total": { "totalTokens": total },
             "modelContextWindow": 200000
         });
-        let mut id = identity("codex", "codex", "", &format!("2026-12-10T01:00:0{sequence}Z"));
+        let mut id = identity(
+            "codex",
+            "codex",
+            "",
+            &format!("2026-12-10T01:00:0{sequence}Z"),
+        );
         id.session = Some("sess-1".into());
         id.sequence = sequence as u32;
         id.model = Some("gpt-5-codex".into());
@@ -372,7 +405,11 @@ async fn u4_cumulative_snapshots_new_attempt_and_context_reading() {
 
     let report = service.json("/api/usage").await;
     let engine = engine_of(&report, "codex");
-    assert_eq!(engine_tokens(&engine), 160, "140 snapshot + 20 attempt; context adds 0");
+    assert_eq!(
+        engine_tokens(&engine),
+        160,
+        "140 snapshot + 20 attempt; context adds 0"
+    );
 
     let page = service.json("/api/usage/requests").await;
     assert_eq!(page["total"], 3);
@@ -409,11 +446,14 @@ async fn u4_cumulative_snapshots_new_attempt_and_context_reading() {
         .await;
     assert_eq!(second["requests"].as_array().unwrap().len(), 1);
     assert_ne!(
-        first["requests"][0]["id"],
-        second["requests"][0]["id"],
+        first["requests"][0]["id"], second["requests"][0]["id"],
         "the second page does not repeat the first page's row"
     );
-    let bad = service.get("/api/usage/requests?before=abc").send().await.unwrap();
+    let bad = service
+        .get("/api/usage/requests?before=abc")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(bad.status(), 400);
     assert_eq!(bad.json::<Value>().await.unwrap()["code"], "invalid_input");
 }
@@ -453,7 +493,11 @@ async fn u5_two_accounts_dedupe_imported_history_and_keep_models() {
 
     let report = service.json("/api/usage").await;
     let engine = engine_of(&report, "claude");
-    assert_eq!(engine_tokens(&engine), 1000, "600 + 400, not 600 + 600 + 400");
+    assert_eq!(
+        engine_tokens(&engine),
+        1000,
+        "600 + 400, not 600 + 600 + 400"
+    );
     let accounts = engine["accounts"].as_array().unwrap();
     assert_eq!(accounts.len(), 2, "separate account rows: {engine}");
     let work_row = accounts
@@ -494,27 +538,50 @@ async fn u6_parent_worker_inclusion_counts_once_and_unreconciled_stays_visible()
     parent_id.model = Some("claude-sonnet-4-5".into());
     parent_id.overlap = Some("includes_children".into());
     let parent_key = request_key(&parent_id);
-    assert!(record(&store, &parent_id, Provider::Anthropic, &json!({
-        "input_tokens": 1000,
-        "output_tokens": 0,
-        "model": "claude-sonnet-4-5"
-    })));
+    assert!(record(
+        &store,
+        &parent_id,
+        Provider::Anthropic,
+        &json!({
+            "input_tokens": 1000,
+            "output_tokens": 0,
+            "model": "claude-sonnet-4-5"
+        })
+    ));
 
-    let mut worker_id = identity("claude", "claude-work", "worker-u6", &"2026-12-10T01:00:01Z");
+    let mut worker_id = identity(
+        "claude",
+        "claude-work",
+        "worker-u6",
+        &"2026-12-10T01:00:01Z",
+    );
     worker_id.model = Some("claude-sonnet-4-5".into());
     worker_id.parent_key = Some(parent_key.clone());
     worker_id.overlap = Some("included_in_parent".into());
-    assert!(record(&store, &worker_id, Provider::Anthropic, &json!({
-        "input_tokens": 300,
-        "output_tokens": 0,
-        "model": "claude-sonnet-4-5"
-    })));
+    assert!(record(
+        &store,
+        &worker_id,
+        Provider::Anthropic,
+        &json!({
+            "input_tokens": 300,
+            "output_tokens": 0,
+            "model": "claude-sonnet-4-5"
+        })
+    ));
 
     let report = service.json("/api/usage").await;
     let engine = engine_of(&report, "claude");
-    assert_eq!(engine_tokens(&engine), 1000, "parent total already includes the worker");
+    assert_eq!(
+        engine_tokens(&engine),
+        1000,
+        "parent total already includes the worker"
+    );
     let contributions = engine["contributions"].as_array().unwrap();
-    assert_eq!(contributions.len(), 1, "the worker contribution is shown once: {engine}");
+    assert_eq!(
+        contributions.len(),
+        1,
+        "the worker contribution is shown once: {engine}"
+    );
     assert_eq!(contributions[0]["tokens"], 300);
     assert_eq!(contributions[0]["relation"], "included_in_parent");
     assert_eq!(contributions[0]["parent_key"], parent_key);
@@ -528,18 +595,32 @@ async fn u6_parent_worker_inclusion_counts_once_and_unreconciled_stays_visible()
     );
 
     // Without explicit evidence, overlap stays unreconciled: both sides stay visible/counted.
-    let mut unreconciled_id = identity("claude", "claude-work", "worker-u6b", &"2026-12-10T01:00:02Z");
+    let mut unreconciled_id = identity(
+        "claude",
+        "claude-work",
+        "worker-u6b",
+        &"2026-12-10T01:00:02Z",
+    );
     unreconciled_id.model = Some("claude-sonnet-4-5".into());
     unreconciled_id.parent_key = Some(parent_key.clone());
     unreconciled_id.overlap = Some("unreconciled".into());
-    assert!(record(&store, &unreconciled_id, Provider::Anthropic, &json!({
-        "input_tokens": 50,
-        "output_tokens": 0,
-        "model": "claude-sonnet-4-5"
-    })));
+    assert!(record(
+        &store,
+        &unreconciled_id,
+        Provider::Anthropic,
+        &json!({
+            "input_tokens": 50,
+            "output_tokens": 0,
+            "model": "claude-sonnet-4-5"
+        })
+    ));
     let report = service.json("/api/usage").await;
     let engine = engine_of(&report, "claude");
-    assert_eq!(engine_tokens(&engine), 1050, "unreconciled overlap is not silently merged");
+    assert_eq!(
+        engine_tokens(&engine),
+        1050,
+        "unreconciled overlap is not silently merged"
+    );
     assert!(
         engine["coverage"]
             .as_array()
@@ -602,7 +683,10 @@ async fn u7_rate_card_estimate_reported_cost_replacement_and_separate_account_bi
     let report = service.json("/api/usage").await;
     let model = model_of(&report, "pi", "gpt-5-mini");
     assert_close(&model["estimated_cost"], 0.0022, "rate-card estimate");
-    assert!(model["reported_cost"].is_null(), "no provider-reported charge yet");
+    assert!(
+        model["reported_cost"].is_null(),
+        "no provider-reported charge yet"
+    );
     assert_eq!(model["pricing_source"], "rate_card");
     assert_eq!(model["cost_currency"], "USD");
     assert_eq!(model["rate_version"], "undated");
@@ -630,11 +714,17 @@ async fn u7_rate_card_estimate_reported_cost_replacement_and_separate_account_bi
 
     let report = service.json("/api/usage").await;
     let model = model_of(&report, "pi", "gpt-5-mini");
-    assert!(model["estimated_cost"].is_null(), "reported cost replaces the estimate: {model}");
+    assert!(
+        model["estimated_cost"].is_null(),
+        "reported cost replaces the estimate: {model}"
+    );
     assert_close(&model["reported_cost"], 0.0020, "reported charge");
     assert_eq!(model["pricing_source"], "reported");
     assert_eq!(model["reported_currency"], "USD");
-    assert_eq!(model["input_tokens"], 400, "the replacement does not double the tokens");
+    assert_eq!(
+        model["input_tokens"], 400,
+        "the replacement does not double the tokens"
+    );
     assert_eq!(engine_tokens(&engine_of(&report, "pi")), 1200);
 
     let page = service.json("/api/usage/requests").await;
@@ -667,11 +757,24 @@ async fn u7_rate_card_estimate_reported_cost_replacement_and_separate_account_bi
     store.record_billed_events(&events).unwrap();
     let report = service.json("/api/usage").await;
     let cursor = engine_of(&report, "cursor");
-    assert_eq!(cursor["billed_cents"], 500, "account billing stays its own reading");
-    assert!(cursor["estimated_cost"].is_null(), "billed cents are not an estimate");
-    assert!(cursor["reported_cost"].is_null(), "billed cents are not a request-reported cost");
+    assert_eq!(
+        cursor["billed_cents"], 500,
+        "account billing stays its own reading"
+    );
+    assert!(
+        cursor["estimated_cost"].is_null(),
+        "billed cents are not an estimate"
+    );
+    assert!(
+        cursor["reported_cost"].is_null(),
+        "billed cents are not a request-reported cost"
+    );
     let pi = engine_of(&report, "pi");
-    assert_close(&pi["reported_cost"], 0.0020, "the local estimate/report is unchanged");
+    assert_close(
+        &pi["reported_cost"],
+        0.0020,
+        "the local estimate/report is unchanged",
+    );
 }
 
 /// A changed price sheet: each request day uses the latest rate effective on or before it,
@@ -716,13 +819,28 @@ async fn changed_price_sheet_keeps_older_days_on_their_own_rate() {
     }
     let report = service.json("/api/usage").await;
     let model = model_of(&report, "pi", "m-date");
-    assert_close(&model["estimated_cost"], 0.03, "0.01 on the old rate + 0.02 on the new rate");
+    assert_close(
+        &model["estimated_cost"],
+        0.03,
+        "0.01 on the old rate + 0.02 on the new rate",
+    );
     assert_eq!(model["pricing_source"], "rate_card");
-    assert!(model["rate_version"].is_null(), "mixed rate versions are not one version");
+    assert!(
+        model["rate_version"].is_null(),
+        "mixed rate versions are not one version"
+    );
     let page = service.json("/api/usage/requests").await;
-    assert_close(&row_of(&page, "old-day")["estimated_cost"], 0.01, "old rate");
+    assert_close(
+        &row_of(&page, "old-day")["estimated_cost"],
+        0.01,
+        "old rate",
+    );
     assert_eq!(row_of(&page, "old-day")["rate_version"], "2026-12-01");
-    assert_close(&row_of(&page, "new-day")["estimated_cost"], 0.02, "new rate");
+    assert_close(
+        &row_of(&page, "new-day")["estimated_cost"],
+        0.02,
+        "new rate",
+    );
     assert_eq!(row_of(&page, "new-day")["rate_version"], "2026-12-10");
 }
 
@@ -820,13 +938,22 @@ async fn currencies_stay_separate_and_zero_charge_differs_from_unpriced() {
     }
     let report = service.json("/api/usage").await;
     let engine = engine_of(&report, "pi");
-    assert!(engine["estimated_cost"].is_null(), "USD and EUR are not added: {engine}");
+    assert!(
+        engine["estimated_cost"].is_null(),
+        "USD and EUR are not added: {engine}"
+    );
     assert!(engine["cost_currency"].is_null());
     let currencies = engine["costs_by_currency"].as_array().unwrap();
     assert_eq!(currencies.len(), 2, "one row per currency: {engine}");
-    let eur = currencies.iter().find(|row| row["currency"] == "EUR").unwrap();
+    let eur = currencies
+        .iter()
+        .find(|row| row["currency"] == "EUR")
+        .unwrap();
     assert_close(&eur["estimated_cost"], 2.0, "EUR estimate");
-    let usd = currencies.iter().find(|row| row["currency"] == "USD").unwrap();
+    let usd = currencies
+        .iter()
+        .find(|row| row["currency"] == "USD")
+        .unwrap();
     assert_close(&usd["estimated_cost"], 2.0, "USD estimate");
     assert_eq!(model_of(&report, "pi", "eur-model")["cost_currency"], "EUR");
 
@@ -857,11 +984,18 @@ async fn currencies_stay_separate_and_zero_charge_differs_from_unpriced() {
     assert_eq!(free["unpriced_tokens"], 0);
     let missing = model_of(&report, "pi", "unknown-model");
     assert_eq!(missing["pricing_source"], "unpriced");
-    assert!(missing["reported_cost"].is_null(), "missing price is not a zero charge");
+    assert!(
+        missing["reported_cost"].is_null(),
+        "missing price is not a zero charge"
+    );
     assert!(missing["estimated_cost"].is_null());
     assert_eq!(missing["unpriced_tokens"], 100);
     let page = service.json("/api/usage/requests").await;
-    assert_close(&row_of(&page, "free")["reported_cost"], 0.0, "zero reported");
+    assert_close(
+        &row_of(&page, "free")["reported_cost"],
+        0.0,
+        "zero reported",
+    );
     assert_eq!(row_of(&page, "free")["pricing_source"], "reported");
     assert_eq!(row_of(&page, "missing")["pricing_source"], "unpriced");
 }
@@ -871,7 +1005,10 @@ async fn currencies_stay_separate_and_zero_charge_differs_from_unpriced() {
 #[test]
 fn timezone_rollover_and_interrupted_streams_are_not_zero_or_lost() {
     // 00:30 at +11:00 is still the previous UTC day.
-    assert_eq!(utc_day("2026-12-11T00:30:00+11:00").as_deref(), Some("2026-12-10"));
+    assert_eq!(
+        utc_day("2026-12-11T00:30:00+11:00").as_deref(),
+        Some("2026-12-10")
+    );
     let mut id = identity("claude", "claude-work", "tz-1", "2026-12-11T00:30:00+11:00");
     id.day = String::new();
     let parsed = parse_usage(
@@ -893,7 +1030,9 @@ fn timezone_rollover_and_interrupted_streams_are_not_zero_or_lost() {
             "output_tokens": 1
         } }
     })));
-    let interrupted = stream.finish().expect("supplied usage survives an interrupted stream");
+    let interrupted = stream
+        .finish()
+        .expect("supplied usage survives an interrupted stream");
     assert_eq!(interrupted.tokens.input, Some(120));
     assert_eq!(interrupted.tokens.cache_read, Some(40));
     assert_eq!(interrupted.tokens.total(), Some(161));
@@ -905,7 +1044,9 @@ fn timezone_rollover_and_interrupted_streams_are_not_zero_or_lost() {
         "error": { "type": "overloaded_error" },
         "usage": { "input_tokens": 100, "output_tokens": 10 }
     })));
-    let kept = failed.finish().expect("failure usage is preserved when supplied");
+    let kept = failed
+        .finish()
+        .expect("failure usage is preserved when supplied");
     assert_eq!(kept.tokens.total(), Some(110));
 
     // A stream with no usage at all is unknown, never a zero-token request.
@@ -931,13 +1072,20 @@ async fn older_history_is_kept_and_visibly_incomplete() {
 
     let report = service.json("/api/usage").await;
     let engine = engine_of(&report, "claude");
-    assert_eq!(engine_tokens(&engine), 1200, "aggregate history is preserved");
+    assert_eq!(
+        engine_tokens(&engine),
+        1200,
+        "aggregate history is preserved"
+    );
     assert!(
         engine["coverage"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|note| note.as_str().unwrap().contains("Local history is aggregated")),
+            .any(|note| note
+                .as_str()
+                .unwrap()
+                .contains("Local history is aggregated")),
         "older aggregate history is labelled partial: {engine}"
     );
     let page = service.json("/api/usage/requests").await;
@@ -950,11 +1098,16 @@ async fn older_history_is_kept_and_visibly_incomplete() {
     // A new request-level row is added without rewriting the older aggregate.
     let mut id = identity("claude", "claude", "after-upgrade", "2026-12-10T01:00:00Z");
     id.model = Some("claude-sonnet-4-5".into());
-    assert!(record(&store, &id, Provider::Anthropic, &json!({
-        "input_tokens": 100,
-        "output_tokens": 0,
-        "model": "claude-sonnet-4-5"
-    })));
+    assert!(record(
+        &store,
+        &id,
+        Provider::Anthropic,
+        &json!({
+            "input_tokens": 100,
+            "output_tokens": 0,
+            "model": "claude-sonnet-4-5"
+        })
+    ));
     let report = service.json("/api/usage").await;
     let engine = engine_of(&report, "claude");
     assert_eq!(engine_tokens(&engine), 1300);

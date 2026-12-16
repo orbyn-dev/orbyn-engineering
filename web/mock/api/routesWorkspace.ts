@@ -7,6 +7,7 @@ import { providerList } from "../providers.ts";
 import { providerMatrix, providerReadiness } from "../providerWorkspace.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
+import { capabilityMatrix, readinessFor } from "./readiness.ts";
 
 export function handleWorkspaceRoutes(
   ctx: MockContext,
@@ -362,6 +363,11 @@ export function handleWorkspaceRoutes(
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
           return { status: 200, body: { ...listing, models: [...listed, ...custom] } };
+        }
+        if (seg[2] === "capabilities" && seg.length === 3) return { status: 200, body: capabilityMatrix(ctx.engines) };
+        if (seg[3] === "readiness") {
+          const engine = ctx.engines.find((entry) => entry.id === seg[2]);
+          return engine ? { status: 200, body: readinessFor(engine, ctx.now()) } : err(404, "not_found", "Engine not found.");
         }
         return { status: 200, body: ctx.engines };
       case "PUT /api/engines":

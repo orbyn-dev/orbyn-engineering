@@ -488,7 +488,11 @@ One readiness record is shared by Crew setup and every chat picker for an execut
 profile, account and host. It orders five stages: runtime installed, runtime reachable,
 authenticated, model available and session startable. The first stage that is not ready is
 the first failing step, with the recovery actions that apply there. Locate executable is
-offered only for external runtimes; a bundled runtime offers Repair. Session startable
+offered only for external runtimes; a bundled runtime offers Repair. Repair for a bundled
+runtime is the app's own update or reinstall path: the signed Orbyn package carries the
+runtime and replaces it, so Repair never runs an engine installer, looks on PATH or opens
+a vendor page. The failing stage's detail keeps the backend's plain-language repair text
+(missing, damaged or incompatible runtime). Session startable
 stays Unknown until a real session probe ran: installation, a saved provider name or a
 model list never claims it. Readiness reads the existing status and model list and sends
 no prompt, so discovery spends no paid model traffic. A ledger keeps one probe in flight
@@ -3547,6 +3551,23 @@ advancing `Reviewing -> Verifying -> Idle` once an independent Reviewer approves
 and verification passes; `CoSDirect` settles to `Idle` when the parent run finishes
 with no live bots, and saving a `Ready` profile transitions waiting `SetupGate`
 threads out to `Routing`.
+
+**Direct bot conversation.** A person can message one enabled bot directly in its
+own conversation with `POST /api/crew/threads/{id}/bots/{bot_id}/messages` (`Person`, local only),
+separate from the historical child transcript and the parent Chief composer. The command
+re-reads the parent thread, its project, the bot's enabled roster entry and the Ready profile,
+honours the chosen action exactly (`send`, `queue`, `steer` or `continue`) and never routes to
+the Chief or another bot. `send`/`queue` enqueue through the bot drain without a Chief
+inference turn or wake; `steer` injects into the confirmed running attempt and is declined when
+the bot is not accepting one; `continue` resumes a paused session explicitly or reuses an
+eligible persisted session. One durable message id is kept per `(thread, bot, client id)`;
+retries replay it and only a declined record may be retried. Its state moves from `queued` to
+`accepted` when the bot slot is granted and `delivered` when the worker run is admitted, or to
+`declined`/`uncertain` with a reason from the real refusal; `crew_direct_messages` stores the
+identity, target and state but never the message text. Attachments and task-specific replies
+are declined explicitly until the bot prompt can carry them, and the command accepts no
+permission, model or lease override. `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
+reads the newest 100 records; viewing history launches nothing.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`

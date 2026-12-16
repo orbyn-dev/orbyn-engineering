@@ -3,8 +3,8 @@
 use orbyn_contracts::{ServerSettings, UsageRequestPage, UsageRequestRow};
 use serde_json::Value;
 
-use super::provider_usage::{CanonicalTokens, ParsedUsage, Provider, parse_usage};
 use super::pricing::{self, DEFAULT_CURRENCY};
+use super::provider_usage::{CanonicalTokens, ParsedUsage, Provider, parse_usage};
 use super::summarize::{Entry, period_start, resolve_model};
 use super::{Tokens, UsageCenter};
 use crate::error::{CoreError, Result};
@@ -86,21 +86,25 @@ pub fn request_key(identity: &RequestIdentity) -> String {
         ),
         None => format!(
             "{}:{}:{}:{}:s{}-a{}",
-            identity.harness, identity.account, scope, identity.at, identity.sequence, identity.attempt
+            identity.harness,
+            identity.account,
+            scope,
+            identity.at,
+            identity.sequence,
+            identity.attempt
         ),
     }
 }
 
 /// Canonical tokens from a parsed payload or a stored row.
 pub(super) fn canonical_tokens(row: &StoredUsageRequest) -> CanonicalTokens {
-    let total_only = if row.input_tokens.is_none()
-        && row.output_tokens.is_none()
-        && row.prompt_tokens.is_none()
-    {
-        row.total_tokens
-    } else {
-        None
-    };
+    let total_only =
+        if row.input_tokens.is_none() && row.output_tokens.is_none() && row.prompt_tokens.is_none()
+        {
+            row.total_tokens
+        } else {
+            None
+        };
     CanonicalTokens {
         input: row.input_tokens,
         output: row.output_tokens,
@@ -136,10 +140,22 @@ pub(super) fn row_tokens(row: &StoredUsageRequest) -> (Tokens, u64, u64) {
     }
     (
         Tokens {
-            input: if unknown > 0 { 0 } else { tokens.input.unwrap_or(0) },
+            input: if unknown > 0 {
+                0
+            } else {
+                tokens.input.unwrap_or(0)
+            },
             output,
-            cache_read: if unknown > 0 { 0 } else { tokens.cache_read.unwrap_or(0) },
-            cache_write: if unknown > 0 { 0 } else { tokens.cache_write.unwrap_or(0) },
+            cache_read: if unknown > 0 {
+                0
+            } else {
+                tokens.cache_read.unwrap_or(0)
+            },
+            cache_write: if unknown > 0 {
+                0
+            } else {
+                tokens.cache_write.unwrap_or(0)
+            },
         },
         unknown,
         tokens.reasoning.unwrap_or(0),
@@ -161,7 +177,8 @@ pub(super) fn price_row(
     row: &StoredUsageRequest,
 ) -> (pricing::RequestPrice, Option<String>) {
     let tokens = canonical_tokens(row);
-    let resolved_model = non_empty(row.model.as_deref()).map(|model| resolve_model(settings, model));
+    let resolved_model =
+        non_empty(row.model.as_deref()).map(|model| resolve_model(settings, model));
     let price = pricing::price_request(
         settings,
         &row.harness,
@@ -187,7 +204,10 @@ pub fn ledger_request_from_parsed(
     } else {
         identity.day.clone()
     };
-    let model = parsed.model.clone().or_else(|| non_empty(identity.model.as_deref()).map(str::to_owned));
+    let model = parsed
+        .model
+        .clone()
+        .or_else(|| non_empty(identity.model.as_deref()).map(str::to_owned));
     let tier = non_empty(identity.tier.as_deref())
         .map(str::to_owned)
         .unwrap_or_else(|| parsed.tier.clone());
@@ -270,7 +290,9 @@ pub fn ledger_request(
 /// contributes to measured totals.
 pub fn request_row(settings: &ServerSettings, row: &StoredUsageRequest) -> UsageRequestRow {
     let (price, resolved_model) = price_row(settings, row);
-    let reported_cost = row.reported_cost.filter(|cost| cost.is_finite() && *cost >= 0.0);
+    let reported_cost = row
+        .reported_cost
+        .filter(|cost| cost.is_finite() && *cost >= 0.0);
     let billable = row.operation == "billable"
         && !matches!(
             row.overlap.as_str(),
@@ -308,7 +330,8 @@ pub fn request_row(settings: &ServerSettings, row: &StoredUsageRequest) -> Usage
         semantics: row.semantics.clone(),
         operation: row.operation.clone(),
         reported_cost,
-        reported_currency: reported_cost.map(|_| currency_or_default(row.reported_currency.as_deref())),
+        reported_currency: reported_cost
+            .map(|_| currency_or_default(row.reported_currency.as_deref())),
         estimated_cost: price.estimated_cost,
         cost_currency: if price.estimated_cost.is_some() {
             price.cost_currency.clone()
@@ -327,7 +350,9 @@ pub fn request_row(settings: &ServerSettings, row: &StoredUsageRequest) -> Usage
 /// account, with unknown splits preserved.
 pub(super) fn ledger_entry(settings: &ServerSettings, row: &StoredUsageRequest) -> Entry {
     let (price, resolved_model) = price_row(settings, row);
-    let reported_cost = row.reported_cost.filter(|cost| cost.is_finite() && *cost >= 0.0);
+    let reported_cost = row
+        .reported_cost
+        .filter(|cost| cost.is_finite() && *cost >= 0.0);
     let (tokens, unknown, reasoning) = row_tokens(row);
     Entry {
         day: row.day.clone(),
@@ -337,7 +362,8 @@ pub(super) fn ledger_entry(settings: &ServerSettings, row: &StoredUsageRequest) 
         unknown,
         reasoning,
         reported_cost,
-        reported_currency: reported_cost.map(|_| currency_or_default(row.reported_currency.as_deref())),
+        reported_currency: reported_cost
+            .map(|_| currency_or_default(row.reported_currency.as_deref())),
         priced: true,
         estimated_cost: price.estimated_cost,
         estimated_currency: if price.estimated_cost.is_some() {
@@ -366,12 +392,13 @@ impl UsageCenter {
         let rows = store.effective_usage_requests(since.as_deref())?;
         let limit = limit.unwrap_or(100).clamp(1, 500) as usize;
         let total = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-        let mut mapped: Vec<UsageRequestRow> = rows
-            .iter()
-            .map(|row| request_row(settings, row))
-            .collect();
+        let mut mapped: Vec<UsageRequestRow> =
+            rows.iter().map(|row| request_row(settings, row)).collect();
         let mut coverage: Vec<String> = Vec::new();
-        let context = mapped.iter().filter(|row| row.operation == "context").count();
+        let context = mapped
+            .iter()
+            .filter(|row| row.operation == "context")
+            .count();
         if context > 0 {
             coverage.push(format!(
                 "{context} context-occupancy readings are listed for reference and never add billable tokens."

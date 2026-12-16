@@ -444,6 +444,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages",
+        "core crew_send_direct_bot_message: Preview, person transport, fresh parent/project/roster/Ready checks, one durable message id per client id, explicit action only, no Chief turn or wake, no permission/model/lease override; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/bots/{bot_id}/stop",
         "core crew_stop_thread_bot: Preview, person transport, stops only the targeted bot's worker run and pauses/settles its drain slot; local only",
     ),

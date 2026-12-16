@@ -7,9 +7,9 @@
 
 use rusqlite::{OptionalExtension, params};
 
+use crate::Store;
 use crate::error::{CoreError, Result};
 use crate::util::now;
-use crate::Store;
 
 /// A request-level usage event to record. Missing splits stay `None` (unknown), never zero.
 #[derive(Clone, Debug)]
@@ -206,7 +206,9 @@ impl Store {
     /// the same request seen again in imported history).
     pub fn record_usage_request(&self, request: &NewUsageRequest) -> Result<bool> {
         if request.request_key.trim().is_empty() {
-            return Err(CoreError::Invalid("a usage request needs a request key".into()));
+            return Err(CoreError::Invalid(
+                "a usage request needs a request key".into(),
+            ));
         }
         if request.account.trim().is_empty() || request.harness.trim().is_empty() {
             return Err(CoreError::Invalid(
