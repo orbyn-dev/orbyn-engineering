@@ -21,24 +21,13 @@ use super::validate::{
     validate_library_tree, validate_published,
 };
 
+#[derive(Default)]
 struct State {
     generation: u64,
     current: Option<SkillLibraryCurrent>,
     previous_roots: BTreeMap<u64, PathBuf>,
     previous_revisions: BTreeMap<u64, String>,
     active_staging: BTreeSet<String>,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            generation: 0,
-            current: None,
-            previous_roots: BTreeMap::new(),
-            previous_revisions: BTreeMap::new(),
-            active_staging: BTreeSet::new(),
-        }
-    }
 }
 
 struct InFlight {

@@ -33,7 +33,7 @@ import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard"
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { SessionPanel } from "./crew/session/SessionPanel";
 import { ChiefPlanDock, ChiefStats } from "./crew/todos/ChiefPlanDock";
-import { CrewQuoteContext, liveBotTarget } from "./crew/direct/quoteContext";
+import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct/quoteContext";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { EarlierMessages } from "./earlier/EarlierMessages";
@@ -136,6 +136,23 @@ export function ThreadView({ id }: { id: string }) {
       openBotTab: botPanelTabs.openBotTab,
     };
   }, [id, thread?.project_id, crewChannel.bots, botPanelTabs.activeBotId, botPanelTabs.openBotTab, focusedBot]);
+  // Built from the chosen bot's own fields so a bots poll never hands message rows a fresh action.
+  const quoteProjectId = crewQuote.projectId;
+  const quoteThreadId = crewQuote.threadId;
+  const quoteBotId = crewQuote.chosenBot?.botId;
+  const quoteBotName = crewQuote.chosenBot?.botName;
+  const quoteBotAvailable = crewQuote.chosenBot?.available;
+  const quoteToBot = useMemo(
+    () =>
+      quoteToBotAction(
+        quoteProjectId,
+        quoteThreadId,
+        quoteBotId && quoteBotName !== undefined && quoteBotAvailable !== undefined
+          ? { botId: quoteBotId, botName: quoteBotName, available: quoteBotAvailable }
+          : null,
+      ),
+    [quoteProjectId, quoteThreadId, quoteBotId, quoteBotName, quoteBotAvailable],
+  );
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
 
@@ -293,6 +310,7 @@ export function ThreadView({ id }: { id: string }) {
             <CrewQuoteContext.Provider value={crewQuote}>
             <Transcript
               statusInFooter
+              quoteToBot={quoteToBot}
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
               active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}

@@ -1,6 +1,7 @@
 import { PreparationRetryButton, ResendButton } from "../banners/ThreadBanners";
 import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
+import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { isHistoricalRecord } from "../crew/AskChief";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { failureWantsResend } from "../prompts/runFailures";
@@ -68,7 +69,7 @@ function SteerMark({ state }: { state: NonNullable<MessageItem["steer"]> }) {
   );
 }
 
-function Message({ item, live }: { item: MessageItem; live: boolean }) {
+function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean; quoteToBot?: CrewQuoteAction }) {
   if (item.role === "user") {
     return (
       <div className="msg-user" data-minimap={item.key} data-message-key={item.key}>
@@ -93,7 +94,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <Markdown text={item.text} />
       )}
       {item.done ? (
-        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} />
+        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} quoteToBot={quoteToBot} />
       ) : live ? (
         <div className="msg-streaming" aria-hidden><span className="caret" /></div>
       ) : null}
@@ -542,7 +543,7 @@ function foldTools(entries: readonly TimelineEntry[]): WorkItem[] {
   );
 }
 
-export function TimelineRow({ entry, live, tools }: { entry: TimelineEntry; live: boolean; tools: ToolItem[] }) {
+export function TimelineRow({ entry, live, tools, quoteToBot }: { entry: TimelineEntry; live: boolean; tools: ToolItem[]; quoteToBot?: CrewQuoteAction }) {
   switch (entry.kind) {
     case "work":
       return <WorkGroupView group={entry} live={live} />;
@@ -551,18 +552,18 @@ export function TimelineRow({ entry, live, tools }: { entry: TimelineEntry; live
     case "working":
       return <Working row={entry} tools={tools} />;
     default:
-      return <ThreadItemView item={entry} live={live} />;
+      return <ThreadItemView item={entry} live={live} quoteToBot={quoteToBot} />;
   }
 }
 
-function ItemView({ item, live }: { item: Exclude<TimelineEntry, WorkGroup | TurnFold | WorkingRow>; live: boolean }) {
+function ItemView({ item, live, quoteToBot }: { item: Exclude<TimelineEntry, WorkGroup | TurnFold | WorkingRow>; live: boolean; quoteToBot?: CrewQuoteAction }) {
   switch (item.kind) {
     case "message":
       // What a message's Markdown and plan card remember is keyed by the message, so two messages
       // with the same <details> summary, or a revised plan, never share a state.
       return (
         <OpenStatePrefix value={item.key}>
-          <Message item={item} live={live} />
+          <Message item={item} live={live} quoteToBot={quoteToBot} />
         </OpenStatePrefix>
       );
     case "approval":

@@ -1,4 +1,4 @@
-import type { ProjectFileView, PullDetailsResponse, UpdateThread, UsageReport } from "../../src/api/types.ts";
+import type { ProjectFileView, PullDetailsResponse, UpdateThread, UsageReport, UsageRequestPage } from "../../src/api/types.ts";
 import type { ModelInfo } from "../../src/generated/ModelInfo.ts";
 import type { AntigravityAuthMethod } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
 import * as fixtures from "../fixtures.ts";
@@ -24,6 +24,17 @@ function withReportedUsage(ctx: MockContext, report: UsageReport): UsageReport {
           models: engine.models.map((model) => ({ ...model, reported_cost: 2.1, reported_currency: "USD", cost_currency: "USD", pricing_source: "reported" })),
         }
       : engine),
+  };
+}
+
+/** providers-usage-reported: the Codex request rows carry the same provider charge as the report. */
+function withReportedUsageRequests(ctx: MockContext, page: UsageRequestPage): UsageRequestPage {
+  if (ctx.scenario !== "providers-usage-reported") return page;
+  return {
+    ...page,
+    requests: page.requests.map((row) => row.harness === "codex"
+      ? { ...row, reported_cost: 2.1, reported_currency: "USD", estimated_cost: null, cost_currency: "USD", pricing_source: "reported" }
+      : row),
   };
 }
 
@@ -185,6 +196,22 @@ export function handleWorkspaceRoutes(
       }
       case "GET /api/usage": {
         if (seg[2] === "scan") return { status: 200, body: { running: false, engines: [] } };
+        if (seg[2] === "requests" && seg.length === 3) {
+          const rawDays = query.get("days");
+          const days = rawDays === null ? null : Number(rawDays);
+          if (days !== null && (!Number.isInteger(days) || days < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
+          const before = query.get("before");
+          if (before !== null && !Number.isFinite(Number(before))) return err(400, "invalid_input", "`before` must be a number.");
+          return { status: 200, body: withReportedUsageRequests(ctx, fixtures.usageRequestPage(days, ctx.now())) };
+        }
+        if (seg[2] === "sessions" && seg.length === 3) {
+          const rawDays = query.get("days");
+          if (rawDays !== null && (!Number.isInteger(Number(rawDays)) || Number(rawDays) < 1)) return err(400, "invalid_input", "`days` must be a positive number.");
+          return { status: 200, body: fixtures.usageSessionPage(query.get("thread"), ctx.now()) };
+        }
+        // Unknown usage sub-paths must not fall through to the report: that served a 200 report
+        // where /api/usage/requests and /api/usage/sessions expect their own page shapes.
+        if (seg.length > 2) return err(404, "not_found", `No mock for GET /${seg.join("/")}.`);
         const deviceParam = query.get("device") ?? "all";
         const report = fixtures.usageReportForDevice(deviceParam, ctx.now());
         return report ? { status: 200, body: withReportedUsage(ctx, report) } : err(404, "not_found", "Computer not found.");

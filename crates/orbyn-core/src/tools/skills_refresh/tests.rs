@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::Notify;
 
+use super::fetch::SkillLibraryFetcher;
 use super::types::{CURRENT_FILE, REVISIONS_DIR, STAGING_PREFIX};
 use super::validate::{self, MANIFEST_NAME};
 use super::*;
@@ -144,6 +144,12 @@ async fn a_pinned_directory_refresh_publishes_once_and_reuses_the_validated_revi
     assert_eq!(again.generation, 1);
     assert_eq!(revision_dirs(&dir), ["rev-1"]);
     assert_eq!(store.generation(), 1);
+
+    // A reopened cache re-validates the manifest and files before trusting the pointer.
+    let reopened = SkillLibraryStore::open(&data(&dir));
+    assert_eq!(reopened.current().unwrap().revision, "rev-1");
+    assert_eq!(reopened.current_root(), store.current_root());
+    assert_eq!(reopened.generation(), 1);
 }
 
 #[tokio::test]
@@ -172,7 +178,10 @@ async fn concurrent_refreshes_of_one_revision_share_one_fetch_and_one_publicatio
                 .await
         })
     };
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // The second caller joins the in-flight refresh synchronously before its first await; on this
+    // current-thread runtime two yields let it reach that wait before the fetch is released.
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
     fetcher.release.notify_waiters();
     let (one, two) = tokio::join!(one, two);
     let one = one.unwrap().unwrap();
