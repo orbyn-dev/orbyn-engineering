@@ -77,7 +77,7 @@ impl Core {
             let Some(model) = catalog.models.iter().find(|m| m.id == target.model) else {
                 continue;
             };
-            if catalog.fallback.is_some()
+            if catalog.fallback
                 || target.effort.as_ref().is_some_and(|e| {
                     !model
                         .options
