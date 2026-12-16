@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { todoSummary } from "../todos/ToDoDock";
 import { formatCount, shortClock, workerGroupLabel } from "./sessionFormat";
 import type { WorkerRow } from "./sessionRows";
 
@@ -61,15 +62,43 @@ export function WorkerSection({
         <div className="crew-sp-detail-card" role="note" aria-label={"Details for " + focused.name}>
           <b>{focused.name}</b>
           <small>
-            Permission mode: {focused.modeLabel ?? "Unknown"} · Elapsed: {focused.elapsed ?? "Unknown"} · Activity: {focused.activity}
+            {focused.attemptNumber !== null ? "Attempt " + focused.attemptNumber : "Attempt Unknown"}
+            {focused.attemptId ? " · " + focused.attemptId : ""}
+            {" · "}Permission mode: {focused.modeLabel ?? "Unknown"} · Elapsed: {focused.elapsed ?? "Unknown"}
+          </small>
+          <small>
+            Activity: {focused.activity}
+            {focused.taskTitle ? " · Task: " + focused.taskTitle : " · No shared task linked"}
           </small>
           <small>
             Attributable usage: {focused.tokens !== null ? formatCount(focused.tokens) + " tokens" : "Unknown"} · Context: {focused.contextPercent !== null ? focused.contextPercent + "%" : "Unknown"}
+            {" · "}
+            {focused.verifiedResult === true
+              ? "Verified for candidate " + (focused.candidateRevision ? focused.candidateRevision.slice(0, 7) : "Unknown")
+              : focused.verifiedResult === false
+                ? "Not verified for the current candidate"
+                : "Verification unknown for this worker"}
           </small>
           <small>
-            {focused.lastActivityAt ? "Last activity " + (shortClock(focused.lastActivityAt) ?? "Unknown") : "Last activity Unknown"}
-            {focused.taskTitle ? " · Task: " + focused.taskTitle : " · No shared task linked"}
+            {focused.lastKnownAt
+              ? "Last known " + (shortClock(focused.lastKnownAt) ?? "Unknown")
+              : focused.lastActivityAt
+                ? "Last activity " + (shortClock(focused.lastActivityAt) ?? "Unknown")
+                : "Last known Unknown"}
           </small>
+          {focused.plan.length > 0 ? (
+            <small>
+              Worker to-dos: {todoSummary(focused.plan)}
+              {focused.planRevision !== null ? " · revision " + focused.planRevision : ""}
+              {focused.planUpdatedAt ? " · updated " + (shortClock(focused.planUpdatedAt) ?? "Unknown") : ""}
+              {" · own plan only, never the Chief's checklist"}
+            </small>
+          ) : (
+            <small>Worker to-dos: none reported yet.</small>
+          )}
+          {focused.approvalId ? <small>Waiting on approval · {focused.approvalId}</small> : null}
+          {focused.questionId ? <small>Waiting on an answer · {focused.questionId}</small> : null}
+          {focused.failureEventId ? <small>Latest failure event · {focused.failureEventId}</small> : null}
           <small>
             Session cumulative tokens are the worker session's total, never the cost of one attempt. Other workers' usage stays Unknown.
           </small>

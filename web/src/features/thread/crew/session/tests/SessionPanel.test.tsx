@@ -310,4 +310,106 @@ describe("SessionPanel", () => {
     expect(await screen.findByText("Shared controls")).toBeInTheDocument();
     expect(screen.queryByLabelText("Shared task Shared controls")).toBeNull();
   });
+
+  it("renders the additive W5 fields: host/runtime/profile, worker attempt/plan/approval/failure/verified, task brief/scope/revision and job exit/output", async () => {
+    const baseView = sampleView();
+    const rich: ThreadSessionView = {
+      ...baseView,
+      goal_acceptance: "Escape closes the dialog and returns focus to the trigger.",
+      environment: {
+        ...baseView.environment,
+        goal_state: "active",
+        execution_host: "local_service",
+        execution_host_os: "macos",
+        runtime_engine: "claude",
+        runtime_name: "Claude Code",
+        runtime_version: "2.1.0",
+        runtime_tier: "native",
+        runtime_installed: true,
+        profile_kind: "native",
+      },
+      workers: [
+        worker({
+          bot_id: "U2", bot_name: "U2", role: "builder", worker_thread_id: "w2", group: "running", status_label: "Working",
+          last_activity_at: ago(1), task_id: "T1", attempt_id: "a2", attempt_number: 2,
+          elapsed_secs: 720 as unknown as bigint, context_percent: 51, cumulative_tokens: 5_800_000 as unknown as bigint,
+          plan: [
+            { text: "Read the dialog code", status: "completed" },
+            { text: "Add the focus trap", status: "in_progress" },
+            { text: "Run the fixture", status: "pending" },
+          ],
+          plan_revision: 4, plan_updated_at: ago(2), last_known_at: ago(1),
+          approval_id: "approval-1", failure_event_id: "w2:9", verified_result: true, candidate_revision: "e421c7abcdef",
+        }),
+        worker({
+          bot_id: "U3", bot_name: "U3", role: "reviewer", worker_thread_id: "w3", group: "attention", status_label: "Failed",
+          last_activity_at: ago(3), task_id: "T2", attempt_id: "a3", attempt_number: 1,
+          question_id: "question-1", failure_event_id: "w3:4", last_known_at: ago(4),
+        }),
+      ],
+      shared_tasks: [
+        task({
+          id: "T1", title: "Shared controls", state: "in_progress", owner_bot_id: "U2", owner_bot_name: "U2", verification: "pending",
+          brief: "Focus the dialog when it opens.", write_scope: ["src/features/settings/**"], planned_role: "builder",
+          planned_owner: "U2", task_revision: "rev-7", candidate_revision: "e421c7abcdef",
+          acceptance_checks: ["npm test -- keyboard", "npm run lint"],
+          attempts: [{ task_id: "a2", bot_id: "U2", bot_name: "U2", state: "running", started_at: ago(11.6), worker_thread_id: "w2", superseded: false, writer_head: "e421c7abcdef" }],
+        }),
+      ],
+      background_jobs: [
+        job({ task_id: "jf", title: "npm run build", state: "failed", elapsed_secs: 60 as unknown as bigint, exit_code: 1 as unknown as bigint, failure_reason: "type error in settings.ts", output_available: false }),
+      ],
+    };
+    installFetch((url) => (url === "/api/crew/threads/lead/session" ? new Response(JSON.stringify(rich), { status: 200 }) : null));
+    const user = userEvent.setup();
+    panel();
+    // Environment now carries host, runtime and profile, so no "unreported facts" note is needed.
+    expect(await screen.findByText("Local service · this Mac")).toBeInTheDocument();
+    expect(screen.getByText("Claude Code · 2.1.0 · native")).toBeInTheDocument();
+    expect(screen.getByText("Native engine profile")).toBeInTheDocument();
+    expect(screen.queryByText(/Unreported host, runtime or profile facts/)).toBeNull();
+
+    // Worker focus detail: attempt identity, worker plan, approval/failure/verification ids, last known.
+    const workers = screen.getByRole("region", { name: "Workers" });
+    const u2Row = within(workers).getAllByRole("listitem").find((row) => row.textContent?.includes("U2 · Builder"))!;
+    within(u2Row).getByRole("button").focus();
+    const u2Detail = await within(workers).findByRole("note", { name: /Details for U2 · Builder/ });
+    expect(u2Detail).toHaveTextContent("Attempt 2 · a2");
+    expect(u2Detail).toHaveTextContent("Elapsed: 12 min");
+    expect(u2Detail).toHaveTextContent("Worker to-dos: 1 complete · 1 in progress · 1 pending · revision 4");
+    expect(u2Detail).toHaveTextContent("Waiting on approval · approval-1");
+    expect(u2Detail).toHaveTextContent("Latest failure event · w2:9");
+    expect(u2Detail).toHaveTextContent("Verified for candidate e421c7a");
+    expect(u2Detail).toHaveTextContent("Last known");
+    const u3Row = within(workers).getAllByRole("listitem").find((row) => row.textContent?.includes("U3 · Reviewer"))!;
+    within(u3Row).getByRole("button").focus();
+    const u3Detail = await within(workers).findByRole("note", { name: /Details for U3 · Reviewer/ });
+    expect(u3Detail).toHaveTextContent("Attempt 1 · a3");
+    expect(u3Detail).toHaveTextContent("Waiting on an answer · question-1");
+    expect(u3Detail).toHaveTextContent("Latest failure event · w3:4");
+
+    // Task detail: task brief, write scope, planned role/owner, task revision, candidate, checks and goal acceptance.
+    const tasks = screen.getByRole("region", { name: "Shared tasks" });
+    await user.click(within(tasks).getByRole("button", { name: /Shared controls/ }));
+    const taskDetail = await within(tasks).findByLabelText("Shared task Shared controls");
+    expect(taskDetail).toHaveTextContent("Focus the dialog when it opens.");
+    expect(taskDetail).toHaveTextContent("Latest attempt brief");
+    expect(taskDetail).toHaveTextContent("src/features/settings/**");
+    expect(taskDetail).toHaveTextContent("builder");
+    expect(taskDetail).toHaveTextContent("rev-7");
+    expect(taskDetail).toHaveTextContent("Git candidate");
+    expect(taskDetail).toHaveTextContent("npm test -- keyboard");
+    expect(taskDetail).toHaveTextContent("npm run lint");
+    expect(taskDetail).toHaveTextContent("Goal acceptance: Escape closes the dialog and returns focus to the trigger.");
+    expect(taskDetail).toHaveTextContent("Project checks recorded on the goal: keyboard fixture");
+
+    // Job failure: exit code and reason collapsed; expansion is truthful that output is unavailable.
+    const jobs = screen.getByRole("region", { name: "Background jobs" });
+    const failedRow = within(jobs).getByRole("listitem");
+    expect(failedRow).toHaveTextContent("Failed · exit 1 · 1 min · type error in settings.ts");
+    expect(within(failedRow).getByRole("button", { name: "Show output" })).toBeInTheDocument();
+    await user.click(within(failedRow).getByRole("button", { name: "Show output" }));
+    expect(within(failedRow).getByText(/Output unavailable · the service recorded no output preview or log reference/)).toBeInTheDocument();
+    expect(within(failedRow).getByText(/Exit code 1/)).toBeInTheDocument();
+  });
 });

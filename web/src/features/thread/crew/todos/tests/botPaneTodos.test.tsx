@@ -142,4 +142,52 @@ describe("BotSessionPanel execution view", () => {
     expect(screen.getByText(/First question · Focus the dialog on open\./)).toBeInTheDocument();
     expect(screen.getByText("Answered")).toBeInTheDocument();
   });
+
+  it("uses the session-view worker plan for its to-dos and shows attempt, elapsed and verification fields", async () => {
+    const richView = {
+      ...sessionView,
+      workers: [{
+        ...sessionView.workers[0],
+        attempt_id: "a2",
+        attempt_number: 2,
+        elapsed_secs: 720,
+        plan: [
+          { text: "Read the dialog code", status: "completed" },
+          { text: "Add the focus trap", status: "pending" },
+        ],
+        plan_revision: 2,
+        verified_result: true,
+        candidate_revision: "e421c7abcdef",
+        last_known_at: new Date(2026, 11, 16, 10, 41).toISOString(),
+      }],
+    };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "/api/crew/threads/thread-main/session") return new Response(JSON.stringify(richView), { status: 200 });
+      return base(input, init);
+    }));
+    let handlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, captured) => {
+      handlers = captured;
+      captured.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValue({
+      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
+      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
+      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
+      active_run: null, last_run_state: "completed",
+    } as Thread);
+    render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
+    act(() => {
+      handlers?.onEvents([wire(1, { type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan", content: { steps }, replace: null })]);
+    });
+    // The session-view worker plan wins over the transcript's ten-item plan activity.
+    expect(await screen.findByRole("button", { name: /To-dos · 1 complete · 1 pending/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /3 complete · 1 in progress · 6 pending/ })).toBeNull();
+    await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
+    expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
+    expect(screen.getByText(/Elapsed 12 min · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+  });
 });
