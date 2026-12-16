@@ -4,7 +4,11 @@
 pub mod apps;
 pub(crate) mod code;
 mod flight;
+mod results;
 pub mod tools;
+
+pub(crate) use results::{MAX_RESULT_BYTES, capped};
+use results::{allow_json, deny_json, text_result, text_result_exact};
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -20,7 +24,6 @@ use crate::conversation::questions::QuestionDesk;
 use crate::error::Result;
 use crate::governance::approvals::{ActionAsk, ApprovalGate, RunScope, Verdict};
 use crate::governance::computer::{Caller, ComputerGateway};
-use crate::tools::output_reduction::reduce;
 use crate::tools::skills::SkillService;
 use crate::util::{random_token, sha256_hex};
 
@@ -69,8 +72,6 @@ const _: () = {
     assert!(TOOL_BUDGET.as_secs() == 45);
     assert!(GATED_BUDGET.as_secs() == 240);
 };
-/// The largest reply a tool sends back, in bytes.
-pub(super) const MAX_RESULT_BYTES: usize = 256 * 1024;
 /// The largest request accepted, in bytes. A prompt can be 120,000 characters.
 pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
 
@@ -455,14 +456,6 @@ pub(crate) fn parse_questions(input: &Value) -> Vec<Question> {
         .collect()
 }
 
-fn allow_json(input: &Value) -> String {
-    json!({ "behavior": "allow", "updatedInput": input }).to_string()
-}
-
-fn deny_json(message: &str) -> String {
-    json!({ "behavior": "deny", "message": message }).to_string()
-}
-
 /// How long a tool may take. `None` is for Claude's permission prompt.
 fn budget_for(name: &str) -> Option<Duration> {
     if name == "approve" {
@@ -501,39 +494,6 @@ async fn within(
         Ok(reply) => reply,
         Err(_) => Ok(text_result("This tool did not finish in time.", true)),
     }
-}
-
-/// Keeps a reply under the limit, on a character boundary, and says so.
-pub(super) fn capped(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.len() <= MAX_RESULT_BYTES {
-        return text.into();
-    }
-    let mut end = MAX_RESULT_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[cut off at {MAX_RESULT_BYTES} bytes]", &text[..end]).into()
-}
-
-fn text_result(text: &str, is_error: bool) -> Value {
-    if text.len() > MAX_RESULT_BYTES {
-        // Where Orbyn controls tool output, shorten a long diagnostic before broader
-        // compaction with a marked reduction that keeps the beginning, end and error
-        // markers. Replaying the same output produces the same reduction.
-        let reduced = reduce(text, MAX_RESULT_BYTES, None);
-        return text_result_exact(&reduced.text, is_error);
-    }
-    text_result_exact(text, is_error)
-}
-
-/// A result whose text is already the exact delivered string (for example a skill
-/// response the service capped and receipted itself). Never caps a second time.
-fn text_result_exact(text: &str, is_error: bool) -> Value {
-    let mut result = json!({ "content": [{ "type": "text", "text": text }] });
-    if is_error {
-        result["isError"] = json!(true);
-    }
-    result
 }
 
 fn string_list(input: &Value, key: &str) -> Option<String> {
