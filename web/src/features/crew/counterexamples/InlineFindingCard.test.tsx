@@ -201,7 +201,7 @@ describe("InlineFindingCard", () => {
     render(<InlineFindingCard item={item} />);
     await screen.findByRole("article", { name: /Counterexample finding/ });
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(api.dismissFinding).toHaveBeenCalledWith("f1", { digest: finding.digest, reason: null });
+    expect(api.dismissFinding).toHaveBeenCalledWith("f1", { digest: finding.digest });
   });
 
   it("starts Play at 0.0 s and steps the same timeline with arrow keys", async () => {

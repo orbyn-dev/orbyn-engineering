@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global process */
 // Orbyn Counterexamples browser runner.
 //
 // A person-configured, out-of-process runner for the Counterexamples capability. It speaks one
@@ -54,11 +55,11 @@ if (process.argv.includes("--capabilities")) {
   process.exit(0);
 }
 
-let payload = null;
+let payload;
 try {
   payload = JSON.parse(readFileSync(0, "utf8"));
 } catch {
-  payload = null;
+  // Not a JSON request: the guard below answers a protocol failure.
 }
 const request = payload?.request ?? null;
 const fixtureDigest = FIXTURES.find((one) => one.fixture === request?.fixture)?.digest ?? "";

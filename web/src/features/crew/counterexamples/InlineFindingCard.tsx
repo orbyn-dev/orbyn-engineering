@@ -195,7 +195,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
     setBusy(true);
     setActionError(null);
     try {
-      await api.dismissFinding(finding.id, { digest: finding.digest, reason: null });
+      await api.dismissFinding(finding.id, { digest: finding.digest });
       read.reload();
     } catch (failure) {
       setActionError(failure instanceof ApiFailure ? failure.message : "Couldn’t dismiss this finding.");

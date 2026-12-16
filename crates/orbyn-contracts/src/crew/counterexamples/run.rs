@@ -45,6 +45,7 @@ wire! {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CounterexampleSample {
     pub seq: u32,
+    #[ts(type = "number")]
     pub t_ms: u64,
     pub phase: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +84,7 @@ pub struct ScheduleSummary {
     #[ts(optional)]
     pub reason: Option<String>,
     pub samples: u32,
+    #[ts(type = "number")]
     pub duration_ms: u64,
     pub completed: bool,
 }
@@ -135,7 +137,9 @@ pub struct CounterexampleRunReport {
     #[ts(optional)]
     pub reduced: Option<ReducedFailure>,
     pub confidence: Confidence,
+    #[ts(type = "number")]
     pub budget_ms: u64,
+    #[ts(type = "number")]
     pub elapsed_ms: u64,
 }
 }
