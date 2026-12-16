@@ -1,13 +1,15 @@
 //! Wire-to-engine conversion for one Counterexamples replay.
 
 use orbyn_contracts::{
-    Confidence, CounterexampleFixture, CounterexampleSample, RunnerReply, RunnerSchedule,
-    ScenarioCache, ScenarioRule, ScenarioStep, ScheduleOutcome, ScheduleSummary, ViolationKind,
+    Confidence, CounterexampleFixture, CounterexampleRunReport, CounterexampleSample,
+    CounterexampleScenario, RunStatus, RunnerIdentity, RunnerReply, RunnerSchedule, ScenarioCache,
+    ScenarioRule, ScenarioStep, ScheduleOutcome, ScheduleSummary, ViolationKind,
 };
 use orbyn_crew::counterexamples::{
     Budget as EngineBudget, CacheMode, Confidence as EngineConfidence, FixtureKind, Rule,
     Sample as EngineSample, ScenarioItem as EngineItem, ScenarioSpec as EngineSpec,
-    ScenarioStep as EngineStep, Schedule, Verdict, ViolationKind as EngineViolation,
+    ScenarioStep as EngineStep, Schedule, ScheduleResult, Verdict,
+    ViolationKind as EngineViolation,
 };
 
 pub(super) struct Executed {
@@ -15,13 +17,6 @@ pub(super) struct Executed {
     pub(super) sample_count: u32,
     pub(super) duration_ms: u64,
     pub(super) samples: Vec<CounterexampleSample>,
-}
-
-struct ReplayOutcome {
-    status: RunStatus,
-    report: Option<CounterexampleRunReport>,
-    runner: Option<RunnerIdentity>,
-    error: Option<String>,
 }
 
 pub(super) fn engine_fixture(fixture: CounterexampleFixture) -> FixtureKind {

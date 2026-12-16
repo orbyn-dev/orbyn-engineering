@@ -15,11 +15,11 @@ use orbyn_crew::counterexamples::{
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use super::super::runner::{RunnerFailure, ScenarioRunner};
 use super::convert::{
     Executed, engine_sample, summary_for, wire_cache, wire_confidence, wire_outcome, wire_sample,
     wire_schedule, wire_steps, wire_violation,
 };
-use super::runner::{RunnerFailure, ScenarioRunner};
 use super::{MAX_SINGLE_SCHEDULE_MS, MIN_SCHEDULE_TIMEOUT_MS, REDUCTION_ATTEMPTS, ReplayOutcome};
 use crate::app::Core;
 

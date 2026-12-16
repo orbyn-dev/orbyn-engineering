@@ -332,4 +332,4 @@ mod error;
 mod validate;
 
 pub use error::ScenarioError;
-pub(crate) use validate::{hex, last_select, sha256_bytes};
+pub(crate) use validate::{last_select, sha256_bytes};

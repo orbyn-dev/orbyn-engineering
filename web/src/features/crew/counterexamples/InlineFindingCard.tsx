@@ -196,6 +196,10 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
       setBusy(false);
     }
   };
+  const stepTo = (next: number) => {
+    setPlaying(false);
+    setFrameIndex(Math.max(0, Math.min(lastFrame, next)));
+  };
   return (
     <article className="ce-card" aria-label={`Counterexample finding: ${title}`}>
       <header className="ce-head">
@@ -231,17 +235,42 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
                 <FrameView frame={frame} labels={labels} />
               </div>
               <p className="ce-caption" role="status">{describeFrame(frame, labels)}</p>
-              <div className="ce-transport">
+              <div
+                className="ce-transport"
+                role="group"
+                aria-label="Replay controls"
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    stepTo(frameIndex - 1);
+                  } else if (event.key === "ArrowRight") {
+                    event.preventDefault();
+                    stepTo(frameIndex + 1);
+                  }
+                }}
+              >
                 {reducedMotion ? null : (
-                  <Button small tone="secondary" onClick={() => { if (frameIndex >= lastFrame) setFrameIndex(0); setPlaying((value) => !value); }}>
+                  <Button
+                    small
+                    tone="secondary"
+                    onClick={() => {
+                      if (playing) {
+                        setPlaying(false);
+                        return;
+                      }
+                      // Play always starts the recorded timeline at 0.0 s and stops on the last frame.
+                      setFrameIndex(0);
+                      setPlaying(true);
+                    }}
+                  >
                     {playing ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
                     {playing ? "Pause" : "Play"}
                   </Button>
                 )}
-                <Button small tone="quiet" onClick={() => { setPlaying(false); setFrameIndex((current) => Math.max(0, current - 1)); }} disabled={frameIndex === 0}>
+                <Button small tone="quiet" onClick={() => stepTo(frameIndex - 1)} disabled={frameIndex === 0}>
                   <ChevronLeft size={13} aria-hidden="true" />Previous frame
                 </Button>
-                <Button small tone="quiet" onClick={() => { setPlaying(false); setFrameIndex((current) => Math.min(lastFrame, current + 1)); }} disabled={frameIndex >= lastFrame}>
+                <Button small tone="quiet" onClick={() => stepTo(frameIndex + 1)} disabled={frameIndex >= lastFrame}>
                   Next frame<ChevronRight size={13} aria-hidden="true" />
                 </Button>
                 <span className="ce-meta">{`${(frame.tMs / 1000).toFixed(1)} s · frame ${Math.min(frameIndex, lastFrame) + 1} of ${timeline.length}`}</span>

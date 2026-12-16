@@ -201,6 +201,21 @@ describe("InlineFindingCard", () => {
     expect(api.dismissFinding).toHaveBeenCalledWith("f1", { digest: finding.digest, reason: null });
   });
 
+  it("starts Play at 0.0 s and steps the same timeline with arrow keys", async () => {
+    const user = await openReplay();
+    const card = screen.getByRole("article", { name: /Counterexample finding/ });
+    const controls = within(card).getByRole("group", { name: "Replay controls" });
+    await user.click(within(controls).getByRole("button", { name: /^Play$/ }));
+    expect(within(controls).getByText(/frame 1 of 3/)).toBeVisible();
+    expect(within(card).getByRole("status")).toHaveTextContent("Loading: the panel is blank");
+    const next = within(controls).getByRole("button", { name: /Next frame/ });
+    next.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(within(card).getByRole("status")).toHaveTextContent("the body belongs to #41");
+    await user.keyboard("{ArrowLeft}");
+    expect(within(card).getByRole("status")).toHaveTextContent("Loading: the panel is blank");
+  });
+
   it("keeps the recorded card when hydration fails and offers Retry", async () => {
     api.finding.mockRejectedValueOnce(new Error("offline"));
     render(<InlineFindingCard item={item} />);

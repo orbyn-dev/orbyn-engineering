@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::run::CounterexampleSample;
 use super::scenario::{
     CounterexampleFixture, ScenarioCache, ScenarioItem, ScenarioRule, ScenarioStep,
 };

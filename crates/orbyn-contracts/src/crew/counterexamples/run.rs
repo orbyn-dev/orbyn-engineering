@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::runner::RunnerIdentity;
-use super::scenario::CounterexampleFixture;
+use super::scenario::{CounterexampleFixture, ScenarioCache, ScenarioStep};
 
 wire! {
 #[derive(Copy, Eq, Hash)]

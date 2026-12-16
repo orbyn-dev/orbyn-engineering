@@ -135,6 +135,6 @@ test.describe("Counterexamples browser runner", () => {
       `/api/crew/projects/${projectId}/counterexamples/scenarios/${scenario.id}/run`,
       { digest: scenario.digest, threadId: null },
     ).catch((error: unknown) => error);
-    expect(JSON.stringify(refused)).toContain("retired");
+    expect(String(refused)).toContain("retired");
   });
 });

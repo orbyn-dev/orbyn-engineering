@@ -3,8 +3,11 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::run::{Confidence, CounterexampleSample, ReducedFailure, ViolationKind};
+use super::run::{
+    Confidence, CounterexampleRun, CounterexampleSample, ReducedFailure, ViolationKind,
+};
 use super::runner::RunnerCapabilities;
+use super::scenario::CounterexampleScenario;
 
 wire! {
 #[derive(Copy, Eq)]

@@ -55,7 +55,7 @@ With no runner configured, the core reports the runner unavailable and never rec
 
 ```sh
 # from repo/orbyn-engineering-wt/counterexamples
-../../../output/real-spec-remote.sh e2e/real/counterexamples-runner.spec.ts
+../../../output/real-spec-remote.sh e2e/real/counterexamples/counterexamples-runner.spec.ts
 ```
 
 This starts a real service with `ORBYN_COUNTEREXAMPLES_RUNNER` pointing at this runner, creates a

@@ -89,7 +89,7 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   Node 22+, installed `web/node_modules`, the Playwright headless shell, a built `web/dist` and the
   `orbynd` binary (`ORBYN_BIN` is passed through to the nested service). Configure it on `orbynd`:
   `ORBYN_COUNTEREXAMPLES_RUNNER='{"program":"/path/to/node","args":["/path/to/checkout/web/e2e/counterexamples/runner/runner.mjs"],"cwd":"/path/to/checkout/web"}'`.
-  The end-to-end check is `output/real-spec-remote.sh e2e/real/counterexamples-runner.spec.ts`
+  The end-to-end check is `output/real-spec-remote.sh e2e/real/counterexamples/counterexamples-runner.spec.ts`
   from the worktree.
 
 ## Run and evidence contract
