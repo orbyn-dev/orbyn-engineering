@@ -3820,10 +3820,20 @@ blocked-by, owner, per-attempt history and a verification reading (`verified`, `
 `stale`, `failed`, `unknown`, `not_required`); jobs fold `background.task.*` from the selected
 thread and its known worker threads and attach to a worker only by the reporting thread. The
 Chief plan and each worker's local to-dos stay separate. Notices coalesce verification states
-with progress-based quiet/stall and repeated-call detection: the thresholds are configurable
-(`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), repeated identical normalized calls
-are activity without progress, declared waits, active checks, approvals and running background
-jobs are excluded, and nothing is cancelled or retried on elapsed time. Three further notices
+with progress-based quiet/stall and repeated-call detection: the quiet/stall thresholds are
+configurable (`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), declared waits, active
+checks, approvals and running background jobs are excluded, and nothing is cancelled or retried on
+elapsed time. Repeated-call detection uses the tool name plus its full canonical arguments as
+identity and reports a current run once as the Chief-facing `repeat_calls` notice, escalating at 3,
+5 and 8 consecutive identical calls (gentle, repeated, loop warning) with the count and tool named
+in its detail; Orbyn has no engine prompt injection, so this is a notice rather than an injected
+reminder and it mirrors the pinned DeepSeek `repeat-tool-reminder` thresholds `[3, 5, 8]`. A
+different tool or arguments resets the run. A successful Orbyn polling call — `orbyn_thread_wait`,
+`orbyn_preview_wait_for`, `orbyn_task_status`, `orbyn_preview_status`,
+`orbyn_pending_requests` or `orbyn_queue_list`, bare or behind an MCP server prefix such as
+`mcp__orbyn_engineering__` — ends the run without counting, and neither the call nor its outcome
+marks progress; a failed call or a poll with no reported `tool.outcome` counts like any other call.
+Repeated calls remain activity without progress. Three further notices
 cover Chief monitoring without changing state: `write_overlap` compares declared write scopes
 (brief files, granted write leases, channel owned paths) and observed changed files across live
 writers, skipping reviewers and shared reads and proposing one owner or a path split;
