@@ -458,13 +458,16 @@ impl HostHub {
         &self,
         inner: Arc<dyn EngineDriver>,
         program: String,
+        env: crate::agents::driver::InstanceEnv,
     ) -> Arc<dyn EngineDriver> {
         for slot in &self.slots {
             if let Slot::Pool(pool) = slot
                 && pool.family == "opencode"
             {
                 pool.mark_wrapped();
-                return Arc::new(HostDriver::new(inner, pool.clone(), program));
+                return Arc::new(
+                    HostDriver::new(inner, pool.clone(), program).with_instance_env(env),
+                );
             }
         }
         inner

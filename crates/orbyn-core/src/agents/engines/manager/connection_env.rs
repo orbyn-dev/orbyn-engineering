@@ -1,30 +1,39 @@
 //! The spawn environment for a named connection: its non-secret environment and the
 //! keychain secrets whose persisted endpoint binding still matches the connection's current
 //! endpoint. Only the selected connection's driver receives it; values are never logged.
+//! Endpoint-setting variables are stripped: the declared `base_url`/`server_url` is the only
+//! endpoint a bound secret may go to, so an environment override cannot redirect it.
 
 use orbyn_contracts::ProviderInstance;
 
 use super::super::{EngineManager, lock};
+use crate::agents::driver::InstanceEnv;
+use crate::agents::engines::instances::is_endpoint_env_key;
 
 impl EngineManager {
     /// The environment for a named connection's engine process: its non-secret variables and
     /// the keychain secrets whose persisted binding still matches the connection's current
-    /// endpoint. Only the selected connection's driver receives it; values are never logged.
+    /// endpoint, kept apart so a confined run can withhold the secrets. Endpoint-setting
+    /// variables are dropped from the plain environment; values are never logged.
     pub(in crate::agents::engines) fn instance_launch_env(
         &self,
         instance: &ProviderInstance,
-    ) -> Vec<(String, String)> {
-        let mut env: Vec<(String, String)> = instance
+    ) -> InstanceEnv {
+        let plain: Vec<(String, String)> = instance
             .environment
             .iter()
+            .filter(|(key, _)| !is_endpoint_env_key(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         let endpoint = crate::agents::providers::instance_store::declared_endpoint(instance);
         let secrets =
             lock(&self.instance_secrets).take_for_spawn_bound(&instance.id, endpoint.as_deref());
-        for (key, secret) in secrets {
-            env.push((key, secret.expose().to_owned()));
+        InstanceEnv {
+            plain,
+            secrets: secrets
+                .into_iter()
+                .map(|(key, secret)| (key, secret.expose().to_owned()))
+                .collect(),
         }
-        env
     }
 }

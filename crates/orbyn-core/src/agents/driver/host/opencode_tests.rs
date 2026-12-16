@@ -60,3 +60,30 @@ async fn an_unbound_opencode_run_leaves_the_server_url_out() {
     );
     assert_eq!(open["operation"], "create");
 }
+
+#[tokio::test]
+async fn a_bound_server_password_reaches_the_opencode_open_options() {
+    let Some(rig) = standin_family("opencode", &[], fast()) else {
+        return;
+    };
+    let driver = opencode_driver(&rig.pool).with_instance_env(crate::agents::driver::InstanceEnv {
+        plain: vec![("PLAIN_SETTING".into(), "plain-value".into())],
+        secrets: vec![
+            ("OPENCODE_SERVER_PASSWORD".into(), "server-pass".into()),
+            ("OPENAI_API_KEY".into(), "sk-other-binding".into()),
+        ],
+    });
+    let mut run = spec("hello");
+    run.server_url = Some("http://127.0.0.1:4096".into());
+    let started = start(&driver, run).await.unwrap();
+    let _ = started.finish().await;
+    let open = open_request(&rig);
+    assert_eq!(
+        open["options"]["serverPassword"], "server-pass",
+        "a bound server password reaches the host's external attach"
+    );
+    let text = open.to_string();
+    assert!(!text.contains("sk-other-binding"), "other secrets are not sent");
+    assert!(!text.contains("plain-value"), "plain environment is not an open option");
+}
+

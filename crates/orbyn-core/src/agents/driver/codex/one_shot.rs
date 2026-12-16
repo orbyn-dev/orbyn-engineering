@@ -60,11 +60,12 @@ async fn run(
         .shadow_home
         .as_deref()
         .map(|s| s.to_string_lossy().into_owned());
-    let env: Vec<(&str, &str)> = env_home
-        .as_deref()
-        .map(|h| ("CODEX_HOME", h))
-        .into_iter()
-        .collect();
+    let mut owned: Vec<(String, String)> = Vec::new();
+    if let Some(h) = &env_home {
+        owned.push(("CODEX_HOME".into(), h.clone()));
+    }
+    owned.extend(driver.instance_spawn_env(false));
+    let env: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     one_shot_at(&prog, &args, prompt, dir.path(), &env).await
 }
 

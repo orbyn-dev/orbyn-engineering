@@ -3,6 +3,7 @@
 //! agent cannot act through Orbyn without asking.
 
 mod antigravity;
+mod launch_env;
 mod bundled;
 mod compact;
 mod events;
@@ -77,6 +78,8 @@ pub struct AcpDriver {
     engine: CustomEngine,
     env: &'static [(&'static str, &'static str)],
     launch_env: Vec<(String, String)>,
+    /// Bound keychain secrets for this connection; withheld from confined runs.
+    launch_secrets: Vec<(String, String)>,
     secret_source: Option<crate::agents::driver::host::SecretSource>,
     /// False for an agent that cannot ask before it edits.
     asks: bool,
@@ -140,6 +143,7 @@ impl AcpDriver {
             engine,
             env: &[],
             launch_env: Vec::new(),
+            launch_secrets: Vec::new(),
             secret_source: None,
             asks: true,
             modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
@@ -158,6 +162,7 @@ impl AcpDriver {
             engine,
             env: known.env,
             launch_env: Vec::new(),
+            launch_secrets: Vec::new(),
             secret_source: None,
             asks: known.asks,
             // An engine that cannot ask before it acts has one mode: no approvals. Supervised and Auto edits
@@ -173,29 +178,12 @@ impl AcpDriver {
         }
     }
 
-    pub(crate) fn with_launch_env(mut self, env: Vec<(String, String)>) -> Self {
-        self.launch_env = env;
-        self
-    }
-
     pub(crate) fn with_secret_source(
         mut self,
         source: crate::agents::driver::host::SecretSource,
     ) -> Self {
         self.secret_source = Some(source);
         self
-    }
-
-    pub(super) fn base_env(&self) -> Vec<(String, String)> {
-        let mut owned: Vec<(String, String)> = self
-            .env
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        if !self.launch_env.is_empty() {
-            crate::agents::agent_access::merge_env(&mut owned, self.launch_env.clone());
-        }
-        owned
     }
 
     async fn session_op(&self, op: sessions::Operation<'_>) -> Result<sessions::Output> {
@@ -492,7 +480,7 @@ impl EngineDriver for AcpDriver {
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, &self.engine.id, spec.model.as_deref())
         });
-        let mut owned = self.base_env();
+        let mut owned = self.env_for(spec.confine.is_some());
         if !identity.is_empty() {
             crate::agents::agent_access::merge_env(&mut owned, identity);
         }

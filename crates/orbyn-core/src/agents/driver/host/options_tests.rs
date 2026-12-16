@@ -116,7 +116,7 @@ fn muse_options_carry_model_effort_mode_sandbox_and_mcp_url() {
 fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
     let mut spec = run_spec();
     spec.model = Some("anthropic/claude-sonnet-4".into());
-    let options = super::opencode(&spec);
+    let options = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());
     assert_eq!(
         options,
         json!({
@@ -133,7 +133,7 @@ fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
     spec.options
         .insert("disableBackgroundCompaction".into(), "false".into());
     spec.mcp_url = None;
-    let custom = super::opencode(&spec);
+    let custom = super::opencode(&spec, &crate::agents::driver::InstanceEnv::default());
     assert_eq!(custom["disabledSkills"], json!(["skill-a", "skill-b"]));
     assert_eq!(custom["disableBackgroundCompaction"], false);
     assert!(custom.get("mcpUrl").is_none());
@@ -144,18 +144,18 @@ fn opencode_options_carry_a_connections_server_url_only_when_declared() {
     let mut spec = run_spec();
     spec.mcp_url = None;
     assert!(
-        super::opencode(&spec).get("serverUrl").is_none(),
+        super::opencode(&spec, &crate::agents::driver::InstanceEnv::default()).get("serverUrl").is_none(),
         "an unbound OpenCode connection leaves serverUrl out so the host starts its local server"
     );
     spec.server_url = Some(" http://127.0.0.1:4096 ".into());
     assert_eq!(
-        super::opencode(&spec)["serverUrl"],
+        super::opencode(&spec, &crate::agents::driver::InstanceEnv::default())["serverUrl"],
         "http://127.0.0.1:4096",
         "a declared server URL reaches the OpenCode open options"
     );
     spec.server_url = Some("   ".into());
     assert!(
-        super::opencode(&spec).get("serverUrl").is_none(),
+        super::opencode(&spec, &crate::agents::driver::InstanceEnv::default()).get("serverUrl").is_none(),
         "a blank URL is not a declared server"
     );
 }
@@ -165,12 +165,10 @@ fn claude_options_carry_a_connections_env_over_the_account_defaults() {
     let spec = run_spec();
     let cfg = crate::testing::TempDir::new();
     let env = vec![
-        (
-            "ANTHROPIC_API_KEY".to_owned(),
-            "sk-instance-test".to_owned(),
-        ),
         ("PLAIN_SETTING".to_owned(), "plain-value".to_owned()),
+        ("ANTHROPIC_BASE_URL".to_owned(), "https://other.example".to_owned()),
     ];
+    let bound = vec![("ANTHROPIC_API_KEY".to_owned(), "sk-instance-test".to_owned())];
     let options = claude_with(
         &spec,
         None,
@@ -181,6 +179,7 @@ fn claude_options_carry_a_connections_env_over_the_account_defaults() {
             base_url: Some("https://router.example"),
             router_token: Some("robot-token"),
             extra_env: &env,
+            extra_secrets: &bound,
         },
     );
     let sdk = &options["sdk"]["env"];
@@ -190,6 +189,85 @@ fn claude_options_carry_a_connections_env_over_the_account_defaults() {
     );
     assert_eq!(sdk["PLAIN_SETTING"], "plain-value");
     assert_eq!(sdk["ANTHROPIC_AUTH_TOKEN"], "robot-token");
+    assert_eq!(
+        sdk["ANTHROPIC_BASE_URL"], "https://router.example",
+        "an environment endpoint cannot override the declared, credential-bound endpoint"
+    );
+
+    // Bound secrets are withheld from a confined run, while plain settings stay.
+    let work = cfg.path().join("work");
+    let data = cfg.path().join("data");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let mut confined = run_spec();
+    confined.confine =
+        Some(crate::host::confine::Confinement::new(&work, &data, &[], &[]).unwrap());
+    let secrets = vec![
+        ("ANTHROPIC_API_KEY".to_owned(), "sk-instance-secret".to_owned()),
+        ("ANTHROPIC_AUTH_TOKEN".to_owned(), "sk-bound-token".to_owned()),
+    ];
+    let options = claude_with(
+        &confined,
+        None,
+        false,
+        None,
+        ClaudeAccountOptions {
+            config_dir: Some(cfg.path()),
+            base_url: Some("https://router.example"),
+            router_token: Some("robot-token"),
+            extra_env: &env,
+            extra_secrets: &secrets,
+        },
+    );
+    let sdk = &options["sdk"]["env"];
+    assert_eq!(sdk["PLAIN_SETTING"], "plain-value", "plain env still passes");
+    assert_eq!(
+        sdk["ANTHROPIC_API_KEY"], "",
+        "the bound API key is withheld from a confined run: {sdk}"
+    );
+    assert!(
+        sdk.get("ANTHROPIC_AUTH_TOKEN").is_none(),
+        "no bound token reaches a confined run: {sdk}"
+    );
+    assert_eq!(sdk["ANTHROPIC_BASE_URL"], "https://router.example");
+}
+
+#[test]
+fn opencode_options_send_a_bound_server_password_only_with_a_declared_server_url() {
+    let mut spec = run_spec();
+    spec.mcp_url = None;
+    spec.server_url = Some("http://127.0.0.1:4096".into());
+    let env = crate::agents::driver::InstanceEnv {
+        plain: vec![("PLAIN_SETTING".into(), "plain-value".into())],
+        secrets: vec![
+            ("OPENCODE_SERVER_PASSWORD".into(), "server-pass".into()),
+            ("OPENAI_API_KEY".into(), "sk-other-binding".into()),
+        ],
+    };
+    let options = super::opencode(&spec, &env);
+    assert_eq!(options["serverUrl"], "http://127.0.0.1:4096");
+    assert_eq!(
+        options["serverPassword"], "server-pass",
+        "a bound OpenCode server password reaches the host as serverPassword"
+    );
+    let text = options.to_string();
+    assert!(!text.contains("sk-other-binding"), "other bound secrets are not sent");
+    assert!(!text.contains("plain-value"), "plain environment is not an open option");
+
+    // Without a declared URL there is no external server to authenticate to.
+    spec.server_url = None;
+    let options = super::opencode(&spec, &env);
+    assert!(options.get("serverPassword").is_none());
+    assert!(options.get("serverUrl").is_none());
+
+    // A URL without a bound password sends no password.
+    spec.server_url = Some("http://127.0.0.1:4096".into());
+    let env = crate::agents::driver::InstanceEnv {
+        plain: Vec::new(),
+        secrets: vec![("OPENAI_API_KEY".into(), "sk-other-binding".into())],
+    };
+    let options = super::opencode(&spec, &env);
+    assert!(options.get("serverPassword").is_none());
 }
 
 #[test]

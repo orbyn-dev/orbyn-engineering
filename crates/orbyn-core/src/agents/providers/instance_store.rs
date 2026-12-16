@@ -39,12 +39,41 @@ pub(crate) fn declared_endpoint(instance: &ProviderInstance) -> Option<String> {
 /// The declared external server URL for a run's engine: an OpenCode connection's
 /// `server_url`; the base OpenCode engine has none (it runs its own local server).
 pub(crate) fn run_server_url(store: &Store, engine_id: &str) -> Result<Option<String>> {
-    Ok(list(store)?
+    list(store)?
         .into_iter()
         .find(|instance| instance.id == engine_id && instance.driver == "opencode")
         .and_then(|instance| instance.server_url)
         .map(|url| url.trim().to_owned())
-        .filter(|url| !url.is_empty()))
+        .filter(|url| !url.is_empty())
+        // A stored value may predate validation; never hand a credential-bearing or
+        // otherwise malformed URL to a driver or the engine host.
+        .map(|url| {
+            if crate::agents::engines::instances::valid_server_url(&url) {
+                Ok(url)
+            } else {
+                Err(CoreError::Invalid(
+                    "The OpenCode connection's server URL is not a valid http:// or https:// URL without embedded credentials. Fix or clear it on the connection."
+                        .into(),
+                ))
+            }
+        })
+        .transpose()
+}
+
+/// Refuses a server-URL OpenCode connection for a confined run (a Crew worker) before
+/// admission: an external server cannot carry Orbyn's confinement prefix, and failing here
+/// gives a plain provider-level explanation instead of a generic host error.
+pub(crate) fn refuse_confined_server_url(
+    server_url: Option<&str>,
+    confined: bool,
+) -> Result<()> {
+    if confined && server_url.is_some() {
+        return Err(CoreError::Unsupported(
+            "This OpenCode connection uses a server URL, and an external OpenCode server cannot run as a confined Crew worker. Use a local OpenCode connection or the base OpenCode engine for Crew workers, or clear the server URL on this connection."
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The saved connection list with the revision and membership version a write must present.
