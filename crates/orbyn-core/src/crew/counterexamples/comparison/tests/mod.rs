@@ -275,6 +275,9 @@ pub(super) enum Mode {
     RawTextA,
     /// Every slot passes, after a short delay so a live comparison can be observed.
     Slow,
+    /// The runner offers only one generated schedule (baseline), so the reversed default is
+    /// unavailable.
+    SingleSchedule,
     /// The runner omits the observed tree for variant requests.
     MissingTree,
     /// The runner reports a dirty candidate tree.
@@ -331,7 +334,11 @@ impl VariantRunner {
                 version: "1".into(),
                 digest: self.fixture_digest.clone(),
             }],
-            max_schedules: 8,
+            max_schedules: if matches!(self.mode, Mode::SingleSchedule) {
+                1
+            } else {
+                8
+            },
             budget_ms: 120_000,
             supports_variants: self.variants,
         }
@@ -400,6 +407,11 @@ impl VariantRunner {
             },
             Mode::RawTextA => Frames::Pass,
             Mode::Slow => Frames::Pass,
+            Mode::SingleSchedule => match slot {
+                "a" => Frames::Blank,
+                "b" => Frames::Labelled,
+                _ => Frames::Pass,
+            },
             Mode::MissingTree | Mode::DirtyTree | Mode::MismatchedTree | Mode::ShiftingTree => {
                 Frames::Pass
             }

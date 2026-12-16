@@ -453,3 +453,38 @@ async fn a_candidate_tree_change_between_repeats_is_inconclusive() {
     assert!(a.observed_tree.is_none());
     assert!(core.store.list_decisions(&project).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_single_schedule_runner_falls_back_to_its_only_schedule() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::SingleSchedule)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    // No reversed-replies schedule exists with maxSchedules=1: the baseline is used and
+    // recorded as the compared schedule, and the four-version question still works.
+    assert_eq!(view.comparison.schedule.label, "baseline");
+    assert_eq!(view.comparison.schedule.id, 1);
+    assert_eq!(view.comparison.state, ComparisonState::AwaitingDecision);
+    assert_eq!(
+        view.comparison.classification,
+        Some(ComparisonClassification::Clean)
+    );
+    assert!(
+        view.comparison
+            .versions
+            .iter()
+            .all(|version| version.status == ComparisonVersionStatus::Pass
+                && version.observed_tree.is_some())
+    );
+    assert_eq!(
+        view.comparison
+            .decision
+            .as_ref()
+            .map(|decision| decision.outcome),
+        Some(ComparisonDecisionOutcome::Needed)
+    );
+}

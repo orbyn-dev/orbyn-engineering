@@ -218,7 +218,8 @@ pair is relevant, no comparison is created.
   version. Without a valid variant map the runner reports `supportsVariants: false` and refuses
   comparisons; a controlled test double exercises the same contract in unit tests.
 - **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
-  schedule by default (the known mismatch schedule) or an explicit `scheduleId`. Every variant
+  schedule by default (the known mismatch schedule) or an explicit `scheduleId`; a runner that
+  offers only one generated schedule falls back to that schedule (recorded on the comparison). Every variant
   is repeated three times from fresh state inside the runner's per-version replay budget (at most
   two minutes); the whole comparison is bounded to four versions' budget. Per version the record
   holds the outcome, repeat confidence, effective status, violation, earliest frame, the observed
