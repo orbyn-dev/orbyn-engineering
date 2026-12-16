@@ -52,7 +52,7 @@ sign_file() {
   codesign "${codesign_args[@]}" "$@"
 }
 
-# a. The engine SDKs' native files are resources, so the bundle seal does not sign them by itself; frameworks, if any, go first too.
+# a. The engine SDKs' native files and any native libraries under Contents/Resources/models are resources, so the bundle seal does not sign them by itself; frameworks, if any, go first too.
 while IFS= read -r -d '' file; do
   case "$(file -b "$file")" in
     *Mach-O*)
@@ -60,7 +60,7 @@ while IFS= read -r -d '' file; do
       echo "Signed (no entitlements): $file"
       ;;
   esac
-done < <(find "$app/Contents/Resources/sdk" "$app/Contents/Frameworks" -type f -print0 2>/dev/null)
+done < <(find "$app/Contents/Resources/sdk" "$app/Contents/Resources/models" "$app/Contents/Frameworks" -type f -print0 2>/dev/null)
 
 # b. Every other Mach-O in MacOS except the main executable (the bundle's signature signs it) and the host.
 main_executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"

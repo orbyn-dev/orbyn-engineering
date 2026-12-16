@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hostPlan } from "./host-plan.mjs";
 import { engineHostChoice, hostNodeProblem } from "./node-host-check.mjs";
+import { stageVoiceModels } from "./voice/stage-voice-models.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
@@ -107,3 +108,7 @@ if (plan.ship && !choice.skip) {
   mkdirSync(join(build, "sdk"), { recursive: true });
   writeFileSync(join(build, "sdk", "README.txt"), "No engine host in this build, so no engine SDKs.\n");
 }
+
+// Voice models: copy verified offline weights when staged locally or via $ORBYN_VOICE_MODELS_DIR;
+// otherwise stage a README placeholder so Tauri's `../../build/models` resource always resolves in CI/dev.
+stageVoiceModels({ root, buildDir: build });
