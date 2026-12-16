@@ -325,6 +325,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_briefs",
             "crew_bus_events",
             "crew_capacity_settings",
+            "crew_checkpoint_requests",
             "crew_counterexample_comparisons",
             "crew_counterexample_findings",
             "crew_counterexample_gate_receipts",
@@ -428,9 +429,9 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 #[test]
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
-    // The reconciled ledger ends with the usage/selection stack at 134–137 after main's
+    // The reconciled ledger ends with the usage/selection stack at 134–138 after main's
     // Next-Gen (128–131) and Counterexamples (132–133) migrations; 133 depends on Reality at 130.
-    assert_eq!(versions.last(), Some(&137));
+    assert_eq!(versions.last(), Some(&138));
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS

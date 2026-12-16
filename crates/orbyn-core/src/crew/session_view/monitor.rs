@@ -59,6 +59,14 @@ fn is_polling_tool(name: &str) -> bool {
     })
 }
 
+/// Whether a tool call is the Crew worker's `crew_report`, bare or namespaced by an MCP prefix.
+fn is_report_tool(name: &str) -> bool {
+    name == "crew_report"
+        || name.strip_suffix("crew_report").is_some_and(|prefix| {
+            prefix.ends_with("__") || prefix.ends_with('.') || prefix.ends_with('/')
+        })
+}
+
 /// Canonical JSON with object keys sorted at every level and no insignificant whitespace, so key
 /// order and formatting never split one repeated-call chain.
 fn canonical_json(value: &serde_json::Value) -> String {
@@ -102,6 +110,17 @@ pub(crate) struct ProgressScan {
     /// The timestamp of the newest meaningful progress: a distinct tool call, a changed plan, a
     /// text end, a run boundary, a non-noise custom event, or a background job ending.
     pub last_progress: Option<i64>,
+    /// Event sequence of the newest meaningful progress (including run boundaries and custom
+    /// events, excluding outcome metadata). Together with the attempt start it names one quiet/stall
+    /// episode: a checkpoint request dedupes within it and new progress re-arms a new one.
+    pub last_progress_seq: Option<i64>,
+    /// Newest event sequence that can acknowledge a checkpoint request: a distinct tool call, a
+    /// changed plan, a worker text/report end or a background job end. Bare run boundaries, user
+    /// prompt ends and tool outcomes do not acknowledge, so a stop, error, cancellation or the
+    /// ask's own prompt is never an answer.
+    pub ack_progress_seq: Option<i64>,
+    /// Newest report event sequence: a non-user text end or a `crew_report` tool call.
+    pub ack_report_seq: Option<i64>,
     /// The longest run of consecutive identical counted tool calls in the history.
     pub repeat_peak: usize,
     /// The current run of consecutive identical counted tool calls at the end of the history. A
@@ -127,6 +146,7 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
     let mut streak: usize = 0;
     let mut last_plan: Option<String> = None;
     let mut running_jobs: BTreeSet<String> = BTreeSet::new();
+    let mut user_messages: BTreeSet<String> = BTreeSet::new();
     let successful: BTreeSet<String> = events
         .iter()
         .filter_map(|row| match &row.event {
@@ -165,6 +185,7 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                     continue;
                 }
                 let name = names.get(tool_call_id).cloned().unwrap_or_default();
+                let report_call = is_report_tool(&name);
                 let raw = args.get(tool_call_id).cloned().unwrap_or_default();
                 if is_polling_tool(&name) && successful.contains(tool_call_id) {
                     // A successful wait or status poll ends the chain without counting; waiting is
@@ -187,6 +208,11 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                 scan.repeat_tool = (streak >= REPEAT_TRIAL_THRESHOLDS[0]).then_some(name);
                 if streak <= 1 {
                     scan.last_progress = scan.last_progress.max(ts);
+                    scan.last_progress_seq = Some(row.seq);
+                    scan.ack_progress_seq = Some(row.seq);
+                    if report_call {
+                        scan.ack_report_seq = Some(row.seq);
+                    }
                 }
             }
             AgUiEvent::ActivitySnapshot {
@@ -198,13 +224,28 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                 if last_plan.as_deref() != Some(text.as_str()) {
                     last_plan = Some(text);
                     scan.last_progress = scan.last_progress.max(ts);
+                    scan.last_progress_seq = Some(row.seq);
+                    scan.ack_progress_seq = Some(row.seq);
                 }
             }
-            AgUiEvent::TextMessageEnd { .. }
-            | AgUiEvent::RunStarted { .. }
+            AgUiEvent::TextMessageStart { message_id, role }
+                if role.eq_ignore_ascii_case("user") =>
+            {
+                user_messages.insert(message_id.clone());
+            }
+            AgUiEvent::TextMessageEnd { message_id } => {
+                scan.last_progress = scan.last_progress.max(ts);
+                scan.last_progress_seq = Some(row.seq);
+                if !user_messages.contains(message_id) {
+                    scan.ack_progress_seq = Some(row.seq);
+                    scan.ack_report_seq = Some(row.seq);
+                }
+            }
+            AgUiEvent::RunStarted { .. }
             | AgUiEvent::RunFinished { .. }
             | AgUiEvent::RunError { .. } => {
                 scan.last_progress = scan.last_progress.max(ts);
+                scan.last_progress_seq = Some(row.seq);
             }
             AgUiEvent::Custom { name, value } => match name.as_str() {
                 "background.task.started" => {
@@ -217,6 +258,8 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                         running_jobs.remove(id);
                     }
                     scan.last_progress = scan.last_progress.max(ts);
+                    scan.last_progress_seq = Some(row.seq);
+                    scan.ack_progress_seq = Some(row.seq);
                 }
                 "background.task.progress" | "tool.heartbeat" | "context.compacting" => {}
                 "tool.outcome" => {
@@ -238,6 +281,7 @@ pub(crate) fn scan_progress(events: &[ThreadEvent]) -> ProgressScan {
                 }
                 _ => {
                     scan.last_progress = scan.last_progress.max(ts);
+                    scan.last_progress_seq = Some(row.seq);
                 }
             },
             _ => {}

@@ -20,6 +20,7 @@ macro_rules! example {
         ))
     };
 }
+mod checkpoint_requests_tests;
 mod comparison_tests;
 mod counterexample_migration_tests;
 mod forge_tests;

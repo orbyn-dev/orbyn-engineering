@@ -10,11 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewGoalAttempt, RunState, SessionAttempt, SessionNotice, SessionTask,
-    SessionWorker, ThreadEvent, ThreadSessionView,
+    CrewBotConfig, CrewGoalAttempt, RunState, SessionAttempt, SessionCheckpoint, SessionNotice,
+    SessionTask, SessionWorker, ThreadEvent, ThreadSessionView,
 };
 
 use crate::app::Core;
+use crate::crew::channel_runner::checkpoint::session_checkpoint;
 use crate::crew::profile::ProjectCrewStore;
 use crate::error::{CoreError, Result};
 use crate::util::{now, parse_time, unix_now};
@@ -60,7 +61,8 @@ const NOTICE_ROWS_MAX: usize = 100;
 const JOB_TITLE_CHARS: usize = 200;
 
 impl Core {
-    /// One thread-scoped session view for `thread_id`. A read: no write, no run, no engine probe.
+    /// One thread-scoped session view for `thread_id`. A read: no run and no engine probe; the only
+    /// durable write is recording a checkpoint acknowledgement already observed in worker events.
     pub async fn crew_thread_session(&self, thread_id: &str) -> Result<ThreadSessionView> {
         self.crew_preview_only()?;
         if thread_id.trim().is_empty() {
@@ -81,6 +83,13 @@ impl Core {
                     .find(|status| status.id == thread.engine)
             });
         let goal = channel.goal.clone();
+        // An acknowledgement is recorded only from a real worker report/progress event after the
+        // request. Reconcile before rendering so an unacknowledged ask never shows as answered.
+        self.reconcile_checkpoint_acks_for_parent(thread_id)?;
+        let mut checkpoints: BTreeMap<String, SessionCheckpoint> = BTreeMap::new();
+        for request in self.store.crew_checkpoint_requests(thread_id)? {
+            checkpoints.insert(request.task_id.clone(), session_checkpoint(&request));
+        }
         let profile = ProjectCrewStore::new(self.store.clone())
             .profile(&thread.project_id)
             .ok();
@@ -146,6 +155,10 @@ impl Core {
                 verified_result: None,
                 candidate_revision: None,
                 context: None,
+                checkpoint: bot
+                    .active_task_id
+                    .as_deref()
+                    .and_then(|task| checkpoints.get(task).cloned()),
             });
         }
         if let Some(goal) = &goal {
@@ -177,6 +190,9 @@ impl Core {
                     }
                     if existing.role.is_none() {
                         existing.role = bot_role(&roster, &attempt.bot_id);
+                    }
+                    if existing.checkpoint.is_none() {
+                        existing.checkpoint = checkpoints.get(&attempt.task_id).cloned();
                     }
                     continue;
                 }
@@ -212,6 +228,7 @@ impl Core {
                     verified_result: None,
                     candidate_revision: None,
                     context: None,
+                    checkpoint: checkpoints.get(&attempt.task_id).cloned(),
                 });
             }
         }
@@ -280,6 +297,7 @@ impl Core {
                             evidence: a.evidence.clone(),
                             superseded: a.superseded_at.is_some(),
                             writer_head: a.writer_head.clone(),
+                            checkpoint: checkpoints.get(&a.task_id).cloned(),
                         })
                         .collect();
                     let owner = goal
@@ -351,6 +369,7 @@ impl Core {
                 attempt_id: last.map(|a| a.task_id.clone()),
                 bot_id: last.map(|a| a.bot_id.clone()),
                 worker_thread_id: last.and_then(|a| a.worker_thread_id.clone()),
+                checkpoint: None,
             });
         }
         if let Some(goal) = &goal {
@@ -409,8 +428,48 @@ impl Core {
                         attempt_id: Some(attempt.task_id.clone()),
                         bot_id: Some(attempt.bot_id.clone()),
                         worker_thread_id: worker,
+                        checkpoint: None,
                     });
                 }
+            }
+        }
+        // Chief checkpoint asks: one honest notice per running attempt's latest request. Pending
+        // stays pending (“No answer yet”); only a real worker report/progress acknowledges it.
+        if let Some(goal) = &goal {
+            for attempt in &goal.attempts {
+                if attempt.state != "running" || attempt.superseded_at.is_some() {
+                    continue;
+                }
+                let Some(checkpoint) = checkpoints.get(&attempt.task_id).cloned() else {
+                    continue;
+                };
+                let pending = checkpoint.acknowledged_at.is_none();
+                let worker = task_workers.get(&attempt.task_id).cloned().or_else(|| {
+                    workers
+                        .iter()
+                        .find(|worker| worker.task_id.as_deref() == Some(attempt.task_id.as_str()))
+                        .and_then(|worker| worker.worker_thread_id.clone())
+                });
+                notices.push(SessionNotice {
+                    code: if pending {
+                        "checkpoint_requested"
+                    } else {
+                        "checkpoint_acknowledged"
+                    }
+                    .into(),
+                    tone: if pending { "warning" } else { "neutral" }.into(),
+                    reason: if pending {
+                        "Checkpoint requested; no answer yet. Work continues and was not cancelled."
+                    } else {
+                        "Checkpoint acknowledged. Work continues."
+                    }
+                    .into(),
+                    task_id: Some(attempt.step_id.clone()),
+                    attempt_id: Some(attempt.task_id.clone()),
+                    bot_id: Some(attempt.bot_id.clone()),
+                    worker_thread_id: worker,
+                    checkpoint: Some(checkpoint),
+                });
             }
         }
         notices.extend(f3_f4_f5_notices(
