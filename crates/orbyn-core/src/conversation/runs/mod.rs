@@ -320,6 +320,10 @@ pub struct RunManager {
     /// The latest note an MCP App page left for the model, per thread, until the
     /// thread's next turn takes it. Kept in memory: a restart forgets an unsent note.
     app_notes: Mutex<HashMap<String, crate::tools::mcp_apps::AppNote>>,
+    /// Native files a Crew direct-message launch hands to its worker's next run (images that the
+    /// target engine takes natively). Taken once, in admission, when that run starts; a restart
+    /// re-stages from the durable direct message and queue item.
+    worker_files: Mutex<HashMap<String, Vec<PathBuf>>>,
     /// What a run was asked to return (M20), by run id, from admission until its turn is read.
     results: Mutex<HashMap<String, result::ResultRequest>>,
     /// A taken note's timeline record, per run, written once the run is active.
@@ -453,12 +457,45 @@ impl RunManager {
             stopped_with_parent: Mutex::new(HashSet::new()),
             limit_signals: Mutex::new(HashMap::new()),
             app_notes: Mutex::new(HashMap::new()),
+            worker_files: Mutex::new(HashMap::new()),
             results: Mutex::new(HashMap::new()),
             notes_sent: Mutex::new(HashMap::new()),
             rewinding: Mutex::new(HashSet::new()),
             crew: OnceLock::new(),
             crew_end_tasks: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Hands native files to the next run admitted on `thread_id`. A Crew direct-message launch
+    /// calls this right before it queues the worker's run; admission takes them once. Empty files
+    /// clear any stale handoff.
+    pub(crate) fn register_worker_files(&self, thread_id: &str, files: Vec<PathBuf>) {
+        let mut map = self
+            .worker_files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if files.is_empty() {
+            map.remove(thread_id);
+        } else {
+            map.insert(thread_id.to_owned(), files);
+        }
+    }
+
+    /// Drops a handoff that never reached a run (for example, the enqueue failed).
+    pub(crate) fn clear_worker_files(&self, thread_id: &str) {
+        self.worker_files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(thread_id);
+    }
+
+    /// Takes the native files handed to the run admission is about to start on this thread.
+    pub(super) fn take_worker_files(&self, thread_id: &str) -> Vec<PathBuf> {
+        self.worker_files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(thread_id)
+            .unwrap_or_default()
     }
 
     /// Connects the Crew group, which follows a worker's runs to their end and picks up the
