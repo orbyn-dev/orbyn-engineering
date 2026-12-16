@@ -21,6 +21,7 @@ use crate::util::{now, parse_time, unix_now};
 
 mod context;
 mod fields;
+mod job_log;
 mod jobs;
 mod monitor;
 mod motion;
@@ -89,29 +90,9 @@ impl Core {
             .unwrap_or_default();
 
         // Worker threads come from channel bots and from goal attempts, each linked by its run.
-        let mut task_workers: BTreeMap<String, String> = BTreeMap::new();
-        if let Some(goal) = &goal {
-            for attempt in &goal.attempts {
-                if let Ok(Some(run)) = self.store.crew_run(&attempt.task_id)
-                    && let Some(worker) = run.worker_thread_id
-                {
-                    task_workers.insert(attempt.task_id.clone(), worker);
-                }
-            }
-        }
-        let mut threads_to_read: Vec<String> = vec![thread_id.to_owned()];
-        for bot in &channel.bots {
-            if let Some(worker) = bot.worker_thread_id.as_deref()
-                && !threads_to_read.iter().any(|t| t == worker)
-            {
-                threads_to_read.push(worker.to_owned());
-            }
-        }
-        for worker in task_workers.values() {
-            if !threads_to_read.iter().any(|t| t == worker) {
-                threads_to_read.push(worker.clone());
-            }
-        }
+        // The job-log read uses the same scope, so it sees exactly the jobs this view shows.
+        let (task_workers, threads_to_read) =
+            self.session_job_threads(thread_id, &channel, goal.as_ref());
         let last_events: BTreeMap<String, String> = self
             .store
             .thread_last_events(&threads_to_read)?
