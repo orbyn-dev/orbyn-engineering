@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* global process */
 // Orbyn Counterexamples browser runner.
 //
 // A person-configured, out-of-process runner for the Counterexamples capability. It speaks one
