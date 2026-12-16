@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{is_chief_bot, parallel};
 use crate::app::Core;
+use crate::crew::channel_runner::restore::restore_plan_tool_spec;
 use crate::crew::counterexamples::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_DRAFT_TOOL};
 use crate::crew::profile::selection::provider_wire_id;
 use crate::crew::profile::{ProjectCrewStore, goal_roster_readiness};
@@ -157,11 +158,12 @@ impl Core {
                     run.depth < CREW_MAX_DEPTH && !parallel::temporary(&run.task_id)
                 })
             };
-            return if can_delegate_helper {
-                vec![delegate_tool_spec()]
-            } else {
-                Vec::new()
-            };
+            let mut tools = Vec::new();
+            if can_delegate_helper {
+                tools.push(delegate_tool_spec());
+            }
+            tools.push(restore_plan_tool_spec());
+            return tools;
         }
         let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
         let mut tools = tool_specs_for_thread(include_legacy_route);
@@ -184,6 +186,9 @@ impl Core {
                 let name = spec["name"].as_str().unwrap_or_default();
                 name != COUNTEREXAMPLE_DRAFT_TOOL && name != COUNTEREXAMPLE_DISPATCH_TOOL
             });
+        }
+        if worker {
+            tools.push(restore_plan_tool_spec());
         }
         if !include_legacy_route && let Ok(thread) = self.store.thread(thread_id) {
             let goals = self.goal_lead_allowed(&thread);

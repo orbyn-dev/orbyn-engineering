@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 
 use orbyn_contracts::{
     CrewGoal, CrewGoalStep, EngineStatus, EngineTier, LeaseMode, LeaseState, Project,
-    QuestionState, SessionEnvironment, SessionWorker, Thread, ThreadEvent,
+    QuestionState, SessionEnvironment, SessionPlanRecovery, SessionWorker, Thread, ThreadEvent,
 };
 
 use super::context::latest_context;
 use super::motion::{attempt_number, elapsed_secs, verified_candidates, worker_motion};
 use crate::app::Core;
+use crate::crew::plan_restore::{PLAN_RECOVERY_NOTE, plan_recovery};
 
 /// Facts from the latest attempt's own task: brief outcome, declared write scope and recorded
 /// candidate revision. Goal steps do not persist a planned owner or per-step acceptance.
@@ -114,6 +115,17 @@ pub(super) fn annotate_workers(
             worker.plan_updated_at = motion.plan_updated_at;
             worker.failure_event_id = motion.failure_event_id;
             worker.context = latest_context(thread_events);
+            worker.plan_recovery =
+                plan_recovery(thread_events).map(|recovery| SessionPlanRecovery {
+                    state: recovery.state,
+                    episode: recovery.episode,
+                    requested_at: recovery.requested_at,
+                    restored_at: recovery.restored_at,
+                    item_count: recovery.item_count,
+                    unfinished: recovery.unfinished,
+                    plan_digest: recovery.plan_digest,
+                    note: PLAN_RECOVERY_NOTE.to_owned(),
+                });
             worker.last_known_at = worker.last_activity_at.clone();
             worker.approval_id = core
                 .store

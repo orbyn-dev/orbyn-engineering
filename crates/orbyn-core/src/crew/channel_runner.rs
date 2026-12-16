@@ -17,6 +17,7 @@ mod observe;
 pub(super) mod parallel;
 mod planning;
 mod prompts;
+pub(crate) mod restore;
 mod retire;
 mod run_ended;
 mod session_plan_sync;

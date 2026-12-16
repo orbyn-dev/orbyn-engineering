@@ -20,6 +20,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::conversation::checkpoints::checkpoint_ref;
+use crate::crew::plan_restore::injected_plan_restore;
 use crate::crew::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
 use crate::error::Result;
 use crate::project::instructions::{self, InjectedInstructions, InstructionReadState};
@@ -448,6 +449,22 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     if let Some((source, _)) = &monitoring {
         sources.push(source.clone());
     }
+    // A restored worker plan is recorded only when the matching service-written
+    // `crew.plan_restore` applied event authenticates the block in run context.
+    let plan_restore = injected_plan_restore(store, input.worker, input.context);
+    if let Some(plan) = &plan_restore {
+        sources.push(json!({
+            "kind": "restored_plan",
+            "name": "worker_plan",
+            "origin": "orbyn",
+            "version": plan.get("plan_digest").cloned().unwrap_or(Value::Null),
+            "bytes": plan.get("block_bytes").cloned().unwrap_or(Value::Null),
+            "count": plan.get("item_count").cloned().unwrap_or(Value::Null),
+            "evidence": EvidenceLevel::IncludedByOrbyn.as_str(),
+            "included": true,
+            "note": "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only; no plan is invented and the Chief's checklist is not substituted.",
+        }));
+    }
     // No provider receipt exists on this path: say unknown and never claim the model
     // received or applied the context.
     sources.push(json!({
@@ -479,7 +496,7 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
     }
     omitted_paths.sort();
     let omitted_paths: Vec<&str> = omitted_paths.iter().map(String::as_str).collect();
-    let restore = after_compaction.then(|| {
+    let restore = (after_compaction || plan_restore.is_some()).then(|| {
         let mut required = vec!["instructions"];
         if !input.brief.is_empty() {
             required.push("brief");
@@ -487,13 +504,28 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         if input.context_sent {
             required.push("orbyn_context");
         }
-        json!({
+        let mut restore = json!({
             "required_restored": required,
             "instruction_paths": available_paths,
             "tool_calls_replayed": 0,
             "skill_bodies_redelivered": 0,
             "note": "Orbyn re-sends its own run context after a compaction; unchanged provider-held material is not assumed retained and no tool call or skill body is replayed.",
-        })
+        });
+        if let Some(plan) = &plan_restore {
+            if let Some(required) = restore.get_mut("required_restored").and_then(Value::as_array_mut) {
+                required.push(json!("worker_plan"));
+            }
+            restore["plan_restored"] = json!(true);
+            restore["plan_items"] = plan.get("item_count").cloned().unwrap_or(Value::Null);
+            if let Some(unfinished) = plan.get("unfinished").filter(|value| !value.is_null()) {
+                restore["plan_unfinished"] = unfinished.clone();
+            }
+            if let Some(digest) = plan.get("plan_digest").filter(|value| !value.is_null()) {
+                restore["plan_digest"] = digest.clone();
+            }
+            restore["note"] = json!("Orbyn re-sends its own run context after a compaction and, when the worker asked, its own last recorded pre-compaction plan once. Unchanged provider-held material is not assumed retained; no tool call or skill body is replayed; no plan is invented.");
+        }
+        restore
     });
     let last_complete = if discovery.complete {
         state.clone()
