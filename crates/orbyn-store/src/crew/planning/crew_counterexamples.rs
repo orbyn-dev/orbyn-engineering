@@ -183,7 +183,7 @@ impl Store {
                             &replaced.id,
                             replaced.version,
                             serde_json::to_string(&replaced)?,
-                            crate::wire_name(&replaced.status)?,
+                            crate::wire_name(replaced.status)?,
                             replaced.updated_at,
                         ],
                     )?;
@@ -208,7 +208,7 @@ impl Store {
                     scenario.version,
                     serde_json::to_string(scenario)?,
                     scenario.digest,
-                    crate::wire_name(&scenario.status)?,
+                    crate::wire_name(scenario.status)?,
                     scenario.updated_at,
                 ],
             )?;
@@ -267,7 +267,7 @@ impl Store {
                     id,
                     version,
                     serde_json::to_string(&next)?,
-                    crate::wire_name(&next.status)?,
+                    crate::wire_name(next.status)?,
                     next.updated_at,
                 ],
             )?;
