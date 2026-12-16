@@ -316,7 +316,7 @@ impl EngineDriver for HostDriver {
             thread: spec.thread_id.clone(),
             engine,
             mapper,
-            events,
+            events: super::compaction::watch_hosted(self.acp.as_ref(), events, &spec.cwd),
             cancel: cancel.clone(),
             steering,
             controls,
