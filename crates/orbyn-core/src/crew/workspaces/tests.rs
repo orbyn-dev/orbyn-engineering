@@ -340,53 +340,76 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
 
     let (core, _dir, project) = test_core();
     let core = Arc::new(core);
-    core.crew.channel_runs.lock().unwrap().active_by_child.insert(
-        "child".into(),
-        ActiveChannelBotRun {
-            parent_thread_id: "chief".into(),
-            project_id: project.clone(),
-            bot_id: "tester".into(),
-            bot_name: "Tester".into(),
-            role: CrewBotRole::Tester,
-            worktree_isolated: true,
-            task_id: "task".into(),
-            depth: 0,
-            origin: DelegationOrigin::ChiefOfStaff,
-            batch_run_id: None,
-            caller_thread_id: None,
-            worktree: Some("/tmp/qa".into()),
-            owned_paths: Vec::new(),
-            engine: "claude".into(),
-            reports_subagents: false,
-            native_subagents: Default::default(),
-            waiting_approval: false,
-            turn_budget: 10,
-            turns_used: 0,
-            step_count: 0,
-            turn_budget_hit: false,
-        },
-    );
+    core.crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .active_by_child
+        .insert(
+            "child".into(),
+            ActiveChannelBotRun {
+                parent_thread_id: "chief".into(),
+                project_id: project.clone(),
+                bot_id: "tester".into(),
+                bot_name: "Tester".into(),
+                role: CrewBotRole::Tester,
+                worktree_isolated: true,
+                task_id: "task".into(),
+                depth: 0,
+                origin: DelegationOrigin::ChiefOfStaff,
+                batch_run_id: None,
+                caller_thread_id: None,
+                worktree: Some("/tmp/qa".into()),
+                owned_paths: Vec::new(),
+                engine: "claude".into(),
+                reports_subagents: false,
+                native_subagents: Default::default(),
+                waiting_approval: false,
+                turn_budget: 10,
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
+            },
+        );
     let permit = || core.crew_workspace_permit(&project, "child", "turn", "orbyn_preview_open");
     assert!(permit().is_err());
-    assert!(core.bind_channel_workspace("other", "child", "turn").is_err());
-    let guard = core.bind_channel_workspace(&project, "child", "turn").unwrap().unwrap();
-    let ws = core.crew_workspaces_state(&project).unwrap().workspaces.remove(0);
+    assert!(
+        core.bind_channel_workspace("other", "child", "turn")
+            .is_err()
+    );
+    let guard = core
+        .bind_channel_workspace(&project, "child", "turn")
+        .unwrap()
+        .unwrap();
+    let ws = core
+        .crew_workspaces_state(&project)
+        .unwrap()
+        .workspaces
+        .remove(0);
     assert_eq!(ws.role, WorkspaceRole::Qa);
     assert_eq!(ws.worktree_path.as_deref(), Some("/tmp/qa"));
     assert!(permit().is_err());
-    let grant = core.grant_role_app_access(
-        &project,
-        CreateRoleGrantRequest {
-            role: WorkspaceRole::Qa,
-            app_id: "browser".into(),
-            scope: RoleGrantScope::Write,
-            ttl_secs: 300,
-        },
-        "person",
-        None,
-    ).unwrap();
-    assert!(core.crew_workspace_permit(&project, "other", "turn", "orbyn_preview_open").is_err());
-    assert!(core.crew_workspace_permit(&project, "child", "turn", "orbyn_issue_read").is_err());
+    let grant = core
+        .grant_role_app_access(
+            &project,
+            CreateRoleGrantRequest {
+                role: WorkspaceRole::Qa,
+                app_id: "browser".into(),
+                scope: RoleGrantScope::Write,
+                ttl_secs: 300,
+            },
+            "person",
+            None,
+        )
+        .unwrap();
+    assert!(
+        core.crew_workspace_permit(&project, "other", "turn", "orbyn_preview_open")
+            .is_err()
+    );
+    assert!(
+        core.crew_workspace_permit(&project, "child", "turn", "orbyn_issue_read")
+            .is_err()
+    );
     core.grant_role_app_access(
         &project,
         CreateRoleGrantRequest {
@@ -397,16 +420,27 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
         },
         "person",
         None,
-    ).unwrap();
-    assert!(core.crew_workspace_permit(&project, "child", "turn", "orbyn_issue_read").unwrap().is_some());
-    assert!(core.crew_workspace_permit(&project, "child", "turn", "orbyn_issue_create").is_err());
+    )
+    .unwrap();
+    assert!(
+        core.crew_workspace_permit(&project, "child", "turn", "orbyn_issue_read")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        core.crew_workspace_permit(&project, "child", "turn", "orbyn_issue_create")
+            .is_err()
+    );
     let before = permit().unwrap().unwrap();
     before.register(&core, "owned").unwrap();
     assert!(before.owns(&core, "owned"));
     assert!(!before.owns(&core, "unrelated"));
-    let lease = core.crew_take_workspace_control(&project, &ws.id, "viewer").unwrap();
+    let lease = core
+        .crew_take_workspace_control(&project, &ws.id, "viewer")
+        .unwrap();
     assert!(permit().is_err());
-    core.crew_release_workspace_control(&project, &ws.id, Some(&lease.lease_id)).unwrap();
+    core.crew_release_workspace_control(&project, &ws.id, Some(&lease.lease_id))
+        .unwrap();
     assert!(before.recheck(&core).is_err());
     let after = permit().unwrap().unwrap();
     assert!(!after.owns(&core, "owned"));
@@ -414,5 +448,11 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
     assert!(after.recheck(&core).is_err());
     drop(guard);
     assert!(permit().is_err());
-    assert_eq!(core.store.get_role_workspace(&project, &ws.id).unwrap().status, RoleWorkspaceStatus::TornDown);
+    assert_eq!(
+        core.store
+            .get_role_workspace(&project, &ws.id)
+            .unwrap()
+            .status,
+        RoleWorkspaceStatus::TornDown
+    );
 }

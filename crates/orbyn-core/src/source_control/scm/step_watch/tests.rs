@@ -219,7 +219,11 @@ async fn pinned_reader_ignores_comments_rejects_missing_checks_and_refuses_chang
     with_crew_fixture(mock, async {
         f.core.observe_steps().await;
         f.core.observe_steps().await;
-        let observations = f.core.crew_always_on_state(&f.project).unwrap().observations;
+        let observations = f
+            .core
+            .crew_always_on_state(&f.project)
+            .unwrap()
+            .observations;
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].revision, "a".repeat(40));
         assert!(observations[0].affected_decision_ids.is_empty());
