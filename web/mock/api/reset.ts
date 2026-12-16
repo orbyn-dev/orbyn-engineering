@@ -5,7 +5,8 @@ import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, wor
 import { resetProviderWorkspaceState } from "../providers/workspaceConfig.ts";
 import { resetProviderSetupState } from "../providers/workspaceSetup.ts";
 import { seedInstanceSecret } from "./routesSettings.ts";
-import { seedInvoicePlan } from "../sessionPlans.ts";
+import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
+import { appendMonitoringSample } from "../crew/monitoring.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
 
@@ -14,6 +15,8 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     for (const timer of ctx.timers) clearTimeout(timer);
     ctx.timers.clear();
     ctx.scenario = next;
+    ctx.queued = [];
+    ctx.uploadedAttachments = [];
     resetProviderWorkspaceState(ctx, next);
     resetProviderSetupState(ctx, next);
     ctx.accountMock.reset(next === "account");
@@ -29,6 +32,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.backtestMock.reset(next);
     ctx.backgroundMock.reset(next);
     ctx.needsYouMock.reset();
+    ctx.crewNotifyMock.reset();
     ctx.reviewControlsMock.reset(next);
     ctx.flowStateMock.reset();
     resetMapMock();
@@ -150,6 +154,23 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       ctx.logs["t-approval"] = fixtures.codeModeLog();
       ctx.approvals = [fixtures.codeModeApproval()];
       ctx.codeModeMock.seedDemo();
+    }
+    // Round-16 replay fixtures: a Chief plan (To-dos in the thread), a held queued message after
+    // the interrupted run (Held after the last run stopped. + Resume), and the invoice plan on
+    // crew-invoice so its thread also shows To-dos.
+    if (next === "crew" || next === "crew-goals") {
+      ctx.queued = [{
+        id: "q-held-interrupted", thread_id: "t-interrupted",
+        prompt: "Backfill the missing audit rows after the crash.", attachment_ids: [], held: true, created_at: ctx.now(),
+      }];
+      seedThreadPlan(ctx.sessionPlans, "t-interrupted", "interrupted");
+      seedThreadPlan(ctx.sessionPlans, "t-done", "event-log");
+    }
+    if (next === "crew-invoice") seedInvoicePlan(ctx.sessionPlans);
+    // Round-16 monitoring sample: a delivered + cleared Chief notice record on t-done's log
+    // (context.injection monitoring source + crew.monitoring delivery record).
+    if ((next === "crew" || next === "crew-goals") && ctx.logs["t-done"]) {
+      ctx.logs["t-done"] = appendMonitoringSample(ctx.logs["t-done"]!, "t-done");
     }
     ctx.managed = fixtures.workspaceStatus(ctx.projects);
     ctx.failNextSetup = false;

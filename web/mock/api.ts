@@ -110,6 +110,7 @@ export function createMockApi(options: MockOptions = {}) {
           ctx.flowStateMock.handle(ctx.scenario, method, parsed.pathname, parsed.searchParams, body) ??
           ctx.backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
           ctx.needsYouMock.handle(ctx.scenario, method, parsed.pathname, body) ??
+          ctx.crewNotifyMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
           ctx.lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ??
           ctx.proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ??

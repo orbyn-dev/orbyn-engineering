@@ -1,5 +1,6 @@
 import { Image as ImageIcon, RotateCcw, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
+import { attachmentKindOf, attachmentMetaText } from "./attachmentMeta";
 import type { ConversionKind } from "./photoConversion";
 import { SnapshotDraftChip, useSnapshot, type SnapShotSource } from "../../../snapshot";
 
@@ -84,6 +85,7 @@ export function AttachmentStrip({
   startUpload,
   cancel,
   onRemoveSnapshotText,
+  showMeta = false,
 }: {
   attachments: ShownAttachment[];
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>;
@@ -92,6 +94,8 @@ export function AttachmentStrip({
   cancel?(entry: ShownAttachment): void;
   /** Drops the accessible text from a capture, on the service when it is already kept. */
   onRemoveSnapshotText?(entry: ShownAttachment): void;
+  /** Direct composer: name · size · kind with an image glyph when no thumbnail survived a reload. */
+  showMeta?: boolean;
 }) {
   const remove = (key: string) => setAttachments(attachments.filter((entry) => entry.key !== key));
   return (
@@ -120,9 +124,14 @@ export function AttachmentStrip({
             remove={() => remove(file.key)}
           />
         ) : (
-          <li key={file.key} data-failed={file.failure !== null || undefined} data-photo={file.preview ? "" : undefined}>
-            {file.preview ? <img src={file.preview} alt="" className="attachment-thumb" width={28} height={28} /> : null}
+          <li key={file.key} data-failed={file.failure !== null || undefined} data-photo={file.preview ? "" : undefined} data-kind={showMeta ? attachmentKindOf(file.file) : undefined}>
+            {file.preview ? (
+              <img src={file.preview} alt="" className="attachment-thumb" width={28} height={28} />
+            ) : showMeta && attachmentKindOf(file.file) === "image" ? (
+              <ImageIcon size={14} aria-hidden />
+            ) : null}
             <span title={file.failure ?? undefined}>{file.name}</span>
+            {showMeta ? <span className="attachment-meta">{attachmentMetaText(file.file)}</span> : null}
             {file.failure ? (
               <>
                 <span className="attachment-failure" role="alert">

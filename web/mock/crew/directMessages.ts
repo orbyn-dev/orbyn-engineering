@@ -15,6 +15,10 @@ import type { DirectBotMessagesResponse } from "../../src/generated/DirectBotMes
 import type { DirectBotMessageStatus } from "../../src/generated/DirectBotMessageStatus.ts";
 import type { ProjectCrewProfile } from "../../src/generated/ProjectCrewProfile.ts";
 import type { ThreadBotsResponse } from "../../src/generated/ThreadBotsResponse.ts";
+import {
+  ATTACHMENTS_STEER_MESSAGE, resolveDirectAttachments,
+  type DirectAttachmentCapabilities, type DirectBotAttachment, type UploadedAttachment,
+} from "./directAttachments.ts";
 
 export interface MockDirectResponse {
   status: number;
@@ -26,6 +30,8 @@ export interface DirectMessagesHost {
   saveThread(threadId: string, page: ThreadBotsResponse): void;
   getProfile(projectId: string): ProjectCrewProfile;
   getSettings(): CrewGlobalSettings;
+  getAttachments(): readonly UploadedAttachment[];
+  capabilityFor(botId: string, projectId: string): DirectAttachmentCapabilities;
 }
 
 interface StoredMessage {
@@ -40,6 +46,7 @@ interface StoredMessage {
   task_id: string | null;
   worker_thread_id: string | null;
   reason: string | null;
+  attachments: DirectBotAttachment[];
   created_at: string;
   updated_at: string;
 }
@@ -64,6 +71,10 @@ function notFound(message: string): MockDirectResponse {
 
 function taskBusy(message: string): MockDirectResponse {
   return { status: 409, body: { code: "task_busy", message } };
+}
+
+function refusal(status: number, code: string, message: string): MockDirectResponse {
+  return { status, body: { code, message } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -160,6 +171,7 @@ export function createDirectMessages(host: DirectMessagesHost) {
       ...(stored.task_id !== null ? { task_id: stored.task_id } : {}),
       ...(stored.worker_thread_id !== null ? { worker_thread_id: stored.worker_thread_id } : {}),
       ...(stored.reason !== null ? { reason: stored.reason } : {}),
+      attachments: structuredClone(stored.attachments),
       created_at: stored.created_at,
       updated_at: stored.updated_at,
     };
@@ -287,11 +299,6 @@ export function createDirectMessages(host: DirectMessagesHost) {
     if (!Array.isArray(attachments) || attachments.some((value) => typeof value !== "string")) {
       return invalid("Check the direct message fields.");
     }
-    if (attachments.length > 0) {
-      // The mock has no thread attachments to resolve; W5 declines known attachments and refuses
-      // unknown ids. Refusing here is the safe unknown-id answer.
-      return invalid("That attachment is not ready.");
-    }
 
     const knownProject = threadProjects.get(threadId);
     if (knownProject !== undefined && knownProject !== projectId) {
@@ -305,6 +312,15 @@ export function createDirectMessages(host: DirectMessagesHost) {
     }
     if (bot.id.toLowerCase() === "chief") {
       return invalid("Message the Chief in the parent composer.");
+    }
+    const attachmentIds = attachments as string[];
+    const resolvedAttachments = resolveDirectAttachments(
+      attachmentIds, threadId, host.capabilityFor(bot.id, projectId), host.getAttachments(),
+    );
+    if (!resolvedAttachments.ok) return refusal(resolvedAttachments.status, resolvedAttachments.code, resolvedAttachments.message);
+    // W2: steer is text-only; attachments ride a send or queue, never a steer.
+    if (action === "steer" && resolvedAttachments.snapshots.length > 0) {
+      return refusal(422, "attachments_unsupported", ATTACHMENTS_STEER_MESSAGE);
     }
 
     const key = clientKey(threadId, bot.id, clientRaw);
@@ -326,6 +342,7 @@ export function createDirectMessages(host: DirectMessagesHost) {
       task_id: null,
       worker_thread_id: null,
       reason: null,
+      attachments: resolvedAttachments.snapshots,
       created_at: stamp,
       updated_at: stamp,
     };

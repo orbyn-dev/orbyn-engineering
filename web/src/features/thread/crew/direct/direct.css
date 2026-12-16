@@ -282,6 +282,12 @@
 }
 
 /* Addressed quote from a bot reply: a chip beside the draft, matching the Crew quote design. */
+/* Inside the composer box the chip needs no outer margin and must shrink with the pane. */
+.crew-direct-quote {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
 .quote-chip {
   display: flex;
   gap: 8px;
@@ -325,4 +331,90 @@
   overflow-wrap: anywhere;
 }
 .crew-rcard > .crew-quote-error { margin: 0 12px 8px; }
+
+/* Direct-draft attachments: shared AttachmentStrip chips with name · size · kind, plus row metadata chips. */
+.crew-direct-box .attachment-strip {
+  padding: 0;
+}
+.crew-direct-box .attachment-strip li {
+  max-width: 100%;
+  min-width: 0;
+}
+.crew-direct-box .attachment-strip li > span:not(.attachment-meta):not(.sr-only) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crew-direct-box .attachment-meta {
+  flex: none;
+  color: var(--color-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+/* A failed upload wraps its service message onto a full line so the reason and Retry/Remove stay readable. */
+.crew-direct-box .attachment-strip li[data-failed] {
+  flex: 1 1 100%;
+  height: auto;
+  min-height: 24px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  row-gap: 2px;
+}
+.crew-direct-box .attachment-strip li[data-failed] > span:not(.attachment-meta):not(.sr-only) {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+.crew-direct-box .attachment-strip li[data-failed] .attachment-failure {
+  flex-basis: 100%;
+  order: 9;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.crew-direct-attachment-note {
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.crew-direct-attachment-alert { margin: 0; }
+.crew-msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 4px;
+  flex-basis: 100%;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.crew-msg-attachments li {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-chipText);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.crew-msg-attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crew-msg-attachment-meta {
+  flex: none;
+  color: var(--color-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
 .crew-direct-footer-actions + .crew-quote-error { margin: 0 14px 10px; }

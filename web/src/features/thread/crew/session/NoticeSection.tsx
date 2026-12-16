@@ -1,3 +1,5 @@
+import { shortClock } from "./sessionFormat";
+import type { SessionMonitoringRecord } from "./sessionTypes";
 import type { NoticeCopy, RecoveryRow } from "./sessionNotices";
 
 const NOTICE_SYMBOL: Record<string, string> = {
@@ -65,6 +67,56 @@ export function RecoverySection({
       {goalState === "paused" ? (
         <p className="crew-sp-note">The goal is paused. Resume it explicitly from the goal controls on the thread; nothing resumes on its own.</p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Chief-visible monitoring delivery/clear record (W5 crew.monitoring): what was handed to the
+ * Chief's run context as data and what resolved. Copy never claims the model acted on it and
+ * never claims work was cancelled, stopped or retried.
+ */
+export function MonitoringRecordSection({ records }: { records: readonly SessionMonitoringRecord[] }) {
+  const rows = records.flatMap((record, recordIndex) => {
+    const clock = shortClock(record.at) ?? "Unknown";
+    const safe = record.no_side_effects === true;
+    return [
+      ...record.delivered.map((entry, index) => ({
+        key: "delivered:" + recordIndex + ":" + index,
+        kind: "delivered" as const,
+        title: "Monitoring notice delivered to Chief · " + entry.title,
+        body: (entry.reason ? entry.reason + " " : "") + "Delivered to the Chief's run context at " + clock + " as data." + (safe ? " Nothing was cancelled, stopped or retried; no auto-cancel." : ""),
+        pill: "Delivered",
+        tone: "info",
+      })),
+      ...record.cleared.map((entry, index) => ({
+        key: "cleared:" + recordIndex + ":" + index,
+        kind: "cleared" as const,
+        title: "Monitoring notice cleared · " + entry.title,
+        body: safe ? "No longer active; Orbyn did not cancel, stop or retry anything. It resolved on its own or through the worker's progress." : "No longer active.",
+        pill: "Cleared",
+        tone: "muted",
+      })),
+    ];
+  });
+  const note = [...records].reverse().map((record) => record.note.trim()).find(Boolean) ?? "";
+  if (rows.length === 0 && !note) return null;
+  return (
+    <div className="crew-sp-monitoring-record">
+      {rows.length > 0 ? (
+        <ul className="crew-sp-mlist" aria-label="Monitoring record">
+          {rows.map((row) => (
+            <li key={row.key} className="crew-sp-mrow" data-state={row.kind}>
+              <div className="crew-sp-mrow-head">
+                <b>{row.title}</b>
+                <span className={"crew-sp-pill " + row.tone}>{row.pill}</span>
+              </div>
+              <p>{row.body}</p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {note ? <p className="crew-sp-note">{note}</p> : null}
     </div>
   );
 }

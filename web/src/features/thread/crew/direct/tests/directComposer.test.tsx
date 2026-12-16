@@ -39,13 +39,15 @@ const parent: Thread = {
 };
 
 interface PostRecord {
-  body: { project_id: string; client_message_id: string; text: string; action: DirectBotAction };
+  body: { project_id: string; client_message_id: string; text: string; action: DirectBotAction; attachment_ids?: string[] };
 }
 
 let posts: PostRecord[];
 let gets: number;
+let uploads: string[];
 let serverMessages: DirectBotMessage[];
 let postHandler: (body: PostRecord["body"]) => Promise<Response> | Response;
+let uploadHandler: ((name: string) => Promise<Response> | Response) | null;
 
 function messageFor(body: PostRecord["body"], status: DirectBotMessageStatus, reason: string | null = null): DirectBotMessage {
   return {
@@ -56,6 +58,7 @@ function messageFor(body: PostRecord["body"], status: DirectBotMessageStatus, re
     client_message_id: body.client_message_id,
     action: body.action,
     status,
+    attachments: [],
     task_id: null,
     worker_thread_id: null,
     reason,
@@ -69,10 +72,21 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 beforeEach(() => {
   posts = [];
   gets = 0;
+  uploads = [];
   serverMessages = [];
+  uploadHandler = null;
   postHandler = (body) => json({ message: messageFor(body, "queued"), replayed: false, delegated_bots: [] });
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
+    if (input === "/api/crew/threads/lead/bots/U2/attachments") {
+      return json({ supported: true, kinds: ["file", "image"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080 });
+    }
+    if (input.startsWith("/api/threads/lead/attachments")) {
+      const name = new URL(input, "http://local").searchParams.get("name") ?? "file";
+      uploads.push(name);
+      if (uploadHandler) return uploadHandler(name);
+      return json({ id: "att-" + uploads.length, thread_id: "lead", name, mime: "", size: 1, created_at: "2026-12-16T10:00:00Z" }, 201);
+    }
     if (input === "/api/crew/threads/lead/bots/U2/messages") {
       if (method === "GET") {
         gets += 1;
@@ -508,4 +522,5 @@ describe("DirectComposer", () => {
       expect(posts).toHaveLength(0);
     });
   });
+
 });

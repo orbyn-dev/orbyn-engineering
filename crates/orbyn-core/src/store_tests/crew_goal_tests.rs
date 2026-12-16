@@ -679,3 +679,163 @@ fn writer_commit_is_recorded_once_and_never_parsed_from_a_worker_message() {
     assert_eq!(goal.attempts[1].writer_head.as_deref(), Some(tip.as_str()));
     assert_eq!(goal.attempts[1].state, "succeeded");
 }
+
+/// Each module has its own check and review: retrying one module supersedes only its own gates
+/// and its dependents, so the other module can be verified while the retry is still running.
+fn item_plan() -> CrewGoalPlan {
+    CrewGoalPlan {
+        objective: "Ship two independent modules".into(),
+        acceptance: "Each module has its own passing check and review".into(),
+        delivery: "patch".into(),
+        steps: vec![
+            step("api", "work", &[]),
+            step("api-check", "check", &["api"]),
+            step("api-review", "review", &["api"]),
+            step("ui", "work", &[]),
+            step("ui-check", "check", &["ui"]),
+            step("ui-review", "review", &["ui"]),
+        ],
+    }
+}
+
+fn attempt_named<'a>(goal: &'a CrewGoal, task: &str) -> &'a CrewGoalAttempt {
+    goal.attempts
+        .iter()
+        .find(|a| a.task_id == task)
+        .unwrap_or_else(|| panic!("missing attempt {task}"))
+}
+
+#[test]
+fn retrying_one_item_retires_only_its_writer_commit() {
+    let f = fixture();
+    let id = f
+        .store
+        .create_crew_goal(&f.thread, item_plan(), None)
+        .unwrap()
+        .id;
+    let api_tip = "a".repeat(40);
+    let ui_tip = "b".repeat(40);
+    for (step, task, tip) in [("api", "api-1", &api_tip), ("ui", "ui-1", &ui_tip)] {
+        claim(&f, &id, step, task).unwrap();
+        observe(&f, task, "running").unwrap();
+        let report = format!("Commit {tip}\nRESULT: DONE");
+        f.store
+            .finish_crew_goal_writer(&f.thread, task, tip, &report)
+            .unwrap();
+    }
+    assert_eq!(
+        attempt_named(&f.store.crew_goal(&f.thread).unwrap().unwrap(), "api-1")
+            .writer_head
+            .as_deref(),
+        Some(api_tip.as_str())
+    );
+    assert_eq!(
+        attempt_named(&f.store.crew_goal(&f.thread).unwrap().unwrap(), "ui-1")
+            .writer_head
+            .as_deref(),
+        Some(ui_tip.as_str())
+    );
+
+    // ui's check fails and ui is retried. Only ui's old writer attempt is superseded, so a
+    // verification of api no longer has to include ui's retired commit.
+    claim(&f, &id, "ui-check", "ui-check-1").unwrap();
+    observe(&f, "ui-check-1", "running").unwrap();
+    observe(&f, "ui-check-1", "failed").unwrap();
+    let retried = claim(&f, &id, "ui", "ui-2").unwrap();
+    let ui_old = attempt_named(&retried, "ui-1");
+    assert!(ui_old.superseded_at.is_some());
+    assert_eq!(
+        ui_old.writer_head.as_deref(),
+        Some(ui_tip.as_str()),
+        "the retired commit stays in history, but it is no longer current"
+    );
+    let api_current = attempt_named(&retried, "api-1");
+    assert!(api_current.superseded_at.is_none());
+    assert_eq!(api_current.writer_head.as_deref(), Some(api_tip.as_str()));
+}
+
+#[test]
+fn per_item_verification_continues_while_another_item_retries() {
+    let f = fixture();
+    let id = f
+        .store
+        .create_crew_goal(&f.thread, item_plan(), None)
+        .unwrap()
+        .id;
+    pass(&f, &id, "api", "api-1");
+    pass(&f, &id, "ui", "ui-1");
+
+    // ui's own check fails; the lead retries ui. Only ui and its own gates are superseded.
+    claim(&f, &id, "ui-check", "ui-check-1").unwrap();
+    observe(&f, "ui-check-1", "running").unwrap();
+    observe(&f, "ui-check-1", "failed").unwrap();
+    let retried = claim(&f, &id, "ui", "ui-2").unwrap();
+    assert!(attempt_named(&retried, "ui-1").superseded_at.is_some());
+    assert!(
+        attempt_named(&retried, "ui-check-1")
+            .superseded_at
+            .is_some()
+    );
+    assert!(attempt_named(&retried, "api-1").superseded_at.is_none());
+    observe(&f, "ui-2", "running").unwrap();
+
+    // While ui retries, api verifies on its own gates. A live retry of another item is not a blocker.
+    pass(&f, &id, "api-check", "api-check-1");
+    pass(&f, &id, "api-review", "api-review-1");
+    let verifying = f.store.crew_goal(&f.thread).unwrap().unwrap();
+    assert!(
+        attempt_named(&verifying, "api-check-1")
+            .superseded_at
+            .is_none()
+    );
+    assert!(
+        attempt_named(&verifying, "api-review-1")
+            .superseded_at
+            .is_none()
+    );
+    assert_eq!(attempt_named(&verifying, "ui-2").state, "running");
+
+    // Goal status still needs every item verified: api alone cannot complete the goal.
+    assert!(control(&f, &id, "complete").is_err());
+
+    // ui's repair lands and its own gates pass; api's evidence stays current and is not re-run.
+    observe(&f, "ui-2", "succeeded").unwrap();
+    pass(&f, &id, "ui-check", "ui-check-2");
+    pass(&f, &id, "ui-review", "ui-review-2");
+    assert_eq!(control(&f, &id, "complete").unwrap().state, "completed");
+
+    let finished = f.store.crew_goal(&f.thread).unwrap().unwrap();
+    let mut owners: Vec<&str> = finished
+        .attempts
+        .iter()
+        .map(|a| a.task_id.as_str())
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    assert_eq!(
+        owners.len(),
+        finished.attempts.len(),
+        "one task ID owns one step attempt; no duplicate ownership"
+    );
+    for (task, step_id) in [
+        ("api-1", "api"),
+        ("api-check-1", "api-check"),
+        ("api-review-1", "api-review"),
+        ("ui-2", "ui"),
+        ("ui-check-2", "ui-check"),
+        ("ui-review-2", "ui-review"),
+    ] {
+        let entry = attempt_named(&finished, task);
+        assert_eq!(entry.step_id, step_id);
+        assert!(entry.superseded_at.is_none(), "{task} is still current");
+    }
+    for task in ["api-check-1", "api-review-1"] {
+        assert!(
+            attempt_named(&finished, task)
+                .evidence
+                .as_deref()
+                .is_some_and(|evidence| evidence.starts_with("Verified HEAD ")),
+            "{task} keeps its own honest evidence"
+        );
+    }
+}

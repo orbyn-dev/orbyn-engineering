@@ -10,6 +10,24 @@ const update = (kind, text, sessionId = "native") => send({ method: "session/upd
 const result = id => send({ id, result: {} });
 let loading;
 let replies = 0;
+// OpenCode's ACP session: one generic effort list for every model, while the engine only accepts
+// the variants a model actually has (others answer `effort not found`).
+let opencodeModel = "opencode/deepseek-v4.1-flash-free";
+let opencodeEffort = "default";
+const OPENCODE_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max", "default"];
+const opencodeConfig = () => [
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: opencodeModel,
+    options: [
+      { value: "opencode/big-pickle", name: "OpenCode / Big Pickle" },
+      { value: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash Free" },
+    ] },
+  { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: opencodeEffort,
+    options: OPENCODE_EFFORTS.map((value) => ({ value, name: value })) },
+  { id: "mode", name: "Session Mode", category: "mode", type: "select", currentValue: "build",
+    options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }] },
+];
+const opencodeAccepts = (effort) =>
+  opencodeModel === "opencode/big-pickle" ? effort === "default" : ["low", "high", "max", "default"].includes(effort);
 const history = id => { update("user_message_chunk", "old user"); update("agent_message_chunk", "old assistant"); result(id); };
 readline.createInterface({input:process.stdin}).on("line", line => {
   const msg = JSON.parse(line);
@@ -37,6 +55,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     // -32000 is ACP's auth-required code; the words are deliberately unrelated, so
     // only the code can say a sign-in is needed.
     if (scenario === "auth-new") return send({id,error:{code:-32000,message:"Unknown session"}});
+    if (scenario === "opencode") return send({ id, result: { sessionId: "native", configOptions: opencodeConfig() } });
     // Kiro starts with autopilot on; the "no-off" variant offers no supervised value, which cannot be made safe,
     // "text" is not a select, and "no-autopilot" offers no option at all.
     const autopilotSelect = { id: "autopilot", name: "Autopilot", type: "select", currentValue: "on",
@@ -48,7 +67,20 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       : {};
     return send({id,result:{sessionId:scenario === "oversize-id" ? "x".repeat(1025) : "new-native", ...kiro}});
   }
-  if (msg.method === "session/set_config_option") return result(id);
+  if (msg.method === "session/set_config_option") {
+    if (scenario === "opencode") {
+      const params = msg.params ?? {};
+      if (params.configId === "model") opencodeModel = String(params.value);
+      if (params.configId === "effort") {
+        if (!opencodeAccepts(String(params.value))) {
+          return send({ id, error: { code: -32602, message: `Invalid params: effort not found: ${params.value}` } });
+        }
+        opencodeEffort = String(params.value);
+      }
+      return send({ id, result: { configOptions: opencodeConfig() } });
+    }
+    return result(id);
+  }
   if (["session/load","session/resume"].includes(msg.method)) {
     if (scenario === "hang") return;
     if (scenario === "unknown") return send({id,error:{code:-32002,message:"not a string classifier"}});

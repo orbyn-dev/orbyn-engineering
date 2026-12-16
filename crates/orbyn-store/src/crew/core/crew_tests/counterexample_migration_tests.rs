@@ -1,6 +1,6 @@
 //! Counterexamples migrations 132 (records) and 133 (Reality evidence) plus legacy/foreign 128
 //! protection. The reconciled ledger gives main's Next-Gen stack 128–131 and Counterexamples
-//! 132–133, with the usage/selection stack renumbered to 134–138; each test constructs its
+//! 132–133, with the usage/selection stack renumbered to 134–139; each test constructs its
 //! pre-state explicitly and incompatible owners must be rejected before any migration runs.
 
 use super::*;
@@ -35,14 +35,14 @@ const COUNTEREXAMPLE_TABLES: [&str; 6] = [
 ];
 
 #[test]
-fn fresh_database_records_main_128_to_133_and_usage_134_to_138() {
+fn fresh_database_records_main_128_to_133_and_usage_134_to_139() {
     let dir = TempDir::new();
     let path = dir.path().join("fresh.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&store);
-    assert_eq!(versions.last(), Some(&138));
+    assert_eq!(versions.last(), Some(&139));
     assert!(versions.contains(&127), "prior migrations apply");
-    for version in 128..=138 {
+    for version in 128..=139 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded"
@@ -60,6 +60,13 @@ fn fresh_database_records_main_128_to_133_and_usage_134_to_138() {
     ] {
         assert!(has_table(&store.reader(), table), "{table} exists");
     }
+    assert!(
+        store
+            .reader()
+            .prepare("SELECT attachments FROM crew_direct_messages LIMIT 1")
+            .is_ok(),
+        "migration 139 adds the direct-message attachment snapshot column"
+    );
 }
 
 #[test]
@@ -75,7 +82,7 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
         // Build a valid 1..127 database, then apply the Counterexamples schema exactly as the
         // old branch did under ledger version 128 — no foreign stack is present. Applying all
         // 1..127 keeps the plan-preview window (119–126) recorded and aligned on an integrated
-        // base; main's 128–133 and the reconciled usage stack 134–138 are then applied by the reopen.
+        // base; main's 128–133 and the reconciled usage stack 134–139 are then applied by the reopen.
         for (version, sql) in migrations::MIGRATIONS
             .iter()
             .filter(|(version, _)| *version <= 127)
@@ -159,7 +166,7 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_13
     let integrated = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&integrated);
     assert!(versions.contains(&128), "Next-Gen 128 is untouched");
-    for version in 128..=138 {
+    for version in 128..=139 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded after reopen"
@@ -181,12 +188,12 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_13
 }
 
 #[test]
-fn usage_134_to_138_reapplies_over_main_ledger_and_reopens() {
+fn usage_134_to_139_reapplies_over_main_ledger_and_reopens() {
     let dir = TempDir::new();
     let path = dir.path().join("usage.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     drop(store);
-    // Rewind the reconciled usage/selection stack (134–138) while leaving main's 128–133 ledger
+    // Rewind the reconciled usage/selection stack (134–139) while leaving main's 128–133 ledger
     // and Counterexamples tables in place, then check that reopening reapplies only ours.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -205,13 +212,13 @@ fn usage_134_to_138_reapplies_over_main_ledger_and_reopens() {
     for attempt in 0..2 {
         let reopened = Store::open(&path, "epoch-a").unwrap();
         let versions = recorded_versions(&reopened);
-        for version in 128..=138 {
+        for version in 128..=139 {
             assert!(
                 versions.contains(&version),
                 "attempt {attempt}: migration {version} must stay recorded"
             );
         }
-        assert_eq!(versions.last(), Some(&138));
+        assert_eq!(versions.last(), Some(&139));
         for table in [
             "usage_requests",
             "run_usage_context",
@@ -224,6 +231,13 @@ fn usage_134_to_138_reapplies_over_main_ledger_and_reopens() {
                 "attempt {attempt}: {table}"
             );
         }
+        assert!(
+            reopened
+                .reader()
+                .prepare("SELECT attachments FROM crew_direct_messages LIMIT 1")
+                .is_ok(),
+            "attempt {attempt}: migration 139 reapplies the attachment snapshot column"
+        );
         for table in COUNTEREXAMPLE_TABLES {
             assert!(
                 has_table(&reopened.reader(), table),
@@ -234,7 +248,7 @@ fn usage_134_to_138_reapplies_over_main_ledger_and_reopens() {
 }
 
 #[test]
-fn usage_tables_beside_main_ledger_without_132_apply_132_to_138() {
+fn usage_tables_beside_main_ledger_without_132_apply_132_to_139() {
     let dir = TempDir::new();
     let path = dir.path().join("foreign128.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
@@ -262,13 +276,13 @@ fn usage_tables_beside_main_ledger_without_132_apply_132_to_138() {
         versions.contains(&128),
         "the 128 ledger row is not re-labelled"
     );
-    for version in 128..=138 {
+    for version in 128..=139 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded after reopen"
         );
     }
-    assert_eq!(versions.last(), Some(&138));
+    assert_eq!(versions.last(), Some(&139));
     assert!(has_table(&reopened.reader(), "usage_requests"));
     for table in COUNTEREXAMPLE_TABLES {
         assert!(has_table(&reopened.reader(), table));

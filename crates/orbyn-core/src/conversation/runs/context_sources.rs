@@ -20,11 +20,15 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::conversation::checkpoints::checkpoint_ref;
+use crate::crew::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
 use crate::error::Result;
 use crate::project::instructions::{self, InjectedInstructions, InstructionReadState};
 use crate::store::Store;
 use crate::tools::skills_pin::RunSkills;
 use crate::util::sha256_hex;
+
+/// Longest Chief monitoring block accepted from run context; the delivered block is <= 2000 chars.
+const MAX_MONITORING_BLOCK_CHARS: usize = 2_400;
 
 /// The service-attested run event name. Provider events with this name are refused by
 /// the run event writer.
@@ -150,6 +154,103 @@ fn previous_skill_version(previous: Option<&Value>) -> Option<String> {
             })
             .flatten()
     })
+}
+
+/// The delivered Chief monitoring block in run context: exact block text, declared count and time.
+fn monitoring_block(context: &str) -> Option<(&str, usize, String)> {
+    let start = context.find("<crew_monitoring_notices trust=\"data\"")?;
+    let tail = &context[start..];
+    let close = "</crew_monitoring_notices>";
+    let end = tail.find(close)? + close.len();
+    let block = &tail[..end];
+    if block.chars().count() > MAX_MONITORING_BLOCK_CHARS {
+        return None;
+    }
+    let header_end = block.find('>')?;
+    let header = &block[..=header_end];
+    let count = header_attribute(header, "count")?.parse::<usize>().ok()?;
+    if count == 0 || count > 8 {
+        return None;
+    }
+    let at = header_attribute(header, "at")?.to_owned();
+    crate::util::parse_time(&at)?;
+    Some((block, count, at))
+}
+
+fn header_attribute<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!("{name}=\"");
+    let start = header.find(&needle)? + needle.len();
+    let rest = &header[start..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn record_text(value: Option<&str>, max: usize) -> Option<String> {
+    let value = value?;
+    let text = crate::crew::redact(value);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text: String = text.chars().take(max).collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Record a delivered Chief monitoring block in the existing `context.injection` event. The
+/// service-written `crew.monitoring` record must match the block digest and time, so a spoofed
+/// block in repository instructions or a prompt never creates a delivery record.
+fn monitoring_record(store: &Store, worker: &str, context: &str) -> Option<(Value, Value)> {
+    let (block, count, at) = monitoring_block(context)?;
+    let digest = sha256_hex(block.as_bytes());
+    let (_, event) = store
+        .latest_custom_event(Some(worker), MONITORING_EVENT, None)
+        .ok()
+        .flatten()?;
+    if event.get("schema").and_then(Value::as_u64) != Some(1)
+        || event.get("block_digest").and_then(Value::as_str) != Some(digest.as_str())
+        || event.get("at").and_then(Value::as_str) != Some(at.as_str())
+    {
+        return None;
+    }
+    let rows = event.get("delivered").and_then(Value::as_array)?;
+    if rows.len() != count {
+        return None;
+    }
+    let mut delivered = Vec::new();
+    for row in rows.iter().take(8) {
+        let code = record_text(row.get("code").and_then(Value::as_str), 60)?;
+        let title = record_text(row.get("title").and_then(Value::as_str), 160)?;
+        let reason = record_text(row.get("reason").and_then(Value::as_str), 240)?;
+        let observed_at = record_text(row.get("observed_at").and_then(Value::as_str), 40)?;
+        delivered.push(json!({
+            "code": code,
+            "title": title,
+            "reason": reason,
+            "observed_at": observed_at,
+        }));
+    }
+    if delivered.is_empty() {
+        return None;
+    }
+    let note = NO_SIDE_EFFECTS_NOTE;
+    let source = json!({
+        "kind": "monitoring",
+        "name": MONITORING_SOURCE,
+        "origin": "orbyn",
+        "version": digest,
+        "bytes": block.len(),
+        "count": delivered.len(),
+        "evidence": EvidenceLevel::IncludedByOrbyn.as_str(),
+        "included": true,
+        "note": note,
+    });
+    let monitoring = json!({
+        "schema": 1,
+        "at": at,
+        "count": delivered.len(),
+        "delivered": delivered,
+        "no_side_effects": true,
+        "note": note,
+    });
+    Some((source, monitoring))
 }
 
 /// Build the context-injection record from the current store history and the attempt's
@@ -341,6 +442,12 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         }
         sources.push(source);
     }
+    // A delivered Chief monitoring block is recorded as an Orbyn context source in the existing
+    // event, authenticated by the matching service-written `crew.monitoring` record.
+    let monitoring = monitoring_record(store, input.worker, input.context);
+    if let Some((source, _)) = &monitoring {
+        sources.push(source.clone());
+    }
     // No provider receipt exists on this path: say unknown and never claim the model
     // received or applied the context.
     sources.push(json!({
@@ -396,7 +503,7 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
             .unwrap_or_default()
     };
 
-    Ok(json!({
+    let mut value = json!({
         "schema": 1,
         "worker": input.worker,
         "attempt": input.attempt,
@@ -418,7 +525,11 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
         "provider_confirmation": EvidenceLevel::Unknown.as_str(),
         "after_compaction": after_compaction,
         "restore": restore,
-    }))
+    });
+    if let Some((_, record)) = monitoring {
+        value["monitoring"] = record;
+    }
+    Ok(value)
 }
 
 /// Build and append the service-attested record for an active run.

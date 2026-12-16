@@ -39,6 +39,8 @@ import { createFoldersMock } from "../folders.ts";
 import { createKeybindingsMock } from "../keybindings.ts";
 import { createLessonsMock } from "../lessons.ts";
 import { createNeedsYouMock } from "../needsyou.ts";
+import { createCrewNotifyMock } from "../crew/notify.ts";
+import type { UploadedAttachment } from "../crew/directAttachments.ts";
 import { createOracleMock } from "../oracle.ts";
 import { preferenceCatalog } from "../preferenceCatalog.ts";
 import { createQuestionsMock } from "../questions.ts";
@@ -74,6 +76,7 @@ export function createMockContext(options: MockOptions = {}) {
     cleanupRunEntries: null as CleanupReport["entries"] | null,
     failStep: null as string | null,
     queued: [] as QueuedMessage[],
+    uploadedAttachments: [] as UploadedAttachment[],
     savedFiles: new Map<string, { content: string; revision: string; count: number }>(),
     tasks: [] as ScheduledTask[],
     cursorSends: 0,
@@ -147,6 +150,7 @@ export function createMockContext(options: MockOptions = {}) {
     foldersMock: createFoldersMock(),
     keybindingsMock: createKeybindingsMock(),
     needsYouMock: createNeedsYouMock(),
+    crewNotifyMock: null as unknown as ReturnType<typeof createCrewNotifyMock>,
     deviceToolsMock: createDeviceToolsMock(),
     semMock: createSemMock(),
 
@@ -348,11 +352,13 @@ export function createMockContext(options: MockOptions = {}) {
   };
 
   // Wired after ctx exists so the session-view and job-log mock reads see live threads/projects.
+  ctx.crewNotifyMock = createCrewNotifyMock(ctx.needsYouMock);
   ctx.crewChannelMock = createCrewChannelMock({
     threads: () => ctx.threads,
     projects: () => ctx.projects,
     scenario: () => ctx.scenario,
     now: () => ctx.now(),
+    attachments: () => ctx.uploadedAttachments,
   });
   ctx.explorerRoute = createExplorerMock(() => ctx.projects, () => ctx.threads);
   ctx.crewBriefMock = createCrewBriefMock((request, answer) => sessionPlans.assign(ctx.threads, request, answer));
