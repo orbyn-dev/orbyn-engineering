@@ -6,6 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::Notify;
 
+use super::fetch::SkillLibraryFetcher;
 use super::types::{CURRENT_FILE, REVISIONS_DIR, STAGING_PREFIX};
 use super::validate::{self, MANIFEST_NAME};
 use super::*;
@@ -144,6 +145,12 @@ async fn a_pinned_directory_refresh_publishes_once_and_reuses_the_validated_revi
     assert_eq!(again.generation, 1);
     assert_eq!(revision_dirs(&dir), ["rev-1"]);
     assert_eq!(store.generation(), 1);
+
+    // A reopened cache re-validates the manifest and files before trusting the pointer.
+    let reopened = SkillLibraryStore::open(&data(&dir));
+    assert_eq!(reopened.current().unwrap().revision, "rev-1");
+    assert_eq!(reopened.current_root(), store.current_root());
+    assert_eq!(reopened.generation(), 1);
 }
 
 #[tokio::test]

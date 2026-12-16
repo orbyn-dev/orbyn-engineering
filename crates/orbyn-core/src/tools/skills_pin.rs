@@ -82,6 +82,9 @@ pub struct RunSkills {
     allowed: Vec<String>,
     inventory_digest: String,
     complete: bool,
+    /// The skill library revision generation this attempt resolved; 0 is the workspace
+    /// library before any validated revision was published.
+    library_generation: u64,
 }
 
 impl RunSkills {
@@ -98,7 +101,18 @@ impl RunSkills {
             allowed: allowed.to_vec(),
             inventory_digest,
             complete,
+            library_generation: 0,
         }
+    }
+
+    /// Pin this attempt to the library revision generation it resolved against.
+    pub fn with_library_generation(mut self, generation: u64) -> Self {
+        self.library_generation = generation;
+        self
+    }
+
+    pub fn library_generation(&self) -> u64 {
+        self.library_generation
     }
 
     pub fn run_id(&self) -> &str {

@@ -125,17 +125,6 @@ impl SkillService {
         }
     }
 
-    fn library_root(&self) -> Result<Option<PathBuf>> {
-        if let Some(root) = self.revisions.current_root() {
-            return Ok(Some(root));
-        }
-        match self.workspace.root() {
-            Ok(root) => Ok(Some(root)),
-            Err(CoreError::WorkspaceRequired) => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
     /// Fetch, validate and publish a pinned skill library revision. New assignments read
     /// the published revision; existing pins keep reading the generation they started on.
     pub async fn refresh_library(
@@ -384,6 +373,7 @@ impl SkillService {
             return Ok(pin);
         }
         let index = self.index()?;
+        let generation = self.revisions.generation();
         let mut skills = BTreeMap::new();
         let mut missing = Vec::new();
         for name in allowed {
@@ -401,13 +391,16 @@ impl SkillService {
                 missing.join(", ")
             )));
         }
-        let pin = Arc::new(RunSkills::new(
-            run_id,
-            allowed,
-            skills,
-            index.inventory_digest(),
-            index.complete,
-        ));
+        let pin = Arc::new(
+            RunSkills::new(
+                run_id,
+                allowed,
+                skills,
+                index.inventory_digest(),
+                index.complete,
+            )
+            .with_library_generation(generation),
+        );
         self.pins.insert(pin.clone());
         // A closed run's pin is no longer useful; keep active attempts only (and this
         // new one, which may be a warm-process placeholder not yet in the store).
@@ -535,6 +528,7 @@ impl SkillService {
     ) -> Result<Value> {
         let pin = self.ensure_pin(&scope.run_id, allowed, false)?;
         let index = self.index().ok();
+        let old_generation = pin.library_generation() != self.revisions.generation();
         let current = match (&index, self.store.thread(&scope.thread_id).ok()) {
             (Some(index), Some(thread)) => {
                 self.current_allowed(thread.skill_profile.as_deref(), index)
@@ -547,6 +541,25 @@ impl SkillService {
                 continue;
             };
             if !current.iter().any(|current| current == name) {
+                continue;
+            }
+            if old_generation && pinned.origin == SkillOrigin::Library {
+                // The current catalog may have removed the skill; a complete scan that no
+                // longer lists it revokes it for old attempts too. A changed body does not.
+                if let Some(index) = &index
+                    && index.complete
+                    && !index.library_listed(name)
+                {
+                    continue;
+                }
+                if self
+                    .library_root_for_generation(pin.library_generation())
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    skills.push(pinned.discovery());
+                }
                 continue;
             }
             let Some(index) = &index else {

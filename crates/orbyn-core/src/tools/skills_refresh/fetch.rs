@@ -139,6 +139,8 @@ impl SkillLibraryFetcher for GitFetcher {
 /// validation can decide whether they are allowed host links or a refusal. Only the
 /// folders outside a published library revision are skipped, at the source root.
 pub(super) fn copy_tree(source: &Path, into: &Path, at_root: bool) -> Result<()> {
+    std::fs::create_dir_all(into)
+        .map_err(|_| fetch_error(format!("{} could not be created", into.display())))?;
     let entries =
         std::fs::read_dir(source).map_err(|_| fetch_error("a source folder could not be read"))?;
     let mut entries: Vec<_> = entries

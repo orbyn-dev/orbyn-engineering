@@ -1,7 +1,7 @@
 //! Reading one allowed skill file: pinned MCP loads with delivery receipts, and the
 //! plain reads the bootstrap list and settings use.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use orbyn_contracts::Thread;
 use serde_json::json;
@@ -23,6 +23,31 @@ struct ReadPinned {
 }
 
 impl SkillService {
+    /// The library root for the current generation: a published revision when one
+    /// exists, otherwise the workspace library.
+    pub(super) fn library_root(&self) -> Result<Option<PathBuf>> {
+        if let Some(root) = self.revisions.current_root() {
+            return Ok(Some(root));
+        }
+        self.library_root_for_generation(0)
+    }
+
+    /// The root a pin resolved at `generation` reads. Generation 0 is the workspace
+    /// library; a published generation reads its immutable revision root.
+    pub(super) fn library_root_for_generation(&self, generation: u64) -> Result<Option<PathBuf>> {
+        if let Some(root) = self.revisions.root_for_generation(generation) {
+            return Ok(Some(root));
+        }
+        if generation == 0 {
+            return match self.workspace.root() {
+                Ok(root) => Ok(Some(root)),
+                Err(CoreError::WorkspaceRequired) => Ok(None),
+                Err(error) => Err(error),
+            };
+        }
+        Ok(None)
+    }
+
     /// Record only bytes actually served through the authenticated MCP binding. The
     /// attempt's pin decides origin, path and expected content; the original and
     /// delivered (capped) digests/bytes and truncation stay separate. Native discovery
@@ -39,6 +64,8 @@ impl SkillService {
         }
         let thread = self.store.thread(&scope.thread_id)?;
         let pin = self.ensure_pin(&scope.run_id, allowed, false)?;
+        let generation = pin.library_generation();
+        let current_generation = self.revisions.generation();
         let before = self.workspace.identity().await.ok();
         let read = match self.read_pinned(&pin, &thread, name, file, allowed) {
             Ok(read) => read,
@@ -65,16 +92,24 @@ impl SkillService {
         let capped = crate::tools::mcp::capped(&read.text);
         let truncated = capped.as_ref() != read.text.as_str();
         let delivered_digest = crate::util::sha256_hex(capped.as_bytes());
-        let revision = match before {
-            Some((rev, false))
-                if read.source == "library"
-                    && self.workspace.identity().await.ok() == Some((rev.clone(), false))
-                    && matches!(rev.len(), 40 | 64)
-                    && rev.bytes().all(|b| b.is_ascii_hexdigit()) =>
-            {
-                Some(rev)
+        let revision = if read.source != "library" {
+            None
+        } else if generation != current_generation {
+            // The receipt names the pinned old revision, never the current library.
+            self.revisions.revision_for_generation(generation)
+        } else if let Some(revision) = self.revisions.current_revision() {
+            Some(revision)
+        } else {
+            match before {
+                Some((rev, false))
+                    if self.workspace.identity().await.ok() == Some((rev.clone(), false))
+                        && matches!(rev.len(), 40 | 64)
+                        && rev.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
+                    Some(rev)
+                }
+                _ => None,
             }
-            _ => None,
         };
         let original_bytes = read.text.len() as u64;
         let delivered_bytes = capped.len() as u64;
@@ -135,17 +170,28 @@ impl SkillService {
         let pinned = pin
             .get(name)
             .ok_or_else(|| fail(SkillUnavailableReason::NotInInventory))?;
+        let generation = pin.library_generation();
+        let old_generation = generation != self.revisions.generation();
         let index = self
             .index()
             .map_err(|_| fail(SkillUnavailableReason::InventoryUnavailable))?;
-        match index.find(name) {
-            Some(entry)
-                if entry.origin == pinned.origin && entry.body_digest == pinned.body_digest => {}
-            Some(entry) if entry.origin != pinned.origin => {
-                return Err(fail(SkillUnavailableReason::SourceChanged));
+        if old_generation && pinned.origin == SkillOrigin::Library {
+            // A complete current scan that no longer lists the skill is a confirmed
+            // removal: revoke it immediately. A changed body keeps the pinned revision.
+            if index.complete && !index.library_listed(name) {
+                return Err(fail(SkillUnavailableReason::Missing));
             }
-            Some(_) => return Err(fail(SkillUnavailableReason::RevisionChanged)),
-            None => return Err(fail(SkillUnavailableReason::Missing)),
+        } else {
+            match index.find(name) {
+                Some(entry)
+                    if entry.origin == pinned.origin && entry.body_digest == pinned.body_digest => {
+                }
+                Some(entry) if entry.origin != pinned.origin => {
+                    return Err(fail(SkillUnavailableReason::SourceChanged));
+                }
+                Some(_) => return Err(fail(SkillUnavailableReason::RevisionChanged)),
+                None => return Err(fail(SkillUnavailableReason::Missing)),
+            }
         }
         let current = self.current_allowed(thread.skill_profile.as_deref(), &index);
         if !current.iter().any(|skill| skill == name) {
@@ -160,7 +206,7 @@ impl SkillService {
         let folder = match pinned.origin {
             SkillOrigin::Library => {
                 let root = self
-                    .library_root()
+                    .library_root_for_generation(generation)
                     .ok()
                     .flatten()
                     .ok_or_else(|| fail(SkillUnavailableReason::InventoryUnavailable))?;

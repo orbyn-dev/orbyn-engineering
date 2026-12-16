@@ -1088,6 +1088,15 @@ a damaged current pointer falls back to the workspace library. When no
 revision has been published `SkillService` reads the workspace library exactly
 as before.
 
+A pin also captures the library revision generation it resolved against. A running
+attempt keeps reading its old immutable revision root while its skill name remains
+allowed by the current profile and a complete current catalog still lists it; a
+different body in the current revision does not invalidate the pin. A confirmed
+removal (a complete current catalog no longer lists the name) or a profile
+revocation takes effect immediately and records `skill.unavailable`. A new attempt
+resolves and pins the current published generation; older generations stay readable
+for their pins until those attempts end.
+
 **Turn evidence.** A successful authenticated MCP `skill_load` appends
 `skill.loaded` to the active run and its owning thread before returning the
 result. The receipt contains only the allowed skill ID, skill-relative file,
