@@ -1,7 +1,7 @@
 /// The guard of each state-changing route, as `(method, path, guard)`. The paths are `orbyn_core::crew::changes::STATE_CHANGING`
 /// with `{id}` for the task; the route-table test checks the two agree and that every route is listed there or in `READS`.
 #[cfg(test)]
-pub const GUARDS: &[(&str, &str, &str)] = &[
+static BASE_GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/crew/approvals/second-engine/{id}/dismiss",
@@ -479,7 +479,102 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
+        "core crew_dismiss_always_on_observation: Preview, person transport, trusted project, audited before mutation, never starts an agent; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality",
+        "core create_reality_run: Preview, person transport, trusted project, creates isolated parallel reality run with frozen baseRevision/fixtureDigest, secret screened, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
+        "core crew_reality_project: Preview, person transport, trusted project, rejects caller-supplied measurements without mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/cancel",
+        "core cancel_reality_run: Preview, person transport, trusted project, reversible cancel preserving isolated candidate branches, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/grants",
+        "core grant_role_app_access: Preview, person transport, trusted project, fail-closed expiring role grant, Reviewer strictly read-only, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/grants/{grant_id}",
+        "core revoke_role_grant: Preview, person transport, trusted project, revokes an expiring role grant immediately, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "core crew_take_workspace_control: Preview, person transport, trusted project, epoch-gated in-memory browser human takeover, audited before status change; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "core crew_release_workspace_control: Preview, person transport, trusted project, releases epoch-gated browser human takeover, audited before status change; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}",
+        "core teardown_role_workspace: Preview, person transport, trusted project, tears down role workspace and revokes active grants, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/policy",
+        "core crew_set_fallback_policy: Preview, person transport, trusted project, strict NoSilentModelSwap default or explicit authorized fallback targets, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume",
+        "core crew_resume_worker_checkpoint: Preview, person transport, trusted project, explicit owner confirmation to resume a paused worker checkpoint, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon",
+        "core crew_abandon_worker_checkpoint: Preview, person transport, trusted project, marks a worker checkpoint abandoned, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+        "core crew_clear_provider_hold: Preview, person transport, trusted project, clears a persisted provider hold early, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines",
+        "core create_crew_routine_chain: Preview, person transport, trusted project, static DAG cycle rejection, quiet hours validation, fail-closed approval, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/routines/{routine_id}",
+        "core delete_crew_routine_chain: Preview, person transport, trusted project, audited before deletion; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features",
+        "core register_feature_health: Preview, person transport, trusted project, secret-screened, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
+        "core set_feature_watcher_enabled: Preview, person transport, trusted project, toggles watcher while preserving all evidence, audited before mutation; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),
 ];
+
+/// Every state-changing Crew route and its guard: the base list plus the Counterexamples block.
+#[cfg(test)]
+pub fn guards() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut all =
+        Vec::with_capacity(BASE_GUARDS.len() + super::counterexample_guards::GUARDS.len());
+    all.extend_from_slice(BASE_GUARDS);
+    all.extend_from_slice(super::counterexample_guards::GUARDS);
+    all
+}

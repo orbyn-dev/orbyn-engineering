@@ -169,3 +169,71 @@ fn one_parallel_builder_can_split_work_but_an_isolated_project_stays_serial() {
     assert!(!guidance.contains("parallel=true"));
     assert!(guidance.contains("Use one writer at a time"));
 }
+
+#[tokio::test]
+async fn continuity_hold_blocks_launch_until_a_matching_fallback_is_authorized() {
+    use orbyn_contracts::{
+        FallbackPolicyMode, FallbackTarget, ModelInfo, ProviderHoldReason, SetFallbackPolicyRequest,
+    };
+
+    let dir = TempDir::new();
+    let model = |name: &str| ModelInfo {
+        id: name.into(),
+        label: name.into(),
+        description: None,
+        is_default: name == "alpha-big",
+        custom: false,
+        options: Vec::new(),
+        input_modalities: vec!["text".into()],
+        upgrade: None,
+    };
+    let core = super::stub_core(&dir, vec![model("alpha-big"), model("alpha-fast")]);
+    let project = core
+        .store
+        .add_project(crate::store::NewProject {
+            path: &dir.path().to_string_lossy(),
+            name: "hold",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "tester").unwrap();
+    let bot = test_bot(BotEffort::Default);
+    let mut queued = item(&bot, "src/main.rs");
+    queued.project_id = project.id.clone();
+    queued.model = Some("alpha-big".into());
+    let statuses = core.engines.statuses(false).await.unwrap();
+    core.crew_record_provider_hold(
+        &project.id,
+        "alpha",
+        "alpha-big",
+        ProviderHoldReason::RateLimit,
+        "2099-01-01T00:00:00Z",
+    )
+    .unwrap();
+    assert!(
+        core.apply_worker_hold(&project.id, &bot, &mut queued, &statuses)
+            .await
+            .is_err()
+    );
+    assert_eq!(queued.model.as_deref(), Some("alpha-big"));
+    core.crew_set_fallback_policy(
+        &project.id,
+        SetFallbackPolicyRequest {
+            bot_id: bot.id.clone(),
+            mode: FallbackPolicyMode::AuthorizedFallback,
+            ordered_targets: vec![FallbackTarget {
+                provider: "alpha".into(),
+                model: "alpha-fast".into(),
+                effort: None,
+            }],
+            require_capability_parity: true,
+        },
+    )
+    .unwrap();
+    core.apply_worker_hold(&project.id, &bot, &mut queued, &statuses)
+        .await
+        .unwrap();
+    assert_eq!(queued.model.as_deref(), Some("alpha-fast"));
+}

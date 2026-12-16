@@ -130,6 +130,11 @@ async fn acp_turn_with(env: Vec<(String, String)>, dir: &TempDir) -> Vec<Value> 
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
         .await;
+    // A new thread would also initialize ACP for background title generation.
+    let (status, _) = service
+        .patch(&thread, json!({ "title": "ACP handshake" }))
+        .await;
+    assert_eq!(status, 200);
     service.admit(&thread, "hi").await;
     assert_eq!(service.finished(&thread).await, "completed");
     assert_eq!(
@@ -154,11 +159,14 @@ async fn an_acp_agent_that_answers_version_two_in_its_own_shape_runs_a_turn() {
     assert_eq!(params["protocolVersion"], 2);
     assert_eq!(params["info"]["name"], "orbyn");
     assert_eq!(params["info"], params["clientInfo"]);
-    assert_eq!(params["capabilities"], json!({"auth": {"terminal": {}}}));
+    assert_eq!(
+        params["capabilities"],
+        json!({"auth": {"terminal": {}}, "elicitation": {"form": {}}})
+    );
     assert_eq!(
         params["clientCapabilities"],
         json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false,
-            "auth": {"terminal": true}})
+            "auth": {"terminal": true}, "elicitation": {"form": {}}})
     );
 }
 

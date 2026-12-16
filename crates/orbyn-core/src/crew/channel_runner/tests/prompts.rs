@@ -165,6 +165,7 @@ async fn chief_of_staff_context_directs_crew_delegate_and_bans_internal_subagent
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let researcher = CrewBotConfig {
         id: "research".into(),
@@ -178,6 +179,7 @@ async fn chief_of_staff_context_directs_crew_delegate_and_bans_internal_subagent
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let builder = CrewBotConfig {
         id: "build".into(),
@@ -191,6 +193,7 @@ async fn chief_of_staff_context_directs_crew_delegate_and_bans_internal_subagent
         effort: BotEffort::Medium,
         worktree_isolated: true,
         enabled: true,
+        skill_profile: None,
     };
     let mut disabled = test_bot(BotEffort::Low);
     disabled.id = "hidden".into();
@@ -346,6 +349,7 @@ fn build_worker_prompt_includes_role_aware_sem_guidance() {
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
 
     let researcher = build_worker_prompt(

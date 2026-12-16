@@ -96,6 +96,9 @@ const staysVisible = (item: ThreadItem): boolean => {
       return item.activityType === "context-compaction";
     case "diff":
       return true;
+    // Counterexample cards are findings and questions that stay readable after the turn.
+    case "counterexample_finding":
+    case "counterexample_comparison":
     case "stopped":
     case "bot_result":
       return true;

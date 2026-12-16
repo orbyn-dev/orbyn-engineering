@@ -298,6 +298,61 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios",
+        "Crew Counterexamples: person key, local only, Preview, create a declarative scenario in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
+        "Crew Counterexamples: person key, local only, Preview, append one scenario revision",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/accept",
+        "Crew Counterexamples: person key, local only, Preview, accept a draft scenario version",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/retire",
+        "Crew Counterexamples: person key, local only, Preview, retire the current scenario version",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/run",
+        "Crew Counterexamples: person key, local only, Preview, admit one bounded run for the current scenario version",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
+        "Crew Counterexamples: person key, local only, Preview, cancel a live run and signal its runner",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/assign",
+        "Crew Counterexamples: person key, local only, Preview, assign one repair owner and an independent verifier",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/verify",
+        "Crew Counterexamples: person key, local only, Preview, record an independent verification verdict",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
+        "Crew Counterexamples: person key, local only, Preview, dismiss a finding without recording policy",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+        "Crew Counterexamples: person key, local only, Preview, start a four-version comparison over relevant candidate pairs",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+        "Crew Counterexamples: person key, local only, Preview, answer a comparison question; only choosing fix 1 or fix 2 records a project rule",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/decisions",
         "Crew Decisions: person key, local only, Preview, record a versioned project decision in a trusted project",
     ),
@@ -315,6 +370,26 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/decisions/{decision_id}",
         "Crew Decisions: person key, local only, Preview, hard-delete a project decision and cascade derived rows",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/policy",
+        "Crew Continuity: person key, local only, Preview, configure strict or explicitly authorized fallback targets for a bot in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume",
+        "Crew Continuity: person key, local only, Preview, explicitly resume a paused worker checkpoint",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon",
+        "Crew Continuity: person key, local only, Preview, abandon a worker checkpoint",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+        "Crew Continuity: person key, local only, Preview, clear a persisted provider hold early",
     ),
     (
         "PUT",
@@ -455,5 +530,70 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/profile/apply",
         "applies a profile to a crew, which can raise its permission mode and Autopilot mode",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
+        "Crew Always-On: person key, local only, Preview, dismiss an always-on observation for a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/grants",
+        "Crew Workspaces: person key, local only, Preview, create an expiring fail-closed role app grant",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/grants/{grant_id}",
+        "Crew Workspaces: person key, local only, Preview, revoke a role app grant immediately",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "Crew Workspaces: person key, local only, Preview, acquire epoch-gated human browser control",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "Crew Workspaces: person key, local only, Preview, release human browser control",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}",
+        "Crew Workspaces: person key, local only, Preview, tear down an isolated role workspace and revoke its role grants",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality",
+        "Crew Reality: person key, local only, Preview, create an isolated parallel reality comparison run with frozen base and fixture",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
+        "Crew Reality: person key, local only, Preview, record a candidate evaluation and deterministically compare candidates",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/cancel",
+        "Crew Reality: person key, local only, Preview, cancel a parallel reality comparison run preserving isolated branches",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines",
+        "Crew Routines: person key, local only, Preview, register a conditional routine chain with static cycle rejection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/routines/{routine_id}",
+        "Crew Routines: person key, local only, Preview, delete a conditional routine chain",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features",
+        "Crew Maintenance: person key, local only, Preview, register feature health with evidence-backed status",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
+        "Crew Maintenance: person key, local only, Preview, enable or disable a feature watcher while preserving evidence",
     ),
 ];

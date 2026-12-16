@@ -307,6 +307,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_acp_tier_revision",
             "crew_acp_tiers",
             "crew_added_lanes",
+            "crew_always_on_observations",
             "crew_answer_keys",
             "crew_area_events",
             "crew_area_modes",
@@ -324,6 +325,12 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_briefs",
             "crew_bus_events",
             "crew_capacity_settings",
+            "crew_counterexample_comparisons",
+            "crew_counterexample_findings",
+            "crew_counterexample_gate_receipts",
+            "crew_counterexample_reality_bindings",
+            "crew_counterexample_runs",
+            "crew_counterexample_scenarios",
             "crew_decision_evidence",
             "crew_decision_scopes",
             "crew_decision_versions",
@@ -339,6 +346,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_eval_samples",
             "crew_evidence",
             "crew_facts",
+            "crew_fallback_policies",
+            "crew_feature_health",
             "crew_finding_dismissals",
             "crew_finding_repros",
             "crew_findings",
@@ -369,22 +378,31 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_person_commits",
             "crew_plan_steps",
             "crew_provenance_start",
+            "crew_provider_holds",
+            "crew_reality_candidates",
+            "crew_reality_runs",
             "crew_reports",
             "crew_results",
             "crew_review_controls",
             "crew_review_publications",
             "crew_review_samples",
             "crew_reviews",
+            "crew_role_grants",
+            "crew_role_workspaces",
             "crew_route_decisions",
+            "crew_routine_chains",
+            "crew_routine_receipts",
             "crew_run_signatures",
             "crew_run_skill_ledger",
+            "crew_runner_leases",
             "crew_runs",
             "crew_skill_proposals",
             "crew_solo_merges",
             "crew_task_checks",
             "crew_tasks",
             "crew_watch_changes",
-            "crew_watch_state"
+            "crew_watch_state",
+            "crew_worker_checkpoints"
         ]
     );
     let kept: String = store
@@ -408,6 +426,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 #[test]
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
+    // The Reality binding at 133 depends on the Crew Reality tables at 130.
+    assert_eq!(versions.last(), Some(&133));
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS

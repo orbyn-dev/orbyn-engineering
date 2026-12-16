@@ -98,6 +98,9 @@ pub struct CoreConfig {
     /// poll in seconds instead of waiting 60s. Release builds have neither field nor env var.
     #[cfg(any(test, debug_assertions))]
     pub dev_background_watch_interval: Option<Duration>,
+    /// The approved Counterexamples runner executable, configured by the person or a test.
+    /// `None` means execution is unavailable: a run reports blocked and nothing can pass.
+    pub counterexamples_runner: Option<crate::crew::counterexamples::CounterexampleRunnerConfig>,
     /// Whether a crew worker's process starts under the restriction (and is refused where
     /// none exists). Ships `true`; only tests of crew logic with fake engines turn it off.
     pub crew_confine_workers: bool,
@@ -145,6 +148,7 @@ impl CoreConfig {
             crew_background_watch_interval: None,
             #[cfg(any(test, debug_assertions))]
             dev_background_watch_interval: None,
+            counterexamples_runner: None,
             crew_confine_workers: true,
             crew_writer_worktrees: true,
             auto_cleanup_check: Duration::from_secs(60 * 60),

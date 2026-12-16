@@ -104,6 +104,7 @@ pub(super) fn test_bot(effort: BotEffort) -> CrewBotConfig {
         effort,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     }
 }
 

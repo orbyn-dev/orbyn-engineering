@@ -269,6 +269,7 @@ fn save_profile_rejects_empty_ready_roster_mismatched_project_id_and_corrupted_j
             effort: BotEffort::Max,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         }],
         ..CrewGlobalSettings::default()
     };
@@ -319,6 +320,7 @@ fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let ready_profile = |model: &str| ProjectCrewProfile {
         project_id: project.id.clone(),
@@ -445,6 +447,7 @@ fn store_round_trips_bot_face_styles_and_defaults_legacy_sqlite_json_to_mochi() 
                 effort: BotEffort::Medium,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             }],
             ..CrewGlobalSettings::default()
         };

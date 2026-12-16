@@ -2,13 +2,15 @@
 //! verification evidence, and per-run skill read-proof telemetry.
 //! Every mutation checks project trust and writes an append-only audit row BEFORE mutating.
 
+mod skill_ledger;
+mod store_ops;
+
 use std::collections::HashSet;
 
 use orbyn_contracts::{
     AttachDecisionEvidenceRequest, CrewDecision, CrewDecisionEvidence, CrewDecisionScope,
-    CrewDecisionScopeInput, CrewDecisionVersion, CrewRunSkillLedgerEntry,
-    DecisionEvidenceCheckKind, DecisionEvidenceResult, DecisionLifecycleState, DecisionScopeKind,
-    DecisionSourceKind, RecordDecisionRequest, SkillReadState, SkillSatisfiedState,
+    CrewDecisionScopeInput, CrewDecisionVersion, DecisionEvidenceCheckKind, DecisionEvidenceResult,
+    DecisionLifecycleState, DecisionScopeKind, DecisionSourceKind, RecordDecisionRequest,
     SupersedeDecisionRequest,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -20,7 +22,7 @@ use crate::util::{new_id, now};
 
 const MAX_DECISIONS_PER_PROJECT: i64 = 500;
 
-fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
+pub(super) fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
     let owner = tx
         .query_row(
             "SELECT * FROM projects WHERE id = ?1",
@@ -36,7 +38,7 @@ fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn audit(
+pub(super) fn audit(
     tx: &Transaction<'_>,
     project_id: &str,
     action: &str,
@@ -58,7 +60,7 @@ fn audit(
     Ok(())
 }
 
-fn load_scopes(conn: &Connection, version_id: &str) -> Result<Vec<CrewDecisionScope>> {
+pub(super) fn load_scopes(conn: &Connection, version_id: &str) -> Result<Vec<CrewDecisionScope>> {
     let mut stmt = conn.prepare(
         "SELECT id, decision_version_id, scope_kind, scope_value, created_at
          FROM crew_decision_scopes
@@ -91,7 +93,10 @@ fn load_scopes(conn: &Connection, version_id: &str) -> Result<Vec<CrewDecisionSc
     Ok(out)
 }
 
-fn load_evidence(conn: &Connection, version_id: &str) -> Result<Vec<CrewDecisionEvidence>> {
+pub(super) fn load_evidence(
+    conn: &Connection,
+    version_id: &str,
+) -> Result<Vec<CrewDecisionEvidence>> {
     let mut stmt = conn.prepare(
         "SELECT id, decision_version_id, check_id, check_kind, tested_revision, config_digest,
                 result, evidence_uri, recorded_at
@@ -146,7 +151,10 @@ fn load_evidence(conn: &Connection, version_id: &str) -> Result<Vec<CrewDecision
     Ok(out)
 }
 
-fn load_versions(conn: &Connection, decision_id: &str) -> Result<Vec<CrewDecisionVersion>> {
+pub(super) fn load_versions(
+    conn: &Connection,
+    decision_id: &str,
+) -> Result<Vec<CrewDecisionVersion>> {
     let mut stmt = conn.prepare(
         "SELECT id, decision_id, version_num, predecessor_version_id, rule_summary, choice_kind,
                 rationale, assumptions_json, invalidation_conditions_json, lifecycle_state,
@@ -228,7 +236,11 @@ fn load_versions(conn: &Connection, decision_id: &str) -> Result<Vec<CrewDecisio
     Ok(versions)
 }
 
-fn load_decision(conn: &Connection, project_id: &str, decision_id: &str) -> Result<CrewDecision> {
+pub(super) fn load_decision(
+    conn: &Connection,
+    project_id: &str,
+    decision_id: &str,
+) -> Result<CrewDecision> {
     let row = conn
         .query_row(
             "SELECT id, project_id, domain, setting_key, title, current_version_id,
@@ -282,7 +294,7 @@ fn load_decision(conn: &Connection, project_id: &str, decision_id: &str) -> Resu
     })
 }
 
-fn insert_scopes(
+pub(super) fn insert_scopes(
     tx: &Transaction<'_>,
     version_id: &str,
     project_id: &str,
@@ -484,378 +496,4 @@ pub fn record_decision_in_tx(
     }
 
     load_decision(tx, project_id, &decision_id)
-}
-
-impl Store {
-    pub fn list_decisions(&self, project_id: &str) -> Result<Vec<CrewDecision>> {
-        let conn = self.reader();
-        let mut stmt = conn.prepare(
-            "SELECT id FROM crew_decisions
-             WHERE project_id = ?1 AND deleted_at IS NULL
-             ORDER BY updated_at DESC, id DESC",
-        )?;
-        let ids: Vec<String> = stmt
-            .query_map([project_id], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            out.push(load_decision(&conn, project_id, &id)?);
-        }
-        Ok(out)
-    }
-
-    /// Fail-closed read for deterministic task resolution: returns empty when the project
-    /// does not exist, was removed, or is untrusted.
-    pub fn list_active_decisions_if_trusted(&self, project_id: &str) -> Result<Vec<CrewDecision>> {
-        let conn = self.reader();
-        let trusted: Option<(i64, Option<String>)> = conn
-            .query_row(
-                "SELECT trusted, removed_at FROM projects WHERE id = ?1",
-                [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        match trusted {
-            Some((1, None)) => {}
-            _ => return Ok(Vec::new()),
-        }
-        drop(conn);
-        self.list_decisions(project_id)
-    }
-
-    pub fn record_decision(
-        &self,
-        project_id: &str,
-        req: &RecordDecisionRequest,
-        approved_by: &str,
-    ) -> Result<CrewDecision> {
-        self.commit(|tx, _| record_decision_in_tx(tx, project_id, req, approved_by, None))
-    }
-
-    pub fn supersede_decision(
-        &self,
-        project_id: &str,
-        decision_id: &str,
-        req: &SupersedeDecisionRequest,
-        approved_by: &str,
-    ) -> Result<CrewDecision> {
-        self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
-            let current = load_decision(tx, project_id, decision_id)?;
-            let prev = current
-                .current_version
-                .as_ref()
-                .ok_or_else(|| CoreError::NotFound("decision version".into()))?;
-            let next_version_num = prev.version_num + 1;
-            let new_version_id = new_id();
-            let ts = now();
-            let source_kind = req.source_kind.unwrap_or(DecisionSourceKind::PersonDirect);
-            let origin_revision = req
-                .origin_revision
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(&prev.origin_revision);
-            let assumptions_json =
-                serde_json::to_string(&req.assumptions.clone().unwrap_or_default())?;
-            let invalidation_json =
-                serde_json::to_string(&req.invalidation_conditions.clone().unwrap_or_default())?;
-            let rationale = req.rationale.as_deref().unwrap_or("");
-
-            // Hard rule 6: audit BEFORE mutating.
-            audit(
-                tx,
-                project_id,
-                "supersede",
-                json!({
-                    "decisionId": decision_id,
-                    "predecessorVersionId": prev.id,
-                    "newVersionId": new_version_id,
-                    "versionNum": next_version_num,
-                    "choiceKind": req.choice_kind,
-                }),
-            )?;
-
-            tx.execute(
-                "UPDATE crew_decision_versions
-                 SET lifecycle_state = 'superseded'
-                 WHERE id = ?1 AND project_id = ?2",
-                params![prev.id, project_id],
-            )?;
-
-            tx.execute(
-                "INSERT INTO crew_decision_versions(
-                    id, decision_id, project_id, version_num, predecessor_version_id, rule_summary,
-                    choice_kind, rationale, assumptions_json, invalidation_conditions_json,
-                    lifecycle_state, source_kind, source_ref_id, origin_revision, approved_by, created_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'recorded', ?11, ?12, ?13, ?14, ?15)",
-                params![
-                    new_version_id,
-                    decision_id,
-                    project_id,
-                    next_version_num,
-                    prev.id,
-                    req.rule_summary,
-                    req.choice_kind,
-                    rationale,
-                    assumptions_json,
-                    invalidation_json,
-                    source_kind.as_str(),
-                    req.source_ref_id.as_deref(),
-                    origin_revision,
-                    approved_by,
-                    ts,
-                ],
-            )?;
-
-            tx.execute(
-                "UPDATE crew_decisions
-                 SET current_version_id = ?1, updated_at = ?2
-                 WHERE id = ?3 AND project_id = ?4",
-                params![new_version_id, ts, decision_id, project_id],
-            )?;
-
-            let scopes: Vec<CrewDecisionScopeInput> = match &req.scopes {
-                Some(explicit) => explicit.clone(),
-                None => prev
-                    .scopes
-                    .iter()
-                    .map(|s| CrewDecisionScopeInput {
-                        scope_kind: s.scope_kind,
-                        scope_value: s.scope_value.clone(),
-                    })
-                    .collect(),
-            };
-            insert_scopes(tx, &new_version_id, project_id, &scopes, &ts)?;
-
-            load_decision(tx, project_id, decision_id)
-        })
-    }
-
-    pub fn attach_decision_evidence(
-        &self,
-        project_id: &str,
-        decision_id: &str,
-        req: &AttachDecisionEvidenceRequest,
-    ) -> Result<CrewDecision> {
-        self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
-            let decision = load_decision(tx, project_id, decision_id)?;
-            let target_version_id = req
-                .version_id
-                .as_deref()
-                .or(decision.current_version_id.as_deref())
-                .ok_or_else(|| CoreError::NotFound("decision version".into()))?;
-            let version = decision
-                .versions
-                .iter()
-                .find(|v| v.id == target_version_id)
-                .ok_or_else(|| CoreError::NotFound("decision version".into()))?;
-
-            let evidence_id = new_id();
-            let ts = now();
-
-            // Hard rule 6: audit BEFORE mutating.
-            audit(
-                tx,
-                project_id,
-                "evidence",
-                json!({
-                    "decisionId": decision_id,
-                    "versionId": version.id,
-                    "evidenceId": evidence_id,
-                    "checkId": req.check_id,
-                    "checkKind": req.check_kind.as_str(),
-                    "testedRevision": req.tested_revision,
-                    "result": req.result.as_str(),
-                }),
-            )?;
-
-            tx.execute(
-                "INSERT INTO crew_decision_evidence(
-                    id, decision_version_id, project_id, check_id, check_kind,
-                    tested_revision, config_digest, result, evidence_uri, recorded_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    evidence_id,
-                    version.id,
-                    project_id,
-                    req.check_id,
-                    req.check_kind.as_str(),
-                    req.tested_revision,
-                    req.config_digest,
-                    req.result.as_str(),
-                    req.evidence_uri.as_deref(),
-                    ts,
-                ],
-            )?;
-
-            if version.lifecycle_state != DecisionLifecycleState::Superseded {
-                let next_state = match req.result {
-                    DecisionEvidenceResult::Pass => match version.lifecycle_state {
-                        DecisionLifecycleState::Challenged
-                        | DecisionLifecycleState::Contradicted => {
-                            DecisionLifecycleState::Revalidated
-                        }
-                        DecisionLifecycleState::Recorded => DecisionLifecycleState::Applicable,
-                        other => other,
-                    },
-                    DecisionEvidenceResult::Fail => DecisionLifecycleState::Contradicted,
-                    DecisionEvidenceResult::Unknown => match version.lifecycle_state {
-                        DecisionLifecycleState::Contradicted => {
-                            DecisionLifecycleState::Contradicted
-                        }
-                        _ => DecisionLifecycleState::Challenged,
-                    },
-                };
-                if next_state != version.lifecycle_state {
-                    tx.execute(
-                        "UPDATE crew_decision_versions
-                         SET lifecycle_state = ?1
-                         WHERE id = ?2 AND project_id = ?3",
-                        params![next_state.as_str(), version.id, project_id],
-                    )?;
-                }
-            }
-
-            tx.execute(
-                "UPDATE crew_decisions SET updated_at = ?1 WHERE id = ?2 AND project_id = ?3",
-                params![ts, decision_id, project_id],
-            )?;
-
-            load_decision(tx, project_id, decision_id)
-        })
-    }
-
-    pub fn delete_decision(&self, project_id: &str, decision_id: &str) -> Result<()> {
-        self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
-            let exists: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM crew_decisions WHERE project_id = ?1 AND id = ?2",
-                    params![project_id, decision_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if exists.is_none() {
-                return Err(CoreError::NotFound("decision".into()));
-            }
-            // Hard rule 6: audit BEFORE mutating.
-            audit(
-                tx,
-                project_id,
-                "delete",
-                json!({ "decisionId": decision_id }),
-            )?;
-            tx.execute(
-                "DELETE FROM crew_decisions WHERE project_id = ?1 AND id = ?2",
-                params![project_id, decision_id],
-            )?;
-            Ok(())
-        })
-    }
-
-    pub fn record_skill_read(&self, entry: &CrewRunSkillLedgerEntry) -> Result<()> {
-        if entry.run_id.trim().is_empty() || entry.project_id.trim().is_empty() {
-            return Ok(());
-        }
-        self.commit(|tx, _| {
-            let project_exists: bool = tx
-                .query_row(
-                    "SELECT 1 FROM projects WHERE id = ?1",
-                    [&entry.project_id],
-                    |_| Ok(true),
-                )
-                .optional()?
-                .unwrap_or(false);
-            if !project_exists {
-                return Ok(());
-            }
-            let obligations_json = serde_json::to_string(&entry.obligations)?;
-            tx.execute(
-                "INSERT INTO crew_run_skill_ledger(
-                    id, run_id, project_id, skill_name, skill_revision, selection_reason,
-                    delivery_route, observed_read_state, obligations_json, satisfied_state, recorded_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    entry.id,
-                    entry.run_id,
-                    entry.project_id,
-                    entry.skill_name,
-                    entry.skill_revision,
-                    entry.selection_reason,
-                    entry.delivery_route,
-                    entry.observed_read_state.as_str(),
-                    obligations_json,
-                    entry.satisfied_state.as_str(),
-                    entry.recorded_at,
-                ],
-            )?;
-            Ok(())
-        })
-    }
-
-    pub fn run_skill_reads(&self, run_id: &str) -> Result<Vec<CrewRunSkillLedgerEntry>> {
-        let conn = self.reader();
-        let mut stmt = conn.prepare(
-            "SELECT id, run_id, project_id, skill_name, skill_revision, selection_reason,
-                    delivery_route, observed_read_state, obligations_json, satisfied_state, recorded_at
-             FROM crew_run_skill_ledger
-             WHERE run_id = ?1
-             ORDER BY recorded_at ASC, rowid ASC",
-        )?;
-        let rows = stmt.query_map([run_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, String>(8)?,
-                row.get::<_, String>(9)?,
-                row.get::<_, String>(10)?,
-            ))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (
-                id,
-                run_id,
-                project_id,
-                skill_name,
-                skill_revision,
-                selection_reason,
-                delivery_route,
-                observed_raw,
-                obligations_json,
-                satisfied_raw,
-                recorded_at,
-            ) = row?;
-            let observed_read_state =
-                SkillReadState::parse_str(&observed_raw).ok_or_else(|| {
-                    CoreError::Internal(format!("invalid skill read state: {observed_raw}"))
-                })?;
-            let satisfied_state =
-                SkillSatisfiedState::parse_str(&satisfied_raw).ok_or_else(|| {
-                    CoreError::Internal(format!("invalid skill satisfied state: {satisfied_raw}"))
-                })?;
-            let obligations: Vec<String> = serde_json::from_str(&obligations_json)?;
-            out.push(CrewRunSkillLedgerEntry {
-                id,
-                run_id,
-                project_id,
-                skill_name,
-                skill_revision,
-                selection_reason,
-                delivery_route,
-                observed_read_state,
-                obligations,
-                satisfied_state,
-                recorded_at,
-            });
-        }
-        Ok(out)
-    }
 }

@@ -40,11 +40,12 @@
 //! holds is the Windows sandbox and the store read.
 
 #[cfg(test)]
+mod counterexample_guards;
 mod guards;
 mod handlers;
 
 #[cfg(test)]
-pub use guards::GUARDS;
+pub use guards::guards;
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -174,6 +175,13 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_backtest::writes())
         .merge(super::crew_capacity::writes())
         .merge(super::crew_channel::writes())
+        .merge(super::crew_always_on::writes())
+        .merge(super::crew_workspaces::writes())
+        .merge(super::crew_reality::writes())
+        .merge(super::crew_briefing::writes())
+        .merge(super::crew_maintenance::writes())
+        .merge(super::crew_continuity::writes())
+        .merge(super::crew_counterexamples::routes())
         .merge(super::crew_decisions::routes())
         .merge(super::crew_futures::routes())
         .merge(super::crew_escapes::writes())
@@ -303,6 +311,12 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/crew/settings/engine-tiers", get(review::engine_tiers))
         .merge(super::crew_capacity::reads())
         .merge(super::crew_channel::reads())
+        .merge(super::crew_always_on::reads())
+        .merge(super::crew_workspaces::reads())
+        .merge(super::crew_reality::reads())
+        .merge(super::crew_briefing::reads())
+        .merge(super::crew_maintenance::reads())
+        .merge(super::crew_continuity::reads())
         .merge(writes)
         .merge(super::crew_backtest::reads())
         .merge(super::crew_tasks::routes())

@@ -251,6 +251,7 @@ impl ThreadChannelService {
                     effort: item.effort.unwrap_or_default(),
                     worktree_isolated: item.is_writer,
                     enabled: true,
+                    skill_profile: None,
                 });
             let builder_root = is_builder_writer(&cfg);
             if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {
