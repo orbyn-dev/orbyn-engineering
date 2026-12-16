@@ -274,7 +274,11 @@ fn run_from_row(
     })
 }
 
-fn load_run(conn: &Connection, project_id: &str, run_id: &str) -> Result<CrewRealityRun> {
+pub(crate) fn load_run(
+    conn: &Connection,
+    project_id: &str,
+    run_id: &str,
+) -> Result<CrewRealityRun> {
     let maybe = conn
         .query_row(
             "SELECT id, project_id, title, requirement, base_revision, fixture_digest,
@@ -328,6 +332,16 @@ fn persist_comparison(
         ],
     )?;
     load_run(tx, project_id, run_id)
+}
+
+/// A production batch must name immutable evidence to recheck under the write lock.
+pub enum ImportEvidence<'a> {
+    Counterexamples {
+        comparison: &'a str,
+        digest: &'a str,
+    },
+    #[cfg(any(test, feature = "test-support"))]
+    Fixture,
 }
 
 impl Store {
@@ -437,6 +451,7 @@ impl Store {
         &self,
         entries: &[RecordCandidateEvaluationParams<'_>],
         deadline: i64,
+        evidence: ImportEvidence<'_>,
     ) -> Result<CrewRealityRun> {
         self.commit(|tx, _| {
             let first = entries
@@ -448,6 +463,13 @@ impl Store {
                 return Err(CoreError::Stale(
                     "Reality run is no longer available.".into(),
                 ));
+            }
+            match evidence {
+                ImportEvidence::Counterexamples { comparison, digest } => {
+                    crate::crew::validate_import(tx, &run, comparison, digest)?;
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                ImportEvidence::Fixture => {}
             }
             let mut updated = run;
             for p in entries {

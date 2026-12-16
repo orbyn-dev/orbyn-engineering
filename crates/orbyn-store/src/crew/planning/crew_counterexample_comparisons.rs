@@ -15,7 +15,42 @@ use crate::util::now;
 
 const MAX_COMPARISONS: i64 = 100;
 
-fn comparison_record(
+/// SHA-256 over the immutable comparison evidence: scenario version, candidates, schedule, the
+/// four results and the question. Answers, state and timestamps are excluded.
+pub fn counterexample_comparison_digest(record: &CounterexampleComparison) -> Result<String> {
+    let identity = serde_json::to_vec(&(
+        (
+            "orbyn-counterexample-comparison-v2",
+            &record.id,
+            record.elapsed_ms,
+            &record.error,
+            &record.project_id,
+            &record.scenario_id,
+            record.scenario_version,
+            &record.scenario_digest,
+            &record.fixture,
+            &record.fixture_digest,
+            &record.items,
+            &record.candidates,
+            &record.schedule,
+        ),
+        (
+            &record.pair_selection,
+            &record.versions,
+            &record.classification,
+            &record.classification_reason,
+            record.interaction_claim,
+            &record.decision,
+            &record.question,
+            &record.revision,
+            &record.runner,
+            &record.finding_id,
+        ),
+    ))?;
+    Ok(crate::util::sha256_hex(&identity))
+}
+
+pub(super) fn comparison_record(
     conn: &Connection,
     project: &str,
     id: &str,

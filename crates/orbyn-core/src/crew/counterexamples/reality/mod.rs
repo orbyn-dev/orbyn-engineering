@@ -78,7 +78,8 @@ impl Core {
         let comparison = self
             .store
             .counterexample_comparison(project, comparison_id)?;
-        if comparison.error.is_some()
+        if comparison.digest != orbyn_store::counterexample_comparison_digest(&comparison)?
+            || comparison.error.is_some()
             || !allowed_state(comparison.state)
             || !allowed_classification(comparison.classification)
         {

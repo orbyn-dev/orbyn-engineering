@@ -23,6 +23,11 @@ pub(crate) mod sealed {
 /// stale, cancelled, unconfirmed or partial comparisons, including base/combined.
 pub trait MeasurementSource: sealed::TrustedStorage + Sync {
     fn load(&self, project: &str, comparison: &str) -> Result<Measurements>;
+
+    #[cfg(test)]
+    fn synthetic_fixture(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,7 +276,17 @@ impl Core {
                 }
             })
             .collect();
-        self.store.record_reality_batch(&entries, deadline)
+        let evidence = orbyn_store::crew_reality::ImportEvidence::Counterexamples {
+            comparison,
+            digest: &batch.digest,
+        };
+        #[cfg(test)]
+        let evidence = if source.synthetic_fixture() {
+            orbyn_store::crew_reality::ImportEvidence::Fixture
+        } else {
+            evidence
+        };
+        self.store.record_reality_batch(&entries, deadline, evidence)
     }
 }
 
@@ -284,6 +299,10 @@ mod tests {
     impl sealed::TrustedStorage for Measurements {}
 
     impl MeasurementSource for Measurements {
+        fn synthetic_fixture(&self) -> bool {
+            true
+        }
+
         fn load(&self, _: &str, _: &str) -> Result<Measurements> {
             Ok(self.clone())
         }

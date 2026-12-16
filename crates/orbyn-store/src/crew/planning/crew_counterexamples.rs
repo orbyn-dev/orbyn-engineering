@@ -71,7 +71,7 @@ fn scenario_record(
     })
 }
 
-fn latest_scenario(
+pub(super) fn latest_scenario(
     tx: &Transaction<'_>,
     project: &str,
     id: &str,

@@ -346,8 +346,6 @@ impl Core {
             };
             next.state = ComparisonState::Inconclusive;
             next.error = Some(reason.into());
-            let digest = support::comparison_digest(&next);
-            next.digest = digest;
         } else if failed.is_some() || !complete || duplicate_trees || duplicate_workspaces {
             let reason = if duplicate_workspaces {
                 "The runner observed duplicate variant workspaces; base, A, B and combined must be distinct.".into()
@@ -360,8 +358,6 @@ impl Core {
             next.error = Some(reason.clone());
             next.classification = Some(ComparisonClassification::Inconclusive);
             next.classification_reason = Some(reason);
-            let digest = support::comparison_digest(&next);
-            next.digest = digest;
         } else {
             let base = results[0].clone().expect("base was observed");
             let a = results[1].clone().expect("A was observed");
@@ -447,10 +443,9 @@ impl Core {
             } else {
                 ComparisonState::NoQuestion
             };
-            let digest = support::comparison_digest(&next);
-            next.digest = digest;
         }
         next.elapsed_ms = started.elapsed().as_millis().max(1) as u64;
+        next.digest = orbyn_store::counterexample_comparison_digest(&next)?;
         let project = next.project_id.clone();
         let id = next.id.clone();
         let settled = self.store.counterexample_transition_comparison(

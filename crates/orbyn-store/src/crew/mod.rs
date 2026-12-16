@@ -181,7 +181,8 @@ mod crew_counterexample_comparisons;
 mod crew_counterexample_reality;
 #[path = "planning/crew_counterexamples.rs"]
 mod crew_counterexamples;
-pub use crew_counterexample_comparisons::ComparisonRuleWrite;
+pub use crew_counterexample_comparisons::{ComparisonRuleWrite, counterexample_comparison_digest};
+pub(crate) use crew_counterexample_reality::validate_import;
 pub use crew_counterexample_reality::{
     GateCommandReceipt, GateReceipt, RealityBindingEvidence, RealityBindingIdentity,
     RealityBindingState, RealityCandidateBinding, RealityComparisonBinding, gate_receipt_digest,

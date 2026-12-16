@@ -64,6 +64,8 @@ impl MeasurementSource for CounterexampleMeasurementSource {
         }
         let comparison_record = self.store.counterexample_comparison(project, comparison)?;
         if comparison_record.digest != identity.comparison_digest
+            || comparison_record.digest
+                != orbyn_store::counterexample_comparison_digest(&comparison_record)?
             || comparison_record.elapsed_ms != identity.elapsed_ms
             || comparison_record.elapsed_ms == 0
             || comparison_record.error.is_some()

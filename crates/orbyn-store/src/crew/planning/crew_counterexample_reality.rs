@@ -16,6 +16,10 @@ use super::crew_counterexamples::{audit, check, parse};
 use crate::error::{CoreError, Result};
 use crate::util::{now, sha256_hex};
 
+#[path = "reality_commit.rs"]
+mod reality_commit;
+pub(crate) use reality_commit::validate_import;
+
 pub const REALITY_BINDING_SCHEMA: &str = "orbyn.counterexample.reality-binding.v1";
 pub const GATE_RECEIPT_SCHEMA: &str = "orbyn.counterexample.gate-receipt.v1";
 
@@ -286,6 +290,7 @@ fn insert_gate_receipt(tx: &rusqlite::Transaction<'_>, receipt: &GateReceipt) ->
     let comparison = receipt.comparison_id.clone();
     let candidate = receipt.candidate_id.clone();
     check(tx, &project)?;
+    reality_commit::ensure_live_run(tx, &project, &receipt.reality_run_id)?;
     let binding = binding_record(tx, &project, &comparison)?;
     if binding.identity.reality_run_id != receipt.reality_run_id {
         return Err(CoreError::Stale(

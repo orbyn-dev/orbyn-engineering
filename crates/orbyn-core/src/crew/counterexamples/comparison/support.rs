@@ -17,7 +17,6 @@ use orbyn_crew::counterexamples::{
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::util::sha256_hex;
 
 /// The display label of an item key; the key itself when the scenario does not name it.
 pub(super) fn label_for(items: &[ScenarioItem], key: &str) -> String {
@@ -335,39 +334,6 @@ pub(super) fn fallback_question(
     format!(
         "Which should happen when {target} is selected: \u{201c}{first_label}\u{201d} or \u{201c}{second_label}\u{201d}?"
     )
-}
-
-/// SHA-256 over the immutable comparison evidence: scenario version, candidates, schedule, the
-/// four results and the question. Answers, state and timestamps are excluded.
-pub(super) fn comparison_digest(record: &CounterexampleComparison) -> String {
-    let identity = serde_json::to_vec(&(
-        (
-            "orbyn-counterexample-comparison-v1",
-            &record.project_id,
-            &record.scenario_id,
-            record.scenario_version,
-            &record.scenario_digest,
-            &record.fixture,
-            &record.fixture_digest,
-            &record.items,
-            &record.candidates,
-            &record.schedule,
-        ),
-        (
-            &record.pair_selection,
-            &record.versions,
-            &record.classification,
-            &record.classification_reason,
-            record.interaction_claim,
-            &record.decision,
-            &record.question,
-            &record.revision,
-            &record.runner,
-            &record.finding_id,
-        ),
-    ))
-    .unwrap_or_default();
-    sha256_hex(&identity)
 }
 
 /// Computes the read view: freshness and what the person may do now. A stale question blocks
