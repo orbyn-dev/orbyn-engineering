@@ -13,6 +13,18 @@ export type UsageDays = (typeof USAGE_PERIODS)[number]["days"];
 export const modelTokens = (model: ModelUsage) =>
   model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens;
 
+/**
+ * A model's total cost as the legacy page shows it: the rate-card estimate plus any
+ * provider-reported charge. The Cost view separates them; this keeps the old total honest
+ * until the four-reading layout replaces it.
+ */
+export function modelCost(model: ModelUsage): number | null {
+  const estimated = model.estimated_cost;
+  const reported = model.reported_cost ?? null;
+  if (estimated === null && reported === null) return null;
+  return (estimated ?? 0) + (reported ?? 0);
+}
+
 /** Cached input as a share of all input, or null with no input. */
 export function cacheHit(model: ModelUsage): number | null {
   const input = model.input_tokens + model.cache_read_tokens + model.cache_write_tokens;
@@ -22,7 +34,8 @@ export function cacheHit(model: ModelUsage): number | null {
 /** Dollars per million priced tokens, or null when nothing is priced. */
 export function costPerMillion(model: ModelUsage): number | null {
   const priced = modelTokens(model) - model.unpriced_tokens;
-  return model.estimated_cost === null || priced <= 0 ? null : (model.estimated_cost / priced) * 1e6;
+  const cost = modelCost(model);
+  return cost === null || priced <= 0 ? null : (cost / priced) * 1e6;
 }
 
 /** One value per period day, zero where the model was idle. */
@@ -84,8 +97,10 @@ export function costBreakdown(models: readonly ModelUsage[]): { split: TokenCost
     for (const tier of model.tiers) {
       const known = tiers.get(tier.tier) ?? { tier: tier.tier, tokens: 0, cost: null, unpricedTokens: 0 };
       known.tokens += tier.tokens;
-      if (tier.estimated_cost === null) known.unpricedTokens += tier.tokens;
-      else known.cost = (known.cost ?? 0) + tier.estimated_cost;
+      const tierEstimated = tier.estimated_cost ?? null;
+      const tierReported = tier.reported_cost ?? null;
+      if (tierEstimated === null && tierReported === null) known.unpricedTokens += tier.tokens;
+      else known.cost = (known.cost ?? 0) + (tierEstimated ?? 0) + (tierReported ?? 0);
       tiers.set(tier.tier, known);
     }
   }
@@ -126,7 +141,7 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
       const models = report.models
         .map((model) => ({ ...model, engine: report.engine, tokens: modelTokens(model) }))
         .sort((a, b) => b.tokens - a.tokens);
-      const priced = models.filter((model) => model.estimated_cost !== null);
+      const priced = models.filter((model) => modelCost(model) !== null);
       const billedCents =
         typeof report.billed_cents === "number" && Number.isFinite(report.billed_cents) && report.billed_cents >= 0
           ? report.billed_cents
@@ -134,13 +149,16 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
       return {
         engine: report.engine,
         tokens: models.reduce((sum, model) => sum + model.tokens, 0),
-        cost: priced.length > 0 ? priced.reduce((sum, model) => sum + (model.estimated_cost ?? 0), 0) : null,
+        cost: priced.length > 0 ? priced.reduce((sum, model) => sum + (modelCost(model) ?? 0), 0) : null,
         billedCents,
         unpriced: priced.length < models.length || models.some((model) => model.unpriced_tokens > 0),
         models,
         daily: new Map(report.days.map((day) => [day.date, day.tokens])),
         dailyCost: new Map(
-          report.days.flatMap((day) => (day.estimated_cost === null ? [] : [[day.date, day.estimated_cost] as const])),
+          report.days.flatMap((day) => {
+            const cost = (day.estimated_cost ?? 0) + (day.reported_cost ?? 0);
+            return day.estimated_cost === null && (day.reported_cost ?? null) === null ? [] : [[day.date, cost] as const];
+          }),
         ),
       };
     })

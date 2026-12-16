@@ -494,6 +494,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
             output: 999.0,
             cache_read: 0.0,
             cache_write: 0.0,
+            ..ModelPrice::default()
         },
         ModelPrice {
             model: "gpt-5".into(),
@@ -502,6 +503,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
             output: 20.0,
             cache_read: 0.0,
             cache_write: 0.0,
+            ..ModelPrice::default()
         },
     ];
     let mut entries: Vec<Entry> = Vec::new();
@@ -513,6 +515,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
                 tier: tier.clone(),
                 tokens: reported.tokens,
                 reported_cost: Some(reported.cost),
+                ..Entry::default()
             });
             let uncosted = Tokens {
                 input: tokens.input.saturating_sub(reported.tokens.input),
@@ -529,6 +532,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
                     tier: tier.clone(),
                     tokens: uncosted,
                     reported_cost: None,
+                    ..Entry::default()
                 });
             }
         } else {
@@ -538,6 +542,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
                 tier: tier.clone(),
                 tokens: *tokens,
                 reported_cost: None,
+                ..Entry::default()
             });
         }
     }
@@ -553,6 +558,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
             cache_write: 0,
         },
         reported_cost: None,
+        ..Entry::default()
     });
     let usage = summarize_entries(
         "pi",
@@ -571,12 +577,17 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
         .iter()
         .find(|m| m.model == "anthropic/claude-sonnet-4-20260514")
         .unwrap();
-    let expected_sonnet = 0.050 + 1_000.0 / 1_000_000.0 * 999.0;
+    // Reported cost is kept apart from the rate-card estimate for the uncosted tokens.
     assert!(
-        (sonnet.estimated_cost.unwrap() - expected_sonnet).abs() < 1e-9,
-        "mixed bucket must sum reported cost + table-priced uncosted tokens: got {:?}",
+        (sonnet.estimated_cost.unwrap() - 0.999).abs() < 1e-9,
+        "rate-card estimate covers the uncosted 1,000 input tokens: got {:?}",
         sonnet.estimated_cost
     );
+    assert!(
+        (sonnet.reported_cost.unwrap() - 0.050).abs() < 1e-9,
+        "reported cost stays separate from the estimate"
+    );
+    assert_eq!(sonnet.pricing_source.as_deref(), Some("mixed"));
     assert_eq!(sonnet.unpriced_tokens, 0);
 
     let tools = usage
@@ -584,7 +595,9 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
         .iter()
         .find(|m| m.model == "Tools/summaries")
         .unwrap();
-    assert!((tools.estimated_cost.unwrap() - 0.007).abs() < 1e-9);
+    assert_eq!(tools.estimated_cost, None);
+    assert!((tools.reported_cost.unwrap() - 0.007).abs() < 1e-9);
+    assert_eq!(tools.pricing_source.as_deref(), Some("reported"));
     assert_eq!(tools.unpriced_tokens, 30);
 
     let gpt = usage
@@ -594,4 +607,6 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
         .unwrap();
     let expected_gpt_cost = 200.0 / 1_000_000.0 * 10.0 + 40.0 / 1_000_000.0 * 20.0;
     assert!((gpt.estimated_cost.unwrap() - expected_gpt_cost).abs() < 1e-9);
+    assert_eq!(gpt.reported_cost, None);
+    assert_eq!(gpt.pricing_source.as_deref(), Some("rate_card"));
 }

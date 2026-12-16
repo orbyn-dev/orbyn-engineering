@@ -14,8 +14,11 @@ pub(crate) mod limits_tests;
 #[path = "usage/limits_unified_tests.rs"]
 mod limits_unified_tests;
 mod opencode_usage;
+mod pricing;
 mod profile;
+pub mod provider_usage;
 mod report;
+pub mod requests;
 mod scan;
 mod scanners;
 mod summarize;

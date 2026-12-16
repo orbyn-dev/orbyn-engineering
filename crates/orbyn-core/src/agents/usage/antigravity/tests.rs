@@ -466,6 +466,7 @@ fn antigravity_history_dedupes_protobuf_and_normalizes_gemini4_and_38_flash() {
         cache_read: 0.0,
         cache_write: 0.0,
         tier: None,
+        ..ModelPrice::default()
     });
     let overridden = summarize(
         "antigravity",

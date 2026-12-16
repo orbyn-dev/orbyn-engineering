@@ -185,6 +185,7 @@ fn opencode_go_pricing_prefix_and_free_models_keep_zero_cost() {
         cache_read: 0.0,
         cache_write: 0.0,
         tier: None,
+        ..ModelPrice::default()
     });
     let entries = vec![
         Entry {
@@ -198,6 +199,7 @@ fn opencode_go_pricing_prefix_and_free_models_keep_zero_cost() {
                 cache_write: 0,
             },
             reported_cost: None,
+            ..Entry::default()
         },
         Entry {
             day: "2025-10-09".into(),
@@ -210,6 +212,7 @@ fn opencode_go_pricing_prefix_and_free_models_keep_zero_cost() {
                 cache_write: 0,
             },
             reported_cost: None,
+            ..Entry::default()
         },
     ];
     let report = summarize_entries(
