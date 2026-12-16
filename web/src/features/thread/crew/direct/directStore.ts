@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { DirectBotAction } from "../../../../generated/DirectBotAction";
 import type { DirectRecipient } from "./directModel";
-import type { DirectAttachmentMeta } from "./directAttachments";
+import type { DirectAttachmentMeta } from "./attachments/directAttachments";
 
 export interface DirectFailure {
   key: string;

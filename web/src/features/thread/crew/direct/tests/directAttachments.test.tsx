@@ -18,7 +18,7 @@ import {
   type DirectQuote,
 } from "../directStore";
 import { directQuoteBlock, directQuoteKey, quoteChipHeader } from "../directQuote";
-import { directAttachmentKey } from "../directAttachments";
+import { directAttachmentKey } from "../attachments/directAttachments";
 import { clearAttachmentShelvesForTest } from "../../../composer/attachments/useAttachmentShelf";
 import { DirectComposer, type DirectComposerProps } from "../DirectComposer";
 

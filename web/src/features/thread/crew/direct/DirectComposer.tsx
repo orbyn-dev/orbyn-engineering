@@ -10,10 +10,10 @@ import { Button } from "../../../../ui/controls";
 import { AttachFilesButton } from "../../composer/attachments/AttachFilesButton";
 import { editDirectBotMessage, postDirectBotMessage, removeDirectBotMessage } from "../session/sessionViewApi";
 import { addToChiefDraft } from "./chiefDraft";
-import { DIRECT_ATTACHMENT_REFUSAL_CODES, directMessageAttachments, type DirectAttachmentCapabilities } from "./directAttachmentContract";
-import { attachmentIdsOf, sameAttachmentIds, type DirectAttachmentMeta } from "./directAttachments";
-import { DirectAttachmentArea } from "./DirectAttachmentArea";
-import { DirectMessageAttachments } from "./DirectMessageAttachments";
+import { DIRECT_ATTACHMENT_REFUSAL_CODES, directMessageAttachments, type DirectAttachmentCapabilities } from "./attachments/directAttachmentContract";
+import { attachmentIdsOf, sameAttachmentIds, type DirectAttachmentMeta } from "./attachments/directAttachments";
+import { DirectAttachmentArea } from "./attachments/DirectAttachmentArea";
+import { DirectMessageAttachments } from "./attachments/DirectMessageAttachments";
 import { DirectRecipientSwitch } from "./DirectRecipientSwitch";
 import { directPromptWithQuote, directQuoteKey, restoreFailedDirectDraft, settleDirectSend } from "./directQuote";
 import { DirectQuoteChip } from "./DirectQuoteChip";
@@ -44,8 +44,8 @@ import {
   type DirectFailure,
 } from "./directStore";
 import { useDirectMessages } from "./useDirectMessages";
-import { useDirectAttachmentCapability } from "./useDirectAttachmentCapability";
-import { useDirectAttachments } from "./useDirectAttachments";
+import { useDirectAttachmentCapability } from "./attachments/useDirectAttachmentCapability";
+import { useDirectAttachments } from "./attachments/useDirectAttachments";
 import { useDirectQuoteFocus } from "./useDirectQuoteFocus";
 import "./direct.css";
 

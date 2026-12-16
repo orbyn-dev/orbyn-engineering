@@ -1,6 +1,6 @@
 /** Metadata-only attachment chips for durable direct rows (queued, edited, removed, failed): name · size · kind. */
 import { Image as ImageIcon } from "lucide-react";
-import { attachmentKindOf, attachmentMetaText } from "../../composer/attachments/attachmentMeta";
+import { attachmentKindOf, attachmentMetaText } from "../../../composer/attachments/attachmentMeta";
 import type { DirectAttachmentMeta } from "./directAttachments";
 
 export function DirectMessageAttachments({ attachments, label }: { attachments: readonly DirectAttachmentMeta[]; label: string }) {

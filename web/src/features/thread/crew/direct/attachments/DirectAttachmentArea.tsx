@@ -1,6 +1,6 @@
 /** Direct-draft attachment chips, picker note and honest refusal/upload state, above the composer field. */
-import { AttachmentStrip } from "../../composer/attachments/AttachmentStrip";
-import type { DirectRecipient } from "./directModel";
+import { AttachmentStrip } from "../../../composer/attachments/AttachmentStrip";
+import type { DirectRecipient } from "../directModel";
 import type { DirectAttachmentsState } from "./useDirectAttachments";
 
 export function DirectAttachmentArea({ state, recipient }: { state: DirectAttachmentsState; recipient: DirectRecipient }) {

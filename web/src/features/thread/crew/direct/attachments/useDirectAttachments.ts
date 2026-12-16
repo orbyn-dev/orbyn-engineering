@@ -1,11 +1,11 @@
 /** Direct-draft attachments: the shared composer upload/convert pipeline, kept per recipient and persisted. */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { Thread } from "../../../../api/types";
-import { useWorkspace } from "../../../../product/state/workspace";
-import { attachmentKindOf } from "../../composer/attachments/attachmentMeta";
-import type { ShownAttachment } from "../../composer/attachments/AttachmentStrip";
-import { useAttachments } from "../../composer/attachments/useAttachments";
-import { chiefAddressTarget } from "./chiefDraft";
+import type { Thread } from "../../../../../api/types";
+import { useWorkspace } from "../../../../../product/state/workspace";
+import { attachmentKindOf } from "../../../composer/attachments/attachmentMeta";
+import type { ShownAttachment } from "../../../composer/attachments/AttachmentStrip";
+import { useAttachments } from "../../../composer/attachments/useAttachments";
+import { chiefAddressTarget } from "../chiefDraft";
 import {
   attachmentKindAllowed,
   attachmentKindsUnavailable,
@@ -25,8 +25,8 @@ import {
   restoreShownAttachments,
   type DirectAttachmentMeta,
 } from "./directAttachments";
-import type { DirectRecipient } from "./directModel";
-import { getDirectAttachments, setDirectAttachments } from "./directStore";
+import type { DirectRecipient } from "../directModel";
+import { getDirectAttachments, setDirectAttachments } from "../directStore";
 
 const CONVERSATION_UNAVAILABLE = "Attachments can’t be sent here: this conversation can’t receive them.";
 const FAILED_UPLOAD = "An attachment didn’t upload. Retry or remove it before sending.";
