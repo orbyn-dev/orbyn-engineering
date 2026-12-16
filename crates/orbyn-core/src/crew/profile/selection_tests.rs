@@ -257,12 +257,12 @@ fn chief_defaults_and_bot_overrides_resolve_independently() {
     let build = bot("build", "Codex", "m", BotEffort::Low);
     let chief_stored = stored_record("codex", "m", ("high", "High"), "0.166.0");
     let build_stored = stored_record("codex", "m", ("low", "Low"), "0.166.0");
-    let chief_resolved = new_chat_selection(&chief, Some(&chief_stored), Some(&engine));
+    let chief_resolved = new_chat_selection(&chief, Some(&chief_stored), None, Some(&engine));
     assert_eq!(chief_resolved.effort.as_deref(), Some("high"));
     let build_resolved = resolve_bot_selection(&build, Some(&build_stored), Some(&engine));
     assert_eq!(build_resolved.effort.as_deref(), Some("low"));
     assert_eq!(
-        new_chat_selection(&chief, Some(&chief_stored), Some(&engine)),
+        new_chat_selection(&chief, Some(&chief_stored), None, Some(&engine)),
         chief_resolved,
         "a bot override never changes the Chief default a new chat inherits"
     );
@@ -375,13 +375,13 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
     assert_eq!(saved_project_chief.as_ref(), Some(&project_chief));
 
     // A new global Chief conversation inherits the Chief record, not a bot override.
-    let chief_new = new_chat_selection(&chief, saved_chief.as_ref(), Some(&engine));
+    let chief_new = new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine));
     assert_eq!(chief_new.effort.as_deref(), Some("high"));
     assert_eq!(chief_new.record, chief_record);
     let build_run = resolve_bot_selection(&build, saved_build.as_ref(), Some(&engine));
     assert_eq!(build_run.effort.as_deref(), Some("low"));
     assert_eq!(
-        new_chat_selection(&chief, saved_chief.as_ref(), Some(&engine)),
+        new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine)),
         chief_new,
         "the bot override leaves the Chief default unchanged"
     );
@@ -392,6 +392,7 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
     let project_new = new_chat_selection(
         &project_chief_bot,
         saved_project_chief.as_ref(),
+        saved_chief.as_ref(),
         Some(&engine),
     );
     assert_eq!(project_new.effort.as_deref(), Some("low"));
@@ -400,7 +401,7 @@ fn chief_new_chat_inherits_its_saved_record_independently_and_survives_restart()
         Some(chief_record)
     );
     assert_eq!(
-        new_chat_selection(&chief, saved_chief.as_ref(), Some(&engine))
+        new_chat_selection(&chief, None, saved_chief.as_ref(), Some(&engine))
             .effort
             .as_deref(),
         Some("high")
