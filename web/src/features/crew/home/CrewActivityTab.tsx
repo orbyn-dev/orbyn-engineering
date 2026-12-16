@@ -333,8 +333,8 @@ function CrewActivityContent({
       </div>
 
       {project?.trusted && filter === "all" && !remote && <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />}
-      {project?.trusted && filter === "all" && !remote && <ActivityRecords key={project.id} projectId={project.id} />}
-      {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={project.id} project={project.id} />}
+      {project?.trusted && filter === "all" && !remote && <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />}
+      {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && project && (
         <CrewGoalActivity
           projectId={project.id}
