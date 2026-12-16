@@ -26,6 +26,8 @@ let calls: Call[];
 let handler: (url: string, init?: RequestInit) => Promise<Response> | Response;
 
 beforeEach(() => {
+  // Fake timers advance with real time so the tail's poll cadence is deterministic without real sleeps.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   calls = [];
   handler = () => json(log());
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
@@ -37,6 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -69,7 +72,7 @@ describe("Background job log tail", () => {
     expect(await screen.findByText(JOB_LOG_COPY.ended)).toBeInTheDocument();
     expect(pre.textContent).toBe("line 1\nline 2\n");
     // Ended stops polling: no further request while the panel stays open.
-    await new Promise((done) => setTimeout(done, 160));
+    await vi.advanceTimersByTimeAsync(160);
     expect(calls).toHaveLength(2);
   });
 
@@ -114,7 +117,7 @@ describe("Background job log tail", () => {
     expect(screen.queryByLabelText("Log of npm test -- keyboard")).toBeNull();
     expect(screen.queryByRole("button", { name: JOB_LOG_COPY.stop })).toBeNull();
     expect(screen.queryByRole("button", { name: JOB_LOG_COPY.retry })).toBeNull();
-    await new Promise((done) => setTimeout(done, 160));
+    await vi.advanceTimersByTimeAsync(160);
     expect(calls).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: JOB_LOG_COPY.close }));
     expect(screen.queryByRole("group", { name: /Job log ·/ })).toBeNull();
@@ -125,7 +128,7 @@ describe("Background job log tail", () => {
     renderJobs();
     fireEvent.click(screen.getByRole("button", { name: "Log" }));
     expect(await screen.findByText("Couldn't read this job's log · Log reader is unavailable.")).toBeInTheDocument();
-    await new Promise((done) => setTimeout(done, 160));
+    await vi.advanceTimersByTimeAsync(160);
     expect(calls).toHaveLength(1);
     handler = () => json(log({ text: "recovered\n", next_cursor: 10 }));
     fireEvent.click(screen.getByRole("button", { name: JOB_LOG_COPY.retry }));
@@ -151,7 +154,7 @@ describe("Background job log tail", () => {
       // Opening while the tab is hidden fetches nothing until the tab is visible.
       hidden = true;
       fireEvent.click(screen.getByRole("button", { name: "Log" }));
-      await new Promise((done) => setTimeout(done, 120));
+      await vi.advanceTimersByTimeAsync(120);
       expect(calls).toHaveLength(0);
 
       hidden = false;
@@ -162,7 +165,7 @@ describe("Background job log tail", () => {
       // Hiding again pauses the next poll; showing resumes it.
       hidden = true;
       fireEvent(document, new Event("visibilitychange"));
-      await new Promise((done) => setTimeout(done, 180));
+      await vi.advanceTimersByTimeAsync(180);
       expect(calls).toHaveLength(1);
       hidden = false;
       fireEvent(document, new Event("visibilitychange"));
@@ -174,7 +177,7 @@ describe("Background job log tail", () => {
       // Stop tailing keeps the view and the cursor; Resume continues from the same cursor.
       fireEvent.click(screen.getByRole("button", { name: JOB_LOG_COPY.stop }));
       expect(screen.getByText(JOB_LOG_COPY.stopped)).toBeInTheDocument();
-      await new Promise((done) => setTimeout(done, 180));
+      await vi.advanceTimersByTimeAsync(180);
       expect(calls).toHaveLength(2);
       fireEvent.click(screen.getByRole("button", { name: JOB_LOG_COPY.resume }));
       await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(3));

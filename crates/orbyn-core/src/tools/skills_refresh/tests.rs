@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::Notify;
@@ -179,7 +178,10 @@ async fn concurrent_refreshes_of_one_revision_share_one_fetch_and_one_publicatio
                 .await
         })
     };
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // The second caller joins the in-flight refresh synchronously before its first await; on this
+    // current-thread runtime two yields let it reach that wait before the fetch is released.
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
     fetcher.release.notify_waiters();
     let (one, two) = tokio::join!(one, two);
     let one = one.unwrap().unwrap();
