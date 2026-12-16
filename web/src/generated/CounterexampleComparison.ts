@@ -36,7 +36,7 @@ schedule: RunnerSchedule,
  * Wall time the four-version execution took, measured by the core (milliseconds). A
  * trusted comparison exports this to Reality inside its time budget.
  */
-elapsedMs: bigint, candidates: Array<ComparisonCandidate>, pairSelection: ComparisonPairSelection, 
+elapsedMs: number, candidates: Array<ComparisonCandidate>, pairSelection: ComparisonPairSelection, 
 /**
  * Base, A, B and combined, in that order, once the schedule ran.
  */

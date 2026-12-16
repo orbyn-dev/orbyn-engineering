@@ -307,6 +307,7 @@ pub struct CounterexampleComparison {
     /// Wall time the four-version execution took, measured by the core (milliseconds). A
     /// trusted comparison exports this to Reality inside its time budget.
     #[serde(default)]
+    #[ts(type = "number")]
     pub elapsed_ms: u64,
     pub candidates: Vec<ComparisonCandidate>,
     pub pair_selection: ComparisonPairSelection,
