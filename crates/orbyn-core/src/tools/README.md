@@ -10,6 +10,7 @@ What a running agent can call: Orbyn's per-run MCP server, its tools and the ski
 | `mcp::code` | Code Mode (`orbyn_code_search`, `orbyn_code_describe`, `orbyn_code_run`) running multi-tool scripts inside `orbyn-code-sandbox` behind `CoreConfig::code_mode` |
 | `mcp::flight` | The cap and single-flight on an app's tool-info read: a few engine sessions at once, identical concurrent reads share one, nothing kept |
 | `skills` | Skills read in place from the workspace library |
+| `skills_index` | The local metadata index of library and device skills (origin, identity, paths, description/body/referenced-file digests), change detection, atomic snapshot publication and the bounded ranked, paginated discovery page |
 | `local_skills` | The device-local skills area an approved Crew proposal writes into: one folder per skill slug, a `SKILL.md` with front matter and its own revision, written atomically, delivered through the MCP skills tools only |
 | `claude_skills` | Claude Code's own skills, where its CLI reads them |
 | `inspect_artifact` | Bounded, read-only local artifact metadata inspection for one person-selected regular file (format, architectures, unverified signing header presence) |

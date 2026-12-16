@@ -9,6 +9,7 @@ pub mod mcp;
 pub mod pi_skills;
 pub mod security_review;
 pub mod skills;
+pub mod skills_index;
 pub mod workflow_scripts;
 
 pub use mcp::apps as mcp_apps;
