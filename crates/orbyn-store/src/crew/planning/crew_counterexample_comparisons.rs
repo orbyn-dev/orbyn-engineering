@@ -189,6 +189,37 @@ impl Store {
                     "Only choosing a behavior can record a project decision.".into(),
                 ));
             }
+            // Choosing a fix or accepting both requires a current, accepted scenario. Re-check it
+            // in the same transaction as the answer and the rule write, so a retirement or revision
+            // landing after the read path's stale check cannot save a rule from stale evidence.
+            let requires_current = matches!(
+                record.answer.as_ref().map(|answer| answer.choice),
+                Some(
+                    ComparisonChoice::ChooseFix1
+                        | ComparisonChoice::ChooseFix2
+                        | ComparisonChoice::AcceptBoth
+                )
+            );
+            if requires_current {
+                let current: Option<(i64, String, String)> = tx
+                    .query_row(
+                        "SELECT version, digest, status FROM crew_counterexample_scenarios
+                         WHERE project_id=?1 AND id=?2 ORDER BY version DESC LIMIT 1",
+                        params![project, record.scenario_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()?;
+                let current_ok = current.is_some_and(|(version, digest, status)| {
+                    version == i64::from(record.scenario_version)
+                        && digest == record.scenario_digest
+                        && status != "retired"
+                });
+                if !current_ok {
+                    return Err(CoreError::Stale(
+                        "The scenario changed or was retired. Reopen it before choosing.".into(),
+                    ));
+                }
+            }
             if record == before {
                 return Ok(record);
             }

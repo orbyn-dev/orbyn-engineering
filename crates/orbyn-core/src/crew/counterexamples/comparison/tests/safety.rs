@@ -62,11 +62,19 @@ async fn a_malformed_variant_observation_is_inconclusive_and_never_persists_raw_
     let record = &view.comparison;
     assert_eq!(record.state, ComparisonState::Inconclusive);
     assert!(record.question.is_none());
+    let a = record
+        .versions
+        .iter()
+        .find(|version| version.variant == ComparisonVariant::A)
+        .expect("A slot");
+    assert_eq!(a.status, ComparisonVersionStatus::Inconclusive);
+    assert!(a.observed_tree.is_none());
     assert!(
         record
             .versions
             .iter()
-            .all(|version| version.status == ComparisonVersionStatus::Inconclusive)
+            .filter(|version| version.variant != ComparisonVariant::A)
+            .all(|version| version.status == ComparisonVersionStatus::Pass)
     );
     assert!(
         record
@@ -347,12 +355,9 @@ async fn a_variant_run_without_an_observed_tree_is_inconclusive() {
         "{:?}",
         view.comparison.error
     );
-    assert!(
-        view.comparison
-            .versions
-            .iter()
-            .all(|version| version.observed_tree.is_none())
-    );
+    assert!(view.comparison.versions.iter().all(|version| version.status
+        == ComparisonVersionStatus::Inconclusive
+        && version.observed_tree.is_none()));
     assert!(core.store.list_decisions(&project).unwrap().is_empty());
 }
 
@@ -400,11 +405,21 @@ async fn a_candidate_tree_must_match_its_frozen_revision() {
         "{:?}",
         view.comparison.error
     );
+    let a = view
+        .comparison
+        .versions
+        .iter()
+        .find(|version| version.variant == ComparisonVariant::A)
+        .expect("A slot");
+    assert_eq!(a.status, ComparisonVersionStatus::Inconclusive);
+    assert!(a.observed_tree.is_none());
     assert!(
         view.comparison
             .versions
             .iter()
-            .all(|version| version.observed_tree.is_none())
+            .filter(|version| version.variant != ComparisonVariant::A)
+            .all(|version| version.status == ComparisonVersionStatus::Pass
+                && version.observed_tree.is_some())
     );
     assert!(core.store.list_decisions(&project).unwrap().is_empty());
 }

@@ -8,6 +8,8 @@ use orbyn_contracts::{
     RunnerIdentity, RunnerReply, RunnerSchedule, ScenarioCache, ScenarioItem, ScenarioStep,
 };
 
+use rusqlite::params;
+
 use super::{CoreError, NewProject, Store};
 use crate::testing::TempDir;
 
@@ -108,6 +110,28 @@ fn comparison(project: &str, id: &str) -> CounterexampleComparison {
         created_at: at.clone(),
         updated_at: at,
     }
+}
+
+/// Seeds the scenario version a comparison was admitted for, so the answer transaction's current-
+/// scenario recheck has a row to read. The comparison record itself carries the digest/version.
+fn seed_scenario(store: &Store, project: &str, record: &CounterexampleComparison, status: &str) {
+    store
+        .writer()
+        .execute(
+            "INSERT INTO crew_counterexample_scenarios
+             (id, project_id, version, record, digest, status, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                record.scenario_id,
+                project,
+                i64::from(record.scenario_version),
+                "{}",
+                record.scenario_digest,
+                status,
+                "2026-12-16T01:00:00Z",
+            ],
+        )
+        .unwrap();
 }
 
 fn answer(choice: ComparisonChoice) -> ComparisonAnswer {
@@ -224,6 +248,7 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     let untrusted = add_project(&store, &dir, "Untrusted", false);
     let record = comparison(&project, "cmp-1");
     store.counterexample_insert_comparison(&record).unwrap();
+    seed_scenario(&store, &project, &record, "active");
 
     let request = rule_request(&record);
     let (check_id, revision, digest) = (
@@ -436,4 +461,40 @@ fn a_comparison_left_running_is_inconclusive_after_restart() {
         .unwrap();
     assert_eq!(after.state, ComparisonState::Inconclusive);
     assert!(after.error.unwrap().contains("restarted"));
+}
+
+#[test]
+fn choosing_a_behavior_rechecks_the_current_scenario_inside_the_answer_commit() {
+    let (dir, store) = open();
+    let project = add_project(&store, &dir, "Trusted", true);
+    let record = comparison(&project, "cmp-stale");
+    store.counterexample_insert_comparison(&record).unwrap();
+    seed_scenario(&store, &project, &record, "retired");
+    let request = rule_request(&record);
+    let refused = store.counterexample_answer_comparison(
+        &project,
+        "cmp-stale",
+        &record.digest,
+        "comparison.choose",
+        |row| {
+            row.state = ComparisonState::Decided;
+            row.answer = Some(answer(ComparisonChoice::ChooseFix2));
+            Ok(())
+        },
+        Some(
+            crate::crew::crew_counterexample_comparisons::ComparisonRuleWrite {
+                request: &request,
+                check_id: "counterexample:cmp-stale",
+                tested_revision: &record.revision,
+                config_digest: &record.digest,
+            },
+        ),
+    );
+    assert!(matches!(refused, Err(CoreError::Stale(_))), "{refused:?}");
+    assert!(store.list_decisions(&project).unwrap().is_empty());
+    let after = store
+        .counterexample_comparison(&project, "cmp-stale")
+        .unwrap();
+    assert_eq!(after.state, ComparisonState::AwaitingDecision);
+    assert!(after.answer.is_none());
 }

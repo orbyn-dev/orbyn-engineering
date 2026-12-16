@@ -388,7 +388,9 @@ impl Core {
             // never ask the person to choose between unstable evidence or save a rule from it.
             let stable_pair = comparison_report.statuses.a == EngineVersionStatus::Pass
                 && comparison_report.statuses.b == EngineVersionStatus::Pass;
-            let decision_report = if stable_pair {
+            let decision_report = if stable_pair
+                || first_decision.outcome != EngineDecisionOutcome::Needed
+            {
                 first_decision
             } else {
                 EngineDecisionReport {
