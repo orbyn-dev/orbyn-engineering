@@ -258,6 +258,7 @@ async fn a_named_kiro_instance_enforces_autopilot_off_on_start_and_readvert() {
         options: BTreeMap::new(),
         resume: None,
         mcp_url: None,
+        server_url: None,
         run_dir: dir.path().join("run"),
         confine: None,
         crew_task: None,

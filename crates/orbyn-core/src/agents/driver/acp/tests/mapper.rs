@@ -303,6 +303,7 @@ async fn a_program_that_is_another_cli_is_never_launched() {
         options: std::collections::BTreeMap::new(),
         resume: None,
         mcp_url: None,
+        server_url: None,
         run_dir: dir.path().join("run"),
         confine: None,
         crew_task: None,

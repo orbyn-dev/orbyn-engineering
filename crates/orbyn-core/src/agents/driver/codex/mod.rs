@@ -46,7 +46,7 @@ pub(crate) use protocol::is_invalid_encrypted_content;
 use protocol::{feedback_params, feedback_receipt};
 use runtime::{
     codex_home_launch_args, materialize_shadow_home, resolve_codex_executable,
-    resolve_shared_codex_home, shadow_home_dir,
+    resolve_shared_codex_home,
 };
 pub use sandbox::console_args;
 use turn::run_protocol;
@@ -116,6 +116,9 @@ pub struct CodexDriver {
     named: Option<(String, String)>,
     data_dir: Option<PathBuf>,
     shadow_home: Option<PathBuf>,
+    /// The named connection's non-secret environment and bound keychain secrets for its
+    /// CLI process. Empty for the base engine; never printed or logged.
+    launch_env: Vec<(String, String)>,
 }
 
 impl CodexDriver {
@@ -127,6 +130,7 @@ impl CodexDriver {
             named: None,
             data_dir: None,
             shadow_home: None,
+            launch_env: Vec::new(),
         }
     }
 
@@ -178,19 +182,15 @@ impl EngineDriver for CodexDriver {
     }
 
     fn instance(&self, instance: &ProviderInstance) -> Option<Arc<dyn EngineDriver>> {
-        Some(Arc::new(Self {
-            program: instance.program.clone().unwrap_or(self.program.clone()),
-            sandbox: self.sandbox.clone(),
-            named: Some((
-                instance.id.clone(),
-                instance.name.clone().unwrap_or(instance.id.clone()),
-            )),
-            data_dir: self.data_dir.clone(),
-            shadow_home: self
-                .data_dir
-                .as_deref()
-                .map(|dir| shadow_home_dir(dir, &instance.id)),
-        }))
+        self.instance_with_env(instance, Vec::new())
+    }
+
+    fn instance_with_env(
+        &self,
+        instance: &ProviderInstance,
+        env: Vec<(String, String)>,
+    ) -> Option<Arc<dyn EngineDriver>> {
+        Some(Arc::new(self.named(instance, env)))
     }
 
     fn check_launch_available(&self) -> Result<()> {
@@ -427,6 +427,13 @@ impl CodexDriver {
         let mut env = with_identity(&base, &identity);
         env.extend(
             agent
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        // The connection's own environment and bound keychain secrets (for example
+        // OPENAI_API_KEY) are added last, so the native Codex CLI receives them.
+        env.extend(
+            self.launch_env
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );

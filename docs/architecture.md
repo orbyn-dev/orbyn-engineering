@@ -579,13 +579,25 @@ default endpoint only, and withheld at a custom endpoint until the person explic
 it. Moving `base_url` or `server_url` with a direct preferences write therefore cannot move a
 saved key to the new endpoint; the old binding stays and the credential is withheld until a
 rebind. Removing the last saved credential clears the binding; saving a credential binds all
-saved aliases to the current endpoint. A named ACP connection's non-secret `environment`
-and keychain secret variables are passed to its engine process. Native Claude and Codex
-instances keep their own login and instance-secret routes and do not receive instance
-environment variables at spawn yet. `server_url` is stored and bound as the declared endpoint
-of non-Claude connections, but OpenCode runs still start `opencode acp` and do not pass an
-external server URL; an endpoint written only inside environment variables is not detected
-as an endpoint change.
+saved aliases to the current endpoint. A named connection's non-secret `environment` and
+bound keychain secret variables are passed to its engine process, for ACP connections and for
+native Claude and Codex: the Claude CLI launch environment and SDK `sdk.env` (for example
+`ANTHROPIC_API_KEY` and any other saved key) and the Codex CLI spawn environment (for example
+`OPENAI_API_KEY`) receive them, added after the account's own settings. Only the selected
+connection's driver receives them; a stale or missing binding withholds them at a custom
+endpoint. Instance keychain secrets stay write-only and are never logged or returned, and the
+base Claude or Codex engine receives no instance secrets.
+
+`server_url` is stored and bound as the declared endpoint of non-Claude connections. An
+OpenCode connection whose `server_url` is set runs through the engine host's native OpenCode
+family, which attaches each run to that server through `serverUrl` in the run's `open`
+options; the base OpenCode engine and unbound connections keep the ACP path (`opencode acp`,
+which starts its own private server) and send no `serverUrl`. When the engine host is not
+active, a server-url OpenCode connection fails with a plain message instead of silently using
+the local server. That native path exists only for declared server URLs: ACP-routed OpenCode
+(the base engine and unbound connections) still has no native variant execution. For other
+providers `server_url` remains a declared binding endpoint only. An endpoint written only
+inside environment variables is not detected as an endpoint change.
 
 ### Behavior, account defaults and project role defaults
 

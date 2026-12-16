@@ -132,6 +132,22 @@ impl EngineDriver for HostDriver {
         Some(inner)
     }
 
+    fn instance_with_env(
+        &self,
+        instance: &orbyn_contracts::ProviderInstance,
+        env: Vec<(String, String)>,
+    ) -> Option<Arc<dyn EngineDriver>> {
+        if self.pool.family == "cursor" {
+            return Some(self.cursor_instance(instance));
+        }
+        let inner = self.inner.instance_with_env(instance, env.clone())?;
+        if self.pool.family == "claude" {
+            return Some(self.claude_instance_with_env(inner, instance, env));
+        }
+        // Non-Claude named instances keep the Rust driver: the host is one process per family.
+        Some(inner)
+    }
+
     fn resolves_from_checkout(&self) -> bool {
         self.inner.resolves_from_checkout()
     }

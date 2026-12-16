@@ -7,6 +7,7 @@ mod approval;
 pub(crate) mod args;
 mod catalog;
 mod events;
+mod instances;
 mod mcp;
 pub(crate) mod parity;
 mod plan;
@@ -91,6 +92,9 @@ pub struct ClaudeDriver {
     task_tools: bool,
     /// The service's approval timeout; the run's MCP tool timeout is this plus a margin.
     approval_timeout: Duration,
+    /// The named connection's non-secret environment and bound keychain secrets for its
+    /// CLI process. Empty for the base engine; never printed or logged.
+    launch_env: Vec<(String, String)>,
 }
 
 impl ClaudeDriver {
@@ -103,6 +107,7 @@ impl ClaudeDriver {
             base_url: None,
             task_tools: false,
             approval_timeout,
+            launch_env: Vec::new(),
         }
     }
 
@@ -110,20 +115,6 @@ impl ClaudeDriver {
     pub fn with_task_tools(mut self, enabled: bool) -> Self {
         self.task_tools = enabled;
         self
-    }
-
-    fn instance_id(&self) -> &str {
-        self.named.as_ref().map_or("claude", |(id, _)| id.as_str())
-    }
-
-    fn instance_env(&self, confined: bool) -> Vec<(&'static str, zeroize::Zeroizing<String>)> {
-        instance_env_for_spawn(
-            self.instance_id(),
-            self.config_dir.as_deref(),
-            self.base_url.as_deref(),
-            confined,
-            None,
-        )
     }
 }
 
@@ -185,21 +176,15 @@ impl EngineDriver for ClaudeDriver {
     }
 
     fn instance(&self, instance: &ProviderInstance) -> Option<Arc<dyn EngineDriver>> {
-        Some(Arc::new(Self {
-            program: instance.program.clone().unwrap_or(self.program.clone()),
-            named: Some((
-                instance.id.clone(),
-                instance.name.clone().unwrap_or(instance.id.clone()),
-            )),
-            auto_compact_window: instance
-                .auto_compact_window
-                .as_deref()
-                .and_then(|window| window.parse().ok()),
-            config_dir: instance.config_dir.clone(),
-            base_url: instance.base_url.clone(),
-            task_tools: self.task_tools,
-            approval_timeout: self.approval_timeout,
-        }))
+        self.instance_with_env(instance, Vec::new())
+    }
+
+    fn instance_with_env(
+        &self,
+        instance: &ProviderInstance,
+        env: Vec<(String, String)>,
+    ) -> Option<Arc<dyn EngineDriver>> {
+        Some(Arc::new(self.named(instance, env)))
     }
 
     fn start_dir(&self, root: &Path, checkout: &Path, session: Option<&str>) -> Option<PathBuf> {
@@ -515,6 +500,13 @@ impl ClaudeDriver {
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
         env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
+        // The connection's own environment and bound keychain secrets come last, so an
+        // explicit instance secret (for example ANTHROPIC_API_KEY) is what the CLI gets.
+        env.extend(
+            self.launch_env
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         let process =
             spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
         track_worker_tree(spec, &process);
@@ -544,6 +536,11 @@ impl ClaudeDriver {
         let extra = self.instance_env(false);
         let mut env = CAPABILITY_ENV.to_vec();
         env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
+        env.extend(
+            self.launch_env
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         let mut process = spawn_engine_with(&command, &args, dir.path(), &env)?;
         let mut stream = FramedRead::new(
             process.stdout,
