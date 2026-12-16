@@ -12,6 +12,7 @@ import {
 } from "../../../enginehost";
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../../product/engines/notVerified";
 import { acpStartGap, engineSignedOut } from "./acpPickerStates";
+import { ModelReadiness } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { useClaudeEnginePath, type ClaudeEnginePath } from "../../../../product/engines/claudePath";
@@ -433,6 +434,7 @@ function ModelPopover({
                 <UnmanagedLabel engine={section.engine} />
                 <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
               </div>
+              {state ? null : <ModelReadiness engine={section.engine.id} />}
               {state ? (
                 state.kind === "gap" ? (
                   <PickerGapRow gap={state.gap} host={state.host} showChip />
