@@ -158,7 +158,7 @@ impl Core {
         };
 
         let reusable_child =
-            self.find_reusable_child_thread(thread_id, bot_id, provider, &expected_cwd);
+            self.find_reusable_bot_child(parent_thread, bot_cfg, provider, &expected_cwd);
 
         let start_result: CoreResult<String> = if let Err(error) = self
             .start_goal_attempt(
@@ -275,6 +275,8 @@ impl Core {
                 // engine/model default instead of inheriting the lead thread's effort.
                 effort: Some(wanted.effort.clone().unwrap_or_default()),
                 options: delegate_options,
+                skill_profile: bot_cfg.skill_profile.clone(),
+                ..Default::default()
             };
             let before_start = |child: &Thread| -> CoreResult<()> {
                 let needs_mode = child

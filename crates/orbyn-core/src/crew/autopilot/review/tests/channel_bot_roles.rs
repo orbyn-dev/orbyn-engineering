@@ -63,6 +63,7 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
                 effort: BotEffort::High,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "review".into(),
@@ -76,6 +77,7 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
                 effort: BotEffort::High,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "research".into(),
@@ -89,6 +91,7 @@ async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
         ],
         updated_at: None,

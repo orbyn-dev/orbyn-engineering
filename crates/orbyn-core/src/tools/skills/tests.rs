@@ -2,6 +2,7 @@ use super::*;
 use crate::testing::{TempDir, library};
 use crate::tools::local_skills::MAX_SKILL_BYTES;
 use orbyn_contracts::WorkspaceSetup;
+use serde_json::json;
 
 async fn fixture() -> (TempDir, SkillService) {
     let dir = TempDir::new();

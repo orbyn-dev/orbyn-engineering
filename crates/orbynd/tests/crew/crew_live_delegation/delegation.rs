@@ -83,6 +83,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
             effort: BotEffort::Default,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         }],
         max_parallel_bots: 4,
         turn_budget: 20,

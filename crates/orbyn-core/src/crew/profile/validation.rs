@@ -4,6 +4,7 @@ use orbyn_contracts::{CrewBotConfig, CrewGlobalSettings, ProjectCrewProfileState
 
 use crate::agents::provider_facts::Unavailable;
 use crate::error::{CoreError, Result};
+use crate::store::Store;
 
 /// Validates Region A state transitions for `ProjectCrewProfile`.
 pub fn validate_profile_transition(
@@ -30,7 +31,7 @@ pub fn validate_profile_transition(
     }
 }
 
-pub(super) fn validate_bot_roster(roster: &[CrewBotConfig]) -> Result<()> {
+pub(super) fn validate_bot_roster(store: &Store, roster: &mut [CrewBotConfig]) -> Result<()> {
     let mut seen_ids = HashSet::new();
     for bot in roster {
         if bot.id.trim().is_empty() {
@@ -51,11 +52,15 @@ pub(super) fn validate_bot_roster(roster: &[CrewBotConfig]) -> Result<()> {
                 bot.name
             )));
         }
+        crate::crew::skills::validate_bot_skill_profile(store, &mut bot.skill_profile, &bot.id)?;
     }
     Ok(())
 }
 
-pub(super) fn validate_global_settings(settings: &CrewGlobalSettings) -> Result<()> {
+pub(super) fn validate_global_settings(
+    store: &Store,
+    settings: &mut CrewGlobalSettings,
+) -> Result<()> {
     if settings.max_parallel_bots == 0 {
         return Err(CoreError::Invalid(
             "max_parallel_bots must be at least 1".into(),
@@ -64,7 +69,7 @@ pub(super) fn validate_global_settings(settings: &CrewGlobalSettings) -> Result<
     if settings.turn_budget == 0 {
         return Err(CoreError::Invalid("turn_budget must be at least 1".into()));
     }
-    validate_bot_roster(&settings.default_roster)
+    validate_bot_roster(store, &mut settings.default_roster)
 }
 
 pub(super) fn unavailable_reason(reason: &Unavailable) -> String {

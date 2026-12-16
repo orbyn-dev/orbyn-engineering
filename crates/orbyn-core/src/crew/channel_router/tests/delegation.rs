@@ -196,6 +196,7 @@ fn non_isolated_bots_with_owned_paths_are_marked_writers_for_single_write_lease(
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let custom = CrewBotConfig {
         id: "custom".to_owned(),
@@ -209,6 +210,7 @@ fn non_isolated_bots_with_owned_paths_are_marked_writers_for_single_write_lease(
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     profile.roster.push(tester.clone());
     profile.roster.push(custom.clone());
@@ -265,6 +267,7 @@ fn chief_entry_is_excluded_from_mentions_everyone_and_direct_target() {
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         },
     );
     let global = CrewGlobalSettings::default();

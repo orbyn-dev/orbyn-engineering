@@ -461,6 +461,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         effort: BotEffort::High,
         worktree_isolated: true,
         enabled: true,
+        skill_profile: None,
     };
     let reviewer = CrewBotConfig {
         id: "reviewer".into(),
@@ -474,6 +475,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         effort: BotEffort::High,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let profile = ProjectCrewProfile {
         project_id: project.clone(),

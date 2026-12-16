@@ -314,7 +314,7 @@ export function CreamCap({
 
 export function CoffeeMini() {
   return (
-    <g className="bb-coffee" transform="translate(46,43)">
+    <g transform="translate(46,43)">
       <rect x={0} y={3.5} width={9.5} height={10.5} rx={2} fill="#ffffff" stroke="#27272a" strokeWidth={1.5} />
       <rect x={-1.2} y={1.5} width={12} height={2.8} rx={1.2} fill="#18181b" />
       <rect x={1.5} y={6.8} width={6.5} height={3.2} rx={0.8} fill="#d97706" opacity={0.55} />

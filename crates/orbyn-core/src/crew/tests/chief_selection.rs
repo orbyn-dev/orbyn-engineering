@@ -38,6 +38,7 @@ fn save_roster(w: &World, project: &str, roster: Vec<CrewBotConfig>) {
 
 fn chief_bot(model: &str) -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
         face_style: Default::default(),
         id: "chief".into(),
         name: "Chief of Staff".into(),

@@ -28,6 +28,7 @@ async fn call(
 
 fn bot(id: &str, name: &str, role: CrewBotRole) -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
         face_style: Default::default(),
         id: id.into(),
         name: name.into(),

@@ -18,6 +18,7 @@ use crate::store::{NewDirectBotMessage, NewProject, NewThread, Store};
 
 fn builder() -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
         face_style: Default::default(),
         id: "builder".into(),
         name: "Builder".into(),

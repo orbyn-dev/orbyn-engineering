@@ -227,6 +227,7 @@ fn probe_with_models_proposes_default_effort_for_opencode_without_effort_levels(
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         }],
         ..CrewGlobalSettings::default()
     };

@@ -13,9 +13,24 @@ impl Core {
         actor: &str,
         name: &str,
         args: &Value,
+        permit: Option<&crate::crew::workspaces::WorkspacePermit>,
     ) -> Result<Value> {
-        Ok(match name {
-            "orbyn_preview_list" => json!(self.previews.list(&own.id)),
+        let check = || permit.map_or(Ok(()), |permit| permit.recheck(self));
+        let visible = |tab: &str| permit.is_none_or(|permit| permit.owns(self, tab));
+        let own_tab = || {
+            let tab = self.own_preview(own, args)?;
+            if !visible(&tab) {
+                return Err(CoreError::NotFound("preview".into()));
+            }
+            Ok(tab)
+        };
+        check()?;
+        let result = match name {
+            "orbyn_preview_list" => {
+                let mut tabs = self.previews.list(&own.id);
+                tabs.retain(|tab| visible(&tab.id));
+                json!(tabs)
+            }
             "orbyn_preview_open" => {
                 let size = |key: &str| {
                     args.get(key)
@@ -28,7 +43,10 @@ impl Core {
                     url,
                     (size("width"), size("height")),
                     actor,
-                    crate::browser::preview::OpenHow::default(),
+                    crate::browser::preview::OpenHow {
+                        private: permit.is_some(),
+                        profile: None,
+                    },
                 );
                 let opened = opened.await?;
                 // The agent asked for a page, not for a tab to retry in: a refused address is an error,
@@ -40,12 +58,19 @@ impl Core {
                         why.url, why.reason, why.code
                     )));
                 }
+                if let Some(permit) = permit
+                    && let Err(error) = permit.register(self, &opened.id)
+                {
+                    let _ = self.previews.close(&own.id, &opened.id);
+                    return Err(error);
+                }
                 json!(opened)
             }
             "orbyn_preview_navigate" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 if let Some(url) = args.get("url").and_then(Value::as_str) {
                     self.previews.wait_agent_turn(&own.id, &tab).await?;
+                    check()?;
                     let moved = self.previews.navigate(&own.id, &tab, url).await?;
                     // A page the network refused is not a successful visit.
                     if let ("failed", Some(why)) = (moved.load.as_str(), &moved.load_error) {
@@ -61,35 +86,39 @@ impl Core {
                         CoreError::Invalid("Name a url, or back true or false.".into())
                     })?;
                     self.previews.wait_agent_turn(&own.id, &tab).await?;
+                    check()?;
                     json!(self.previews.step(&own.id, &tab, back).await?)
                 }
             }
             "orbyn_preview_resize" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let side = |key: &str| {
                     u32::try_from(number(args, key)?)
                         .map_err(|_| CoreError::Invalid(format!("{key} is too large.")))
                 };
                 let (width, height) = (side("width")?, side("height")?);
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 json!(self.previews.resize(&own.id, &tab, width, height).await?)
             }
             "orbyn_preview_status" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let tabs = self.previews.list(&own.id);
                 json!(tabs.into_iter().find(|view| view.id == tab))
             }
             "orbyn_preview_snapshot" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let max_elements = args.get("max_elements").and_then(Value::as_u64);
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 json!(self.previews.snapshot(&own.id, &tab, max_elements).await?)
             }
             "orbyn_preview_wait_for" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let (selector, wanted) = wait_target(args)?;
                 let timeout = args.get("timeout_ms").and_then(Value::as_u64);
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 json!(
                     self.previews
                         .wait_for(
@@ -103,56 +132,65 @@ impl Core {
                 )
             }
             "orbyn_preview_act" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let step = page_act(args)?;
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 json!(self.previews.act(&own.id, &tab, &step).await?)
             }
             "orbyn_preview_evaluate" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let expression = text(args, "expression")?;
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 json!(self.previews.evaluate(&own.id, &tab, expression).await?)
             }
             "orbyn_preview_set_appearance" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let view = orbyn_contracts::PreviewView {
                     zoom: None,
                     appearance: Some(text(args, "appearance")?.to_owned()),
                     mobile: None,
                 };
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 json!(self.previews.set_view(&own.id, &tab, &view).await?)
             }
             "orbyn_preview_dialog" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 let accept = args
                     .get("accept")
                     .and_then(Value::as_bool)
                     .ok_or_else(|| CoreError::Invalid("Say whether to accept.".into()))?;
                 let answer = args.get("text").and_then(Value::as_str);
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 let handled = self.previews.answer_dialog(&own.id, &tab, accept, answer);
                 json!({ "handled": handled.await? })
             }
             "orbyn_preview_close" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 self.previews.close(&own.id, &tab)?;
                 json!({ "closed": true })
             }
             "orbyn_preview_recording_start" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 self.start_preview_recording(&own.id, &tab, Default::default())?;
                 json!({ "recording": true })
             }
             "orbyn_preview_recording_stop" => {
-                let tab = self.own_preview(own, args)?;
+                let tab = own_tab()?;
                 self.previews.wait_agent_turn(&own.id, &tab).await?;
+                check()?;
                 json!(self.previews.stop_recording(&own.id, &tab).await?)
             }
             other => return Err(CoreError::NotFound(format!("tool {other}"))),
-        })
+        };
+        check()?;
+        Ok(result)
     }
 }

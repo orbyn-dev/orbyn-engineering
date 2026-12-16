@@ -313,7 +313,7 @@ impl RunManager {
         for event in events {
             // Only the service may attest a skill read or a prepared/included plan.
             if matches!(&event, AgUiEvent::Custom { name, .. } if matches!(name.as_str(),
-                "skill.loaded" | "skill.unavailable" | "skill.inventory" | "context.injection" | "session_plan.prepared" | "session_plan.included"))
+                "skill.loaded" | "skill.partial" | "skill.unavailable" | "skill.inventory" | "context.injection" | "session_plan.prepared" | "session_plan.included"))
             {
                 continue;
             }

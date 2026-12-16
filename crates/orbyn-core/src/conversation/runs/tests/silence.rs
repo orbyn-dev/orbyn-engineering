@@ -19,6 +19,7 @@ async fn a_delegated_run_that_goes_silent_is_ended_and_says_why() {
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
+        skill_profile: None,
     };
     let child = f.core.delegate(&f.thread, &task, "t").unwrap();
     let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
@@ -107,6 +108,7 @@ async fn a_delegated_run_with_an_in_flight_tool_survives_silence_limit_emits_hea
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
+        skill_profile: None,
     };
     let child = f.core.delegate(&f.thread, &task, "t").unwrap();
     let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
@@ -181,6 +183,7 @@ async fn a_delegated_run_with_a_hung_tool_past_tool_silence_limit_is_ended() {
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
+        skill_profile: None,
     };
     let child = f.core.delegate(&f.thread, &task, "t").unwrap();
     let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
@@ -259,6 +262,7 @@ async fn a_delegated_run_that_goes_silent_after_tool_result_is_ended_at_silence_
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
+        skill_profile: None,
     };
     let child = f.core.delegate(&f.thread, &task, "t").unwrap();
     let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
@@ -375,6 +379,7 @@ async fn a_stalled_delegated_run_in_a_bot_worktree_reports_work_redacts_secrets_
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
+        skill_profile: None,
     };
     let child = f
         .core
@@ -484,6 +489,7 @@ async fn a_stalled_delegated_run_in_a_primary_checkout_reports_dirty_files_witho
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
+        skill_profile: None,
     };
     let child = f.core.delegate(&f.thread, &task, "t").unwrap();
     assert!(child.worktree.is_none());

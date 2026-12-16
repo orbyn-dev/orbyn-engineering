@@ -7,4 +7,4 @@ import type { CrewBotRole } from "./CrewBotRole";
 /**
  * Configuration of one persistent Crew bot in a roster.
  */
-export type CrewBotConfig = { id: string, name: string, role: CrewBotRole, face_shape: BotFaceShape, face_style?: BotFaceStyle, face_color: string, provider: string, model: string, effort: BotEffort, worktree_isolated: boolean, enabled: boolean, };
+export type CrewBotConfig = { id: string, name: string, role: CrewBotRole, face_shape: BotFaceShape, face_style?: BotFaceStyle, face_color: string, provider: string, model: string, effort: BotEffort, worktree_isolated: boolean, enabled: boolean, skill_profile?: string, };

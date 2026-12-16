@@ -35,6 +35,7 @@ pub fn is_tool(name: &str) -> bool {
         || crate::crew::BUS_TOOLS.contains(&name)
         || crate::crew::REVIEW_TOOLS.contains(&name)
         || crate::crew::MERGE_TOOLS.contains(&name)
+        || crate::crew::counterexamples::is_tool(name)
 }
 
 /// The member id the lead thread has in a crew (the conformance fixtures call it `lead-01`).
@@ -197,6 +198,7 @@ pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
     tools.extend(crate::crew::bus::specs());
     tools.extend(crate::crew::review::specs());
     tools.extend(crate::crew::autopilot::merge_tool_specs());
+    tools.extend(crate::crew::counterexamples::tool_specs());
     tools
 }
 
@@ -287,6 +289,10 @@ impl Core {
             }
             review if crate::crew::REVIEW_TOOLS.contains(&review) => {
                 self.crew_review_tool(binding, review, args).await
+            }
+            counterexample if crate::crew::counterexamples::is_tool(counterexample) => {
+                self.crew_counterexample_tool(binding, counterexample, args)
+                    .await
             }
             _ => self.crew_route_tool(binding, args).await,
         };

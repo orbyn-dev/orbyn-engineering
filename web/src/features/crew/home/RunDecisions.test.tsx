@@ -235,3 +235,19 @@ it("keeps the original assigned bot evidence separate and waits to fetch until d
   await user.click(button("Assignments"));
   expect(screen.getByRole("region", { name: "Assignment diagram" })).toBeVisible();
 });
+
+it("removes the lazy briefing on trust loss and keeps it unavailable remotely", async () => {
+  const briefing = "/api/crew/projects/p-app/briefing";
+  const pending = holdFetch("GET", briefing);
+  const view = render(activity());
+  expect(wire()).toEqual([]);
+  await userEvent.setup().click(screen.getByText("While you were away"));
+  await waitFor(() => expect(wire()).toEqual([{ method: "GET", path: briefing }]));
+  view.rerender(activity({ trusted: false }));
+  await act(async () => pending.release());
+  expect(screen.queryByText("While you were away")).toBeNull();
+  act(() => useConnection.setState({ remote: true }));
+  view.rerender(activity());
+  expect(screen.queryByText("While you were away")).toBeNull();
+  expect(wire()).toHaveLength(1);
+});

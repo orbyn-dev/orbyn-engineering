@@ -43,6 +43,17 @@ impl Core {
             .ok()
             .filter(|run| run.thread_id == child_thread_id);
         let mut run_state = ended.as_ref().map_or(RunState::Failed, |r| r.state);
+        if run_state == RunState::Failed
+            && let Err(error) = self.checkpoint_interrupted_bot(
+                &active.project_id,
+                &active.bot_id,
+                &active.task_id,
+                child_thread_id,
+                run_id,
+            )
+        {
+            tracing::warn!(%error, "could not checkpoint interrupted Crew worker");
+        }
         let mut run_error = ended.as_ref().and_then(|r| r.error.as_deref()).map(redact);
         let summary_text = self
             .store

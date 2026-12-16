@@ -93,6 +93,7 @@ fn reconciles_persisted_subagent_bots_across_restart_with_names_worker_ids_and_s
             effort: BotEffort::Default,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         });
         core.crew_save_global_settings(&global).unwrap();
 
@@ -328,6 +329,7 @@ async fn persisted_channel_bots_resolves_face_style_from_project_global_and_defa
             effort: BotEffort::Default,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         }],
         ..CrewGlobalSettings::default()
     };
@@ -354,6 +356,7 @@ async fn persisted_channel_bots_resolves_face_style_from_project_global_and_defa
                     effort: BotEffort::Medium,
                     worktree_isolated: true,
                     enabled: true,
+                    skill_profile: None,
                 }],
                 max_parallel_bots: 4,
                 turn_budget: 20,

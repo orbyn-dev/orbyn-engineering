@@ -438,6 +438,26 @@ describe("the profile writes of docs/execution-profiles-and-library.md", () => {
   });
 });
 
+describe("Crew continuity routes", () => {
+  it("send the key on all 4 Person writes and never on the Local read", () => {
+    for (const [method, path] of [
+      ["POST", "/api/crew/projects/p1/continuity/policy"],
+      ["POST", "/api/crew/projects/p1/continuity/checkpoints/cp1/resume"],
+      ["POST", "/api/crew/projects/p1/continuity/checkpoints/cp1/abandon"],
+      ["DELETE", "/api/crew/projects/p1/continuity/holds/h1"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(true);
+    }
+    for (const [method, path] of [
+      ["GET", "/api/crew/projects/p1/continuity"],
+      ["GET", "/api/crew/projects/p1/continuity/policy"],
+      ["POST", "/api/crew/projects/p1/continuity/holds/h1"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+});
+
 describe("Inspect artifact and private security review routes", () => {
   it("send the key on all 7 Person routes and on no mismatched method or path", () => {
     for (const [method, path] of [

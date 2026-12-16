@@ -14,9 +14,11 @@ impl Core {
     }
 
     /// Records an authenticated MCP `skill_load` read in `crew_run_skill_ledger`.
-    /// A capped response is recorded as `partial_mcp`, never as `verified_mcp`: full
-    /// delivery is not established, so it never gets a full-delivery badge. The run's
-    /// `skill.loaded` event still carries the delivered and original digests, byte
+    /// Only a complete root `SKILL.md` is `verified_mcp`, with the keyed verification
+    /// obligations attached; a capped reply or a supporting-file read is `partial_mcp`,
+    /// never a verified badge, and carries no obligations. `satisfied_state` stays
+    /// `Unknown` until a verification gate decides it. The run's `skill.loaded` /
+    /// `skill.partial` event still carries the delivered and original digests, byte
     /// counts and truncation flag for evidence.
     pub(crate) fn record_mcp_skill_read(
         &self,
@@ -39,8 +41,12 @@ impl Core {
             } else {
                 SkillReadState::VerifiedMcp
             },
-            obligations: Vec::new(),
-            satisfied_state: SkillSatisfiedState::Verified,
+            obligations: if partial {
+                Vec::new()
+            } else {
+                super::verify_link::obligation_ids(skill_name)
+            },
+            satisfied_state: SkillSatisfiedState::Unknown,
             recorded_at: now(),
         };
         self.store.record_skill_read(&entry)

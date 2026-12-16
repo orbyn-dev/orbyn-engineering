@@ -160,6 +160,7 @@ fn off_and_minimal_are_never_invented_from_a_legacy_label() {
 
 fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
         face_style: Default::default(),
         id: id.into(),
         name: id.into(),

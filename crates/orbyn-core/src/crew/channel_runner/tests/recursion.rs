@@ -195,6 +195,7 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, builder_bot.clone());
     profile.roster.push(research_bot);

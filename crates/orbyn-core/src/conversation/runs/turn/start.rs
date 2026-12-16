@@ -202,8 +202,7 @@ impl RunManager {
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
         let crew_context = if injects_crew_coordinator(&kind) {
-            crew.as_ref()
-                .and_then(|core| core.crew_turn_context(thread, &sent_prompt, &route.selection))
+            crate::Core::crew_ctx(crew.as_deref(), thread, &sent_prompt, &route.selection).await
         } else {
             None
         };

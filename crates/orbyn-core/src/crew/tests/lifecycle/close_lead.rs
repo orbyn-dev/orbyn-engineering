@@ -81,6 +81,7 @@ fn delegate(label: &str) -> orbyn_contracts::DelegateTask {
         model: None,
         effort: None,
         options: Default::default(),
+        skill_profile: None,
     }
 }
 

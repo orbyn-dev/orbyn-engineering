@@ -90,6 +90,11 @@ impl Core {
         tool: &str,
         args: &Value,
     ) -> Result<()> {
+        if tool.starts_with("computer_") && self.is_channel_bot_thread(&binding.scope.thread_id) {
+            return Err(CoreError::PolicyDenied(
+                "Crew bots must use their own workspace browser.".into(),
+            ));
+        }
         if !self.is_crew_worker(binding)? {
             return Ok(());
         }

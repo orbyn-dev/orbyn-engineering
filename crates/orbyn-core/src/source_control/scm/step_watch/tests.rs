@@ -219,6 +219,14 @@ async fn pinned_reader_ignores_comments_rejects_missing_checks_and_refuses_chang
     with_crew_fixture(mock, async {
         f.core.observe_steps().await;
         f.core.observe_steps().await;
+        let observations = f
+            .core
+            .crew_always_on_state(&f.project)
+            .unwrap()
+            .observations;
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].revision, "a".repeat(40));
+        assert!(observations[0].affected_decision_ids.is_empty());
         let cards = f.core.step_needs_you().unwrap();
         assert_eq!(cards.len(), 1);
         assert_eq!(
@@ -363,4 +371,41 @@ async fn a_status_another_provider_or_a_matching_display_name_cannot_clear_a_run
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn crew_projection_is_head_scoped_and_fenced_by_stop() {
+    use orbyn_contracts::AlwaysOnObservationStatus as Status;
+    let f = fixture().await;
+    let poll = |sample| {
+        let mut row = f.row();
+        apply(&mut row, sample);
+        f.core.store.record_step_with_crew(row, Some(&[])).unwrap()
+    };
+    let observations = || {
+        f.core
+            .crew_always_on_state(&f.project)
+            .unwrap()
+            .observations
+    };
+    poll(checks("a", &[("unit", "fail")]));
+    poll(checks("a", &[("unit", "fail")]));
+    assert_eq!(observations().len(), 1);
+    assert_eq!(observations()[0].status, Status::Open);
+    poll(Sample::Offline);
+    assert_eq!(observations()[0].status, Status::UnknownCoverage);
+    poll(checks("a", &[("unit", "pass")]));
+    assert_eq!(observations()[0].status, Status::Resolved);
+    poll(checks("b", &[("unit", "fail")]));
+    poll(checks("c", &[("unit", "pass")]));
+    assert!(
+        observations()
+            .iter()
+            .any(|o| o.revision == "b" && o.status == Status::UnknownCoverage)
+    );
+    let mut late = f.row();
+    apply(&mut late, checks("c", &[("unit", "fail")]));
+    f.core.stop_step_watch(&f.thread, 7).unwrap();
+    assert!(f.core.store.record_step_with_crew(late, Some(&[])).is_err());
+    assert_eq!(observations().len(), 2);
 }

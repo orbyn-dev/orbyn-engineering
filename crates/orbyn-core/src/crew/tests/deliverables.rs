@@ -25,6 +25,7 @@ const CHANGED: &str = "export const focusOrder = ['second'];\n";
 
 fn bot(id: &str, name: &str, role: CrewBotRole, provider: &str) -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
         face_style: Default::default(),
         id: id.into(),
         name: name.into(),
