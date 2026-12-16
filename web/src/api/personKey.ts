@@ -217,6 +217,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/engines/{id}/behavior"],
   ["PUT", "/api/projects/{project_id}/behavior/role-defaults/{role}"],
   ["DELETE", "/api/projects/{project_id}/behavior/role-defaults/{role}"],
+  ["PUT", "/api/engines/{id}/executable"],
+  ["DELETE", "/api/engines/{id}/executable"],
   ["DELETE", "/api/settings/provider-instances/{id}/secrets/{key}"],
   ["PUT", "/api/settings/preferences"],
   ["POST", "/api/settings/reset-app"],

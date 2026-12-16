@@ -93,19 +93,16 @@ pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
         let profiles = profiles.as_table().ok_or_else(|| {
             "The Codex profile's `profiles` is not a table, so Orbyn will not edit it.".to_owned()
         })?;
-        match profiles.get(name) {
-            Some(entry) => {
-                let entry = entry.as_table().ok_or_else(|| {
-                    format!("The Codex profile's `profiles.{name}` is not a table, so Orbyn will not edit it.")
-                })?;
-                for key in MANAGED {
-                    if let Some(value) = string_at(entry, key)? {
-                        profile_overrides.insert((*key).to_owned());
-                        profile.insert((*key).to_owned(), value);
-                    }
+        if let Some(entry) = profiles.get(name) {
+            let entry = entry.as_table().ok_or_else(|| {
+                format!("The Codex profile's `profiles.{name}` is not a table, so Orbyn will not edit it.")
+            })?;
+            for key in MANAGED {
+                if let Some(value) = string_at(entry, key)? {
+                    profile_overrides.insert((*key).to_owned());
+                    profile.insert((*key).to_owned(), value);
                 }
             }
-            None => {}
         }
     }
     let preserved_fields = root
@@ -178,8 +175,7 @@ pub(crate) fn apply(
                 }
             }
             None => {
-                let leftover = remove_keeping_comments(doc.as_table_mut(), key);
-                if let Some(leftover) = leftover {
+                if let Some(leftover) = remove_keeping_comments(doc.as_table_mut(), key) {
                     append_trailing(&mut doc, &leftover);
                 }
                 if let Some(name) = active_profile
@@ -188,18 +184,17 @@ pub(crate) fn apply(
                         .get_mut("profiles")
                         .and_then(Item::as_table_mut)
                     && let Some(profile) = profiles.get_mut(name).and_then(Item::as_table_mut)
+                    && let Some(leftover) = remove_keeping_comments(profile, key)
                 {
-                    if let Some(leftover) = remove_keeping_comments(profile, key) {
-                        let existing = profile
-                            .decor()
-                            .prefix()
-                            .and_then(|prefix| prefix.as_str())
-                            .unwrap_or("")
-                            .to_owned();
-                        profile
-                            .decor_mut()
-                            .set_prefix(format!("{leftover}{existing}"));
-                    }
+                    let existing = profile
+                        .decor()
+                        .prefix()
+                        .and_then(|prefix| prefix.as_str())
+                        .unwrap_or("")
+                        .to_owned();
+                    profile
+                        .decor_mut()
+                        .set_prefix(format!("{leftover}{existing}"));
                 }
             }
         }
