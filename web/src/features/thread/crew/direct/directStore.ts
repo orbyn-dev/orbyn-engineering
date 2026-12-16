@@ -16,12 +16,15 @@ export interface DirectFailure {
 interface DirectStoreState {
   drafts: Record<string, string>;
   failures: Record<string, DirectFailure[]>;
+  /** In-progress edits of queued messages, keyed by durable message id. */
+  queueEdits: Record<string, string>;
 }
 
 /**
  * Versioned localStorage key for this viewer's direct/bot composer drafts and failed sends. Each
  * entry keeps the full isolation key (project, parent thread, recipient, bot, worker session,
  * attempt), so restoring never leaks a draft to another thread, bot, session or recipient.
+ * Optional e entries keep an in-progress edit of a queued message under its durable message id.
  */
 export const DIRECT_DRAFT_STORE_KEY = "orbyn.crew.directDrafts.v1";
 const STORE_VERSION = 1;
@@ -39,7 +42,7 @@ const RETRIES: readonly DirectFailure["retry"][] = ["same-id", "new-id"];
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
-const state: DirectStoreState = { drafts: {}, failures: {} };
+const state: DirectStoreState = { drafts: {}, failures: {}, queueEdits: {} };
 const listeners = new Set<() => void>();
 const EMPTY_FAILURES: readonly DirectFailure[] = [];
 let loaded = false;
@@ -124,6 +127,16 @@ function load(): void {
       }
       for (const key of keys.slice(0, Math.max(0, keys.length - MAX_KEYS))) delete state.drafts[key];
     }
+    const queueEdits = (data as { e?: unknown }).e;
+    if (typeof queueEdits === "object" && queueEdits !== null && !Array.isArray(queueEdits)) {
+      const keys: string[] = [];
+      for (const [key, value] of Object.entries(queueEdits)) {
+        if (!keyFits(key) || !textFits(value) || value === "") continue;
+        state.queueEdits[key] = value;
+        keys.push(key);
+      }
+      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_KEYS))) delete state.queueEdits[key];
+    }
     const failures = (data as { f?: unknown }).f;
     if (typeof failures === "object" && failures !== null && !Array.isArray(failures)) {
       const keys: string[] = [];
@@ -148,6 +161,11 @@ function save(): void {
     if (keyFits(key) && textFits(value) && value !== "") drafts[key] = value;
   }
   for (const key of Object.keys(drafts).slice(0, Math.max(0, Object.keys(drafts).length - MAX_KEYS))) delete drafts[key];
+  const edits: Record<string, string> = {};
+  for (const [key, value] of Object.entries(state.queueEdits)) {
+    if (keyFits(key) && textFits(value) && value !== "") edits[key] = value;
+  }
+  for (const key of Object.keys(edits).slice(0, Math.max(0, Object.keys(edits).length - MAX_KEYS))) delete edits[key];
   const failures: Record<string, DirectFailure[]> = {};
   for (const [key, list] of Object.entries(state.failures)) {
     if (!keyFits(key)) continue;
@@ -155,11 +173,16 @@ function save(): void {
     if (kept.length > 0) failures[key] = kept;
   }
   for (const key of Object.keys(failures).slice(0, Math.max(0, Object.keys(failures).length - MAX_KEYS))) delete failures[key];
-  const encode = () => JSON.stringify({ v: STORE_VERSION, d: drafts, f: failures });
+  const encode = () => JSON.stringify({ v: STORE_VERSION, d: drafts, f: failures, e: edits });
   let text = encode();
   const draftKeys = Object.keys(drafts);
   while (text.length > MAX_STORED_BYTES && draftKeys.length > 0) {
     delete drafts[draftKeys.shift() as string];
+    text = encode();
+  }
+  const editKeys = Object.keys(edits);
+  while (text.length > MAX_STORED_BYTES && editKeys.length > 0) {
+    delete edits[editKeys.shift() as string];
     text = encode();
   }
   const failureKeys = Object.keys(failures);
@@ -167,7 +190,7 @@ function save(): void {
     delete failures[failureKeys.shift() as string];
     text = encode();
   }
-  const empty = Object.keys(drafts).length === 0 && Object.keys(failures).length === 0;
+  const empty = Object.keys(drafts).length === 0 && Object.keys(failures).length === 0 && Object.keys(edits).length === 0;
   storage.write(empty ? null : text);
 }
 
@@ -188,6 +211,31 @@ export function setDirectDraft(key: string, text: string): void {
 
 export function directFailureKey(threadId: string, botId: string): string {
   return threadId + ":" + botId;
+}
+
+/** The persisted in-progress edit for one queued message, or "" when none was kept. */
+export function getQueueEdit(messageId: string): string {
+  load();
+  return state.queueEdits[messageId] ?? "";
+}
+
+/** Keeps an in-progress edit of a queued message on this device until Save or Cancel clears it. */
+export function setQueueEdit(messageId: string, text: string): void {
+  load();
+  if (!keyFits(messageId) || !textFits(text)) return;
+  if ((state.queueEdits[messageId] ?? "") === text) return;
+  if (text) state.queueEdits[messageId] = text;
+  else delete state.queueEdits[messageId];
+  save();
+  emit();
+}
+
+export function clearQueueEdit(messageId: string): void {
+  load();
+  if (!(messageId in state.queueEdits)) return;
+  delete state.queueEdits[messageId];
+  save();
+  emit();
 }
 
 export function getDirectFailures(key: string): readonly DirectFailure[] {
@@ -219,6 +267,7 @@ export function removeDirectFailure(key: string, failureKey: string): void {
 export function clearDirectStoreForTest(): void {
   for (const key of Object.keys(state.drafts)) delete state.drafts[key];
   for (const key of Object.keys(state.failures)) delete state.failures[key];
+  for (const key of Object.keys(state.queueEdits)) delete state.queueEdits[key];
   storage.write(null);
   loaded = true;
   emit();
@@ -228,6 +277,7 @@ export function clearDirectStoreForTest(): void {
 export function reloadDirectStoreForTest(): void {
   for (const key of Object.keys(state.drafts)) delete state.drafts[key];
   for (const key of Object.keys(state.failures)) delete state.failures[key];
+  for (const key of Object.keys(state.queueEdits)) delete state.queueEdits[key];
   loaded = false;
   load();
   emit();
