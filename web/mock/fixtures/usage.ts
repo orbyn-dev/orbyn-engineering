@@ -15,6 +15,7 @@ import type {
 } from "../../src/api/types.ts";
 import { iso } from "./core.ts";
 
+import { accountUsage, combineAccounts } from "./usageAccounts.ts";
 export const usageEngines = (): EngineUsage[] => {
   const days = [
     { date: iso(-86_400).slice(0, 10), tokens: 1_250_000, estimated_cost: 1.25 },
@@ -42,6 +43,7 @@ export const usageEngines = (): EngineUsage[] => {
         },
       ],
       days,
+      accounts: [accountUsage("claude-work", "claude-sonnet", 120_000, 90_000, 4_000_000, 40_000, 4.25)],
     },
   ];
 };
@@ -60,6 +62,7 @@ const makeMockEngine = (
   cached: number,
   cost: number | null,
   baseIso: string,
+  accountName = engine,
 ): EngineUsage => {
   const total = input + output + cached;
   const yesterdayTokens = Math.floor(total * 0.35);
@@ -90,6 +93,7 @@ const makeMockEngine = (
     history_path: historyPath,
     models: [model],
     days,
+    accounts: [accountUsage(accountName, modelName, input, output, cached, 0, cost)],
   };
 };
 
@@ -103,6 +107,7 @@ const mergeMockEngines = (lists: readonly EngineUsage[][]): EngineUsage[] => {
           ...entry,
           models: [...entry.models],
           days: entry.days.map((day) => ({ ...day })),
+          accounts: combineAccounts([entry.accounts]),
         });
         continue;
       }
@@ -122,6 +127,7 @@ const mergeMockEngines = (lists: readonly EngineUsage[][]): EngineUsage[] => {
         files_skipped: existing.files_skipped + entry.files_skipped,
         models: [...existing.models, ...entry.models],
         days: [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
+        accounts: combineAccounts([existing.accounts, entry.accounts]),
       });
     }
   }
@@ -147,8 +153,8 @@ export const usageReportForDevice = (device: string | null, nowIso: string): Usa
       },
       engines: [
         ...usageEngines(),
-        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 350_000, 150_000, 1_300_000, 2.1, macScanned),
-        makeMockEngine("cursor", "~/.cursor/chats", "cursor-fast", 400_000, 250_000, 0, null, macScanned),
+        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 350_000, 150_000, 1_300_000, 2.1, macScanned, "codex"),
+        makeMockEngine("cursor", "~/.cursor/chats", "cursor-fast", 400_000, 250_000, 0, null, macScanned, "cursor"),
       ],
     },
     {
@@ -163,9 +169,9 @@ export const usageReportForDevice = (device: string | null, nowIso: string): Usa
         engines: ["codex", "opencode", "pi"],
       },
       engines: [
-        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 450_000, 250_000, 1_700_000, 2.8, linuxScanned),
-        makeMockEngine("opencode", "~/.opencode/history", "qwen-coder", 600_000, 300_000, 200_000, 0.9, linuxScanned),
-        makeMockEngine("pi", "~/.pi/sessions", "pi-default", 300_000, 150_000, 0, null, linuxScanned),
+        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 450_000, 250_000, 1_700_000, 2.8, linuxScanned, "linux-ws"),
+        makeMockEngine("opencode", "~/.opencode/history", "qwen-coder", 600_000, 300_000, 200_000, 0.9, linuxScanned, "opencode"),
+        makeMockEngine("pi", "~/.pi/sessions", "pi-default", 300_000, 150_000, 0, null, linuxScanned, "pi"),
       ],
     },
     {
@@ -180,8 +186,8 @@ export const usageReportForDevice = (device: string | null, nowIso: string): Usa
         engines: ["claude", "grok"],
       },
       engines: [
-        makeMockEngine("claude", "~/.claude/projects", "claude-opus", 300_000, 200_000, 1_000_000, 5.25, winScanned),
-        makeMockEngine("grok", "~/.grok/history", "grok-3", 500_000, 400_000, 0, 1.35, winScanned),
+        makeMockEngine("claude", "~/.claude/projects", "claude-opus", 300_000, 200_000, 1_000_000, 5.25, winScanned, "claude-personal"),
+        makeMockEngine("grok", "~/.grok/history", "grok-3", 500_000, 400_000, 0, 1.35, winScanned, "grok"),
       ],
     },
   ];
@@ -379,7 +385,11 @@ export const usageRequestPage = (days: number | null, nowIso: string): UsageRequ
       const key = `${engine.engine}:${model.model}`;
       const index = seen.get(key) ?? 0;
       seen.set(key, index + 1);
-      const account = engine.engine === "codex" && index > 0 ? "linux-ws" : engine.engine;
+      const account = engine.engine === "codex" && index > 0
+        ? "linux-ws"
+        : engine.engine === "claude"
+          ? model.model === "claude-opus" ? "claude-personal" : "claude-work"
+          : engine.engine;
       const prompt = model.input_tokens + model.cache_read_tokens + model.cache_write_tokens;
       id += 1;
       rows.push({

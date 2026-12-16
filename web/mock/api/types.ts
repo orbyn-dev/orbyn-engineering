@@ -78,6 +78,10 @@ export type Scenario =
   | "invoice-plan"
   | "invoice-jump"
   | "pulls-unreachable"
+  /** Usage acceptance scenarios: U4 cumulative snapshots + context + pagination, U5 two accounts + deduped import + model switch, U6 parent/worker inclusion + unreconciled overlap. */
+  | "usage-u4"
+  | "usage-u5"
+  | "usage-u6"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
   | "limits-claude"
