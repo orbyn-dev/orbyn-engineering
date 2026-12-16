@@ -1,7 +1,7 @@
 //! Global default-roster selection, provider/ownership policy, and audit tests.
 
-use serde_json::json;
 use orbyn_contracts::BotEffort;
+use serde_json::json;
 
 use super::crew_selection_tests::{add_project, body, bot, call, serve};
 
@@ -141,7 +141,12 @@ async fn client_owned_legacy_original_is_refused_and_identity_is_rebuilt() {
     let (status, refused) = call(&inner, "PUT", &path, Some(with_original), true).await;
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["code"], "invalid_input");
-    assert!(refused["message"].as_str().unwrap().contains("legacy_original"));
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("legacy_original")
+    );
     let (_, view) = call(&inner, "GET", &path, None, false).await;
     assert!(view["record"].is_null(), "refusal saved nothing: {view}");
 
@@ -165,7 +170,9 @@ async fn client_owned_legacy_original_is_refused_and_identity_is_rebuilt() {
         "client host spoof must be gone: {identity}"
     );
     assert!(
-        identity.get("backend").is_none_or(serde_json::Value::is_null),
+        identity
+            .get("backend")
+            .is_none_or(serde_json::Value::is_null),
         "client backend spoof must be gone: {identity}"
     );
     assert_eq!(identity["config_generation"], 0);
@@ -180,7 +187,12 @@ async fn a_default_model_with_its_offered_effort_roundtrips_and_falls_back_on_de
         &inner,
         "PUT",
         &path,
-        Some(body("default", Some("high"), &[("service_tier", "priority")], 2)),
+        Some(body(
+            "default",
+            Some("high"),
+            &[("service_tier", "priority")],
+            2,
+        )),
         true,
     )
     .await;
@@ -211,7 +223,12 @@ async fn a_default_model_with_its_offered_effort_roundtrips_and_falls_back_on_de
     .await;
     assert_eq!(status, 422, "{refused}");
     assert_eq!(refused["code"], "unsupported_option");
-    assert!(refused["message"].as_str().unwrap().contains("does not offer effort 'max'"));
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("does not offer effort 'max'")
+    );
 
     let (status, cleared) = call(&inner, "DELETE", &path, None, true).await;
     assert_eq!(status, 200, "{cleared}");
