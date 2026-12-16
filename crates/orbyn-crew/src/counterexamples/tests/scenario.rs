@@ -416,12 +416,11 @@ fn wire_json_mirrors_the_contract_shapes() {
             actions: true
         }
     );
-    assert_eq!(
+    assert!(
         serde_json::from_str::<Rule>(
             r#"{"kind":"identity","detail":true,"body":false,"actions":true,"x":1}"#
         )
-        .is_err(),
-        true
+        .is_err()
     );
 
     // Closed shapes reject unknown fixtures, rules, steps and fields.

@@ -12,6 +12,7 @@
 //!    shown detail disagree. While loading, a blank panel or the previous item
 //!    clearly labeled with its own heading and no enabled actions is allowed even
 //!    when another row is selected.
+//!
 //! A completed sample must show the requested item as the selection, detail and
 //! body; a run that ends without one is inconclusive (NotCompleted), never a pass
 //! and never a finding. This matches the Phase 1 reference judge: an unreached or
@@ -309,12 +310,11 @@ fn violation_in(sample: &Sample, rule: Rule) -> Option<ViolationKind> {
         // minimum selection count.
         Rule::Completion => (true, true, true),
     };
-    if check_body {
-        if let Some(body) = sample.body.as_deref() {
-            if sample.detail.as_deref() != Some(body) {
-                return Some(ViolationKind::BodyMismatch);
-            }
-        }
+    if check_body
+        && let Some(body) = sample.body.as_deref()
+        && sample.detail.as_deref() != Some(body)
+    {
+        return Some(ViolationKind::BodyMismatch);
     }
     if check_actions && !sample.actions.is_empty() {
         let Some(detail) = sample.detail.as_deref() else {
@@ -323,20 +323,19 @@ fn violation_in(sample: &Sample, rule: Rule) -> Option<ViolationKind> {
         if sample.actions.iter().any(|action| action != detail) {
             return Some(ViolationKind::ActionMismatch);
         }
-        if let Some(selected) = sample.selected.as_deref() {
-            if detail != selected {
-                return Some(ViolationKind::ActionMismatch);
-            }
+        if let Some(selected) = sample.selected.as_deref()
+            && detail != selected
+        {
+            return Some(ViolationKind::ActionMismatch);
         }
     }
-    if check_detail && !sample.loading {
-        if let (Some(selected), Some(detail)) =
+    if check_detail
+        && !sample.loading
+        && let (Some(selected), Some(detail)) =
             (sample.selected.as_deref(), sample.detail.as_deref())
-        {
-            if detail != selected {
-                return Some(ViolationKind::DetailMismatch);
-            }
-        }
+        && detail != selected
+    {
+        return Some(ViolationKind::DetailMismatch);
     }
     None
 }

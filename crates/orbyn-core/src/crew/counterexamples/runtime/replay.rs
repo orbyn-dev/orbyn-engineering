@@ -335,10 +335,8 @@ impl Core {
                     break;
                 }
                 Ok(Ok(executed)) => {
-                    if executed.result.verdict == Verdict::Fail {
-                        if timeline.is_empty() {
-                            timeline = executed.samples.iter().take(64).cloned().collect();
-                        }
+                    if executed.result.verdict == Verdict::Fail && timeline.is_empty() {
+                        timeline = executed.samples.iter().take(64).cloned().collect();
                     }
                     repeat_results.push(executed.result);
                 }

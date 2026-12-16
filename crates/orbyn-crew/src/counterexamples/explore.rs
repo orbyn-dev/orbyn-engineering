@@ -336,10 +336,10 @@ fn first_selected(steps: &[ScenarioStep]) -> Option<String> {
 fn release_order(steps: &[ScenarioStep], reversed: bool) -> Vec<String> {
     let mut selected: Vec<String> = Vec::new();
     for step in steps.iter().rev() {
-        if let ScenarioStep::Select { item } = step {
-            if !selected.contains(item) {
-                selected.push(item.clone());
-            }
+        if let ScenarioStep::Select { item } = step
+            && !selected.contains(item)
+        {
+            selected.push(item.clone());
         }
     }
     selected.reverse(); // ascending last selection: the target is last

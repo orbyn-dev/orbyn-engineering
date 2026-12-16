@@ -357,10 +357,10 @@ impl Core {
                         finding.state = FindingState::Assigned;
                     }
                 }
-                if let Some(note) = note.clone() {
-                    if let Some(assignment) = finding.assignment.as_mut() {
-                        assignment.note = Some(note);
-                    }
+                if let Some(note) = note.clone()
+                    && let Some(assignment) = finding.assignment.as_mut()
+                {
+                    assignment.note = Some(note);
                 }
                 Ok(())
             },
@@ -473,10 +473,10 @@ impl Core {
                                 .into(),
                         ));
                     }
-                    if let Some(assignment) = finding.assignment.as_mut() {
-                        if reason.is_some() {
-                            assignment.note = reason.clone();
-                        }
+                    if let Some(assignment) = finding.assignment.as_mut()
+                        && reason.is_some()
+                    {
+                        assignment.note = reason.clone();
                     }
                     finding.state = FindingState::Dismissed;
                     Ok(())
