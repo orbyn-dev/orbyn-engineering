@@ -446,7 +446,11 @@ impl Core {
             effort: resolved.effort.clone(),
             options,
         };
-        selection::check(&self.engines.models(engine, false).await?, &chosen)?;
+        let catalog = self
+            .engines
+            .models_for(engine, &[chosen.model.as_deref()])
+            .await?;
+        selection::check(&catalog, &chosen)?;
         Ok(Some(chosen))
     }
 }

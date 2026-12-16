@@ -159,6 +159,7 @@ impl EngineManager {
         // An engine added, removed or updated: its old model list no longer holds.
         self.model_reads.invalidate_all();
         self.model_reads.announce("models");
+        lock(&self.variant_probes).clear();
         self.changes.send_modify(|count| *count += 1);
     }
 

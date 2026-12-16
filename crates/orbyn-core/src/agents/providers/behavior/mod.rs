@@ -187,11 +187,20 @@ impl Core {
         role: Option<&str>,
     ) -> Result<ProviderBehaviorView> {
         let target = self.behavior_target(engine_id, account)?;
-        let catalog = self.engine_models(&target.effective, false).await?;
-        let capability = self.behavior_capability(&target).await?;
         let account_default = defaults::account_default(&self.store, &target.effective)?;
         let role_default = self.role_default_for(project_id, role)?;
         let last = self.store.last_engine_selection(&target.effective)?;
+        // Probe the models the layers can select on demand (for example an OpenCode model
+        // beyond the catalog-wide probe cap), so its real variant list is offered here.
+        let candidates = [
+            account_default.as_ref().map(|record| record.model.as_str()),
+            role_default.as_ref().map(|record| record.model.as_str()),
+            last.as_ref().and_then(|last| last.model.as_deref()),
+        ];
+        let (catalog, probe_notes) = self
+            .engine_models_for(&target.effective, &candidates)
+            .await?;
+        let capability = self.behavior_capability(&target).await?;
         let resolved = resolve_layers(
             &target,
             &catalog,
@@ -222,6 +231,7 @@ impl Core {
             effective_model.as_deref(),
         );
         let mut notes = resolved.notes.clone();
+        notes.extend(probe_notes);
         if last.is_none() {
             notes.push(
                 "No turn has been sent for this connection yet; sent and confirmed are absent."
@@ -274,7 +284,6 @@ impl Core {
         request: &SetProviderBehavior,
     ) -> Result<BehaviorWriteResult> {
         let target = self.behavior_target(engine_id, request.account.as_deref())?;
-        let catalog = self.engine_models(&target.effective, false).await?;
         let previous = defaults::account_default(&self.store, &target.effective)?;
         let generation = record_generation(previous.as_ref());
         if let Some(expected) = request.expected_generation.as_deref()
@@ -303,6 +312,13 @@ impl Core {
             None => previous_model.clone(),
         };
         let model_changed = model != previous_model;
+        let candidates = [
+            (!model.is_empty()).then_some(model.as_str()),
+            (!previous_model.is_empty()).then_some(previous_model.as_str()),
+        ];
+        let (catalog, _) = self
+            .engine_models_for(&target.effective, &candidates)
+            .await?;
         let effort = match request.effort.as_deref().map(str::trim) {
             Some(raw) if raw.is_empty() || raw.eq_ignore_ascii_case("default") => None,
             Some(raw) => Some(SelectionValue {
@@ -397,12 +413,23 @@ impl Core {
         request: &SelectionResolveRequest,
     ) -> Result<SelectionResolution> {
         let target = self.behavior_target(engine_id, request.account.as_deref())?;
-        let catalog = self.engine_models(&target.effective, false).await?;
-        let capability = self.behavior_capability(&target).await?;
         let account_default = defaults::account_default(&self.store, &target.effective)?;
         let role_default =
             self.role_default_for(request.project_id.as_deref(), request.role.as_deref())?;
-        Ok(resolve_layers(
+        let candidates = [
+            request
+                .turn_override
+                .as_ref()
+                .map(|record| record.model.as_str()),
+            request.pinned.as_ref().map(|record| record.model.as_str()),
+            role_default.as_ref().map(|record| record.model.as_str()),
+            account_default.as_ref().map(|record| record.model.as_str()),
+        ];
+        let (catalog, probe_notes) = self
+            .engine_models_for(&target.effective, &candidates)
+            .await?;
+        let capability = self.behavior_capability(&target).await?;
+        let mut resolution = resolve_layers(
             &target,
             &catalog,
             account_default.as_ref(),
@@ -414,7 +441,9 @@ impl Core {
                 .driver(&target.effective)?
                 .keeps_turn_overrides(),
             capability.readback,
-        ))
+        );
+        resolution.notes.extend(probe_notes);
+        Ok(resolution)
     }
 
     /// A project's role defaults.
@@ -447,7 +476,10 @@ impl Core {
                 "A project role default names its provider.".into(),
             ));
         }
-        let catalog = self.engine_models(provider, false).await?;
+        let model = record.model.trim();
+        let (catalog, _) = self
+            .engine_models_for(provider, &[(!model.is_empty()).then_some(model)])
+            .await?;
         if is_authoritative(&catalog)
             && !record.model.trim().is_empty()
             && !catalog

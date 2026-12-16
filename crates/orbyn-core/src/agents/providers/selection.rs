@@ -182,7 +182,10 @@ impl Core {
         if is_empty(&wanted) {
             return Ok(());
         }
-        check(&self.engines.models(&thread.engine, false).await?, &wanted)
+        let (catalog, _) = self
+            .engine_models_for(&thread.engine, &[wanted.model.as_deref()])
+            .await?;
+        check(&catalog, &wanted)
     }
 }
 

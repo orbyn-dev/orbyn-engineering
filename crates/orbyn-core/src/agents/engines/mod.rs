@@ -16,7 +16,7 @@ pub use lifecycle::{install, maintenance, notice, outcomes, probe, start_issue, 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind};
@@ -97,6 +97,9 @@ impl Default for EngineConfig {
     }
 }
 
+/// On-demand variant probe answers, keyed by (connection, model), with the time they ran.
+type VariantProbes = HashMap<(String, String), (Option<orbyn_contracts::ModelOption>, Instant)>;
+
 pub struct EngineManager {
     store: Arc<Store>,
     credentials: Mutex<crate::credentials::Credentials>,
@@ -126,6 +129,11 @@ pub struct EngineManager {
     changes: tokio::sync::watch::Sender<u64>,
     /// The last good list of each engine, for checks that cannot wait for an engine.
     known_models: Mutex<HashMap<String, EngineModels>>,
+    /// On-demand model variant probes, keyed by (connection, model), with the time they ran.
+    /// Bounded and time-limited; cleared when an engine set, update or sign-in changes.
+    variant_probes: Mutex<VariantProbes>,
+    /// Serializes on-demand probes so a burst of reads never fans out into many ACP processes.
+    probe_gate: tokio::sync::Mutex<()>,
     /// The same lists on disk, so a restart keeps what the engine last said.
     catalog: CatalogCache,
     /// Processes started ahead of each thread's next turn, by thread.
@@ -248,6 +256,8 @@ impl EngineManager {
                 *old == new
             }),
             known_models: Mutex::new(HashMap::new()),
+            variant_probes: Mutex::new(HashMap::new()),
+            probe_gate: tokio::sync::Mutex::new(()),
             changes: tokio::sync::watch::channel(0).0,
         }
     }
