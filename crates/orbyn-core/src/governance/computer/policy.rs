@@ -1,19 +1,16 @@
 //! Computer Use 4-layer policy gate and sensitive-input redaction.
 
-use std::sync::OnceLock;
-
 use orbyn_contracts::{ActionKind, AppConsentDecision, ComputerAction, ComputerMode, PolicyEffect};
-use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::ActionAsk;
 use crate::governance::policy as rule_policy;
 use crate::store::{AuditRecord, Store};
 
-use super::{Caller, ResolvedAction};
-
-const REDACTED: &str = "[REDACTED]";
+use super::redact::{TEXT_ENTRY_ACTIONS, is_text_entry_action};
+pub use super::redact::{redact_args, redact_target};
+use super::{Caller, ResolvedAction, ResolvedTarget};
 
 const GUIDE_ONLY_ACTIONS: &[&str] = &[
     "desktop.list-apps",
@@ -25,6 +22,7 @@ const GUIDE_ONLY_ACTIONS: &[&str] = &[
     "desktop.observe-window",
     "overlay.annotate",
     "overlay.clear",
+    "overlay.stop",
     "browser.text",
     "browser.screenshot",
 ];
@@ -32,42 +30,19 @@ const GUIDE_ONLY_ACTIONS: &[&str] = &[
 const APP_TARGET_ACTIONS: &[&str] = &[
     "desktop.launch",
     "desktop.close-app",
+    "desktop.list-windows",
     "desktop.observe-window",
     "desktop.focus-window",
+    "desktop.activate-window",
+    "desktop.ax-action",
+    "desktop.pointer",
+    "desktop.key",
+    "desktop.paste",
     "desktop.resize-window",
     "desktop.move-window",
     "desktop.minimize",
     "desktop.maximize",
     "desktop.restore",
-];
-
-const TEXT_ENTRY_ACTIONS: &[&str] = &[
-    "desktop.type",
-    "desktop.set-value",
-    "desktop.clipboard-set",
-    "desktop.paste",
-];
-
-const SENSITIVE_KEY_FRAGMENTS: &[&str] = &[
-    "password",
-    "passwd",
-    "passcode",
-    "pwd",
-    "secret",
-    "token",
-    "api_key",
-    "apikey",
-    "passphrase",
-    "pin",
-    "otp",
-    "credential",
-    "auth",
-    "authorization",
-    "bearer",
-    "ssn",
-    "cvv",
-    "private_key",
-    "cookie",
 ];
 
 /// Outcome of the Computer Use gate prior to approval/execution.
@@ -83,25 +58,27 @@ pub fn is_guide_only_action(action: &str) -> bool {
     GUIDE_ONLY_ACTIONS.contains(&action)
 }
 
+fn target_matches_window_id(args: &Value, target: &str) -> bool {
+    match args.get("window_id") {
+        Some(Value::String(s)) => s.trim() == target,
+        Some(Value::Number(n)) => n.to_string() == target,
+        _ => false,
+    }
+}
+
 fn primary_app_target(action: &ComputerAction) -> Option<String> {
     if !APP_TARGET_ACTIONS.contains(&action.action.as_str()) {
         return None;
     }
     let target = action.target.trim();
-    if action.action == "desktop.observe-window"
-        && !target.is_empty()
-        && action
-            .args
-            .get("window_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            == Some(target)
-    {
+    if !target.is_empty() && target_matches_window_id(&action.args, target) {
         return None;
     }
     if !target.is_empty() {
         return Some(target.to_owned());
+    }
+    if is_text_entry_action(&action.action, Some(&action.args)) {
+        return None;
     }
     super::string_args(&action.args)
         .into_iter()
@@ -146,86 +123,6 @@ pub fn checked_app_id(action: &ComputerAction) -> Result<Option<String>> {
         (None, Some(meta)) => Ok(Some(meta)),
         (None, None) => Ok(None),
     }
-}
-
-fn is_sensitive_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    SENSITIVE_KEY_FRAGMENTS
-        .iter()
-        .any(|frag| lower.contains(frag))
-}
-
-fn kv_secret_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r#"(?i)\b([A-Za-z0-9_-]*(?:password|passwd|passcode|pwd|secret|token|api_?key|passphrase|pin|otp|credential|private_?key|cookie))(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&,;]+)"#,
-        )
-        .expect("valid key=value redaction regex")
-    })
-}
-
-fn redact_string_value(text: &str) -> String {
-    let scrubbed = crate::redaction::redact(text);
-    kv_secret_regex()
-        .replace_all(&scrubbed, |caps: &regex::Captures<'_>| {
-            format!("{}{}{REDACTED}", &caps[1], &caps[2])
-        })
-        .into_owned()
-}
-
-/// Redacts text-entry payloads, sensitive key=value fragments, and built-in secret patterns from a target string.
-pub fn redact_target(action: &str, target: &str) -> String {
-    if TEXT_ENTRY_ACTIONS.contains(&action) {
-        if let Some((cmd, _)) = target.split_once(' ')
-            && !cmd.is_empty()
-        {
-            return format!("{} {REDACTED}", redact_string_value(cmd));
-        }
-        return REDACTED.to_owned();
-    }
-    redact_string_value(target)
-}
-
-fn redact_value(value: &Value, is_text_entry: bool) -> Value {
-    match value {
-        Value::String(s) => {
-            if is_text_entry {
-                Value::String(REDACTED.to_owned())
-            } else {
-                Value::String(redact_string_value(s))
-            }
-        }
-        Value::Number(_) | Value::Bool(_) if is_text_entry => Value::String(REDACTED.to_owned()),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| redact_value(item, is_text_entry))
-                .collect(),
-        ),
-        Value::Object(map) => {
-            let mut out = Map::with_capacity(map.len());
-            for (k, v) in map {
-                let text_field = is_text_entry
-                    && (k.eq_ignore_ascii_case("text") || k.eq_ignore_ascii_case("value"));
-                let text_args = is_text_entry
-                    && (k.eq_ignore_ascii_case("argv") || k.eq_ignore_ascii_case("args"));
-                if text_field || is_sensitive_key(k) {
-                    out.insert(k.clone(), Value::String(REDACTED.to_owned()));
-                } else {
-                    out.insert(k.clone(), redact_value(v, text_args));
-                }
-            }
-            Value::Object(out)
-        }
-        other => other.clone(),
-    }
-}
-
-/// Redacts text-entry payloads, sensitive keys, and secret patterns from action arguments.
-pub fn redact_args(action: &str, args: &Value) -> Value {
-    let is_text_entry = TEXT_ENTRY_ACTIONS.contains(&action);
-    redact_value(args, is_text_entry)
 }
 
 pub(super) fn caller_identity(caller: &Caller<'_>) -> (String, Option<String>, Option<String>) {
@@ -431,12 +328,79 @@ fn record_gate_deny_audit(
     Ok(())
 }
 
+fn is_pid_ref(value: &str) -> bool {
+    value.trim().split_once(':').is_some_and(|(prefix, rest)| {
+        prefix.eq_ignore_ascii_case("pid") && rest.trim().parse::<u32>().is_ok()
+    })
+}
+
+fn is_protected_resolved_target(rt: &ResolvedTarget) -> bool {
+    Store::is_protected_computer_target(&rt.app_id)
+        || rt
+            .bundle_id
+            .as_deref()
+            .is_some_and(Store::is_protected_computer_target)
+        || rt
+            .app_name
+            .as_deref()
+            .is_some_and(Store::is_protected_computer_target)
+        || rt
+            .window_title
+            .as_deref()
+            .is_some_and(Store::is_protected_computer_target)
+}
+
+fn explicit_caller_app_id(action: &ComputerAction) -> Result<Option<String>> {
+    let has_window_id = action
+        .args
+        .get("window_id")
+        .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+        || action.target.trim().parse::<u64>().is_ok();
+    let target = if APP_TARGET_ACTIONS.contains(&action.action.as_str()) {
+        let trimmed = action.target.trim();
+        if !trimmed.is_empty()
+            && !target_matches_window_id(&action.args, trimmed)
+            && trimmed.parse::<u64>().is_err()
+            && !is_pid_ref(trimmed)
+        {
+            Some(trimmed.to_owned())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let meta = metadata_app_id(action).filter(|id| has_window_id || !is_pid_ref(id));
+    match (target, meta) {
+        (Some(t), Some(m)) => {
+            if !t.eq_ignore_ascii_case(&m) {
+                return Err(CoreError::Invalid(
+                    "Action target does not match metadata app_id.".into(),
+                ));
+            }
+            Ok(Some(t))
+        }
+        (Some(t), None) => Ok(Some(t)),
+        (None, Some(m)) => Ok(Some(m)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn resolved_target_matches(rt: &ResolvedTarget, caller_app_id: &str) -> bool {
+    rt.app_id.eq_ignore_ascii_case(caller_app_id)
+        || rt
+            .bundle_id
+            .as_deref()
+            .is_some_and(|b| b.eq_ignore_ascii_case(caller_app_id))
+}
+
 /// Enforces the 4-layer Computer Use / Browser gate before any approval prompt or backend effect.
 pub fn check_computer_gate(
     store: &Store,
     caller: &Caller<'_>,
     action: &ComputerAction,
     resolved: &ResolvedAction,
+    resolved_target: Option<&ResolvedTarget>,
 ) -> Result<GateDecision> {
     match resolved.kind {
         ActionKind::Computer => {
@@ -452,22 +416,60 @@ pub fn check_computer_gate(
                         .into(),
                 ));
             }
-            let app_id = checked_app_id(action)?;
-            if has_protected_target(action, resolved, app_id.as_deref()) {
-                record_gate_deny_audit(
-                    store,
-                    caller,
-                    action,
-                    resolved,
-                    app_id.as_deref(),
-                    None,
-                    "protected_target_blocked",
-                )?;
-                return Err(CoreError::PolicyDenied(
-                    "Computer Use is blocked on protected password, keychain, and authentication targets."
-                        .into(),
-                ));
-            }
+            let app_id = if let Some(rt) = resolved_target {
+                if is_protected_resolved_target(rt)
+                    || has_protected_target(action, resolved, Some(&rt.app_id))
+                {
+                    record_gate_deny_audit(
+                        store,
+                        caller,
+                        action,
+                        resolved,
+                        Some(&rt.app_id),
+                        None,
+                        "protected_target_blocked",
+                    )?;
+                    return Err(CoreError::PolicyDenied(
+                        "Computer Use is blocked on protected password, keychain, and authentication targets."
+                            .into(),
+                    ));
+                }
+                if let Some(caller_app_id) = explicit_caller_app_id(action)?
+                    && !resolved_target_matches(rt, &caller_app_id)
+                {
+                    record_gate_deny_audit(
+                        store,
+                        caller,
+                        action,
+                        resolved,
+                        Some(&rt.app_id),
+                        None,
+                        "window_app_mismatch",
+                    )?;
+                    return Err(CoreError::PolicyDenied(
+                        "Target window does not belong to the requested app.".into(),
+                    ));
+                }
+                Some(rt.app_id.clone())
+            } else {
+                let app_id = checked_app_id(action)?;
+                if has_protected_target(action, resolved, app_id.as_deref()) {
+                    record_gate_deny_audit(
+                        store,
+                        caller,
+                        action,
+                        resolved,
+                        app_id.as_deref(),
+                        None,
+                        "protected_target_blocked",
+                    )?;
+                    return Err(CoreError::PolicyDenied(
+                        "Computer Use is blocked on protected password, keychain, and authentication targets."
+                            .into(),
+                    ));
+                }
+                app_id
+            };
             if cfg.mode == ComputerMode::Controlled {
                 let mutating = !is_guide_only_action(&action.action);
                 let Some(ref id) = app_id else {

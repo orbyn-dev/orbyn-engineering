@@ -1,92 +1,107 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use async_trait::async_trait;
+use orbyn_computer::{
+    AxAction, AxElement, FakeDesktopDriver, NativeApp, NativeWindow, NormalizedRect, OcrTextBox,
+    PasteResult, PointerAction, PointerButton, RecordedAction, Rect, WindowScreenshot,
+};
 use orbyn_contracts::{
-    ActionKind, ComputerAction, ComputerMode, ComputerStatus, ComputerUseConfig, CreatePolicyRule,
-    PermissionMode, PolicyEffect,
+    ActionKind, AppConsentDecision, ComputerMode, ComputerUseConfig, CreatePolicyRule,
+    PermissionMode, PolicyEffect, UpsertAppConsentGrantRequest,
 };
 use serde_json::{Value, json};
 
 use super::computer::{computer_action_for_config, computer_tool_specs};
 use super::{INVALID_PARAMS, METHOD_NOT_FOUND, McpBinding, McpService};
 use crate::conversation::questions::QuestionDesk;
-use crate::error::Result;
 use crate::governance::approvals::{ApprovalGate, RunScope};
-use crate::governance::computer::{
-    ComputerBackend, ComputerCommand, ComputerGateway, ResolvedAction,
-};
+use crate::governance::computer::{ComputerConfig, ComputerGateway, LocalBackend};
 use crate::project::workspace::Workspace;
 use crate::store::{Admission, NewProject, NewThread, Store};
 use crate::testing::TempDir;
 use crate::tools::skills::SkillService;
 
-struct StubBackend {
-    calls: AtomicUsize,
-}
-
-#[async_trait]
-impl ComputerBackend for StubBackend {
-    async fn resolve(&self, action: &ComputerAction) -> Result<ResolvedAction> {
-        let kind = if action.action.starts_with("browser.") {
-            ActionKind::Browser
-        } else {
-            ActionKind::Computer
-        };
-        let suffix = action
-            .action
-            .strip_prefix("desktop.")
-            .unwrap_or(&action.action);
-        let target = format!("{suffix} {}", action.target).trim().to_owned();
-        Ok(ResolvedAction {
-            kind,
-            target: target.clone(),
-            summary: format!("Stub: {target}"),
-            command: if action.action.starts_with("overlay.") {
-                ComputerCommand::DesktopOverlay {
-                    command: action.action.clone(),
-                    payload: action.args.clone(),
-                }
-            } else if kind == ActionKind::Browser {
-                ComputerCommand::BrowserText
-            } else {
-                ComputerCommand::Desktop {
-                    command: suffix.to_owned(),
-                    args: Vec::new(),
-                }
-            },
-        })
-    }
-
-    async fn perform(&self, action: &ResolvedAction) -> Result<Value> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        match &action.command {
-            ComputerCommand::DesktopOverlay { command, payload } => {
-                Ok(json!({ "overlay": true, "command": command, "payload": payload }))
-            }
-            _ => Ok(json!({ "target": action.target })),
-        }
-    }
-
-    fn status(&self) -> ComputerStatus {
-        ComputerStatus {
-            desktop_control: true,
-            desktop_path: None,
-            desktop_version: None,
-            browser_control: true,
-            browser_path: None,
-            problem: None,
-        }
-    }
-}
-
 struct World {
     store: Arc<Store>,
-    backend: Arc<StubBackend>,
+    driver: Arc<FakeDesktopDriver>,
     mcp: McpService,
     token: String,
+    thread_id: String,
     _dir: TempDir,
+}
+
+fn sample_driver() -> Arc<FakeDesktopDriver> {
+    let driver = Arc::new(FakeDesktopDriver::new());
+    driver.add_app(NativeApp {
+        id: "com.apple.Safari".into(),
+        name: "Safari".into(),
+        pid: 4201,
+        bundle_id: Some("com.apple.Safari".into()),
+        icon_png: Some(vec![137, 80, 78, 71, 13, 10, 26, 10]),
+        is_active: true,
+    });
+    driver.add_window(NativeWindow {
+        id: 42,
+        app_id: "com.apple.Safari".into(),
+        pid: 4201,
+        title: "Orbyn Docs".into(),
+        bounds: Rect::new(0.0, 0.0, 1200.0, 800.0),
+        is_focused: true,
+        is_minimized: false,
+    });
+    driver.set_window_elements(
+        42,
+        vec![
+            AxElement {
+                element_id: "btn-submit".into(),
+                role: "AXButton".into(),
+                subrole: None,
+                title: Some("Submit".into()),
+                label: None,
+                value: None,
+                bounds: Some(NormalizedRect::new(100.0, 200.0, 120.0, 40.0)),
+                enabled: true,
+                focused: false,
+                is_secure: false,
+                actions: vec!["AXPress".into()],
+                depth: 1,
+                children: Vec::new(),
+            },
+            AxElement {
+                element_id: "pw-field".into(),
+                role: "AXSecureTextField".into(),
+                subrole: None,
+                title: Some("Password".into()),
+                label: None,
+                value: Some("super-secret-value".into()),
+                bounds: Some(NormalizedRect::new(100.0, 120.0, 250.0, 36.0)),
+                enabled: true,
+                focused: true,
+                is_secure: false,
+                actions: vec!["AXSetValue".into()],
+                depth: 1,
+                children: Vec::new(),
+            },
+        ],
+    );
+    driver.set_ocr_boxes(
+        42,
+        vec![OcrTextBox {
+            text: "Submit".into(),
+            bounds: NormalizedRect::new(100.0, 200.0, 120.0, 40.0),
+            confidence: 0.99,
+        }],
+    );
+    driver.set_screenshot(
+        42,
+        WindowScreenshot {
+            png_bytes: vec![137, 80, 78, 71, 13, 10, 26, 10],
+            width: 1200,
+            height: 800,
+            scale_factor: 2.0,
+        },
+    );
+    driver
 }
 
 fn world() -> World {
@@ -141,15 +156,13 @@ fn world() -> World {
             .unwrap();
     }
 
-    let backend = Arc::new(StubBackend {
-        calls: AtomicUsize::new(0),
-    });
-    let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
-    let gateway = Arc::new(ComputerGateway::new(
-        store.clone(),
-        gate.clone(),
-        backend.clone(),
+    let driver = sample_driver();
+    let backend = Arc::new(LocalBackend::with_driver(
+        ComputerConfig::default(),
+        driver.clone(),
     ));
+    let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
+    let gateway = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
     let questions = Arc::new(QuestionDesk::new(store.clone(), Duration::from_secs(5)));
     let workspace = Arc::new(
         Workspace::new(store.clone(), dir.path().to_path_buf(), String::new(), None).unwrap(),
@@ -164,7 +177,7 @@ fn world() -> World {
         .register(McpBinding {
             scope: RunScope {
                 run_id: run.id,
-                thread_id: thread.id,
+                thread_id: thread.id.clone(),
                 project_id: project.id,
                 engine: "fake".into(),
                 family: "fake".into(),
@@ -178,9 +191,10 @@ fn world() -> World {
     World {
         _dir: dir,
         store,
-        backend,
+        driver,
         mcp,
         token,
+        thread_id: thread.id,
     }
 }
 
@@ -220,6 +234,36 @@ async fn call_tool(w: &World, name: &str, arguments: Value) -> Value {
         .unwrap()
 }
 
+fn parse_tool_payload(resp: &Value) -> Value {
+    assert!(resp["error"].is_null(), "{resp}");
+    assert_ne!(resp["result"]["isError"], true, "{resp}");
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    serde_json::from_str(text).unwrap()
+}
+
+fn set_mode(w: &World, mode: ComputerMode) {
+    w.store
+        .save_computer_use_config(&ComputerUseConfig {
+            enabled: mode != ComputerMode::Off,
+            mode,
+            pointer_pause: true,
+            double_esc_abort: true,
+        })
+        .unwrap();
+}
+
+fn grant(w: &World, app_id: &str, decision: AppConsentDecision) {
+    w.store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: app_id.into(),
+            bundle_or_aumid: app_id.into(),
+            display_name: app_id.into(),
+            icon_data_url: None,
+            decision,
+        })
+        .unwrap();
+}
+
 #[tokio::test]
 async fn off_exposes_zero_computer_tools_and_rejects_calls() {
     let w = world();
@@ -227,7 +271,7 @@ async fn off_exposes_zero_computer_tools_and_rejects_calls() {
 
     let resp = call_tool(&w, "computer_list_apps", json!({})).await;
     assert_eq!(resp["error"]["code"], METHOD_NOT_FOUND);
-    assert_eq!(w.backend.calls.load(Ordering::SeqCst), 0);
+    assert!(w.driver.recorded_actions().is_empty());
 
     let cfg = ComputerUseConfig {
         enabled: true,
@@ -244,34 +288,35 @@ async fn off_exposes_zero_computer_tools_and_rejects_calls() {
 }
 
 #[tokio::test]
-async fn guide_only_exposes_exact_six_tools_and_rejects_controlled_calls() {
+async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
     let w = world();
-    w.store
-        .save_computer_use_config(&ComputerUseConfig {
-            enabled: true,
-            mode: ComputerMode::GuideOnly,
-            pointer_pause: true,
-            double_esc_abort: true,
-        })
-        .unwrap();
+    set_mode(&w, ComputerMode::GuideOnly);
 
-    let listed = list_computer_tools(&w).await;
     assert_eq!(
-        listed,
+        list_computer_tools(&w).await,
         vec![
             "computer_list_apps",
             "computer_observe_window",
             "computer_annotate",
             "computer_clear_overlay",
+            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
         ]
     );
 
-    for disabled in [
+    for (tool, args) in [
+        (
+            "computer_ax_action",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "snapshot_id": "s1", "element_id": "e1", "action": "press" }),
+        ),
+        (
+            "computer_pointer",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "kind": "click", "x": 100.0, "y": 100.0 }),
+        ),
         (
             "computer_desktop",
-            json!({ "command": "click", "target": "@s1:e1" }),
+            json!({ "command": "paste", "app_id": "com.apple.Safari", "window_id": 42, "text": "hi" }),
         ),
         (
             "computer_browser_navigate",
@@ -279,114 +324,230 @@ async fn guide_only_exposes_exact_six_tools_and_rejects_controlled_calls() {
         ),
         ("computer_browser_click", json!({ "selector": "#ok" })),
     ] {
-        let resp = call_tool(&w, disabled.0, disabled.1).await;
-        assert_eq!(resp["error"]["code"], INVALID_PARAMS, "{resp}");
+        let resp = call_tool(&w, tool, args).await;
+        assert_eq!(resp["error"]["code"], INVALID_PARAMS, "{tool}: {resp}");
     }
-    assert_eq!(w.backend.calls.load(Ordering::SeqCst), 0);
+    assert!(w.driver.recorded_actions().is_empty());
 
-    let annotate = call_tool(
-        &w,
-        "computer_annotate",
-        json!({ "command": { "kind": "mark", "rect": { "x": 1.0, "y": 2.0, "width": 10.0, "height": 10.0 } } }),
-    )
-    .await;
-    assert!(annotate["error"].is_null(), "{annotate}");
-    assert_eq!(annotate["result"]["isError"], Value::Null);
-
-    let clear = call_tool(&w, "computer_clear_overlay", json!({})).await;
-    assert!(clear["error"].is_null(), "{clear}");
-
-    let observe = call_tool(
-        &w,
-        "computer_observe_window",
-        json!({ "app_id": "com.apple.Safari" }),
-    )
-    .await;
-    assert!(observe["error"].is_null(), "{observe}");
-    let observe_win = call_tool(
-        &w,
-        "computer_observe_window",
-        json!({ "app_id": "com.apple.Safari", "window_id": "win-42" }),
-    )
-    .await;
-    assert!(observe_win["error"].is_null(), "{observe_win}");
-    assert_eq!(
-        observe_win["result"]["isError"],
-        Value::Null,
-        "{observe_win}"
+    let apps_payload = parse_tool_payload(&call_tool(&w, "computer_list_apps", json!({})).await);
+    assert_eq!(apps_payload["data"]["apps"][0]["id"], "com.apple.Safari");
+    assert!(
+        apps_payload["data"]["apps"][0]["icon_data_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
     );
-    assert_eq!(w.backend.calls.load(Ordering::SeqCst), 4);
+
+    let obs_payload = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_observe_window",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "include_screenshot": true, "include_ocr": true }),
+        )
+        .await,
+    );
+    let elements = obs_payload["data"]["snapshot"]["elements"]
+        .as_array()
+        .unwrap();
+    let secure = elements
+        .iter()
+        .find(|el| el["role"] == "AXSecureTextField")
+        .unwrap();
+    assert_eq!(secure["is_secure"], true);
+    assert!(secure["value"].is_null(), "secure field must be redacted");
+    assert!(
+        !obs_payload["data"]["snapshot"]["landmarks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(obs_payload["data"]["ocr"][0]["text"], "Submit");
+    assert!(
+        obs_payload["data"]["screenshot"]["png_base64"]
+            .as_str()
+            .is_some()
+    );
+
+    for cmd in [
+        json!({ "kind": "mark", "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Click" }),
+        json!({ "kind": "arrow", "from": { "x": 5.0, "y": 5.0 }, "to": { "x": 50.0, "y": 50.0 } }),
+        json!({ "kind": "landmarks", "items": [{ "id": 1, "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Submit" }] }),
+    ] {
+        let res = parse_tool_payload(
+            &call_tool(&w, "computer_annotate", json!({ "command": cmd })).await,
+        );
+        assert_eq!(res["data"]["overlay"], true);
+    }
+
+    let stop = parse_tool_payload(&call_tool(&w, "computer_stop", json!({})).await);
+    assert_eq!(stop["data"]["stopped"], true);
+    assert_eq!(stop["data"]["command"]["kind"], "clear");
 }
 
 #[tokio::test]
-async fn controlled_exposes_all_nine_tools_and_executes_desktop_calls() {
+async fn controlled_enforces_consent_blocks_protected_and_executes_native_actions() {
     let w = world();
-    w.store
-        .save_computer_use_config(&ComputerUseConfig {
-            enabled: true,
-            mode: ComputerMode::Controlled,
-            pointer_pause: true,
-            double_esc_abort: true,
-        })
-        .unwrap();
+    set_mode(&w, ComputerMode::Controlled);
 
-    let listed = list_computer_tools(&w).await;
     assert_eq!(
-        listed,
+        list_computer_tools(&w).await,
         vec![
             "computer_list_apps",
             "computer_observe_window",
             "computer_annotate",
             "computer_clear_overlay",
+            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
+            "computer_ax_action",
+            "computer_pointer",
             "computer_browser_navigate",
             "computer_browser_click",
             "computer_desktop",
         ]
     );
-    let specs = computer_tool_specs(&w.store.computer_use_config().unwrap());
-    let desktop_spec = specs
-        .iter()
-        .find(|t| t["name"] == "computer_desktop")
-        .unwrap();
-    assert!(desktop_spec["inputSchema"]["properties"]["app_id"].is_object());
 
-    let missing_app = call_tool(
-        &w,
-        "computer_desktop",
-        json!({ "command": "click", "target": "@s1:e2" }),
-    )
-    .await;
-    assert_eq!(missing_app["result"]["isError"], true, "{missing_app}");
+    let obs = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_observe_window",
+            json!({ "app_id": "com.apple.Safari" }),
+        )
+        .await,
+    );
+    let snap_id = obs["data"]["snapshot"]["snapshot_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let btn_id = obs["data"]["snapshot"]["elements"][0]["element_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Missing consent blocks ax_action.
     let unconsented = call_tool(
         &w,
-        "computer_desktop",
-        json!({ "command": "click", "target": "@s1:e2", "app_id": "com.apple.Safari" }),
+        "computer_ax_action",
+        json!({ "app_id": "com.apple.Safari", "window_id": 42, "snapshot_id": snap_id, "element_id": btn_id, "action": "press" }),
     )
     .await;
     assert_eq!(unconsented["result"]["isError"], true, "{unconsented}");
-    assert_eq!(w.backend.calls.load(Ordering::SeqCst), 0);
 
-    w.store
-        .upsert_computer_app_grant(&orbyn_contracts::UpsertAppConsentGrantRequest {
-            app_id: "com.apple.Safari".into(),
-            bundle_or_aumid: "com.apple.Safari".into(),
-            display_name: "Safari".into(),
-            icon_data_url: None,
-            decision: orbyn_contracts::AppConsentDecision::AlwaysAllow,
-        })
-        .unwrap();
-
-    let desktop = call_tool(
+    // Protected password manager is hard-blocked at both grant storage and gateway execution.
+    assert!(
+        w.store
+            .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+                app_id: "com.1password.1password".into(),
+                bundle_or_aumid: "com.1password.1password".into(),
+                display_name: "1Password".into(),
+                icon_data_url: None,
+                decision: AppConsentDecision::AlwaysAllow,
+            })
+            .is_err()
+    );
+    let protected = call_tool(
         &w,
-        "computer_desktop",
-        json!({ "command": "click", "target": "@s1:e2", "app_id": "com.apple.Safari" }),
+        "computer_pointer",
+        json!({ "app_id": "com.1password.1password", "window_id": 42, "kind": "click", "x": 100.0, "y": 100.0 }),
     )
     .await;
-    assert!(desktop["error"].is_null(), "{desktop}");
-    assert_ne!(desktop["result"]["isError"], true, "{desktop}");
-    assert_eq!(w.backend.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(protected["result"]["isError"], true, "{protected}");
+
+    // Deny grant blocks action.
+    grant(&w, "com.apple.Safari", AppConsentDecision::Deny);
+    let denied = call_tool(
+        &w,
+        "computer_pointer",
+        json!({ "app_id": "com.apple.Safari", "window_id": 42, "kind": "click", "x": 100.0, "y": 100.0 }),
+    )
+    .await;
+    assert_eq!(denied["result"]["isError"], true, "{denied}");
+    assert!(w.driver.recorded_actions().is_empty());
+
+    // AllowOnce permits exactly one action, then rejects the next.
+    grant(&w, "com.apple.Safari", AppConsentDecision::AllowOnce);
+    let first = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_ax_action",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "snapshot_id": snap_id, "element_id": btn_id, "action": "press" }),
+        )
+        .await,
+    );
+    assert_eq!(first["data"]["ok"], true);
+    let second = call_tool(
+        &w,
+        "computer_pointer",
+        json!({ "app_id": "com.apple.Safari", "window_id": 42, "kind": "click", "x": 150.0, "y": 210.0 }),
+    )
+    .await;
+    assert_eq!(second["result"]["isError"], true, "{second}");
+
+    // AlwaysAllow permits pointer + paste (including PasteNotConsumed without retry).
+    grant(&w, "com.apple.Safari", AppConsentDecision::AlwaysAllow);
+    let ptr = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_pointer",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "kind": "click", "x": 150.0, "y": 210.0 }),
+        )
+        .await,
+    );
+    assert_eq!(ptr["data"]["ok"], true);
+
+    w.driver.set_paste_outcome(PasteResult::PasteNotConsumed {
+        restored: true,
+        reason: "clipboard not read before timeout".into(),
+    });
+    let paste = parse_tool_payload(
+        &call_tool(
+            &w,
+            "computer_desktop",
+            json!({ "command": "paste", "app_id": "com.apple.Safari", "window_id": 42, "text": "top-secret-paste" }),
+        )
+        .await,
+    );
+    assert_eq!(paste["data"]["status"], "paste_not_consumed");
+    assert_eq!(paste["data"]["restored"], true);
+
+    let recorded = w.driver.recorded_actions();
+    assert_eq!(
+        recorded.len(),
+        3,
+        "paste must not blind-retry: {recorded:?}"
+    );
+    assert!(matches!(
+        &recorded[0],
+        RecordedAction::Ax {
+            window_id: 42,
+            action: AxAction::Press,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &recorded[1],
+        RecordedAction::Pointer {
+            window_id: 42,
+            action: PointerAction::Click {
+                button: PointerButton::Left,
+                click_count: 1,
+                ..
+            }
+        }
+    ));
+    assert!(matches!(
+        &recorded[2],
+        RecordedAction::Paste { window_id: 42, text, .. } if text == "top-secret-paste"
+    ));
+
+    // Audit log must record the actions and redact the pasted text.
+    let audit = w.store.list_audit(Some(&w.thread_id), 50).unwrap();
+    let serialized = serde_json::to_string(&audit).unwrap();
+    assert!(audit.iter().any(|row| row.action == "computer.act"));
+    assert!(
+        !serialized.contains("top-secret-paste"),
+        "pasted text leaked into audit log"
+    );
 
     let unknown = call_tool(&w, "computer_unknown", json!({})).await;
     assert_eq!(unknown["error"]["code"], METHOD_NOT_FOUND);
