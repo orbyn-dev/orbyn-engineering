@@ -112,3 +112,4 @@ export { PullStepWatch } from "./stepWatch/StepWatches";
 export { StepWatchCard } from "./stepWatch/StepWatchCard";
 export { StepWatchSetup } from "./stepWatch/StepWatchSetup";
 export { useStepWatches } from "./stepWatch/useStepWatches";
+export { WorkflowPlanActions } from "./workflows/WorkflowPlanActions";

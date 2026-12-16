@@ -1,0 +1,166 @@
+/* Reusable Crew workflows (Round 17): plan-dock actions, project list, save request and use dialog. */
+
+.crew-workflow-actions { min-width: 0; }
+.crew-workflow-links {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  margin: -2px 0 6px;
+}
+.crew-workflow-link {
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.crew-workflow-link:hover { background: var(--color-rowHover); color: var(--color-text); }
+.crew-workflow-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+
+.crew-workflow-plan-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.crew-workflow-plan-notice.is-saved { color: var(--color-green); border-color: color-mix(in srgb, var(--color-green) 35%, var(--color-border)); }
+
+.dialog.crew-workflow-dialog {
+  width: min(660px, calc(100vw - 24px));
+  max-width: min(660px, calc(100vw - 24px));
+}
+.dialog.crew-workflow-save-dialog { width: min(520px, calc(100vw - 24px)); max-width: min(520px, calc(100vw - 24px)); }
+.dialog.crew-workflow-use-dialog { width: min(560px, calc(100vw - 24px)); max-width: min(560px, calc(100vw - 24px)); }
+.dialog.crew-workflow-delete-dialog { width: min(440px, calc(100vw - 24px)); max-width: min(440px, calc(100vw - 24px)); }
+.crew-workflow-dialog .dialog-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.crew-workflow-dialog-sub { margin: 0; color: var(--color-muted); font-size: 12px; }
+.crew-workflow-note { margin: 0; color: var(--color-muted); font-size: 12px; line-height: 1.45; }
+.crew-workflow-helper { margin: 0; color: var(--color-muted); font-size: 11.5px; line-height: 1.4; }
+.crew-workflow-notice {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--color-green) 35%, var(--color-border));
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-green);
+  font-size: 12px;
+}
+.crew-workflow-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: 12px;
+}
+.crew-workflow-waiting p { margin: 0; color: var(--color-muted); }
+
+.crew-workflow-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-text); }
+.crew-workflow-field > span { font-weight: 500; }
+.crew-workflow-field input {
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12.5px;
+}
+.crew-workflow-field input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -1px; }
+.crew-workflow-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--color-text); cursor: pointer; }
+.crew-workflow-check input { margin: 0; }
+.crew-workflow-plan-preview, .crew-workflow-instruction-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+}
+.crew-workflow-plan-preview h3, .crew-workflow-instruction-preview h3 { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--color-muted); }
+.crew-workflow-plan-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--color-text); }
+.crew-workflow-instruction { margin: 0; font-size: 12px; line-height: 1.5; color: var(--color-text); overflow-wrap: anywhere; }
+.crew-workflow-use-target { margin: 0; font-size: 12.5px; color: var(--color-text); }
+.crew-workflow-use-target b { font-weight: 600; }
+
+.crew-workflow-state { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 10px 0; }
+.crew-workflow-state h3, .crew-workflow-empty h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--color-text); }
+.crew-workflow-state p, .crew-workflow-empty p { margin: 0; font-size: 12px; color: var(--color-muted); line-height: 1.45; }
+.crew-workflow-empty { padding: 14px 0; display: flex; flex-direction: column; gap: 4px; }
+
+.crew-workflow-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.crew-workflow-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  min-width: 0;
+}
+.crew-workflow-row-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.crew-workflow-row-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: 4px; }
+.crew-workflow-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.crew-workflow-name { font-size: 13px; font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
+.crew-workflow-counts { font-size: 11.5px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.crew-workflow-chev { flex: none; color: var(--color-muted); display: inline-flex; }
+.crew-workflow-row-meta { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--color-muted); }
+.crew-workflow-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-sunken);
+  color: var(--color-muted);
+  font-size: 10.5px;
+}
+.crew-workflow-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 1px; }
+.crew-workflow-row-steps { margin-top: 4px; padding-top: 7px; border-top: 1px solid var(--color-border); }
+.crew-workflow-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.crew-workflow-step { display: flex; flex-direction: column; gap: 1px; padding-left: 10px; border-left: 2px solid var(--color-border); min-width: 0; }
+.crew-workflow-step-label { font-size: 12px; color: var(--color-text); overflow-wrap: anywhere; }
+.crew-workflow-step-meta { font-size: 11px; color: var(--color-muted); }
+.crew-workflow-steps-empty { margin: 0; font-size: 12px; color: var(--color-muted); }
+
+@media (max-width: 520px) {
+  .dialog.crew-workflow-dialog, .dialog.crew-workflow-save-dialog, .dialog.crew-workflow-use-dialog, .dialog.crew-workflow-delete-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+  }
+  .crew-workflow-links { justify-content: flex-start; }
+  .crew-workflow-row-actions { gap: 4px; }
+}

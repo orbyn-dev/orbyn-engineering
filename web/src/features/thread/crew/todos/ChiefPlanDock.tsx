@@ -4,7 +4,9 @@ import { AWAKE, topics } from "../../../../lib/dataRefresh";
 import { useAsync } from "../../../../lib/useAsync";
 import { routeHref } from "../../../../product/state/route";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
+import { useWorkspace } from "../../../../product/state/workspace";
 import { onSessionPlanChanged, readSessionPlan } from "../../api";
+import { WorkflowPlanActions } from "../../../crew";
 import { ToDoDock, type TodoStep } from "./ToDoDock";
 import "./todos.css";
 
@@ -31,7 +33,14 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
     });
   }, [threadId, reload]);
   const steps = useMemo(() => planTodoSteps(read.data?.plan), [read.data]);
-  return <ToDoDock steps={steps} title="To-dos" />;
+  const plan = read.data?.plan ?? null;
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  return (
+    <>
+      <ToDoDock steps={steps} title="To-dos" />
+      {plan && plan.steps.length > 0 && projectId ? <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} /> : null}
+    </>
+  );
 }
 
 /** Context occupancy and recorded turns for the Chief session itself; cumulative usage stays Unknown. */
