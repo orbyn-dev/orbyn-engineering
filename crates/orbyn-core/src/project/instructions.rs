@@ -224,10 +224,11 @@ fn inspect_file(
 pub fn discover(checkout: &Path, scope_hints: &[String]) -> InstructionDiscovery {
     let mut scopes: Vec<String> = vec![String::new()];
     for hint in scope_hints {
-        if let Some(scope) = scope_dir_for(checkout, hint) {
-            if !scopes.contains(&scope) && scopes.len() < MAX_SCOPE_DIRS {
-                scopes.push(scope);
-            }
+        if let Some(scope) = scope_dir_for(checkout, hint)
+            && !scopes.contains(&scope)
+            && scopes.len() < MAX_SCOPE_DIRS
+        {
+            scopes.push(scope);
         }
     }
     scopes.sort_by(|left, right| {

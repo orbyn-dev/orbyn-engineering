@@ -201,12 +201,12 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
             // A removal is confirmed only by a complete scan; while the scan is partial,
             // absence is not deletion. Once the scan recovers, compare against the last
             // confirmed-complete state so a removal that happened while partial is shown.
-            if discovery.complete {
-                if let Some(baseline) = &previous_complete {
-                    for path in baseline.keys() {
-                        if !current_versions.contains_key(path.as_str()) {
-                            removed.push(path.clone());
-                        }
+            if discovery.complete
+                && let Some(baseline) = &previous_complete
+            {
+                for path in baseline.keys() {
+                    if !current_versions.contains_key(path.as_str()) {
+                        removed.push(path.clone());
                     }
                 }
             }
