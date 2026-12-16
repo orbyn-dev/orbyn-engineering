@@ -161,6 +161,7 @@ impl Core {
             &decisions,
             &task_text,
             &clean_paths,
+            &[],
             Some(&revision),
             &mut seen,
         );
@@ -345,6 +346,7 @@ impl Core {
             decisions,
             "",
             paths,
+            &[],
             Some(head),
             &mut Default::default(),
         )
