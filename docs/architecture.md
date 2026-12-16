@@ -1115,12 +1115,39 @@ revocation takes effect immediately and records `skill.unavailable`. A new attem
 resolves and pins the current published generation; older generations stay readable
 for their pins until those attempts end.
 
+**Published revision cache bounds.** The published revision cache is pruned on open,
+refresh and clear. Pruning never removes the current revision, the private
+generation-0 copy retained for pre-overlay pins, or any revision an active pin still
+reads. Beyond those it keeps a small recent set: the current revision plus the last
+three published revisions, newest first, persisted beside the current pointer; a
+pin's revision is kept even when it is older than that set. Older revision
+directories and their generation mappings are removed, so the cache stays bounded by
+the recent set plus active pins. On open, the current revision and each persisted
+recent revision are re-validated (manifest, every file digest and the tree digest)
+before they are trusted; invalid recent revisions and orphan revision directories are
+removed, and stale staging, temporary pointers and the generation-0 copy are cleared
+because pins do not survive a restart. Reusing a cached revision also re-validates
+before it is served; a pruned, damaged or missing revision is fetched and validated
+again rather than trusted.
+
+Clearing the overlay (setting up, adopting or resetting the workspace) forgets the
+current pointer, the recent list and every generation mapping and prunes unpinned
+revision directories; pinned revision directories and a generation-0 retained copy
+still referenced by a pin are kept on disk, though the old pins can no longer resolve
+their generation after the library was replaced.
+
 **Update and upgrade wiring.** The workspace's real library moves publish through
 the same overlay instead of bypassing it. `Workspace::update(true)` validates and
 publishes the fetched upstream commit before fast-forwarding, `upgrade_snapshot`
 validates and publishes the cloned commit before swapping the snapshot, and
-`rollback` publishes the reset target after resetting (clearing the overlay to the
-workspace fallback if that publication fails). Before a root move, the store keeps
+`rollback` validates and publishes its target before resetting the root. A rollback
+publication failure leaves the root, the current pointer and the rollback state
+unchanged, so a retry is safe. A reset failure restores the previous overlay pointer
+when the root is still at the pre-rollback commit; otherwise it clears the overlay to
+the workspace fallback and reports an explanatory error, clearing rollback state when
+the root can no longer be retried. A reset that reports an error after the root
+reached the target keeps the matching target overlay and reports the reset error.
+Before a root move, the store keeps
 a private copy of the workspace library as generation 0, so pins made before the
 first published revision keep their old files after the root moves. A bad or
 incomplete upstream tree is refused at validation: the root, the previous current

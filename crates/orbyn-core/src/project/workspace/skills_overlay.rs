@@ -24,16 +24,6 @@ impl Workspace {
         self.skill_library.clear_overlay()
     }
 
-    /// Preserve the pre-update workspace library for generation 0 pins.
-    pub(crate) fn retain_skill_library_generation(
-        &self,
-        root: &Path,
-        revision: Option<&str>,
-    ) -> Result<()> {
-        self.skill_library
-            .retain_workspace_generation(root, revision)
-    }
-
     /// Publish the library at `commit` from the workspace's own Git object store. This
     /// works after a fetch even when the commit is only reachable from a remote-tracking
     /// ref, because a local clone carries the fetched objects, and it never mutates the
