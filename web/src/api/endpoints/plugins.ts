@@ -1,0 +1,83 @@
+import { request } from "./transport.ts";
+import type {
+  AppConsentGrant,
+  ComputerHistoryEntry,
+  ComputerStatus,
+  ComputerUseConfig,
+  PluginDescriptor,
+  PluginsOverview,
+  PluginToggleRequest,
+  SystemPermissionStatus,
+  UpsertAppConsentGrantRequest,
+  VoiceConfig,
+  VoiceStatus,
+} from "../types";
+
+const q = encodeURIComponent;
+
+export const pluginEndpoints = {
+  /** Built-in, beta, and installed plugin catalog plus Computer Use and Streaming Voice configs. */
+  pluginsOverview: (signal?: AbortSignal) =>
+    request<PluginsOverview>("GET", "/api/plugins", undefined, signal),
+
+  /** Enables or disables a plugin and optionally updates its plugin-specific config. */
+  togglePlugin: (id: string, body: PluginToggleRequest) =>
+    request<PluginDescriptor>("PUT", `/api/plugins/${q(id)}`, body),
+
+  /** Desktop and browser automation capability status. */
+  computerStatus: (signal?: AbortSignal) =>
+    request<ComputerStatus>("GET", "/api/computer", undefined, signal),
+
+  /** Current Computer Use configuration (decoupled from Streaming Voice). */
+  computerConfig: (signal?: AbortSignal) =>
+    request<ComputerUseConfig>("GET", "/api/computer/config", undefined, signal),
+
+  /** Normalizes and persists the Computer Use configuration. */
+  updateComputerConfig: (body: ComputerUseConfig) =>
+    request<ComputerUseConfig>("PUT", "/api/computer/config", body),
+
+  /** OS permission capability status reported by the service. */
+  computerPermissions: (signal?: AbortSignal) =>
+    request<SystemPermissionStatus>("GET", "/api/computer/permissions", undefined, signal),
+
+  /** Lists all Computer Use per-app consent grants. */
+  listComputerGrants: (signal?: AbortSignal) =>
+    request<AppConsentGrant[]>("GET", "/api/computer/grants", undefined, signal),
+
+  /** Creates or updates one Computer Use per-app consent grant. */
+  upsertComputerGrant: (body: UpsertAppConsentGrantRequest) =>
+    request<AppConsentGrant>("PUT", "/api/computer/grants", body),
+
+  /** Deletes a Computer Use per-app consent grant by `app_id`. */
+  deleteComputerGrant: (appId: string) =>
+    request<{ deleted: boolean }>("DELETE", `/api/computer/grants/${q(appId)}`),
+
+  /** Lists audited `computer.act` history entries with optional thread/limit filters. */
+  listComputerHistory: (params?: { thread_id?: string; limit?: number }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    const threadId = params?.thread_id?.trim();
+    if (threadId) qs.set("thread_id", threadId);
+    if (params?.limit !== undefined && Number.isFinite(params.limit)) {
+      qs.set("limit", String(Math.max(0, Math.trunc(params.limit))));
+    }
+    const encoded = qs.toString();
+    return request<ComputerHistoryEntry[]>(
+      "GET",
+      encoded ? `/api/computer/history?${encoded}` : "/api/computer/history",
+      undefined,
+      signal,
+    );
+  },
+
+  /** Current Streaming Voice configuration (decoupled from Computer Use). */
+  voiceConfig: (signal?: AbortSignal) =>
+    request<VoiceConfig>("GET", "/api/voice/config", undefined, signal),
+
+  /** Validates and persists the Streaming Voice configuration. */
+  updateVoiceConfig: (body: VoiceConfig) =>
+    request<VoiceConfig>("PUT", "/api/voice/config", body),
+
+  /** Current Streaming Voice readiness and model status. */
+  voiceStatus: (signal?: AbortSignal) =>
+    request<VoiceStatus>("GET", "/api/voice/status", undefined, signal),
+};

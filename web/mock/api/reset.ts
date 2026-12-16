@@ -34,6 +34,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       next === "keybindings-reset-moved" ? "moved" : next === "keybindings-reset-clash" ? "clash" : "default",
     );
     ctx.deviceToolsMock.reset();
+    ctx.pluginsMock.reset();
     ctx.cleanupPreviewOverride = null;
     ctx.cleanupRunEntries = null;
     ctx.signedIn = false;

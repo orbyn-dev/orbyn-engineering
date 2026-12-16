@@ -37,6 +37,7 @@ const ScheduledTasksPage = lazy(() => import("../../features/settings").then((mo
 const SkillsPage = lazy(() => import("../../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })));
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
 const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
+const PluginsPage = lazy(() => import("../../features/plugins").then((module) => ({ default: module.PluginsPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in ide from pulling GateHistoryPage into initial boot
 const GateHistoryPage = lazy(() => import("../../features/panels/gate/GateHistoryPage").then((module) => ({ default: module.GateHistoryPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath keeps InspectArtifactPage in its lazy chunk
@@ -210,6 +211,8 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
       return <GateRouteScreen />;
     case "inspect":
       return <InspectArtifactPage />;
+    case "plugins":
+      return <PluginsPage plugin={route.plugin} />;
     case "security-review":
       return <SecurityReviewPage />;
     case "crew":

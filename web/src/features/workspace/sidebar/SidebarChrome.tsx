@@ -1,6 +1,6 @@
 import { SyncFooter, useAccountAvailable, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Clock, GitPullRequest, Plus, Search, Settings, SquarePen, Users } from "lucide-react";
+import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Clock, GitPullRequest, Plus, Puzzle, Search, Settings, SquarePen, Users } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { useSidebarWidth } from "../../../product/shell/sidebarWidth";
@@ -139,12 +139,13 @@ function WorkLinks({ route }: { route: Route }) {
       <NavRow label="Reviews" icon={<GitPullRequest size={16} aria-hidden />} route={{ name: "pulls" }} current={route.name === "pulls"} />
       <IssuesNav current={route.name === "issues"} />
       <NavRow label="Scheduled" icon={<Clock size={16} aria-hidden />} route={{ name: "tasks" }} current={route.name === "tasks"} />
+      <NavRow label="Plugins" icon={<Puzzle size={16} aria-hidden />} route={{ name: "plugins" }} current={route.name === "plugins"} />
     </>
   );
 }
 
 export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route; ledger?: boolean }) {
-  const work = ["crew", "gate", "pulls", "issues", "tasks"].includes(route.name);
+  const work = ["crew", "gate", "pulls", "issues", "tasks", "plugins"].includes(route.name);
   const [open, setOpen] = useState(work);
   const canReturn = !["home", "new", "project", "thread"].includes(route.name);
   useEffect(() => {
