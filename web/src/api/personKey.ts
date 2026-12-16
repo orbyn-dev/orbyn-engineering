@@ -100,6 +100,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/pinned-ref/reset"],
   ["POST", "/api/crew/projects/{id}/worker-provider/set"],
   ["PUT", "/api/crew/settings"],
+  ["PUT", "/api/crew/settings/default-roster/bots/{bot_id}/selection"],
+  ["DELETE", "/api/crew/settings/default-roster/bots/{bot_id}/selection"],
   ["POST", "/api/crew/projects/{id}/decisions"],
   ["POST", "/api/crew/projects/{id}/decisions/{decision_id}/supersede"],
   ["POST", "/api/crew/projects/{id}/decisions/{decision_id}/evidence"],

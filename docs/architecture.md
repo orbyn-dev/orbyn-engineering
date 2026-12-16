@@ -514,8 +514,9 @@ legacy provider/model/effort beside the record (Off, Minimal and named variants 
 `Default`, and a record whose effort is not one of the six legacy labels treats that `Default`
 as its placeholder while a legacy edit to any label still wins); `DELETE` clears only the record
 so the legacy fields resolve again. A stored effort the model no longer offers is kept visible and
-blocks a send instead of being dropped. All three require Crew Preview and answer `404` for an
-unknown project or bot.
+blocks a send instead of being dropped. The same three routes exist for the global default roster
+at `/api/crew/settings/default-roster/bots/{bot_id}/selection` (the legacy mirror lives in
+`default_roster`). All of them require Crew Preview and answer `404` for an unknown project or bot.
 
 After a busy resume, only an explicit choice retries the failed run. The
 local recovery route checks the latest failed run, saved session and event

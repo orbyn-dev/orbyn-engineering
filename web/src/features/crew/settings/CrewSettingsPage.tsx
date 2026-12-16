@@ -13,6 +13,8 @@ import {
   type CustomBotRole,
 } from "../home/botRole";
 import { buildCustomCrewRole, toWireProvider } from "../home/crewProfileCodec";
+import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
+import { useCrewSelection } from "../home/selection/useCrewSelection";
 import {
   CREW_PROVIDERS,
   defaultEffortForModel,
@@ -188,6 +190,13 @@ export function CrewSettingsPage() {
   const scopedProfile = isProjectScope ? (storedProjectProfile ?? getProjectProfile(selectedProject.id)) : null;
   const hasProjectOverride = Boolean(storedProjectProfile && !storedProjectProfile.useGlobalDefaults);
   const activeRoles = hasProjectOverride && scopedProfile ? scopedProfile.roles : global.roles;
+  // Global defaults use the global default-roster selection scope; a project override uses the
+  // project's bot selection routes.
+  const selectionScope = !isProjectScope || !hasProjectOverride ? "global" : selectedProject?.id ?? "global";
+  const activeRoleIdsKey = useMemo(() => activeRoles.map((role) => role.id).join(","), [activeRoles]);
+  const selection = useCrewSelection(selectionScope, activeRoleIdsKey, (id) =>
+    loadBotSelection(selectionScope, id),
+  );
   const maxParallelBots = hasProjectOverride && scopedProfile ? scopedProfile.maxParallelBots : global.maxParallelBots;
   const activeDefaultThreadMode: CrewThreadMode =
     hasProjectOverride && scopedProfile?.defaultThreadMode
@@ -233,6 +242,8 @@ export function CrewSettingsPage() {
   };
 
   const handleUpdateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
+    selection.setError("");
+    if ("provider" in patch || "model" in patch) selection.clearView(id);
     if (!selectedProject || !scopedProfile) {
       updateGlobalRole(id, patch);
       return;
@@ -240,6 +251,25 @@ export function CrewSettingsPage() {
     patchScopedProject({
       roles: activeRoles.map((role) => (role.id === id ? { ...role, ...patch } : role)),
     });
+  };
+
+  const handleEffortChange = async (id: string, effortId: string | null) => {
+    const role = activeRoles.find((candidate) => candidate.id === id);
+    if (!role) return;
+    selection.setError("");
+    const view = selection.views[id];
+    selection.chooseEffort(id, effortId);
+    try {
+      const updated = await saveBotSelection(selectionScope, id, role, view, effortId ?? undefined);
+      selection.setViews((current) => ({ ...current, [id]: updated }));
+    } catch (error) {
+      selection.clearEffort(id);
+      selection.setError(
+        error instanceof Error
+          ? error.message
+          : "Couldn’t save that effort. Choose an offered value and try again.",
+      );
+    }
   };
 
   const handleAddRole = (roleType: CustomBotRole) => {
@@ -393,6 +423,7 @@ export function CrewSettingsPage() {
           </div>
         </div>
 
+        {selection.error && <p role="alert" className="field-error">{selection.error}</p>}
         <CrewTemplateTable
           roles={activeRoles}
           providerChoices={providerChoices}
@@ -400,6 +431,9 @@ export function CrewSettingsPage() {
           liveModelsFor={liveModelsFor}
           onUpdateRole={handleUpdateRole}
           onRemoveRole={handleRemoveRole}
+          selectionViews={selection.views}
+          selectionEfforts={selection.efforts}
+          onEffortChange={handleEffortChange}
         />
       </section>
 

@@ -69,6 +69,8 @@ the reviewed draft. This scenario needs two writers and runs outside the mock ca
 
 **The engine picker.** `engine-picker-closed`, `engine-picker-new-thread`, `engine-picker-crew-tiers`, `engine-picker-crew-tiers-narrow`
 
+**Crew setup, an unmatched legacy effort.** On the mock's `crew-needs-choice` scenario, Chief of Staff keeps its saved legacy label "Extra high" for a model that does not offer it, so the effort control reads "Choose effort" and a visible "Choose effort/model" status, and Save refuses until the person picks an offered value; the same state appears on a bot whose model disappeared from the live list. `crew-setup-needs-choice`
+
 **Unmanaged threads.** `unmanaged-thread-open`, `unmanaged-thread-open-narrow`, `unmanaged-thread-first-run`, `unmanaged-thread-first-run-narrow` (the mock's Kiro, a `managed: false` non-Cursor engine; the notice and labels only, because the non-Cursor mode refusal is planned until the service sends it)
 
 **Pull requests, the list and its states.** `pr-row-variants`, `pr-row-pending`, `pr-row-pending-failed`, `pr-list-none`, `pr-list-loading`, `pr-list-error`, `pr-list-signedout`, `pr-list-offline`, `pr-list-draft`, `pr-list-filtered`, `pr-list-narrow-900`, `pr-list-narrow-800`, `pr-list-narrow-700`, `pr-list-narrow-640`, `pr-list-narrow-580`, `pr-tb-filter-waiting`, `pr-tb-filter-failed`, `pr-tb-filter-rate-limited`, `pr-tb-filter-still-limited`, `pr-row-tooltips`, `pr-row-actions-hover`

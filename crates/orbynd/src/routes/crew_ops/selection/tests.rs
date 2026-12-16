@@ -490,3 +490,99 @@ async fn reads_are_local_and_writes_need_the_person_key_and_this_computer() {
     assert_eq!(status, 403, "{refused}");
     assert_eq!(refused["code"], "local_only");
 }
+
+#[tokio::test]
+async fn the_global_default_roster_roundtrips_and_mirrors_its_legacy_fields() {
+    let inner = serve(false);
+    let mut settings = inner.core.crew_global_settings().unwrap();
+    settings.default_roster = vec![bot("alpha", "alpha-big", BotEffort::High)];
+    inner.core.crew_save_global_settings(&settings).unwrap();
+    let path = "/api/crew/settings/default-roster/bots/chief/selection";
+
+    let (status, view) = call(&inner, "GET", path, None, false).await;
+    assert_eq!(status, 200, "{view}");
+    assert!(view["record"].is_null(), "{view}");
+    assert_eq!(view["resolved"]["provider"], "alpha");
+    assert_eq!(view["resolved"]["model"], "alpha-big");
+    assert_eq!(view["resolved"]["effort"], "high");
+    assert_eq!(view["resolved"]["from_record"], false);
+
+    let (status, view) = call(
+        &inner,
+        "PUT",
+        path,
+        Some(body(
+            "alpha-big",
+            Some("low"),
+            &[("service_tier", "priority")],
+            2,
+        )),
+        true,
+    )
+    .await;
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(view["record"]["version"], 2);
+    assert_eq!(view["resolved"]["effort"], "low");
+    assert_eq!(view["resolved"]["options"]["service_tier"], "priority");
+    assert_eq!(view["resolved"]["from_record"], true);
+    let settings = inner.core.crew_global_settings().unwrap();
+    let mirrored = &settings.default_roster[0];
+    assert_eq!(mirrored.provider, "alpha");
+    assert_eq!(mirrored.model, "alpha-big");
+    assert_eq!(mirrored.effort, BotEffort::Low);
+
+    let (status, refined) = call(
+        &inner,
+        "PUT",
+        path,
+        Some(body("alpha-big", Some("max"), &[], 2)),
+        true,
+    )
+    .await;
+    assert_eq!(status, 422, "{refined}");
+    assert_eq!(refined["code"], "unsupported_option");
+    assert!(refined["message"].as_str().unwrap().contains("low, high"));
+
+    let (status, cleared) = call(&inner, "DELETE", path, None, true).await;
+    assert_eq!(status, 200, "{cleared}");
+    assert!(cleared["record"].is_null());
+    assert_eq!(cleared["resolved"]["effort"], "low");
+    assert_eq!(cleared["resolved"]["from_record"], false);
+
+    let (status, refused) = call(
+        &inner,
+        "PUT",
+        path,
+        Some(body("alpha-big", Some("high"), &[], 2)),
+        false,
+    )
+    .await;
+    assert_eq!(status, 403, "{refused}");
+    let (status, refused) = call(
+        &inner,
+        "GET",
+        "/api/crew/settings/default-roster/bots/no-such-bot/selection",
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(status, 404, "{refused}");
+
+    let remote = serve(true);
+    let mut remote_settings = remote.core.crew_global_settings().unwrap();
+    remote_settings.default_roster = vec![bot("alpha", "alpha-big", BotEffort::High)];
+    remote
+        .core
+        .crew_save_global_settings(&remote_settings)
+        .unwrap();
+    let (status, refused) = call(
+        &remote,
+        "PUT",
+        path,
+        Some(body("alpha-big", Some("low"), &[], 2)),
+        true,
+    )
+    .await;
+    assert_eq!(status, 403, "{refused}");
+    assert_eq!(refused["code"], "local_only");
+}

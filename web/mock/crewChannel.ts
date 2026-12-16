@@ -1,5 +1,7 @@
 import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
+import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
+import { mirroredLegacyFields, mockSelectionError, resolveMockSelection } from "./crewSelection.ts";
 import type { CrewGlobalSettings } from "../src/generated/CrewGlobalSettings.ts";
 import type { DelegatedBotSummary } from "../src/generated/DelegatedBotSummary.ts";
 import type { ProjectCrewProfile } from "../src/generated/ProjectCrewProfile.ts";
@@ -66,6 +68,7 @@ const DEFAULT_ROSTER: CrewBotConfig[] = [
     enabled: true,
   },
 ];
+
 
 function defaultGlobalSettings(): CrewGlobalSettings {
   return {
@@ -144,6 +147,8 @@ type ChannelListener = (event: ThreadChannelEvent) => void;
 export function createCrewChannelMock() {
   let settings = defaultGlobalSettings();
   const profiles = new Map<string, ProjectCrewProfile>();
+  /** Saved v2 records by scope: "global|<bot>" or "project|<project_id>|<bot>". */
+  const selectionRecords = new Map<string, SelectionRecord>();
   const threads = new Map<string, ThreadBotsResponse>();
   const listeners = new Map<string, Set<ChannelListener>>();
 
@@ -176,13 +181,24 @@ export function createCrewChannelMock() {
   };
 
   return {
-    reset(withGoal = false) {
+    reset(withGoal = false, withNeedsChoice = false) {
       settings = defaultGlobalSettings();
       profiles.clear();
       threads.clear();
+      selectionRecords.clear();
       if (withGoal) {
         getProfile("p-app").state = "ready";
         getThread("t-done").goal = invoiceGoal();
+      }
+      if (withNeedsChoice) {
+        const profile = defaultProjectProfile("p-app", settings);
+        profile.state = "ready";
+        profile.roster = profile.roster.map((bot) =>
+          bot.id === "chief"
+            ? { ...bot, provider: "claude", model: "sonnet-4.6", effort: "xhigh" }
+            : bot,
+        );
+        profiles.set("p-app", profile);
       }
     },
 
@@ -295,6 +311,60 @@ export function createCrewChannelMock() {
         if (!isProbe && method === "DELETE") {
           profiles.delete(projectId);
           return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
+        }
+      }
+
+
+      const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
+      if (globalSelectionMatch) {
+        const botId = decodeURIComponent(globalSelectionMatch[1] ?? "");
+        const key = `global|${botId}`;
+        const bot = settings.default_roster.find((candidate) => candidate.id === botId);
+        if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
+        if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
+        if (method === "DELETE") {
+          selectionRecords.delete(key);
+          return { status: 200, body: structuredClone(resolveMockSelection(bot, undefined)) };
+        }
+        if (method === "PUT" && body && typeof body === "object") {
+          const selection = (body as { selection?: SelectionRecord }).selection;
+          const refusal = mockSelectionError(selection);
+          if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
+          selectionRecords.set(key, structuredClone(selection));
+          const mirrored = mirroredLegacyFields(bot, selection);
+          settings = {
+            ...settings,
+            default_roster: settings.default_roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
+          };
+          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
+        }
+      }
+
+      const projectSelectionMatch = /^\/api\/crew\/projects\/([^/]+)\/bots\/([^/]+)\/selection$/.exec(path);
+      if (projectSelectionMatch) {
+        const projectId = decodeURIComponent(projectSelectionMatch[1] ?? "");
+        const botId = decodeURIComponent(projectSelectionMatch[2] ?? "");
+        const key = `project|${projectId}|${botId}`;
+        const profile = getProfile(projectId);
+        const bot = profile.roster.find((candidate) => candidate.id === botId);
+        if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
+        if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
+        if (method === "DELETE") {
+          selectionRecords.delete(key);
+          return { status: 200, body: structuredClone(resolveMockSelection(bot, undefined)) };
+        }
+        if (method === "PUT" && body && typeof body === "object") {
+          const selection = (body as { selection?: SelectionRecord }).selection;
+          const refusal = mockSelectionError(selection);
+          if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
+          selectionRecords.set(key, structuredClone(selection));
+          const mirrored = mirroredLegacyFields(bot, selection);
+          profiles.set(projectId, {
+            ...profile,
+            roster: profile.roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
+            updated_at: new Date().toISOString(),
+          });
+          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
         }
       }
 

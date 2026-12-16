@@ -146,7 +146,7 @@ const fn concat_person<const N: usize>(parts: &[&[PersonEntry]]) -> [PersonEntry
 }
 
 const PERSON_LEN: usize = person_len(PERSON_PARTS);
-const PERSON_DATA: [PersonEntry; PERSON_LEN] = concat_person::<PERSON_LEN>(PERSON_PARTS);
+static PERSON_DATA: [PersonEntry; PERSON_LEN] = concat_person::<PERSON_LEN>(PERSON_PARTS);
 
 /// `(method, path, why)` for each `Person` route.
 pub const PERSON: &[(&str, &str, &str)] = &PERSON_DATA;
