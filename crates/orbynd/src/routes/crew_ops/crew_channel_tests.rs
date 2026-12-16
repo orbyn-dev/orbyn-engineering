@@ -394,6 +394,16 @@ async fn remote_caller_is_refused_on_all_crew_channel_writes() {
             None,
         ),
         (
+            "PATCH",
+            "/api/crew/threads/th-remote/bots/builder/messages/msg-1".to_owned(),
+            Some(json!({ "text": "edit" })),
+        ),
+        (
+            "DELETE",
+            "/api/crew/threads/th-remote/bots/builder/messages/msg-1".to_owned(),
+            None,
+        ),
+        (
             "POST",
             "/api/crew/threads/th-remote/goal/start".to_owned(),
             Some(json!({"prompt": "test"})),

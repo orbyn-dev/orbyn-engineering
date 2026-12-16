@@ -3,10 +3,12 @@ import type { DelegatedBotSummary } from "./DelegatedBotSummary";
 import type { DirectBotMessage } from "./DirectBotMessage";
 
 /**
- * Answer to a direct send: the durable record after this request's acknowledgment.
+ * Answer to a direct send, queued-message edit or queued-message removal: the durable record after
+ * this request's acknowledgment.
  */
 export type DirectBotMessageResponse = { message: DirectBotMessage, 
 /**
- * The client id already had a queued or later record; nothing was dispatched again.
+ * The client id already had a queued or later record; nothing was dispatched again. Always
+ * `false` for a queued edit or removal, which name the durable message by id.
  */
 replayed: boolean, delegated_bots: Array<DelegatedBotSummary>, };

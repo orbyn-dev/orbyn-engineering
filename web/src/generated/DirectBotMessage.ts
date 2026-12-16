@@ -9,4 +9,10 @@ export type DirectBotMessage = { id: string,
 /**
  * The parent conversation the message was addressed from.
  */
-thread_id: string, project_id: string, bot_id: string, client_message_id: string, action: DirectBotAction, status: DirectBotMessageStatus, task_id?: string | null, worker_thread_id?: string | null, reason?: string | null, created_at: string, updated_at: string, };
+thread_id: string, project_id: string, bot_id: string, client_message_id: string, action: DirectBotAction, status: DirectBotMessageStatus, 
+/**
+ * The current prompt while this message's item still waits in the bot queue; absent once the
+ * item is active or the message is accepted, delivered, declined or uncertain. Read from the
+ * queue, never stored in this record.
+ */
+queued_text?: string | null, task_id?: string | null, worker_thread_id?: string | null, reason?: string | null, created_at: string, updated_at: string, };
