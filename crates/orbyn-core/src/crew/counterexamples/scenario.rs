@@ -238,7 +238,25 @@ impl Core {
             None => None,
         };
         let message_id = match &draft.message_id {
-            Some(message_id) => Some(safe_text(message_id, SOURCE_ID_MAX, "the source message")?),
+            Some(message_id) => {
+                let id = safe_text(message_id, SOURCE_ID_MAX, "the source message")?;
+                let thread_id = thread_id.as_deref().ok_or_else(|| {
+                    CoreError::Invalid("A selected message also names its thread.".into())
+                })?;
+                // A correction-derived source must be an explicit person message in its thread:
+                // never an assistant/bot message, a Crew note or an injected tag prompt.
+                let messages = self.store.thread_messages(thread_id, 1000)?;
+                let person = messages
+                    .into_iter()
+                    .find(|message| message.message_id == id)
+                    .is_some_and(|message| self.is_person_correction_message(&message));
+                if !person {
+                    return Err(CoreError::Invalid(
+                        "A correction-derived scenario's source must be an explicit person message in its thread.".into(),
+                    ));
+                }
+                Some(id)
+            }
             None => None,
         };
         let decision_id = match &draft.decision_id {

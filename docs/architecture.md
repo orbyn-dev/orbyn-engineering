@@ -3568,6 +3568,20 @@ card, its replay with a text equivalent, its reduced sequence and evidence, repa
 escalation, and a person-only dismissal. The full contract is in
 [docs/counterexamples.md](counterexamples.md).
 
+In a trusted project the Chief/Crew planning context (`crew_turn_context`) also carries a bounded
+`<crew-counterexample trust="data">` section with the latest active scenarios and unresolved
+findings, deterministically ordered, de-duplicated and escaped so stored text cannot close the
+section; drafts, superseded and retired scenarios never enter a prompt and an untrusted project
+gets none. The Chief can call `crew_counterexample_draft` to store a provisional draft scenario
+from an explicit person correction in its thread (allowlisted spec only; never accepted, run or
+policy) and `crew_counterexample_dispatch` to route the Person-assigned repair owner through
+`crew_delegate` as exactly one task, recording the task id on the finding assignment. Assign,
+verify, dismiss and accept stay Person routes; the dispatch tool never assigns or decides. A second
+failed verification escalates the finding, moves a linked Crew repair task to `needs_person` so
+the needs-you inbox lists it, and otherwise wakes the finding's Chief thread; nothing is
+re-dispatched automatically. The independent verifier bot and an inbox row for channel-delegated
+repair tasks are not wired yet.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved

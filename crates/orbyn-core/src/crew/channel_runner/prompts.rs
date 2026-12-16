@@ -240,6 +240,13 @@ impl Core {
              boundaries and affected tests; instruct delegated `Researcher`, `Builder`, and `Reviewer` \
              bots to prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` tools when \
              available, falling back cleanly to standard search/git when `available` is `false`.\n\
+             - **Counterexamples:** when the person states an explicit correction in this thread, \
+             you may call `crew_counterexample_draft` to propose a closed, allowlisted DRAFT scenario bound \
+             to that person message. It never accepts the scenario, starts a run or creates policy; only \
+             a person accepts a scenario, runs it or binds a rule. If a finding already has a \
+             Person-assigned repair owner and a different verifier, `crew_counterexample_dispatch` queues \
+             exactly one repair task for the owner; never assign, verify, dismiss or decide for the person, \
+             and never dispatch a second owner.\n\
              Constraints: `StrictDepthOne` (`max_depth = 1`) and `NoSilentModelSwap` (configured \
              bot providers/models are never silently substituted).\n\n\
              Enabled Crew Bots (call `crew_delegate` with `bot` set to `<bot_id>`):\n",

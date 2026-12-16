@@ -5,12 +5,15 @@
 //! person instead of looping. Only a passing run of the same scenario closes a finding as verified,
 //! and only the person-owned decision route can bind policy.
 
+use std::sync::Arc;
+
 use orbyn_contracts::{
     AssignRepairRequest, CounterexampleFinding, CounterexampleRun, CounterexampleRunReport,
     CounterexampleSample, CounterexampleScenario, FindingDecision, FindingState, FindingVerdict,
     RepairAssignment, RunStatus, ViolationKind,
 };
 
+use super::context::data_text;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now, sha256_hex};
@@ -238,6 +241,16 @@ impl Core {
                             .into(),
                     ));
                 }
+                if finding.state == FindingState::Assigned
+                    && finding
+                        .assignment
+                        .as_ref()
+                        .is_some_and(|one| one.task_id.is_some())
+                {
+                    return Err(CoreError::Invalid(
+                        "A repair task is already dispatched for this owner. Wait for its verification, or let the finding escalate to the person.".into(),
+                    ));
+                }
                 if finding.state == FindingState::Escalated {
                     // The person authorized another bounded repair cycle.
                     finding.attempts = 0;
@@ -255,16 +268,20 @@ impl Core {
     }
 
     /// Records one independent verification. Passing requires a passing run of this scenario;
-    /// failing increments attempts and escalates at the bounded limit instead of looping.
+    /// failing increments attempts and escalates at the bounded limit instead of looping. When a
+    /// repair task was dispatched for the finding, escalation moves that task to `needs_person`
+    /// (so the existing needs-you list shows it); otherwise the finding's Chief thread is woken
+    /// with a short note. The finding is never re-dispatched automatically.
     pub fn crew_counterexample_verify_finding(
-        &self,
+        self: &Arc<Self>,
         project: &str,
         id: &str,
         body: FindingVerdict,
     ) -> Result<CounterexampleFinding> {
         self.counterexample_access(project)?;
         let note = safe_note(body.note.as_deref(), "the verification note")?;
-        self.store.counterexample_transition_finding(
+        let mut just_escalated = false;
+        let updated = self.store.counterexample_transition_finding(
             project,
             id,
             if body.passed { "verify-pass" } else { "verify-fail" },
@@ -313,11 +330,14 @@ impl Core {
                     finding.updated_at = now();
                 } else {
                     finding.attempts = finding.attempts.saturating_add(1);
-                    finding.state = if finding.attempts >= MAX_FAILED_REPAIRS {
-                        FindingState::Escalated
+                    if finding.attempts >= MAX_FAILED_REPAIRS {
+                        if finding.state != FindingState::Escalated {
+                            just_escalated = true;
+                        }
+                        finding.state = FindingState::Escalated;
                     } else {
-                        FindingState::Assigned
-                    };
+                        finding.state = FindingState::Assigned;
+                    }
                 }
                 if let Some(note) = note.clone() {
                     if let Some(assignment) = finding.assignment.as_mut() {
@@ -326,7 +346,59 @@ impl Core {
                 }
                 Ok(())
             },
-        )
+        )?;
+        if just_escalated {
+            self.escalate_counterexample_finding(&updated);
+        }
+        Ok(updated)
+    }
+
+    /// Person attention after repeated failed verification: move a linked Crew repair task to
+    /// `needs_person` so the existing needs-you inbox lists it, or wake the finding's Chief thread
+    /// when the repair was a channel-delegated bot task (not a Crew task row) or none was linked.
+    /// Nothing is re-dispatched and no policy is written.
+    fn escalate_counterexample_finding(self: &Arc<Self>, finding: &CounterexampleFinding) {
+        let reason = format!(
+            "Counterexample '{}' still failed verification after {} repairs. Automatic work stopped; a person decides whether to try another owner, take over or retire the scenario.",
+            data_text(&finding.title, 120),
+            finding.attempts
+        );
+        let mut task_needs_person = false;
+        if let Some(task_id) = finding
+            .assignment
+            .as_ref()
+            .and_then(|assignment| assignment.task_id.as_deref())
+            && self.store.crew_task(task_id).ok().flatten().is_some()
+        {
+            self.crew_needs_person(task_id, &reason, true);
+            task_needs_person = self
+                .store
+                .crew_task(task_id)
+                .ok()
+                .flatten()
+                .is_some_and(|task| task.state == "needs_person");
+        }
+        if task_needs_person {
+            return;
+        }
+        let Some(thread_id) = finding.thread_id.as_deref() else {
+            return;
+        };
+        if !self
+            .store
+            .thread(thread_id)
+            .is_ok_and(|thread| thread.project_id == finding.project_id)
+        {
+            return;
+        }
+        let note = format!(
+            "<crew-counterexample-escalated finding=\"{}\" trust=\"data\">\n{}\n</crew-counterexample-escalated>",
+            data_text(&finding.id, 64),
+            reason,
+        );
+        if let Err(error) = self.enqueue_for_lead(thread_id, &note) {
+            tracing::warn!(%error, finding = %finding.id, "could not queue the Counterexample escalation note");
+        }
     }
 
     /// Dismisses a finding without creating any policy. The digest guards a stale action.
