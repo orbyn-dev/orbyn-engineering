@@ -86,21 +86,18 @@ pub(crate) fn validate_safe_text(
     Ok(trimmed.to_owned())
 }
 
-pub(crate) fn validate_list(
-    items: Option<Vec<String>>,
-    field: &str,
-) -> Result<Option<Vec<String>>> {
+pub(crate) fn validate_list(items: Option<Vec<String>>, key: &str) -> Result<Option<Vec<String>>> {
     let Some(items) = items else {
         return Ok(None);
     };
     if items.len() > MAX_LIST_ITEMS {
         return Err(CoreError::Invalid(format!(
-            "{field} accepts at most {MAX_LIST_ITEMS} entries."
+            "{key} accepts at most {MAX_LIST_ITEMS} entries."
         )));
     }
     let mut cleaned = Vec::with_capacity(items.len());
     for item in items {
-        cleaned.push(validate_safe_text(&item, MAX_ITEM_CHARS, false, field)?);
+        cleaned.push(validate_safe_text(&item, MAX_ITEM_CHARS, false, key)?);
     }
     Ok(Some(cleaned))
 }
