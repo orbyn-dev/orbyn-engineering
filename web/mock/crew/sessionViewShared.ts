@@ -91,6 +91,8 @@ export function threadContext(thread: Thread, now: string, attemptId: string | n
     after_compaction: false,
     instructions_state: "complete",
     instructions_complete: true,
+    history_complete: true,
+    attempts_omitted: 0,
     sources: [
       { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", included: true },
       { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },

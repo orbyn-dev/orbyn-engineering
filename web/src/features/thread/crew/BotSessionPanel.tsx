@@ -10,7 +10,7 @@ import { quoteReplyToBot } from "./direct/directQuote";
 import { DirectComposer } from "./direct/DirectComposer";
 import { WorkerStats } from "./direct/WorkerStats";
 import { ExplainPanel } from "./explain/ExplainPanel";
-import { sessionSkillInventoryOf } from "./explain/skillInventory";
+import { sessionSkillInventoryOf } from "./explain/planE/skillInventory";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { questionsForWorker } from "./questions/questionOutline";
@@ -67,7 +67,7 @@ export function BotSessionPanel({
   const parentId = resolvedThreadId ?? "";
   // A bot state change refreshes the session view so its attempt/approval/failure ids can drive motion.
   const session = useThreadSessionView(parentId, bot.state + ":" + (bot.active_task_id ?? "") + ":" + (bot.worker_thread_id ?? ""));
-  const threadSkillInventory = sessionSkillInventoryOf((session.view as { skill_inventory?: unknown } | null)?.skill_inventory);
+  const threadSkillInventory = sessionSkillInventoryOf(session.view?.skill_inventory);
   const sessionReactions = useSessionReactions(parentId, session.view);
 
   // The selected worker's own row and attempt key the direct draft and its statistics.

@@ -351,6 +351,7 @@ describe("SessionPanel", () => {
       context: {
         at: ago(2), schema: 1, attempt_id: "run-chief", engine: "claude", context_sent: true, after_compaction: true,
         instructions_complete: false, omitted: ["docs/CLAUDE.md"], required_restored: ["instructions", "brief"],
+        history_complete: true, attempts_omitted: 0,
         sources: [
           { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", version: "9f2c00000000000041be", bytes: 1200 as unknown as bigint },
           { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", version: "c14d0000000000005a78", bytes: 2000 as unknown as bigint, included: true },
@@ -383,6 +384,7 @@ describe("SessionPanel", () => {
           context: {
             at: ago(1), schema: 1, attempt_id: "run-u2", engine: "claude", context_sent: true, after_compaction: false,
             instructions_complete: true, omitted: [],
+            history_complete: true, attempts_omitted: 0,
             sources: [
               { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", bytes: 1200 as unknown as bigint },
               { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", bytes: 1600 as unknown as bigint },
@@ -510,6 +512,7 @@ describe("SessionPanel", () => {
       environment: { ...baseView.environment, trusted: false },
       context: {
         at: ago(2), schema: 1, attempt_id: "run-chief", context_sent: true, after_compaction: false, instructions_complete: true,
+        history_complete: true, attempts_omitted: 0,
         sources: [{ kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "included_by_orbyn", bytes: 1200 as unknown as bigint }],
       },
     };

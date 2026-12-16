@@ -3,9 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMockApi, type MockApi } from "../../../../../../mock/api.ts";
 import { skillEvidenceOf } from "../skillEvidence";
-import { skillInventoryOfEvents, sessionSkillInventoryOf, SkillInventoryRow } from "../skillInventory";
-import { contextAttemptsOf, ContextAttemptsCompare } from "../contextAttempts";
-import { receiptBasisOfEvents } from "../selectionBasis";
+import { skillInventoryOfEvents, sessionSkillInventoryOf, SkillInventoryRow } from "../planE/skillInventory";
+import { contextAttemptsOf, ContextAttemptsCompare } from "../planE/contextAttempts";
+import { receiptBasisOfEvents } from "../planE/selectionBasis";
 import { contextEvidenceOf } from "../contextEvidence";
 import { ContextEvidenceView } from "../ContextEvidenceView";
 

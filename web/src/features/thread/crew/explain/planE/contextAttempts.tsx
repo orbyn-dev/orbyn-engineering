@@ -2,8 +2,8 @@
 // SessionContext.attempts / history_complete / attempts_omitted (and the new
 // SessionContextAttempt fields) until the generated TS lands; metadata only, never bodies.
 import { useState } from "react";
-import { shortClock } from "../session/sessionFormat";
-import { asRecord, safeText } from "./evidenceFormat";
+import { shortClock } from "../../session/sessionFormat";
+import { asRecord, safeText } from "../evidenceFormat";
 
 export interface ContextAttemptRow {
   key: string;
