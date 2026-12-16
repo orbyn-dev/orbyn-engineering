@@ -8,6 +8,8 @@ import type { ReadinessStep } from "../../generated/ReadinessStep";
 const records = new Map<string, ProviderReadiness>();
 const pending = new Map<string, Promise<ProviderReadiness>>();
 const sequences = new Map<string, number>();
+// The sequence a shared in-flight read belongs to, so a second consumer joining it keeps the answer.
+const pendingSequences = new Map<string, number>();
 let matrixPromise: Promise<EngineControlMatrixEntry[]> | null = null;
 
 function messageOf(cause: unknown): string {
@@ -43,21 +45,26 @@ export function useEngineReadiness(engine: string | null): EngineReadinessState 
     const cached = records.get(engine);
     if (cached) setReadiness(cached);
     let active = true;
-    const sequence = (sequences.get(engine) ?? 0) + 1;
-    sequences.set(engine, sequence);
     const wantRefresh = force.current;
     force.current = false;
     setLoading(true);
     let read = pending.get(engine);
+    let sequence = pendingSequences.get(engine) ?? sequences.get(engine) ?? 0;
     if (!read || wantRefresh) {
+      sequence = (sequences.get(engine) ?? 0) + 1;
+      sequences.set(engine, sequence);
       const started = api.readiness(engine, undefined, wantRefresh).then((record) => {
         records.set(engine, record);
         return record;
       });
       read = started;
       pending.set(engine, started);
+      pendingSequences.set(engine, sequence);
       void started.finally(() => {
-        if (pending.get(engine) === started) pending.delete(engine);
+        if (pending.get(engine) === started) {
+          pending.delete(engine);
+          pendingSequences.delete(engine);
+        }
       }).catch(() => undefined);
     }
     read.then((record) => {
