@@ -266,7 +266,10 @@ async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delega
         }
     };
 
-    assert_eq!(list_crew_tools("bot-depth-0").await, vec!["crew_delegate"]);
+    assert_eq!(
+        list_crew_tools("bot-depth-0").await,
+        vec!["crew_delegate", "crew_restore_plan"]
+    );
     assert!(list_crew_tools("bot-depth-1").await.is_empty());
 
     core.runs.shutdown().await;
