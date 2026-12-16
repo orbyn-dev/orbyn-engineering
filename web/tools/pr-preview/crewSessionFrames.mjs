@@ -1,0 +1,216 @@
+// DEVELOPMENT ONLY. Preview frames for the Crew session panel, direct bot composer, to-dos and
+// execution explanation. Fixtures are invented and match the committed design frames
+// (session-panel, crew-direct-draft, crew-todos-expanded, crew-context).
+const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+const after = (hour, minute, second = 0) => new Date(2026, 11, 16, hour, minute, second).toISOString();
+
+const sessionFixture = {
+  thread_id: "t-approval",
+  project_id: "p-app",
+  generated_at: minutesAgo(0),
+  environment: { project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef0123456789" },
+  workers: [
+    {
+      bot_id: "review", bot_name: "U3", role: "reviewer", group: "attention", status_label: "Needs permission",
+      queue_depth: 0, source: "channel", last_activity_at: minutesAgo(2), worker_thread_id: "w-review", task_id: "T-keyboard",
+    },
+    {
+      bot_id: "build", bot_name: "U2", role: "builder", group: "running", status_label: "Working",
+      queue_depth: 0, source: "channel", context_percent: 51, cumulative_tokens: 5800000, mode: "supervised",
+      last_activity_at: minutesAgo(1), worker_thread_id: "w-build", task_id: "T-controls",
+    },
+    {
+      bot_id: "research", bot_name: "U4", role: "researcher", group: "waiting", status_label: "Waiting for U2",
+      queue_depth: 0, source: "channel", last_activity_at: minutesAgo(8), worker_thread_id: "w-research",
+    },
+  ],
+  shared_tasks: [
+    {
+      id: "T-controls", title: "Shared controls", kind: "work", state: "in_progress", depends_on: [], blocked_by: [],
+      owner_bot_id: "build", owner_bot_name: "U2", verification: "pending",
+      attempts: [
+        {
+          task_id: "T-controls", bot_id: "build", bot_name: "U2", state: "running",
+          worker_thread_id: "w-build", started_at: minutesAgo(12), ended_at: null,
+          evidence: null, superseded: false, writer_head: "e421c7abcdef0123456789",
+        },
+      ],
+    },
+    { id: "T-keyboard", title: "Keyboard check", kind: "check", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
+    { id: "T-focus", title: "Focus order review", kind: "review", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
+    { id: "T-escape", title: "Escape behaviour review", kind: "review", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
+    { id: "T-integrate", title: "Integration", kind: "work", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
+    { id: "T-final", title: "Final check", kind: "check", state: "blocked", depends_on: ["T-controls"], blocked_by: ["T-controls"], owner_bot_id: null, owner_bot_name: null, verification: "not_required", attempts: [] },
+    {
+      id: "T-read", title: "Read dialog code", kind: "work", state: "completed", depends_on: [], blocked_by: [],
+      owner_bot_id: "build", owner_bot_name: "U2", verification: "not_required",
+      attempts: [{ task_id: "T-read", bot_id: "build", bot_name: "U2", state: "succeeded", worker_thread_id: "w-build", started_at: minutesAgo(21), ended_at: minutesAgo(18), evidence: null, superseded: false, writer_head: null }],
+    },
+    { id: "T-map", title: "Map Escape and close behaviour", kind: "work", state: "completed", depends_on: [], blocked_by: [], owner_bot_id: "build", owner_bot_name: "U2", verification: "not_required", attempts: [] },
+  ],
+  background_jobs: [
+    { task_id: "job-k2", kind: "shell", title: "npm test -- keyboard", state: "running", started_at: minutesAgo(2), ended_at: null, elapsed_secs: 120, stoppable: true, worker_thread_id: "w-build" },
+    { task_id: "job-k5", kind: "shell", title: "vitest run settings", state: "running", started_at: minutesAgo(4), ended_at: null, elapsed_secs: 240, stoppable: true, worker_thread_id: null },
+    { task_id: "job-k6", kind: "shell", title: "docs link check", state: "running", started_at: minutesAgo(6), ended_at: null, elapsed_secs: 360, stoppable: false, worker_thread_id: null },
+    ...Array.from({ length: 6 }, (_, index) => ({
+      task_id: "job-c" + index, kind: "shell", title: "job " + (index + 1), state: "finished",
+      started_at: minutesAgo(30 + index), ended_at: minutesAgo(28 + index), elapsed_secs: 38 + index, stoppable: false, worker_thread_id: null,
+    })),
+    ...Array.from({ length: 2 }, (_, index) => ({
+      task_id: "job-f" + index, kind: "shell", title: "lint workspace " + (index + 1), state: "failed",
+      started_at: minutesAgo(40 + index), ended_at: minutesAgo(39 + index), elapsed_secs: 12, stoppable: false, worker_thread_id: null,
+    })),
+    { task_id: "job-s0", kind: "shell", title: "fixture upload", state: "stopped", started_at: minutesAgo(50), ended_at: minutesAgo(47), elapsed_secs: 180, stoppable: false, worker_thread_id: null },
+  ],
+  notices: [
+    {
+      code: "verification_pending", tone: "warning",
+      reason: "Checklist complete · Verification pending.",
+      task_id: "T-controls", attempt_id: "T-controls", bot_id: "build", worker_thread_id: "w-build",
+    },
+  ],
+};
+
+const botsFixture = {
+  thread_id: "t-approval",
+  state: "active",
+  bots: [
+    {
+      thread_id: "t-approval", bot_id: "build", bot_name: "Builder", role: "builder", face_shape: "hex", face_color: "blue",
+      state: "executing", status_label: "Working", active_task_id: "T-controls", queue_depth: 0,
+      worker_thread_id: "w-build", context_percent: 51,
+    },
+    {
+      thread_id: "t-approval", bot_id: "review", bot_name: "Reviewer", role: "reviewer", face_shape: "arch", face_color: "emerald",
+      state: "paused", status_label: "Needs permission", active_task_id: "T-keyboard", queue_depth: 0,
+      worker_thread_id: "w-review",
+    },
+    {
+      thread_id: "t-approval", bot_id: "research", bot_name: "Researcher", role: "researcher", face_shape: "circle", face_color: "violet",
+      state: "queued", status_label: "Waiting for U2", active_task_id: null, queue_depth: 1,
+      worker_thread_id: "w-research",
+    },
+  ],
+  goal: null,
+};
+
+const workerThreadFixture = {
+  id: "w-build", project_id: "p-app", title: "Crew @build", engine: "claude", model: null,
+  cwd: "/repo/atlas", worktree: { branch: "crew/build", path: "/repo/atlas-wt/build" }, skill_profile: null,
+  scratch: false, created_at: minutesAgo(30), updated_at: minutesAgo(1),
+  active_run: null, last_run_state: "completed",
+  lifecycle: {
+    pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
+    position: 0, parent_thread_id: "t-approval", relation: "crew", permission_mode: "supervised",
+  },
+};
+
+const planSteps = [
+  { title: "Read the dialog code and keyboard fixture", status: "completed" },
+  { title: "Audit the current focus order", status: "completed" },
+  { title: "Map Escape and close behaviour", status: "completed" },
+  { title: "Add the focus trap to the settings dialog", status: "in_progress" },
+  { title: "Update the keyboard handler for Escape", status: "pending" },
+  { title: "Verify Escape returns focus to the trigger", status: "pending" },
+  { title: "Check the narrow dialog layout", status: "pending" },
+  { title: "Run the keyboard fixture for the current revision", status: "pending" },
+  { title: "Compare with the settings dialog", status: "pending" },
+  { title: "Report evidence and open questions to Chief", status: "pending" },
+];
+
+const runEvent = (seq, event) => ({
+  seq, thread_id: "w-build", run_id: "run-1", ts: after(10, 5 + Math.floor(seq / 4), seq % 60), event,
+});
+
+const workerEvents = [
+  runEvent(1, { type: "RUN_STARTED", threadId: "w-build", runId: "run-1" }),
+  runEvent(2, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
+  runEvent(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "u1", delta: "You are Crew bot Builder.\n\nTask:\nMake the notification controls shared with the team, with keyboard access." }),
+  runEvent(4, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
+  runEvent(5, { type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan", content: { steps: planSteps }, replace: null }),
+  runEvent(6, { type: "TOOL_CALL_START", toolCallId: "tc-1", toolCallName: "Grep" }),
+  runEvent(7, { type: "TOOL_CALL_ARGS", toolCallId: "tc-1", delta: JSON.stringify({ pattern: "Escape", path: "src" }) }),
+  runEvent(8, { type: "TOOL_CALL_END", toolCallId: "tc-1" }),
+  runEvent(9, { type: "TOOL_CALL_RESULT", messageId: "tr-1", toolCallId: "tc-1", content: "3 matches", role: "tool" }),
+  runEvent(10, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+  runEvent(11, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "I'm checking the focus order in the settings dialog. Escape currently lands on the dialog container instead of the trigger." }),
+  runEvent(12, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+  runEvent(13, {
+    type: "CUSTOM", name: "context.injection",
+    value: {
+      schema: 1, worker: "w-build", attempt: "run-1", task: "T-controls", engine: "claude",
+      sources: [
+        { kind: "instructions", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available" },
+        { kind: "instructions", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available" },
+        { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", bytes: 1600, evidence: "included_by_orbyn", included: true },
+        { kind: "brief", origin: "crew", version: "7e0a00000000000092f1", bytes: 900, evidence: "included_by_orbyn" },
+        { kind: "skills", origin: "skills_inventory", version: "0d3f0000000000008b64", count: 12, inventory_complete: true, evidence: "selected", required: ["orbyn-ui-design"] },
+        { kind: "provider", origin: "claude", evidence: "unknown" },
+      ],
+      instructions: { complete: true, added: [], changed: [], removed: [], omitted: [] },
+      after_compaction: false,
+      provider_confirmation: "unknown",
+    },
+  }),
+  runEvent(14, { type: "CUSTOM", name: "context.compacting", value: { trigger: "auto" } }),
+  runEvent(15, { type: "CUSTOM", name: "context.compacted", value: { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 } }),
+  runEvent(16, { type: "RUN_FINISHED", threadId: "w-build", runId: "run-1", outcome: { type: "success" } }),
+];
+
+const sessionRoute = { route: "**/api/crew/threads/t-approval/session", json: sessionFixture };
+const botsRoute = { route: "**/api/crew/threads/t-approval/bots", json: botsFixture };
+const workerThreadRoute = { route: "**/api/threads/w-build", json: workerThreadFixture };
+const workerEventsRoute = { route: "**/api/threads/w-build/events*", events: workerEvents };
+
+const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
+
+const openBotPane = [
+  click("button", "Session panel"),
+  click("button", "U2 · Builder", { prefix: true }),
+];
+
+export const crewSessionFrames = {
+  // session-panel frame: Environment, Workers, Shared tasks, Background jobs with 23 rows folded to ten.
+  "crew-session-panel": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute],
+    steps: [click("button", "Session panel")],
+    wait: 1200,
+  },
+  "session-panel-narrow": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    width: 420,
+    pre: [sessionRoute],
+    steps: [click("button", "Session panel")],
+    wait: 1200,
+  },
+  // crew-direct-draft: the bot pane beside the Chief with its own recipient selector and draft.
+  "crew-direct-draft": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: [
+      ...openBotPane,
+      { do: "fill", label: "Message Builder", value: "Focus the dialog when it opens; keep Escape returning to the trigger." },
+    ],
+    wait: 1400,
+  },
+  // crew-todos-expanded: the worker's own ten to-dos in source order.
+  "crew-todos-expanded": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: [...openBotPane, click("button", "To-dos", { prefix: true })],
+    wait: 1400,
+  },
+  // crew-context: per-worker context inclusion with evidence levels.
+  "crew-context": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: [...openBotPane, click("button", "Explain execution", { prefix: true })],
+    wait: 1400,
+  },
+};

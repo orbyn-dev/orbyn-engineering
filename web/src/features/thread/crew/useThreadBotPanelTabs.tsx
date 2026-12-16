@@ -376,6 +376,7 @@ export function useThreadBotPanelTabs({
               })
               .catch(() => useUi.getState().pushToast("Couldn’t stop " + bot.bot_name + ". Try again."));
           }}
+          onRefreshBots={onRefreshBots}
           onViewDiff={() => openPanelTab("diff")}
         />
       );
