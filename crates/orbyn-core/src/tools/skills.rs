@@ -380,7 +380,11 @@ impl SkillService {
             _ => None,
         };
         self.store.append_run_event(&scope.run_id, &orbyn_contracts::AgUiEvent::Custom {
-            name: "skill.loaded".into(),
+            name: if super::mcp::complete_skill(file, &text) {
+                "skill.loaded".into()
+            } else {
+                "skill.partial".into()
+            },
             value: json!({"skill_id": name, "source": source,
                 "digest": crate::util::sha256_hex(super::mcp::capped(&text).as_bytes()), "library_revision": revision}),
         })?;
