@@ -3,6 +3,7 @@ import type { CrewBotRole } from "./CrewBotRole";
 import type { SessionCheckpoint } from "./SessionCheckpoint";
 import type { SessionContext } from "./SessionContext";
 import type { SessionPlanItem } from "./SessionPlanItem";
+import type { SessionPlanRecovery } from "./SessionPlanRecovery";
 
 /**
  * One worker under this thread: a delegated bot session or a goal attempt.
@@ -77,4 +78,8 @@ context?: SessionContext | null,
  * The Chief's latest checkpoint request for this worker's attempt, when one was made.
  * Pending requests stay `requested`; an acknowledgement is never inferred from elapsed time.
  */
-checkpoint?: SessionCheckpoint | null, };
+checkpoint?: SessionCheckpoint | null, 
+/**
+ * F5 restore-once state for this worker's latest compaction episode, when a restore was requested.
+ */
+plan_recovery?: SessionPlanRecovery | null, };

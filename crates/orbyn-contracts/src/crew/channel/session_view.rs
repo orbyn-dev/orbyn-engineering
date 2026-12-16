@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::session_monitoring::SessionMonitoringRecord;
+use super::session_plan_recovery::SessionPlanRecovery;
 use crate::crew::profile::CrewBotRole;
 
 wire! {
@@ -412,6 +413,10 @@ pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub checkpoint: Option<SessionCheckpoint>,
+    /// F5 restore-once state for this worker's latest compaction episode, when a restore was requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub plan_recovery: Option<SessionPlanRecovery>,
 }
 }
 

@@ -88,6 +88,7 @@ pub(in crate::crew) use workspace::{
 mod tests;
 
 pub(crate) use session_view::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
+pub(crate) mod plan_restore;
 pub(crate) use workers::worker_refusal;
 
 pub use crate::redaction::{
@@ -130,7 +131,8 @@ pub use score::{EvalHistory, SEED_PASS_PERMILLE};
 pub use stamp::Stamper;
 pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
 pub use tool::{
-    DELEGATE_TOOL, REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
+    DELEGATE_TOOL, REPORT_TOOL, RESTORE_PLAN_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL,
+    is_tool, tool_specs,
 };
 pub(crate) use tool::{delegate_tool_spec, tool_specs_for_thread};
 pub use verify::Judgement;
