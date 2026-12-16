@@ -32,7 +32,7 @@ fn wait_for(path: &std::path::Path) -> String {
             Instant::now() < deadline,
             "the fake Claude CLI never wrote its environment"
         );
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::yield_now();
     }
 }
 
