@@ -18,6 +18,7 @@ import type { ModelInfo } from "../src/generated/ModelInfo.ts";
 import type { ProviderEntry } from "../src/generated/ProviderEntry.ts";
 import type { RecentRequests } from "../src/generated/RecentRequests.ts";
 import { resetMockContext } from "./api/reset.ts";
+import { handleProviderWorkspaceStateRoutes } from "./providers/workspaceConfig.ts";
 import { handleEarlyRoutes } from "./api/routesEarly.ts";
 import { handlePostDeleteRoutes } from "./api/routesPostDelete.ts";
 import { handleSettingsRoutes } from "./api/routesSettings.ts";
@@ -42,6 +43,7 @@ export function createMockApi(options: MockOptions = {}) {
     const data = (body ?? {}) as Record<string, unknown>;
 
     return (
+      handleProviderWorkspaceStateRoutes(ctx, method, seg, query, data) ??
       handleEarlyRoutes(ctx, method, path, seg, query, body, data) ??
       handleSettingsRoutes(ctx, key, seg, query, body, data) ??
       handleWorkspaceRoutes(ctx, key, seg, query, data) ??

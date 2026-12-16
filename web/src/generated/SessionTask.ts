@@ -16,4 +16,32 @@ blocked_by: Array<string>, owner_bot_id?: string | null, owner_bot_name?: string
 /**
  * `verified` | `pending` | `stale` | `failed` | `unknown` | `not_required`.
  */
-verification: string, attempts: Array<SessionAttempt>, };
+verification: string, 
+/**
+ * The latest attempt's brief outcome, when the step has a task with a brief.
+ */
+brief?: string | null, 
+/**
+ * Declared write paths from the latest attempt's brief or granted write lease.
+ */
+write_scope?: Array<string>, 
+/**
+ * The role the step kind expects; the actual owner is `owner_bot_id`/`owner_bot_name`.
+ */
+planned_role?: string | null, 
+/**
+ * A recorded planned owner. Goal steps do not persist one today: absent, never guessed.
+ */
+planned_owner?: string | null, 
+/**
+ * The board's last change time, used to detect concurrent edits. This is not a Git revision.
+ */
+task_revision?: string | null, 
+/**
+ * The latest writer head recorded for this step's current attempts, when one exists.
+ */
+candidate_revision?: string | null, 
+/**
+ * The configured project checks a check step runs; empty for other kinds and when unconfigured.
+ */
+acceptance_checks?: Array<string>, attempts: Array<SessionAttempt>, };

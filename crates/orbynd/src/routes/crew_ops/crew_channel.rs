@@ -143,7 +143,7 @@ async fn get_thread_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.crew_thread_session(&id)?))
+    Ok(Json(state.core.crew_thread_session(&id).await?))
 }
 
 async fn post_thread_bot_message(

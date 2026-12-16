@@ -261,13 +261,13 @@ async fn an_oversized_multibyte_skill_records_delivered_and_original_bytes_separ
     assert_eq!(event["delivered_bytes"].as_u64(), Some(text.len() as u64));
     assert!(event["delivered_bytes"].as_u64() < event["original_bytes"].as_u64());
 
-    // The ledger never records a capped response as a verified full read, so no
-    // full-delivery badge can be shown for it.
+    // The ledger records the exact delivered bytes and a partial state, never a
+    // verified full read, so no full-delivery badge can be shown for it.
     let reads = f.core.run_skill_reads(&run.id).unwrap();
-    assert!(
-        reads.is_empty(),
-        "a partial delivery must not get a verified full-read row: {reads:?}"
-    );
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].skill_name, "big-file");
+    assert_digest(&json!(reads[0].skill_revision), &delivered_digest);
+    assert_eq!(reads[0].observed_read_state, SkillReadState::PartialMcp);
 }
 
 #[tokio::test]

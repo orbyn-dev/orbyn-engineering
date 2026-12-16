@@ -365,6 +365,27 @@ impl RunManager {
         } else {
             "person"
         };
+        // Host-side instruction delivery for engines without documented native target
+        // instruction loading (Claude loads the checkout's own instructions). The block
+        // has its own budget, separate from optional skills discovery, and is never sent
+        // on a bare run kind such as /compact. The record below notes which files were
+        // included by Orbyn; provider confirmation stays unknown.
+        let mut injected_instructions = None;
+        if sent_kind != RunKind::Compact
+            && crate::project::instructions::delivery_for(driver.family().as_str())
+                == crate::project::instructions::InstructionDelivery::OrbynInjected
+        {
+            let discovery = crate::project::instructions::discover(&checkout, &scope_hints);
+            let injected = crate::project::instructions::render_injected(
+                &checkout,
+                &discovery,
+                crate::project::instructions::MAX_INJECTED_INSTRUCTION_BYTES,
+            );
+            if !injected.is_empty() {
+                context.push_str(&injected.block);
+            }
+            injected_instructions = Some(injected);
+        }
         super::super::context_sources::record_for_run(
             &self.store,
             &scope.run_id,
@@ -380,6 +401,7 @@ impl RunManager {
                 context: &context,
                 context_sent: sent_kind != RunKind::Compact,
                 skills: pin.as_deref(),
+                injected: injected_instructions.as_ref(),
                 explicit_skills,
             },
         )?;

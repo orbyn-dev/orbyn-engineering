@@ -32,7 +32,7 @@ function ProviderReadiness({ provider }: { provider: string }): JSX.Element | nu
         {failedLine ? <small className="readiness-error">{failedLine}</small> : null}
       </span>
       <span className="eh-gap-end">
-        {loading ? <span className="readiness-spin" aria-hidden="true" /> : null}
+        {loading ? <span className="readiness-spin spin" aria-hidden="true" /> : null}
         {loading ? <span className="sr-only">Rechecking…</span> : null}
         <NativeButton size="sm" busy={loading} onClick={refresh}>Recheck</NativeButton>
       </span>

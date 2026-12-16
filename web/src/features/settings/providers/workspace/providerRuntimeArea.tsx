@@ -64,6 +64,7 @@ function RepairView({ engine, record, models, callbacks }: {
   return (
     <>
       <SummaryStrip>
+        <span>Last good probe <b>{record.last_good_at ? formatProbeTime(record.last_good_at) : "None recorded"}</b></span>
         <span>Last attempt <b>{formatProbeTime(record.probed_at)}</b></span>
         {failing ? <span>Failing at <b>{failing}</b></span> : null}
         <span>Evidence <b>{evidenceText(record)}</b></span>
@@ -258,6 +259,7 @@ export function RuntimeArea(props: RuntimeAreaProps) {
         ["Profile", engine.instance_of ? (record?.profile ?? engine.id) : record?.runtime.source === "bundled" ? "Orbyn-owned ACP profile, preserved across upgrades" : "Default profile"],
         ["Runtime source", record ? runtimeSourceText(record) : "Not read yet"],
         ["Last probe", record ? `${formatProbeTime(record.probed_at)}${relativeFrom(record.probed_at) ? ` · ${relativeFrom(record.probed_at)}` : ""} · ${evidenceText(record)}` : "Not read yet"],
+        ["Last good probe", record ? (record.last_good_at ? `${formatProbeTime(record.last_good_at)}${relativeFrom(record.last_good_at) ? ` · ${relativeFrom(record.last_good_at)}` : ""}` : "None recorded (set only by a live probe with no failed stage)") : "Not read yet"],
         ["Auth", authText(engine, record)],
         ...(record?.runtime.path ? [["Executable", shortenHome(record.runtime.path)] as const] : []),
       ]} />

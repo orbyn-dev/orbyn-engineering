@@ -16,4 +16,20 @@ state: string, started_at: string, ended_at?: string | null, elapsed_secs?: bigi
  * The worker thread that reported the job. Absent for jobs reported on the selected thread;
  * jobs are never attached to a worker by matching their text.
  */
-worker_thread_id?: string | null, };
+worker_thread_id?: string | null, 
+/**
+ * The process exit code the provider reported, when it reported one.
+ */
+exit_code?: bigint | null, 
+/**
+ * The provider's failure reason, redacted and shortened; never raw output.
+ */
+failure_reason?: string | null, 
+/**
+ * Whether any output preview or log reference was recorded; false means unavailable, not empty.
+ */
+output_available?: boolean | null, 
+/**
+ * A redacted, shortened output tail for the row preview; opening the full log is on demand.
+ */
+output_tail?: string | null, };

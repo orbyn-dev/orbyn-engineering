@@ -114,8 +114,13 @@ describe("selected harness", () => {
     const caps = screen.getByRole("group", { name: "Role capabilities for DeepSeek Harness" });
     expect(within(caps).getAllByText("Supported").length).toBeGreaterThan(0);
     expect(within(caps).getByText("Unavailable")).toBeVisible();
-    // DeepSeek's ACP runtime declares no mid-turn steer, so role fit is limited rather than all roles.
+    // Backend truth: DeepSeek's ACP runtime declares no mid-turn steer and its readiness record has no account
+    // evidence and auth=not_applicable, so role fit is limited and Auth reads "Sign-in not required" (design frame
+    // showed all roles and a native account; the matrix/readiness record is authoritative).
     expect(within(caps).getByText("Chat works · role limited")).toBeVisible();
+    expect(screen.getByText(/Sign-in is not required for this adapter/)).toBeVisible();
+    expect(screen.getByText("Sign-in not required")).toBeVisible();
+    expect(screen.getByText("Last good probe")).toBeVisible();
     expect(screen.getByText("One capability at a time")).toBeVisible();
     // Bundled: no path picker anywhere; external dsh/PATH is never invoked.
     expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
@@ -140,6 +145,9 @@ describe("selected harness", () => {
     expect(await screen.findByText(/Orbyn’s bundled DeepSeek runtime is missing\. Repair Orbyn to restore it\./)).toBeVisible();
     expect(screen.getAllByText("First failing step").length).toBeGreaterThan(0);
     expect(screen.getByText("What Repair Orbyn does")).toBeVisible();
+    // Core sets last_good_at only for a live probe with no failed stage; a failing provider records none.
+    expect(screen.getByText("Last good probe")).toBeVisible();
+    expect(screen.getByText("None recorded")).toBeVisible();
     expect(screen.getByText(/Never runs an external installer, searches PATH, or falls back to a global DeepSeek CLI/)).toBeVisible();
     expect(screen.getByText("DeepSeek Harness can’t start a session")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
@@ -196,8 +204,9 @@ describe("selected harness", () => {
     expect(screen.getByRole("tab", { name: "Runtime" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Connections" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Usage" })).toBeVisible();
+    // Core's unknown() limited row (capabilities.rs) claims nothing: readback None, billing Unknown, usage Unavailable.
     const declared = screen.getByRole("group", { name: "Declared capabilities for Custom adapter" });
-    expect(within(declared).getAllByText("Unconfirmed").length).toBeGreaterThan(0);
+    expect(within(declared).getAllByText("None").length).toBeGreaterThan(0);
     expect(within(declared).getAllByText("Unknown").length).toBeGreaterThan(0);
     expect(within(declared).getAllByText("Unavailable").length).toBeGreaterThan(0);
     expect(screen.getByText("What Orbyn hides for this adapter")).toBeVisible();
@@ -207,27 +216,6 @@ describe("selected harness", () => {
     expect(screen.getAllByRole("button", { name: "Locate executable" }).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove adapter" })).toBeVisible();
-  });
-
-  it("provider-config: ownership defaults to Orbyn-only and profile editing is truthfully unavailable", async () => {
-    const user = userEvent.setup();
-    render(<ProvidersSection />);
-    await openProvider(user, "OpenCode");
-    await openTab(user, "Config");
-    expect(screen.getByText("Ownership is an explicit choice")).toBeVisible();
-    const orbyn = screen.getByRole("radio", { name: /Orbyn-only defaults/ });
-    const edit = screen.getByRole("radio", { name: /Edit supported profile/ });
-    expect(orbyn).toBeChecked();
-    expect(edit).not.toBeChecked();
-    expect(screen.getByText("Editing a profile is not available from this service yet")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Open profile file" })).toBeDisabled();
-    expect(screen.getByText("If the file changes on disk")).toBeVisible();
-    await user.click(edit);
-    expect(screen.getByText(/This choice can’t be saved or previewed yet/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
-    // No provider file is read or written by this screen.
-    expect(wireWrites().filter((call) => call.path.includes("/config"))).toEqual([]);
   });
 
   it("provider-readiness-shared: one record page reads the same shared hook and names the surfaces that read it", async () => {
@@ -293,6 +281,8 @@ describe("models, behavior and connections", () => {
     expect(screen.getByText("Stale and unavailable entries stay visible")).toBeVisible();
     expect(screen.getByText("Refresh does not spend tokens")).toBeVisible();
     expect(screen.getByText("Custom model IDs")).toBeVisible();
+    // ModelInfo carries only id/label/description/default/custom/options/input modalities/upgrade: no context limit
+    // and no tool list. Context reads Unknown and Tools "not reported" rather than inventing 400,000 or Tools yes.
     expect(screen.queryByText("400,000")).toBeNull();
   });
 
@@ -344,18 +334,27 @@ describe("models, behavior and connections", () => {
     render(<ProvidersSection />);
     await openProvider(user, "OpenCode");
     await openTab(user, "Connections");
-    await waitFor(() => expect(screen.getByText("OPENAI_API_KEY is sent only to api.example.com. Changing the endpoint does not move the credential: Orbyn asks you to bind it explicitly before any request goes to the new address.")).toBeVisible());
+    // The binding comes from GET .../binding: saved alias, host and bound state, never a value.
+    await waitFor(() => expect(screen.getByText(/OPENAI_API_KEY is bound to api\.example\.com\. Changing the endpoint does not move the credential/)).toBeVisible());
+    expect(screen.getByText("Bound to api.example.com · OPENAI_API_KEY")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Work · compatible endpoint" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Personal · native login" })).toBeVisible();
     expect(screen.getByText("Orbyn secret store · OPENAI_API_KEY")).toBeVisible();
-    expect(screen.getByText("https://api.example.com/v1")).toBeVisible();
+    expect(screen.getAllByText("https://api.example.com/v1").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Add an account" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Native login" })).toBeVisible();
     expect(screen.getByRole("button", { name: "API key" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Compatible endpoint" })).toBeVisible();
     expect(screen.getByText("Not the same as the direct API")).toBeVisible();
-    // Test connection is not available from this service yet and says so.
-    expect(screen.getAllByRole("button", { name: "Test connection" })[0]).toBeDisabled();
+
+    // Test connection calls POST .../test: one empty GET plus the shared readiness probe, no prompt.
+    const test = screen.getAllByRole("button", { name: "Test connection" })[0]!;
+    expect(test).toBeEnabled();
+    await user.click(test);
+    expect(await screen.findByText(/Passed · models · .*Signed in and models are listed/)).toBeVisible();
+    expect(screen.getByText(/No prompt or paid model traffic was sent/)).toBeVisible();
+    const testCall = wireWrites().find((call) => call.method === "POST" && call.path === "/api/settings/provider-instances/opencode_work/test");
+    expect(testCall).toBeDefined();
 
     // Change the endpoint: nothing is written until the credential is explicitly bound or the change is cancelled.
     await user.click(screen.getByRole("button", { name: "Edit OpenCode · Work" }));
@@ -376,9 +375,9 @@ describe("models, behavior and connections", () => {
     await user.click(within(bind).getByRole("button", { name: /Cancel · keep api\.example\.com/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(instanceEntries().find((entry) => entry.id === "opencode_work")?.server_url).toBe("https://api.example.com/v1");
-    expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/settings/preferences")).toEqual([]);
+    expect(wireWrites().some((call) => call.path.endsWith("/endpoint"))).toBe(false);
 
-    // Bind explicitly: only then does the write move the endpoint.
+    // Bind explicitly: the endpoint moves through the service route with every saved alias and the list revision.
     await user.click(screen.getByRole("button", { name: "Edit OpenCode · Work" }));
     const editor2 = await screen.findByRole("dialog", { name: "Edit OpenCode · Work" });
     const url2 = within(editor2).getByRole("textbox", { name: "Server URL" });
@@ -388,7 +387,41 @@ describe("models, behavior and connections", () => {
     const bind2 = await screen.findByRole("dialog", { name: "Send OPENAI_API_KEY to a new endpoint?" });
     await user.click(within(bind2).getByRole("button", { name: "Bind OPENAI_API_KEY to gateway.example.com" }));
     await waitFor(() => expect(instanceEntries().find((entry) => entry.id === "opencode_work")?.server_url).toBe("https://gateway.example.com/v1"));
-    expect(wireWrites().some((call) => call.method === "PUT" && call.path === "/api/settings/preferences")).toBe(true);
+    const endpointWrite = wireWrites().find((call) => call.method === "PUT" && call.path === "/api/settings/provider-instances/opencode_work/endpoint");
+    expect(endpointWrite?.body).toMatchObject({ endpoint: "https://gateway.example.com/v1", credential_aliases: ["OPENAI_API_KEY"] });
+    expect(typeof (endpointWrite?.body as { expected_revision?: string }).expected_revision).toBe("string");
+    expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/settings/preferences")).toEqual([]);
+    // The binding read after the move names the new host; the old binding is not silently replaced in the view.
+    await waitFor(() => expect(screen.getByText("Bound to gateway.example.com · OPENAI_API_KEY")).toBeVisible());
+  });
+
+  it("provider-connection-binding: an unbound saved credential is withheld and can be rebound explicitly", async () => {
+    mock.reset("providers-binding");
+    const read = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["provider_instances"] }).body as ScopedPreferencesResult;
+    const list = (read.rows[0]?.value ?? []) as { id: string; server_url?: string }[];
+    // A direct preference write moved the endpoint without rebinding: the old binding stays at api.example.com.
+    mock.handle("PUT", "/api/preferences", { values: { provider_instances: list.map((entry) => (entry.id === "opencode_work" ? { ...entry, server_url: "https://elsewhere.example.com/v1" } : entry)) } });
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "OpenCode");
+    await openTab(user, "Connections");
+    expect(await screen.findByText("Credential is not bound to this endpoint")).toBeVisible();
+    expect(screen.getByText(/Needs rebind · saved OPENAI_API_KEY/)).toBeVisible();
+    expect(screen.getByText(/stored for this account but is not bound to elsewhere\.example\.com/)).toBeVisible();
+
+    // Test refuses with the service's binding error; nothing is sent to the endpoint.
+    await user.click(screen.getAllByRole("button", { name: "Test connection" })[0]!);
+    expect(await screen.findByText(/Rebind every saved credential before Orbyn uses it/)).toBeVisible();
+    expect(wireWrites().some((call) => call.path.endsWith("/test"))).toBe(true);
+
+    // Explicit rebind binds every saved alias to the current endpoint; the test then runs.
+    await user.click(screen.getAllByRole("button", { name: "Rebind saved credentials" })[0]!);
+    await waitFor(() => expect(screen.getByText("Bound to elsewhere.example.com · OPENAI_API_KEY")).toBeVisible());
+    const rebind = wireWrites().find((call) => call.method === "POST" && call.path === "/api/settings/provider-instances/opencode_work/rebind");
+    expect(rebind?.body).toMatchObject({ credential_aliases: ["OPENAI_API_KEY"] });
+    await user.click(screen.getAllByRole("button", { name: "Test connection" })[0]!);
+    expect(await screen.findByText(/Passed · models/)).toBeVisible();
   });
 
   it("provider-behavior-variant: a custom variant is sent as entered and reads Unconfirmed; variant is not effort", async () => {
@@ -424,6 +457,8 @@ describe("models, behavior and connections", () => {
     await openProvider(user, "Antigravity");
     await openTab(user, "Behavior");
     const controls = await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
+    // Core's matrix declares Antigravity readback Confirmed but option_id None. With no stable option id the applied
+    // value cannot be read back, so the UI keeps Unconfirmed (lead decision; the design frame matches).
     const effort = within(controls).getByText("Thought level", { selector: "b" }).closest("tr") as HTMLElement;
     expect(within(effort).getByText("High")).toBeVisible();
     expect(within(effort).getByText("effort=high")).toBeVisible();

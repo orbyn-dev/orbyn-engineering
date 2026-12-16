@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import type { EngineControlMatrixEntry } from "../../../../generated/EngineControlMatrixEntry";
+import type { ProviderInstanceBinding } from "../../../../generated/ProviderInstanceBinding";
 import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 import type { ReadinessAction } from "../../../../generated/ReadinessAction";
 import type { ReadinessStage } from "../../../../generated/ReadinessStage";
@@ -301,6 +302,15 @@ export function useInstanceSecretKeys(id: string | null) {
     return () => controller.abort();
   }, [id]);
   return state;
+}
+
+/** The persisted endpoint binding and saved credential names for one connection; refetched when its endpoint changes. */
+export function useInstanceBinding(id: string | null, endpointKey: string) {
+  return useAsync<ProviderInstanceBinding>(
+    `provider-instance-binding:${id ?? "none"}:${endpointKey}`,
+    (signal) => api.providerInstanceBinding(id ?? "", signal),
+    { enabled: id !== null, fresh: true },
+  );
 }
 
 export const readinessActionText: Record<ReadinessAction, string> = {
