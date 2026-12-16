@@ -5,9 +5,7 @@
 
 use std::collections::HashSet;
 
-use orbyn_contracts::{
-    BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile,
-};
+use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
