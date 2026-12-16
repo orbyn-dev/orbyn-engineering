@@ -34,22 +34,19 @@ mod codex_auth;
 #[path = "threads/composer.rs"]
 mod composer;
 mod crew;
+mod crew_always_on;
 #[path = "crew_intel/crew_areas.rs"]
 mod crew_areas;
 #[path = "crew_intel/crew_backtest.rs"]
 mod crew_backtest;
 #[path = "crew_tasks/crew_board.rs"]
 mod crew_board;
+mod crew_briefing;
 #[path = "crew_intel/crew_capacity.rs"]
 mod crew_capacity;
 #[path = "crew_ops/crew_channel.rs"]
 mod crew_channel;
-mod crew_always_on;
-mod crew_briefing;
 mod crew_continuity;
-mod crew_maintenance;
-mod crew_reality;
-mod crew_workspaces;
 #[path = "crew_ops/crew_decisions.rs"]
 mod crew_decisions;
 #[cfg(debug_assertions)]
@@ -61,6 +58,7 @@ mod crew_escapes;
 mod crew_futures;
 #[path = "crew_intel/crew_lessons.rs"]
 mod crew_lessons;
+mod crew_maintenance;
 #[path = "crew_intel/crew_map.rs"]
 mod crew_map;
 #[path = "crew_intel/crew_oracle.rs"]
@@ -69,6 +67,8 @@ mod crew_oracle;
 mod crew_skill_proposals;
 #[path = "crew_tasks/crew_tasks.rs"]
 mod crew_tasks;
+mod crew_reality;
+mod crew_workspaces;
 #[path = "engines/cursor_auth.rs"]
 mod cursor_auth;
 #[path = "devices/devices.rs"]

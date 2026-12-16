@@ -16,7 +16,6 @@ pub(crate) use orbyn_crew::channel_wake;
 mod check_kinds;
 mod classes;
 pub mod continuity;
-pub mod workspaces;
 pub mod decisions;
 pub mod escapes;
 #[cfg(any(test, feature = "test-support"))]
@@ -39,6 +38,7 @@ mod start;
 mod task_lifecycle;
 mod verification;
 mod workspace;
+pub mod workspaces;
 
 pub use background::triggers;
 #[allow(unused_imports)]

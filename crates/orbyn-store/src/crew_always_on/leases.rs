@@ -9,8 +9,8 @@ use super::{
     AcquireLeaseParams, MAX_LEASES_PER_PROJECT, audit, check_trusted, check_trusted_conn, ts_gt,
     ts_lte,
 };
-use crate::error::Result;
 use crate::Store;
+use crate::error::Result;
 
 fn lease_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunnerLease> {
     Ok(RunnerLease {

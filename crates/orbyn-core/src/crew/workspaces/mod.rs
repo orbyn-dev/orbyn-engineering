@@ -343,7 +343,8 @@ impl Core {
             "person",
         )?;
         let (status, lease_id) =
-            self.crew.takeovers
+            self.crew
+                .takeovers
                 .take_control(&workspace_id, &viewer_id, now_ms());
         Ok(TakeControlResponse { status, lease_id })
     }
@@ -359,7 +360,8 @@ impl Core {
         self.workspaces_access(project_id)?;
         let workspace_id = validate_path_segment(workspace_id, "workspaceId")?;
         let existing = self.store.get_role_workspace(project_id, &workspace_id)?;
-        self.crew.takeovers
+        self.crew
+            .takeovers
             .verify_release_lease(&workspace_id, lease_id)?;
         if existing.status == RoleWorkspaceStatus::PausedForTakeover {
             let _ = self.store.update_role_workspace_status(
