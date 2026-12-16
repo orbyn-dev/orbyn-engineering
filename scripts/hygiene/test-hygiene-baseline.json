@@ -99,7 +99,7 @@
     "web/e2e/counterexamples/runner/runner-entry.ts": 6,
     "web/e2e/crew-held.spec.ts": 1,
     "web/e2e/real/chat-pin-throttled.spec.ts": 1,
-    "web/e2e/real/counterexamples/reviews-fixtures.spec.ts": 3,
+    "web/e2e/real/counterexamples/reviews-fixtures.spec.ts": 4,
     "web/e2e/real/counterexamples/reviews-identity.spec.ts": 7,
     "web/e2e/real/device-start-restart.spec.ts": 1,
     "web/e2e/real/device-tool-versions.spec.ts": 2,
