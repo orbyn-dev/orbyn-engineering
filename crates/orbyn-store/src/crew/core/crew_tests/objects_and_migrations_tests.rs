@@ -330,6 +330,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_decisions",
             "crew_deliveries",
             "crew_digest_claims",
+            "crew_direct_messages",
             "crew_escape_check_tasks",
             "crew_escape_checks",
             "crew_escape_events",
