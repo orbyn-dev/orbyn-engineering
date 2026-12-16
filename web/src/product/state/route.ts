@@ -105,6 +105,7 @@ export type Route =
   | { name: "memory"; projectId?: string }
   | { name: "gate" }
   | { name: "inspect" }
+  | { name: "plugins"; plugin?: string }
   | { name: "security-review"; reportId?: string; findingId?: string }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
   | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
@@ -225,6 +226,8 @@ export function routeHref(route: Route): string {
       return "#/gate";
     case "inspect":
       return "#/inspect";
+    case "plugins":
+      return route.plugin ? `#/plugins/${enc(route.plugin)}` : "#/plugins";
     case "security-review":
       if (route.reportId !== undefined && route.findingId !== undefined) {
         return `#/security-review/${enc(route.reportId)}/findings/${enc(route.findingId)}`;
@@ -370,6 +373,10 @@ export function parseRoute(hash: string): Route {
       return { name: "gate" };
     case "inspect":
       return { name: "inspect" };
+    case "plugins": {
+      const plugin = first?.trim();
+      return plugin ? { name: "plugins", plugin } : { name: "plugins" };
+    }
     case "security-review":
       if (first && second === "findings" && third) {
         return { name: "security-review", reportId: first, findingId: third };
