@@ -1,21 +1,95 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { EngineControlMatrixEntry } from "../../generated/EngineControlMatrixEntry";
 import type { ProviderReadiness } from "../../generated/ProviderReadiness";
 import type { ReadinessStep } from "../../generated/ReadinessStep";
 
-/** One shared record per engine and one in-flight read: every picker and Crew setup see the same answer. */
-const records = new Map<string, ProviderReadiness>();
-const pending = new Map<string, Promise<ProviderReadiness>>();
-/** Whether the in-flight read is a refresh probe; a second refresh joins it instead of superseding it. */
-const pendingRefresh = new Map<string, boolean>();
-const sequences = new Map<string, number>();
-// The sequence a shared in-flight read belongs to, so a second consumer joining it keeps the answer.
-const pendingSequences = new Map<string, number>();
+/** One shared record, one in-flight read and one error per engine: every picker, Settings view and Crew setup see the same answer. */
+interface EngineEntry {
+  readiness: ProviderReadiness | null;
+  loading: boolean;
+  error: string | null;
+  listeners: Set<() => void>;
+  pending: Promise<ProviderReadiness | null> | null;
+  pendingRefresh: boolean;
+  sequence: number;
+}
+
+const entries = new Map<string, EngineEntry>();
+/** Engines whose refresh was started in this task; another consumer asking together joins that one probe. */
+const forcedBatch = new Set<string>();
 let matrixPromise: Promise<EngineControlMatrixEntry[]> | null = null;
 
 function messageOf(cause: unknown): string {
   return cause instanceof Error && cause.message ? cause.message : "Couldn't read provider readiness.";
+}
+
+function entry(engine: string): EngineEntry {
+  let found = entries.get(engine);
+  if (!found) {
+    found = { readiness: null, loading: false, error: null, listeners: new Set(), pending: null, pendingRefresh: false, sequence: 0 };
+    entries.set(engine, found);
+  }
+  return found;
+}
+
+function publish(engine: string, patch: Partial<Pick<EngineEntry, "readiness" | "loading" | "error">>): void {
+  const target = entry(engine);
+  Object.assign(target, patch);
+  for (const listener of [...target.listeners]) listener();
+}
+
+/** One shared read. A newer read supersedes an older one; an older answer never commits to the shared record or error. */
+function startRead(engine: string, refreshProbe: boolean): Promise<ProviderReadiness | null> {
+  const target = entry(engine);
+  target.sequence += 1;
+  const sequence = target.sequence;
+  publish(engine, { loading: true, error: null });
+  const started: Promise<ProviderReadiness | null> = api.readiness(engine, undefined, refreshProbe).then(
+    (record) => {
+      if (target.sequence === sequence) publish(engine, { readiness: record, loading: false, error: null });
+      return record;
+    },
+    (cause) => {
+      if (target.sequence === sequence) publish(engine, { loading: false, error: messageOf(cause) });
+      return null;
+    },
+  ).finally(() => {
+    if (target.pending === started) {
+      target.pending = null;
+      target.pendingRefresh = false;
+    }
+  });
+  target.pending = started;
+  target.pendingRefresh = refreshProbe;
+  return started;
+}
+
+function markForced(engine: string): void {
+  if (forcedBatch.has(engine)) return;
+  forcedBatch.add(engine);
+  // Cleared after the synchronous effect flush, so a Recheck all (or a row and its card) asks once per engine.
+  queueMicrotask(() => forcedBatch.delete(engine));
+}
+
+/** Ask for a fresh probe. Consumers asking in the same task share it; a newer task supersedes any probe in flight. */
+function requestRefresh(engine: string): Promise<ProviderReadiness | null> {
+  const target = entry(engine);
+  if (forcedBatch.has(engine) && target.pending && target.pendingRefresh) return target.pending;
+  markForced(engine);
+  return startRead(engine, true);
+}
+
+/** A manual Recheck for one provider: always issue a fresh probe, superseding any probe that started before the click. */
+export function refreshEngineReadiness(engine: string): Promise<ProviderReadiness | null> {
+  markForced(engine);
+  return startRead(engine, true);
+}
+
+function ensureLoaded(engine: string): void {
+  const target = entry(engine);
+  if (target.pending || target.loading) return;
+  void startRead(engine, false);
 }
 
 export interface EngineReadinessState {
@@ -26,98 +100,27 @@ export interface EngineReadinessState {
 }
 
 /**
- * The shared readiness record for one engine. A second read joins the in-flight one, a cached record
- * answers at once, and an answer for an older request is discarded when a newer one started. A
- * refresh asks the service for a fresh probe (`?refresh=true`) and still keeps the last record visible
- * while it runs.
+ * The shared readiness state for one engine. Every mounted consumer subscribes to the same record, loading flag and
+ * error: a refresh started by one view (or `refreshEngineReadiness` for a setup card) updates all of them. A second
+ * consumer mounting while a read is in flight joins it, and a cached record stays visible while a fresh probe runs.
  */
 export function useEngineReadiness(engine: string | null): EngineReadinessState {
-  const [readiness, setReadiness] = useState<ProviderReadiness | null>(() => (engine ? records.get(engine) ?? null : null));
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const force = useRef(false);
+  const [, setRevision] = useState(0);
   useEffect(() => {
-    if (!engine) {
-      setReadiness(null);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    const cached = records.get(engine);
-    if (cached) setReadiness(cached);
-    let active = true;
-    const wantRefresh = force.current;
-    force.current = false;
-    setLoading(true);
-    // Consumers that join the same in-flight read share its request id; only starting a newer read
-    // (such as a refresh of a non-refresh read) makes an older answer stale. A second view asking for the
-    // same refresh joins the refresh already in flight, so both settle on the fresh record (a row and its
-    // setup card ask together, and the shared record stays one probe).
-    let read = pending.get(engine);
-    let sequence = pendingSequences.get(engine) ?? sequences.get(engine) ?? 0;
-    if (!read || (wantRefresh && !pendingRefresh.get(engine))) {
-      sequence = (sequences.get(engine) ?? 0) + 1;
-      sequences.set(engine, sequence);
-      const started = api.readiness(engine, undefined, wantRefresh).then((record) => {
-        // A superseded read never replaces the shared record; only the current sequence writes the cache.
-        if (sequences.get(engine) === sequence) records.set(engine, record);
-        return record;
-      });
-      read = started;
-      pending.set(engine, started);
-      pendingSequences.set(engine, sequence);
-      pendingRefresh.set(engine, wantRefresh);
-      void started.finally(() => {
-        if (pending.get(engine) === started) {
-          pending.delete(engine);
-          pendingSequences.delete(engine);
-          pendingRefresh.delete(engine);
-        }
-      }).catch(() => undefined);
-    }
-    // A read superseded by a newer one (for example a refresh that started while a mount read was in flight) follows
-    // the newer read instead of settling on a stale answer or staying busy forever.
-    const followLatest = (): void => {
-      const latest = pending.get(engine);
-      if (!latest) {
-        const known = records.get(engine);
-        if (known) { setReadiness(known); setError(null); }
-        setLoading(false);
-        return;
-      }
-      const latestSequence = pendingSequences.get(engine) ?? sequences.get(engine) ?? 0;
-      void latest.then((fresh) => {
-        if (!active) return;
-        if (sequences.get(engine) === latestSequence) { setReadiness(fresh); setError(null); setLoading(false); }
-        else followLatest();
-      }, (cause) => {
-        if (!active) return;
-        if (sequences.get(engine) === latestSequence) { setError(messageOf(cause)); setLoading(false); }
-        else followLatest();
-      });
-    };
-    read.then((record) => {
-      if (!active) return;
-      if (sequences.get(engine) !== sequence) { followLatest(); return; }
-      setReadiness(record);
-      setError(null);
-      setLoading(false);
-    }).catch((cause) => {
-      if (!active) return;
-      if (sequences.get(engine) !== sequence) { followLatest(); return; }
-      setError(messageOf(cause));
-      setLoading(false);
-    });
-    return () => { active = false; };
-  }, [engine, tick]);
-  const refresh = useCallback(() => {
-    force.current = true;
-    setTick((value) => value + 1);
-  }, []);
-  return { readiness, loading, error, refresh };
+    if (!engine) return;
+    const target = entry(engine);
+    const bump = () => setRevision((value) => value + 1);
+    target.listeners.add(bump);
+    ensureLoaded(engine);
+    // Pick up a load or record published between this render and the subscription.
+    bump();
+    return () => { target.listeners.delete(bump); };
+  }, [engine]);
+  const refresh = useCallback(() => { if (engine) void requestRefresh(engine); }, [engine]);
+  if (!engine) return { readiness: null, loading: false, error: null, refresh };
+  const target = entry(engine);
+  return { readiness: target.readiness, loading: target.loading, error: target.error, refresh };
 }
-
 export interface EngineCapabilitiesState {
   entry: EngineControlMatrixEntry | null;
   loading: boolean;
