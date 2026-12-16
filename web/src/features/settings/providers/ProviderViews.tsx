@@ -16,7 +16,7 @@ export function BackBar({ title, onBack, children }: { title: string; onBack(): 
   return (
     <div className="set-back">
       <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
-      <h2 className="set-back-title">{title}</h2>
+      <h2 className="set-back-title" tabIndex={-1}>{title}</h2>
       {children ? <span className="set-back-end">{children}</span> : null}
     </div>
   );
