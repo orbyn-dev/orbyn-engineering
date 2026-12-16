@@ -9,4 +9,9 @@ import type { SessionWorker } from "./SessionWorker";
  * One thread-scoped session view. Sections are independent lists; counts are never summed across
  * them. Absent sections are empty.
  */
-export type ThreadSessionView = { thread_id: string, project_id: string, generated_at: string, environment: SessionEnvironment, workers: Array<SessionWorker>, shared_tasks: Array<SessionTask>, background_jobs: Array<SessionJob>, notices: Array<SessionNotice>, };
+export type ThreadSessionView = { thread_id: string, project_id: string, generated_at: string, environment: SessionEnvironment, 
+/**
+ * The approved goal's plan-level acceptance text, when a goal exists. Steps carry no
+ * per-step acceptance today; `SessionTask::acceptance_checks` lists configured check commands.
+ */
+goal_acceptance?: string | null, workers: Array<SessionWorker>, shared_tasks: Array<SessionTask>, background_jobs: Array<SessionJob>, notices: Array<SessionNotice>, };

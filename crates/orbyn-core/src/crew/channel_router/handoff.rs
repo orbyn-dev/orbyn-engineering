@@ -118,6 +118,7 @@ impl DirectCaller {
             task_id: task.to_owned(),
             sender_bot_id: self.sender,
             recipient_bot_id: self.recipient,
+            attempt_id: Some(task.to_owned()),
         })
     }
 }
