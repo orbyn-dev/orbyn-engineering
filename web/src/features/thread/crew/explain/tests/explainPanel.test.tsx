@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { JsonValue, WireThreadEvent } from "../../../../../api/types";
 import type { SessionContext } from "../../../../../generated/SessionContext";
+import type { SessionQuestion } from "../../../../../generated/SessionQuestion";
 import type { ThreadItem } from "../../../../../product/timeline/types";
 import { ExplainPanel } from "../ExplainPanel";
 
@@ -33,7 +34,7 @@ const evidence: WireThreadEvent[] = [
   custom(12, "context.compacted", { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 }, at(10, 27, 38)),
 ];
 
-function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEvent[]; live: boolean; trusted: boolean; sessionContext: SessionContext | null }> = {}) {
+function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEvent[]; live: boolean; trusted: boolean; sessionContext: SessionContext | null; questions: SessionQuestion[] | null }> = {}) {
   return render(
     <ExplainPanel
       botName="U2 · Builder"
@@ -45,6 +46,7 @@ function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEv
       trusted={over.trusted ?? true}
       workerThreadId="w2"
       sessionContext={over.sessionContext ?? null}
+      questions={over.questions ?? null}
     />,
   );
 }
@@ -240,5 +242,69 @@ describe("ExplainPanel", () => {
     expect(within(panel).getByText(/Run context not sent \(bare run kind\)/)).toBeInTheDocument();
     expect(within(panel).getByText("Orbyn context")).toBeInTheDocument();
     expect(within(panel).getByText(/This run kind reaches the engine bare/)).toBeInTheDocument();
+  });
+
+  it("shows recorded engine questions in a Questions tab with advertised choices only and a secret prompt without an answer", async () => {
+    const user = userEvent.setup();
+    setup({
+      questions: [
+        {
+          id: "q-1", thread_id: "w2", worker_thread_id: "w2", task_id: "T1", state: "pending",
+          asked_at: at(10, 10), decided_at: null, answer_option_labels: [],
+          prompts: [{ header: "Command approval", question: "Run cargo test -p orbyn-core approval?", options: ["Allow once", "Deny"], multi_select: false, allow_other: true, secret: false }],
+        },
+        {
+          id: "q-2", thread_id: "w2", worker_thread_id: "w2", task_id: null, state: "answered",
+          asked_at: at(10, 12), decided_at: at(10, 14), answer_option_labels: ["Allow once"],
+          prompts: [{ header: "Scope", question: "Which keyboard checks should run?", options: ["Focus trap", "Narrow layout"], multi_select: true, allow_other: false, secret: false }],
+        },
+        {
+          id: "q-3", thread_id: "w2", worker_thread_id: "w2", task_id: null, state: "answered",
+          asked_at: at(10, 16), decided_at: at(10, 18), answer_option_labels: [],
+          prompts: [{ header: "Sign-in", question: "Enter the staging passcode", options: [], multi_select: false, allow_other: false, secret: true }],
+        },
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    expect(screen.getByRole("button", { name: /Explain execution/ })).toHaveTextContent("3 questions");
+    await user.click(screen.getByRole("tab", { name: "Questions" }));
+    const panel = screen.getByRole("tabpanel", { name: "Questions" });
+    expect(within(panel).getByText("Command approval")).toBeInTheDocument();
+    expect(within(panel).getByText("Run cargo test -p orbyn-core approval?")).toBeInTheDocument();
+    expect(within(panel).getByText("Allow once")).toBeInTheDocument();
+    expect(within(panel).getByText("Pending")).toBeInTheDocument();
+    expect(within(panel).getByText("Awaiting answer.")).toBeInTheDocument();
+    expect(within(panel).getByText("Other allowed")).toBeInTheDocument();
+    expect(within(panel).getByText("Multi-select")).toBeInTheDocument();
+    expect(within(panel).getByText("Recorded choice: Allow once.")).toBeInTheDocument();
+    expect(within(panel).getByText(/typed free text is never shown/)).toBeInTheDocument();
+    expect(within(panel).getByText("Secret · answer never shown")).toBeInTheDocument();
+    expect(within(panel).getByText("Answered · secret prompt; the answer value is masked and never shown.")).toBeInTheDocument();
+    expect(within(panel).queryByText("staging passcode")).toBeNull();
+    expect(within(panel).getAllByText("Worker thread w2").length).toBeGreaterThan(0);
+    expect(within(panel).getByText("Task T1")).toBeInTheDocument();
+    expect(within(panel).getByText(/injected context, retries and tool output are never treated as questions/)).toBeInTheDocument();
+    expect(within(panel).getByText("3 · 1 pending · 2 answered")).toBeInTheDocument();
+  });
+
+  it("keeps the Questions tab truthful when the session view has not reported rows", async () => {
+    const user = userEvent.setup();
+    setup({ questions: null });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    expect(screen.getByRole("button", { name: /Explain execution/ })).not.toHaveTextContent("question");
+    await user.click(screen.getByRole("tab", { name: "Questions" }));
+    const panel = screen.getByRole("tabpanel", { name: "Questions" });
+    expect(within(panel).getByText("Questions unavailable.")).toBeInTheDocument();
+    expect(within(panel).getByText(/A missing row is never treated as no question/)).toBeInTheDocument();
+  });
+
+  it("says no recorded questions on this worker when the session view reports an empty list", async () => {
+    const user = userEvent.setup();
+    setup({ questions: [] });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    await user.click(screen.getByRole("tab", { name: "Questions" }));
+    const panel = screen.getByRole("tabpanel", { name: "Questions" });
+    expect(within(panel).getByText("No recorded engine questions")).toBeInTheDocument();
+    expect(within(panel).getByText(/none are attributed to this worker by guessing/)).toBeInTheDocument();
   });
 });
