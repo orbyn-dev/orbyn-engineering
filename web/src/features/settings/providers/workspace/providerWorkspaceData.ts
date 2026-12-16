@@ -1,15 +1,15 @@
 /** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists, usage and formatted facts. */
 import { useEffect, useRef, useState } from "react";
-import type { EngineModels, EngineStatus } from "../../../api/types";
-import type { EngineControlMatrixEntry } from "../../../generated/EngineControlMatrixEntry";
-import type { ProviderReadiness } from "../../../generated/ProviderReadiness";
-import type { ReadinessAction } from "../../../generated/ReadinessAction";
-import type { ReadinessStage } from "../../../generated/ReadinessStage";
-import type { ReadinessStep } from "../../../generated/ReadinessStep";
-import { useAsync } from "../../../lib/useAsync";
-import { effortOption } from "../../../product/state/modelStore";
-import { sessionUnverified, useEngineCapabilities, useEngineReadiness } from "../../../product/engines/readiness";
-import { api } from "../api";
+import type { EngineModels, EngineStatus } from "../../../../api/types";
+import type { EngineControlMatrixEntry } from "../../../../generated/EngineControlMatrixEntry";
+import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
+import type { ReadinessAction } from "../../../../generated/ReadinessAction";
+import type { ReadinessStage } from "../../../../generated/ReadinessStage";
+import type { ReadinessStep } from "../../../../generated/ReadinessStep";
+import { useAsync } from "../../../../lib/useAsync";
+import { effortOption } from "../../../../product/state/modelStore";
+import { sessionUnverified, useEngineCapabilities, useEngineReadiness } from "../../../../product/engines/readiness";
+import { api } from "../../api";
 
 export type ReadinessRecord = ProviderReadiness;
 export type MatrixEntry = EngineControlMatrixEntry;

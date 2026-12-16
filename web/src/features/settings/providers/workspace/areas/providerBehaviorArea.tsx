@@ -1,15 +1,15 @@
 /** Settings → Providers → Behavior: requested/sent/confirmed readback, Default vs Off, variants, prompt modifiers and per-model exclusions (frames provider-behavior, provider-behavior-variant, provider-antigravity-behavior, provider-claude, provider-pi). */
 import { useState } from "react";
-import type { EngineStatus, ModelInfo, ModelOption } from "../../../api/types";
-import type { ModelSelection } from "../../../generated/ModelSelection";
-import type { ProviderInstanceRecord } from "./providerInstanceData";
-import { effortOption, useEngineModels } from "../../../product/state/modelStore";
-import { useEngineCapabilities } from "../../../product/engines/readiness";
-import { NativeButton } from "../../../ui/native";
-import { Callout, Facts, SummaryStrip, TonePill } from "./providerReadinessUi";
+import type { EngineStatus, ModelInfo, ModelOption } from "../../../../../api/types";
+import type { ModelSelection } from "../../../../../generated/ModelSelection";
+import type { ProviderInstanceRecord } from "../../providerInstanceData";
+import { effortOption, useEngineModels } from "../../../../../product/state/modelStore";
+import { useEngineCapabilities } from "../../../../../product/engines/readiness";
+import { NativeButton } from "../../../../../ui/native";
+import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import {
   authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys, type MatrixEntry, type ReadinessRecord, type StatusTone,
-} from "./providerWorkspaceData";
+} from "../providerWorkspaceData";
 
 export interface BehaviorAreaProps {
   engine: EngineStatus;

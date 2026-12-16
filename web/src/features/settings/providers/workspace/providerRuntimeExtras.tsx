@@ -1,19 +1,19 @@
 /** Mature runtime controls kept beside the readiness view: install/update, engine host, native sessions, Code Mode, feedback and removal. */
 import { useState } from "react";
-import type { EngineStatus } from "../../../api/types";
-import { useWorkspace } from "../../../product/state/workspace";
-import { ConfirmDialog } from "../../../ui/Dialog";
-import { NativeButton } from "../../../ui/native";
-import { CodeModeSetting } from "../../codemode";
-import { api, ApiFailure } from "../api";
-import { EngineHostCard } from "../engineHost/HostCard";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { NativeSessions } from "../maintenance/NativeSessions";
+import type { EngineStatus } from "../../../../api/types";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { ConfirmDialog } from "../../../../ui/Dialog";
+import { NativeButton } from "../../../../ui/native";
+import { CodeModeSetting } from "../../../codemode";
+import { api, ApiFailure } from "../../api";
+import { EngineHostCard } from "../../engineHost/HostCard";
+import { SettingGroup, SettingRow } from "../../rows/SettingRow";
+import { NativeSessions } from "../../maintenance/NativeSessions";
 import { familyOf } from "./providerWorkspaceData";
-import { CursorCard } from "./cursor/CursorCard";
-import { InstallBanner, InstallBody, InstallLog, useInstallView, VendorInstall } from "./InstallPanel";
-import { FeedbackAction, hasFeedback } from "./ProviderParts";
-import type { InstanceStore } from "./ProviderInstances";
+import { CursorCard } from "../cursor/CursorCard";
+import { InstallBanner, InstallBody, InstallLog, useInstallView, VendorInstall } from "../InstallPanel";
+import { FeedbackAction, hasFeedback } from "../ProviderParts";
+import type { InstanceStore } from "../ProviderInstances";
 
 export interface RuntimeExtrasProps {
   engine: EngineStatus;

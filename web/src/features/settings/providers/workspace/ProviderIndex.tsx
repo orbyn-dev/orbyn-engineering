@@ -1,18 +1,18 @@
 /** Settings → Providers index (frame providers-index): six priority harnesses, the truthful limited adapter and other providers. */
 import { Plus, RefreshCw } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { EngineModels, EngineStatus } from "../../../api/types";
-import type { ProviderEntry } from "../../../generated/ProviderEntry";
-import type { ProviderList } from "../../../generated/ProviderList";
-import { useEngineModels } from "../../../product/state/modelStore";
-import { NativeButton, ToggleSwitch } from "../../../ui/native";
-import { useProvidersInUse } from "./ProviderTable";
+import type { EngineModels, EngineStatus } from "../../../../api/types";
+import type { ProviderEntry } from "../../../../generated/ProviderEntry";
+import type { ProviderList } from "../../../../generated/ProviderList";
+import { useEngineModels } from "../../../../product/state/modelStore";
+import { NativeButton, ToggleSwitch } from "../../../../ui/native";
+import { useProvidersInUse } from "../ProviderTable";
 import {
   PRIORITY_PROVIDERS, authText, baseEngineFor, defaultModelSummary, familyOf, instancesOf, isCustomAdapter, priorityFamilyOf,
   readinessStatus, shortenHome, useReadiness,
 } from "./providerWorkspaceData";
 import { Callout, Mark, TonePill } from "./providerReadinessUi";
-import type { ProviderInstanceRecord } from "./providerInstanceData";
+import type { ProviderInstanceRecord } from "../providerInstanceData";
 
 type Openable = { onOpen(id: string): void };
 

@@ -1,7 +1,7 @@
 import * as fixtures from "../fixtures.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
-import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providerWorkspace.ts";
+import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providers/providerWorkspace.ts";
 import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan } from "../sessionPlans.ts";
 import type { MockContext } from "./state.ts";

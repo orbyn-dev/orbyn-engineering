@@ -4,19 +4,19 @@
  * five ordered stages, first failing step, role capabilities, recovery actions and runtime evidence.
  * Never shipped; production reads GET /api/engines/capabilities and GET /api/engines/{id}/readiness.
  */
-import type { EngineModels, EngineStatus, JsonValue, ModelInfo, ModelOption, Wired } from "../src/api/types.ts";
-import type { ModelOptionValue } from "../src/generated/ModelOptionValue.ts";
-import type { EngineControlMatrix } from "../src/generated/EngineControlMatrix.ts";
-import type { EngineControlMatrixEntry } from "../src/generated/EngineControlMatrixEntry.ts";
-import type { ProviderReadiness } from "../src/generated/ProviderReadiness.ts";
-import type { ReadinessAction } from "../src/generated/ReadinessAction.ts";
-import type { ReadinessRoleCapabilities } from "../src/generated/ReadinessRoleCapabilities.ts";
-import type { ReadinessRuntime } from "../src/generated/ReadinessRuntime.ts";
-import type { ReadinessStage } from "../src/generated/ReadinessStage.ts";
-import type { ReadinessStageStatus } from "../src/generated/ReadinessStageStatus.ts";
-import type { ReadinessStep } from "../src/generated/ReadinessStep.ts";
-import type { ReasoningControl } from "../src/generated/ReasoningControl.ts";
-import { iso } from "./fixtures/core.ts";
+import type { EngineModels, EngineStatus, JsonValue, ModelInfo, ModelOption, Wired } from "../../src/api/types.ts";
+import type { ModelOptionValue } from "../../src/generated/ModelOptionValue.ts";
+import type { EngineControlMatrix } from "../../src/generated/EngineControlMatrix.ts";
+import type { EngineControlMatrixEntry } from "../../src/generated/EngineControlMatrixEntry.ts";
+import type { ProviderReadiness } from "../../src/generated/ProviderReadiness.ts";
+import type { ReadinessAction } from "../../src/generated/ReadinessAction.ts";
+import type { ReadinessRoleCapabilities } from "../../src/generated/ReadinessRoleCapabilities.ts";
+import type { ReadinessRuntime } from "../../src/generated/ReadinessRuntime.ts";
+import type { ReadinessStage } from "../../src/generated/ReadinessStage.ts";
+import type { ReadinessStageStatus } from "../../src/generated/ReadinessStageStatus.ts";
+import type { ReadinessStep } from "../../src/generated/ReadinessStep.ts";
+import type { ReasoningControl } from "../../src/generated/ReasoningControl.ts";
+import { iso } from "../fixtures/core.ts";
 
 const caps = (over: Partial<EngineStatus["capabilities"]> = {}): EngineStatus["capabilities"] => ({
   streaming: true,

@@ -1,10 +1,10 @@
 /** Readiness, capability and layout atoms shared by every Settings → Providers area (frames providers-index, provider-*, provider-readiness-*). */
 import { Check, Minus, X } from "lucide-react";
 import type { ReactNode } from "react";
-import type { EngineModels, EngineStatus } from "../../../api/types";
-import type { ReadinessStage } from "../../../generated/ReadinessStage";
-import type { ReadinessStep } from "../../../generated/ReadinessStep";
-import { StatusPill, type StatusPillTone } from "../../../ui/native";
+import type { EngineModels, EngineStatus } from "../../../../api/types";
+import type { ReadinessStage } from "../../../../generated/ReadinessStage";
+import type { ReadinessStep } from "../../../../generated/ReadinessStep";
+import { StatusPill, type StatusPillTone } from "../../../../ui/native";
 import {
   STEP_LABELS, providerInitials, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";

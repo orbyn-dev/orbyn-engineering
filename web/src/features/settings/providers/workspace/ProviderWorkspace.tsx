@@ -1,9 +1,9 @@
 /** Settings → Providers workspace: left provider navigation, index, selected harness and the shared readiness pages (frames providers-index, provider-*, provider-readiness-states, provider-readiness-shared). */
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { EngineStatus } from "../../../api/types";
-import type { ProviderList } from "../../../generated/ProviderList";
-import { useWorkspace } from "../../../product/state/workspace";
-import { NativeButton } from "../../../ui/native";
+import type { EngineStatus } from "../../../../api/types";
+import type { ProviderList } from "../../../../generated/ProviderList";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { NativeButton } from "../../../../ui/native";
 import { ProviderIndex } from "./ProviderIndex";
 import { ProviderPage } from "./ProviderPage";
 import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadinessUi";
@@ -11,9 +11,10 @@ import {
   PRIORITY_PROVIDERS, STEP_LABELS, baseEngineFor, displayedActions, formatProbeTime, isCustomAdapter, readinessStagePlan,
   readinessStatus, shortenHome, stageOf, useEngineCapabilities, useReadiness, type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
-import type { ProviderInstanceRecord } from "./providerInstanceData";
-import type { InstanceStore } from "./ProviderInstances";
+import type { ProviderInstanceRecord } from "../providerInstanceData";
+import type { InstanceStore } from "../ProviderInstances";
 import "./providerWorkspace.css";
+import "./providerAreas.css";
 
 export interface ProviderWorkspaceProps {
   engines: readonly EngineStatus[];

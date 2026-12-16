@@ -1,24 +1,24 @@
 /** Settings → Providers → Connections: accounts, endpoints, credential binding, sign-in panels and add-account methods (frames provider-opencode, provider-connection-binding, provider-claude, provider-codex). */
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { EngineStatus } from "../../../api/types";
-import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { useEngineModels } from "../../../product/state/modelStore";
-import { CopyCommand } from "../../../ui/controls";
-import { ConfirmDialog } from "../../../ui/Dialog";
-import { NativeButton, ToggleSwitch } from "../../../ui/native";
-import { ApiFailure } from "../api";
-import { AntigravityCard } from "./antigravity/AntigravityCard";
-import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
-import { ClaudeRouterTokenRow } from "./claude/ClaudeRouterTokenRow";
-import { ClaudeSignInPanel } from "./claude/ClaudeSignInPanel";
-import { CodexCard } from "./codex/CodexCard";
-import { KeyStorageRow } from "../engineHost/KeyStorage";
-import { useProvidersInUse } from "./ProviderTable";
-import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadinessUi";
-import { defaultModelSummary, familyOf, shortenHome, useInstanceSecretKeys } from "./providerWorkspaceData";
-import type { ProviderInstanceRecord } from "./providerInstanceData";
-import type { InstanceStore } from "./ProviderInstances";
+import type { EngineStatus } from "../../../../../api/types";
+import { useUi } from "../../../../../product/state/ui";
+import { useWorkspace } from "../../../../../product/state/workspace";
+import { useEngineModels } from "../../../../../product/state/modelStore";
+import { CopyCommand } from "../../../../../ui/controls";
+import { ConfirmDialog } from "../../../../../ui/Dialog";
+import { NativeButton, ToggleSwitch } from "../../../../../ui/native";
+import { ApiFailure } from "../../../api";
+import { AntigravityCard } from "../../antigravity/AntigravityCard";
+import { ClaudePathBanner, ClaudePathSettings } from "../../ClaudePath";
+import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
+import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
+import { CodexCard } from "../../codex/CodexCard";
+import { KeyStorageRow } from "../../../engineHost/KeyStorage";
+import { useProvidersInUse } from "../../ProviderTable";
+import { Callout, Facts, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
+import { defaultModelSummary, familyOf, shortenHome, useInstanceSecretKeys } from "../providerWorkspaceData";
+import type { ProviderInstanceRecord } from "../../providerInstanceData";
+import type { InstanceStore } from "../../ProviderInstances";
 
 export interface ConnectionsAreaProps {
   engine: EngineStatus;

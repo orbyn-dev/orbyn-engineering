@@ -1,31 +1,31 @@
 /** One selected harness: header, tabs, area content and the repair/locate/remove dialogs (frames provider-*). */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { useAppUpdateOrbyn } from "../../enginehost";
-import { EngineHostBanner } from "../engineHost/HostCard";
-import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
-import { NativeButton } from "../../../ui/native";
-import type { EngineStatus } from "../../../api/types";
-import { useEngineCapabilities } from "../../../product/engines/readiness";
-import { useEngineModels, useModelStore } from "../../../product/state/modelStore";
-import { navigate } from "../../../product/state/route";
-import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { api } from "../api";
-import { BehaviorArea } from "./providerBehaviorArea";
-import { ConfigArea } from "./providerConfigArea";
-import { ConnectionsArea } from "./providerConnectionsArea";
-import { ModelsArea } from "./providerModelsArea";
+import { useAppUpdateOrbyn } from "../../../enginehost";
+import { EngineHostBanner } from "../../engineHost/HostCard";
+import { ConfirmDialog, Dialog } from "../../../../ui/Dialog";
+import { NativeButton } from "../../../../ui/native";
+import type { EngineStatus } from "../../../../api/types";
+import { useEngineCapabilities } from "../../../../product/engines/readiness";
+import { useEngineModels, useModelStore } from "../../../../product/state/modelStore";
+import { navigate } from "../../../../product/state/route";
+import { useUi } from "../../../../product/state/ui";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { api } from "../../api";
+import { BehaviorArea } from "./areas/providerBehaviorArea";
+import { ConfigArea } from "./areas/providerConfigArea";
+import { ConnectionsArea } from "./areas/providerConnectionsArea";
+import { ModelsArea } from "./areas/providerModelsArea";
 import { RuntimeArea } from "./providerRuntimeArea";
 import { RuntimeExtras } from "./providerRuntimeExtras";
-import { UsageArea } from "./providerUsageArea";
+import { UsageArea } from "./areas/providerUsageArea";
 import { TonePill } from "./providerReadinessUi";
 import {
   LIMITED_TABS, PROVIDER_TABS, STEP_LABELS, displayedActions, familyOf, isCustomAdapter, providerInitials,
   readinessStatus, readinessStagePlan, shortenHome, useProviderUsage, useReadiness,
   type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
-import type { ProviderInstanceRecord } from "./providerInstanceData";
-import type { InstanceStore } from "./ProviderInstances";
+import type { ProviderInstanceRecord } from "../providerInstanceData";
+import type { InstanceStore } from "../ProviderInstances";
 
 const AREA_TITLE: Record<ProviderTab, string> = {
   Runtime: "", Connections: "Connections", Models: "Models", Behavior: "Behavior", Config: "Config ownership", Usage: "Usage",

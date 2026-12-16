@@ -16,7 +16,7 @@ import { AcpRegistryView } from "./AcpRegistry";
 import { AddProviderView } from "./AddEngineView";
 import { HistoryImportView } from "./ProviderViews";
 import { ProviderListActions, useProviderList } from "./ProviderTable";
-import { ProviderWorkspace } from "./ProviderWorkspace";
+import { ProviderWorkspace } from "./workspace/ProviderWorkspace";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
