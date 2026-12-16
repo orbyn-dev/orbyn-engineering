@@ -230,3 +230,17 @@ describe("Round-17 fixture: F5 plan restore sequence and W3 crash-loop held stat
     expect(normal.shared_tasks[0]?.state).toBe("completed");
   });
 });
+
+
+describe("Round-18 QA gap: worker tool-groups", () => {
+  it("answers the worker thread's tool-groups read with an honest empty trusted-group list, not a 404", () => {
+    api.reset("crew-goals");
+    const answer = api.handle("GET", "/api/crew/threads/w-trace-replay-1/tool-groups");
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ thread_id: "w-trace-replay-1", groups: [] });
+    api.reset("crew");
+    expect(api.handle("GET", "/api/crew/threads/w-resume-trace-1/tool-groups").status).toBe(200);
+    api.reset("default");
+    expect(api.handle("GET", "/api/crew/threads/w-trace-replay-1/tool-groups").status).toBe(404);
+  });
+});

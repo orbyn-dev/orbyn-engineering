@@ -4,6 +4,7 @@
 import type { AutopilotDigestClaim } from "../../src/generated/AutopilotDigestClaim.ts";
 import type { NeedsYouItem } from "../../src/generated/NeedsYouItem.ts";
 import type { NeedsYouNotified } from "../../src/generated/NeedsYouNotified.ts";
+import type { ThreadToolGroups } from "../../src/generated/ThreadToolGroups.ts";
 import type { NeedsYouRef } from "../../src/generated/NeedsYouRef.ts";
 import type { MockResponse } from "../api.ts";
 import type { createNeedsYouMock } from "../needsyou.ts";
@@ -34,6 +35,15 @@ export function createCrewNotifyMock(needsYou: ReturnType<typeof createNeedsYouM
           thread_id: "t-interrupted",
         };
         return { status: 200, body: { items: [item], count: 1 } };
+      }
+      // Round-18 QA gap: Explain Tool calls reads trusted Code Mode parent groups for the worker
+      // thread. This mock records no Code Mode parent call for w-trace-replay-1, so the honest
+      // answer is an empty trusted-group list (200), never a 404.
+      const toolGroups = /^\/api\/crew\/threads\/([^/]+)\/tool-groups$/.exec(path);
+      if (toolGroups && method === "GET") {
+        if (!(scenario === "crew" || scenario.startsWith("crew-"))) return null;
+        const answer: ThreadToolGroups = { thread_id: decodeURIComponent(toolGroups[1] ?? ""), groups: [] };
+        return { status: 200, body: answer };
       }
       if (path === "/api/crew/autopilot/digest/claim") {
         if (method !== "POST") return null;
