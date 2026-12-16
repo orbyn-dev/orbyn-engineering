@@ -176,131 +176,134 @@ impl Store {
         &self,
         input: &UpsertObservationParams<'_>,
     ) -> Result<AlwaysOnObservation> {
+        self.commit(|tx, _| Self::upsert_observation_tx(tx, input))
+    }
+
+    pub(super) fn upsert_observation_tx(
+        tx: &Transaction<'_>,
+        input: &UpsertObservationParams<'_>,
+    ) -> Result<AlwaysOnObservation> {
         let affected_json = serde_json::to_string(input.affected_decision_ids)
             .map_err(|e| CoreError::Internal(format!("serialize affected_decision_ids: {e}")))?;
 
-        self.commit(|tx, _| {
-            check_trusted(tx, input.project_id)?;
+        check_trusted(tx, input.project_id)?;
 
-            let existing: Option<AlwaysOnObservation> = tx
-                .query_row(
-                    "SELECT id, project_id, kind, source_key, revision, dedup_key, summary, \
+        let existing: Option<AlwaysOnObservation> = tx
+            .query_row(
+                "SELECT id, project_id, kind, source_key, revision, dedup_key, summary, \
                      affected_decision_ids_json, evidence_uri, status, first_seen_at, \
                      last_seen_at, resolved_at \
                      FROM crew_always_on_observations \
                      WHERE project_id = ?1 AND dedup_key = ?2",
-                    params![input.project_id, input.dedup_key],
-                    |row| Ok(observation_from_row(row)),
-                )
-                .optional()?
-                .transpose()?;
+                params![input.project_id, input.dedup_key],
+                |row| Ok(observation_from_row(row)),
+            )
+            .optional()?
+            .transpose()?;
 
-            if let Some(current) = &existing
-                && (current.status == AlwaysOnObservationStatus::Dismissed
-                    || ts_gt(&current.last_seen_at, input.observed_at))
-            {
-                return Ok(current.clone());
+        if let Some(current) = &existing
+            && (current.status == AlwaysOnObservationStatus::Dismissed
+                || ts_gt(&current.last_seen_at, input.observed_at))
+        {
+            return Ok(current.clone());
+        }
+
+        let resolved_at = match input.status {
+            AlwaysOnObservationStatus::Resolved => Some(input.observed_at.to_owned()),
+            AlwaysOnObservationStatus::Open | AlwaysOnObservationStatus::UnknownCoverage => None,
+            AlwaysOnObservationStatus::Dismissed => {
+                existing.as_ref().and_then(|e| e.resolved_at.clone())
             }
+        };
 
-            let resolved_at = match input.status {
-                AlwaysOnObservationStatus::Resolved => Some(input.observed_at.to_owned()),
-                AlwaysOnObservationStatus::Open | AlwaysOnObservationStatus::UnknownCoverage => {
-                    None
-                }
-                AlwaysOnObservationStatus::Dismissed => {
-                    existing.as_ref().and_then(|e| e.resolved_at.clone())
-                }
-            };
-
-            let (id, first_seen_at) = if let Some(current) = existing {
-                let existing_id = current.id;
-                let existing_first = current.first_seen_at;
-                audit(
-                    tx,
-                    input.project_id,
-                    "observation_updated",
-                    "system",
-                    json!({
-                        "observation_id": existing_id,
-                        "dedup_key": input.dedup_key,
-                        "kind": input.kind.as_str(),
-                        "status": input.status.as_str(),
-                    }),
-                )?;
-                tx.execute(
-                    "UPDATE crew_always_on_observations \
+        let (id, first_seen_at) = if let Some(current) = existing {
+            let existing_id = current.id;
+            let existing_first = current.first_seen_at;
+            audit(
+                tx,
+                input.project_id,
+                "observation_updated",
+                "system",
+                json!({
+                    "observation_id": existing_id,
+                    "dedup_key": input.dedup_key,
+                    "kind": input.kind.as_str(),
+                    "status": input.status.as_str(),
+                }),
+            )?;
+            tx.execute(
+                "UPDATE crew_always_on_observations \
                      SET kind = ?1, source_key = ?2, revision = ?3, summary = ?4, \
                          affected_decision_ids_json = ?5, evidence_uri = ?6, status = ?7, \
                          last_seen_at = ?8, resolved_at = ?9 \
                      WHERE id = ?10",
-                    params![
-                        input.kind.as_str(),
-                        input.source_key,
-                        input.revision,
-                        input.summary,
-                        affected_json,
-                        input.evidence_uri,
-                        input.status.as_str(),
-                        input.observed_at,
-                        resolved_at,
-                        existing_id,
-                    ],
-                )?;
-                (existing_id, existing_first)
-            } else {
-                let new_obs_id = new_id();
-                audit(
-                    tx,
-                    input.project_id,
-                    "observation_recorded",
-                    "system",
-                    json!({
-                        "observation_id": new_obs_id,
-                        "dedup_key": input.dedup_key,
-                        "kind": input.kind.as_str(),
-                        "status": input.status.as_str(),
-                    }),
-                )?;
-                tx.execute(
-                    "INSERT INTO crew_always_on_observations \
+                params![
+                    input.kind.as_str(),
+                    input.source_key,
+                    input.revision,
+                    input.summary,
+                    affected_json,
+                    input.evidence_uri,
+                    input.status.as_str(),
+                    input.observed_at,
+                    resolved_at,
+                    existing_id,
+                ],
+            )?;
+            (existing_id, existing_first)
+        } else {
+            let new_obs_id = new_id();
+            audit(
+                tx,
+                input.project_id,
+                "observation_recorded",
+                "system",
+                json!({
+                    "observation_id": new_obs_id,
+                    "dedup_key": input.dedup_key,
+                    "kind": input.kind.as_str(),
+                    "status": input.status.as_str(),
+                }),
+            )?;
+            tx.execute(
+                "INSERT INTO crew_always_on_observations \
                      (id, project_id, kind, source_key, revision, dedup_key, summary, \
                       affected_decision_ids_json, evidence_uri, status, first_seen_at, \
                       last_seen_at, resolved_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                    params![
-                        new_obs_id,
-                        input.project_id,
-                        input.kind.as_str(),
-                        input.source_key,
-                        input.revision,
-                        input.dedup_key,
-                        input.summary,
-                        affected_json,
-                        input.evidence_uri,
-                        input.status.as_str(),
-                        input.observed_at,
-                        input.observed_at,
-                        resolved_at,
-                    ],
-                )?;
-                (new_obs_id, input.observed_at.to_owned())
-            };
+                params![
+                    new_obs_id,
+                    input.project_id,
+                    input.kind.as_str(),
+                    input.source_key,
+                    input.revision,
+                    input.dedup_key,
+                    input.summary,
+                    affected_json,
+                    input.evidence_uri,
+                    input.status.as_str(),
+                    input.observed_at,
+                    input.observed_at,
+                    resolved_at,
+                ],
+            )?;
+            (new_obs_id, input.observed_at.to_owned())
+        };
 
-            Ok(AlwaysOnObservation {
-                id,
-                project_id: input.project_id.to_owned(),
-                kind: input.kind,
-                source_key: input.source_key.to_owned(),
-                revision: input.revision.to_owned(),
-                dedup_key: input.dedup_key.to_owned(),
-                summary: input.summary.to_owned(),
-                affected_decision_ids: input.affected_decision_ids.to_vec(),
-                evidence_uri: input.evidence_uri.map(str::to_owned),
-                status: input.status,
-                first_seen_at,
-                last_seen_at: input.observed_at.to_owned(),
-                resolved_at,
-            })
+        Ok(AlwaysOnObservation {
+            id,
+            project_id: input.project_id.to_owned(),
+            kind: input.kind,
+            source_key: input.source_key.to_owned(),
+            revision: input.revision.to_owned(),
+            dedup_key: input.dedup_key.to_owned(),
+            summary: input.summary.to_owned(),
+            affected_decision_ids: input.affected_decision_ids.to_vec(),
+            evidence_uri: input.evidence_uri.map(str::to_owned),
+            status: input.status,
+            first_seen_at,
+            last_seen_at: input.observed_at.to_owned(),
+            resolved_at,
         })
     }
 
