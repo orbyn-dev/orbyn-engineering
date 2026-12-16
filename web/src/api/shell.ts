@@ -120,10 +120,12 @@ export function zoomKeyAction(event: KeyboardEvent): ShellAction | null {
  * Follows what the desktop shell sends the window. On a plain server nothing ever
  * arrives, and the open stream costs one idle connection. Returns a stop function.
  */
-export function followShell(onEvent: (event: ShellEvent) => void): () => void {
+export function followShell(onEvent: (event: ShellEvent) => void, auxiliary = false): () => void {
   let downSince: number | null = null;
-  return followTopic(
-    "shell",
+  let stopped = false;
+  let fallback: (() => void) | undefined;
+  const stop = followTopic(
+    auxiliary ? "shell-auxiliary" : "shell",
     {
       frames: (events) => events.forEach((event) => onEvent(event as ShellEvent)),
       status: (status) => {
@@ -135,14 +137,24 @@ export function followShell(onEvent: (event: ShellEvent) => void): () => void {
           downSince = null;
         }
       },
-      closed: () => undefined,
+      closed: (reason) => {
+        // Older services know the shared stream but not the auxiliary topic.
+        if (auxiliary && !stopped && (reason === "refused" || reason === "not_found")) {
+          fallback = followShell(onEvent);
+        }
+      },
     },
-    () => followShellOnItsOwn(onEvent),
+    () => followShellOnItsOwn(onEvent, auxiliary),
   );
+  return () => {
+    stopped = true;
+    stop();
+    fallback?.();
+  };
 }
 
 /** The shell stream of a service that has no shared stream: one connection of its own. */
-function followShellOnItsOwn(onEvent: (event: ShellEvent) => void): () => void {
+function followShellOnItsOwn(onEvent: (event: ShellEvent) => void, auxiliary: boolean): () => void {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A menu command sent while the stream is down is lost, and Settings (Cmd+, ) is such a command, so a stream that
@@ -157,11 +169,16 @@ function followShellOnItsOwn(onEvent: (event: ShellEvent) => void): () => void {
     // When the stream came up, set outside the try so a stream that then errors is still measured.
     let upSince: number | null = null;
     try {
-      const response = await fetch(serviceUrl("/api/shell/events"), {
+      const response = await fetch(serviceUrl(auxiliary ? "/api/shell/aux-events" : "/api/shell/events"), {
         signal: controller.signal,
         credentials: "same-origin",
         headers: { ...authHeaders(), Accept: "text/event-stream" },
       });
+      if (auxiliary && response.status === 404) {
+        // The service predates the auxiliary route. Keep the old stream behavior.
+        auxiliary = false;
+        throw new Error("no auxiliary stream");
+      }
       if (!response.ok || !response.body) throw new Error("no stream");
       upSince = Date.now();
       if (downSince !== null && Date.now() - downSince >= REAL_GAP_MS) dataChanged(ALL_DATA);
