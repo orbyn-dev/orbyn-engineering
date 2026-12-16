@@ -161,7 +161,7 @@
     "crates/orbyn-core/src/tools/local_skills/tests.rs": 813,
     "crates/orbyn-core/src/tools/mcp/apps.rs": 722,
     "crates/orbyn-core/src/tools/mcp/code/mod.rs": 658,
-    "crates/orbyn-core/src/tools/mcp/mod.rs": 938,
+    "crates/orbyn-core/src/tools/mcp/mod.rs": 683,
     "crates/orbyn-core/src/tools/mcp/tools/definitions.rs": 752,
     "crates/orbyn-core/src/tools/mcp/tools/mod.rs": 703,
     "crates/orbyn-crew/src/autopilot/blast/tests.rs": 778,
