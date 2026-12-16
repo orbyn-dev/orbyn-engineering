@@ -87,6 +87,7 @@ pub(in crate::crew) use workspace::{
 #[cfg(test)]
 mod tests;
 
+pub(crate) use session_view::{MONITORING_EVENT, MONITORING_SOURCE, NO_SIDE_EFFECTS_NOTE};
 pub(crate) use workers::worker_refusal;
 
 pub use crate::redaction::{

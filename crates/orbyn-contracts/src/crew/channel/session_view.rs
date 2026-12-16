@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::session_monitoring::SessionMonitoringRecord;
 use crate::crew::profile::CrewBotRole;
 
 wire! {
@@ -41,6 +42,12 @@ pub struct ThreadSessionView {
     pub shared_tasks: Vec<SessionTask>,
     pub background_jobs: Vec<SessionJob>,
     pub notices: Vec<SessionNotice>,
+    /// Chief monitoring notice delivery and clearance records from service-written `crew.monitoring`
+    /// events on this thread, oldest first (bounded). Empty for threads that never delivered one;
+    /// this is the Chief-visible record of what reached its run context and what later resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub monitoring: Option<Vec<SessionMonitoringRecord>>,
 }
 }
 

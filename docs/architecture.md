@@ -4116,6 +4116,31 @@ optional `acknowledged_at`, `acknowledged_by` and `note`) for running attempts; 
 state but no dedicated notice. Notes are single-line, at most 500 characters, secret-scanned and
 escaped; worker output is never copied into the note or the request row.
 
+**Chief monitoring notice routing.** The session view's notice collection is shared (one collector
+and one shared-task builder) with the Chief's run/wake context, so both reads always agree. For a
+Chief/coordinator run, active notices not already delivered are appended as a bounded
+`<crew_monitoring_notices trust="data">` block (at most 8 notices and 2000 characters; overflow is
+delivered on a later run, never dropped permanently). Each entry names the kind, bot/task label,
+short redacted reason and observation time; values are escaped as data, and worker output and
+secrets are never copied. The block is data for the Chief's judgment only: it never cancels, stops,
+restarts or retries work, changes ownership, or starts a run beyond the wake that already happened.
+Delivery and clearance are recorded as a service-attested `crew.monitoring` custom event on the
+Chief thread (`schema`, `at`, block digest/bytes, `delivered`, `cleared`, `active`, counts,
+`no_side_effects` and honest note); the latest event's active keys are the dedupe state, so a still
+active notice is not repeated on consecutive runs even across a restart, a resolved notice clears
+and a later recurrence is delivered again. When a block is delivered, the existing
+`context.injection` event also carries a `kind: "monitoring"` source row (`chief_monitoring_notices`,
+count, block digest, included by Orbyn, honest note) and a top-level `monitoring` record with the
+delivered entries, so Activity/Explain show the delivery without a new board or task list; the row is
+recorded only when a matching service-written `crew.monitoring` event authenticates the block, never
+for a spoofed block in repository instructions or a prompt. `crew.monitoring` and `crew_attachments`
+join the pump's service-attested event names, so engines cannot forge either record. Worker, subagent
+and other non-Chief contexts receive no block and write no record. The same audit trail records
+clearance (`cleared` only, no block). `ThreadSessionView.monitoring` exposes those records on the
+selected (Chief) thread — `at`, `delivered`, `cleared`, `active_count`, `no_side_effects` and the
+honest note, oldest first and capped at 20 — so the Chief's Session panel shows what reached the
+Chief's run context and what resolved without needing a worker Explain panel or a new board.
+
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
 and `verdict`. A verdict of `request_changes` sends the findings back.
