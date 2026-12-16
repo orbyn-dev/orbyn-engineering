@@ -63,11 +63,11 @@ mod crew_maintenance;
 mod crew_map;
 #[path = "crew_intel/crew_oracle.rs"]
 mod crew_oracle;
+mod crew_reality;
 #[path = "crew_ops/crew_skill_proposals.rs"]
 mod crew_skill_proposals;
 #[path = "crew_tasks/crew_tasks.rs"]
 mod crew_tasks;
-mod crew_reality;
 mod crew_workspaces;
 #[path = "engines/cursor_auth.rs"]
 mod cursor_auth;

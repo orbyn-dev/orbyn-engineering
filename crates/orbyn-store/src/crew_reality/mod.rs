@@ -439,21 +439,30 @@ impl Store {
         deadline: i64,
     ) -> Result<CrewRealityRun> {
         self.commit(|tx, _| {
-            let first = entries.first().ok_or_else(|| CoreError::Invalid("Empty batch.".into()))?;
+            let first = entries
+                .first()
+                .ok_or_else(|| CoreError::Invalid("Empty batch.".into()))?;
             check_trusted(tx, first.project_id)?;
             let run = load_run(tx, first.project_id, first.run_id)?;
             if run.status != RealityRunStatus::Proposed || entries.len() != run.candidates.len() {
-                return Err(CoreError::Stale("Reality run is no longer available.".into()));
+                return Err(CoreError::Stale(
+                    "Reality run is no longer available.".into(),
+                ));
             }
             let mut updated = run;
             for p in entries {
-                if p.run_id != first.run_id || p.project_id != first.project_id || !p.status.is_terminal() {
+                if p.run_id != first.run_id
+                    || p.project_id != first.project_id
+                    || !p.status.is_terminal()
+                {
                     return Err(CoreError::Invalid("Mismatched reality batch.".into()));
                 }
                 updated = record_one(tx, p)?;
             }
             if crate::util::unix_now() >= deadline {
-                return Err(CoreError::Stale("Reality measurement budget expired.".into()));
+                return Err(CoreError::Stale(
+                    "Reality measurement budget expired.".into(),
+                ));
             }
             Ok(updated)
         })

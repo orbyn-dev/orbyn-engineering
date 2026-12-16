@@ -82,11 +82,7 @@ fn object_id(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn check(
-    run: &CrewRealityRun,
-    comparison: &str,
-    batch: &Measurements,
-) -> Result<()> {
+fn check(run: &CrewRealityRun, comparison: &str, batch: &Measurements) -> Result<()> {
     if run.status != RealityRunStatus::Proposed
         || run.project_id != batch.project
         || batch.run_id != run.id
@@ -159,15 +155,27 @@ async fn check_refs(root: &Path, run: &CrewRealityRun, batch: &Measurements) -> 
         return Err(stale());
     }
     for row in &run.candidates {
-        let c = batch.candidates.iter().find(|c| c.candidate_id == row.id).ok_or_else(stale)?;
-        let name = row.worktree_branch.strip_prefix("refs/heads/").unwrap_or(&row.worktree_branch);
+        let c = batch
+            .candidates
+            .iter()
+            .find(|c| c.candidate_id == row.id)
+            .ok_or_else(stale)?;
+        let name = row
+            .worktree_branch
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&row.worktree_branch);
         let reference = format!("refs/heads/{name}^{{commit}}");
         if resolve(root, &reference).await? != c.commit
             || resolve(root, &format!("{}^{{tree}}", c.commit)).await? != c.tree
         {
             return Err(stale());
         }
-        git_hardened_capped(root, &["merge-base", "--is-ancestor", &run.base_revision, &c.commit], 128).await?;
+        git_hardened_capped(
+            root,
+            &["merge-base", "--is-ancestor", &run.base_revision, &c.commit],
+            128,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -183,59 +191,86 @@ impl Core {
         source: &dyn MeasurementSource,
     ) -> Result<CrewRealityRun> {
         self.reality_access(project)?;
-        if comparison.is_empty() || comparison.len() > 128
-            || !comparison.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        if comparison.is_empty()
+            || comparison.len() > 128
+            || !comparison
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             return Err(stale());
         }
         let run = self.store.get_reality_run(project, run_id)?;
-        let deadline = parse_time(&run.created_at).ok_or_else(stale)? + i64::from(run.time_budget_secs);
+        let deadline =
+            parse_time(&run.created_at).ok_or_else(stale)? + i64::from(run.time_budget_secs);
         let remaining = u64::try_from(deadline - unix_now()).map_err(|_| stale())?;
-        if remaining == 0 { return Err(stale()); }
+        if remaining == 0 {
+            return Err(stale());
+        }
         let batch = source.load(project, comparison)?;
         check(&run, comparison, &batch)?;
         let owner = self.store.project(project)?;
         let root = Path::new(&owner.path);
-        tokio::time::timeout(Duration::from_secs(remaining), check_refs(root, &run, &batch))
-            .await.map_err(|_| stale())??;
+        tokio::time::timeout(
+            Duration::from_secs(remaining),
+            check_refs(root, &run, &batch),
+        )
+        .await
+        .map_err(|_| stale())??;
         if source.load(project, comparison)? != batch {
             return Err(stale());
         }
-        let uri = format!("orbyn://counterexample/comparison/{comparison}@{}", batch.digest);
+        let uri = format!(
+            "orbyn://counterexample/comparison/{comparison}@{}",
+            batch.digest
+        );
         let timestamp = now();
-        let entries: Vec<_> = batch.candidates.iter().map(|c| {
-            let g = &c.gates;
-            let criteria = &run.criteria;
-            let passed = c.failures == 0
-                && g.tests && g.migration && g.security
-                && (!criteria.require_offline_compatible || g.offline == Some(true))
-                && (!criteria.require_accessibility_passed || g.accessibility == Some(true))
-                && criteria.max_latency_p95_ms.is_none_or(|max| g.latency_p95_ms.is_some_and(|v| v <= max))
-                && criteria.max_memory_peak_mb.is_none_or(|max| g.memory_peak_mb.is_some_and(|v| v <= max));
-            RecordCandidateEvaluationParams {
-                project_id: project,
-                run_id,
-                candidate_id: &c.candidate_id,
-                base_revision: &batch.base_revision,
-                fixture_digest: &batch.fixture_digest,
-                status: if passed { RealityCandidateStatus::Passed } else { RealityCandidateStatus::Failed },
-                functional_passed: c.failures == 0,
-                existing_tests_passed: g.tests,
-                latency_p95_ms: g.latency_p95_ms,
-                memory_peak_mb: g.memory_peak_mb,
-                migration_compatible: g.migration,
-                offline_compatible: g.offline.unwrap_or(false),
-                accessibility_passed: g.accessibility.unwrap_or(false),
-                security_passed: g.security,
-                evidence_uri: Some(&uri),
-                measured_commit: Some(&c.commit),
-                measured_tree: Some(&c.tree),
-                gate_digest: Some(&g.digest),
-                metrics: &g.metrics,
-                actor: "core:counterexamples",
-                now_ts: &timestamp,
-            }
-        }).collect();
+        let entries: Vec<_> = batch
+            .candidates
+            .iter()
+            .map(|c| {
+                let g = &c.gates;
+                let criteria = &run.criteria;
+                let passed = c.failures == 0
+                    && g.tests
+                    && g.migration
+                    && g.security
+                    && (!criteria.require_offline_compatible || g.offline == Some(true))
+                    && (!criteria.require_accessibility_passed || g.accessibility == Some(true))
+                    && criteria
+                        .max_latency_p95_ms
+                        .is_none_or(|max| g.latency_p95_ms.is_some_and(|v| v <= max))
+                    && criteria
+                        .max_memory_peak_mb
+                        .is_none_or(|max| g.memory_peak_mb.is_some_and(|v| v <= max));
+                RecordCandidateEvaluationParams {
+                    project_id: project,
+                    run_id,
+                    candidate_id: &c.candidate_id,
+                    base_revision: &batch.base_revision,
+                    fixture_digest: &batch.fixture_digest,
+                    status: if passed {
+                        RealityCandidateStatus::Passed
+                    } else {
+                        RealityCandidateStatus::Failed
+                    },
+                    functional_passed: c.failures == 0,
+                    existing_tests_passed: g.tests,
+                    latency_p95_ms: g.latency_p95_ms,
+                    memory_peak_mb: g.memory_peak_mb,
+                    migration_compatible: g.migration,
+                    offline_compatible: g.offline.unwrap_or(false),
+                    accessibility_passed: g.accessibility.unwrap_or(false),
+                    security_passed: g.security,
+                    evidence_uri: Some(&uri),
+                    measured_commit: Some(&c.commit),
+                    measured_tree: Some(&c.tree),
+                    gate_digest: Some(&g.digest),
+                    metrics: &g.metrics,
+                    actor: "core:counterexamples",
+                    now_ts: &timestamp,
+                }
+            })
+            .collect();
         self.store.record_reality_batch(&entries, deadline)
     }
 }
@@ -260,7 +295,9 @@ mod tests {
         let root = dir.path();
         let rev = |name: &str| {
             String::from_utf8(git(root, &["rev-parse", name]).stdout)
-                .unwrap().trim().to_owned()
+                .unwrap()
+                .trim()
+                .to_owned()
         };
         run_git(root, &["init", "-b", "main"]);
         run_git(root, &["config", "user.name", "Reality fixture"]);
@@ -276,7 +313,9 @@ mod tests {
             run_git(root, &["commit", "-m", "candidate"]);
         }
         run_git(root, &["checkout", "main"]);
-        let run = core.create_reality_run(&project, request, "person").unwrap();
+        let run = core
+            .create_reality_run(&project, request, "person")
+            .unwrap();
         let mut batch = Measurements {
             project: project.clone(),
             comparison: "comparison".into(),
@@ -297,11 +336,22 @@ mod tests {
                 isolated_workspace_id: format!("worker-{index}"),
                 commit: commit.clone(),
                 tree: tree.clone(),
-                clean: true, attempts: 4, repeats: 3, failures: 0,
+                clean: true,
+                attempts: 4,
+                repeats: 3,
+                failures: 0,
                 gates: IndependentGates {
-                    commit, tree, digest: "b".repeat(64), tests: index == 1,
-                    migration: true, security: true, offline: None, accessibility: None,
-                    latency_p95_ms: None, memory_peak_mb: None, metrics: BTreeMap::new(),
+                    commit,
+                    tree,
+                    digest: "b".repeat(64),
+                    tests: index == 1,
+                    migration: true,
+                    security: true,
+                    offline: None,
+                    accessibility: None,
+                    latency_p95_ms: None,
+                    memory_peak_mb: None,
+                    metrics: BTreeMap::new(),
                 },
             });
         }
@@ -320,13 +370,27 @@ mod tests {
         wrong = batch.clone();
         wrong.candidates[0].tree = "c".repeat(40);
         wrong.candidates[0].gates.tree = "c".repeat(40);
-        assert!(core.import_reality_measurements(&project, &run.id, "comparison", &wrong).await.is_err());
+        assert!(
+            core.import_reality_measurements(&project, &run.id, "comparison", &wrong)
+                .await
+                .is_err()
+        );
         let before = core.list_reality_runs(&project).unwrap();
         assert_eq!(before[0].status, RealityRunStatus::Proposed);
-        let result = core.import_reality_measurements(&project, &run.id, "comparison", &batch).await.unwrap();
+        let result = core
+            .import_reality_measurements(&project, &run.id, "comparison", &batch)
+            .await
+            .unwrap();
         assert_eq!(result.candidates[0].status, RealityCandidateStatus::Failed);
         assert!(result.candidates[0].functional_passed);
-        assert_eq!(result.winning_candidate_id, Some(run.candidates[1].id.clone()));
-        assert!(core.import_reality_measurements(&project, &run.id, "comparison", &batch).await.is_err());
+        assert_eq!(
+            result.winning_candidate_id,
+            Some(run.candidates[1].id.clone())
+        );
+        assert!(
+            core.import_reality_measurements(&project, &run.id, "comparison", &batch)
+                .await
+                .is_err()
+        );
     }
 }
