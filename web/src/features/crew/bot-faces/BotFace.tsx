@@ -1,6 +1,7 @@
 import { memo, type CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
+import { resolveBotReaction } from "./reactions";
 import { useFaceMotion } from "./useFaceMotion";
 import { motionPhase } from "./phase";
 import {
@@ -247,7 +248,13 @@ export const BotFace = memo(function BotFace({
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
 
-  const root = useFaceMotion(isAnimated && resolvedAnimMode !== "off" && size > 24, state, reaction);
+  const resolvedReaction = resolveBotReaction(reaction);
+  const root = useFaceMotion(
+    isAnimated && resolvedAnimMode !== "off" && size > 24,
+    state,
+    reaction,
+    size > 24,
+  );
   const meta = role === "custom" ? null : ROLE_META[role];
   const resolvedShape: BotShape = role === "custom" ? (shape ?? "squircle") : meta!.shape;
   const headFill = color ?? (meta ? meta.colorVar : "var(--color-primary)");
@@ -286,7 +293,7 @@ export const BotFace = memo(function BotFace({
           <g className="bf-shell">
             {renderHeadShape(resolvedShape, headFill, eyeFill)}
             {renderEyes(resolvedShape, state, eyeFill, variant)}
-            {reaction?.kind === "success" && state === "idle" ? (
+            {resolvedReaction?.kind === "verified" && state === "idle" ? (
               <path className="bf-smile" d={resolvedShape === "diamond" ? "M27 42Q32 47 37 42" : "M27 39Q32 44 37 39"}
                 fill="none" stroke={eyeFill} strokeWidth={2} strokeLinecap="round" />
             ) : null}

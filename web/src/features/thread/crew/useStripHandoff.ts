@@ -53,8 +53,15 @@ export function useStripHandoff(bots: readonly DelegatedBotSummary[], pair: Live
   }, [pair, eligible]);
   const reaction = (id: string) => {
     if (!eligible || !playing || playing !== pair) return;
-    const kind = id === playing.sender_bot_id ? "send" : id === playing.recipient_bot_id ? "receive" : null;
-    if (kind) return { kind, id: JSON.stringify([playing.threadId, playing.task_id]) } as const;
+    const side = id === playing.sender_bot_id ? "sender" : id === playing.recipient_bot_id ? "recipient" : null;
+    if (side) {
+      return {
+        kind: "handoff",
+        side,
+        id: JSON.stringify([playing.threadId, playing.task_id]),
+        attempt: playing.task_id,
+      } as const;
+    }
   };
   return { root, reaction };
 }

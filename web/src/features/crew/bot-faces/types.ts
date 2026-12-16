@@ -89,9 +89,37 @@ export const ROLE_META: Record<Exclude<BotRole, "custom">, BotRoleMeta> = {
   },
 };
 
+/** Canonical bot reactions from Orbyn Designs Pass 618 (tokens motion.botReactions). */
+export type BotReactionKind =
+  | "assigned"
+  | "reading"
+  | "building"
+  | "waiting"
+  | "handoff"
+  | "verified"
+  | "failure";
+
+/** Reaction names from before Pass 618, still accepted and mapped onto a canonical kind. */
+export type BotLegacyReactionKind = "look-up" | "focus" | "success" | "send" | "receive";
+
+export type BotReactionInputKind = BotReactionKind | BotLegacyReactionKind;
+
+/** Which half of a handoff pair a face plays. Legacy send/receive imply the side. */
+export type BotReactionSide = "sender" | "recipient";
+
 export interface BotReaction {
+  /** Event identity, for example a thread/bot/task id or an approval id. */
   id: string;
-  kind: "look-up" | "focus" | "success" | "send" | "receive";
+  /** Canonical kind, or a legacy alias mapped onto one. */
+  kind: BotReactionInputKind;
+  /** Attempt identity: a retry is a new event; reconnect, virtualization and replay are not. */
+  attempt?: string;
+  /** Meaningful phase for reading/building; one reaction per phase, not per tool call. */
+  phase?: string;
+  /** Candidate revision for a verified result. */
+  revision?: string;
+  /** Handoff only: which half of the pair this face plays. */
+  side?: BotReactionSide;
 }
 
 export interface BotFaceProps {

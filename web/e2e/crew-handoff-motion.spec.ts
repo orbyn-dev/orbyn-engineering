@@ -50,11 +50,15 @@ async function openDelegation(page: Page, initial = thread, width = 1440) {
     new MutationObserver((records) => {
       for (const { target } of records) {
         const face = target as HTMLElement;
-        const bot = face.closest<HTMLElement>("[data-bot-strip-id]");
-        const reaction = face.dataset.reaction;
-        if (!bot || (reaction !== "send" && reaction !== "receive")) continue;
-        const style = getComputedStyle(face.querySelector(reaction === "send" ? ".bf-eyes" : ".bf-svg")!);
-        host.reactions.push([bot.dataset.botStripId, reaction, style.animationName, style.animationDuration, style.animationDelay].join(" "));
+    const bot = face.closest<HTMLElement>("[data-bot-strip-id]");
+    const reaction = face.dataset.reaction;
+    if (!bot || reaction !== "handoff") continue;
+    const head = getComputedStyle(face.querySelector(".bf-head")!);
+    const eyes = getComputedStyle(face.querySelector(".bf-eyes")!);
+    host.reactions.push([
+      bot.dataset.botStripId, reaction, face.dataset.reactionSide,
+      head.animationName, head.animationDuration, eyes.animationName,
+    ].join(" "));
       }
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-reaction"] });
   }, initial);
@@ -90,7 +94,7 @@ async function emit(page: Page, kind: "snapshot" | "update", seq: number, task: 
 
 const reactions = (page: Page) => page.evaluate(() => (window as unknown as StreamWindow).reactions.slice().sort());
 
-test("one live queue dispatch pairs a glance and delayed nod without changing the recipient status", async ({ page }, info) => {
+test("one live queue dispatch pairs a glance and perk-up without changing the recipient status", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const card = await openDelegation(page);
   await emit(page, "snapshot", 1, "historical");
@@ -99,11 +103,26 @@ test("one live queue dispatch pairs a glance and delayed nod without changing th
   await expect(builder).toHaveCSS("animation-name", "bf-type");
   await expect(builder).toHaveCSS("animation-delay", "0.4s");
   await expect(card.locator("[data-bot-strip-id] .bf-root")).toHaveCount(2);
+  const layout = () => card.evaluate((node) => ({
+    rows: Array.from(node.querySelectorAll("[data-bot-strip-id]"), (row) => {
+      const rect = row.getBoundingClientRect();
+      return [row.getAttribute("data-bot-strip-id"), Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)];
+    }),
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
+    scrollWidth: document.documentElement.scrollWidth,
+    cardScroll: node.scrollTop,
+  }));
+  const before = await layout();
   await card.screenshot({ path: info.outputPath("crew-handoff.png") });
   await emit(page, "update", 2, "fresh");
-  const pair = ["build-a send bf-send 0.2s 0s", "review-b receive bf-nod 0.18s 0.18s"];
+  const pair = [
+    "build-a handoff sender bf-rx-handoff-send 0.42s bf-rx-handoff-send-eyes",
+    "review-b handoff recipient bf-rx-handoff-receive 0.42s bf-rx-handoff-receive-eyes",
+  ];
   await expect.poll(() => reactions(page)).toEqual(pair);
-  await expect(card.locator('[data-reaction="send"], [data-reaction="receive"]')).toHaveCount(0);
+  expect(await layout()).toEqual(before);
+  await expect(card.locator('[data-reaction="handoff"], [data-reaction-side]')).toHaveCount(0);
   await emit(page, "update", 3, "fresh");
   await emit(page, "snapshot", 4, "reconnected");
   expect(await reactions(page)).toEqual(pair);
