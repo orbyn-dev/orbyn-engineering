@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { JsonValue, WireThreadEvent } from "../../../../../api/types";
 import type { Approval } from "../../../../../api/types";
 import type { PlanItem, ThreadItem, ToolItem } from "../../../../../product/timeline/types";
+import type { SessionContext } from "../../../../../generated/SessionContext";
 import {
   compactionEntriesOf,
+  contextEvidenceFromSession,
   contextEvidenceOf,
   groupedToolCalls,
   outlineOf,
@@ -266,5 +268,156 @@ describe("explain evidence model", () => {
     expect(rows[3]!.detail).toBe("18,100 → 10,420 tokens");
     expect(rows[5]!.tone).toBe("error");
     expect(rows.map((row) => row.clock)).toEqual(["10:12", "10:05", "10:27", "10:27", "10:30", "10:31"]);
+  });
+
+  it("maps the session view's service-attested context record to evidence rows without bodies", () => {
+    const session = {
+      at: at(10, 27), schema: 1, attempt_id: "run-1", engine: "claude", context_sent: true, after_compaction: true,
+      instructions_state: null, instructions_complete: false,
+      omitted: ["docs/CLAUDE.md"],
+      required_restored: ["instructions", "brief", "orbyn_context"],
+      sources: [
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "included_by_orbyn", version: "9f2c00000000000041be", bytes: 1200, included: true, unchanged: true, required: [] },
+        { kind: "instruction", name: "CLAUDE.md", origin: "checkout", evidence: "unknown", version: "1234567890abcdef", bytes: 900, included: false },
+        { kind: "instruction", name: "../secret.md", origin: "checkout", evidence: "available" },
+        { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", version: "c14d0000000000005a78", bytes: 2000, included: true },
+        { kind: "brief", name: "attempt_brief", origin: "crew", evidence: "included_by_orbyn", version: "7e0a00000000000092f1", bytes: 900, included: true },
+        { kind: "skills", name: "selected_skills", origin: "skills_inventory", evidence: "selected", version: "0d3f0000000000008b64", count: 12, required: ["orbyn-ui-design"] },
+        { kind: "provider", name: "provider_context", origin: "claude", evidence: "unknown" },
+        { kind: "future_kind", name: "future_source", origin: "orbyn", evidence: "unknown", note: "future note" },
+      ],
+    } as unknown as SessionContext;
+    const context = contextEvidenceFromSession(session);
+    expect(context).toMatchObject({
+      hasInjection: true, source: "session", enriched: false, attempt: "run-1", engine: "claude", at: at(10, 27), schema: 1,
+      instructionsComplete: false, instructionsState: "partial", omitted: ["docs/CLAUDE.md"],
+      restoreRequired: ["instructions", "brief", "orbyn_context"], afterCompaction: true, contextSent: true,
+      sourceCount: 7, toolCallsReplayed: null, providerConfirmed: "unknown",
+    });
+    expect(context.rows.map((row) => [row.name, row.evidenceLabel, row.bytes, row.count])).toEqual([
+      ["AGENTS.md", "Included by Orbyn", 1200, null],
+      ["CLAUDE.md", "Unknown", 900, null],
+      ["Orbyn context", "Included by Orbyn", 2000, null],
+      ["Attempt brief", "Included by Orbyn", 900, null],
+      ["Selected skills · 12", "Selected", null, 12],
+      ["Provider context", "Unknown", null, null],
+      ["future_source", "Unknown", null, null],
+    ]);
+    const agents = context.rows[0]!;
+    expect(agents).toMatchObject({ kind: "instruction", unchanged: true, omitted: false, included: true, digest: "sha256:9f2c0000…41be" });
+    expect(agents.detail).toContain("Included by Orbyn at assembly");
+    expect(agents.detail).toContain("Recorded delivery does not prove the model used or followed it");
+    const omittedRow = context.rows[1]!;
+    expect(omittedRow).toMatchObject({ omitted: true, included: false });
+    expect(omittedRow.detail).toContain("Omitted from this attempt");
+    expect(omittedRow.detail).toContain("never shown as delivered");
+    expect(context.rows[2]!.origin).toBe("Orbyn run context");
+    expect(context.rows[2]!.detail).toContain("context body is not retained");
+    expect(context.rows[4]!.origin).toBe("Skill inventory");
+    expect(context.rows[4]!.required).toEqual(["orbyn-ui-design"]);
+    expect(context.rows[4]!.detail).toContain("required: orbyn-ui-design");
+    expect(context.rows[5]!.detail).toContain("Context unavailable ·");
+    expect(context.rows[5]!.detail).toContain("no delivery receipt");
+    expect(context.rows[6]!.kind).toBe("future_kind");
+    expect(context.rows[6]!.detail).toContain("future note");
+    // The unsafe instruction name is dropped, never repaired.
+    expect(context.rows.some((row) => row.name.includes("secret"))).toBe(false);
+  });
+
+  it("enriches a session record from raw events of the same attempt only, and never guesses across attempts", () => {
+    const session = {
+      at: at(10, 27), schema: 1, attempt_id: "run-1", engine: "claude", context_sent: true, after_compaction: true,
+      instructions_complete: false, omitted: ["docs/CLAUDE.md"], required_restored: ["instructions", "brief"],
+      sources: [
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", version: "9f2c00000000000041be", bytes: 1200, included: true },
+        { kind: "instruction", name: "CLAUDE.md", origin: "checkout", evidence: "unknown", bytes: 900, included: false },
+        { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "selected", version: "c14d0000000000005a78", bytes: 2000, included: false },
+        { kind: "skills", name: "selected_skills", origin: "skills_inventory", evidence: "selected", count: 4 },
+      ],
+    } as unknown as SessionContext;
+    const raw = contextEvidenceOf([custom(10, "context.injection", {
+      schema: 1, worker: "w2", attempt: "run-1", task: "T1", checkpoint: "run-1:start", engine: "claude",
+      sources: [
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available", included: true },
+        { kind: "instruction", name: "CLAUDE.md", origin: "checkout", path: "docs/CLAUDE.md", scope: "docs", version: "1234567890abcdef", bytes: 900, evidence: "unknown", state: "omitted", included: false, reason: "unreadable" },
+        { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", bytes: 2000, evidence: "selected", included: false, note: "This run kind reaches the engine bare (for example /compact); the run context was assembled but not sent." },
+        { kind: "skills", origin: "skills_inventory", version: "0d3f0000000000008b64", count: 4, inventory_complete: false, evidence: "selected", required: ["orbyn-ui-design"] },
+      ],
+      instructions: { complete: false, added: [], changed: ["AGENTS.md"], removed: [], omitted: ["docs/CLAUDE.md"] },
+      after_compaction: true,
+      context_sent: true,
+      restore: { required_restored: ["instructions", "brief"], instruction_paths: ["AGENTS.md"], tool_calls_replayed: 0, skill_bodies_redelivered: 0, note: "Orbyn re-sent its own run context after a compaction." },
+    }, at(10, 27))]);
+    const same = contextEvidenceFromSession(session, raw);
+    expect(same).toMatchObject({ enriched: true, task: "T1", checkpoint: "run-1:start", toolCallsReplayed: 0, skillBodiesRedelivered: 0 });
+    expect(same.restoreNote).toContain("re-sent");
+    expect(same.restoredInstructionPaths).toEqual(["AGENTS.md"]);
+    expect(same.instructionChanges.changed).toEqual(["AGENTS.md"]);
+    // Enriched rows carry the raw record's full relative path, scope and omission reason.
+    expect(same.rows[0]).toMatchObject({ name: "AGENTS.md", origin: "Workspace instructions · root", omitted: false });
+    expect(same.rows[1]).toMatchObject({ name: "docs/CLAUDE.md", origin: "Workspace instructions · docs", omitted: true });
+    expect(same.rows[1]!.detail).toContain("could not be read");
+    expect(same.rows[2]!.note).toContain("bare");
+    expect(same.rows[3]!.detail).toContain("inventory incomplete");
+    expect(same.rows[3]!.required).toEqual(["orbyn-ui-design"]);
+
+    const otherRaw = contextEvidenceOf([custom(11, "context.injection", {
+      schema: 1, worker: "w2", attempt: "run-2",
+      sources: [{ kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "OTHER/AGENTS.md", evidence: "available", state: "available" }],
+      instructions: { complete: true, omitted: [] },
+    })]);
+    const different = contextEvidenceFromSession(session, otherRaw);
+    expect(different).toMatchObject({ enriched: false, toolCallsReplayed: null, task: null });
+    expect(different.rows[0]!.name).toBe("AGENTS.md");
+    expect(different.rows[1]!.name).toBe("CLAUDE.md");
+    expect(different.rows[1]!.detail).not.toContain("could not be read");
+  });
+
+  it("keeps an unavailable instruction discovery state and drops unsafe omitted paths", () => {
+    const session = {
+      at: at(10, 27), schema: 1, context_sent: false, after_compaction: false,
+      instructions_state: "unavailable", instructions_complete: false,
+      omitted: ["/etc/passwd", "../secret.md", "docs/CLAUDE.md"],
+      sources: [{ kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "selected", included: false }],
+    } as unknown as SessionContext;
+    const context = contextEvidenceFromSession(session);
+    expect(context.instructionsState).toBe("unavailable");
+    expect(context.omitted).toEqual(["docs/CLAUDE.md"]);
+    expect(context.contextSent).toBe(false);
+    expect(context.rows[0]!.detail).toContain("assembled but not sent");
+    expect(context.rows[0]!.detail).not.toContain("Assembled into the request");
+  });
+
+  it("pairs same-named instruction rows by source order only when both sides agree, and never guesses", () => {
+    const session = {
+      at: at(10, 27), schema: 1, attempt_id: "run-1", context_sent: true, after_compaction: false,
+      instructions_complete: true, omitted: [],
+      sources: [
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", version: "9f2c00000000000041be", bytes: 1200 },
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "available", version: "4b81000000000000cd2f", bytes: 800 },
+      ],
+    } as unknown as SessionContext;
+    const raw = contextEvidenceOf([custom(10, "context.injection", {
+      schema: 1, worker: "w2", attempt: "run-1",
+      sources: [
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available" },
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available" },
+      ],
+      instructions: { complete: true, omitted: [] },
+    })]);
+    const enriched = contextEvidenceFromSession(session, raw);
+    expect(enriched.rows.map((row) => [row.name, row.origin, row.bytes])).toEqual([
+      ["AGENTS.md", "Workspace instructions", 1200],
+      ["web/AGENTS.md", "Workspace instructions · web", 800],
+    ]);
+    // If the raw record has a different number of same-named rows, neither is paired or guessed.
+    const partialRaw = contextEvidenceOf([custom(11, "context.injection", {
+      schema: 1, worker: "w2", attempt: "run-1",
+      sources: [{ kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available" }],
+      instructions: { complete: true, omitted: [] },
+    })]);
+    const unmatched = contextEvidenceFromSession(session, partialRaw);
+    expect(unmatched.rows.map((row) => row.name)).toEqual(["AGENTS.md", "AGENTS.md"]);
+    expect(unmatched.rows.map((row) => row.origin)).toEqual(["Workspace instructions", "Workspace instructions"]);
   });
 });

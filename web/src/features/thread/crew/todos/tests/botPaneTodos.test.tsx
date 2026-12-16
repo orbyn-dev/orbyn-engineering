@@ -146,6 +146,19 @@ describe("BotSessionPanel execution view", () => {
   it("uses the session-view worker plan for its to-dos and shows attempt, elapsed and verification fields", async () => {
     const richView = {
       ...sessionView,
+      questions: [
+        {
+          id: "q-worker", thread_id: "worker-t-1", worker_thread_id: "worker-t-1", task_id: "task-build-1", state: "pending",
+          asked_at: new Date(2026, 11, 16, 10, 39).toISOString(), decided_at: null, answer_option_labels: [],
+          prompts: [{ header: "Command approval", question: "Run the keyboard fixture?", options: ["Allow once", "Deny"], multi_select: false, allow_other: false, secret: false }],
+        },
+        {
+          id: "q-parent", thread_id: "thread-main", worker_thread_id: null, task_id: null, state: "answered",
+          asked_at: new Date(2026, 11, 16, 10, 30).toISOString(), decided_at: new Date(2026, 11, 16, 10, 31).toISOString(),
+          answer_option_labels: ["Yes"],
+          prompts: [{ header: "Plan", question: "Include the migration note?", options: ["Yes", "No"], multi_select: false, allow_other: false, secret: false }],
+        },
+      ],
       workers: [{
         ...sessionView.workers[0],
         attempt_id: "a2",
@@ -159,6 +172,14 @@ describe("BotSessionPanel execution view", () => {
         verified_result: true,
         candidate_revision: "e421c7abcdef",
         last_known_at: new Date(2026, 11, 16, 10, 41).toISOString(),
+        context: {
+          at: new Date(2026, 11, 16, 10, 40).toISOString(), schema: 1, attempt_id: "run-1", engine: "claude",
+          context_sent: true, after_compaction: false, instructions_complete: true, omitted: [],
+          sources: [
+            { kind: "instruction", name: "worker-notes.md", origin: "checkout", evidence: "available", bytes: 640, included: true },
+            { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", bytes: 1200, included: true },
+          ],
+        },
       }],
     };
     const base = globalThis.fetch;
@@ -189,5 +210,27 @@ describe("BotSessionPanel execution view", () => {
     await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
     expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
     expect(screen.getByText(/Elapsed 12 min · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+    // The selected worker's session-view context record feeds the Explain Context tab (no raw event here).
+    const explain = screen.getByRole("button", { name: /Explain execution/ });
+    expect(explain).toHaveTextContent("Context · 2 sources");
+    await userEvent.setup().click(explain);
+    const contextPanel = screen.getByRole("tabpanel", { name: "Context" });
+    expect(within(contextPanel).getByText("worker-notes.md")).toBeInTheDocument();
+    expect(within(contextPanel).getByText(/640 bytes/)).toBeInTheDocument();
+    expect(within(contextPanel).getByText(/Instruction discovery: complete/)).toBeInTheDocument();
+    expect(within(contextPanel).getAllByText(/Recorded delivery does not prove the model used or followed it/).length).toBeGreaterThan(0);
+
+    // Questions tab shows only this worker's recorded questions; the selected thread's own row is not attributed to it.
+    const explainForQuestions = screen.getByRole("button", { name: /Explain execution/ });
+    expect(explainForQuestions).toHaveTextContent("1 question");
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Questions" }));
+    const questionsPanel = screen.getByRole("tabpanel", { name: "Questions" });
+    expect(within(questionsPanel).getByText("Command approval")).toBeInTheDocument();
+    expect(within(questionsPanel).getByText("Run the keyboard fixture?")).toBeInTheDocument();
+    expect(within(questionsPanel).getByText("Pending")).toBeInTheDocument();
+    expect(within(questionsPanel).getByText("Awaiting answer.")).toBeInTheDocument();
+    expect(within(questionsPanel).queryByText("Include the migration note?")).toBeNull();
+    expect(within(questionsPanel).getByText("Worker thread worker-t-1")).toBeInTheDocument();
+    expect(within(questionsPanel).getByText("Task task-build-1")).toBeInTheDocument();
   });
 });

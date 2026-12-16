@@ -1,5 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import type { WireThreadEvent } from "../../../../api/types";
+import type { SessionContext } from "../../../../generated/SessionContext";
+import type { SessionQuestion } from "../../../../generated/SessionQuestion";
 import type { ThreadItem } from "../../../../product/timeline/types";
 import { entryForMessage, type TimelineEntry } from "../../../../product/timeline/timeline";
 import {
@@ -10,15 +12,19 @@ import {
   searchTranscript,
   timelineOf,
   type CompactionEntry,
-  type ContextEvidence,
 } from "./evidenceModel";
-import { skillEvidenceOf, type SkillEvidenceModel } from "./skillEvidence";
+import { ContextEvidenceView } from "./ContextEvidenceView";
+import { contextEvidenceFromSession } from "./contextEvidence";
+import { skillEvidenceOf } from "./skillEvidence";
+import { QuestionList } from "../questions/QuestionList";
+import { questionOutlineOf } from "../questions/questionOutline";
 import "./explain.css";
 
-type TabId = "context" | "compaction" | "tools" | "outline" | "timeline" | "search" | "history";
+type TabId = "context" | "questions" | "compaction" | "tools" | "outline" | "timeline" | "search" | "history";
 
 const TABS: readonly { id: TabId; label: string }[] = [
   { id: "context", label: "Context" },
+  { id: "questions", label: "Questions" },
   { id: "compaction", label: "Compaction" },
   { id: "tools", label: "Tool calls" },
   { id: "outline", label: "Outline" },
@@ -27,167 +33,9 @@ const TABS: readonly { id: TabId; label: string }[] = [
   { id: "history", label: "History" },
 ];
 
-const TONE_CLASS: Record<string, string> = { good: "good", info: "info", wait: "wait", bad: "bad", error: "bad", attention: "wait", neutral: "muted", muted: "muted" };
-
-function EvidencePill({ label, tone }: { label: string; tone: string }) {
-  return <span className={"crew-explain-pill " + (TONE_CLASS[tone] ?? "muted")}>{label}</span>;
-}
-
-function ContextTab({ context, trusted, skills }: { context: ContextEvidence; trusted: boolean; skills: SkillEvidenceModel }) {
-  const [showUnchanged, setShowUnchanged] = useState(false);
-  if (!trusted) {
-    return (
-      <p className="crew-explain-note">
-        <b>Context unavailable.</b> Context evidence is hidden for an untrusted, imported or removed-project thread. Orbyn does not claim what was included.
-      </p>
-    );
-  }
-  if (!context.hasInjection) {
-    return (
-      <>
-        <p className="crew-explain-note">
-          <b>Context unavailable.</b> This worker's loaded transcript has no valid context-injection record yet. Orbyn does not claim what was included, and a missing skill read stays unconfirmed.
-        </p>
-        <p className="crew-explain-note">A file read alone proves reading; as a provider-owned prompt may report nothing, no claim is made about the instruction budget.</p>
-      </>
-    );
-  }
-  const currentRows = context.rows.filter((row) => !row.unchanged);
-  const unchangedRows = context.rows.filter((row) => row.unchanged);
-  const rows = showUnchanged ? [...currentRows, ...unchangedRows] : currentRows;
-  const changes = context.instructionChanges;
-  const changedParts: string[] = [];
-  if (changes.added.length > 0) changedParts.push(changes.added.length + " added");
-  if (changes.changed.length > 0) changedParts.push(changes.changed.length + " changed");
-  if (changes.removed.length > 0) changedParts.push(changes.removed.length + " removed");
-  if (changes.omitted.length > 0) changedParts.push(changes.omitted.length + " omitted");
-  return (
-    <>
-      <div className="crew-explain-strip">
-        {context.attempt ? <span>Attempt <b>{context.attempt}</b></span> : null}
-        {context.task ? <span>Task <b>{context.task}</b></span> : null}
-        <span>Sources <b>{context.sourceCount}</b></span>
-        <span>Provider confirmation <b>{context.providerConfirmed === "unknown" ? "Unknown" : "Confirmed"}</b></span>
-        {context.afterCompaction ? <span>Restored after compaction</span> : null}
-      </div>
-      {!context.contextSent ? (
-        <p className="crew-explain-note" role="note"><b>Run context not sent (bare run kind).</b> The context was assembled but not sent with this run; it is not shown as included.</p>
-      ) : null}
-      {context.afterCompaction ? (
-        <div className="crew-explain-card" data-status="info">
-          <b>Restored after compaction</b>
-          <small>
-            {context.restoreRequired.length > 0 ? "Required restored: " + context.restoreRequired.join(", ") + ". " : ""}
-            {context.toolCallsReplayed !== null ? context.toolCallsReplayed + " tool calls replayed" : "Replayed tool calls Unknown"}
-            {" · "}
-            {context.skillBodiesRedelivered !== null ? context.skillBodiesRedelivered + " skill bodies redelivered" : "Redelivered skill bodies Unknown"}
-            {context.restoredInstructionPaths.length > 0 ? " · instruction paths: " + context.restoredInstructionPaths.join(", ") : ""}
-          </small>
-          {context.restoreNote ? <small>{context.restoreNote}</small> : null}
-          <small>Provider-held history is unknown after compaction; unchanged material still present is skipped, and no tool call is replayed.</small>
-        </div>
-      ) : null}
-      {changedParts.length > 0 ? (
-        <p className="crew-explain-note" role="note">Since the previous checkpoint: {changedParts.join(", ")}.</p>
-      ) : null}
-      {!context.instructionsComplete ? (
-        <p className="crew-explain-note" role="note">Instruction discovery was incomplete. A prior known inventory is kept for comparison only; omitted is never treated as deleted.</p>
-      ) : null}
-      {unchangedRows.length > 0 ? (
-        <button type="button" className="crew-explain-link" aria-expanded={showUnchanged} onClick={() => setShowUnchanged((value) => !value)}>
-          {showUnchanged ? "Hide unchanged sources" : "Show " + unchangedRows.length + " unchanged source" + (unchangedRows.length === 1 ? "" : "s")}
-        </button>
-      ) : null}
-      <ul className="crew-explain-rows">
-        {rows.map((row) => (
-          <li key={row.key} className="crew-explain-row">
-            <div className="crew-explain-row-main">
-              <div className="crew-explain-row-head">
-                <b>{row.name}</b>
-                {row.digest ? <code className="crew-explain-digest">{row.digest}</code> : null}
-                {row.unchanged ? <span className="crew-explain-unchanged">unchanged</span> : null}
-              </div>
-              <small>{row.origin}</small>
-              <small>{row.detail}</small>
-            </div>
-            <EvidencePill label={row.evidenceLabel} tone={row.tone} />
-          </li>
-        ))}
-      </ul>
-      <div className="crew-explain-skills" aria-label="Skill receipts">
-        <b>Skills</b>
-        {skills.receipts.length === 0 && skills.unavailable.length === 0 ? (
-          <p className="crew-explain-note">No skill load receipts or unavailable-skill events are recorded on this worker yet. A missing read stays unconfirmed.</p>
-        ) : null}
-        {skills.receipts.length > 0 ? (
-          <ul className="crew-explain-rows">
-            {skills.receipts.map((receipt) => (
-              <li key={receipt.key} className="crew-explain-row" data-skill="loaded">
-                <div className="crew-explain-row-main">
-                  <div className="crew-explain-row-head">
-                    <b>{receipt.skillId}</b>
-                    {receipt.file ? <span className="crew-explain-unchanged">{receipt.file}</span> : null}
-                    {receipt.count > 1 ? <span className="crew-explain-unchanged">×{receipt.count}</span> : null}
-                    {receipt.digest ? <code className="crew-explain-digest">{receipt.digest}</code> : null}
-                  </div>
-                  <small>
-                    {receipt.source}
-                    {receipt.revision ? " · revision " + receipt.revision.slice(0, 7) : ""}
-                    {receipt.deliveredBytes !== null && receipt.originalBytes !== null && receipt.partial
-                      ? " · delivered " + receipt.deliveredBytes + " of " + receipt.originalBytes + " bytes"
-                      : receipt.deliveredBytes !== null
-                        ? " · " + receipt.deliveredBytes + " bytes"
-                        : ""}
-                    {receipt.at ? " · " + receipt.at : ""}
-                  </small>
-                  <small>
-                    {receipt.partial
-                      ? "Partial read · the delivered body was capped, never a full delivery. The original stays at its source when accessible; open it there."
-                      : "Load receipt recorded. Delivery proves the skill body was served, not that the model used or followed it."}
-                  </small>
-                </div>
-                <span className={"crew-explain-pill " + (receipt.partial ? "wait" : "info")}>
-                  {receipt.partial ? "Partial read" : "Delivered"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {skills.unavailable.length > 0 ? (
-          <ul className="crew-explain-rows">
-            {skills.unavailable.map((row) => (
-              <li key={row.key} className="crew-explain-row" data-skill="unavailable">
-                <div className="crew-explain-row-main">
-                  <div className="crew-explain-row-head">
-                    <b>{row.skillId}</b>
-                    {row.file ? <span className="crew-explain-unchanged">{row.file}</span> : null}
-                  </div>
-                  <small>
-                    {row.source ? row.source + " · " : ""}{row.reasonLabel}{row.at ? " · " + row.at : ""}
-                  </small>
-                  <small>Not loaded. It is never replaced by a same-named skill; ask the Chief to replan or start a new attempt.</small>
-                </div>
-                <span className="crew-explain-pill bad">Unavailable</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <p className="crew-explain-note">
-          Skill receipts are delivery evidence only. A partial read is never shown as a full delivery, and an unavailable pinned skill is never silently swapped.
-        </p>
-      </div>
-      <div className="crew-explain-legend">
-        <b>Evidence levels</b>
-        <ul>
-          <li><b>Available</b>: present in the worker's environment or catalog; not observed as loaded.</li>
-          <li><b>Selected</b>: chosen for this attempt; not proof of delivery.</li>
-          <li><b>Included by Orbyn</b>: assembled into the request by Orbyn; no provider receipt.</li>
-          <li><b>Confirmed by provider</b>: the provider reported delivery; still does not prove the model followed it.</li>
-          <li><b>Unknown</b>: the provider reports nothing; shown as Context unavailable, never as a missing skill.</li>
-        </ul>
-      </div>
-    </>
-  );
+function QuestionsTab({ questions }: { questions: readonly SessionQuestion[] | null | undefined }) {
+  const outline = useMemo(() => questionOutlineOf(questions), [questions]);
+  return <QuestionList outline={outline} scope="worker" />;
 }
 
 function CompactionTab({ entries }: { entries: readonly CompactionEntry[] }) {
@@ -409,6 +257,8 @@ export function ExplainPanel({
   cancelled,
   trusted = true,
   workerThreadId,
+  sessionContext = null,
+  questions = null,
 }: {
   botName: string;
   items: readonly ThreadItem[];
@@ -420,15 +270,25 @@ export function ExplainPanel({
   trusted?: boolean;
   /** The selected worker's thread id; a context record for another worker is ignored. */
   workerThreadId?: string | null;
+  /** The session view's service-attested context record for this worker, when the service reports one. */
+  sessionContext?: SessionContext | null;
+  /** Recorded question rows attributed to this worker; null means the session view did not report any, [] means none. */
+  questions?: readonly SessionQuestion[] | null;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<TabId>("context");
   const baseId = useId();
-  const context = useMemo(() => contextEvidenceOf(evidenceEvents, workerThreadId), [evidenceEvents, workerThreadId]);
+  const rawContext = useMemo(() => contextEvidenceOf(evidenceEvents, workerThreadId), [evidenceEvents, workerThreadId]);
+  // The session view's record wins; raw events for the same attempt may enrich it. Never merged across attempts.
+  const context = useMemo(
+    () => (sessionContext ? contextEvidenceFromSession(sessionContext, rawContext) : rawContext),
+    [sessionContext, rawContext],
+  );
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
   const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
   const summary = [
     trusted && context.hasInjection ? "Context · " + context.sourceCount + " source" + (context.sourceCount === 1 ? "" : "s") : "Context unavailable",
+    questions && questions.length > 0 ? questions.length + " question" + (questions.length === 1 ? "" : "s") : null,
     compactions.length > 0 ? compactions.length + " checkpoint" + (compactions.length === 1 ? "" : "s") : null,
   ].filter(Boolean).join(" · ");
   return (
@@ -457,7 +317,8 @@ export function ExplainPanel({
             ))}
           </div>
           <div role="tabpanel" id={baseId + "-panel"} aria-label={TABS.find((entry) => entry.id === tab)?.label ?? "Execution details"} className="crew-explain-panel">
-            {tab === "context" ? <ContextTab context={context} trusted={trusted} skills={skills} /> : null}
+            {tab === "context" ? <ContextEvidenceView context={context} trusted={trusted} skills={skills} showSkills /> : null}
+            {tab === "questions" ? <QuestionsTab questions={questions} /> : null}
             {tab === "compaction" ? <CompactionTab entries={compactions} /> : null}
             {tab === "tools" ? <ToolsTab items={items} live={live} cancelled={cancelled} /> : null}
             {tab === "outline" ? <OutlineTab items={items} /> : null}

@@ -7,6 +7,10 @@ import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../../product/state/ui";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
+import { QuestionList } from "../questions/QuestionList";
+import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
+import { ContextEvidenceView } from "../explain/ContextEvidenceView";
+import { contextEvidenceFromSession } from "../explain/contextEvidence";
 import { JobSection } from "./JobSection";
 import { NoticeSection, RecoverySection } from "./NoticeSection";
 import {
@@ -19,7 +23,7 @@ import {
   taskCountSummary,
   type PanelFold,
 } from "./sessionFold";
-import { shortClock } from "./sessionFormat";
+import { shortClock, workerNameOf } from "./sessionFormat";
 import { noticeCopyOf, recoveryRowsOf, type NoticeCopy } from "./sessionNotices";
 import {
   buildJobRows,
@@ -127,6 +131,32 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
     [view],
   );
   const recovery = useMemo(() => (view ? recoveryRowsOf(view) : []), [view]);
+  const questionOutline = useMemo(() => questionOutlineOf(view?.questions), [view?.questions]);
+  const taskIds = useMemo(() => new Set(view?.shared_tasks.map((task) => task.id) ?? []), [view]);
+  const workerByThread = useMemo(() => {
+    const map = new Map<string, { botId: string; name: string }>();
+    for (const worker of view?.workers ?? []) {
+      if (worker.worker_thread_id) map.set(worker.worker_thread_id, { botId: worker.bot_id, name: workerNameOf(worker) });
+    }
+    return map;
+  }, [view]);
+  const openQuestionTask = useCallback((taskId: string) => {
+    setExpandedTaskId(taskId);
+    setExpandedSections((previous) => {
+      if (previous.has("tasks")) return previous;
+      const next = new Set(previous);
+      next.add("tasks");
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>('[data-task-id="' + CSS.escape(taskId) + '"]');
+      if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
+    });
+  }, []);
+  const contextRecord = view?.context ?? null;
+  const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
+  // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
+  const contextTrusted = Boolean(view?.environment.trusted) && !thread.imported_at && !thread.scratch && !thread.project_removed;
 
   const toggleSection = useCallback((key: SectionKey) => {
     setExpandedSections((previous) => {
@@ -260,6 +290,26 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
                   canCollapse={sectionWouldFold(jobRows, JOBS_ACTIVE)}
                   onToggle={() => toggleSection("jobs")}
                 />
+              </SpSection>
+            ) : null}
+
+            {view.questions !== undefined ? (
+              <SpSection label="Questions" count={questionOutline.rows.length > 0 ? questionCountSummary(questionOutline) : undefined}>
+                <QuestionList
+                  outline={questionOutline}
+                  scope="thread"
+                  showSummary={false}
+                  resolveWorker={(workerThreadId) => workerByThread.get(workerThreadId) ?? null}
+                  onOpenBot={openBot}
+                  taskExists={(taskId) => taskIds.has(taskId)}
+                  onOpenTask={openQuestionTask}
+                />
+              </SpSection>
+            ) : null}
+
+            {threadContext ? (
+              <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
+                <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
               </SpSection>
             ) : null}
 

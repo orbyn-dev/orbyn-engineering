@@ -11,6 +11,7 @@ import { WorkerStats } from "./direct/WorkerStats";
 import { ExplainPanel } from "./explain/ExplainPanel";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
+import { questionsForWorker } from "./questions/questionOutline";
 import { ToDoDock } from "./todos/ToDoDock";
 import {
   botDotClassOf,
@@ -110,6 +111,10 @@ export function BotSessionPanel({
   // it; the transcript's latest plan activity is the fallback for older payloads.
   const workerPlan = worker?.plan ?? [];
   const todoSteps = (workerPlan.length > 0 ? workerPlan : transcript.planSteps).map((step) => ({ text: step.text, status: step.status ?? null }));
+  // Explain's Questions tab shows only this worker's recorded questions; the selected thread's own
+  // questions stay in the session panel and are never attributed to a worker by guessing.
+  const questionThreadId = bot.worker_thread_id ?? worker?.worker_thread_id ?? null;
+  const workerQuestions = questionsForWorker(session.view?.questions, questionThreadId);
 
   useEffect(() => {
     setDetailsOpen(false);
@@ -289,6 +294,8 @@ export function BotSessionPanel({
         cancelled={transcript.threadMeta?.last_run_state === "cancelled" || transcript.threadMeta?.last_run_state === "interrupted"}
         trusted={evidenceAllowed}
         workerThreadId={bot.worker_thread_id ?? worker?.worker_thread_id ?? null}
+        sessionContext={worker?.context ?? null}
+        questions={workerQuestions}
       />
 
       <ToDoDock steps={todoSteps} title="To-dos" />

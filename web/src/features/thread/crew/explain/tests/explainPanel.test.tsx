@@ -2,6 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { JsonValue, WireThreadEvent } from "../../../../../api/types";
+import type { SessionContext } from "../../../../../generated/SessionContext";
+import type { SessionQuestion } from "../../../../../generated/SessionQuestion";
 import type { ThreadItem } from "../../../../../product/timeline/types";
 import { ExplainPanel } from "../ExplainPanel";
 
@@ -32,7 +34,7 @@ const evidence: WireThreadEvent[] = [
   custom(12, "context.compacted", { trigger: "auto", beforeTokens: 18100, afterTokens: 10420 }, at(10, 27, 38)),
 ];
 
-function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEvent[]; live: boolean; trusted: boolean }> = {}) {
+function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEvent[]; live: boolean; trusted: boolean; sessionContext: SessionContext | null; questions: SessionQuestion[] | null }> = {}) {
   return render(
     <ExplainPanel
       botName="U2 · Builder"
@@ -43,6 +45,8 @@ function setup(over: Partial<{ items: ThreadItem[]; evidenceEvents: WireThreadEv
       cancelled={false}
       trusted={over.trusted ?? true}
       workerThreadId="w2"
+      sessionContext={over.sessionContext ?? null}
+      questions={over.questions ?? null}
     />,
   );
 }
@@ -62,7 +66,7 @@ describe("ExplainPanel", () => {
     expect(within(panel).getAllByText("Available").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("Included by Orbyn").length).toBeGreaterThan(0);
     expect(within(panel).getByText(/Context unavailable · provider did not report context/)).toBeInTheDocument();
-    expect(within(panel).getByText(/does not prove the instruction was followed/)).toBeInTheDocument();
+    expect(within(panel).getAllByText(/Recorded delivery does not prove the model used or followed it/).length).toBeGreaterThan(0);
     expect(within(panel).getByText(/Confirmed by provider/)).toBeInTheDocument();
   });
 
@@ -124,7 +128,7 @@ describe("ExplainPanel", () => {
     expect(screen.getByText(/never complete/)).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Context" }));
     expect(screen.getAllByText(/Context unavailable\./).length).toBeGreaterThan(0);
-    expect(screen.getByText(/no valid context-injection record yet/)).toBeInTheDocument();
+    expect(screen.getByText(/No valid context record is available for this worker yet/)).toBeInTheDocument();
   });
 
   it("groups tool calls, shows the outline and the event timeline, and searches only loaded records", async () => {
@@ -177,5 +181,130 @@ describe("ExplainPanel", () => {
     expect(within(panel).getByText(/Library · revoked/)).toBeInTheDocument();
     expect(within(panel).getByText(/never replaced by a same-named skill/)).toBeInTheDocument();
     expect(within(panel).getByText(/Delivery proves the skill body was served, not that the model used or followed it/)).toBeInTheDocument();
+  });
+
+  it("prefers the session view's service-attested context record and shows bytes, counts, discovery, omissions and restore", async () => {
+    const user = userEvent.setup();
+    const sessionContext = {
+      at: at(10, 27), schema: 1, attempt_id: "r2", engine: "claude", context_sent: true, after_compaction: true,
+      instructions_state: null, instructions_complete: false,
+      omitted: ["docs/CLAUDE.md"], required_restored: ["instructions", "brief", "orbyn_context"],
+      sources: [
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", evidence: "included_by_orbyn", version: "9f2c00000000000041be", bytes: 1200, included: true, unchanged: true },
+        { kind: "instruction", name: "CLAUDE.md", origin: "checkout", evidence: "unknown", version: "1234567890abcdef", bytes: 900, included: false },
+        { kind: "skills", name: "selected_skills", origin: "skills_inventory", evidence: "selected", version: "0d3f0000000000008b64", count: 12, required: ["orbyn-ui-design"] },
+        { kind: "provider", name: "provider_context", origin: "claude", evidence: "unknown", note: "The provider owns its prompt and reports no delivery receipt; inclusion by Orbyn is not confirmation that a provider delivered or the model applied it." },
+      ],
+    } as unknown as SessionContext;
+    // Even with no raw context event loaded, the session view's record is shown (the raw event here is another attempt).
+    setup({ sessionContext });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    expect(screen.getByRole("button", { name: /Explain execution/ })).toHaveTextContent("Context · 4 sources");
+    const panel = screen.getByRole("tabpanel", { name: "Context" });
+    expect(panel).toHaveTextContent("Attempt r2");
+    expect(panel).toHaveTextContent("Engine claude");
+    expect(panel).toHaveTextContent("Assembled 10:27");
+    expect(panel).toHaveTextContent("Context Sent");
+    expect(panel).toHaveTextContent("Restored after compaction");
+    expect(within(panel).getByText("Instruction discovery: partial")).toBeInTheDocument();
+    expect(within(panel).getByText(/Absence is not deletion/)).toBeInTheDocument();
+    expect(within(panel).getByText("Omitted instructions · 1")).toBeInTheDocument();
+    expect(within(panel).getByText("docs/CLAUDE.md")).toBeInTheDocument();
+    expect(within(panel).getByText(/Required restored: instructions, brief, orbyn_context/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Replayed tool calls Unknown/)).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: /Show 1 unchanged source/ }));
+    expect(within(panel).getByText("AGENTS.md")).toBeInTheDocument();
+    expect(within(panel).getByText(/1,200 bytes/)).toBeInTheDocument();
+    expect(within(panel).getByText(/12 selected/)).toBeInTheDocument();
+    expect(within(panel).getAllByText(/required: orbyn-ui-design/).length).toBeGreaterThan(0);
+    expect(within(panel).getByText("Selected skills · 12")).toBeInTheDocument();
+    expect(within(panel).getByText(/Context unavailable · The provider owns its prompt/)).toBeInTheDocument();
+    expect(within(panel).getAllByText(/Originals are not retained here/).length).toBeGreaterThan(0);
+    expect(within(panel).getByText(/never proof the model used or followed a source/)).toBeInTheDocument();
+    // The session record for a different attempt is never merged with the raw event (which has r1 here).
+    expect(panel).not.toHaveTextContent("Task T000");
+  });
+
+  it("shows the session record even when the loaded transcript has no raw context event", async () => {
+    const user = userEvent.setup();
+    setup({
+      evidenceEvents: [],
+      sessionContext: {
+        at: at(10, 27), schema: 1, attempt_id: "r3", context_sent: false, after_compaction: false, instructions_complete: true,
+        sources: [{ kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "selected", included: false, note: "This run kind reaches the engine bare." }],
+      } as unknown as SessionContext,
+    });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    expect(screen.getByRole("button", { name: /Explain execution/ })).toHaveTextContent("Context · 1 source");
+    const panel = screen.getByRole("tabpanel", { name: "Context" });
+    expect(panel).toHaveTextContent("Context Not sent");
+    expect(within(panel).getByText("Instruction discovery: complete")).toBeInTheDocument();
+    expect(within(panel).getByText(/Run context not sent \(bare run kind\)/)).toBeInTheDocument();
+    expect(within(panel).getByText("Orbyn context")).toBeInTheDocument();
+    expect(within(panel).getByText(/This run kind reaches the engine bare/)).toBeInTheDocument();
+  });
+
+  it("shows recorded engine questions in a Questions tab with advertised choices only and a secret prompt without an answer", async () => {
+    const user = userEvent.setup();
+    setup({
+      questions: [
+        {
+          id: "q-1", thread_id: "w2", worker_thread_id: "w2", task_id: "T1", state: "pending",
+          asked_at: at(10, 10), decided_at: null, answer_option_labels: [],
+          prompts: [{ header: "Command approval", question: "Run cargo test -p orbyn-core approval?", options: ["Allow once", "Deny"], multi_select: false, allow_other: true, secret: false }],
+        },
+        {
+          id: "q-2", thread_id: "w2", worker_thread_id: "w2", task_id: null, state: "answered",
+          asked_at: at(10, 12), decided_at: at(10, 14), answer_option_labels: ["Allow once"],
+          prompts: [{ header: "Scope", question: "Which keyboard checks should run?", options: ["Focus trap", "Narrow layout"], multi_select: true, allow_other: false, secret: false }],
+        },
+        {
+          id: "q-3", thread_id: "w2", worker_thread_id: "w2", task_id: null, state: "answered",
+          asked_at: at(10, 16), decided_at: at(10, 18), answer_option_labels: [],
+          prompts: [{ header: "Sign-in", question: "Enter the staging passcode", options: [], multi_select: false, allow_other: false, secret: true }],
+        },
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    expect(screen.getByRole("button", { name: /Explain execution/ })).toHaveTextContent("3 questions");
+    await user.click(screen.getByRole("tab", { name: "Questions" }));
+    const panel = screen.getByRole("tabpanel", { name: "Questions" });
+    expect(within(panel).getByText("Command approval")).toBeInTheDocument();
+    expect(within(panel).getByText("Run cargo test -p orbyn-core approval?")).toBeInTheDocument();
+    expect(within(panel).getByText("Allow once")).toBeInTheDocument();
+    expect(within(panel).getByText("Pending")).toBeInTheDocument();
+    expect(within(panel).getByText("Awaiting answer.")).toBeInTheDocument();
+    expect(within(panel).getByText("Other allowed")).toBeInTheDocument();
+    expect(within(panel).getByText("Multi-select")).toBeInTheDocument();
+    expect(within(panel).getByText("Recorded choice: Allow once.")).toBeInTheDocument();
+    expect(within(panel).getByText(/typed free text is never shown/)).toBeInTheDocument();
+    expect(within(panel).getByText("Secret · answer never shown")).toBeInTheDocument();
+    expect(within(panel).getByText("Answered · secret prompt; the answer value is masked and never shown.")).toBeInTheDocument();
+    expect(within(panel).queryByText("staging passcode")).toBeNull();
+    expect(within(panel).getAllByText("Worker thread w2").length).toBeGreaterThan(0);
+    expect(within(panel).getByText("Task T1")).toBeInTheDocument();
+    expect(within(panel).getByText(/injected context, retries and tool output are never treated as questions/)).toBeInTheDocument();
+    expect(within(panel).getByText("3 · 1 pending · 2 answered")).toBeInTheDocument();
+  });
+
+  it("keeps the Questions tab truthful when the session view has not reported rows", async () => {
+    const user = userEvent.setup();
+    setup({ questions: null });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    expect(screen.getByRole("button", { name: /Explain execution/ })).not.toHaveTextContent("question");
+    await user.click(screen.getByRole("tab", { name: "Questions" }));
+    const panel = screen.getByRole("tabpanel", { name: "Questions" });
+    expect(within(panel).getByText("Questions unavailable.")).toBeInTheDocument();
+    expect(within(panel).getByText(/A missing row is never treated as no question/)).toBeInTheDocument();
+  });
+
+  it("says no recorded questions on this worker when the session view reports an empty list", async () => {
+    const user = userEvent.setup();
+    setup({ questions: [] });
+    await user.click(screen.getByRole("button", { name: /Explain execution/ }));
+    await user.click(screen.getByRole("tab", { name: "Questions" }));
+    const panel = screen.getByRole("tabpanel", { name: "Questions" });
+    expect(within(panel).getByText("No recorded engine questions")).toBeInTheDocument();
+    expect(within(panel).getByText(/none are attributed to this worker by guessing/)).toBeInTheDocument();
   });
 });
