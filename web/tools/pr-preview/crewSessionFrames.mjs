@@ -140,8 +140,8 @@ const workerEvents = [
     value: {
       schema: 1, worker: "w-build", attempt: "run-1", task: "T-controls", engine: "claude",
       sources: [
-        { kind: "instructions", path: "AGENTS.md", scope: "root", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available" },
-        { kind: "instructions", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available" },
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "AGENTS.md", scope: "", version: "9f2c00000000000041be", bytes: 1200, evidence: "available", state: "available", included: true },
+        { kind: "instruction", name: "AGENTS.md", origin: "checkout", path: "web/AGENTS.md", scope: "web", version: "4b81000000000000cd2f", bytes: 800, evidence: "available", state: "available", included: true },
         { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", bytes: 1600, evidence: "included_by_orbyn", included: true },
         { kind: "brief", origin: "crew", version: "7e0a00000000000092f1", bytes: 900, evidence: "included_by_orbyn" },
         { kind: "skills", origin: "skills_inventory", version: "0d3f0000000000008b64", count: 12, inventory_complete: true, evidence: "selected", required: ["orbyn-ui-design"] },

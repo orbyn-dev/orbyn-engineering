@@ -315,6 +315,44 @@ describe("session panel model", () => {
     expect(unknown.title).toBe("Completed · Verification unknown · Shared controls");
   });
 
+  it("renders W5 overlap, redistribution and lost-plan notices without claiming cancellation", () => {
+    const fixture = view({
+      workers: [
+        worker({ bot_id: "U4", bot_name: "U4", worker_thread_id: "w4", group: "running", status_label: "Working", last_activity_at: at(10, 41) }),
+        worker({ bot_id: "U5", bot_name: "U5", worker_thread_id: "w5", group: "running", status_label: "Working", last_activity_at: at(10, 42) }),
+        worker({ bot_id: "U3", bot_name: "U3", group: "running", status_label: "Working", last_activity_at: at(10, 40) }),
+      ],
+      shared_tasks: [task({ id: "T1", title: "Focus order", state: "in_progress", owner_bot_id: "U4", owner_bot_name: "U4" })],
+    });
+    const overlap = noticeCopyOf({
+      code: "write_overlap", tone: "warning",
+      reason: "U4 and U5 both write src/features/settings/controls; hold the new write, keep one owner, or split the paths.",
+      task_id: "T1", attempt_id: "a5", bot_id: "U5", worker_thread_id: "w5",
+    }, fixture);
+    expect(overlap.title).toBe("Unexpected overlap · U5");
+    expect(overlap.tone).toBe("wait");
+    expect(overlap.body).toContain("both write src/features/settings/controls");
+    expect(overlap.body).toContain("Intentional review and shared reads are not overlap");
+    expect(overlap.body).toContain("nothing was deleted or stopped");
+    const move = noticeCopyOf({
+      code: "redistributable_work", tone: "neutral",
+      reason: "Focus order can move to idle U3 (Builder) within the approved plan; 2 waiting step(s) would start sooner.",
+      task_id: "T1", bot_id: "U3", worker_thread_id: null,
+    }, fixture);
+    expect(move.title).toBe("Remaining work can move · Focus order");
+    expect(move.tone).toBe("info");
+    expect(move.body).toContain("Moving active work would need a checkpoint");
+    const lost = noticeCopyOf({
+      code: "worker_plan_lost", tone: "warning",
+      reason: "U4's local to-dos (3 unfinished) did not reappear after compaction; restore its own plan once before dependent writes.",
+      task_id: "T1", attempt_id: "a4", bot_id: "U4", worker_thread_id: "w4",
+    }, fixture);
+    expect(lost.title).toBe("Plan lost after compaction · U4 · Focus order");
+    expect(lost.tone).toBe("wait");
+    expect(lost.body).toContain("Only a confirmed loss is reported");
+    expect(lost.body).toContain("never replaces the worker's own plan");
+  });
+
   it("keeps shared-task brief separate from per-step fields the session view does not carry", () => {
     const tasks = [
       task({ id: "T1", title: "Shared controls", state: "in_progress", owner_bot_name: "U2", owner_bot_id: "U2", verification: "pending",

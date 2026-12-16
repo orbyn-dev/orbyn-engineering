@@ -56,6 +56,18 @@ export function noticeCopyOf(notice: SessionNotice, view: Pick<ThreadSessionView
       title = `Completed · Verification unknown${taskTitle ? ` · ${taskTitle}` : ""}`;
       body = `${reason} No evidence arrived for the current candidate, so the task is not shown as Verified.`;
       break;
+    case "write_overlap":
+      title = `Unexpected overlap${workerName ? ` · ${workerName}` : ""}`;
+      body = `${reason} Only competing writes are reported. Intentional review and shared reads are not overlap; nothing was deleted or stopped by this notice.`;
+      break;
+    case "redistributable_work":
+      title = `Remaining work can move${taskTitle ? ` · ${taskTitle}` : ""}`;
+      body = `${reason} Moving active work would need a checkpoint, reconciled changes and release of the old claim first; the Chief decides within the approved plan.`;
+      break;
+    case "worker_plan_lost":
+      title = `Plan lost after compaction${workerName ? ` · ${workerName}` : ""}${taskTitle ? ` · ${taskTitle}` : ""}`;
+      body = `${reason} Only a confirmed loss is reported; unavailable telemetry, an intentional edit and a just-compacted worker do not raise it. The Chief's checklist never replaces the worker's own plan.`;
+      break;
     default:
       title = notice.code ? notice.code.replace(/_/g, " ") : "Monitoring notice";
       body = reason;
