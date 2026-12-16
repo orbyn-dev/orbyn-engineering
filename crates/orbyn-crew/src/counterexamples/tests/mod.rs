@@ -209,6 +209,7 @@ fn four(
 
 mod compare;
 mod explore;
+mod fixtures;
 mod judge;
 mod scenario;
 mod shrink;

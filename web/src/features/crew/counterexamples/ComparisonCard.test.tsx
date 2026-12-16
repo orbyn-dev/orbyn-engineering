@@ -9,6 +9,7 @@ import type { CounterexampleSample } from "../../../generated/CounterexampleSamp
 import type { CounterexampleComparisonItem } from "../../../product/timeline/types";
 import { counterexamplesApi } from "./api";
 import { ComparisonCard } from "./ComparisonCard";
+import { fixtureName } from "./comparisonText";
 
 vi.mock("./api", () => ({ counterexamplesApi: vi.fn() }));
 
@@ -395,6 +396,15 @@ describe("ComparisonCard", () => {
     expect(within(card).getAllByText("Inconclusive").length).toBeGreaterThan(0);
     expect(within(card).getByRole("alert")).toHaveTextContent("The combined build did not start.");
     expect(within(card).queryByRole("region", { name: "Paired replay" })).toBeNull();
+  });
+});
+
+describe("fixtureName", () => {
+  it("names the closed fixtures, including the calibration fixture, and leaves unknown values alone", () => {
+    expect(fixtureName("reviewsSwitchIdentity")).toBe("reviews.switch-identity.v1");
+    expect(fixtureName("issuesSwitchIdentity")).toBe("issues.switch-identity.v1");
+    expect(fixtureName("reviewsSwitchIdentityFixture")).toBe("reviews.switch-identity-fixture.v1");
+    expect(fixtureName("unknownFixture")).toBe("unknownFixture");
   });
 });
 

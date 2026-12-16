@@ -61,7 +61,11 @@ fn draft_spec() -> Value {
                     "properties": {
                         "fixture": {
                             "type": "string",
-                            "enum": ["reviewsSwitchIdentity", "issuesSwitchIdentity"],
+                            "enum": [
+                                "reviewsSwitchIdentity",
+                                "issuesSwitchIdentity",
+                                "reviewsSwitchIdentityFixture",
+                            ],
                         },
                         "items": {
                             "type": "array",

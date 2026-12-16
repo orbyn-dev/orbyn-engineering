@@ -6,6 +6,7 @@ import { useAsync } from "../../../lib/useAsync";
 import type { CounterexampleFindingItem } from "../../../product/timeline/types";
 import { Button } from "../../../ui/controls";
 import { counterexamplesApi } from "./api";
+import { fixtureName } from "./comparisonText";
 import "./counterexamples.css";
 
 const PLAY_MS = 500;
@@ -136,7 +137,7 @@ function violationWords(violation: string): string {
 export function InlineFindingCard({ item }: { item: CounterexampleFindingItem }) {
   const api = useMemo(() => counterexamplesApi(item.projectId), [item.projectId]);
   const read = useAsync(`counterexample:finding:${item.projectId}:${item.findingId}`, async (signal) => {
-    const [finding, run] = await Promise.all([api.finding(item.findingId, signal), api.run(item.runId, signal)]);
+    const [finding, run] = await Promise.all([api.finding(item.findingId, signal), api.run(item.counterexampleRunId, signal)]);
     return { finding, run };
   }, { keep: true });
   // Read the scenario version the finding recorded, not the latest: a later revision must not
@@ -307,7 +308,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
         <section className="ce-test" aria-label="Test and evidence">
           <dl>
             <dt>Scenario</dt>
-            <dd>{scenario ? `${scenario.title} · v${scenario.version} · ${scenario.spec.fixture}` : item.scenarioId ?? "unknown"}</dd>
+            <dd>{scenario ? `${scenario.title} · v${scenario.version} · ${fixtureName(scenario.spec.fixture)}` : item.scenarioId ?? "unknown"}</dd>
             <dt>Rule</dt>
             <dd>{scenario?.spec.rule ?? "identity"}</dd>
             <dt>Reduced sequence</dt>

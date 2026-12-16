@@ -23,6 +23,9 @@ pub(crate) fn engine_fixture(fixture: CounterexampleFixture) -> FixtureKind {
     match fixture {
         CounterexampleFixture::ReviewsSwitchIdentity => FixtureKind::ReviewsSwitchIdentity,
         CounterexampleFixture::IssuesSwitchIdentity => FixtureKind::IssuesSwitchIdentity,
+        CounterexampleFixture::ReviewsSwitchIdentityFixture => {
+            FixtureKind::ReviewsSwitchIdentityFixture
+        }
     }
 }
 

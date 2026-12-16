@@ -41,8 +41,9 @@ in the engineering workspace. This document is the product contract once impleme
 A scenario is a small declarative record. It is not code and cannot name a program, file path, URL,
 selector, script, executable skill or model instruction:
 
-- `fixture`: an allowlisted, code-owned fixture: `reviews.switch-identity.v1` or
-  `issues.switch-identity.v1`. Each fixture has a digest the runner must report.
+- `fixture`: an allowlisted, code-owned fixture: `reviews.switch-identity.v1`,
+  `issues.switch-identity.v1` or the calibration fixture `reviews.switch-identity-fixture.v1`.
+  Each fixture has a digest the runner must report.
 - `items`: 2 to 4 synthetic items `{ key, label, title }`; keys are lower-case letters, digits, `-`
   or `_`; labels and titles are short display lines without control characters or secrets.
 - `rule`: `identity` (the visible detail heading, visible body and enabled action targets must
@@ -94,15 +95,47 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - The runner is configured by the person or a test, never by scenario content. The repository's
   browser runner lives under `web/e2e/counterexamples/runner/` and uses the same real service +
   stand-in forge + Playwright harness as the real specs, with synthetic accounts and no production
-  credentials. It advertises `reviews.switch-identity.v1` only today; an Issues scenario is
-  refused instead of passing.
-- The runner starts a disposable real service with its own data directory, a stand-in forge and
-  synthetic pull requests built from the scenario's items (titles are display text only). It needs
+  credentials. It advertises `reviews.switch-identity.v1` (the real Reviews page) and
+  `reviews.switch-identity-fixture.v1` (the calibration page); an Issues scenario is refused
+  instead of passing.
+- For the real Reviews fixture, the runner starts a disposable real service with its own data
+  directory, a stand-in forge and synthetic pull requests built from the scenario's items (titles
+  are display text only); the calibration fixture serves the hand-authored page without a service
+  or forge. It needs
   Node 22+, installed `web/node_modules`, the Playwright headless shell, a built `web/dist` and the
   `orbynd` binary (`ORBYN_BIN` is passed through to the nested service). Configure it on `orbynd`:
   `ORBYN_COUNTEREXAMPLES_RUNNER='{"program":"/path/to/node","args":["/path/to/checkout/web/e2e/counterexamples/runner/runner.mjs"],"cwd":"/path/to/checkout/web"}'`.
   The end-to-end check is `output/real-spec-remote.sh e2e/real/counterexamples/counterexamples-runner.spec.ts`
   from the worktree.
+
+## Calibration fixture
+
+`reviews.switch-identity-fixture.v1` is a code-owned calibration and negative-control fixture,
+not a production app. It is the hand-authored Reviews page in
+`web/e2e/real/counterexamples/fixtures/reviews.html` (mode `broken`), served by the repository
+browser runner through the same frame observer, identity rule, schedule generation, shrinking,
+fresh repeats, finding and inline-card path as the real Reviews page. Selecting the second row
+moves the header to `#42` while the visible body and enabled review actions still belong to
+`#41`; 500 ms later the page settles on the correct `#42` content. A conventional final-state
+check passes, while the frame-aware rule reports `bodyMismatch` on the sampled transient.
+
+For this fixture the browser runner serves the hand-authored page directly and does not start the
+real service or a stand-in forge; reply holds and cache have no meaning because the page has no
+network replies. The end-to-end demonstration is
+`web/e2e/real/counterexamples/counterexamples-discovery.spec.ts`: a real service with the
+configured browser runner creates a scenario over this fixture in a project thread, runs it, and
+checks the failed run, `repeatable` confidence, the reduced sequence, one open finding, the
+`crew.counterexample_finding` thread event with its fallback message, no decisions, and the
+rendered finding card with its recorded replay. The clean real Reviews runner test
+(`counterexamples-runner.spec.ts`) is the positive control and must keep passing: it shows the
+healthy app passes every bounded schedule with no finding.
+
+Limits: the calibration fixture has exactly two fixed items (`#41` and `#42`), one seeded
+defect on a row switch and a fixed 500 ms transient. It does not exercise reply ordering, cache
+state or the real app's network, and it is not evidence that the shipped Reviews page fails. It
+demonstrates that discovery, reduction, repetition, persistence and presentation work end to end
+on a known transient defect. It is test scaffolding under `web/e2e`; nothing is installed or
+seeded into a user's app.
 
 ## Run and evidence contract
 
@@ -294,8 +327,10 @@ pair is relevant, no comparison is created.
   dedicated `counterexample_comparison` values need a migration that rebuilds those CHECK
   constraints and are a follow-up.
 - The browser runner observes the Reviews identity fixture against a real local service and a
-  stand-in forge; Issues identity is a contract-level fixture only. No generic screen recording is
-  used.
+  stand-in forge; Issues identity is a contract-level fixture only. The calibration fixture
+  (`reviews.switch-identity-fixture.v1`) instead serves the hand-authored broken Reviews page
+  through the browser runner to demonstrate discovery and presentation end to end; it is
+  code-owned test scaffolding, not the production app. No generic screen recording is used.
 - The local environment cannot certify macOS WebView rendering; browser results certify the
   Chromium harness under its stated viewport and synthetic data only.
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or

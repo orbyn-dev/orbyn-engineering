@@ -27,7 +27,8 @@ const SOURCE_ID_MAX: usize = 128;
 pub fn fixture_version(fixture: CounterexampleFixture) -> &'static str {
     match fixture {
         CounterexampleFixture::ReviewsSwitchIdentity
-        | CounterexampleFixture::IssuesSwitchIdentity => "1",
+        | CounterexampleFixture::IssuesSwitchIdentity
+        | CounterexampleFixture::ReviewsSwitchIdentityFixture => "1",
     }
 }
 
@@ -40,6 +41,11 @@ pub fn fixture_digest(fixture: CounterexampleFixture) -> &'static str {
         CounterexampleFixture::IssuesSwitchIdentity => {
             "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6"
         }
+        // Code-owned calibration fixture: the hand-authored broken Reviews page. It is not the
+        // production app; see docs/counterexamples.md.
+        CounterexampleFixture::ReviewsSwitchIdentityFixture => {
+            "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea"
+        }
     }
 }
 
@@ -47,6 +53,7 @@ pub fn fixture_name(fixture: CounterexampleFixture) -> &'static str {
     match fixture {
         CounterexampleFixture::ReviewsSwitchIdentity => "reviews.switch-identity",
         CounterexampleFixture::IssuesSwitchIdentity => "issues.switch-identity",
+        CounterexampleFixture::ReviewsSwitchIdentityFixture => "reviews.switch-identity-fixture",
     }
 }
 

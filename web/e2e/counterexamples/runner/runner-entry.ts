@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
 import { installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
-import { REVIEWS_FIXTURE_DIGEST } from "../../real/counterexamples/fixtures";
+import { REVIEWS_CALIBRATION_FIXTURE_DIGEST, REVIEWS_FIXTURE_DIGEST, serveReviewsFixture } from "../../real/counterexamples/fixtures";
 
 export interface RunnerIdentity {
   name: string;
@@ -97,9 +97,14 @@ export interface RunnerResponse {
 
 const ISSUES_FIXTURE_DIGEST = "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6";
 const REVIEWS_FIXTURE = "reviewsSwitchIdentity";
+/** Code-owned calibration fixture: the hand-authored broken Reviews page, not a production app. */
+const REVIEWS_CALIBRATION_FIXTURE = "reviewsSwitchIdentityFixture";
+const CALIBRATION_TRANSIENT_MS = 500;
+const CALIBRATION_SETTLE_MS = 700;
 
 export function fixtureDigestFor(fixture: string): string {
   if (fixture === REVIEWS_FIXTURE) return REVIEWS_FIXTURE_DIGEST;
+  if (fixture === REVIEWS_CALIBRATION_FIXTURE) return REVIEWS_CALIBRATION_FIXTURE_DIGEST;
   if (fixture === "issuesSwitchIdentity") return ISSUES_FIXTURE_DIGEST;
   return "";
 }
@@ -134,6 +139,9 @@ interface Item {
  * judges them; this function only drives the allowlisted steps, controls reply holds and samples.
  */
 export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Promise<RunnerResponse> {
+  if (payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE) {
+    return runCalibrationSchedule(page, payload);
+  }
   const startedAt = Date.now();
   const { request, runner } = payload;
   const fixtureDigest = fixtureDigestFor(request.fixture);
@@ -310,5 +318,87 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
     await started.service.stop().catch(() => undefined);
+  }
+}
+
+/**
+ * Runs one schedule against the hand-authored broken Reviews calibration page and returns the
+ * observed frames. This is a code-owned calibration fixture, not the production app: the page
+ * always shows #41 (`old`) and #42 (`new`), and selecting a row shows its heading while the
+ * previous body and enabled actions remain for 500 ms before settling on the correct final state.
+ * The caller judges the frames; the runner only drives the allowlisted steps and samples.
+ */
+async function runCalibrationSchedule(page: Page, payload: RunnerPayload): Promise<RunnerResponse> {
+  const startedAt = Date.now();
+  const { request, runner } = payload;
+  const fixtureDigest = fixtureDigestFor(request.fixture);
+  if (!fixtureDigest) return failure(payload, "The fixture digest is unknown to this runner.");
+  if (request.items.length !== 2) {
+    return failure(payload, "The calibration fixture shows exactly two synthetic items (#41 and #42).");
+  }
+  if (request.schedule.steps[0]?.kind !== "open") {
+    return failure(payload, "The schedule must open the surface first.");
+  }
+  const timeoutMs = Number.isFinite(request.timeoutMs) && request.timeoutMs > 0 ? request.timeoutMs : 20_000;
+  const deadline = startedAt + timeoutMs - 900;
+  const remaining = (cap = 10_000) => Math.max(400, Math.min(cap, deadline - Date.now()));
+
+  // The fixture's rows are #41 and #42; scenario items map by index (0 -> #41, 1 -> #42).
+  const items = request.items.map((item, index) => ({ key: item.key, number: String(41 + index) }));
+  const byKey = new Map(items.map((item) => [item.key, item]));
+  const keyMap: Record<string, string> = {};
+  for (const [index, item] of request.items.entries()) {
+    const number = String(41 + index);
+    for (const raw of [number, "#" + number, item.label, item.title]) keyMap[raw] = item.key;
+  }
+
+  try {
+    await page.addInitScript(installFrameObserver, {
+      keyMap,
+      scenario: `reviews.switch-identity-fixture.v1 / ${request.schedule.label}`,
+    });
+    await page.goto(await serveReviewsFixture(page, { mode: "broken", transientMs: CALIBRATION_TRANSIENT_MS }));
+    await page.locator("[data-fx-option='41']").waitFor({ state: "visible", timeout: remaining() });
+    await resetFrameObserver(page);
+
+    for (const step of request.schedule.steps) {
+      if (step.kind === "open") continue;
+      const item = step.item ? byKey.get(step.item) : undefined;
+      if (!item) return failure(payload, `The schedule names unknown item '${step.item ?? ""}'.`, Date.now() - startedAt);
+      if (step.kind === "select") {
+        // The hand-authored page has no network replies; selecting a row starts its transient.
+        await page.locator(`[data-fx-option='${item.number}']`).click({ timeout: remaining(8_000) });
+      } else if (step.kind === "waitFor") {
+        // Wait until the fixture reports the item selected and finalised (its body/actions follow).
+        await page
+          .waitForFunction(
+            (number) => {
+              const fixture = window.__fixture;
+              if (!fixture) return false;
+              const state = fixture.state();
+              return state.selected === number && state.finalised;
+            },
+            item.number,
+            { timeout: remaining(8_000) },
+          )
+          .catch(() => undefined);
+      }
+    }
+
+    // Let the 500 ms transient finish and the page settle, so a completed frame is sampled too.
+    await page.waitForTimeout(Math.max(0, Math.min(CALIBRATION_SETTLE_MS, deadline - Date.now())));
+    const observed = await stopFrameObserver(page);
+    const samples = observed.samples as RunnerSample[];
+    return {
+      ok: true,
+      runner,
+      fixture: request.fixture,
+      fixtureDigest,
+      completed: samples.some((sample) => sample.completed),
+      samples,
+      durationMs: Date.now() - startedAt,
+    };
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
   }
 }

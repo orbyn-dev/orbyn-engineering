@@ -9,6 +9,7 @@ import { useConnection } from "../../../product/state/connection";
 import { Button, IconButton } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { counterexamplesApi } from "./api";
+import { fixtureName } from "./comparisonText";
 import "./counterexamples.css";
 
 const POLL_MS = 900;
@@ -161,7 +162,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                   <li key={scenario.id} className="ce-row">
                     <div>
                       <b>{scenario.title}</b>
-                      <small>{`v${scenario.version} · ${scenario.spec.fixture} · ${scenario.spec.steps.length} steps`}</small>
+                      <small>{`v${scenario.version} · ${fixtureName(scenario.spec.fixture)} · ${scenario.spec.steps.length} steps`}</small>
                     </div>
                     <div className="ce-row-actions">
                       <span className={`ce-pill ${scenarioRole(scenario.status)}`}>{scenarioLabel(scenario.status)}</span>

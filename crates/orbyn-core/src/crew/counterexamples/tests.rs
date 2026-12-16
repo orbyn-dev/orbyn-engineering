@@ -63,6 +63,58 @@ fn setup() -> (TempDir, Arc<Core>, String) {
     (dir, core, project.id)
 }
 
+#[test]
+fn fixtures_pin_their_names_versions_and_digests() {
+    let cases = [
+        (
+            CounterexampleFixture::ReviewsSwitchIdentity,
+            "reviews.switch-identity",
+            "18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6",
+        ),
+        (
+            CounterexampleFixture::IssuesSwitchIdentity,
+            "issues.switch-identity",
+            "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6",
+        ),
+        (
+            CounterexampleFixture::ReviewsSwitchIdentityFixture,
+            "reviews.switch-identity-fixture",
+            "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea",
+        ),
+    ];
+    for (fixture, name, digest) in cases {
+        assert_eq!(super::fixture_name(fixture), name);
+        assert_eq!(super::fixture_version(fixture), "1");
+        assert_eq!(super::fixture_digest(fixture), digest);
+        // The documented derivation: sha256("orbyn-counterexample-fixture:v1:<fixture name>").
+        let derived =
+            crate::util::sha256_hex(format!("orbyn-counterexample-fixture:v1:{name}").as_bytes());
+        assert_eq!(digest, derived);
+    }
+}
+
+#[tokio::test]
+async fn calibration_fixture_scenario_binds_its_name_and_digest() {
+    let (_dir, core, project) = setup();
+    let mut calibration = draft("Calibration: broken Reviews page");
+    calibration.spec.fixture = CounterexampleFixture::ReviewsSwitchIdentityFixture;
+    let created = core
+        .crew_counterexample_create(&project, calibration, true)
+        .unwrap();
+    assert_eq!(
+        created.spec.fixture,
+        CounterexampleFixture::ReviewsSwitchIdentityFixture
+    );
+    assert_eq!(
+        created.fixture_digest,
+        "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea"
+    );
+    assert_eq!(
+        super::fixture_name(created.spec.fixture),
+        "reviews.switch-identity-fixture"
+    );
+}
+
 #[tokio::test]
 async fn scenarios_version_supersede_and_evidence_binds_the_exact_version() {
     let (dir, core, project) = setup();

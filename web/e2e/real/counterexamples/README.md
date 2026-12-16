@@ -12,6 +12,9 @@ Phase 1 real-service spec.
 | `fixtures/reviews.html` | Hand-authored Reviews-style page: `broken`, `blank`, `labeled` modes |
 | `fixtures/empty.html` | Empty-page negative control |
 | `reviews-identity.spec.ts` | Real Reviews + hand-authored fixture Playwright tests and evidence output |
+| `reviews-fixtures.spec.ts` | Hand-authored fixture controls (transient, legitimate loading, empty page) |
+| `counterexamples-runner.spec.ts` | Real service + browser runner over the clean Reviews page (positive control) |
+| `counterexamples-discovery.spec.ts` | Real service + browser runner over the calibration fixture: finding, event and rendered card |
 
 ## Observer contract (`orbyn.counterexamples.frame-observer.v1`)
 
@@ -108,6 +111,17 @@ mismatch seen only in mutation samples is labelled `mutation-only`.
 - Hand-authored: `serveReviewsFixture(page, { mode, transientMs, hold })` serves
   `fixtures/reviews.html` on `http://counterexample.orbyn.test`; `releaseHandAuthoredFixture(page)`
   ends a held transient; `readHandAuthoredFixtureState(page)` reads the fixture's own state.
+
+## Calibration fixture
+
+`reviews.switch-identity-fixture.v1` is the third closed fixture (`CounterexampleFixture::
+ReviewsSwitchIdentityFixture`, wire value `reviewsSwitchIdentityFixture`), digest
+`e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea`. It is the code-owned
+calibration / negative-control fixture: the hand-authored `fixtures/reviews.html` page in
+`broken` mode, served through the browser runner so a real product run discovers its transient
+`bodyMismatch`, reduces and repeats it, creates a finding and inline event, and renders the
+finding card. It is test scaffolding, not a production app. The clean real Reviews runner test
+(`counterexamples-runner.spec.ts`) stays the positive control.
 
 ## Running
 

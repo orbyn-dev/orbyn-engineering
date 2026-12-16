@@ -126,7 +126,7 @@ export function readCounterexampleFinding(
     projectId,
     scenarioId: str("scenarioId"),
     scenarioVersion: num("scenarioVersion"),
-    runId,
+    counterexampleRunId: runId,
     title,
     summary: str("summary") ?? "",
     violation: str("violation"),

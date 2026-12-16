@@ -9,6 +9,9 @@ wire! {
 pub enum CounterexampleFixture {
     ReviewsSwitchIdentity,
     IssuesSwitchIdentity,
+    /// Calibration fixture: the hand-authored broken Reviews page served through the browser
+    /// runner. It is code-owned test scaffolding, not a production app or a defect in Orbyn.
+    ReviewsSwitchIdentityFixture,
 }
 }
 

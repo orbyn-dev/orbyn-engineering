@@ -5,48 +5,6 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 #[test]
-fn valid_scenarios_and_fixture_ids_are_stable() {
-    for spec in [reviews_spec(), simple_spec(), completion_switch_spec()] {
-        assert_eq!(spec.validate(), Ok(()));
-    }
-    let completion = ScenarioSpec::new(
-        "Opening an issue shows its details",
-        FixtureKind::IssuesSwitchIdentity,
-        items(),
-        Rule::Completion,
-        vec![
-            ScenarioStep::open(),
-            ScenarioStep::select(OLD),
-            ScenarioStep::wait_for(OLD),
-        ],
-        CacheMode::Cold,
-    );
-    assert_eq!(completion.validate(), Ok(()));
-    assert_eq!(
-        FixtureKind::ReviewsSwitchIdentity.id(),
-        "reviews.switch-identity.v1"
-    );
-    assert_eq!(
-        FixtureKind::IssuesSwitchIdentity.id(),
-        "issues.switch-identity.v1"
-    );
-    assert_eq!(
-        FixtureKind::ReviewsSwitchIdentity.name(),
-        "reviews.switch-identity"
-    );
-    assert_eq!(FixtureKind::IssuesSwitchIdentity.version(), "1");
-    assert_eq!(
-        FixtureKind::parse("reviews.switch-identity.v1"),
-        Some(FixtureKind::ReviewsSwitchIdentity)
-    );
-    assert_eq!(
-        FixtureKind::parse("issuesSwitchIdentity"),
-        Some(FixtureKind::IssuesSwitchIdentity)
-    );
-    assert_eq!(FixtureKind::parse("unknown"), None);
-}
-
-#[test]
 fn scenario_validation_rejects_out_of_bound_shapes() {
     let base = simple_spec();
     let cases: Vec<(ScenarioSpec, ScenarioError)> = vec![
