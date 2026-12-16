@@ -367,12 +367,15 @@ test.describe("Counterexamples discovery demonstration", () => {
     await expect(caption).toContainText("Mismatch: the header says #42");
     await expect(caption).toContainText("the body belongs to #41");
     await expect(replay.getByText("The replay as text")).toBeVisible();
+    mkdirSync(EVIDENCE_DIR, { recursive: true });
+    // Capture the card before the long text list is expanded, so the evidence shows the pill,
+    // title, summary, mismatch frame and controls in one readable image.
+    await card.screenshot({ path: join(EVIDENCE_DIR, "finding-card.png") });
+    await page.screenshot({ path: join(EVIDENCE_DIR, "thread-page.png") });
     await replay.getByText("The replay as text").click();
     const textFrames = replay.locator("details.ce-text ol li");
     await expect(textFrames.filter({ hasText: "the body belongs to #41" }).first()).toBeVisible();
     await expect(textFrames.filter({ hasText: /header says #42/ }).first()).toBeVisible();
-    mkdirSync(EVIDENCE_DIR, { recursive: true });
-    await card.screenshot({ path: join(EVIDENCE_DIR, "finding-card.png") });
-    await page.screenshot({ path: join(EVIDENCE_DIR, "thread-page.png") });
+    await page.screenshot({ path: join(EVIDENCE_DIR, "thread-replay-text.png") });
   });
 });
