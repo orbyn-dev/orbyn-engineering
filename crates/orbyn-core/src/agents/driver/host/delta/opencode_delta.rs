@@ -10,6 +10,12 @@ use serde_json::{Value, json};
 
 use crate::agents::driver::EngineEvent;
 
+#[path = "opencode_delta_compaction.rs"]
+mod compaction;
+#[cfg(test)]
+#[path = "opencode_delta_compaction_tests.rs"]
+mod compaction_tests;
+
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
@@ -48,6 +54,9 @@ pub(crate) struct OpenCodeMapper {
     /// Step usage from `session.step.ended`, a fallback only when no cumulative update came.
     usage_steps: TokenCounts,
     usage_steps_seen: bool,
+    /// Summary text streamed by `session.compaction.delta` for the active compaction; a safe
+    /// preview fallback only, never assistant text and never a covered-history count.
+    compaction_delta: String,
     context_window: Option<u64>,
     result_usage: Option<TokenCounts>,
     result_context_window: Option<u64>,
@@ -299,12 +308,17 @@ impl OpenCodeMapper {
                     }
                 }
             }
+            Some("session.compaction.started") => compaction::started(self, data, &mut events),
+            Some("session.compaction.delta") => compaction::delta(self, data),
+            Some("session.compaction.ended") => compaction::ended(self, data, &mut events),
+            Some("session.compaction.failed") => compaction::failed(self, data, &mut events),
             _ => {}
         }
         events
     }
 
     /// What closes at the end of a run: open messages, every tool left open, then usage once.
+    /// A compaction that only started is left running: the run end never invents a checkpoint.
     pub(crate) fn finish(&mut self) -> Vec<EngineEvent> {
         let mut events = Vec::new();
         self.close_text(&mut events);
