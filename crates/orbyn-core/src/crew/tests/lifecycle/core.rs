@@ -756,58 +756,55 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
     }
 
     fn opencode_profile(project_id: &str, mode: CrewThreadMode) -> ProjectCrewProfile {
-        let bot = |id: &str,
-                   name: &str,
-                   role: CrewBotRole,
-                   face_shape: BotFaceShape,
-                   face_color: &str,
-                   worktree_isolated: bool| CrewBotConfig {
-            id: id.into(),
-            name: name.into(),
-            role,
-            face_shape,
-            face_style: Default::default(),
-            face_color: face_color.into(),
-            provider: "opencode".into(),
-            model: "deepseek-v4.1-flash-free".into(),
-            effort: BotEffort::Medium,
-            worktree_isolated,
-            enabled: true,
-            skill_profile: None,
-        };
         ProjectCrewProfile {
             project_id: project_id.to_owned(),
             state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
             default_thread_mode: Some(mode),
             work_mode: CrewWorkMode::Isolated,
-            max_parallel_bots: 4,
             roster: vec![
-                bot(
-                    "review",
-                    "Review",
-                    CrewBotRole::Reviewer,
-                    BotFaceShape::Hex,
-                    "#22C55E",
-                    false,
-                ),
-                bot(
-                    "research",
-                    "Research",
-                    CrewBotRole::Researcher,
-                    BotFaceShape::Circle,
-                    "#06B6D4",
-                    false,
-                ),
-                bot(
-                    "build",
-                    "Build",
-                    CrewBotRole::Builder,
-                    BotFaceShape::Squircle,
-                    "#4F8EF7",
-                    true,
-                ),
+                CrewBotConfig {
+                    id: "review".into(),
+                    name: "Review".into(),
+                    role: CrewBotRole::Reviewer,
+                    face_shape: BotFaceShape::Hex,
+                    face_color: "#22C55E".into(),
+                    provider: "opencode".into(),
+                    model: "deepseek-v4.1-flash-free".into(),
+                    effort: BotEffort::Medium,
+                    ..Default::default()
+                },
+                CrewBotConfig {
+                    id: "research".into(),
+                    name: "Research".into(),
+                    role: CrewBotRole::Researcher,
+                    face_shape: BotFaceShape::Circle,
+                    face_color: "#06B6D4".into(),
+                    provider: "opencode".into(),
+                    model: "deepseek-v4.1-flash-free".into(),
+                    effort: BotEffort::Medium,
+                    ..Default::default()
+                },
+                CrewBotConfig {
+                    id: "build".into(),
+                    name: "Build".into(),
+                    role: CrewBotRole::Builder,
+                    face_shape: BotFaceShape::Squircle,
+                    face_color: "#4F8EF7".into(),
+                    provider: "opencode".into(),
+                    model: "deepseek-v4.1-flash-free".into(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: true,
+                    ..Default::default()
+                },
             ],
-            ..ProjectCrewProfile::unconfigured(project_id)
+            max_parallel_bots: 4,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            updated_at: None,
         }
     }
 
