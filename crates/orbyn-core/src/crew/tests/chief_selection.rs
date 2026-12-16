@@ -154,11 +154,15 @@ async fn new_chief_thread_uses_project_then_global_then_legacy_selection() {
         Some("priority")
     );
 
-    // A saved ambiguous record holds creation instead of silently defaulting.
+    // A saved ambiguous record holds creation instead of silently defaulting. A global record
+    // reaches the Chief without changing the project's legacy mirror (which stays Ready).
+    w.core
+        .save_crew_bot_selection(Some(&project), "chief", None)
+        .unwrap();
     let mut ambiguous = record("alpha-model", &[]);
     ambiguous.legacy_original = Some("Extra high".into());
     w.core
-        .save_crew_bot_selection(Some(&project), "chief", Some(&ambiguous))
+        .save_crew_bot_selection(None, "chief", Some(&ambiguous))
         .unwrap();
     let refused = w
         .core

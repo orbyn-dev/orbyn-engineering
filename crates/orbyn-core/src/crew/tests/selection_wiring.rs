@@ -439,11 +439,23 @@ async fn continuing_a_paused_bot_uses_the_current_selection() {
         .await
         .unwrap();
     wait_delivered(&w, &continued.message.id).await;
-    wait_selections(&w, &worker, 2).await;
-    let second = &engine_selections(&w, &worker)[1];
+    // Continuing after a stop can reuse the worker or start a fresh child; follow whichever worker
+    // recorded the continued run's selection.
+    let resumed_worker = w
+        .core
+        .store
+        .direct_bot_message(&continued.message.id)
+        .unwrap()
+        .unwrap()
+        .worker_thread_id
+        .expect("resumed worker thread");
+    let expected = if resumed_worker == worker { 2 } else { 1 };
+    wait_selections(&w, &resumed_worker, expected).await;
+    let resumed = engine_selections(&w, &resumed_worker);
+    let second = resumed.last().expect("a selection event");
     assert_eq!(second["model"], "alpha-model", "{second}");
     assert_eq!(second["options"]["service_tier"], "standard", "{second}");
-    wait_turn_ended(&w, &worker).await;
+    wait_turn_ended(&w, &resumed_worker).await;
 }
 
 /// Retry after a failed turn re-resolves the target bot's current record; the failed item's
