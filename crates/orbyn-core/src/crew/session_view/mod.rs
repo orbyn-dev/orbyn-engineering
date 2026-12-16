@@ -10,8 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
-    BotSessionState, CrewBotConfig, CrewGoalAttempt, LeaseMode, LeaseState,
-    ProjectCrewProfileState, RunState, SessionAttempt, SessionEnvironment, SessionJob,
+    CrewBotConfig, CrewGoalAttempt, RunState, SessionAttempt, SessionEnvironment, SessionJob,
     SessionNotice, SessionTask, SessionWorker, ThreadEvent, ThreadSessionView,
 };
 
