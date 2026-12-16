@@ -506,6 +506,40 @@ value; an unmatched or ambiguous label keeps its original and stores no effort, 
 person replaces it before a run instead of it being silently remapped. Default means no
 explicit effort; Off and Minimal are never invented from a legacy label.
 
+### Config ownership
+
+Orbyn edits a supported harness profile's own file only where it can do so safely: Codex's
+`$CODEX_HOME/config.toml` (or `~/.codex/config.toml`, TOML, with comments preserved through
+`toml_edit`) and Claude Code's `$CLAUDE_CONFIG_DIR/settings.json` (or
+`~/.claude/settings.json`, strict JSON). Orbyn manages only `model` and
+`model_reasoning_effort` for Codex and `model` for Claude. Every other key, table and
+comment is preserved and never returned by a read, so a secret in the profile cannot leak
+through a view or a preview. `GET /api/engines/{id}/config` reports each managed value's
+effective source (managed policy, Orbyn-only default, active named profile, base profile or
+provider default), the shadowed layers as overrides, how many other fields are preserved,
+the file's content hash as `generation`, and `applies: restart`. An active Codex
+`profile = "name"` overrides base values from `[profiles.<name>]`: an edit goes to the layer
+that currently takes effect, and removal or reset clears both the base and the active
+profile's value. Claude's managed policy settings file, when present at its documented
+platform path, locks the values it sets; an unreadable policy makes locks unknown and
+edits are refused rather than guessed at.
+
+Preview (`POST /api/engines/{id}/config/preview`, Local) validates and diffs without
+writing. A write (`PUT /api/engines/{id}/config`) must present the `generation` it read.
+Orbyn re-reads the file, refuses a changed one with `409 config_conflict` and writes
+nothing (the error detail carries the current generation), validates the edit, writes a
+private sibling temp file, syncs, renames it over the profile, verifies the written bytes,
+and restores the prior version if verification fails. A symbolic-link profile is refused
+rather than replaced. Reset (`POST /api/engines/{id}/config/reset`) removes the managed
+keys from the profile, returning them to Orbyn-only or provider defaults while keeping
+other fields and comments. Orbyn-only defaults live in Orbyn's own preferences
+(`provider_account_defaults`) and are never written into the deliberately edited profile
+file; the config view shows both layers. Unsupported providers are reported as not
+editable: an external provider with its own native configuration reports `reopen_native`
+with a hint so the UI offers to reopen it, and DeepSeek reports `reopen_native: false`
+because its profile is Orbyn-owned by the bundled runtime. Writes and reset are Person,
+local-only routes; reads and preview are Local.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing

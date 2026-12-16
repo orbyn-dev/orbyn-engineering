@@ -168,6 +168,7 @@ const DEFINITIONS: &[Definition] = defs![
     "custom_models" Kind::List, [], false;
     "disabled_engines" Kind::List, [], true;
     "provider_instances" Kind::List, [], false;
+    "provider_account_defaults" Kind::Object, {}, false;
     "crew_digest" Kind::Object, {"time": "17:00"}, false;
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
@@ -191,7 +192,11 @@ pub(crate) const CREW_MIN_FREE_GB: &str = "crew_min_free_gb";
 pub(crate) const CREW_BACKTEST_SETTINGS: &str = "crew_backtest_settings";
 
 /// Keys the service writes itself; a client edit names them only through their owner.
-const SERVICE_OWNED: &[&str] = &["default_theme_set_at", CREW_BACKTEST_SETTINGS];
+const SERVICE_OWNED: &[&str] = &[
+    "default_theme_set_at",
+    CREW_BACKTEST_SETTINGS,
+    "provider_account_defaults",
+];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.
 const BACKGROUND_INTERVALS: [&str; 2] = [

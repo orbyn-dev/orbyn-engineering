@@ -177,6 +177,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "removes a Claude router auth token from the person's keychain",
     ),
     (
+        "PUT",
+        "/api/engines/{id}/config",
+        "edits the person's provider configuration file",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/config/reset",
+        "removes the person's provider profile overrides",
+    ),
+    (
         "POST",
         "/api/engines/{id}/mcp/{server}/auth/start",
         "starts an MCP server OAuth sign-in flow for the person",

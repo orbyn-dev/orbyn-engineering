@@ -1,0 +1,249 @@
+//! Core-facing config ownership: resolve a provider's profile, read its effective view,
+//! preview, write and reset it. The format adapters and view building live in the parent module.
+
+use std::collections::BTreeMap;
+
+use orbyn_contracts::{
+    ProviderConfigResetRequest, ProviderConfigWriteRequest, ProviderConfigView, SelectionRecord,
+};
+
+use super::*;
+use crate::agents::providers::{defaults, instance_store};
+use crate::app::Core;
+
+fn orbyn_defaults_for(
+    kind: AdapterKind,
+    record: Option<&SelectionRecord>,
+    engine: &str,
+    family: &str,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(record) = record.filter(|record| defaults::provider_matches(record, engine, family))
+    else {
+        return out;
+    };
+    let model = record.model.trim();
+    if !model.is_empty() {
+        out.insert("model".to_owned(), model.to_owned());
+    }
+    if kind == AdapterKind::CodexToml
+        && let Some(effort) = &record.effort
+    {
+        let id = effort.id.trim();
+        if !id.is_empty() {
+            out.insert("model_reasoning_effort".to_owned(), id.to_owned());
+        }
+    }
+    out
+}
+
+impl Core {
+    fn config_paths(&self) -> ConfigPaths {
+        ConfigPaths {
+            provider_home: self.config.provider_home.clone(),
+        }
+    }
+
+    fn resolve_profile(&self, engine_id: &str) -> Result<Resolution> {
+        let instance = instance_store::list(&self.store)?
+            .into_iter()
+            .find(|instance| instance.id == engine_id);
+        let (connection, family, claude_config_dir, display) = match &instance {
+            Some(instance) => {
+                let driver = self.engines.driver(engine_id)?;
+                let display = instance
+                    .name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| driver.descriptor().name);
+                (
+                    Some(instance.id.clone()),
+                    instance.driver.clone(),
+                    instance.config_dir.clone(),
+                    display,
+                )
+            }
+            None => {
+                let driver = self.engines.driver(engine_id)?;
+                (
+                    None,
+                    driver.family(),
+                    None,
+                    driver.descriptor().name,
+                )
+            }
+        };
+        let paths = self.config_paths();
+        let connection_id = connection.clone().unwrap_or_else(|| engine_id.to_owned());
+        let unsupported_external = |reason: String, hint: Option<String>| {
+            Resolution::Unsupported(unsupported_view(
+                engine_id,
+                connection.as_deref(),
+                ConfigUnsupported {
+                    reason,
+                    reopen_native: true,
+                    reopen_hint: hint,
+                },
+                None,
+                None,
+                false,
+                Vec::new(),
+            ))
+        };
+        match family.as_str() {
+            "deepseek" => Ok(Resolution::Unsupported(unsupported_view(
+                engine_id,
+                connection.as_deref(),
+                ConfigUnsupported {
+                    reason: "DeepSeek Harness runs from Orbyn's bundled runtime and keeps an Orbyn-owned profile. Orbyn does not edit it as a native configuration file."
+                        .to_owned(),
+                    reopen_native: false,
+                    reopen_hint: None,
+                },
+                None,
+                None,
+                false,
+                Vec::new(),
+            ))),
+            "codex" => {
+                let Some(path) = paths.codex_config() else {
+                    return Ok(unsupported_external(
+                        "Orbyn could not locate the Codex home folder.".to_owned(),
+                        Some("Set CODEX_HOME or edit Codex's own configuration.".to_owned()),
+                    ));
+                };
+                let record = defaults::account_default(&self.store, &connection_id)?;
+                let orbyn_defaults =
+                    orbyn_defaults_for(AdapterKind::CodexToml, record.as_ref(), engine_id, &family);
+                Ok(Resolution::Supported(ProfilePlan {
+                    engine: engine_id.to_owned(),
+                    connection,
+                    kind: AdapterKind::CodexToml,
+                    path,
+                    orbyn_defaults,
+                    managed_policy: None,
+                }))
+            }
+            "claude" => {
+                let Some(path) = paths.claude_settings(claude_config_dir.as_deref()) else {
+                    return Ok(unsupported_external(
+                        "Orbyn could not locate Claude's settings folder.".to_owned(),
+                        Some("Set CLAUDE_CONFIG_DIR or edit Claude's own configuration.".to_owned()),
+                    ));
+                };
+                let record = defaults::account_default(&self.store, &connection_id)?;
+                let orbyn_defaults =
+                    orbyn_defaults_for(AdapterKind::ClaudeJson, record.as_ref(), engine_id, &family);
+                Ok(Resolution::Supported(ProfilePlan {
+                    engine: engine_id.to_owned(),
+                    connection,
+                    kind: AdapterKind::ClaudeJson,
+                    path,
+                    orbyn_defaults,
+                    managed_policy: paths.claude_managed_settings(),
+                }))
+            }
+            _ => Ok(unsupported_external(
+                format!(
+                    "Orbyn does not edit {display}'s configuration yet. Use the provider's own configuration instead."
+                ),
+                Some("Open the provider's own settings or configuration file, then recheck.".to_owned()),
+            )),
+        }
+    }
+
+    /// Effective configuration ownership for an engine or connection, with sources, locks
+    /// and overrides. A profile Orbyn cannot read safely is reported as not editable, with
+    /// the reason, rather than guessed at.
+    pub async fn provider_config(&self, engine_id: &str) -> Result<ProviderConfigView> {
+        let plan = match self.resolve_profile(engine_id)? {
+            Resolution::Supported(plan) => plan,
+            Resolution::Unsupported(view) => return Ok(view),
+        };
+        let raw = match atomic::read_profile(&plan.path) {
+            Ok(raw) => raw,
+            Err(reason) => {
+                return Ok(read_failure_view(&plan, &reason, true));
+            }
+        };
+        match read_snapshot(&plan, &raw) {
+            Ok(snapshot) => Ok(build_view(&plan, &raw, &snapshot)),
+            Err(reason) => Ok(read_failure_view(&plan, &reason, raw.exists)),
+        }
+    }
+
+    /// Previews managed-key edits against the current profile. Writes nothing.
+    pub async fn preview_provider_config(
+        &self,
+        engine_id: &str,
+        request: &ProviderConfigPreviewRequest,
+    ) -> Result<ProviderConfigPreview> {
+        let plan = self.supported_plan(engine_id)?;
+        plan.preview(request)
+    }
+
+    /// Writes managed-key edits atomically, refusing a changed file and preserving comments
+    /// and unknown fields. Returns the new effective view.
+    pub async fn write_provider_config(
+        &self,
+        engine_id: &str,
+        request: &ProviderConfigWriteRequest,
+    ) -> Result<ProviderConfigApplyResult> {
+        let plan = self.supported_plan(engine_id)?;
+        let result = plan.write(
+            &request.edits,
+            false,
+            &request.expected_generation,
+        )?;
+        if !result.unchanged {
+            self.engines.invalidate().await;
+        }
+        Ok(result)
+    }
+
+    /// Removes every managed key from the profile, returning it to Orbyn-only or provider
+    /// defaults. Other keys, tables and comments stay untouched.
+    pub async fn reset_provider_config(
+        &self,
+        engine_id: &str,
+        request: &ProviderConfigResetRequest,
+    ) -> Result<ProviderConfigApplyResult> {
+        let plan = self.supported_plan(engine_id)?;
+        let result = plan.reset(&request.expected_generation)?;
+        if !result.unchanged {
+            self.engines.invalidate().await;
+        }
+        Ok(result)
+    }
+
+    fn supported_plan(&self, engine_id: &str) -> Result<ProfilePlan> {
+        match self.resolve_profile(engine_id)? {
+            Resolution::Supported(plan) => Ok(plan),
+            Resolution::Unsupported(view) => {
+                let reason = view
+                    .unsupported
+                    .map(|unsupported| unsupported.reason)
+                    .unwrap_or_else(|| "Orbyn does not edit this provider's configuration.".to_owned());
+                Err(CoreError::Unsupported(reason))
+            }
+        }
+    }
+}
+
+fn read_failure_view(plan: &ProfilePlan, reason: &str, exists: bool) -> ProviderConfigView {
+    unsupported_view(
+        &plan.engine,
+        plan.connection.as_deref(),
+        ConfigUnsupported {
+            reason: reason.to_owned(),
+            reopen_native: true,
+            reopen_hint: Some(
+                "Open the provider's own configuration to fix it, then recheck.".to_owned(),
+            ),
+        },
+        Some(plan.kind.format()),
+        Some(&plan.path),
+        exists,
+        Vec::new(),
+    )
+}

@@ -393,9 +393,11 @@ pub struct EngineStatus {
 }
 
 mod capabilities;
+mod config_ownership;
 mod providers;
 mod readiness;
 
 pub use capabilities::*;
+pub use config_ownership::*;
 pub use providers::*;
 pub use readiness::*;
