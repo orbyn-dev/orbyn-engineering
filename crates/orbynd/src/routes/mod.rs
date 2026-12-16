@@ -102,10 +102,14 @@ mod preview;
 mod profiles;
 #[path = "scm/projects.rs"]
 mod projects;
+#[path = "engines/providers/provider_behavior.rs"]
+mod provider_behavior;
 #[path = "engines/providers/provider_config.rs"]
 mod provider_config;
 #[path = "engines/providers/provider_connections.rs"]
 mod provider_connections;
+#[path = "engines/providers/provider_executable.rs"]
+mod provider_executable;
 #[path = "scm/pulls.rs"]
 mod pulls;
 #[path = "scm/raw_files.rs"]
@@ -326,7 +330,9 @@ pub fn router(state: AppState) -> Router {
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
         .merge(provider_config::routes(state.clone()))
+        .merge(provider_behavior::routes(state.clone()))
         .merge(provider_connections::routes(state.clone()))
+        .merge(provider_executable::routes(state.clone()))
         .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())

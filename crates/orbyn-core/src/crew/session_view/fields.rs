@@ -1,0 +1,200 @@
+//! Field extraction for the session view: worker motion annotations, shared-task brief/scope
+//! facts and the Environment rows. Pure reads over stored state; nothing comes from text.
+
+use std::collections::BTreeMap;
+
+use orbyn_contracts::{
+    CrewGoal, CrewGoalStep, EngineStatus, EngineTier, LeaseMode, LeaseState, Project,
+    QuestionState, SessionEnvironment, SessionWorker, Thread, ThreadEvent,
+};
+
+use super::context::latest_context;
+use super::motion::{attempt_number, elapsed_secs, verified_candidates, worker_motion};
+use crate::app::Core;
+
+/// Facts from the latest attempt's own task: brief outcome, declared write scope and recorded
+/// candidate revision. Goal steps do not persist a planned owner or per-step acceptance.
+pub(super) struct TaskFacts {
+    pub(super) brief: Option<String>,
+    pub(super) write_scope: Vec<String>,
+    pub(super) candidate_revision: Option<String>,
+    pub(super) planned_role: Option<&'static str>,
+    pub(super) acceptance_checks: Vec<String>,
+}
+
+/// Read the brief, leases and writer evidence of `step`'s latest attempt.
+pub(super) fn task_facts(
+    core: &Core,
+    goal: &CrewGoal,
+    step: &CrewGoalStep,
+    profile_checks: &[String],
+) -> TaskFacts {
+    let latest_attempt = goal.attempts.iter().rev().find(|a| a.step_id == step.id);
+    let brief = latest_attempt.and_then(|a| core.store.crew_brief(&a.task_id).ok().flatten());
+    let brief_outcome = brief.as_ref().map(|b| b.outcome.clone());
+    let mut write_scope: Vec<String> = brief
+        .as_ref()
+        .map(|b| {
+            b.files
+                .iter()
+                .filter(|f| f.mode == LeaseMode::Write)
+                .map(|f| f.path.as_str().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    if write_scope.is_empty()
+        && let Some(attempt) = latest_attempt
+    {
+        write_scope = core
+            .store
+            .crew_leases(&attempt.task_id)
+            .ok()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|lease| {
+                lease.mode == LeaseMode::Write
+                    && matches!(lease.state, LeaseState::Granted | LeaseState::Transferred)
+            })
+            .flat_map(|lease| lease.paths.into_iter().map(|path| path.as_str().to_owned()))
+            .collect();
+    }
+    let candidate_revision = goal
+        .attempts
+        .iter()
+        .rev()
+        .find(|a| {
+            a.step_id == step.id
+                && a.superseded_at.is_none()
+                && a.state == "succeeded"
+                && a.writer_head.is_some()
+        })
+        .and_then(|a| a.writer_head.clone());
+    let planned_role = match step.kind.as_str() {
+        "work" => Some("Builder"),
+        "check" => Some("Tester"),
+        "review" => Some("Reviewer"),
+        _ => None,
+    };
+    let acceptance_checks = if step.kind == "check" {
+        profile_checks.to_vec()
+    } else {
+        Vec::new()
+    };
+    TaskFacts {
+        brief: brief_outcome,
+        write_scope,
+        candidate_revision,
+        planned_role,
+        acceptance_checks,
+    }
+}
+
+/// Fill each worker's motion fields: its own plan, pending approval/question, failure marker,
+/// attempt metadata and verified result. Read-only; never inferred from matching text.
+pub(super) fn annotate_workers(
+    core: &Core,
+    workers: &mut [SessionWorker],
+    goal: Option<&CrewGoal>,
+    task_workers: &BTreeMap<String, String>,
+    events_by_thread: &BTreeMap<String, Vec<ThreadEvent>>,
+) {
+    let verified = goal.map(verified_candidates).unwrap_or_default();
+    let now_secs = crate::util::unix_now();
+    for worker in workers {
+        let thread_events = worker
+            .worker_thread_id
+            .as_deref()
+            .and_then(|worker| events_by_thread.get(worker))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if let Some(worker_id) = worker.worker_thread_id.as_deref() {
+            let motion = worker_motion(worker_id, thread_events);
+            worker.plan = motion.plan;
+            worker.plan_revision = motion.plan_revision;
+            worker.plan_updated_at = motion.plan_updated_at;
+            worker.failure_event_id = motion.failure_event_id;
+            worker.context = latest_context(thread_events);
+            worker.last_known_at = worker.last_activity_at.clone();
+            worker.approval_id = core
+                .store
+                .pending_for_thread(worker_id)
+                .ok()
+                .and_then(|rows| rows.into_iter().next().map(|row| row.id));
+            worker.question_id = core
+                .store
+                .list_questions(Some(worker_id), Some(QuestionState::Pending))
+                .ok()
+                .and_then(|rows| rows.into_iter().next().map(|row| row.id));
+        }
+        if let Some(goal) = goal {
+            let attempt = goal.attempts.iter().find(|attempt| {
+                worker.task_id.as_deref() == Some(attempt.task_id.as_str())
+                    || task_workers
+                        .get(&attempt.task_id)
+                        .is_some_and(|w| worker.worker_thread_id.as_deref() == Some(w.as_str()))
+            });
+            if let Some(attempt) = attempt {
+                worker.attempt_id = Some(attempt.task_id.clone());
+                worker
+                    .task_id
+                    .get_or_insert_with(|| attempt.task_id.clone());
+                worker.attempt_number = attempt_number(goal, &attempt.task_id);
+                worker.elapsed_secs = elapsed_secs(attempt, now_secs);
+                match verified.get(&attempt.task_id) {
+                    Some(candidate) => {
+                        worker.verified_result = Some(true);
+                        worker.candidate_revision = Some(candidate.clone());
+                    }
+                    None => worker.verified_result = Some(false),
+                }
+            }
+        }
+        if worker.attempt_id.is_none() {
+            worker.attempt_id = worker.task_id.clone();
+        }
+    }
+}
+
+/// The Environment rows: checkout, host, cached runtime status and engine-profile kind.
+pub(super) fn environment(
+    project: &Project,
+    thread: &Thread,
+    goal: Option<&CrewGoal>,
+    engine_status: Option<&EngineStatus>,
+) -> SessionEnvironment {
+    SessionEnvironment {
+        project_name: project.name.clone(),
+        trusted: project.trusted,
+        branch: thread.worktree.as_ref().map(|w| w.branch.clone()),
+        worktree: thread.worktree.as_ref().map(|w| w.path.clone()),
+        baseline_head: goal
+            .map(|g| g.baseline_head.clone())
+            .filter(|head| !head.trim().is_empty()),
+        goal_state: goal.map(|g| g.state.clone()),
+        execution_host: Some("local_service".into()),
+        execution_host_os: Some(std::env::consts::OS.to_owned()),
+        runtime_engine: engine_status
+            .map(|status| status.id.clone())
+            .or_else(|| Some(thread.engine.clone())),
+        runtime_name: engine_status.map(|status| status.name.clone()),
+        runtime_version: engine_status.and_then(|status| status.version.clone()),
+        runtime_tier: engine_status.map(|status| {
+            serde_json::to_value(status.tier)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        }),
+        runtime_installed: engine_status.map(|status| status.installed),
+        profile_kind: engine_status.and_then(|status| match status.tier {
+            EngineTier::Native => Some("native".into()),
+            EngineTier::Acp => Some("acp".into()),
+            _ => None,
+        }),
+    }
+}
+
+/// The goal's plan-level acceptance text, when one is recorded.
+pub(super) fn goal_acceptance(goal: Option<&CrewGoal>) -> Option<String> {
+    goal.map(|g| g.plan.acceptance.clone())
+        .filter(|acceptance| !acceptance.trim().is_empty())
+}

@@ -380,7 +380,7 @@ async fn crew_delegate_validates_owned_paths_supports_target_repo_and_persists_w
             scratch: false,
         })
         .unwrap();
-    let mut bot = test_bot(BotEffort::Medium);
+    let mut bot = test_bot(BotEffort::Default);
     bot.worktree_isolated = true;
     core.crew_save_project_profile(&project.id, test_profile(&project.id, bot))
         .await

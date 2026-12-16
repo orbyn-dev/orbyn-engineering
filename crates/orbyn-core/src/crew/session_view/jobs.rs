@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use orbyn_contracts::{AgUiEvent, ThreadEvent};
+use orbyn_contracts::{AgUiEvent, SessionJob, ThreadEvent};
 
-use super::JOB_TITLE_CHARS;
 use super::workers::non_empty;
+use super::{JOB_ROWS_MAX, JOB_TITLE_CHARS};
 use crate::crew::guard::redact;
+use crate::util::{parse_time, unix_now};
 
 /// A redacted output preview or failure reason is short: it is for a row, never raw output.
 const PREVIEW_CHARS: usize = 400;
@@ -172,4 +173,54 @@ pub(super) fn fold_jobs(
             _ => {}
         }
     }
+}
+
+/// Job rows for the selected thread and its known worker threads, running first then newest.
+pub(super) fn session_jobs(
+    thread_id: &str,
+    events_by_thread: &BTreeMap<String, Vec<ThreadEvent>>,
+) -> Vec<SessionJob> {
+    let mut jobs: BTreeMap<(String, String), (JobTrack, Option<String>)> = BTreeMap::new();
+    for (id, events) in events_by_thread {
+        fold_jobs(id, id != thread_id, events, &mut jobs);
+    }
+    let mut rows: Vec<SessionJob> = Vec::new();
+    for ((_source, task_id), (track, worker)) in jobs {
+        let elapsed_secs = track.elapsed_secs.or_else(|| {
+            let start = parse_time(&track.started_at)?;
+            let end = track
+                .ended_at
+                .as_deref()
+                .and_then(parse_time)
+                .unwrap_or_else(unix_now);
+            Some(end.saturating_sub(start).max(0) as u64)
+        });
+        rows.push(SessionJob {
+            task_id,
+            kind: track.kind,
+            title: track.title,
+            state: track.state,
+            started_at: track.started_at,
+            ended_at: track.ended_at,
+            elapsed_secs,
+            stoppable: track.stoppable,
+            worker_thread_id: worker,
+            exit_code: track.exit_code,
+            failure_reason: track.failure_reason,
+            output_available: Some(track.output_seen || track.output_tail.is_some()),
+            output_tail: track.output_tail,
+        });
+        if rows.len() >= JOB_ROWS_MAX {
+            break;
+        }
+    }
+    rows.sort_by(|a, b| {
+        let rank = |state: &str| if state == "running" { 0 } else { 1 };
+        rank(&a.state)
+            .cmp(&rank(&b.state))
+            .then_with(|| b.ended_at.cmp(&a.ended_at))
+            .then_with(|| b.started_at.cmp(&a.started_at))
+            .then_with(|| a.task_id.cmp(&b.task_id))
+    });
+    rows
 }

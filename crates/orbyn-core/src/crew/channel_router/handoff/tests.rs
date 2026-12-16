@@ -56,7 +56,8 @@ fn channel_handoff_only_on_committed_enqueue_and_never_in_snapshots() {
     assert_eq!(
         serde_json::to_value(update.handoff).unwrap(),
         serde_json::json!({
-            "task_id": "helper", "sender_bot_id": "builder", "recipient_bot_id": "reviewer"
+            "task_id": "helper", "sender_bot_id": "builder", "recipient_bot_id": "reviewer",
+            "attempt_id": "helper"
         })
     );
     let snapshot = serde_json::to_value(service.snapshot_event("parent")).unwrap();

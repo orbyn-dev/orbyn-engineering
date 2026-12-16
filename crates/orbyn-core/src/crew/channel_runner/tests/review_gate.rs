@@ -83,7 +83,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
     );
 
     // 3. Saving Ready transitions SetupGate -> Routing on waiting thread!
-    let builder = test_bot(BotEffort::Medium);
+    let builder = test_bot(BotEffort::Default);
     let reviewer = CrewBotConfig {
         id: "reviewer".into(),
         name: "Reviewer".into(),
@@ -92,7 +92,7 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         face_color: "#22C55E".into(),
         provider: "alpha".into(),
         model: "default".into(),
-        effort: BotEffort::Medium,
+        effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
     };

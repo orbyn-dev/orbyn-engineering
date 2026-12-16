@@ -587,6 +587,59 @@ of non-Claude connections, but OpenCode runs still start `opencode acp` and do n
 external server URL; an endpoint written only inside environment variables is not detected
 as an endpoint change.
 
+### Behavior, account defaults and project role defaults
+
+`GET /api/engines/{id}/behavior` (Local; optional `account`, `project_id` and `role`) reads a
+connection's behavior: its saved Orbyn-only default selection, the controls the engine
+offers, and for each control the `requested` (saved default), `sent` (what the last actual
+turn received) and `confirmed` (readback or `unconfirmed`) values. `sent` and `confirmed`
+come from the last `engine.selection` event on a thread for that connection and are absent
+until a turn has run; a stand-in or failed model list is never treated as authoritative, so
+it neither hides controls nor declares a saved choice unavailable. `POST
+/api/engines/{id}/behavior/resolve` (Local) previews the selection chain without saving:
+turn override, pinned assignment, project role default, account default, then the harness
+default. Each explicit layer supplies its own model, effort and options; a higher layer
+replaces all three, so a model switch never inherits an effort or option from another model
+and an explicit `off` stays distinct from the absent `default`. A saved value the engine's
+own list no longer offers is preserved in `selection` and reported in `saved_unavailable`
+with `replacement_required: true`, instead of silently falling back to the harness default.
+
+`PUT /api/engines/{id}/behavior` (Person, local-only) saves the Orbyn-only account default
+for the built-in account or a named `account`; `DELETE` clears it. The write validates the
+model, effort and options against the engine's own list when it is authoritative, drops the
+old effort and options when the model changed and new ones were not stated, and requires
+`expected_generation` when the caller read one; a stale generation is `409
+model_generation_stale` and writes nothing. Account defaults live in Orbyn's preferences
+(`provider_account_defaults`, service-owned). A new thread's model, effort and options use
+the same order after the request and project default: the account default applies only
+while its own model is the chosen one and the project did not set effort or options. Project
+role defaults live in `provider_role_defaults` (project preference, service-owned): `GET
+/api/projects/{project_id}/behavior/role-defaults` is Local and `PUT`/`DELETE` of
+`/api/projects/{project_id}/behavior/role-defaults/{role}` are Person, local-only; role slugs
+are bounded lowercase and a record is validated against its provider's list. Behavior writes
+never edit a provider's own profile files.
+
+### Executable location and override
+
+`GET /api/engines/{id}/executable` (Local) reports the executable resolved for a base engine
+or a named connection: the runtime source, path and version the probe saw, its `validation`
+(`ok`, `missing`, `not_executable` or `incompatible`), a plain `explanation` when there is a
+problem, and the saved `override_path` when one applies. `PUT /api/engines/{id}/executable`
+(Person, local-only) saves an absolute path and answers with the resolved view; `DELETE`
+clears it. The override lives in Orbyn's preferences (`provider_executable_overrides`,
+service-owned), keyed by base engine or connection id, and a connection inherits its base
+engine's override until it saves its own; clearing a connection override falls back to the
+base, and clearing the base clears both. A relative or empty path is `422 invalid_executable`;
+a changed `expected_current` is `409 executable_conflict`. A missing or non-executable file
+is saved and reported with its validation and explanation, and the provider list's `problem`
+names the chosen path, so a broken override explains itself instead of being ignored. DeepSeek
+runs Orbyn's bundled runtime and is refused with `409 bundled_runtime`; an old instance
+`program` field for DeepSeek continues to be ignored. The override applies to the engine
+probe, model listing, readiness and runs: Claude and Codex native drivers, known ACP engines,
+custom engines and named connections all resolve the chosen program (a connection's own
+override wins over its instance `program`, then its base engine's override, then the product
+default). An unknown engine id is `404 not_found`.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing
@@ -771,6 +824,13 @@ undivided count is never treated as input. `/api/usage/requests` lists effective
 newest first, paginated by `before`; `/api/usage` reports measured tokens and the
 reported/estimated/unpriced split; `/api/limits` stays quota only; account billing
 (`billed_cents`) stays separate and is never added to local estimates. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
+`/api/usage/sessions` groups effective request rows by thread for the Session reading: turns are
+distinct runs, steps are effective billable requests (not tool calls), cumulative tokens include
+cache reads and output, cache hit covers the known rows, context occupancy is the thread's latest
+prompt fill (current, not cumulative), and speed is timed output ÷ the decode window between the
+first and last cumulative snapshot of a run, unknown for single-frame calls. A session with runs
+but no reported usage reads Unknown; a selected thread with no runs is a measured zero. The
+session reading is local only and never adds parent and worker rows where overlap is unreconciled.
 the account's billed events in `billed_events`, one row per event, keyed by a digest of the
 conversation, timestamp, model and counters because Cursor sends no event id, and the window of
 that history it has read, with the time it read it, in `billed_reads`. The window is a fact of its
@@ -3790,7 +3850,14 @@ head) and `acceptance_checks` (configured project checks for a check step). Jobs
 reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
 preview; a recorded log path makes output available without keeping raw output. A handoff
 carries `attempt_id`. Explicit selected deliverables are not modelled yet: no store records a
-person's final-file selection, so the view does not invent one.
+person's final-file selection, so the view does not invent one. Context-source rows: the view
+reads the newest well-formed W4 `context.injection` event for the selected thread (`context`) and
+for each worker thread (`SessionWorker::context`) without merging the two. `SessionContext`
+carries the event time, schema, attempt id, engine, `context_sent`, `after_compaction`, instruction
+state/complete and omitted paths, restore names, and `SessionContextSource` rows (kind, name,
+origin, evidence level, version digest, bytes, count, included, unchanged, required names, note).
+Rows are metadata only, capped and redacted; a malformed record is ignored rather than partially
+reported, and no file body, prompt text or credential is read.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`

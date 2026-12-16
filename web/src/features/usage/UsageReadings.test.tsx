@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
-import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
+import type { UsageReport, UsageRequestPage, UsageRequestRow, UsageSessionPage, UsageSessionRow } from "../../api/types";
 import { codexLimits, createFakeUsageServer, report, type FakeUsageServer } from "./support/fakeUsageServer";
 import { UsagePage } from "./UsagePage";
 
@@ -106,6 +106,35 @@ const page = (rows: UsageRequestRow[], over: Partial<UsageRequestPage> = {}): Us
   coverage: [],
   ...over,
 });
+
+const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
+  thread_id: "t-chief",
+  project_id: "p",
+  title: "Chief thread",
+  bot: "Chief of Staff",
+  engine: "claude",
+  account: "claude",
+  session: "sess-1",
+  turns: 6,
+  steps: 141,
+  cumulative_tokens: 8_049_685,
+  uncached_input_tokens: 500_000,
+  cache_read_tokens: 6_000_000,
+  cache_write_tokens: 0,
+  output_tokens: 1_500_000,
+  cache_hit: 0.8587,
+  unknown_requests: 0,
+  speed_tokens_per_second: 65,
+  context_used_tokens: 43_520,
+  context_window_tokens: 128_000,
+  context_percent: 34,
+  last_at: at,
+  measured_zero: false,
+  unknown: false,
+  ...over,
+});
+
+const sessionPage = (sessions: UsageSessionRow[], coverage: string[] = []): UsageSessionPage => ({ sessions, coverage });
 
 const card = (label: string) => {
   const node = screen
@@ -384,3 +413,172 @@ it("narrow usage keeps the four tabs in one scrollable row and stacks reading ti
   // Reading styles use theme tokens, so Light, Dark and Dim follow the app's tokens.
   expect(css).toMatch(/\.usage-reading-card \{[^}]*background: var\(--color-sidebar\)/);
 });
+
+it("session usage separates context occupancy from cumulative usage and never adds unknown or zero rows", async () => {
+  server.setUsage(usageReport([engine({ models: [model()], days: [day(1200)] })]));
+  server.setRequests(page([]));
+  const chief = sessionRow();
+  const worker = sessionRow({
+    thread_id: "t-worker",
+    title: "Worker attempt 2",
+    bot: "U2 · Builder",
+    turns: 1,
+    steps: 97,
+    cumulative_tokens: 5_800_000,
+    cache_hit: 0.8,
+    speed_tokens_per_second: 74,
+    context_used_tokens: 65_536,
+    context_window_tokens: 128_000,
+    context_percent: 51,
+  });
+  const silent = sessionRow({
+    thread_id: "t-silent",
+    title: "Worker attempt 1",
+    bot: "U4 · Researcher",
+    turns: null,
+    steps: null,
+    cumulative_tokens: null,
+    cache_hit: null,
+    speed_tokens_per_second: null,
+    context_used_tokens: null,
+    context_window_tokens: null,
+    context_percent: null,
+    unknown: true,
+  });
+  server.setSessions(
+    sessionPage([chief, worker, silent], [
+      "Cumulative usage is per session: a parent total may include a worker's usage.",
+      "Speed is measured from the first and last cumulative snapshot of a run; single-frame calls show Unknown rather than a guessed rate.",
+    ]),
+  );
+  render(<UsagePage />);
+  await screen.findByRole("row", { name: /local-model/ });
+  await userEvent.click(screen.getByRole("button", { name: "Session breakdown" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+
+  const chiefRow = await screen.findByRole("row", { name: /Chief of Staff/ });
+  expect(within(chiefRow).getByText("Chief thread")).toBeVisible();
+  expect(chiefRow).toHaveTextContent("6 · 141");
+  expect(chiefRow).toHaveTextContent("8,049,685");
+  expect(chiefRow).toHaveTextContent("85.87%");
+  expect(chiefRow).toHaveTextContent("~65 tok/s");
+  expect(chiefRow).toHaveTextContent("34%");
+  expect(card("Context occupancy · current")).toHaveTextContent("34%");
+  expect(card("Context occupancy · current")).toHaveTextContent("43,520 of 128,000 tokens in the current prompt and conversation");
+  expect(card("Cumulative usage · session")).toHaveTextContent("8,049,685");
+  expect(screen.getByText(/The same session has two readings/)).toBeVisible();
+  expect(screen.getByText("Do not add these rows")).toBeVisible();
+  expect(screen.getByText("Definitions")).toBeVisible();
+  expect(screen.getByText(/Cumulative usage is per session/)).toBeVisible();
+  expect(server.sessionCalls.at(-1)).toMatchObject({ days: 30, thread: undefined });
+
+  // Selecting a worker moves both cards to that session, keeping context and cumulative apart.
+  await userEvent.click(screen.getByRole("button", { name: "U2 · Builder" }));
+  expect(card("Context occupancy · current")).toHaveTextContent("51%");
+  expect(card("Context occupancy · current")).toHaveTextContent("65,536 of 128,000 tokens");
+  expect(card("Cumulative usage · session")).toHaveTextContent("5,800,000");
+
+  // Unknown stays Unknown, never zero, and says why.
+  await userEvent.click(screen.getByRole("button", { name: "U4 · Researcher" }));
+  expect(card("Context occupancy · current")).toHaveTextContent("Unknown");
+  expect(card("Cumulative usage · session")).toHaveTextContent("Unknown");
+  expect(screen.getByText("Unknown is not zero")).toBeVisible();
+  expect(screen.getByText(/has runs but no provider-reported usage/)).toBeVisible();
+  const silentRow = screen.getByRole("row", { name: /U4 · Researcher/ });
+  expect(silentRow).toHaveTextContent("Unknown");
+  expect(silentRow).not.toHaveTextContent("0");
+});
+
+it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split stay exact", async () => {
+  // U1/U2 shapes add up to 1,200 measured tokens (400 uncached + 600 cache read + 200 output,
+  // 50 reasoning inside output); U3 adds 1,200 tokens whose 1,000 input split is unknown.
+  server.setUsage(
+    usageReport([
+      engine({
+        models: [
+          model({
+            model: "claude-sonnet-4-5",
+            input_tokens: 400,
+            output_tokens: 200,
+            cache_read_tokens: 600,
+            cache_write_tokens: 0,
+            reasoning_tokens: 50,
+            estimated_cost: 0.0022,
+            cost_currency: "USD",
+            pricing_source: "rate_card",
+            rate_version: "undated",
+            costs_by_currency: [{ currency: "USD", tokens: 1200, estimated_cost: 0.0022, reported_cost: null }],
+            days: [day(1200, 0.0022)],
+            unknown_tokens: 0,
+          }),
+          model({
+            model: "deepseek-chat",
+            input_tokens: 0,
+            output_tokens: 200,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            estimated_cost: null,
+            pricing_source: "unpriced",
+            costs_by_currency: [{ currency: "USD", tokens: 1200, estimated_cost: null, reported_cost: null }],
+            days: [day(1200, null)],
+            unknown_tokens: 1000,
+          }),
+        ],
+        days: [day(2400)],
+        estimated_cost: 0.0022,
+        cost_currency: "USD",
+        costs_by_currency: [{ currency: "USD", tokens: 2400, estimated_cost: 0.0022, reported_cost: null }],
+      }),
+    ]),
+  );
+  server.setRequests(
+    page([
+      requestRow({
+        request_id: "req-u1",
+        input_tokens: 400,
+        cache_read_tokens: 600,
+        cache_write_tokens: null,
+        output_tokens: 200,
+        reasoning_tokens: 50,
+        prompt_tokens: 1000,
+        total_tokens: 1200,
+        pricing_source: "rate_card",
+      }),
+      requestRow({
+        id: 2,
+        request_id: "req-u3",
+        harness: "deepseek",
+        input_tokens: null,
+        cache_read_tokens: null,
+        cache_write_tokens: null,
+        output_tokens: 200,
+        reasoning_tokens: null,
+        prompt_tokens: null,
+        total_tokens: 1200,
+        pricing_source: "unpriced",
+        model: "deepseek-chat",
+      }),
+    ]),
+  );
+  render(<UsagePage />);
+  await screen.findByRole("row", { name: /claude-sonnet-4-5/ });
+  await waitFor(() => expect(card("Total tokens")).toHaveTextContent("2,400"));
+  expect(card("Total tokens")).toHaveTextContent("Measured · 2 requests · input + output");
+  expect(card("Total tokens")).toHaveTextContent("includes 1,000 unknown-split");
+  expect(card("Input")).toHaveTextContent("1,000");
+  expect(card("Input")).toHaveTextContent("Uncached 400 · cache read 600");
+  expect(card("Output")).toHaveTextContent("400");
+  expect(card("Output")).toHaveTextContent("Includes 50 reasoning tokens");
+  expect(card("Cache hit")).toHaveTextContent("60%");
+  expect(
+    screen.getAllByRole("row", { name: /Total/ }).some((row) => /2,400/.test(row.textContent ?? "")),
+  ).toBe(true);
+  expect(screen.getByText(/1,000 tokens have an unknown split/)).toBeVisible();
+  // U3's request row keeps its split Unknown, never zero on the Cost reading.
+  await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  const unknown = await screen.findByRole("row", { name: /req-u3/ });
+  expect(unknown).toHaveTextContent("Input Unknown");
+  expect(unknown).toHaveTextContent("Unpriced");
+});
+
