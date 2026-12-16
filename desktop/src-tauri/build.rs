@@ -46,6 +46,10 @@ fn main() {
         "computer_permissions_open_pane",
         "computer_permissions_start_poll",
         "computer_permissions_stop_poll",
+        "voice_status",
+        "voice_start",
+        "voice_stop",
+        "voice_list_models",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("run tauri-build");
