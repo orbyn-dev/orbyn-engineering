@@ -394,7 +394,7 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   `open` only (a fork runs no extension). The core never sends the run's token: the endpoint, token included, sits in an owner-only file in the
   run's folder and the extension reads it, so the token is in no argument, no environment and no frame (tested). Pi reads the file after the check, so a
   swap in that gap is not caught by the host; the run folder's owner-only permissions are the boundary. The core writes the file and sends these
-  options on `open` (`crates/orbyn-core/src/agents/driver/host/pi_extension.rs`); it sends nothing on the host-wide `models` request, which has no run
+  options on `open` (`crates/orbyn-core/src/agents/driver/host/pi/extension.rs`); it sends nothing on the host-wide `models` request, which has no run
   and no endpoint (the extension adds tools, not models).
 - **Frames.** `delta.update` is Pi's own event untouched, except that `agent_end` carries only its `type` (its `messages` repeat the conversation
   and could pass the frame limit). A run ends with exactly one `runDone` after Pi's `agent_settled` and an idle probe; `result.usage` is the sum over
@@ -466,7 +466,7 @@ One shape everywhere an error crosses the wire:
 ## Host status (core to UI)
 
 Not a host frame: this is what the core's `GET /api/engine-host` route returns (Local read), one entry per family. The contract is
-`crates/orbyn-contracts/src/engine_host.rs` with the generated `EngineHost*.ts` in `web/src/generated` (HostDriver slices 1 and 2: #941, merged; slice 3 is this change). The host sends none of these fields; the core builds them from the host's `hello`, its own restart
+`crates/orbyn-contracts/src/providers/engine_host.rs` with the generated `EngineHost*.ts` in `web/src/generated` (HostDriver slices 1 and 2: #941, merged; slice 3 is this change). The host sends none of these fields; the core builds them from the host's `hello`, its own restart
 bookkeeping and its own checks. No entry carries an environment, arguments, a key, a path, a token or a stack.
 
 **Slice 1 (the contract above).** `EngineHostStatus`:

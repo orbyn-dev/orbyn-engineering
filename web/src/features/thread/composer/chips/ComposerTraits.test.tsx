@@ -58,7 +58,7 @@ it("names the effort level in its pill, says Default when none is chosen, and dr
   shown.unmount();
   // An effort option with no level chosen or defaulted still shows a pill, so a level can be picked.
   const unset = render(<EffortTrigger model={withEffort([{ id: "low", label: "Low" }])} effort={null} access={null} onOpen={() => {}} />);
-  expect(screen.getByRole("button", { name: "Effort: Default" })).toHaveTextContent("Default");
+  expect(screen.getByRole("button", { name: "Effort: Default" })).toHaveTextContent("Default effort");
   unset.unmount();
   const absent = render(<EffortTrigger model={{ options: [] } as unknown as ModelInfo} effort={null} access={null} onOpen={() => {}} />);
   expect(absent.container).toBeEmptyDOMElement();

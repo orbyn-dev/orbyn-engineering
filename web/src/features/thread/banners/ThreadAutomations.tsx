@@ -189,7 +189,7 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
                     <IconButton
                       label="Edit"
                       disabled={busy !== null}
-                      onClick={() => navigate({ name: "settings", section: "tasks", task: task.id, edit: true })}
+                      onClick={() => navigate({ name: "tasks", task: task.id, edit: true })}
                     >
                       <Pencil size={14} aria-hidden />
                     </IconButton>
@@ -213,12 +213,12 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
   );
 }
 
-/** The last row of the open Automations row: Scheduled tasks in Settings. */
+/** The last row of the open Automations row: the Scheduled tasks page. */
 function ManageLink() {
   return (
     <div className="dauto">
       <div className="dmanage">
-        <button type="button" className="dlink" onClick={() => navigate({ name: "settings", section: "tasks" })}>
+        <button type="button" className="dlink" onClick={() => navigate({ name: "tasks" })}>
           Manage scheduled tasks
         </button>
       </div>

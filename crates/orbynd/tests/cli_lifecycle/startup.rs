@@ -22,15 +22,8 @@ impl Drop for GitFixture {
 }
 
 async fn wait_for_file(path: &Path) -> String {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if let Ok(text) = std::fs::read_to_string(path)
-                && !text.is_empty()
-            {
-                return text;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    support::poll_until(Duration::from_secs(10), || {
+        std::future::ready(std::fs::read_to_string(path).ok().filter(|t| !t.is_empty()))
     })
     .await
     .expect("fixture started")
@@ -112,16 +105,15 @@ async fn parent_eof_during_provisioning_stops_without_readiness_and_removes_stag
             .to_string_lossy()
             .starts_with(".workspace-")
     }));
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while [&leader, &helper].iter().any(|address| {
+    support::poll_until(Duration::from_secs(3), || {
+        let up = [&leader, &helper].iter().any(|address| {
             std::net::TcpStream::connect_timeout(
                 &address.parse().unwrap(),
                 Duration::from_millis(50),
             )
             .is_ok()
-        }) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        });
+        std::future::ready((!up).then_some(()))
     })
     .await
     .expect("Git leader and descendant must stop");
@@ -146,16 +138,11 @@ async fn parent_link_still_allows_normal_startup_and_shutdown() {
         env!("CARGO_PKG_VERSION")
     );
     drop(service.child.stdin.take());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if let Some(status) = service.child.try_wait().unwrap() {
-                assert!(status.success());
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    let status = support::poll_until(Duration::from_secs(5), || {
+        std::future::ready(service.child.try_wait().unwrap())
     })
     .await
     .expect("normal shutdown");
+    assert!(status.success());
     assert!(!data.join("service.json").exists());
 }

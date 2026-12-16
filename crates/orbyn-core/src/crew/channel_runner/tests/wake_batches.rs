@@ -163,7 +163,7 @@ async fn human_admit_and_steer_reset_consecutive_wakes_and_stop_all_clears_batch
 
     // Exhaust consecutive wakes (count = 1 with cap = 1).
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake.register_delegation(&parent.id, "r-w1", "t-w1");
         reg.wake
             .on_parent_run_ended(&parent.id, "r-w1", RunState::Completed, 1);
@@ -200,7 +200,8 @@ async fn human_admit_and_steer_reset_consecutive_wakes_and_stop_all_clears_batch
     })
     .await;
     assert_eq!(
-        core.crew_channel_runs
+        core.crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake
@@ -216,7 +217,7 @@ async fn human_admit_and_steer_reset_consecutive_wakes_and_stop_all_clears_batch
     })
     .await;
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake.register_delegation(&parent.id, "r-w2", "t-w2");
         reg.wake
             .on_parent_run_ended(&parent.id, "r-w2", RunState::Completed, 1);
@@ -239,7 +240,8 @@ async fn human_admit_and_steer_reset_consecutive_wakes_and_stop_all_clears_batch
         .steer(&parent.id, None, "redirect please")
         .unwrap();
     assert_eq!(
-        core.crew_channel_runs
+        core.crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake
@@ -260,21 +262,23 @@ async fn human_admit_and_steer_reset_consecutive_wakes_and_stop_all_clears_batch
 
     // 3. `ThreadChannelService::stop_all` clears pending ChannelWakeCoordinator batches.
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake.register_delegation(&parent.id, "r-stop", "t-stop");
     }
     core.persist_crew_wake_state();
     assert!(
-        core.crew_channel_runs
+        core.crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake
             .has_pending_batches(&parent.id)
     );
-    core.crew_channels.stop_all(&parent.id);
+    core.crew.channels.stop_all(&parent.id);
     assert!(
         !core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake
@@ -369,7 +373,7 @@ async fn wake_batches_persist_across_core_restart_and_prune_interrupted_parent_r
     core1.store.mark_running(&crashed_run.id).unwrap();
 
     {
-        let mut reg = core1.crew_channel_runs.lock().unwrap();
+        let mut reg = core1.crew.channel_runs.lock().unwrap();
         reg.wake
             .register_delegation(&parent.id, &completed_run.id, "t-1");
         reg.wake
@@ -399,7 +403,8 @@ async fn wake_batches_persist_across_core_restart_and_prune_interrupted_parent_r
     // Interrupted parent batch must be pruned on startup reconciliation.
     assert!(
         !core2
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake
@@ -408,7 +413,7 @@ async fn wake_batches_persist_across_core_restart_and_prune_interrupted_parent_r
     );
     // Completed parent batch must be restored with parent_ended reconciled to true.
     let wake = {
-        let mut reg = core2.crew_channel_runs.lock().unwrap();
+        let mut reg = core2.crew.channel_runs.lock().unwrap();
         reg.wake
             .on_bot_settled(
                 &parent.id,

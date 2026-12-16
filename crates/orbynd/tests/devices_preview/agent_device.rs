@@ -71,15 +71,14 @@ async fn token_file(dir: &TempDir, run: &str) -> (std::path::PathBuf, String) {
         .join("runs")
         .join(run)
         .join(TOKEN_FILE);
-    for _ in 0..1500 {
-        if let Ok(token) = std::fs::read_to_string(&path)
-            && !token.is_empty()
-        {
-            return (path, token);
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the run never wrote {}", path.display());
+    let token = support::poll_until(Duration::from_secs(15), || async {
+        std::fs::read_to_string(&path)
+            .ok()
+            .filter(|token| !token.is_empty())
+    })
+    .await
+    .unwrap_or_else(|| panic!("the run never wrote {}", path.display()));
+    (path, token)
 }
 
 /// Waits for the run's shim and returns its path.
@@ -92,13 +91,11 @@ async fn shim_file(dir: &TempDir, run: &str) -> std::path::PathBuf {
         .join(run)
         .join("bin")
         .join("agent-device");
-    for _ in 0..1500 {
-        if path.is_file() {
-            return path;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the run never wrote {}", path.display());
+    support::poll_until(Duration::from_secs(15), || async {
+        path.is_file().then(|| path.clone())
+    })
+    .await
+    .unwrap_or_else(|| panic!("the run never wrote {}", path.display()))
 }
 
 fn launches(path: &Path) -> Vec<Value> {
@@ -388,14 +385,12 @@ async fn agent_access_service(dir: &TempDir) -> (Service, String) {
 /// Reads agent access until the shim's request is waiting, then returns that request.
 #[cfg(unix)]
 async fn waiting_request(service: &Service) -> Value {
-    for _ in 0..1500 {
+    support::poll_until(Duration::from_secs(15), || async {
         let state = service.json("/api/devices/agent-access").await;
-        if !state["request"].is_null() {
-            return state["request"].clone();
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the shim never opened a device request");
+        (!state["request"].is_null()).then(|| state["request"].clone())
+    })
+    .await
+    .expect("the shim never opened a device request")
 }
 
 #[cfg(unix)]
@@ -443,21 +438,13 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
 
     // The engine was told the path, the origin and the thread, never the token.
     let token_path = path.to_string_lossy().into_owned();
-    let mut launched = Value::Null;
-    for _ in 0..1500 {
-        if let Some(found) = launches(&launch_file)
+    let launched = support::poll_until(Duration::from_secs(15), || async {
+        launches(&launch_file)
             .into_iter()
             .find(|entry| entry["agent_token_file"].as_str() == Some(token_path.as_str()))
-        {
-            launched = found;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(
-        !launched.is_null(),
-        "the engine launch never named the token file"
-    );
+    })
+    .await
+    .expect("the engine launch never named the token file");
     assert_eq!(launched["thread_id"], json!(&_thread));
     assert_eq!(launched["service_url"], json!(service.url.clone()));
     assert!(
@@ -539,13 +526,14 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
         .await
         .unwrap();
     assert!(cancel.status().is_success(), "{}", cancel.status());
-    for _ in 0..1500 {
-        if !path.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(!path.exists(), "the token file outlived its run");
+    assert!(
+        support::poll_until(Duration::from_secs(15), || async {
+            (!path.exists()).then_some(())
+        })
+        .await
+        .is_some(),
+        "the token file outlived its run"
+    );
 }
 
 #[tokio::test]

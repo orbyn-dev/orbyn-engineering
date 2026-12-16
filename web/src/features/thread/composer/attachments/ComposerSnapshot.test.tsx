@@ -100,6 +100,11 @@ describe("a finished capture", () => {
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    const review = await screen.findByRole("dialog", { name: "Review capture" });
+    expect(review).toHaveTextContent("Fix login redirect");
+    expect(upload).not.toHaveBeenCalled();
+    expect(source).not.toHaveBeenCalled();
+    await user.click(within(review).getByRole("button", { name: "Attach to draft" }));
     expect(await screen.findByText("Snap Shot · Safari")).toBeVisible();
     expect(screen.getByText(/Not sent yet · Acme · Sign in/)).toBeVisible();
     await waitFor(() => expect(source).toHaveBeenCalledWith("a1", {
@@ -139,6 +144,7 @@ describe("a finished capture", () => {
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
     const body = source.mock.calls[0]![1];
     if (include) expect(body.accessible_text).toBe("Sign in to continue");
@@ -158,6 +164,7 @@ describe("a finished capture", () => {
     view();
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await screen.findByText("Snap Shot · <img src=x onerror=\"window.__snapPwned=1\">");
     await user.click(screen.getByRole("button", { name: "Show Snap Shot details" }));
     const dialog = await screen.findByRole("dialog", { name: "Snap Shot details" });
@@ -181,6 +188,7 @@ describe("a finished capture", () => {
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
     expect(source.mock.calls[0]![1]).toHaveProperty("accessible_text", "Sign in to continue");
     await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }));
@@ -248,6 +256,7 @@ describe("failures", () => {
     view();
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await waitFor(() => expect(mock.calls.some((call) => call.command === "snapshot_discard")).toBe(true));
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.kind).toBe("failed"));
     expect(screen.queryByText(/Not sent yet/)).toBeNull();
@@ -264,6 +273,7 @@ describe("removing a chip", () => {
     view();
     await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await screen.findByText("Snap Shot · Safari");
     const id = mock.calls.find((call) => call.command === "snapshot_capture") ? "snap-1" : "";
     await user.click(screen.getByRole("button", { name: "Remove Snap Shot · Safari" }));
@@ -284,6 +294,7 @@ describe("test capture", () => {
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_setup", args: { action: "test_capture" } }));
     mock.emit("snapshot://started", { id: "test-9" });
     mock.emit("snapshot://ready", { id: "test-9" });
+    await user.click(await screen.findByRole("button", { name: "Attach to draft" }));
     await screen.findByText("Snap Shot · Safari");
     await user.click(screen.getByRole("button", { name: "Remove Snap Shot · Safari" }));
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "test-9" } }));

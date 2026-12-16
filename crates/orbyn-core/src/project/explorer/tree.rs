@@ -4,6 +4,7 @@ use orbyn_contracts::{ExplorerChange, ExplorerEntry, ExplorerEntryKind};
 
 use super::guard::Guard;
 use super::status::Snapshot;
+use super::{COLD_WAIT, Core, Duration, ExplorerTree, Target};
 use crate::error::{CoreError, Result};
 
 /// Entries one answer carries. More is `truncated`.
@@ -168,4 +169,38 @@ pub(super) fn list(
         total,
         total_at_least: at_least,
     })
+}
+
+impl Core {
+    pub(super) async fn list_tree(
+        &self,
+        target: &Target,
+        guard: Guard,
+        path: &str,
+        filter: &str,
+        refresh: bool,
+    ) -> Result<ExplorerTree> {
+        let wait = if refresh {
+            Duration::from_secs(30)
+        } else {
+            COLD_WAIT
+        };
+        let (snapshot, changes) = self.explorer_status(target, refresh, wait).await;
+        let (raw, filter) = (path.to_owned(), filter.to_owned());
+        let shown = snapshot.clone();
+        let level =
+            tokio::task::spawn_blocking(move || list(&guard, &raw, &filter, shown.as_deref()))
+                .await
+                .map_err(|_| CoreError::Internal("The read stopped.".into()))??;
+        Ok(ExplorerTree {
+            worktree_id: target.id.clone(),
+            path: super::guard::clean(path, cfg!(windows))?,
+            entries: level.entries,
+            truncated: level.truncated,
+            total: level.total,
+            total_at_least: level.total_at_least,
+            changes,
+            read_only: target.reason().is_some(),
+        })
+    }
 }

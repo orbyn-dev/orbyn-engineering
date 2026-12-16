@@ -32,13 +32,6 @@
   width: 18px;
   height: 18px;
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .lbsw {
-  height: 34px;
-}
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .lbsw .lbt {
-  height: 30px;
-  font-size: var(--text-nav);
-}
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .folder-toggle {
   height: 33px;
   font-size: 14px;
@@ -53,9 +46,9 @@
   font-size: 12px;
 }
 
-/* Page headings */
+/* Page headings: as tall as the thread header (--topbar-h), so every page's header shares one height. */
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .page-bar {
-  min-height: 52px;
+  min-height: var(--topbar-h);
 }
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .iss-upd {
   align-self: center;
@@ -105,4 +98,24 @@
   :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .iss-table {
     --iss-cols: minmax(0, 1fr) 112px 120px 100px 64px;
   }
+}
+
+/* A project with no threads: a larger mark, heading, project name and button. */
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .empty-project {
+  gap: 12px;
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .empty-project-mark svg {
+  width: 56px;
+  height: 56px;
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .empty-project h1 {
+  font-size: 22px;
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .empty-project p {
+  font-size: 15px;
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .empty-project .btn {
+  min-height: 34px;
+  padding: 0 15px;
+  font-size: 14.5px;
 }

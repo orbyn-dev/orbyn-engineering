@@ -35,6 +35,8 @@ class RustArch(unittest.TestCase):
         self.assertEqual(scan(grouped)["orbynd_store_refs"], {"crates/orbynd/src/s.rs": 1})
         multi = {"crates/orbynd/src/s.rs": "use orbyn_core::{\n    Core,\n    store::Store,\n};\n"}
         self.assertEqual(scan(multi)["orbynd_store_refs"], {"crates/orbynd/src/s.rs": 1})
+        direct_store = {"crates/orbynd/src/s.rs": "use orbyn_store::Store;\n"}
+        self.assertEqual(scan(direct_store)["orbynd_store_refs"], {"crates/orbynd/src/s.rs": 1})
         commented = {"crates/orbynd/src/s.rs": '// use orbyn_core::store::Store;\n/* Command::new("git") */\n'}
         self.assertEqual(scan(commented)["orbynd_store_refs"], {})
         self.assertEqual(scan(commented)["orbynd_git_spawns"], {})

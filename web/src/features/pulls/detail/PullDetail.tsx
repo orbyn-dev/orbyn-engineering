@@ -1,7 +1,8 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
 import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
-import { Ellipsis, EllipsisVertical, X } from "lucide-react";
+import { Ellipsis, EllipsisVertical, ExternalLink, X } from "lucide-react";
 import "../pulls.css";
+import "../pullsWorkspace.css";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { usePageLabel } from "./pageLabel";
 import type { PullRequestDetail } from "../../../api/types";
@@ -11,7 +12,8 @@ import { pullChanged } from "../model/pullTopics";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { IconButton, Pill } from "../../../ui/controls";
+import { IconButton } from "../../../ui/controls";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { usePullReview } from "./usePullReview";
 import { PullCode } from "./PullCode";
 import { PullGuide } from "./PullGuide";
@@ -59,7 +61,21 @@ interface PullDetailProps {
 function PullDetailView({ projectId, number, layout = "panel", initialTab, onClose, onOpen }: PullDetailProps) {
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
-  const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
+  // Quiet refreshes normally preserve the previous result, even on error. Keep the page
+  // visible, but never use that result as proof that Forgejo dependencies are clear.
+  const [validated, setValidated] = useState(false);
+  const [quietRead, setQuietRead] = useState<"checking" | "unknown" | null>(null);
+  const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, async (signal, how) => {
+    if (how.background) setQuietRead("checking");
+    try {
+      const next = await api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force);
+      if (!signal.aborted) { setValidated(true); setQuietRead(null); }
+      return next;
+    } catch (error) {
+      if (!signal.aborted) setQuietRead("unknown");
+      throw error;
+    }
+  }, { keep: true, refreshOn: changed });
   const page = layout === "page";
   const head = detail.data?.head_sha ?? detail.data?.pull.updated_at ?? "";
   const fileList = useFileList(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, useFileReader(projectId, number, head, reviewHead(detail.data)), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
@@ -76,7 +92,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const projects = useVisibleProjects();
   const [confirm, setConfirm] = useState<"close" | "delete_branch" | null>(null);
   // The merge menu and the merge dialog offer the same two options: one state, for this pull request.
-  const { auto: savedAuto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number);
+  const { auto: savedAuto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number, repoId);
   const [mergeMenu, setMergeMenu] = useState<{ x: number; y: number } | null>(null);
   const loadedAt = useMemo(() => (detail.data ? Date.now() : null), [detail.data]);
   // The pull request's Crew run: the Run tab and the header's marker are the run link read's one answer.
@@ -109,6 +125,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     detail.data, detail.reloadNow, page ? [checkList.reloadNow, fileList.reloadNow] : [],
     () => { void detail.reload(); void extras.reloadNow(); },
     () => activityWanted ? void activity.reloadNow() : setActivityWanted(true),
+    JSON.stringify([projectId, repoId, number]),
   );
   const setPageLabel = usePageLabel((state) => state.set);
   const shownTitle = detail.status === "ready" ? detail.data.pull.title : null;
@@ -124,14 +141,39 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const signedOut = forges.status === "ready" && forges.data.some((one) => one.installed) && !forges.data.some((one) => one.signed_in);
   const forgeLabel = forge === "The host" ? (forges.data?.find((one) => one.signed_in || one.installed)?.name ?? "GitHub") : forge;
   const pageHead = (title: ReactNode, pill?: ReactNode) => (
-    <PullPageHead title={title} mark={runMark} sub={<>{`#${number}`} {"\u00b7"} {subTitle}{pill}</>} />
+    <PullPageHead
+      title={title}
+      mark={runMark}
+      sub={
+        <>
+          <span className="pull-sub-meta" title={`#${number} · ${subTitle}`}>{`#${number}`} {"\u00b7"} {subTitle}</span>
+          {pill}
+        </>
+      }
+    />
   );
   if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead });
   if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
     void detail.reloadNow();
     void extras.reloadNow();
   } });
-  const current = detail.data as PullRequestDetail;
+  const loaded = detail.data as PullRequestDetail;
+  if (page && !validated) {
+    return (
+      <article className="pull-page" aria-label={loaded.pull.title}>
+        {pageHead(<h1 tabIndex={-1} data-page-title>{loaded.pull.title}</h1>)}
+        <div className="pull-page-body">
+          {detail.status === "error" || quietRead === "unknown" ? (
+            <div role="alert">Couldn’t refresh this review. <button className="btn btn-small" type="button" onClick={() => void detail.reloadNow()}>Retry</button></div>
+          ) : <div role="status">Checking for updates…</div>}
+          <p className="pull-summary">{loaded.body}</p>
+        </div>
+      </article>
+    );
+  }
+  // A cached approval must not enable either Merge surface during a fresh dependency check.
+  const pending = detail.refreshing ? "checking" : detail.status === "error" ? "unknown" : quietRead;
+  const current = loaded.forge === "forgejo" && pending ? { ...loaded, mergeable: pending } : loaded;
   const { mergeable, additions, deletions, changed_files: files } = current;
   const pull = scoped ? withCurrentChecks(current.pull, checkList.data) : current.pull;
   const link = hostLink(current);
@@ -140,7 +182,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const waitingForChecks = scoped && checkList.status !== "ready";
   const failedCheck = checkList.data?.find((check) => check.state === "fail" && check.blocking !== false);
   const offline = connection === "offline";
-  const gate = waitingForChecks ? { enabled: false, hint: checkList.error ? "Check the pull request before merging." : "Loading checks…" }
+  const gate = pending && loaded.forge !== "forgejo" ? { enabled: false, hint: pending === "checking" ? "Checking for updates…" : "Refresh this review before merging." }
+    : waitingForChecks ? { enabled: false, hint: checkList.error ? "Check the pull request before merging." : "Loading checks…" }
     : mergeGate(pull, mergeable, { offline, auto, forge: forgeLabel });
   const open = pull.state === "open";
   const { run, update, act, work, checkout } = createPullActions({
@@ -251,9 +294,10 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const submitReview = () => {
     if (review.head && allows(current, "review")) void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject);
   };
+  const forgeAction = `Open on ${forge === "The host" ? "the forge" : forge}`;
   const forgeLink = link && (
-    <a className="btn btn-secondary btn-small pull-forge" href={link} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
-      Open on {forge === "The host" ? "the forge" : forge}
+    <a className="btn btn-secondary btn-small pull-forge" aria-label={forgeAction} title={forgeAction} href={link} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
+      <ExternalLink size={15} aria-hidden /><span>{forgeAction}</span>
     </a>
   );
   const pageOrder = (runTask === null && !runPending ? ["summary", "guide", "timeline", "code", "checks"] : ["summary", "guide", "timeline", "code", "checks", "run"]) as readonly Tab[];
@@ -263,8 +307,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     code: files === null ? undefined : Number(files),
     checks: scoped ? checkList.data?.length : pull.checks?.total,
   };
-  const pillTone = open && !pull.draft ? "info" : pull.state === "merged" ? "accent" : "neutral";
-  const statusWord = pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
+  const statusTone: StatusPillTone = open && !pull.draft ? "working" : pull.state === "merged" ? "done" : "idle";
+  const statusWord = open && pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
   const failing = pull.checks?.failing ?? 0;
   const side = (
     <PullSideColumn
@@ -288,8 +332,10 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
         mark={runMark}
         sub={
           <>
-            {numberLabel(pull)} {"\u00b7"} {subTitle}
-            <Pill tone={pillTone}>{statusWord}</Pill>
+            <span className="pull-sub-meta" title={`${numberLabel(pull)} · ${subTitle}`}>
+              {numberLabel(pull)} {"\u00b7"} {subTitle}
+            </span>
+            <StatusPill tone={statusTone} label={statusWord} />
             {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}
           </>
         }

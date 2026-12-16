@@ -44,6 +44,23 @@ it("says Connecting... until the first picture, then Browser connection was refu
   expect(screen.queryByText("Browser connection was refused.")).toBeNull();
 });
 
+it("drops the disconnected frame and reconnects only to the selected tab", async () => {
+  const user = userEvent.setup();
+  const view = render(<PageView threadId="t" tab={tab} />);
+  const socket = FakeSocket.last!;
+  act(() => socket.onmessage?.({ data: "AAAA" }));
+  expect(await screen.findByRole("img", { name: /^Page at/ })).toBeVisible();
+  act(() => socket.onclose?.());
+  expect(screen.queryByRole("img", { name: /^Page at/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Reconnect preview" }));
+  const next = FakeSocket.last!;
+  expect(next).not.toBe(socket);
+  expect(socket.onmessage).toBeNull();
+  view.rerender(<PageView threadId="t" tab={{ ...tab, id: "p2" }} />);
+  expect(next.onmessage).toBeNull();
+  expect(screen.queryByRole("img", { name: /^Page at/ })).toBeNull();
+});
+
 it("a page that keeps crashing says to close the tab and open it again, as an alert", () => {
   vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
   render(<PageView threadId="t" tab={{ ...tab, crashed: true }} />);

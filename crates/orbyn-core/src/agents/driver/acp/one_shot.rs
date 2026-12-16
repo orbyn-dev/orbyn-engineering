@@ -10,8 +10,7 @@ use super::models::{delete_probe_session, enforce_kiro_autopilot, select_model};
 use super::permissions;
 use super::run::about_session;
 use super::sessions;
-use super::{AcpDriver, METHOD_NOT_FOUND};
-use crate::agents::driver::pipes::spawn_engine_with;
+use super::{AcpDriver, METHOD_NOT_FOUND, spawn_confined_for};
 use crate::agents::driver::rpc::{Inbound, RpcCallError, RpcClient};
 use crate::agents::driver::{EngineDriver, EngineEvent, ProbeDir};
 use crate::error::{CoreError, Result};
@@ -20,6 +19,10 @@ use crate::governance::approvals::Verdict;
 const ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(30);
 const ONE_SHOT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 const ONE_SHOT_MAX_BYTES: usize = 64 * 1024;
+
+pub(super) fn supports_text_generation(asks: bool, family: &str) -> bool {
+    asks && !matches!(family, "fx" | "kiro")
+}
 
 /// Runs a single bounded, tool-free ACP prompt inside a fresh empty temp folder and
 /// deletes/closes the temporary session when done. Any permission request is denied
@@ -32,10 +35,23 @@ pub(super) async fn run_one_shot(
     let command = driver.resolve()?;
     let args = driver.launch_args(PermissionMode::Supervised, None);
     let dir = ProbeDir::new()?;
-    let _process = spawn_engine_with(&command, &args, dir.path(), driver.env)?;
+    let owned = driver.base_env();
+    let env: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let family = driver.family();
+    let _process = spawn_confined_for(
+        &family,
+        &command,
+        &args,
+        dir.path(),
+        &env,
+        None,
+        driver.secret_source.as_ref(),
+    )?;
     let (rpc, mut inbound) = RpcClient::start(_process.stdin, _process.stdout, true);
     let slot = driver.sign_in_slot();
-    let family = driver.family();
     tokio::time::timeout(ONE_SHOT_TIMEOUT, async move {
         let (session_id, session, init) = open_raw(&rpc, dir.path(), None, dir.path(), &slot)
             .await
@@ -204,4 +220,52 @@ pub(super) async fn run_one_shot(
     })
     .await
     .map_err(|_| CoreError::EngineUnavailable("The engine did not answer in time.".into()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::{CustomEngine, EngineTier};
+
+    use super::*;
+    use crate::agents::driver::claude::ClaudeDriver;
+    use crate::agents::driver::codex::CodexDriver;
+    use crate::agents::engines::known::known_engine;
+
+    #[test]
+    fn text_generation_support_matrix_across_providers() {
+        let claude = ClaudeDriver::new("claude".into(), Duration::from_secs(60));
+        assert!(claude.supports_one_shot());
+        assert!(claude.supports_writing());
+
+        let codex = CodexDriver::new("codex".into(), "workspace-write".into());
+        assert!(codex.supports_one_shot());
+        assert!(codex.supports_writing());
+
+        for id in ["antigravity", "opencode", "pi", "muse", "cursor"] {
+            let known = known_engine(id).unwrap_or_else(|| panic!("known engine {id}"));
+            let driver = AcpDriver::known(known.as_custom(), known);
+            assert!(driver.supports_one_shot(), "{id} should support one_shot");
+            assert!(driver.supports_writing(), "{id} should support writing");
+        }
+
+        let custom = AcpDriver::new(CustomEngine {
+            id: "registry-agent".into(),
+            name: "Registry Agent".into(),
+            tier: EngineTier::Acp,
+            target: "registry-agent".into(),
+            args: vec!["acp".into()],
+        });
+        assert!(custom.supports_one_shot());
+        assert!(custom.supports_writing());
+
+        for id in ["fx", "kiro"] {
+            let known = known_engine(id).unwrap_or_else(|| panic!("known engine {id}"));
+            let driver = AcpDriver::known(known.as_custom(), known);
+            assert!(
+                !driver.supports_one_shot(),
+                "{id} must not support one_shot"
+            );
+            assert!(!driver.supports_writing(), "{id} must not support writing");
+        }
+    }
 }

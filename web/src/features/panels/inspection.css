@@ -1,0 +1,16 @@
+.browser-scope { margin-inline-end: auto; color: var(--color-muted); font-size: var(--text-caption); }
+.browser-note > p { margin: 0 0 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .browser-panel .browser-agent-banner .spin { animation: none; }
+}
+
+.files-viewer .panel-bar > .artifact-scope {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.artifact-scope > code, .artifact-scope > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-scope > small, .file-draft-note { font-size: var(--text-caption); color: var(--color-muted); }
+.file-draft-note { padding: 0 12px 6px; }
+.term-conn-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

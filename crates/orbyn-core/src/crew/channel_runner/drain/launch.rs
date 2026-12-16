@@ -58,11 +58,12 @@ impl Core {
             effective_owned_paths,
         } = launch;
 
-        let exec_snap = match self.crew_bot_drain.grant_execution(thread_id, bot_id) {
+        let exec_snap = match self.crew.bot_drain.grant_execution(thread_id, bot_id) {
             Ok(snap) => snap,
             Err(_) => {
-                if let Some(updated) = self.crew_bot_drain.snapshot(thread_id, bot_id) {
-                    self.crew_channels
+                if let Some(updated) = self.crew.bot_drain.snapshot(thread_id, bot_id) {
+                    self.crew
+                        .channels
                         .sync_bot_waiting_lease(thread_id, bot_id, &updated);
                 }
                 return;
@@ -70,7 +71,8 @@ impl Core {
         };
         {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.task_target_repo.remove(&item.task_id);
@@ -78,7 +80,8 @@ impl Core {
         }
 
         let turns_used = self
-            .crew_channels
+            .crew
+            .channels
             .record_task_turn_started(thread_id, &item.task_id);
 
         let wanted = ModelSelection {
@@ -90,8 +93,8 @@ impl Core {
         let mut worker_prompt =
             build_worker_prompt(bot_cfg, &item.task_id, item.depth, &item.prompt);
         if bot_cfg.role == CrewBotRole::Reviewer
-            && self.crew_channels.thread_bots(thread_id).state == ThreadChannelState::Reviewing
-            && let Some((id, _)) = self.crew_channels.review_scope(thread_id)
+            && self.crew.channels.thread_bots(thread_id).state == ThreadChannelState::Reviewing
+            && let Some((id, _)) = self.crew.channels.review_scope(thread_id)
         {
             worker_prompt.push_str(&verification::instructions(&id));
         }
@@ -108,7 +111,8 @@ impl Core {
         if is_writer_bot_config(bot_cfg)
             && let Some(start) = Box::pin(BuilderStart::capture(&expected_cwd)).await
         {
-            self.crew_channels
+            self.crew
+                .channels
                 .record_builder_start(thread_id, &item.task_id, start);
         }
         let reports_subagents = self
@@ -194,7 +198,8 @@ impl Core {
                     }
                     {
                         let mut reg = self
-                            .crew_channel_runs
+                            .crew
+                            .channel_runs
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         reg.active_by_child
@@ -202,7 +207,7 @@ impl Core {
                         reg.last_owned_paths_by_child
                             .insert(child_id.clone(), effective_owned_paths.clone());
                     }
-                    self.crew_channels.sync_bot_executing(
+                    self.crew.channels.sync_bot_executing(
                         thread_id,
                         bot_id,
                         &exec_snap,
@@ -217,12 +222,13 @@ impl Core {
                     );
                     match self
                         .runs
-                        .enqueue_with(&child_id, &worker_prompt, &[], &wanted)
+                        .enqueue_delegated(&child_id, &worker_prompt, &wanted)
                     {
                         Ok(_) => Ok(child_id),
                         Err(err) => {
                             let mut reg = self
-                                .crew_channel_runs
+                                .crew
+                                .channel_runs
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             reg.active_by_child.remove(&child_id);
@@ -261,7 +267,8 @@ impl Core {
                 }
                 {
                     let mut reg = self
-                        .crew_channel_runs
+                        .crew
+                        .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.active_by_child
@@ -269,7 +276,7 @@ impl Core {
                     reg.last_owned_paths_by_child
                         .insert(child.id.clone(), effective_owned_paths.clone());
                 }
-                self.crew_channels.sync_bot_executing(
+                self.crew.channels.sync_bot_executing(
                     thread_id,
                     bot_id,
                     &exec_snap,
@@ -307,7 +314,8 @@ impl Core {
             match created {
                 Ok(child) => {
                     let mut reg = self
-                        .crew_channel_runs
+                        .crew
+                        .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.persistent_child
@@ -316,7 +324,8 @@ impl Core {
                 }
                 Err(err) => {
                     let mut reg = self
-                        .crew_channel_runs
+                        .crew
+                        .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.active_by_child.retain(|_, v| v.task_id != item.task_id);
@@ -326,27 +335,39 @@ impl Core {
         };
 
         if let Err(err) = start_result {
-            self.crew_channel_runs
+            self.crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .goal_proofs
                 .remove(&item.task_id);
             let scrubbed = redact(&err.public_message());
+            self.sync_session_plan_step_status(
+                thread_id,
+                &item.task_id,
+                bot_id,
+                "failed",
+                None,
+                false,
+            );
             let mut should_rekick = false;
             let failed_snap = self
-                .crew_bot_drain
+                .crew
+                .bot_drain
                 .fail_turn(thread_id, bot_id)
                 .or_else(|_| {
-                    self.crew_bot_drain
+                    self.crew
+                        .bot_drain
                         .settle_interrupted_turn(thread_id, bot_id, true)
                 });
             if let Ok(snap) = failed_snap {
                 should_rekick = snap.state == BotSessionState::Queued
                     || !self
-                        .crew_bot_drain
+                        .crew
+                        .bot_drain
                         .queued_sessions_for_project(project_id)
                         .is_empty();
-                self.crew_channels.sync_bot_finished(
+                self.crew.channels.sync_bot_finished(
                     thread_id,
                     bot_id,
                     &snap,
@@ -355,7 +376,8 @@ impl Core {
                     Some(scrubbed.clone()),
                 );
             }
-            self.crew_channels
+            self.crew
+                .channels
                 .mark_task_failed(thread_id, &item.task_id);
             let outcome_target = self.resolve_bot_outcome_target(
                 thread_id,
@@ -392,6 +414,15 @@ impl Core {
             if should_rekick {
                 self.kick_channel_drain(project_id.to_owned());
             }
+        } else {
+            self.sync_session_plan_step_status(
+                thread_id,
+                &item.task_id,
+                bot_id,
+                "in_progress",
+                None,
+                false,
+            );
         }
     }
 }

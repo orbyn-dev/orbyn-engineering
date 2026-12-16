@@ -1,22 +1,9 @@
-//! Reviewer backtest (Preview, slice 4n): how well each review lane would have caught the escapes of the last
-//! 180 days. This part is pure: no store, no process, no file and no model. The facts come in, a score goes out.
-//!
-//! A backtest starts only when a person chooses it; nothing here starts anything. Budgets are tokens per engine and
-//! are never added up, and no money appears anywhere. The lane picker may show these counts but never lets them
-//! change the router's choice.
+//! Reviewer backtest (Preview, slice 4n).
 
-// A person starts a backtest through the routes (`api`), and `api::crew_backtest_start` is the only code that reaches
-// `replay::begin` and `replay::finish`; nothing calls them on a timer, at startup or from any scheduler (see
-// `replay_tests`). `replay::run` (begin and finish together) is for the tests.
 mod api;
-mod escape_log;
-mod history;
-mod outcomes;
-mod replay;
+pub use orbyn_crew::backtest::{escape_log, history, outcomes, replay, score, settings};
 #[cfg(test)]
 mod replay_tests;
-mod score;
-mod settings;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use api::ScriptedRunner;

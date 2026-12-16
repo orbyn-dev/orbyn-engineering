@@ -5,6 +5,7 @@ import type { Approval, JsonValue } from "../../api/types";
 import { clockTime } from "../../lib/format";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
+import { NativeButton } from "../../ui/native";
 import { CallList } from "./CallList";
 import { callsOf, isRunId, viaOf } from "./model";
 import { openRun } from "./openRun";
@@ -86,8 +87,9 @@ function OpenRun({ threadId, codeRun }: { threadId: string; codeRun: string }) {
   if (!isRunId(codeRun)) return null;
   return (
     <p className="approval-kv cm-open">
-      <button
-        type="button"
+      <NativeButton
+        variant="ghost"
+        size="sm"
         className="cm-link"
         onClick={() => {
           cancel.current?.();
@@ -96,7 +98,7 @@ function OpenRun({ threadId, codeRun }: { threadId: string; codeRun: string }) {
         }}
       >
         Open the run
-      </button>
+      </NativeButton>
       {missing ? <span className="cm-open-note" role="status">That run is not in this thread's transcript.</span> : null}
     </p>
   );

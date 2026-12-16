@@ -26,6 +26,7 @@ test.setTimeout(90_000);
 const HOST = "https://gitlab.example.test";
 const SCOPE = "acme/widgets";
 const KIB64 = 64 * 1024;
+const footer = "\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
 
 let gitlab: GitLabStandIn;
 let service: Service;
@@ -90,19 +91,20 @@ test("connect GitLab with the stand-in's token", async () => {
 test("create sends one POST: labels comma-joined, assignee ids numeric, and answers the new issue without a second read", async () => {
   const from = gitlab.requests.length;
   const detail = await create({ title: "Crash on save", body: "Steps to reproduce.", labels: ["bug"], assignees: ["13"] });
-  expect(detail).toMatchObject({ key: "3", title: "Crash on save", body: "Steps to reproduce.", comments: [] });
+  const postedBody = "Steps to reproduce." + footer;
+  expect(detail).toMatchObject({ key: "3", title: "Crash on save", body: postedBody, comments: [] });
   expect(detail.labels).toEqual([{ name: "bug" }]);
   expect(detail.assignees).toEqual([{ login: "linus" }]);
   expect(detail.states?.map((state) => state.name)).toEqual(["Open", "Closed"]);
 
   const made = since(from);
   expect(made.map(line)).toEqual(["POST /issues"]);
-  expect(made[0]?.body).toEqual({ title: "Crash on save", description: "Steps to reproduce.", labels: "bug", assignee_ids: [13] });
+  expect(made[0]?.body).toEqual({ title: "Crash on save", description: postedBody, labels: "bug", assignee_ids: [13] });
   expect(made[0]?.authorized).toBe(true);
-  expect(gitlab.issue(3)).toMatchObject({ title: "Crash on save", description: "Steps to reproduce.", labels: ["bug"], assignees: [13], state: "opened" });
+  expect(gitlab.issue(3)).toMatchObject({ title: "Crash on save", description: postedBody, labels: ["bug"], assignees: [13], state: "opened" });
 
   const shown = await read("3");
-  expect(shown).toMatchObject({ key: "3", title: "Crash on save", body: "Steps to reproduce." });
+  expect(shown).toMatchObject({ key: "3", title: "Crash on save", body: postedBody });
   expect(shown.labels).toEqual([{ name: "bug" }]);
   expect(shown.assignees).toEqual([{ login: "linus" }]);
 });
@@ -126,11 +128,13 @@ test("a blank title, a comma in a label, a non-numeric assignee or a body over 6
   expect(gitlab.issue(4)).toBeUndefined();
 });
 
-test("a body of exactly 64 KiB is within the limit: it is sent whole, with no cut-form refusal as an edit has", async () => {
+test("a body of exactly 64 KiB including the attribution is sent whole", async () => {
   const from = gitlab.requests.length;
-  const detail = await create({ title: "At the limit", body: "y".repeat(KIB64) });
+  const body = "y".repeat(KIB64 - new TextEncoder().encode(footer).length);
+  const detail = await create({ title: "At the limit", body });
   expect(detail.key).toBe("4");
   expect(since(from).map(line)).toEqual(["POST /issues"]);
+  expect(gitlab.issue(4)?.description).toBe(body + footer);
   expect(gitlab.issue(4)?.description).toHaveLength(KIB64);
   expect(new TextEncoder().encode(detail.body).length).toBeLessThanOrEqual(KIB64);
 });

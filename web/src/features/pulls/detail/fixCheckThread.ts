@@ -3,6 +3,7 @@ import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { reviewChatChoice } from "./sections/reviewChatChoice";
 import { threadApi } from "../api";
 
 /** Builds the initial prompt describing a failing PR check for a new thread. */
@@ -50,18 +51,14 @@ export async function fixCheckInThread({
   refreshAll(): Promise<void>;
   pushToast(text: string): void;
 }): Promise<void> {
-  const engine = engines?.find((entry) => entry.installed)?.id;
-  if (!engine) {
-    pushToast("Install an engine first.");
-    return;
-  }
   const title = check ? `Fix ${check.name} on #${number}` : `Fix failing checks on #${number}`;
   const prompt = failingCheckPrompt({ number, pullTitle, check, repoId, projectId });
   try {
+    const choice = await reviewChatChoice(projectId, engines, pushToast);
+    if (!choice) return;
     const thread = await threadApi.createThread({
       project_id: projectId,
-      engine,
-      model: null,
+      ...choice,
       title,
       worktree: null,
       skill_profile: null,

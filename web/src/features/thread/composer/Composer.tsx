@@ -1,3 +1,4 @@
+import { BotFace } from "../../crew";
 import {
   useEffect,
   useLayoutEffect,
@@ -48,6 +49,8 @@ import { useQueueReload } from "./view/useQueueReload";
 import { useStash } from "./view/useStash";
 import { useStopRun } from "./view/useStopRun";
 
+const savedSelections = new Map<string, { start: number; end: number; scroll: number }>();
+
 export function Composer({
   thread,
   engine,
@@ -55,6 +58,7 @@ export function Composer({
   onSendFailed,
   showContext,
   side = false,
+  keepSession = false,
   fieldRef,
 }: {
   thread: Thread;
@@ -66,10 +70,13 @@ export function Composer({
   showContext: boolean;
   /** This composer belongs to a side chat in the panel. */
   side?: boolean;
+  /** Main Chat unmounts when entering Code. Keep unsent files and the editing range in memory. */
+  keepSession?: boolean;
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const draft = useUi((state) => state.drafts[thread.id] ?? "");
   const setDraft = useUi((state) => state.setDraft);
+  const defaultSteer = useUi((state) => state.followUpBehavior === "steer");
   const sendShortcut = useUi((state) => state.sendShortcut);
   const persistentContext = useUi((state) => state.persistentComposerContext);
   const contextMeter = useUi((state) => state.contextMeter);
@@ -88,7 +95,8 @@ export function Composer({
   const selectionEndAfterEdit = useRef<number | null>(null);
   const mirror = useRef<HTMLDivElement>(null);
 
-  const { attachments, setAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError);
+  const session = keepSession ? JSON.stringify([thread.project_id, thread.id]) : undefined;
+  const { attachments, setAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
   const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, setError);
   const { transcripts, take, boxProps, layer } = useComposerDrop(thread, upload, (mentioned) => {
     setDraft(thread.id, `${draft.trimEnd()}${draft.trim() ? " " : ""}@${mentioned} `);
@@ -109,7 +117,7 @@ export function Composer({
   const styled = useMemo(() => (draft && draft.length <= STYLED_CHARS ? composerMarkup(draft) : null), [draft]);
   const fence = openFenceAt(draft, caret);
   // The draft is kept while the Orbyn service does not answer, and sending waits for it.
-  const serviceDown = useConnectionKind() === "service-down";
+  const serviceDown = useConnectionKind() !== null;
   const compacting = useCompacting(thread);
   const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting;
   const hostLine = useHostLine(thread.engine, engine?.name ?? thread.engine, engine?.instance_of);
@@ -154,6 +162,22 @@ export function Composer({
     if (mirror.current) mirror.current.scrollTop = element.scrollTop;
   }, [draft, field]);
 
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!session || !element) return;
+    const saved = savedSelections.get(session);
+    if (saved) {
+      savedSelections.delete(session);
+      element.setSelectionRange(saved.start, saved.end);
+      element.scrollTop = saved.scroll;
+      if (mirror.current) mirror.current.scrollTop = saved.scroll;
+    }
+    return () => {
+      if (!element.value) return;
+      savedSelections.set(session, { start: element.selectionStart, end: element.selectionEnd, scroll: element.scrollTop });
+    };
+  }, [field, session]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) =>
     handleComposerKey(event, {
       thread,
@@ -178,7 +202,7 @@ export function Composer({
     });
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) =>
-    handleComposerPaste(event, { thread, shiftPaste, addChips, upload });
+    handleComposerPaste(event, { thread, shiftPaste, addChips, upload, setError });
 
   const droppedHere = useDraftStore((state) => state.dropped[thread.id]);
   useEffect(() => {
@@ -298,6 +322,7 @@ export function Composer({
             </span>
             <ComposerBar
               bar={controls.bar}
+              followUp={pendingHere.length ? "Decline and reply" : defaultSteer && canSteer ? "Steer" : "Queue"}
               filePicker={filePicker}
               thread={thread}
               engine={engine}
@@ -324,7 +349,12 @@ export function Composer({
               pickModel={controls.pickModel}
               stop={stop}
               snapshotButton={snapshot.button}
-              modeToggle={crew.modeToggle}
+              modeToggle={<>
+                <span title="Chief of Staff" className="composer-chief">
+                  <BotFace role="chief_of_staff" size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
+                </span>
+                {crew.modeToggle}
+              </>}
             />
           </div>
           <ComposerContext

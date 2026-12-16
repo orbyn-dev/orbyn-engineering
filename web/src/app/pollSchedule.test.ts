@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { FOCUS_FULL_AFTER_MS, POLL_MS, quickFocus, quickTick, SLOW_POLL_EVERY } from "./pollSchedule";
 

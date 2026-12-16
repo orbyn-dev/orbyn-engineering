@@ -3,9 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { Project } from "../../generated/Project";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button, IconButton, Pill } from "../../ui/controls";
-import { Menu, type MenuItem } from "../../ui/Menu";
-import { Presence } from "../../ui/Presence";
+import { ContextMenu, NativeButton, StatusPill, type ContextMenuSection } from "../../ui/native";
 import { reposApi, useRepos } from "./api";
 import type { RepoRow, ReposView } from "./contract";
 import { AddFolderDialog, CancelCloneDialog, CloneDialog, CreateDialog, RemoveDialog, SetupGitDialog, TrustDialog } from "./Dialogs";
@@ -23,7 +21,7 @@ type Open =
 
 const CLONE_POLL_MS = 2000;
 
-function Row({ row, disabled, onAction, onMenu }: { row: RepoRow; disabled: boolean; onAction(kind: "trust" | "git" | "cancel-clone", row: RepoRow): void; onMenu(anchor: HTMLElement, row: RepoRow): void }) {
+function Row({ row, disabled, menuOpen, onAction, onMenu }: { row: RepoRow; disabled: boolean; menuOpen: boolean; onAction(kind: "trust" | "git" | "cancel-clone", row: RepoRow): void; onMenu(anchor: HTMLElement, row: RepoRow): void }) {
   const state = repoState(row);
   const note = cloneText(row);
   return (
@@ -34,13 +32,26 @@ function Row({ row, disabled, onAction, onMenu }: { row: RepoRow; disabled: bool
         {row.branch ? <><GitBranch size={13} aria-hidden />{plain(row.branch)}</> : branchText(row)}
       </span>
       <span className="repos-state">
-        {note ? <Pill tone={row.clone?.state === "failed" ? "danger" : "info"}>{note}</Pill> : <Pill tone={state === "trusted" ? "accent" : "warn"}>{STATE_LABEL[state]}</Pill>}
-        {row.clone?.state === "cloning" ? <Button small disabled={disabled} onClick={() => onAction("cancel-clone", row)}>Cancel</Button> : null}
-        {!note && state === "untrusted" ? <Button small disabled={disabled} onClick={() => onAction("trust", row)}>Trust…</Button> : null}
-        {!note && state === "not_git" ? <Button small tone="quiet" disabled={disabled} onClick={() => onAction("git", row)}>Set up Git</Button> : null}
-        <IconButton label={`Actions for ${plain(row.name)}`} aria-haspopup="menu" disabled={disabled} onClick={(event) => onMenu(event.currentTarget, row)}>
-          <Ellipsis size={16} aria-hidden />
-        </IconButton>
+        {note ? (
+          <StatusPill tone={row.clone?.state === "failed" ? "failed" : "working"} label={note} />
+        ) : (
+          <StatusPill tone={state === "trusted" ? "done" : state === "untrusted" ? "waiting" : "idle"} label={STATE_LABEL[state]} />
+        )}
+        {row.clone?.state === "cloning" ? <NativeButton size="sm" disabled={disabled} onClick={() => onAction("cancel-clone", row)}>Cancel</NativeButton> : null}
+        {!note && state === "untrusted" ? <NativeButton size="sm" disabled={disabled} onClick={() => onAction("trust", row)}>Trust…</NativeButton> : null}
+        {!note && state === "not_git" ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => onAction("git", row)}>Set up Git</NativeButton> : null}
+        <NativeButton
+          variant="ghost"
+          size="sm"
+          className="icon-btn"
+          aria-label={`Actions for ${plain(row.name)}`}
+          title={`Actions for ${plain(row.name)}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          disabled={disabled}
+          icon={<Ellipsis size={16} aria-hidden />}
+          onClick={(event) => onMenu(event.currentTarget, row)}
+        />
       </span>
     </li>
   );
@@ -59,8 +70,8 @@ function OwnFolderRow({ project, disabled, onSetup }: { project: Project; disabl
       <code className="repos-path" title={plain(project.path)}>{plain(project.path)}</code>
       <span className="repos-branch">{branchText(project)}</span>
       <span className="repos-state">
-        <Pill tone="warn">{STATE_LABEL[state]}</Pill>
-        <Button small tone="quiet" disabled={disabled} onClick={onSetup}>Set up Git</Button>
+        <StatusPill tone="idle" label={STATE_LABEL[state]} />
+        <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={onSetup}>Set up Git</NativeButton>
       </span>
     </li>
   );
@@ -80,12 +91,23 @@ export function RepositoriesSection({ projectId, projectName, disabled = false }
   if (view) kept.current = view;
   const shown = view ?? kept.current;
   const [open, setOpen] = useState<Open | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [menu, setMenu] = useState<{ key: string; x: number; y: number; sections: ContextMenuSection[] } | null>(null);
+  const menuAnchorRef = useRef<HTMLElement | null>(null);
   const cloning = shown?.repositories.some((row) => row.clone?.state === "cloning") ?? false;
   useEffect(() => {
     if (!cloning) return;
-    const timer = setInterval(reload, CLONE_POLL_MS);
-    return () => clearInterval(timer);
+    const poll = () => {
+      if (!document.hidden) reload();
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) reload();
+    };
+    const timer = setInterval(poll, CLONE_POLL_MS);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [cloning, reload]);
   // A service with no repository routes has one repository: the project's own folder. Only a trusted folder without Git
   // has a write to offer, so an untrusted or already-Git project draws nothing and no write is offered on a guess.
@@ -93,39 +115,58 @@ export function RepositoriesSection({ projectId, projectName, disabled = false }
   if (!shown && own === null) return null;
   const done = () => { setOpen(null); reload(); };
   const place = (anchor: HTMLElement) => { const box = anchor.getBoundingClientRect(); return { x: box.left, y: box.bottom + 4 }; };
-  const rowItems = (row: RepoRow): MenuItem[] => {
+  const rowSections = (row: RepoRow): ContextMenuSection[] => {
     const state = repoState(row);
+    const primary = [
+      ...(canSendPersonKey() && state === "trusted" && !row.has_remote && row.clone === null ? [{ id: "publish", label: "Publish repository…", onSelect: () => setOpen({ kind: "publish", repo: row }) }] : []),
+      ...(state === "untrusted" && row.clone === null ? [{ id: "trust", label: "Trust this folder…", onSelect: () => setOpen({ kind: "trust", repo: row }) }] : []),
+    ];
     return [
-      ...(canSendPersonKey() && state === "trusted" && !row.has_remote && row.clone === null ? [{ label: "Publish repository…", onSelect: () => setOpen({ kind: "publish", repo: row }) }] : []),
-      ...(state === "untrusted" && row.clone === null ? [{ label: "Trust this folder…", onSelect: () => setOpen({ kind: "trust", repo: row }) }] : []),
-      { label: "Remove from project…", destructive: true, separatorBefore: true, onSelect: () => setOpen({ kind: "remove", repo: row }) },
+      ...(primary.length > 0 ? [{ id: "actions", items: primary }] : []),
+      { id: "remove", items: [{ id: "remove", label: "Remove from project…", destructive: true, onSelect: () => setOpen({ kind: "remove", repo: row }) }] },
     ];
   };
   const common = { projectId, onClose: () => setOpen(null), onDone: done };
   return (
     <section className="setting-group repos" aria-label="Repositories">
-      <div className="set-bh"><b>Repositories <Pill tone="info">Beta</Pill></b></div>
+      <div className="set-bh"><b>Repositories <StatusPill tone="preview" label="Beta" /></b></div>
       <p className="setting-line-desc">The folders of this project. A thread can work in one or several.</p>
       <ul className="repos-list">
         {shown ? shown.repositories.map((row) => (
-          <Row key={row.id} row={row} disabled={disabled} onAction={(kind, target) => setOpen({ kind, repo: target })}
-            onMenu={(anchor, target) => setMenu({ ...place(anchor), items: rowItems(target) })} />
+          <Row key={row.id} row={row} disabled={disabled} menuOpen={menu?.key === row.id} onAction={(kind, target) => setOpen({ kind, repo: target })}
+            onMenu={(anchor, target) => {
+              menuAnchorRef.current = anchor;
+              const pos = place(anchor);
+              setMenu((prev) => (prev?.key === target.id ? null : { key: target.id, ...pos, sections: rowSections(target) }));
+            }} />
         )) : own ? <OwnFolderRow project={own} disabled={disabled} onSetup={() => setOpen({ kind: "project-git" })} /> : null}
       </ul>
       {shown && shown.repositories.length === 0 ? <p className="field-hint">No repositories yet.</p> : null}
       {shown ? <div className="form-actions">
-        <Button small disabled={disabled} icon={<Plus size={13} aria-hidden />} aria-haspopup="menu"
-          onClick={(event) => setMenu({ ...place(event.currentTarget), items: [
-            { label: "Add a folder…", title: "A folder on this computer", onSelect: () => setOpen({ kind: "add-folder" }) },
-            { label: "Scan a folder…", title: "List the folders inside one", onSelect: () => setOpen({ kind: "scan", mode: "folder" }) },
-            { label: "Import a .code-workspace file…", title: "The folders a workspace file names", onSelect: () => setOpen({ kind: "scan", mode: "workspace" }) },
-            { label: "Create a new folder…", title: "A new folder with Git", onSelect: () => setOpen({ kind: "create" }) },
-            { label: "Clone a repository…", title: "Git URL", onSelect: () => setOpen({ kind: "clone" }) },
-          ] })}>Add repository</Button>
+        <NativeButton size="sm" disabled={disabled} icon={<Plus size={13} aria-hidden />} aria-haspopup="menu" aria-expanded={menu?.key === "add-repo"}
+          onClick={(event) => {
+            menuAnchorRef.current = event.currentTarget;
+            const pos = place(event.currentTarget);
+            setMenu((prev) => (prev?.key === "add-repo" ? null : { key: "add-repo", ...pos, sections: [{
+            id: "add-repo",
+            items: [
+              { id: "add-folder", label: "Add a folder…", onSelect: () => setOpen({ kind: "add-folder" }) },
+              { id: "scan-folder", label: "Scan a folder…", onSelect: () => setOpen({ kind: "scan", mode: "folder" }) },
+              { id: "scan-workspace", label: "Import a .code-workspace file…", onSelect: () => setOpen({ kind: "scan", mode: "workspace" }) },
+              { id: "create", label: "Create a new folder…", onSelect: () => setOpen({ kind: "create" }) },
+              { id: "clone", label: "Clone a repository…", onSelect: () => setOpen({ kind: "clone" }) },
+            ],
+          }] }));
+          }}>Add repository</NativeButton>
       </div> : null}
-      <Presence>
-        {menu ? <Menu x={menu.x} y={menu.y} label="Repository" items={menu.items} onClose={() => setMenu(null)} /> : null}
-      </Presence>
+      <ContextMenu
+        open={menu !== null}
+        anchorRef={menuAnchorRef}
+        position={menu ? { x: menu.x, y: menu.y } : null}
+        ariaLabel="Repository"
+        sections={menu?.sections ?? []}
+        onClose={() => setMenu(null)}
+      />
       {open?.kind === "add-folder" ? <AddFolderDialog {...common} /> : null}
       {open?.kind === "scan" ? <ScanDialog projectId={projectId} projectName={projectName} mode={open.mode} onClose={() => setOpen(null)} onChanged={reload} /> : null}
       {open?.kind === "clone" && shown ? <CloneDialog {...common} projectName={projectName} directory={shown.clone_directory} /> : null}

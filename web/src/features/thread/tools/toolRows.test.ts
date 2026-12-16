@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { arrangeTimeline, groupWork, type TimelineEntry } from "../../../product/timeline/timeline";
 import { summarizeWork } from "../../../product/timeline/toolTrace";

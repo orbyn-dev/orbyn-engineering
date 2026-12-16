@@ -5,6 +5,10 @@ import type { ExplorerThread } from "./ExplorerThread";
 
 export type ExplorerWorktree = { 
 /**
+ * Opaque directory identity. Code echoes this on every request and reopens on change.
+ */
+checkout_revision?: string, 
+/**
  * Opaque and stable for the path. The only way to name this worktree in a route.
  */
 id: string, 

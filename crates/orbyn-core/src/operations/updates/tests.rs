@@ -17,7 +17,7 @@ use crate::{
         RunSpec, UpdatePlan,
     },
     app::Core,
-    testing::{TempDir, library, run_git},
+    testing::{TempDir, library, poll_until, run_git},
 };
 
 struct Fake {
@@ -36,11 +36,7 @@ impl EngineDriver for Fake {
             capabilities: EngineCapabilities {
                 streaming: true,
                 approvals: true,
-                resume: false,
-                mcp: false,
-                sandbox: false,
                 managed: true,
-                skill_delivery: Vec::new(),
                 permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
                 ..Default::default()
             },
@@ -48,15 +44,13 @@ impl EngineDriver for Fake {
     }
 
     async fn probe(&self) -> EngineProbe {
+        let seq = self
+            .probes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         EngineProbe {
             path: Some("/bin/sh".into()),
             // Each read differs, as a real update's would: see `update` in engines.
-            version: Some(format!(
-                "{}.{}",
-                self.version,
-                self.probes
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            )),
+            version: Some(format!("{}.{seq}", self.version)),
             ..EngineProbe::default()
         }
     }
@@ -76,7 +70,7 @@ impl EngineDriver for Fake {
 
     async fn start_run(
         &self,
-        _spec: RunSpec,
+        _: RunSpec,
         events: mpsc::Sender<EngineEvent>,
     ) -> crate::error::Result<RunHandle> {
         let cancel = CancellationToken::new();
@@ -121,12 +115,11 @@ async fn fixture_with(update: &'static str, online: bool) -> Fixture {
         probes: Default::default(),
     });
     core.engines.register(fake.clone());
-    core.setup_workspace(WorkspaceSetup {
+    let setup = WorkspaceSetup {
         url: Some(upstream.to_string_lossy().into_owned()),
         adopt_path: None,
-    })
-    .await
-    .unwrap();
+    };
+    core.setup_workspace(setup).await.unwrap();
     let project = core.new_project("app", false, None).await.unwrap();
     core.store.trust_project(&project.id, "t").unwrap();
     let thread = core
@@ -161,23 +154,49 @@ fn upstream_commit(upstream: &Path) {
 }
 
 async fn wait_running(core: &Core, run: &str) {
-    for _ in 0..2500 {
-        if core.store.run(run).unwrap().state == RunState::Running {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    panic!("run stayed {:?}", core.store.run(run).unwrap());
+    poll_until(Duration::from_secs(5), || {
+        (core.store.run(run).unwrap().state == RunState::Running).then_some(())
+    })
+    .await
+    .unwrap_or_else(|| panic!("run stayed {:?}", core.store.run(run).unwrap()));
 }
 
 async fn wait_stopped(core: &Core, run: &str) {
-    for _ in 0..2500 {
-        if core.store.run(run).unwrap().state.is_terminal() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    panic!("run never ended");
+    poll_until(Duration::from_secs(5), || {
+        core.store
+            .run(run)
+            .unwrap()
+            .state
+            .is_terminal()
+            .then_some(())
+    })
+    .await
+    .expect("run never ended");
+}
+
+async fn run_checks_paused(updates: &Arc<UpdateCenter>) {
+    let stop = CancellationToken::new();
+    let (u, token) = (updates.clone(), stop.clone());
+    tokio::time::pause();
+    let checks = tokio::spawn(async move { u.run_checks(token).await });
+    tokio::time::advance(Duration::from_millis(50)).await;
+    tokio::time::resume();
+    stop.cancel();
+    checks.await.unwrap();
+}
+
+async fn watch_changed(watch: &mut UpdateWatch) {
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), watch.changed())
+            .await
+            .unwrap()
+    );
+}
+
+async fn admit_and_stop(f: &Fixture) {
+    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
+    f.core.runs.cancel(&run.id).unwrap();
+    wait_stopped(&f.core, &run.id).await;
 }
 
 #[tokio::test]
@@ -188,17 +207,24 @@ async fn a_check_reads_and_applies_nothing() {
     let status = f.core.updates.check().await;
     assert_eq!(status.library.behind, 1);
     assert_eq!(status.library.incoming[0].subject, "incoming change");
-    assert!(status.library.can_apply);
-    assert!(status.checked_at.is_some());
+    assert!(status.library.can_apply && status.checked_at.is_some());
     assert_eq!(f.core.workspace.identity().await.unwrap().0, before);
-    let fake = status
-        .engines
-        .iter()
-        .find(|engine| engine.id == "fake")
-        .unwrap();
-    assert!(fake.can_apply);
-    let audit = f.core.store.list_audit(None, 50).unwrap();
-    assert!(audit.iter().all(|row| !row.action.contains("update")));
+    assert!(
+        status
+            .engines
+            .iter()
+            .find(|e| e.id == "fake")
+            .unwrap()
+            .can_apply
+    );
+    assert!(
+        f.core
+            .store
+            .list_audit(None, 50)
+            .unwrap()
+            .iter()
+            .all(|r| !r.action.contains("update"))
+    );
 }
 
 #[tokio::test]
@@ -222,8 +248,7 @@ async fn a_dirty_library_is_shown_but_not_applied() {
     let root = f.core.workspace.root().unwrap();
     std::fs::write(root.join("AGENTS.md"), "local edit").unwrap();
     let status = f.core.updates.check().await;
-    assert!(status.library.dirty);
-    assert!(!status.library.can_apply);
+    assert!(status.library.dirty && !status.library.can_apply);
     let result = f.core.updates.apply_all("t").await.unwrap();
     assert!(result.steps.iter().all(|step| step.target != "library"));
     assert_eq!(f.core.updates.status().await.library.behind, 1);
@@ -242,16 +267,15 @@ async fn apply_all_is_refused_while_a_run_is_active() {
         f.core.updates.apply_all("t").await,
         Err(CoreError::RunsActive)
     ));
-    let fake = f
-        .core
-        .updates
-        .check()
-        .await
-        .engines
-        .into_iter()
-        .find(|engine| engine.id == "fake")
-        .unwrap();
-    assert!(!fake.can_apply);
+    let status = f.core.updates.check().await;
+    assert!(
+        !status
+            .engines
+            .into_iter()
+            .find(|e| e.id == "fake")
+            .unwrap()
+            .can_apply
+    );
     f.core.runs.cancel(&run.id).unwrap();
     wait_stopped(&f.core, &run.id).await;
 }
@@ -265,8 +289,7 @@ async fn apply_all_runs_engines_then_library_and_stops_at_the_first_failure() {
     let result = f.core.updates.apply_all("t").await.unwrap();
     let last = result.steps.last().unwrap();
     assert_eq!(last.target, "engine:fake");
-    assert!(!last.ok);
-    assert!(last.message.as_deref().unwrap().contains("no registry"));
+    assert!(!last.ok && last.message.as_deref().unwrap().contains("no registry"));
     assert_eq!(
         f.core.workspace.identity().await.unwrap().0,
         before,
@@ -277,11 +300,7 @@ async fn apply_all_runs_engines_then_library_and_stops_at_the_first_failure() {
     upstream_commit(&f.upstream);
     f.core.updates.check().await;
     let result = f.core.updates.apply_all("t").await.unwrap();
-    let order: Vec<&str> = result
-        .steps
-        .iter()
-        .map(|step| step.target.as_str())
-        .collect();
+    let order: Vec<&str> = result.steps.iter().map(|s| s.target.as_str()).collect();
     assert_eq!(order, ["engine:fake", "library"]);
     assert!(result.steps.iter().all(|step| step.ok));
     let actions: Vec<String> = f
@@ -290,7 +309,7 @@ async fn apply_all_runs_engines_then_library_and_stops_at_the_first_failure() {
         .list_audit(None, 20)
         .unwrap()
         .into_iter()
-        .map(|row| row.action)
+        .map(|r| r.action)
         .collect();
     for action in ["updates.apply_all", "engine.update", "workspace.update"] {
         assert!(actions.iter().any(|row| row == action), "{action}");
@@ -302,8 +321,7 @@ async fn server_mode_cannot_replace_itself() {
     let f = fixture("exit 0").await;
     let status = f.core.updates.check().await;
     assert_eq!(status.app.mode, AppMode::Server);
-    assert!(status.app.unconfigured);
-    assert!(!status.app.can_apply);
+    assert!(status.app.unconfigured && !status.app.can_apply);
     assert!(
         status
             .app
@@ -334,18 +352,12 @@ async fn shell_lines_drive_app_state_and_junk_is_ignored() {
     );
     let app = updates.status().await.app;
     assert_eq!(app.mode, AppMode::Desktop);
-    assert!(app.can_apply);
-    assert_eq!(app.notes.as_deref(), Some("new"));
-    updates
-        .download_app(
-            "t",
-            AppUpdateRequest {
-                release_id: "r1".into(),
-                operation: 0,
-            },
-        )
-        .await
-        .unwrap();
+    assert!(app.can_apply && app.notes.as_deref() == Some("new"));
+    let req = AppUpdateRequest {
+        release_id: "r1".into(),
+        operation: 0,
+    };
+    updates.download_app("t", req).await.unwrap();
     assert_eq!(lines.recv().await.unwrap()["type"], "download_app_update");
     updates.on_shell_line(r#"{"type":"app_update_progress","release_id":"r1","operation":1,"downloaded":5,"total":10}"#);
     assert_eq!(updates.status().await.app.downloaded, Some(5));
@@ -391,9 +403,7 @@ async fn a_check_failure_during_install_preserves_admission_and_progress() {
     assert_eq!(status.app.update_error.as_deref(), Some("install failed"));
     assert_eq!(status.app.downloaded, None);
     assert_eq!(status.app.total, None);
-    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
-    f.core.runs.cancel(&run.id).unwrap();
-    wait_stopped(&f.core, &run.id).await;
+    admit_and_stop(&f).await;
 }
 
 #[tokio::test]
@@ -406,9 +416,7 @@ async fn a_check_failure_without_an_install_does_not_hold_admission() {
         updates.status().await.error.as_deref(),
         Some("check unavailable")
     );
-    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
-    f.core.runs.cancel(&run.id).unwrap();
-    wait_stopped(&f.core, &run.id).await;
+    admit_and_stop(&f).await;
 
     // A disconnected shell must retain its existing refusal-and-release behavior.
     drop(lines);
@@ -418,9 +426,7 @@ async fn a_check_failure_without_an_install_does_not_hold_admission() {
         updates.apply_app("t").await,
         Err(CoreError::UpdateFailed(_))
     ));
-    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
-    f.core.runs.cancel(&run.id).unwrap();
-    wait_stopped(&f.core, &run.id).await;
+    admit_and_stop(&f).await;
 }
 
 #[tokio::test]
@@ -453,9 +459,7 @@ async fn install_is_refused_during_a_run_then_holds_admission_until_failure() {
         updates.status().await.app.update_error.as_deref(),
         Some("disk full")
     );
-    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
-    f.core.runs.cancel(&run.id).unwrap();
-    wait_stopped(&f.core, &run.id).await;
+    admit_and_stop(&f).await;
 }
 
 #[tokio::test]
@@ -475,7 +479,7 @@ async fn an_automatic_install_waits_for_the_mode_an_idle_person_and_no_runs() {
     );
 
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
-    tokio::time::sleep(idle * 2).await;
+    *lock(&updates.last_activity) = Instant::now() - idle * 2;
     assert!(
         !updates.auto_install_after("automatic", idle).await,
         "a run is active"
@@ -484,7 +488,7 @@ async fn an_automatic_install_waits_for_the_mode_an_idle_person_and_no_runs() {
     wait_stopped(&f.core, &run.id).await;
     while lines.try_recv().is_ok() {}
 
-    tokio::time::sleep(idle * 2).await;
+    *lock(&updates.last_activity) = Instant::now() - idle * 2;
     assert!(updates.auto_install_after("automatic", idle).await);
     assert_eq!(lines.recv().await.unwrap()["type"], "download_app_update");
 }
@@ -513,12 +517,7 @@ async fn the_setting_turns_background_checks_off() {
     let f = fixture("exit 0").await;
     disable_background_checks(&f);
     upstream_commit(&f.upstream);
-    let stop = CancellationToken::new();
-    let (updates, token) = (f.core.updates.clone(), stop.clone());
-    let checks = tokio::spawn(async move { updates.run_checks(token).await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    stop.cancel();
-    checks.await.unwrap();
+    run_checks_paused(&f.core.updates).await;
     let status = f.core.updates.status().await;
     assert_eq!((status.library.behind, status.checked_at), (0, None));
 }
@@ -582,12 +581,7 @@ async fn offline_sends_the_desktop_shell_no_automatic_check() {
     // The fixture is offline (`lookup_latest` is false), as with ORBYN_OFFLINE.
     let f = fixture("exit 0").await;
     let mut lines = f.core.updates.attach_shell();
-    let stop = CancellationToken::new();
-    let (updates, token) = (f.core.updates.clone(), stop.clone());
-    let checks = tokio::spawn(async move { updates.run_checks(token).await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    stop.cancel();
-    checks.await.unwrap();
+    run_checks_paused(&f.core.updates).await;
     assert!(
         lines.try_recv().is_err(),
         "no app update check reaches the shell while offline"
@@ -630,11 +624,10 @@ async fn the_polled_status_is_kept_until_something_changes_and_then_announced() 
 async fn an_engine_update_shows_in_the_polled_status_without_waiting_for_the_fresh_time() {
     let f = fixture("exit 0").await;
     let before = f.core.updates.cached_status(false).await;
-    let current = |status: &orbyn_contracts::UpdateStatus| {
-        status
-            .engines
+    let current = |s: &orbyn_contracts::UpdateStatus| {
+        s.engines
             .iter()
-            .find(|engine| engine.id == "fake")
+            .find(|e| e.id == "fake")
             .unwrap()
             .current
             .clone()
@@ -656,36 +649,23 @@ async fn a_library_change_or_a_run_is_a_new_status_key_and_wakes_the_stream() {
     f.core.workspace.update(false).await.unwrap();
     let library = key();
     assert_ne!(first, library);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(2), watch.changed())
-            .await
-            .unwrap()
-    );
+    watch_changed(&mut watch).await;
 
     // So is a run starting, which also blocks what cannot apply while one runs.
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     assert!(f.core.updates.runs_active());
     let running = key();
     assert_ne!(library, running);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(2), watch.changed())
-            .await
-            .unwrap()
-    );
+    watch_changed(&mut watch).await;
     // The polled status reflects it at once, with no fresh time passing.
-    let status = f.core.updates.cached_status(false).await;
-    assert!(!status.library.can_apply);
+    assert!(!f.core.updates.cached_status(false).await.library.can_apply);
 
     // And it ends: another change, another key.
     wait_running(&f.core, &run.id).await;
     f.core.runs.cancel(&run.id).unwrap();
     wait_stopped(&f.core, &run.id).await;
     assert_ne!(running, key());
-    assert!(
-        tokio::time::timeout(Duration::from_secs(2), watch.changed())
-            .await
-            .unwrap()
-    );
+    watch_changed(&mut watch).await;
 }
 
 #[tokio::test]
@@ -696,9 +676,8 @@ async fn update_track_in_settings_reflects_in_app_status_after_invalidation() {
     settings.update_track = Some(orbyn_contracts::UpdateTrack::Nightly);
     f.core.store.save_settings(&settings, "t").unwrap();
     f.core.updates.invalidate_status();
-    let status = f.core.updates.cached_status(false).await;
     assert_eq!(
-        status.app.track,
+        f.core.updates.cached_status(false).await.app.track,
         Some(orbyn_contracts::UpdateTrack::Nightly)
     );
 }
@@ -716,8 +695,7 @@ async fn update_center_unblocks_behind_library_after_missing_skill_links_self_he
 
     let status = f.core.updates.check().await;
     assert_eq!(status.library.behind, 1);
-    assert!(!status.library.dirty);
-    assert!(status.library.can_apply);
+    assert!(!status.library.dirty && status.library.can_apply);
     assert!(
         status.library.blocked_reason.is_none(),
         "{:?}",

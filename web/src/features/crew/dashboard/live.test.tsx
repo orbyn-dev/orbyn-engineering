@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";
@@ -102,7 +102,11 @@ describe("the project menu's counts", () => {
     await waitFor(() => expect(sent()).toContain("GET /api/crew/dashboard/projects?days=60"));
     const menu = screen.getByRole("menu", { name: "Project" });
     // Real wait: the failed read settles after the request is recorded, and nothing may appear later.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["orbyn-engineering", "orbyn-planner", "All projects"]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -251,8 +255,11 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
     const { container } = render(<LiveDashboard />);
     await waitFor(() => expect(sent()).toContain("GET /api/crew/preview"));
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
     expect(sent().filter((call) => call.includes("/api/crew/trust"))).toHaveLength(0);
   });

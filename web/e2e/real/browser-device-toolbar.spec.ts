@@ -102,7 +102,7 @@ const widthField = (page: Page) => page.getByRole("spinbutton", { name: "Width" 
 const heightField = (page: Page) => page.getByRole("spinbutton", { name: "Height" });
 const lockButton = (page: Page) => page.getByRole("button", { name: "Lock aspect ratio" });
 const deviceToolbar = (page: Page) => page.getByRole("toolbar", { name: "Device toolbar" });
-const deviceSelect = (page: Page) => page.getByRole("combobox", { name: "Device" });
+const deviceSelect = (page: Page) => page.getByRole("button", { name: "Device" });
 
 /** Opens the Browser panel on the loopback page and puts the toolbar in the phone preset (393 by 852). */
 async function openPhoneToolbar(page: Page) {
@@ -116,7 +116,8 @@ async function openPhoneToolbar(page: Page) {
   await expect(page.getByRole("img", { name: /^Page at/ })).toBeVisible({ timeout: 40_000 });
   await page.getByRole("button", { name: "More page actions" }).click();
   await page.getByRole("menuitem", { name: "Show device toolbar" }).click();
-  await deviceSelect(page).selectOption("phone");
+  await deviceSelect(page).click();
+  await page.getByRole("option", { name: "Phone, 393 by 852", exact: true }).click();
   await expect(widthField(page)).toHaveValue("393", { timeout: 20_000 });
   await expect(deviceToolbar(page)).toBeVisible();
 }
@@ -137,8 +138,7 @@ test("types a width and a height, one resize on Enter and one when the field is 
   await expect(widthField(page)).toHaveValue("500");
   await expect(heightField(page)).toHaveValue("852");
   // A typed size is no preset any more, as after a drag.
-  await expect(deviceSelect(page)).toHaveValue("custom");
-  await expect(page.getByRole("option", { name: "Custom" })).toBeAttached();
+  await expect(deviceSelect(page)).toHaveText("Custom");
 
   await heightField(page).fill("700");
   expect(resizes).toHaveLength(before + 1);
@@ -268,7 +268,7 @@ test("keeps the handles after the toolbar is hidden, and the pill brings the too
   await expect(pill).toHaveCount(0);
   await expect(widthField(page)).toHaveValue(String(moved.width));
   await expect(heightField(page)).toHaveValue(String(moved.height));
-  await expect(deviceSelect(page)).toHaveValue("custom");
+  await expect(deviceSelect(page)).toHaveText("Custom");
 });
 
 test("shares one row at the default panel and puts the device choice above the fields in a 320 px panel", async ({ page }) => {
@@ -284,7 +284,7 @@ test("shares one row at the default panel and puts the device choice above the f
         const box = element.getBoundingClientRect();
         return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: box.width, height: box.height };
       };
-      const select = toolbar.querySelector("select");
+      const select = toolbar.querySelector('button[aria-haspopup="listbox"]');
       const sizes = toolbar.querySelector(".browser-devices-sizes");
       if (!select || !sizes) throw new Error("the device toolbar has no select and sizes row");
       const children = [...sizes.children].map(rect);

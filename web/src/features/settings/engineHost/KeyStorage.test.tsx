@@ -551,13 +551,13 @@ it("enginehost-keychain-card-states, enginehost-keychain-row-states: the API key
     const where = `state ${state.choice}`;
     expect(await screen.findByText("API key", { selector: ".setting-line-title" }), where).toBeVisible();
     expect(screen.queryByText("Behind a setting"), where).toBeNull();
-    expect(screen.getByText(state.chip, { selector: ".set-pill" }), where).toBeVisible();
+    expect(screen.getByText(state.chip, { selector: ".native-status-pill-label" }), where).toBeVisible();
     if (state.line === null) expect(container.querySelectorAll(".setting-line-text > .setting-line-desc"), where).toHaveLength(0);
     else expect(screen.getByText(state.line, { selector: ".setting-line-desc" }), where).toBeVisible();
     if (state.banner === null) expect(screen.queryByRole("alert"), where).toBeNull();
     else expect(screen.getByRole("alert"), where).toHaveTextContent(state.banner);
     expect(screen.queryAllByRole("button").map((button) => button.textContent), where).toEqual(state.buttons);
-    expect(container.querySelector(".set-pill .spin") !== null, where).toBe(state.spins === true);
+    expect(container.querySelector('.native-status-pill[data-tone="working"]') !== null, where).toBe(state.spins === true);
     unmount();
   }
 });

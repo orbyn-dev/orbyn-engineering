@@ -86,7 +86,7 @@ afterEach(() => {
 
 async function chooseMultiRepoProject(repos: RepoRow[] = REPOS) {
   vi.spyOn(pullsApi, "projectRepos").mockImplementation(async (projectId) => (projectId === "eng" ? repos : [repo(projectId, "solo-project", true)]));
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   await act(async () => void Promise.resolve());
   fireEvent.click(screen.getByRole("button", { name: "All projects" }));
   fireEvent.click(await screen.findByRole("menuitemradio", { name: /^orbyn-engineering/ }));
@@ -103,7 +103,7 @@ describe("per-repository pull requests (#2735)", () => {
     const reads = vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
       !id ? [primaryPull] : id === "r-planner" ? [plannerPull] : [],
     );
-    const view = render(<QueueScope><PullsPage /></QueueScope>);
+    const view = render(<QueueScope><PullsPage initialView="table" /></QueueScope>);
     fireEvent.click(await screen.findByRole("button", { name: "All projects" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /^orbyn-engineering/ }));
     fireEvent.click(await screen.findByRole("button", { name: "All repositories" }));
@@ -117,7 +117,7 @@ describe("per-repository pull requests (#2735)", () => {
     forgetKept();
     window.history.replaceState(null, "", "#/pulls");
     reads.mockImplementation(async (_project, _q, _sig, id) => id === "r-planner" ? planner.promise : []);
-    view.rerender(<QueueScope><PullsPage /></QueueScope>);
+    view.rerender(<QueueScope><PullsPage initialView="table" /></QueueScope>);
     const wrong = (await screen.findByText("Primary change")).closest("button")!;
     await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(wrong).not.toHaveFocus();

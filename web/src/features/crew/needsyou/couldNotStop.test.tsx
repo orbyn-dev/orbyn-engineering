@@ -2,7 +2,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import { MOCK_CREW } from "../../../../mock/flow";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { useWrites } from "../writes/store";
@@ -98,11 +97,7 @@ describe("a task whose worker could not be stopped (kc2-close-lead-could-not-sto
 
   it("makes no board read of its own for a stopped task", async () => {
     await open("crew-could-not-stop");
-    // The could-not-start source reads the Needs you column; wait for that read, then look at every board read sent.
-    await waitFor(() => expect(urls().some((url) => url.startsWith("/api/crew/flow/board"))).toBe(true));
-    const boards = urls().filter((url) => url.startsWith("/api/crew/flow/board"));
-    expect(boards.filter((url) => !url.includes("column=needs_you"))).toEqual([]);
-    expect(urls()).not.toContain(`/api/crew/flow/board?crew=${MOCK_CREW}`);
+    expect(urls().filter((url) => url.startsWith("/api/crew/flow/"))).toEqual([]);
   });
 
   it("keeps the could-not-stop row when the crew list that names the watches cannot be read", async () => {

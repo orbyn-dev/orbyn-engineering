@@ -56,7 +56,11 @@ describe("the Needs you inbox on live data", () => {
     const { container } = render(<NeedsYouInbox />);
     await waitFor(() => expect(calls("/api/crew/preview")).toHaveLength(1));
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
     expect(calls("/api/crew/approvals/held")).toHaveLength(0);
   });
@@ -148,10 +152,11 @@ describe("the Needs you inbox on live data", () => {
     expect(stored()).toHaveLength(1);
   });
 
-  it("with several repositories the inbox says Autonomy shows one repository only; with one it says nothing", async () => {
+  it("the scoped inbox does not show the old ambiguous autonomy footer", async () => {
     twoGitProjects();
     const first = await open("crew-areas-tripped");
-    expect(await screen.findByText("Autonomy shows orbyn-engineering only.")).toBeVisible();
+    await screen.findByRole("list", { name: "Needs you" });
+    expect(screen.queryByText(/Autonomy shows/)).toBeNull();
     first.view.unmount();
     oneGitProject();
     await open("crew-areas-tripped");
@@ -263,7 +268,7 @@ describe("the Needs you inbox on live data", () => {
       return new Promise<Response>(() => undefined);
     });
     render(<NeedsYouInbox />);
-    expect(await screen.findByRole("status")).toHaveTextContent("Reading what needs you");
+    expect(await screen.findByRole("status")).toHaveTextContent("Checking for requests…");
   });
 
   it("names the source it could not read, keeps the rest, and Try again reads again", async () => {
@@ -330,6 +335,30 @@ describe("answering from the inbox", () => {
     expect(new Headers(sent[0]?.[1]?.headers).get("x-orbyn-confirm")).toBe(nonce);
     expect(window.location.hash).toBe("");
     await waitFor(() => expect(screen.queryByText(/DELETE FROM orders/)).toBeNull());
+  });
+
+  it("opens a preview without writing and refuses a changed command after confirmation", async () => {
+    mock.reset("crew-held");
+    await inApp(true, invoke);
+    render(<NeedsYouInbox />);
+    const orders = await row(/DELETE FROM orders/);
+    const approve = within(orders).getByRole("button", { name: /^Approve/ });
+    await waitFor(() => expect(approve).toBeEnabled());
+    await userEvent.click(within(orders).getByText(/DELETE FROM orders/));
+    expect(orders.querySelector("details")?.open).toBe(true);
+    expect(writes()).toHaveLength(0);
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      if (!String(input).endsWith("/approvals/held")) return response;
+      const data = await response.json() as { items: { command: string }[] };
+      for (const hold of data.items) hold.command = "different command";
+      return Response.json(data);
+    });
+    await trustedClick(approve);
+    expect(await screen.findByText("This request changed. Review it again.")).toBeVisible();
+    expect(calls("/approvals/held").length).toBeGreaterThanOrEqual(2);
+    expect(calls("approve-once")).toHaveLength(0);
   });
 
   it("renders a refusal alert when desktop presence confirmation is refused", async () => {
@@ -416,6 +445,7 @@ describe("the watch rows (KC6)", () => {
 
   it("Open on a watch of the second project opens the Background tab on that project, not the first git project", async () => {
     twoGitProjects();
+    window.location.hash = "#/crew/inbox?project=p-two";
     const { user, view } = await open("crew-background-watch-needsyou-p-two");
     const failing = within(await list()).getAllByRole("listitem").find((one) => one.textContent?.includes("Watch failing: Redirect tests"))!;
     await user.click(within(failing).getByRole("button", { name: "Open: Watch failing: Redirect tests" }));
@@ -455,6 +485,7 @@ describe("the Inbox tab of the Crew page", () => {
     const { CrewSurface } = await import("../autopilot/approvals/CrewSurface");
     mock.reset("crew-held-account");
     const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
     render(<CrewSurface tab="approvals" />);
     const tabs = await screen.findAllByRole("tab");
     expect(tabs.map((one) => one.textContent)).toEqual(["Team", "Activity", expect.stringMatching(/^Inbox/)]);
@@ -465,10 +496,15 @@ describe("the Inbox tab of the Crew page", () => {
   it("is not drawn while Crew Preview is off: no tab list at all", async () => {
     const { CrewSurface } = await import("../autopilot/approvals/CrewSurface");
     mock.reset("default");
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<CrewSurface tab="inbox" />);
-    await waitFor(() => expect(calls("/api/crew/preview")).toHaveLength(1));
+    expect(calls("/api/crew/")).toHaveLength(0);
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -487,8 +523,11 @@ describe("the Inbox tab of the Crew page", () => {
       const reads = calls("/api/crew/").length;
       await act(async () => { vi.advanceTimersByTime(NEEDS_REFRESH_MS); });
       await waitFor(() => expect(calls("/api/crew/").length).toBeGreaterThan(reads));
-      // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
       expect(within(await list()).getAllByRole("listitem")).toHaveLength(before);
       expect(screen.queryByText("The service is busy.")).toBeNull();
       expect(screen.queryByRole("alert")).toBeNull();

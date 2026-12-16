@@ -205,8 +205,8 @@ test("useCrewDigestNotification claims the digest in a real browser and clicking
     });
 
     await expect(page).toHaveURL(/#\/crew\/team$/);
-    await expect(page.getByRole("heading", { name: "Crew", exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("tab", { name: "Team", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("tabpanel", { name: "Team", exact: true })).toBeVisible();
     expect((await digestNote())?.closed).toBe(true);
   } finally {
     await digestService.stop();

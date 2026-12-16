@@ -146,7 +146,7 @@ describe("Background crews on the Crew routes", () => {
     const sent = JSON.parse(String(create?.[1]?.body)) as { budget: unknown; daily: unknown; utc_offset_minutes: number };
     expect(sent.budget).toEqual({ turns: 40, minutes: 60 });
     expect(sent.daily).toEqual({ runs: 4, turns: 160 });
-    expect(sent.utc_offset_minutes).toBe(-new Date().getTimezoneOffset());
+    expect(sent.utc_offset_minutes).toBe(0 - new Date().getTimezoneOffset()); // JSON writes -0 as 0 in UTC.
   });
 
   it("sends the form's default daily budget of 2 runs and 80 turns", async () => {

@@ -80,7 +80,7 @@ it("x-chat-ratelimit: counts down a rate limit outside the live region, and ends
   const limited = { ...thread, lifecycle: { ...thread.lifecycle!, limit: { message: "Usage limit reached.", stopped_at: "2026-11-08T13:58:00Z", resets_at: "2026-11-08T14:02:14Z", resume_at: null } } };
   render(<LimitBanner thread={limited} />);
   const group = screen.getByRole("group", { name: "Limited" });
-  expect(group).toHaveTextContent("Rate limited");
+  expect(group).toHaveTextContent("Usage limit reached");
   expect(group).toHaveTextContent("Try again in 2m 14s");
   // The live region never holds the ticking text.
   expect(screen.getByRole("status")).not.toHaveTextContent(/\d+m \d+s/);

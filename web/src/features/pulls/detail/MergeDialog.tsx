@@ -1,5 +1,6 @@
 import { ProviderNotice } from "./ProviderNotice";
-import { allows, PullHost } from "./pullHost";
+import { mergeGate } from "../model/pullModel";
+import { allows, hostName, PullHost } from "./pullHost";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { pullsApi, pullsIn } from "../api";
@@ -8,6 +9,7 @@ import type { PullRequestDetail } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
 
@@ -37,10 +39,12 @@ export function MergeDialog({
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const [method, setMethod] = useState(initialMethod);
   // The merge menu offers the same two options: they are one state, for this pull request.
-  const { auto: savedAuto, setAuto, deleteBranch: savedDelete, setDeleteBranch } = useMergeOptions(projectId, number);
+  const { auto: savedAuto, setAuto, deleteBranch: savedDelete, setDeleteBranch } = useMergeOptions(projectId, number, repoId);
   const auto = allows(detail, "auto_merge") && savedAuto;
   const deleteBranch = allows(detail, "delete_after_merge") && savedDelete;
   const canMerge = allows(detail, "merge");
+  const refusal = detail.forge === "forgejo" && detail.mergeable !== "mergeable"
+    ? mergeGate(detail.pull, detail.mergeable, { offline: false, auto, forge: hostName(detail) }).hint : null;
   // The switch starts from the account setting (unknown shows as off) and, once the person sets it, that choice wins for this merge.
   const credits = useAsync(`pull-credits:${projectId}`, (signal) => pullsApi.creditsSetting(projectId, signal));
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -77,11 +81,11 @@ export function MergeDialog({
       setBusy(false);
     }
   };
-  if (!canMerge) {
+  if (!canMerge || refusal) {
     return (
       <Dialog title="Merge pull request" onClose={onClose} footer={<Button onClick={onClose}>Cancel</Button>}>
         <PullHost.Provider value={detail}>
-          <ProviderNotice message="Open the pull request to merge on the host." />
+          <ProviderNotice message={refusal ?? "Open the pull request to merge on the host."} />
         </PullHost.Provider>
       </Dialog>
     );
@@ -143,11 +147,16 @@ export function MergeDialog({
       {fixedMethod ? null : (
         <Field label="Merge method">
           {(props) => (
-            <select {...props} value={method} onChange={(event) => setMethod(event.target.value)}>
-              <option value="squash">Squash and merge</option>
-              <option value="merge">Create a merge commit</option>
-              <option value="rebase">Rebase and merge</option>
-            </select>
+            <NativeSelect
+              {...props}
+              value={method}
+              options={[
+                { value: "squash", label: "Squash and merge" },
+                { value: "merge", label: "Create a merge commit" },
+                { value: "rebase", label: "Rebase and merge" },
+              ]}
+              onChange={setMethod}
+            />
           )}
         </Field>
       )}

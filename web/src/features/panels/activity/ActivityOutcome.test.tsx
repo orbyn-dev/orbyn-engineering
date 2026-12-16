@@ -34,7 +34,8 @@ it("expands original read attempts only in Overview, without combining failures 
   expect(screen.queryByRole("button", { name: title })).toBeNull();
   expect(screen.getAllByText("Read invoices.csv")).toHaveLength(3);
   await user.click(button("Overview"));
-  await user.selectOptions(screen.getByLabelText("Activity scope"), "run");
+  await user.click(screen.getByLabelText("Activity scope"));
+  await user.click(screen.getByRole("option", { name: "This run" }));
   expect(screen.getByText("This run · Finished")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Review failures" })).toBeNull();
   expect(screen.getByText("3")).toBeVisible();

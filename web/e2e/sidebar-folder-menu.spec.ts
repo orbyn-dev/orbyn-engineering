@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
  * menu is reached through a saved per-project override instead.
  */
 
+const folderActions = ["New chat", "Import transcript…", "Copy path", "Project settings", "Project overview"];
 const APP = "orbyn-engineering-app";
 const folder = (page: Page, name = APP) => page.locator(".sidebar-scroll button.folder-toggle", { hasText: name });
 const menu = (page: Page, name = APP) => page.getByRole("menu", { name: `Actions for ${name}` });
@@ -24,10 +25,10 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("folder menu", () => {
-  test("a right-click opens the folder's menu with its three actions and no Grouping", async ({ page }) => {
+  test("a right-click opens the folder's menu with its five actions and no Grouping", async ({ page }) => {
     await folder(page).click({ button: "right" });
     await expect(menu(page)).toBeVisible();
-    await expect(menu(page).getByRole("menuitem")).toHaveText(["New thread", "Copy path", "Project settings"]);
+    await expect(menu(page).getByRole("menuitem")).toHaveText(folderActions);
     // The right-click is not a click: the folder stays open.
     await expect(folder(page)).toHaveAttribute("aria-expanded", "true");
   });
@@ -39,9 +40,9 @@ test.describe("folder menu", () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual(["/Users/dev/code/marketing-site"]);
   });
 
-  test("New thread opens a new thread in that project", async ({ page }) => {
+  test("New chat opens a new chat in that project", async ({ page }) => {
     await folder(page).click({ button: "right" });
-    await menu(page).getByRole("menuitem", { name: "New thread" }).click();
+    await menu(page).getByRole("menuitem", { name: "New chat" }).click();
     await expect(page).toHaveURL(/#\/new\/p-app$/);
     await expect(menu(page)).toBeHidden();
   });
@@ -110,13 +111,13 @@ test.describe("Grouping submenu", () => {
 
   test("an overridden folder gains a Grouping entry after a separator; other folders do not", async ({ page }) => {
     await folder(page).click({ button: "right" });
-    await expect(menu(page).getByRole("menuitem")).toHaveText(["New thread", "Copy path", "Project settings", "Grouping"]);
+    await expect(menu(page).getByRole("menuitem")).toHaveText([...folderActions, "Grouping"]);
     await expect(menu(page).getByRole("menuitem", { name: "Grouping" })).toHaveAttribute("aria-haspopup", "menu");
     await expect(menu(page).locator("hr.menu-separator")).toHaveCount(1);
     await page.keyboard.press("Escape");
 
     await folder(page, "marketing-site").click({ button: "right" });
-    await expect(menu(page, "marketing-site").getByRole("menuitem")).toHaveText(["New thread", "Copy path", "Project settings"]);
+    await expect(menu(page, "marketing-site").getByRole("menuitem")).toHaveText(folderActions);
   });
 
   test("Grouping lists the folder's projects, each with the grouping modes and the current one marked", async ({ page }) => {
@@ -146,6 +147,6 @@ test.describe("Grouping submenu", () => {
     await modes.getByRole("menuitem", { name: "Default grouping" }).click();
     await expect.poll(() => savedOverrides(page)).toEqual({});
     await folder(page).click({ button: "right" });
-    await expect(menu(page).getByRole("menuitem")).toHaveText(["New thread", "Copy path", "Project settings"]);
+    await expect(menu(page).getByRole("menuitem")).toHaveText(folderActions);
   });
 });

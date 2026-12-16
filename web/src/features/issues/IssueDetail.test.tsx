@@ -49,7 +49,7 @@ it("lists the linked threads, counts them in the header and offers to start or l
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
   const card = await screen.findByRole("group", { name: "Linked threads" });
   expect(await within(card).findByRole("link", { name: /Fix login redirect/ })).toHaveAttribute("href", "#/threads/thread-1");
-  expect(within(card).getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   expect(within(card).getByRole("button", { name: "Link to a thread…" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 1 thread");
 });
@@ -59,7 +59,7 @@ it("says nothing is linked yet, draws no header chip and offers the two actions"
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
   const card = await screen.findByRole("group", { name: "Linked threads" });
   expect(await within(card).findByText("No thread is linked to this issue yet.")).toBeVisible();
-  expect(within(card).getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   expect(within(card).getByRole("button", { name: "Link to a thread…" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Linked threads" })).toBeNull();
 });
@@ -472,6 +472,7 @@ it("shows the framed draft to edit, reads it without a write, then starts the th
   await user.click(await screen.findByRole("button", { name: "Start a thread" }));
   const dialog = await screen.findByRole("dialog", { name: "Start a thread from #412" });
   expect(within(dialog).getByText("#412 Login sends people back to /home")).toBeVisible();
+  expect(within(dialog).getByText(/Your message goes to the Chief of Staff/)).toBeVisible();
   const box = within(dialog).getByRole("textbox", { name: "First message" });
   // While the draft is read the box cannot be edited and Start is off.
   expect(box).toHaveAttribute("readonly");
@@ -481,8 +482,7 @@ it("shows the framed draft to edit, reads it without a write, then starts the th
   expect(box).not.toHaveAttribute("readonly");
   expect((box as HTMLTextAreaElement).value).toContain("<<<ISSUE TEXT\nAfter sign-in the app opens");
   expect((box as HTMLTextAreaElement).value).toContain("ISSUE TEXT>>>");
-  expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveValue("p1");
-  // Reading the draft is not a write.
+  expect(within(dialog).getByLabelText("Project")).toHaveTextContent("orbyn-engineering");
   expect(mock.writes).toEqual([]);
   await user.type(box, " Start with the redirect.");
   const start = within(dialog).getByRole("button", { name: "Start thread" });

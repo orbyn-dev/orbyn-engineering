@@ -4,7 +4,7 @@
 use crate::support;
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
@@ -103,8 +103,7 @@ async fn recording_collector(status: u16) -> (String, Arc<Mutex<Vec<(String, Val
 
 /// Ask for a retry until it records an attempt, or ten seconds pass (the first resource sample is taken as the service starts).
 async fn retry_until_attempted(service: &Service) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
+    if let Some(body) = support::poll_until(Duration::from_secs(10), || async {
         let response = service
             .post("/api/diagnostics/telemetry/retry")
             .send()
@@ -112,11 +111,13 @@ async fn retry_until_attempted(service: &Service) -> Value {
             .unwrap();
         assert_eq!(response.status(), 200);
         let body: Value = response.json().await.unwrap();
-        if !body["attempts"].as_array().unwrap().is_empty() || Instant::now() > deadline {
-            return body;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        (!body["attempts"].as_array().unwrap().is_empty()).then_some(body)
+    })
+    .await
+    {
+        return body;
     }
+    panic!("telemetry retry recorded no attempt in time");
 }
 
 /// A pass every ten minutes, so nothing is sent unless the retry sends it.
@@ -165,20 +166,7 @@ async fn a_retry_sends_the_waiting_metrics_now_and_answers_the_history() {
     );
 
     // The first resource sample is taken as the service starts; a retry before it exists has nothing to send, so ask again.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let after = loop {
-        let response = live
-            .post("/api/diagnostics/telemetry/retry")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        let body: Value = response.json().await.unwrap();
-        if !body["attempts"].as_array().unwrap().is_empty() || Instant::now() > deadline {
-            break body;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    };
+    let after = retry_until_attempted(&live).await;
     assert_eq!(after["active"], true);
     assert_eq!(after["attempts"][0]["signal"], "metrics", "{after}");
     assert_eq!(after["attempts"][0]["accepted"], true);

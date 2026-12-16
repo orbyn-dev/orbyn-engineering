@@ -3,13 +3,10 @@ import { handoffWindow, type LiveHandoff } from "./liveHandoff";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelState } from "../../../generated/ThreadChannelState";
-import type { ThreadPostDecision } from "../../../generated/ThreadPostDecision";
-import type { ThreadPostRequest } from "../../../generated/ThreadPostRequest";
 import { useWorkspace } from "../../../product/state/workspace";
 import {
   getThreadBots,
   isBotWaitingApproval,
-  postThreadChannel,
   refreshNeedsYou,
   stopAllThreadBots,
   stopThreadBot,
@@ -24,7 +21,6 @@ export interface ThreadCrewChannel {
   channelState: ThreadChannelState;
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
-  postToChannel: (body: ThreadPostRequest) => Promise<ThreadPostDecision>;
   stopBot: (botId: string) => Promise<ThreadBotsResponse>;
   stopAll: () => Promise<ThreadBotsResponse>;
   refresh: () => void;
@@ -60,6 +56,7 @@ export function useThreadCrewChannel(
   const appliedSeqRef = useRef<number>(0);
   const hasSseSnapshotRef = useRef<boolean>(false);
   const sseEpochRef = useRef<number>(0);
+  const initialRead = useRef<ThreadBotsResponse | null>(null);
 
   const applyBots = useCallback((nextBots: DelegatedBotSummary[], nextState: ThreadChannelState) => {
     const nextWaiting = waitingIdsOf(nextBots);
@@ -72,7 +69,7 @@ export function useThreadCrewChannel(
     setChannelState(nextState);
   }, []);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((fresh = true) => {
     if (!enabled) return;
     refreshAbortRef.current?.abort();
     const abort = new AbortController();
@@ -80,9 +77,10 @@ export function useThreadCrewChannel(
     const startedEpoch = sseEpochRef.current;
     const startedSeq = appliedSeqRef.current;
     const startedSnapshot = hasSseSnapshotRef.current;
-    void getThreadBots(threadId, abort.signal)
+    void getThreadBots(threadId, abort.signal, fresh)
       .then((res) => {
         if (abort.signal.aborted) return;
+        if (!fresh) initialRead.current = res;
         setGoalSnapshot(res);
         if (
           sseEpochRef.current !== startedEpoch
@@ -112,12 +110,16 @@ export function useThreadCrewChannel(
       return;
     }
 
-    refresh();
+    initialRead.current = null;
+    const mountedAt = Date.now();
+    refresh(false);
     let timer: number | undefined;
     const live = handoffWindow(threadId);
     let active = true;
+    let interrupted = false;
     const reset = () => {
       if (!active) return;
+      interrupted = true;
       live.reset();
       setHandoff(undefined);
     };
@@ -142,10 +144,16 @@ export function useThreadCrewChannel(
         if (pair) setHandoff(pair);
         applyBots(event.bots, event.state);
       },
-      onEvent: () => {
-        if (!active || timer !== undefined) return;
+      onEvent: (event, kind) => {
+        if (!active || event.thread_id !== threadId || timer !== undefined) return;
+        const opening = kind === "snapshot" && sseEpochRef.current === 1 && Date.now() - mountedAt < 300;
         timer = window.setTimeout(() => {
           timer = undefined;
+          // An empty opening snapshot echoes the mount read. Any intervening event, reconnect,
+          // live goal or missing answer still needs an authoritative goal refresh.
+          const read = initialRead.current;
+          if (opening && !interrupted && sseEpochRef.current === 1 && read?.thread_id === threadId
+              && !read.goal && read.state === event.state && !read.bots.length && !event.bots.length) return;
           refresh();
         }, 300);
       },
@@ -159,15 +167,6 @@ export function useThreadCrewChannel(
       stop();
     };
   }, [threadId, enabled, applyBots, refresh]);
-
-  const postToChannel = useCallback(
-    async (body: ThreadPostRequest): Promise<ThreadPostDecision> => {
-      const decision = await postThreadChannel(threadId, body);
-      applyBots(decision.delegated_bots, decision.state);
-      return decision;
-    },
-    [threadId, applyBots],
-  );
 
   const stopBot = useCallback(
     async (botId: string): Promise<ThreadBotsResponse> => {
@@ -196,7 +195,6 @@ export function useThreadCrewChannel(
     channelState,
     selectedBotId,
     setSelectedBotId,
-    postToChannel,
     stopBot,
     stopAll,
     refresh,

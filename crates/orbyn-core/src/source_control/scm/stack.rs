@@ -173,6 +173,12 @@ impl Core {
         request: &WorkOnPull,
         actor: &str,
     ) -> Result<Thread> {
+        let chief = self
+            .new_chief_selection(project_id, &request.engine, None)
+            .await?;
+        if chief.is_some() {
+            self.check_engine_enabled(&request.engine, project_id)?;
+        }
         let repo = crate::repos::asked_repo().unwrap_or_else(|| project_id.to_owned());
         let checkout = self
             .checkout_pull(project_id, number, &CheckoutPull { worktree: true }, actor)
@@ -183,7 +189,9 @@ impl Core {
             project_id: project_id.to_owned(),
             title: pull.title.clone(),
             engine: request.engine.clone(),
-            model: request.model.clone(),
+            model: chief
+                .as_ref()
+                .map_or_else(|| request.model.clone(), |choice| choice.model.clone()),
             cwd: checkout.path.clone(),
             worktree: Some(orbyn_contracts::Worktree {
                 path: checkout.path,
@@ -195,6 +203,18 @@ impl Core {
             relation: None,
             scratch: false,
         })?;
+        let thread = if let Some(choice) = chief {
+            self.store.update_thread(
+                &thread.id,
+                &orbyn_contracts::UpdateThread {
+                    effort: choice.effort,
+                    ..Default::default()
+                },
+                "system",
+            )?
+        } else {
+            thread
+        };
         self.store.link_pull(&thread.id, &repo, &pull)?;
         Ok(thread)
     }

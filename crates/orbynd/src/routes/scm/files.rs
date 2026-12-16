@@ -6,7 +6,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use orbyn_contracts::{ExplorerFileAction, OpenInEditor, ResolveThreadPath, WriteFile};
+use orbyn_contracts::{EditorInfo, ExplorerFileAction, OpenInEditor, ResolveThreadPath, WriteFile};
+use orbyn_core::CoreError;
 use serde::Deserialize;
 
 use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
@@ -180,8 +181,19 @@ async fn search_files(
     ))
 }
 
-async fn editors() -> Json<Vec<orbyn_contracts::EditorInfo>> {
-    Json(orbyn_core::project::files::installed_editors())
+async fn editors() -> ApiResult<Json<Vec<EditorInfo>>> {
+    discover_editors(orbyn_core::project::files::installed_editors).await
+}
+
+// Resolving each program walks the host's search path. Keep that filesystem
+// work off the executor serving the transcript and other startup requests.
+async fn discover_editors(
+    scan: impl FnOnce() -> Vec<EditorInfo> + Send + 'static,
+) -> ApiResult<Json<Vec<EditorInfo>>> {
+    let list = tokio::task::spawn_blocking(scan)
+        .await
+        .map_err(|err| CoreError::Internal(format!("editor discovery task failed: {err}")))?;
+    Ok(Json(list))
 }
 
 async fn open_in_editor(
@@ -194,4 +206,18 @@ async fn open_in_editor(
     let repo = body.repo_id.clone();
     orbyn_core::in_repo(repo, state.core.open_in_editor(&id, &body, LOCAL_USER)).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test(flavor = "current_thread")]
+    async fn editor_discovery_runs_off_the_request_executor() {
+        let executor = std::thread::current().id();
+        let result = super::discover_editors(move || {
+            assert_ne!(executor, std::thread::current().id());
+            Vec::new()
+        })
+        .await;
+        assert!(result.is_ok());
+    }
 }

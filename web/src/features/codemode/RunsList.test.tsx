@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codeRun } from "../../../mock/codemode";
@@ -62,21 +62,33 @@ describe("the runs of a thread", () => {
     mock.codeMode.setOffered(false);
     const { container } = render(<CodeRunsList threadId="t-1" />);
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
   });
 
   it("draws nothing for a thread with no runs, and nothing when the read fails", async () => {
     const empty = render(<CodeRunsList threadId="t-1" />);
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(empty.container).toBeEmptyDOMElement();
     empty.unmount();
+    vi.mocked(fetch).mockClear();
     mock.fail("/api/threads/t-2/code-runs", 1, 500);
     const failed = render(<CodeRunsList threadId="t-2" />);
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(failed.container).toBeEmptyDOMElement();
     expect(screen.queryByRole("alert")).toBeNull();
   });

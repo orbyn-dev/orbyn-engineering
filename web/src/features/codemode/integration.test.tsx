@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -33,8 +33,11 @@ describe("Settings › Providers › an engine", () => {
     mock.codeMode.setOffered(false);
     render(<ProviderDetail engine={engine()} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
     await screen.findByRole("button", { name: "Add custom model" });
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     const heads = [...document.querySelectorAll(".set-grp")].map((node) => node.textContent ?? "");
     expect(heads.some((text) => text.startsWith("Code Mode"))).toBe(false);
     expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();

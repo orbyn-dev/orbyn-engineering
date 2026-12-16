@@ -44,15 +44,20 @@ impl Core {
     pub fn delete_thread(&self, id: &str, actor: &str) -> Result<()> {
         let project_id = self.store.thread(id).ok().map(|t| t.project_id);
         let files = self.store.family_attachment_paths(id)?;
-        for deleted in self.store.delete_thread(id, actor)? {
-            self.setups.forget(&deleted);
-            self.terminals.close(&deleted);
-            self.previews.close_thread(&deleted);
-            self.remove_renders(&deleted);
+        let deleted_ids = self.store.delete_thread(id, actor)?;
+        for deleted in &deleted_ids {
+            self.setups.forget(deleted);
+            self.terminals.close(deleted);
+            self.previews.close_thread(deleted);
+            self.remove_renders(deleted);
         }
         if let Some(project_id) = project_id {
             self.retire_crew_channel_thread(id, &project_id);
         }
+        for deleted in &deleted_ids {
+            self.crew.bot_drain.remove_thread(deleted);
+        }
+        self.crew.bot_drain.remove_thread(id);
         for file in files {
             let _ = std::fs::remove_file(file);
         }
@@ -102,6 +107,8 @@ impl Core {
             self.previews.close_thread(id);
             self.run_hook_scripts(id, |script| script.run_on_settle);
         }
+        let _ = self.crew.bot_drain.prune_retired();
+        let _ = self.store.hub().prune_idle();
         Ok(report)
     }
 
@@ -606,38 +613,24 @@ mod tests {
             )
             .unwrap();
 
+        let make_thread = |title: &str| CreateThread {
+            project_id: Some(project.id.clone()),
+            engine: "script".into(),
+            model: None,
+            title: Some(title.into()),
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: Default::default(),
+            branch_name_seed: None,
+        };
         let uncertain_thread = first
-            .create_thread(CreateThread {
-                project_id: Some(project.id.clone()),
-                engine: "script".into(),
-                model: None,
-                title: Some("uncertain".into()),
-                worktree: None,
-                skill_profile: None,
-                base_branch: None,
-                effort: None,
-                options: Default::default(),
-                branch_name_seed: None,
-            })
+            .create_thread(make_thread("uncertain"))
             .await
             .unwrap()
             .id;
-        let clean_thread = first
-            .create_thread(CreateThread {
-                project_id: Some(project.id),
-                engine: "script".into(),
-                model: None,
-                title: Some("clean".into()),
-                worktree: None,
-                skill_profile: None,
-                base_branch: None,
-                effort: None,
-                options: Default::default(),
-                branch_name_seed: None,
-            })
-            .await
-            .unwrap()
-            .id;
+        let clean_thread = first.create_thread(make_thread("clean")).await.unwrap().id;
 
         // Simulate two active runs from a crashed process: one mid-Write tool call, one without.
         let uncertain_run = first

@@ -122,8 +122,13 @@ it("lists each family's last crash for Maintenance", async () => {
 });
 
 function Poller() {
-  const { hosts } = useEngineHosts();
-  return <p>{hosts === null ? "none" : hosts.map((row) => row.state).join(",")}</p>;
+  const { hosts, reload } = useEngineHosts();
+  return (
+    <>
+      <p>{hosts === null ? "none" : hosts.map((row) => row.state).join(",")}</p>
+      <button type="button" onClick={reload}>Reload</button>
+    </>
+  );
 }
 
 it("polls every 1.5 s while a host is starting, and stops once it settles", async () => {
@@ -144,7 +149,7 @@ it("polls every 1.5 s while a host is starting, and stops once it settles", asyn
   expect(fetching.mock.calls.length).toBe(settled);
 });
 
-it("keeps the newest answer when an older request lands late", async () => {
+it("skips overlapping interval polls, pauses when hidden, and keeps the newest answer when an older request lands late", async () => {
   vi.useFakeTimers();
   const pending: Array<(response: Response) => void> = [];
   const fetching = vi.fn(() => new Promise<Response>((resolve) => { pending.push(resolve); }));
@@ -152,15 +157,48 @@ it("keeps the newest answer when an older request lands late", async () => {
   render(<Poller />);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(pending).toHaveLength(1);
-  // Answer the first as "starting" so polling begins; the second poll goes out and is answered before a third, slower one.
+  // Answer the first as "starting" so polling begins; an un-settled poll skips the next interval tick.
   await act(async () => { pending[0]!(json([status({ family: "claude", state: "starting" })])); await vi.advanceTimersByTimeAsync(0); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(pending).toHaveLength(2);
+  // A manual reload starts a third request while the second is still pending; its newer answer wins.
+  await act(async () => { screen.getByRole("button", { name: "Reload" }).click(); await vi.advanceTimersByTimeAsync(0); });
   expect(pending).toHaveLength(3);
   await act(async () => { pending[2]!(json([status({ family: "claude", state: "running" })])); await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText("running")).toBeVisible();
   await act(async () => { pending[1]!(json([status({ family: "claude", state: "starting" })])); await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText("running")).toBeVisible();
+});
+
+it("pauses polling while document.hidden is true and refreshes immediately on visibilitychange", async () => {
+  vi.useFakeTimers();
+  let calls = 0;
+  const fetching = vi.fn(async () => {
+    calls += 1;
+    return json([status({ family: "claude", state: calls >= 2 ? "running" : "starting" })]);
+  });
+  vi.stubGlobal("fetch", fetching);
+  render(<Poller />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText("starting")).toBeVisible();
+  expect(fetching).toHaveBeenCalledTimes(1);
+
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(fetching).toHaveBeenCalledTimes(1);
+
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(fetching).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("running")).toBeVisible();
+  delete (document as unknown as { hidden?: boolean }).hidden;
 });
 
 it("an unknown state is only a chip: no line and no action on the list, only the State row on the card (enginehost-unknown-*)", async () => {

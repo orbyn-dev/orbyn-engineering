@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { useAttachmentShelf } from "./useAttachmentShelf";
 import { api } from "../../api";
 import type { Thread } from "../../../../api/types";
 import { formatBytes } from "../../../../lib/format";
 import { toFailure } from "../../../../lib/useAsync";
+import { canDrawImageThumbnail } from "../../../../product/composer/attachments/imagePreview";
 import type { ShownAttachment } from "./AttachmentStrip";
 import { conversionKindOf, photoConversionApi, type ConversionKind, type ConvertedPhoto } from "./photoConversion";
 
@@ -23,16 +25,24 @@ const doneNote = (done: Pick<ConvertedPhoto, "action" | "size" | "original_size"
       : `Ready · ${formatBytes(done.size)}`;
 
 /** The files on the shelf, each uploaded on its own. */
-export function useAttachments(thread: Thread, setError: (message: string | null) => void) {
-  const [attachments, setAttachments] = useState<ShownAttachment[]>([]);
+export function useAttachments(thread: Thread, setError: (message: string | null) => void, session?: string) {
+  const [attachments, setAttachments] = useAttachmentShelf(session);
   const filePicker = useRef<HTMLInputElement>(null);
   const uploading = attachments.some((file) => file.id === null);
   /** The conversions in flight, so a cancel (or leaving the thread) ends the request. */
   const running = useRef(new Map<string, AbortController>());
   useEffect(() => {
     const live = running.current;
-    return () => live.forEach((control) => control.abort());
-  }, []);
+    return () => {
+      if (session && live.size > 0) {
+        setAttachments((files) => files.map((file) => live.has(file.key) && file.conversion && !file.id
+          ? { ...file, failure: "Conversion interrupted. Retry to attach.", conversion: { ...file.conversion, phase: "failed" } }
+          : file));
+      }
+      live.forEach((control) => control.abort());
+      live.clear();
+    };
+  }, [session, setAttachments]);
 
   const startUpload = (entry: ShownAttachment) => {
     const settle = (patch: Partial<ShownAttachment>) =>
@@ -89,8 +99,8 @@ export function useAttachments(thread: Thread, setError: (message: string | null
         key: crypto.randomUUID(),
         file,
         name: file.name,
-        // A HEIC photo is not a picture a browser can draw, so its chip shows no thumbnail until it is a JPEG.
-        preview: file.type.startsWith("image/") && kind !== "convert" ? URL.createObjectURL(file) : null,
+        // A photo the browser cannot draw, or one going through conversion, shows no thumbnail until it is ready.
+        preview: canDrawImageThumbnail(file) && kind !== "convert" ? URL.createObjectURL(file) : null,
         id: null,
         failure: null,
         ...(kind ? { conversion: { kind, phase: "converting" as const, note: workingNote(kind, file) } } : {}),

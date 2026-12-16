@@ -36,12 +36,10 @@ it("s-x-archive-delete: Delete asks Delete “<title>”? with Cancel focused, s
   await waitFor(() => expect(remove).toHaveBeenCalledWith("a1"));
 });
 
-it("s-labs: Labs lists the Sidebar and Legacy switches with their descriptions", () => {
+it("Labs keeps the context meter while title wrapping moves to Appearance", () => {
   useUi.getState().setPrefs({ multilineRows: false, contextMeter: false });
   render(<LabsSection />);
-  expect(screen.getByText("Sidebar")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Multiline rows" })).not.toBeChecked();
-  expect(screen.getByText("Let thread titles in folders wrap.")).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Multiline rows" })).toBeNull();
   expect(screen.getByText("Legacy")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Context window indicator" })).not.toBeChecked();
   expect(screen.getByText("Shows how full the context is, as a circle in the composer.")).toBeVisible();

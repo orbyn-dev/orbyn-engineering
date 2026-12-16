@@ -67,6 +67,7 @@ function FileBody({
   }
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const modified = text !== base.content;
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -99,12 +100,13 @@ function FileBody({
           </button>
         )}
       </div>
-      {mode === "preview" && kind ? <FilePreview kind={kind} text={file.content} {...(repoId === undefined ? {} : { repoId })} /> : null}
+      {modified && <span role="status" className="file-draft-note">Unsaved changes{mode === "source" ? " · Showing saved source" : ""}</span>}
+      {mode === "preview" && kind ? <FilePreview kind={kind} text={modified ? text : file.content} {...(repoId === undefined ? {} : { repoId })} /> : null}
       {mode === "source" ? <FileComments key={`${threadId}:${cwd}:${path}:${file.revision}:${repoId ?? ""}`} threadId={threadId} cwd={cwd}
         path={path} revision={file.revision} repoId={repoId} repoName={repoName} text={file.content} revealedLine={line} /> : null}
       {mode === "edit" && !readOnly ? (
         <div className="file-editor">
-          <textarea aria-label={`Edit ${path}`} value={text} spellCheck={false} onChange={(event) => setText(event.target.value)} />
+          <textarea aria-label={`Edit ${path}`} readOnly={saving} value={text} spellCheck={false} onChange={(event) => setText(event.target.value)} />
           {error ? (
             <p className="field-error" role="alert">
               {error}
@@ -236,7 +238,10 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
             Files
           </Button>
         ) : null}
-        <code title={path}>{path}</code>
+        <div className="artifact-scope">
+          <code title={path}>{path}</code>
+          <small>{[repoName, worktreeLocked || file.data?.read_only || media || zip || office ? "View only" : "Preview"].filter(Boolean).join(" · ")}</small>
+        </div>
         {file.data && (zip || office) ? <span className="zip-size">{formatBytes(file.data.size)}</span> : null}
         <IconButton label="Copy contents" disabled={copyable === null || copying} onClick={() => void copyContents()}>
           <Copy size={14} aria-hidden />

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { PlatformFrame } from "./Unavailable";
 
-const SECTIONS = ["General", "Appearance", "Chat", "Providers", "Threads", "Projects", "Source control", "Remote access", "Labs", "About"];
+const SECTIONS = ["General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage"];
 
 /** The Settings page layout with a static section list; nothing in it navigates. */
 export function SettingsFrame({ active, title, children }: { active: string; title: string; children: ReactNode }) {

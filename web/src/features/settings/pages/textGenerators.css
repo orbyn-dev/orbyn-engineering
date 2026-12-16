@@ -1,4 +1,35 @@
 /* Settings › Threads › Text generators (design frames textgen-list, textgen-picker, textgen-narrow). */
+.textgen-unified {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+}
+.textgen-unified-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.textgen-unified-label {
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-weight: 500;
+}
+.textgen-unified-select {
+  width: 100%;
+  min-width: 0;
+}
+.textgen-capability-pill {
+  flex: none;
+}
+.textgen-capability-unsupported {
+  color: var(--color-muted);
+}
 .textgen-trigger {
   min-width: 0;
   max-width: 240px;
@@ -53,6 +84,9 @@
   white-space: nowrap;
 }
 @media (max-width: 560px) {
+  .textgen-unified {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .text-generators .setting-line {
     flex-wrap: nowrap;
     align-items: flex-start;

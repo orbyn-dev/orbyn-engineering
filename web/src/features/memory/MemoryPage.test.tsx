@@ -159,6 +159,7 @@ function installMemoryFetch(initial: MemoryEntry[]) {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "#/memory");
   useWorkspace.setState({
     projects: { data: PROJECTS, error: null, loading: false },
   });
@@ -189,7 +190,7 @@ describe("MemoryPage", () => {
 
     const { container } = render(<MemoryPage />);
     expect(await screen.findByText("Project rule")).toBeVisible();
-    expect(screen.getByText("Personal style")).toBeVisible();
+    expect(await screen.findByText("Personal style")).toBeVisible();
     expect(screen.getByText("2 memories")).toBeVisible();
     expect(screen.getByText("orbyn-memory")).toBeVisible();
     expect(screen.getByText("Running")).toBeVisible();
@@ -198,15 +199,54 @@ describe("MemoryPage", () => {
 
     await user.click(screen.getByRole("radio", { name: "Personal" }));
     await waitFor(() => expect(screen.queryByText("Project rule")).toBeNull());
-    expect(screen.getByText("Personal style")).toBeVisible();
+    expect(await screen.findByText("Personal style")).toBeVisible();
 
     await user.click(screen.getByRole("radio", { name: "All" }));
     await screen.findByText("Project rule");
 
     await user.type(screen.getByRole("searchbox", { name: "Search memory" }), "minimal");
     await waitFor(() => expect(screen.queryByText("Project rule")).toBeNull());
-    expect(screen.getByText("Personal style")).toBeVisible();
+    expect(await screen.findByText("Personal style")).toBeVisible();
     expect(calls.some((call) => call.url.includes("q=minimal"))).toBe(true);
+  });
+
+  it("opens a project link in that project and never loads a substitute", async () => {
+    window.history.replaceState(null, "", "#/memory?project=p2");
+    const { calls } = installMemoryFetch([
+      makeEntry({ id: "m1", title: "First project", scope: "project", project_id: "p1" }),
+      makeEntry({ id: "m2", title: "Linked project", scope: "project", project_id: "p2" }),
+    ]);
+    const view = render(<MemoryPage />);
+    expect(await screen.findByText("Linked project")).toBeVisible();
+    expect(screen.queryByText("First project")).toBeNull();
+    expect(calls[0]?.url).toContain("project_id=p2");
+    view.unmount();
+    window.history.replaceState(null, "", "#/memory?project=missing");
+    calls.length = 0;
+    render(<MemoryPage />);
+    expect(await screen.findByText("Project unavailable")).toBeVisible();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps the Personal destination through an interrupted save", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMemoryFetch([]);
+    render(<MemoryPage />);
+    await screen.findByText("No memories yet");
+    await user.click(screen.getByRole("radio", { name: "Personal" }));
+    await screen.findByText("No memories yet");
+    await user.click(screen.getByRole("button", { name: "Add memory" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add memory" }));
+    expect(dialog.getByRole("radio", { name: "Personal" })).toBeChecked();
+    await user.type(dialog.getByLabelText("Title"), "Personal style");
+    await user.type(dialog.getByLabelText("Lesson"), "Prefer short replies");
+    act(() => useConnection.setState({ serviceDown: true }));
+    expect(dialog.getByRole("button", { name: "Save memory" })).toBeDisabled();
+    act(() => useConnection.setState({ serviceDown: false }));
+    await user.click(dialog.getByRole("button", { name: "Save memory" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({
+      title: "Personal style", scope: "personal", project_id: null,
+    }));
   });
 
   it("handles Needs you Save and Discard actions", async () => {
@@ -227,6 +267,7 @@ describe("MemoryPage", () => {
 
     const { container } = render(<MemoryPage />);
     const needsYou = await screen.findByRole("list", { name: "Pending memory suggestions" });
+    expect(screen.queryByRole("list", { name: "Saved memories" })).toBeNull();
     expect(within(needsYou).getByText("Approve this rule")).toBeVisible();
     expect(within(needsYou).getByText("Discard this rule")).toBeVisible();
     expect(auditA11y(container)).toEqual([]);
@@ -281,6 +322,10 @@ describe("MemoryPage", () => {
     const titleInput = within(drawer).getByLabelText("Title");
     await user.clear(titleInput);
     await user.type(titleInput, "Updated title");
+    await user.click(within(drawer).getByText("Preview changes (1)"));
+    expect(drawer).toHaveTextContent("Before Original title");
+    expect(drawer).toHaveTextContent("After Updated title");
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
     await user.click(within(drawer).getByRole("button", { name: "Save changes" }));
 
     await screen.findByRole("heading", { level: 2, name: "Updated title" });
@@ -336,8 +381,9 @@ describe("MemoryPage", () => {
     expect(screen.getByText("Memory is stored on this device and works without a connection.")).toBeVisible();
   });
 
-  it("toggles the Memory right panel tab from ThreadMemoryButton without rendering a dialog", async () => {
+  it("navigates to #/memory from ThreadMemoryButton without rendering a dialog", async () => {
     const user = userEvent.setup();
+    window.location.hash = "#/threads/t1";
     const { calls } = installMemoryFetch([
       makeEntry({ id: "m-p1", title: "Thread fact", scope: "project", project_id: "p1", status: "approved" }),
       makeEntry({ id: "m-p2", title: "Other project fact", scope: "project", project_id: "p2", status: "approved" }),
@@ -345,21 +391,13 @@ describe("MemoryPage", () => {
 
     render(<ThreadMemoryButton projectId="p1" projectName="orbyn-engineering" />);
     const button = screen.getByRole("button", { name: "Memory" });
-    expect(button).toHaveAttribute("aria-pressed", "false");
     expect(button).not.toHaveAttribute("aria-haspopup");
     expect(calls).toHaveLength(0);
 
     await user.click(button);
-    expect(useUi.getState().panelOpen).toBe(true);
-    expect(useUi.getState().panelTab).toBe("memory");
-    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(window.location.hash).toBe("#/memory?project=p1");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls).toHaveLength(0);
-
-    await user.click(button);
-    expect(useUi.getState().panelOpen).toBe(false);
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -373,7 +411,7 @@ describe("ProjectMemoryPanel", () => {
     const footer = container.querySelector(".mem-panel-foot") as HTMLElement;
     expect(footer).toBeInTheDocument();
     expect(within(footer).getByText("orbyn-engineering")).toBeVisible();
-    expect(within(footer).getByRole("link", { name: "Manage" })).toHaveAttribute("href", "#/memory");
+    expect(within(footer).getByRole("link", { name: "Manage" })).toHaveAttribute("href", "#/memory?project=p1");
     expect(auditA11y(container)).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: "Add memory" }));

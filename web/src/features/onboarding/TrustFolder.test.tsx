@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Project } from "../../generated/Project";
+import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { TrustFolder } from "./TrustFolder";
 
@@ -93,4 +94,17 @@ it("retries a failed project read and offers a way back for a removed folder", a
   expect(retry).toHaveBeenCalledTimes(1);
   expect(screen.getByText("Project not found")).toBeVisible();
   expect(screen.getByRole("link", { name: "Back to workspace" })).toHaveAttribute("href", "#/");
+});
+
+it("keeps a way out while the local service is unavailable", () => {
+  useConnection.setState({ serviceDown: true });
+  const view = render(<TrustFolder projectId={folder.id} threadId={null} />);
+  try {
+    expect(screen.getByRole("button", { name: "Trust folder" })).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Don’t trust" })).toHaveAttribute("href", "#/");
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnect");
+  } finally {
+    view.unmount();
+    useConnection.setState({ serviceDown: false });
+  }
 });

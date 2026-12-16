@@ -6,7 +6,7 @@ import type { ProviderInstance } from "../../../generated/ProviderInstance";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
@@ -49,7 +49,7 @@ function NativeSessionsRow({ engines, onReview }: { engines: EngineStatus[]; onR
   if (total === 0) return null;
   return (
     <SettingRow title="Native sessions" description="Past conversations stored on this computer.">
-      <Button small onClick={onReview}>Review {total}{counts.data.some((entry) => entry.truncated) ? "+" : ""}</Button>
+      <NativeButton size="sm" onClick={onReview}>Review {total}{counts.data.some((entry) => entry.truncated) ? "+" : ""}</NativeButton>
     </SettingRow>
   );
 }
@@ -77,8 +77,39 @@ export function ProvidersSection() {
   useEffect(() => followEngineUpdates(), []);
   useEffect(() => {
     if (!updating) return;
-    const timer = setInterval(() => void refreshEngines(), POLL_WHILE_UPDATING_MS);
-    return () => clearInterval(timer);
+    let active = true;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (!active || document.hidden) return;
+      timer = setTimeout(() => { void poll(); }, POLL_WHILE_UPDATING_MS);
+    };
+    const poll = async () => {
+      if (!active || document.hidden || inFlight) return;
+      inFlight = true;
+      try {
+        await refreshEngines();
+      } finally {
+        inFlight = false;
+        schedule();
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else {
+        void poll();
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [updating, refreshEngines]);
 
   const recheck = async () => {
@@ -148,9 +179,9 @@ export function ProvidersSection() {
     <>
       <div className="section-bar">
         {updatable.length > 1 && !updating ? (
-          <Button small disabled={offline} onClick={() => setConfirmingAll(true)}>
+          <NativeButton size="sm" disabled={offline} onClick={() => setConfirmingAll(true)}>
             Update all
-          </Button>
+          </NativeButton>
         ) : null}
       </div>
       {confirmingAll ? (
@@ -165,10 +196,10 @@ export function ProvidersSection() {
       ) : null}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
       {store.error || store.conflict ? (
-        <p className="field-error" role="alert">{store.error ?? "Settings changed. Reload before saving."} <Button small disabled={store.disabled && !store.conflict} onClick={store.reload}>Reload</Button></p>
+        <p className="field-error" role="alert">{store.error ?? "Settings changed. Reload before saving."} <NativeButton size="sm" disabled={store.disabled && !store.conflict} onClick={store.reload}>Reload</NativeButton></p>
       ) : null}
       {offline ? (
-        <SettingsBanner actions={<Button small busy={refreshing} onClick={() => void recheck()}>Check again</Button>}>
+        <SettingsBanner actions={<NativeButton size="sm" busy={refreshing} onClick={() => void recheck()}>Check again</NativeButton>}>
           You’re offline. Versions and sign-ins are from the last check{checkedAt.current !== null ? ` at ${new Date(checkedAt.current).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}.
         </SettingsBanner>
       ) : null}
@@ -181,8 +212,8 @@ export function ProvidersSection() {
           <h4 className="empty-title">No providers yet</h4>
           <p>Add an agent installation to start threads.</p>
           <span className="set-tools">
-            <Button tone="primary" small onClick={() => setView({ page: "add-provider" })}>Add provider</Button>
-            <Button small onClick={() => setView({ page: "registry" })}>ACP registry</Button>
+            <NativeButton variant="primary" size="sm" onClick={() => setView({ page: "add-provider" })}>Add provider</NativeButton>
+            <NativeButton size="sm" onClick={() => setView({ page: "registry" })}>ACP registry</NativeButton>
           </span>
         </div>
       ) : (<>
@@ -194,11 +225,11 @@ export function ProvidersSection() {
         <ProviderListActions onAdd={() => setView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
         <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
           <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
-            <Button small onClick={() => setView({ page: "history" })}>Import…</Button>
+            <NativeButton size="sm" onClick={() => setView({ page: "history" })}>Import…</NativeButton>
           </SettingRow>
           <NativeSessionsRow engines={engines.data} onReview={() => setView({ page: "history" })} />
           <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
-            <Button small onClick={() => setView({ page: "registry" })}>Browse</Button>
+            <NativeButton size="sm" onClick={() => setView({ page: "registry" })}>Browse</NativeButton>
           </SettingRow>
           <EngineHostGroup />
           <KeyStorageGroup />

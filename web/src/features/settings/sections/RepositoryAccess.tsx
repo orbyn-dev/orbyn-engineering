@@ -4,7 +4,7 @@ import type { Project } from "../../../api/types";
 import type { RepositoryForgeAccess } from "../../../generated/RepositoryForgeAccess";
 import { AWAKE, topics } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { reposApi } from "../../repos";
 import { checkRepositoryAccess, setRepositoryForge } from "../api";
 import { settingsLabel } from "../settingsSearch";
@@ -36,7 +36,7 @@ function RepositoryPicker({ project, forgejoOff }: { project: Folder; forgejoOff
     { refreshOn: topics(AWAKE, "projects") });
   if (repos.status === "loading") return <div role="status">Loading repositories…</div>;
   if (repos.status === "error") return (
-    <div><span role="alert">{repos.error.message}</span><Button small onClick={repos.reload}>Retry</Button></div>
+    <div><span role="alert">{repos.error.message}</span><NativeButton size="sm" onClick={repos.reload}>Retry</NativeButton></div>
   );
   const folders = repos.data?.repositories.length ? repos.data.repositories : [project];
   // A folder can disappear, move or lose trust while Settings is open. Invalidate the
@@ -104,11 +104,15 @@ function AccessCheck({ projectId, folders, forgejoOff }: {
       <div>
         {folders.length === 1 ? <span>{repo.name}</span> :
           <label>Repository
-            <select value={repo.id} disabled={busy === "saving"} onChange={(event) => pick(event.target.value)}>
-              {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-            </select>
+            <NativeSelect
+              ariaLabel="Repository"
+              value={repo.id}
+              disabled={busy === "saving"}
+              options={folders.map((folder) => ({ value: folder.id, label: folder.name }))}
+              onChange={pick}
+            />
           </label>}
-        <Button small ref={check} disabled={!!blocked} aria-disabled={!!busy} onClick={() => void run()}>Check access</Button>
+        <NativeButton size="sm" ref={check} disabled={!!blocked} aria-disabled={!!busy} onClick={() => void run()}>Check access</NativeButton>
       </div>
       {blocked || error ? <div role={error ? "alert" : "status"}>{blocked ?? error}</div> : null}
       {busy || result ? <div role="status">
@@ -122,9 +126,9 @@ function AccessCheck({ projectId, folders, forgejoOff }: {
       </div> : null}
       {result?.can_map ? <div>
         <div>Host for this origin<span>{result.mapping === "forgejo" ? "Forgejo" : "Automatic"} · This machine only</span></div>
-        <Button small disabled={forgejoOff && result.mapping === "auto"} aria-disabled={!!busy} onClick={() => void run(result)}>
+        <NativeButton size="sm" disabled={forgejoOff && result.mapping === "auto"} aria-disabled={!!busy} onClick={() => void run(result)}>
           {result.mapping === "forgejo" ? "Use automatic detection" : "Use Forgejo"}
-        </Button>
+        </NativeButton>
       </div> : null}
     </>
   );

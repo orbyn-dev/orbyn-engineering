@@ -1,3 +1,37 @@
+/* A direct Work link must not depend on the Chat stylesheet loading first. */
+.topbar.page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  align-items: center;
+  min-height: var(--topbar-h);
+  gap: 0 12px;
+  padding: 7px 28px;
+}
+.page-bar .crumbs {
+  display: flex;
+  align-items: baseline;
+  gap: 0 12px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.page-bar .crumbs h1 {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+  font-size: var(--text-page);
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+@media (max-width: 640px) {
+  .topbar.page-bar { padding-inline: 16px; }
+}
+
 .page-bar .icon-btn {
   align-self: center;
 }

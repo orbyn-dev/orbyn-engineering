@@ -43,13 +43,15 @@ pub(crate) struct HistoryEnv {
     pub(crate) claude_config_dir: Option<PathBuf>,
     pub(crate) codex_home: Option<PathBuf>,
     pub(crate) pi_agent_dir: Option<PathBuf>,
+    pub(crate) antigravity_data_dir: Option<String>,
+    pub(crate) pi_session_dir: Option<PathBuf>,
     pub(crate) xdg_data_home: Option<PathBuf>,
     pub(crate) home: Option<PathBuf>,
     pub(crate) account_home: Option<PathBuf>,
 }
 
 impl HistoryEnv {
-    fn from_process() -> Self {
+    pub(super) fn from_process() -> Self {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
         Self {
             profile: HistoryProfile::current(),
@@ -57,6 +59,8 @@ impl HistoryEnv {
             claude_config_dir: var("CLAUDE_CONFIG_DIR"),
             codex_home: var("CODEX_HOME"),
             pi_agent_dir: var("PI_CODING_AGENT_DIR"),
+            antigravity_data_dir: std::env::var("ANTIGRAVITY_DATA_DIR").ok(),
+            pi_session_dir: var("PI_CODING_AGENT_SESSION_DIR"),
             xdg_data_home: var("XDG_DATA_HOME"),
             home: crate::util::home_dir(),
             account_home: crate::util::account_home(),
@@ -79,14 +83,52 @@ impl HistoryEnv {
                 .base(self.xdg_data_home.as_deref(), ".local/share")
                 .map(|root| root.join("muse").join("sessions")),
             Engine::Pi => self.pi_root(),
+            Engine::Opencode => self
+                .base(self.xdg_data_home.as_deref(), ".local/share")
+                .map(|root| root.join("opencode")),
+            Engine::Antigravity => self
+                .base(None, ".gemini")
+                .map(|root| root.join("antigravity")),
         }
     }
 
-    /// Pi's session folder: `<PI_CODING_AGENT_DIR>/sessions`, the agent folder defaulting to
-    /// `~/.pi/agent`, resolved for the profile like every other engine's.
+    /// Pi's session folder: `PI_CODING_AGENT_SESSION_DIR`, else `sessionDir` from
+    /// `<PI_CODING_AGENT_DIR>/settings.json` when absolute, else `<PI_CODING_AGENT_DIR>/sessions`
+    /// (with the agent folder defaulting to `~/.pi/agent`).
     fn pi_root(&self) -> Option<PathBuf> {
-        self.base(self.pi_agent_dir.as_deref(), ".pi/agent")
-            .map(|root| root.join("sessions"))
+        let home = self.own_home();
+        if let Some(raw) = self.pi_session_dir.as_deref() {
+            let expanded = expand_home_path(raw, home.as_deref());
+            if expanded.is_absolute() && self.owns(&expanded) {
+                return Some(expanded);
+            }
+        }
+        let agent_dir = self.base(self.pi_agent_dir.as_deref(), ".pi/agent")?;
+        if let Some(configured) = pi_settings_session_dir(&agent_dir, home.as_deref())
+            && self.owns(&configured)
+        {
+            return Some(configured);
+        }
+        Some(agent_dir.join("sessions"))
+    }
+
+    /// All Pi session folders to scan: an explicit `--session-dir` from configured launch args
+    /// (when absolute and owned by this profile) plus Pi's own session directory.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn pi_roots(&self, launch_args: &[String]) -> Vec<PathBuf> {
+        let home = self.own_home();
+        let mut roots = Vec::new();
+        if let Some(dir) = pi_launch_session_dir(launch_args, home.as_deref())
+            && self.owns(&dir)
+        {
+            roots.push(dir);
+        }
+        if let Some(dir) = self.pi_root()
+            && !roots.contains(&dir)
+        {
+            roots.push(dir);
+        }
+        roots
     }
 
     /// The folder an engine keeps under its own profile: the variable that names it,
@@ -101,7 +143,7 @@ impl HistoryEnv {
     /// Whether a relocated path is this launch's own. The smoke profile owns its
     /// sandbox; a personal launch owns nothing inside a sandbox it did not declare, so a
     /// harness profile inherited from a launcher never becomes the person's history.
-    fn owns(&self, path: &Path) -> bool {
+    pub(super) fn owns(&self, path: &Path) -> bool {
         self.profile == HistoryProfile::Smoke
             || self
                 .sandbox
@@ -112,7 +154,7 @@ impl HistoryEnv {
     /// The home this launch reads: the declared sandbox for the smoke profile; for a
     /// person, the home the environment names while it is this launch's own, else the
     /// account's own home from the user database.
-    fn own_home(&self) -> Option<PathBuf> {
+    pub(super) fn own_home(&self) -> Option<PathBuf> {
         if self.profile == HistoryProfile::Smoke {
             return self.home.clone();
         }
@@ -123,6 +165,68 @@ impl HistoryEnv {
             None => self.account_home.clone(),
         }
     }
+}
+
+/// Expands a leading `~` or `~/` against `home`.
+fn expand_home_path(path: &Path, home: Option<&Path>) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    let trimmed = raw.trim();
+    let Some(home) = home else {
+        return PathBuf::from(trimmed);
+    };
+    if trimmed == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        return home.join(rest);
+    }
+    PathBuf::from(trimmed)
+}
+
+/// Reads an absolute `sessionDir` override from `<agent_dir>/settings.json`, matching Pi's lookup.
+fn pi_settings_session_dir(agent_dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(agent_dir.join("settings.json")).ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let configured = parsed
+        .get("sessionDir")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let expanded = expand_home_path(Path::new(configured), home);
+    expanded.is_absolute().then_some(expanded)
+}
+
+/// Extracts the last `--session-dir` value from configured Pi launch args, expanding `~`.
+pub(crate) fn pi_launch_session_dir(args: &[String], home: Option<&Path>) -> Option<PathBuf> {
+    let mut found: Option<&str> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if let Some(value) = arg.strip_prefix("--session-dir=") {
+            if !value.trim().is_empty() {
+                found = Some(value);
+            }
+            i += 1;
+            continue;
+        }
+        if arg == "--session-dir" {
+            if let Some(value) = args.get(i + 1).map(String::as_str)
+                && !value.trim().is_empty()
+            {
+                found = Some(value);
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    let expanded = expand_home_path(Path::new(found?), home);
+    expanded.is_absolute().then_some(expanded)
 }
 
 pub(crate) fn history_root(engine: Engine) -> Option<PathBuf> {
@@ -181,6 +285,8 @@ mod tests {
             claude_config_dir: Some(home.join(".claude")),
             codex_home: Some(home.join(".codex")),
             pi_agent_dir: Some(home.join(".pi").join("agent")),
+            antigravity_data_dir: None,
+            pi_session_dir: None,
             xdg_data_home: Some(home.join(".local").join("share")),
             home: Some(home),
             account_home: Some(PathBuf::from("/people/ana")),
@@ -197,12 +303,14 @@ mod tests {
         path
     }
 
-    fn engines() -> [(&'static str, Engine); 4] {
+    fn engines() -> [(&'static str, Engine); 6] {
         [
             ("Claude", Engine::Claude),
             ("Codex", Engine::Codex),
             ("Muse", Engine::Muse),
             ("Pi", Engine::Pi),
+            ("Opencode", Engine::Opencode),
+            ("Antigravity", Engine::Antigravity),
         ]
     }
 
@@ -293,6 +401,75 @@ mod tests {
         assert_eq!(
             own.pi_root(),
             Some(PathBuf::from("/people/ana/pi-elsewhere/sessions"))
+        );
+    }
+
+    #[test]
+    fn pi_session_dir_env_settings_json_and_launch_args_resolve_in_order() {
+        let dir = crate::testing::TempDir::new();
+        let home = dir.path().join("home");
+        let agent_dir = home.join(".pi").join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+
+        let base_env = || HistoryEnv {
+            profile: HistoryProfile::Personal,
+            sandbox: None,
+            claude_config_dir: None,
+            codex_home: None,
+            pi_agent_dir: None,
+            pi_session_dir: None,
+            xdg_data_home: None,
+            home: Some(home.clone()),
+            account_home: None,
+            antigravity_data_dir: None,
+        };
+
+        // Default falls back to ~/.pi/agent/sessions.
+        assert_eq!(base_env().pi_root(), Some(agent_dir.join("sessions")));
+
+        // Relative sessionDir in settings.json is ignored.
+        std::fs::write(
+            agent_dir.join("settings.json"),
+            r#"{"sessionDir":"relative/sessions"}"#,
+        )
+        .unwrap();
+        assert_eq!(base_env().pi_root(), Some(agent_dir.join("sessions")));
+
+        // Absolute or ~-prefixed sessionDir in settings.json is used.
+        std::fs::write(
+            agent_dir.join("settings.json"),
+            r#"{"sessionDir":"~/custom-pi-sessions"}"#,
+        )
+        .unwrap();
+        assert_eq!(base_env().pi_root(), Some(home.join("custom-pi-sessions")));
+
+        // Relative PI_CODING_AGENT_SESSION_DIR is ignored (falls back to settings.json / default).
+        let mut with_rel_env = base_env();
+        with_rel_env.pi_session_dir = Some(PathBuf::from("relative/env-sessions"));
+        assert_eq!(
+            with_rel_env.pi_root(),
+            Some(home.join("custom-pi-sessions"))
+        );
+
+        // Absolute or ~-prefixed PI_CODING_AGENT_SESSION_DIR takes precedence over settings.json.
+        let mut with_env = base_env();
+        with_env.pi_session_dir = Some(PathBuf::from("~/env-pi-sessions"));
+        assert_eq!(with_env.pi_root(), Some(home.join("env-pi-sessions")));
+
+        // --session-dir in configured launch args is included alongside Pi's own root.
+        let launch_args = vec![
+            "--offline".to_owned(),
+            "--session-dir".to_owned(),
+            "~/launch-sessions".to_owned(),
+        ];
+        assert_eq!(
+            with_env.pi_roots(&launch_args),
+            vec![home.join("launch-sessions"), home.join("env-pi-sessions")]
+        );
+        let eq_args = vec!["--session-dir=~/eq-sessions".to_owned()];
+        assert_eq!(
+            pi_launch_session_dir(&eq_args, Some(&home)),
+            Some(home.join("eq-sessions"))
         );
     }
 

@@ -1,24 +1,17 @@
 //! Engine registry, status and updates. Updates run only through the installer
 //! that provably owns the binary, and never while a run is active.
 
-pub mod catalog_cache;
+mod catalog;
 mod escapes;
 pub mod host_status;
-pub mod install;
-pub mod instances;
-pub mod known;
-pub mod maintenance;
+mod lifecycle;
 mod manager;
-pub mod manifest;
-pub mod notice;
-pub mod outcomes;
-pub(crate) mod pi_args;
-pub mod probe;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stand_in;
-pub mod start_issue;
-pub mod vendor_pages;
-pub mod warm;
+
+pub(crate) use catalog::pi_args;
+pub use catalog::{catalog_cache, instances, known, manifest, vendor_pages};
+pub use lifecycle::{install, maintenance, notice, outcomes, probe, start_issue, warm};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,10 +19,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(test)]
-use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind, ProviderInstance};
+use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind};
 use orbyn_contracts::{EngineModels, EngineStatus, EngineUpdateProgress};
 
-use self::escapes::strip_escapes;
+pub(in crate::agents::engines) use self::escapes::strip_escapes;
 #[cfg(test)]
 use self::manager::models::MODELS_KEY_CHECK;
 use self::manager::models::{CachedModels, MODELS_FRESH, MODELS_MAX_AGE};
@@ -74,6 +67,8 @@ pub struct EngineConfig {
     pub approval_timeout: Duration,
     /// The engine host the desktop shell found, when the service was told to use one.
     pub engine_host: Option<crate::agents::driver::host::HostConfig>,
+    /// Where Option B per-instance Cursor browser auth files live (`<data_dir>/cursor-auth`).
+    pub cursor_auth_dir: Option<PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -89,12 +84,14 @@ impl Default for EngineConfig {
             cache_dir: None,
             approval_timeout: crate::app::DEFAULT_APPROVAL_TIMEOUT,
             engine_host: None,
+            cursor_auth_dir: None,
         }
     }
 }
 
 pub struct EngineManager {
     store: Arc<Store>,
+    credentials: Mutex<crate::credentials::Credentials>,
     terminals: Arc<TerminalManager>,
     http: reqwest::Client,
     config: EngineConfig,
@@ -136,10 +133,14 @@ impl EngineManager {
         http: reqwest::Client,
         config: EngineConfig,
     ) -> Self {
-        let host = config
-            .engine_host
-            .as_ref()
-            .map(|host| Arc::new(crate::agents::driver::host::HostHub::new(host)));
+        let host = config.engine_host.as_ref().map(|host| {
+            Arc::new(
+                crate::agents::driver::host::HostHub::new_with_cursor_auth_dir(
+                    host,
+                    config.cursor_auth_dir.as_deref(),
+                ),
+            )
+        });
         let claude: Arc<dyn EngineDriver> = Arc::new(
             ClaudeDriver::new(config.claude_program.clone(), config.approval_timeout)
                 .with_task_tools(config.claude_task_tools),
@@ -157,16 +158,26 @@ impl EngineManager {
                         )?,
                     )
                 });
-                hub.wrap_with("claude", claude, config.claude_program.clone(), path)
+                hub.wrap_claude(
+                    claude,
+                    config.claude_program.clone(),
+                    path,
+                    config.claude_task_tools,
+                )
             }
             None => claude,
         };
+        let data_dir = config
+            .cache_dir
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
         let mut drivers: Vec<Arc<dyn EngineDriver>> = vec![
             claude,
-            Arc::new(CodexDriver::new(
-                config.codex_program.clone(),
-                config.codex_sandbox.clone(),
-            )),
+            Arc::new(
+                CodexDriver::new(config.codex_program.clone(), config.codex_sandbox.clone())
+                    .with_data_dir(data_dir),
+            ),
         ];
         // Cursor runs through the host by default; when its flag is off or it is filtered out,
         // the known ACP engine handles discovery if installed.
@@ -195,6 +206,9 @@ impl EngineManager {
         Self {
             catalog: CatalogCache::new(config.cache_dir.clone()),
             store,
+            credentials: Mutex::new(crate::credentials::Credentials::system(
+                crate::credentials::default_service(),
+            )),
             terminals,
             http,
             config,
@@ -225,19 +239,61 @@ impl EngineManager {
         }
     }
 
+    /// Replaces the credential store used by custom engine drivers (e.g., Core's shared store or test memory).
+    pub(crate) fn with_credentials(self, credentials: crate::credentials::Credentials) -> Self {
+        *lock(&self.credentials) = credentials;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn set_credentials(&self, credentials: crate::credentials::Credentials) {
+        *lock(&self.credentials) = credentials;
+    }
+
+    pub(crate) fn credentials(&self) -> crate::credentials::Credentials {
+        lock(&self.credentials).clone()
+    }
+
     /// Adds a driver alongside the built-ins.
     pub fn register(&self, driver: Arc<dyn EngineDriver>) {
         lock(&self.drivers).push(driver);
     }
+
+    /// The Cursor engine-host pool, when the Cursor host is active.
+    pub fn cursor_host_pool(&self) -> Option<Arc<crate::agents::driver::host::Pool>> {
+        self.host
+            .as_ref()
+            .and_then(|hub| hub.cursor_pool().cloned())
+    }
+
+    /// The active engine host hub, when running with `ORBYN_ENGINE_HOST`.
+    pub fn host(&self) -> Option<&crate::agents::driver::host::HostHub> {
+        self.host.as_deref()
+    }
+
+    /// Resolves the executable program for a Codex base engine or provider instance.
+    pub fn codex_program(&self, engine_id: &str) -> crate::error::Result<String> {
+        let driver = self.driver(engine_id)?;
+        if driver.family() != "codex" {
+            return Err(crate::error::CoreError::Invalid(format!(
+                "{engine_id} is not a Codex engine."
+            )));
+        }
+        let instance_program = self
+            .instances()?
+            .into_iter()
+            .find(|instance| instance.id == engine_id)
+            .and_then(|instance| instance.program)
+            .filter(|program| !program.trim().is_empty());
+        Ok(instance_program.unwrap_or_else(|| self.config.codex_program.clone()))
+    }
 }
 
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(in crate::agents::engines) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[cfg(test)]
-mod gemini_tests;
 #[cfg(test)]
 mod tests;

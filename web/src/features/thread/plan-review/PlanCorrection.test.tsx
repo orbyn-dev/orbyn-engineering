@@ -58,10 +58,11 @@ async function choose() {
 async function propose() {
   const user = userEvent.setup();
   await user.click(button(action));
-  const step = await screen.findByRole("combobox", { name: "Plan step" });
-  expect(step).toHaveValue("");
+  const step = await screen.findByLabelText("Plan step");
+  expect(step).toHaveTextContent("Choose a step");
   expect(button("Review revision")).toBeDisabled();
-  await user.selectOptions(step, "dates");
+  await user.click(step);
+  await user.click(screen.getByRole("option", { name: "2. Resolve two failed date edits" }));
   const check = screen.getByRole("textbox", { name: "Proposed acceptance check" });
   expect(check).toHaveValue(text);
   fireEvent.change(check, { target: { value: proposal } });
@@ -102,7 +103,8 @@ it("lets a person cancel from either review without changing the composer, plan 
   await user.click(button("Cancel"));
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(button(action));
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Plan step" }), "dates");
+  await user.click(await screen.findByLabelText("Plan step"));
+  await user.click(screen.getByRole("option", { name: "2. Resolve two failed date edits" }));
   await user.click(button("Review revision"));
   expect(await screen.findByRole("dialog", { name: "Revise plan" })).toBeVisible();
   await user.click(button("Cancel"));
@@ -202,7 +204,7 @@ it("keeps the proposed check and editor draft when a transcript row is evicted",
   const user = await propose();
   view.rerender(timeline(null));
   expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
-  expect(screen.getByRole("combobox", { name: "Plan step" })).toHaveValue("dates");
+  expect(screen.getByLabelText("Plan step")).toHaveTextContent("2. Resolve two failed date edits");
   expect(screen.getByRole("textbox", { name: "Proposed acceptance check" })).toHaveValue(proposal);
   await user.click(button("Review revision"));
   await screen.findByRole("dialog", { name: "Revise plan" });

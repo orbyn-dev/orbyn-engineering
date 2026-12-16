@@ -4,7 +4,7 @@
 use crate::support;
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
@@ -74,6 +74,15 @@ async fn save(service: &Service, value: Value) {
     assert_eq!(response.status(), 200);
 }
 
+async fn first_attempt(service: &Service) -> Value {
+    support::poll_until(Duration::from_secs(10), || async {
+        let found = service.json("/api/diagnostics/telemetry").await;
+        (!found["attempts"].as_array().unwrap().is_empty()).then_some(found)
+    })
+    .await
+    .expect("no telemetry attempt was recorded")
+}
+
 #[tokio::test]
 async fn saved_endpoints_apply_on_the_next_start_and_never_before() {
     let dir = TempDir::new();
@@ -85,20 +94,23 @@ async fn saved_endpoints_apply_on_the_next_start_and_never_before() {
         json!({ "metrics_url": format!("{base}/v1/metrics"), "logs_url": format!("{base}/v1/logs") }),
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(
-        seen.lock().unwrap().is_empty(),
+        support::poll_until(Duration::from_millis(600), || async {
+            (!seen.lock().unwrap().is_empty()).then_some(())
+        })
+        .await
+        .is_none(),
         "a saved edit must wait for restart"
     );
     first.stop().await;
 
     let second = Service::start(&data, fast());
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while seen.lock().unwrap().is_empty() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let requests = seen.lock().unwrap().clone();
-    assert!(!requests.is_empty(), "no metrics arrived");
+    let requests = support::poll_until(Duration::from_secs(10), || async {
+        let requests = seen.lock().unwrap();
+        (!requests.is_empty()).then(|| requests.clone())
+    })
+    .await
+    .expect("no metrics arrived");
     assert!(
         requests.iter().all(|(path, _)| path == "/v1/metrics"),
         "{requests:?}"
@@ -127,11 +139,9 @@ async fn a_request_becomes_an_otlp_trace_at_the_collector() {
 
     let second = Service::start(&data, fast());
     assert_eq!(second.get("/api/info").send().await.unwrap().status(), 200);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut spans: Vec<Value> = Vec::new();
-    while Instant::now() < deadline {
+    let span = support::poll_until(Duration::from_secs(10), || async {
         let requests = seen.lock().unwrap().clone();
-        spans = requests
+        requests
             .iter()
             .filter(|(path, _)| path == "/")
             .filter_map(|(_, body)| {
@@ -140,16 +150,10 @@ async fn a_request_becomes_an_otlp_trace_at_the_collector() {
                     .cloned()
             })
             .flatten()
-            .collect();
-        if spans.iter().any(|span| span["name"] == "GET /api/info") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let span = spans
-        .iter()
-        .find(|span| span["name"] == "GET /api/info")
-        .unwrap_or_else(|| panic!("no request span arrived: {spans:?}"));
+            .find(|span| span["name"] == "GET /api/info")
+    })
+    .await
+    .expect("no request span arrived");
     assert_eq!(span["kind"], 2);
     assert_eq!(span["status"]["code"], 1);
     assert_eq!(span["traceId"].as_str().unwrap().len(), 32);
@@ -184,24 +188,19 @@ async fn an_empty_or_unusable_traces_endpoint_sends_nothing_and_does_not_stop_th
         // Only the dead http endpoint is usable, so only it may record a traces attempt.
         // The unusable values get a short look; the dead endpoint is polled until it shows.
         let wait = if value == dead_url { 10_000 } else { 600 };
-        let deadline = Instant::now() + Duration::from_millis(wait);
-        let mut attempt = Value::Null;
-        while Instant::now() < deadline {
+        let attempt = support::poll_until(Duration::from_millis(wait), || async {
             let history = second.json("/api/diagnostics/telemetry").await;
-            attempt = history["attempts"]
+            history["attempts"]
                 .as_array()
                 .and_then(|all| all.iter().find(|a| a["signal"] == "traces"))
                 .cloned()
-                .unwrap_or(Value::Null);
-            if value == dead_url && !attempt.is_null() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        })
+        .await;
         if value == dead_url {
+            let attempt = attempt.unwrap_or_else(|| panic!("{value}: no traces attempt recorded"));
             assert_eq!(attempt["accepted"], false, "{value}: {attempt}");
         } else {
-            assert!(attempt.is_null(), "{value}: {attempt}");
+            assert!(attempt.is_none(), "{value}: {attempt:?}");
         }
         assert_eq!(second.get("/api/info").send().await.unwrap().status(), 200);
         second.stop().await;
@@ -219,7 +218,8 @@ async fn a_dead_collector_does_not_stop_the_service() {
     save(&first, json!({ "metrics_url": url })).await;
     first.stop().await;
     let second = Service::start(&data, fast());
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    let found = first_attempt(&second).await;
+    assert_eq!(found["attempts"][0]["accepted"], false, "{found}");
     assert_eq!(second.get("/api/info").send().await.unwrap().status(), 200);
     second.stop().await;
 }
@@ -255,15 +255,7 @@ async fn export_history_says_what_was_sent_and_what_was_refused() {
     idle.stop().await;
 
     let live = Service::start(&data, fast());
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut found = Value::Null;
-    while Instant::now() < deadline {
-        found = live.json("/api/diagnostics/telemetry").await;
-        if !found["attempts"].as_array().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let found = first_attempt(&live).await;
     assert_eq!(found["active"], true);
     let first = &found["attempts"][0];
     assert_eq!(first["signal"], "metrics");
@@ -281,15 +273,7 @@ async fn export_history_says_what_was_sent_and_what_was_refused() {
     save(&setup, json!({ "metrics_url": url })).await;
     setup.stop().await;
     let down = Service::start(&data, fast());
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut found = Value::Null;
-    while Instant::now() < deadline {
-        found = down.json("/api/diagnostics/telemetry").await;
-        if !found["attempts"].as_array().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let found = first_attempt(&down).await;
     assert_eq!(found["attempts"][0]["accepted"], false, "{found}");
     down.stop().await;
 }

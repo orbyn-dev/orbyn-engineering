@@ -20,7 +20,9 @@ import { threadPathOf, useExplorer } from "../../workspace";
  */
 export function useFileTabMenu(threadId: string, tab: string | null, close: () => void, closeKey?: string, repoName?: string): MenuItem[] | null {
   const target = tab ? parseFileTab(tab) : null;
-  const editors = useAsync("editors", (signal) => api.editors(signal));
+  const editors = useAsync("editors", (signal) => api.editors(signal), {
+    enabled: target?.kind === "thread" || target?.kind === "explorer",
+  });
   const preferred = useUi((state) => state.preferredEditor);
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd ?? "");
   const worktree = useExplorer((state) => (target?.kind === "explorer" ? state.worktrees[target.projectId]?.data?.worktrees.find((one) => one.id === target.worktreeId) : undefined));
@@ -29,7 +31,7 @@ export function useFileTabMenu(threadId: string, tab: string | null, close: () =
   const held = useEditorSessions((state) => (tab ? sessionOfTab(state.sessions, threadId, cwd, tab) : undefined));
   const closeItem: MenuItem = { label: "Close tab", icon: <X size={14} aria-hidden />, shortcut: closeKey, onSelect: close };
   if (!target) return null;
-  if (target.kind === "worktree" || target.kind === "issue") return [closeItem];
+  if (target.kind === "worktree" || target.kind === "issue" || target.kind === "attachment") return [closeItem];
   const relative = target.path;
   // A repository's worktree is `<task folder>/<name>` (docs/multi-repo.md), so once the panel has read that repository the
   // absolute path is known too. Its repo-relative path still goes to the outside editor with the `repo_id` of another

@@ -81,24 +81,32 @@ export function PullPageBody({
 }: PullPageBodyProps) {
   return (
     <>
-      <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
-        {pageOrder.map((entry) => (
-          <button
-            key={entry}
-            type="button"
-            role="tab"
-            id={`${tabsId}-${entry}`}
-            aria-controls={`${tabsId}-panel`}
-            aria-selected={tab === entry}
-            tabIndex={tab === entry ? 0 : -1}
-            onClick={() => setTab(entry)}
-          >
-            {PAGE_LABELS[entry]}
-            {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
-          </button>
-        ))}
+      <div className="pull-page-tabbar">
+        <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
+          {pageOrder.map((entry) => (
+            <button
+              key={entry}
+              type="button"
+              role="tab"
+              id={`${tabsId}-${entry}`}
+              aria-controls={`${tabsId}-panel`}
+              aria-selected={tab === entry}
+              tabIndex={tab === entry ? 0 : -1}
+              onClick={() => setTab(entry)}
+            >
+              {PAGE_LABELS[entry]}
+              {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
+            </button>
+          ))}
+        </div>
+        {additions !== null ? (
+          <span className="pull-tab-diff pull-tab-diff-end" aria-label={`${Number(additions)} additions, ${Number(deletions ?? 0)} deletions`}>
+            <span className="pull-tab-add">+{Number(additions)}</span>
+            <span className="pull-tab-del">−{Number(deletions ?? 0)}</span>
+          </span>
+        ) : null}
       </div>
-      <div className="pull-page-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
+      <div className="pull-page-body" data-tab={tab} role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
       {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && (runTask !== null || runPending)) ? (
         <div className="pull-cols">
           <div className="pull-main">
@@ -128,7 +136,7 @@ export function PullPageBody({
               {bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>}
               {description}
             </div>
-            {page && !repoId ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
+            {page && !repoId && runTask ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
             {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
             <ChangeBreakdownCard projectId={projectId} number={number} />
             {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? reloadDetailNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}

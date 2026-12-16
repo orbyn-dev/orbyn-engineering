@@ -1,8 +1,7 @@
-import { Loader2 } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice, engineHostApi, useKeyStorage, plain } from "../../enginehost";
@@ -65,11 +64,14 @@ const bannerOf = (name: string, choice: StorageChoice): { text: string; retry: b
 };
 
 function StateChip({ chip }: { chip: Chip }) {
-  return (
-    <span className={chip.tone === "plain" ? "set-pill dot" : `set-pill ${chip.tone}${chip.spin ? "" : " dot"}`}>
-      {chip.spin ? <Loader2 size={11} className="spin" aria-hidden /> : null}{chip.label}
-    </span>
-  );
+  const tone: StatusPillTone = chip.tone === "ok"
+    ? "done"
+    : chip.tone === "err"
+      ? "failed"
+      : chip.tone === "info"
+        ? (chip.spin ? "working" : "waiting")
+        : "idle";
+  return <StatusPill tone={tone} label={chip.label} />;
 }
 
 /** The one hidden field and its two buttons. The value is read once, on Save key, and the field is emptied at that moment. */
@@ -90,8 +92,8 @@ function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
   return (
     <Dialog title={title} busy={busy} onClose={onCancel}
       footer={<>
-        <Button disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button tone="primary" busy={busy} disabled={!filled} onClick={save}>Save key</Button>
+        <NativeButton disabled={busy} onClick={onCancel}>Cancel</NativeButton>
+        <NativeButton variant="primary" busy={busy} disabled={!filled} onClick={save}>Save key</NativeButton>
       </>}>
       <form onSubmit={submit} autoComplete="off" data-form-type="other">
         <p>{lead}</p>
@@ -189,9 +191,9 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
       {step === "ask" ? (
         <Dialog title={`Let Orbyn keep ${name}’s API key in your keychain?`} busy={busy !== null} onClose={close}
           footer={<>
-            <Button data-dialog-focus disabled={busy !== null} onClick={close}>Not now</Button>
-            <Button busy={busy === "declining"} disabled={busy !== null} onClick={() => void decline()}>Don’t store</Button>
-            <Button tone="primary" disabled={busy !== null} onClick={() => setStep("enter")}>Continue</Button>
+            <NativeButton data-dialog-focus disabled={busy !== null} onClick={close}>Not now</NativeButton>
+            <NativeButton busy={busy === "declining"} disabled={busy !== null} onClick={() => void decline()}>Don’t store</NativeButton>
+            <NativeButton variant="primary" disabled={busy !== null} onClick={() => setStep("enter")}>Continue</NativeButton>
           </>}>
           <p>Saved in your system keychain for {name} and never shown again. If declined, {name} uses its own sign-in. Removable anytime.</p>
           {error ? <p className="field-error" role="alert">{error}</p> : null}
@@ -210,15 +212,15 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
   const idle = busy === null;
   const actions = (variant: Variant): ReactNode => {
     if (!idle) return null;
-    if (row.choice === "opted_in_no_key") return <Button small tone="quiet" onClick={() => void removeOptIn()}>Remove opt-in</Button>;
+    if (row.choice === "opted_in_no_key") return <NativeButton size="sm" variant="ghost" onClick={() => void removeOptIn()}>Remove opt-in</NativeButton>;
     if (choice === "saved" || choice === "rejected" || choice === "remove_failed") {
       return <>
-        <Button small tone="quiet" onClick={() => setStep("replace")}>Replace…</Button>
-        {variant === "detail" ? <Button small tone="quiet" onClick={() => setStep("remove")}>Remove…</Button> : null}
+        <NativeButton size="sm" variant="ghost" onClick={() => setStep("replace")}>Replace…</NativeButton>
+        {variant === "detail" ? <NativeButton size="sm" variant="ghost" onClick={() => setStep("remove")}>Remove…</NativeButton> : null}
       </>;
     }
-    if (choice === "declined") return <Button small onClick={() => setStep("ask")}>Use keychain…</Button>;
-    if (choice === "not_asked") return <Button small onClick={() => setStep("ask")}>Choose…</Button>;
+    if (choice === "declined") return <NativeButton size="sm" onClick={() => setStep("ask")}>Use keychain…</NativeButton>;
+    if (choice === "not_asked") return <NativeButton size="sm" onClick={() => setStep("ask")}>Choose…</NativeButton>;
     return null;
   };
   // A refused replace leaves the saved key where it was: the row stays Saved, the banner says so, and Remove… stays.
@@ -230,7 +232,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
 }
 
 function Banner({ text, onRetry, busy, label = "Try again" }: { text: string; onRetry: (() => void) | null; busy: boolean; label?: string }) {
-  return <SettingsBanner tone="err" actions={onRetry ? <Button small busy={busy} onClick={onRetry}>{label}</Button> : undefined}>{text}</SettingsBanner>;
+  return <SettingsBanner tone="err" actions={onRetry ? <NativeButton size="sm" busy={busy} onClick={onRetry}>{label}</NativeButton> : undefined}>{text}</SettingsBanner>;
 }
 
 function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage): void }) {

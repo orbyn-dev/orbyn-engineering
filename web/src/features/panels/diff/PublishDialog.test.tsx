@@ -6,14 +6,19 @@ import { PublishDialog } from "./PublishDialog";
 
 afterEach(() => vi.restoreAllMocks());
 
+const HOST_LABELS: Record<string, string> = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps", forgejo: "Forgejo" };
 function setup(forge: string, accounts: string[] = []) {
   const status = { id: forge, name: forge, enabled: true, installed: true, signed_in: true, program: forge === "azure" ? "az" : "gt", accounts, version: null, problem: null } satisfies ForgeStatus;
   vi.spyOn(panels, "publicationHosts").mockResolvedValue([status]);
   const publish = vi.spyOn(panels.api, "publishProject").mockResolvedValue();
   render(<PublishDialog thread={{ project_id: "p" } as Thread} onClose={vi.fn()} />);
-  fill("Host", forge);
+  chooseHost(forge);
   fill("Repository name", "app");
   return publish;
+}
+function chooseHost(forge: string) {
+  fireEvent.click(screen.getByLabelText("Host"));
+  fireEvent.click(screen.getByRole("option", { name: HOST_LABELS[forge] ?? forge }));
 }
 function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -56,7 +61,7 @@ it("does not carry host fields or public visibility across providers", async () 
   fill("Organization URL", "https://dev.azure.com/org");
   fill("Project", "Docs");
   fireEvent.click(screen.getByLabelText("Allow publishing to a public project"));
-  fill("Host", "github");
+  chooseHost("github");
   fireEvent.click(submit());
   expect(publish).toHaveBeenCalledWith("p", { name: "app", private: true });
 });

@@ -16,7 +16,7 @@ mod lanes;
 pub(in crate::crew) mod publication;
 #[cfg(test)]
 pub(in crate::crew) use lanes::lane_locked;
-mod rules;
+pub(super) use orbyn_crew::review::rules;
 mod status;
 
 use orbyn_contracts::{CrewError, CrewId, CrewMember, CrewToken, ErrorCode, Thread};
@@ -53,8 +53,7 @@ pub(super) const MOST_FINDINGS: usize = 100;
 pub(super) const MOST_SECOND_FINDINGS: usize = 10;
 /// The lanes the merge queue is owed by default (`merge::owed_lanes`): the general code review, which the review tool calls "correctness", for
 /// medium and high diffs, and a security review for high ones. They are lane tokens like any other, written by slice 4b when the lead names them.
-pub const CODE_LANE: &str = "correctness";
-pub const SECURITY_LANE: &str = "security";
+pub use orbyn_crew::review::{CODE_LANE, SECURITY_LANE};
 
 /// The most fix briefs one reviewed task is sent, and the most rounds one lane runs on it. Past either a person decides.
 pub(super) const MOST_FIXES: usize = 3;

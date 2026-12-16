@@ -1,0 +1,64 @@
+/* The project rail can take a third of the window. Size the role editor by its own space. */
+.ch-root.ch-setup { container: setup / inline-size; }
+.ch-setup .ch-setup-fields {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 20px;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.ch-setup .ch-setup-table { container: roles / inline-size; }
+.ch-setup .ch-proposal-banner { flex: none; }
+.ch-setup .ch-crumbs span, .ch-setup .ch-banner-copy { overflow-wrap: anywhere; }
+
+@container roles (width < 788px) {
+  .ch-setup-table .ch-role-table { display: block; min-width: 0; }
+  .ch-role-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .ch-role-table tbody { display: block; }
+  .ch-role-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(136px, 2fr);
+    gap: 8px 16px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .ch-role-table tbody tr:last-child { border: 0; }
+  .ch-role-table tbody tr td {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .ch-role-table tbody tr td:nth-child(-n+2) { grid-column: 1 / -1; }
+  .ch-role-table tbody tr td[data-align] {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    min-height: 32px;
+  }
+  .ch-role-table td[data-field]::before {
+    content: attr(data-field);
+    color: var(--color-muted);
+    font-size: var(--text-meta);
+  }
+}
+
+@container roles (width < 420px) {
+  .ch-role-table tbody tr { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .ch-role-table tbody tr td[data-align] { min-height: 40px; }
+}
+
+@container setup (width < 620px) {
+  .ch-setup .ch-header { height: auto; padding-inline: 16px; }
+  .ch-setup .ch-body { padding: 16px; }
+  .ch-setup .ch-rule-row { grid-template-columns: minmax(0, 1fr); }
+  .ch-setup .ch-checks-wrap { justify-content: flex-start; }
+}

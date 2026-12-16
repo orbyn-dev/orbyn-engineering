@@ -2,10 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Project, Thread } from "../src/api/types";
 
 /**
- * Characterization of the sidebar's keyboard behaviour: the tree keys (treeKeys.ts), Quick jump
+ * Characterization of the sidebar's keyboard behaviour: the tree keys (treeKeys.ts), Search
  * (CommandPalette.tsx), the selection dismissal and the jump-number hints (sidebarHooks.ts).
- * The default mock scenario draws, top to bottom: the Working group head, its one running thread, the
- * orbyn-engineering-app folder with its threads, then the marketing-site folder.
+ * Running chats stay in their project folders. A settled chat supplies a collapsible group for keyboard tests.
  *
  * Rows are named by title, and the counts these tests assert are derived from the scenario's own data:
  * the drawn DOM order for the jump badges, and the mock's thread list for the search results. A fixture
@@ -62,14 +61,13 @@ test.describe("tree keys", () => {
     await page.keyboard.press("ArrowUp");
     await expect(second).toBeFocused();
 
-    // The Working group head is the first stop: ArrowUp there goes nowhere.
+    // ArrowUp on the first chat goes nowhere.
     const first = rows(page).first();
-    await expect(first).toHaveClass(/group-head/);
+    await expect(first).toHaveClass(/thread-row/);
     await first.focus();
     await page.keyboard.press("ArrowUp");
     await expect(first).toBeFocused();
 
-    // The last stop is the project that has no threads yet.
     const last = rows(page).last();
     await last.focus();
     await page.keyboard.press("ArrowDown");
@@ -78,7 +76,7 @@ test.describe("tree keys", () => {
 
   // Current behaviour, not necessarily desired: folder headers are not arrow-key stops.
   test("the arrows step over a project folder's header", async ({ page }) => {
-    const header = tree(page).locator("li.folder-head").first();
+    const header = tree(page).locator("li.folder-head:has(button.folder-toggle[aria-expanded=true])").nth(1);
     await expect(header).toBeVisible();
     // The stops around the header are the row drawn just before it and the folder's first thread; the header between them is not one.
     const before = header.locator("xpath=preceding::li[@data-thread-item][1]").locator("a.thread-row");
@@ -90,18 +88,29 @@ test.describe("tree keys", () => {
     await expect(after).toBeFocused();
   });
 
-  test("ArrowLeft collapses and ArrowRight expands a group head", async ({ page }) => {
-    const head = tree(page).locator("button.group-head", { hasText: "Working" });
+  const focusSettled = async (page: Page) => {
+    const response = await page.request.patch("/api/threads/t-tools", { data: { settled: true } });
+    expect(response.ok()).toBe(true);
+    await page.reload();
+    const head = tree(page).locator("button.group-head", { hasText: "Settled" });
     await head.focus();
-    await expect(head).toHaveAttribute("aria-expanded", "true");
-    await page.keyboard.press("ArrowRight");
-    await expect(head).toHaveAttribute("aria-expanded", "true");
-    await page.keyboard.press("ArrowLeft");
+    return head;
+  };
+
+  test("ArrowRight expands and ArrowLeft collapses a group head", async ({ page }) => {
+    const head = await focusSettled(page);
+    const chat = row(page, "Tool call states");
     await expect(head).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("ArrowLeft");
     await expect(head).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("ArrowRight");
     await expect(head).toHaveAttribute("aria-expanded", "true");
+    await expect(chat).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("ArrowLeft");
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(chat).toBeHidden();
     await expect(head).toBeFocused();
   });
 
@@ -127,7 +136,7 @@ test.describe("tree keys", () => {
   });
 
   test("F2 on a group head renames nothing", async ({ page }) => {
-    await tree(page).locator("button.group-head", { hasText: "Working" }).focus();
+    await focusSettled(page);
     await page.keyboard.press("F2");
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
@@ -166,10 +175,10 @@ test.describe("tree keys", () => {
 });
 
 test.describe("quick jump", () => {
-  const dialog = (page: Page) => page.getByRole("dialog", { name: "Command palette" });
+  const dialog = (page: Page) => page.getByRole("dialog", { name: "Search chats" });
   const field = (page: Page) => dialog(page).getByRole("combobox", { name: "Search" });
   const open = async (page: Page) => {
-    await page.getByRole("button", { name: /Quick jump/ }).click();
+    await page.getByRole("button", { name: "Search chats", exact: true }).click();
     await expect(dialog(page)).toBeVisible();
     await expect(field(page)).toBeFocused();
   };
@@ -178,7 +187,7 @@ test.describe("quick jump", () => {
     hits(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-active") === "true"));
   const activeAt = (page: Page) =>
     hits(page).evaluateAll((nodes) => nodes.findIndex((node) => node.getAttribute("data-active") === "true"));
-  /** Opens Quick jump, types a query, and checks the listed rows against the mock's own threads. */
+  /** Opens Search, types a query, and checks the listed rows against the mock's own threads. */
   const search = async (page: Page, query: string) => {
     const expected = await expectedHits(page, query);
     await open(page);
@@ -314,8 +323,7 @@ test.describe("jump-number hints", () => {
     expect(await badges(page)).toEqual(
       [...Array(shown)].map((_, at) => String(at + 1)).concat(Array(total - shown).fill("")),
     );
-    // The Working shelf is drawn above the project folders, so its running row leads.
-    await expect(threadRows(page).first()).toHaveAttribute("data-section", "working");
+    await expect(tree(page).locator('li[data-thread-item="t-tools-live"]')).toHaveAttribute("data-section", "active");
     await expect(threadRows(page).first()).toHaveAttribute("data-jump-hint", "1");
     await page.keyboard.up("ControlOrMeta");
     await expect(hinted(page)).toHaveCount(0);
@@ -345,4 +353,21 @@ test.describe("jump-number hints", () => {
     await expect(hinted(page)).toHaveCount(0);
     await page.keyboard.up("ControlOrMeta");
   });
+});
+
+test("keeps Search chats on the collapsed rail and returns from Archive to the original chat", async ({ page }) => {
+  const workspace = page.getByRole("navigation", { name: "Workspace" });
+  await expect(workspace).toHaveCSS("width", "260px");
+  await workspace.getByRole("link", { name: "Archived chats" }).click();
+  await expect(page).toHaveURL(/#\/archive$/);
+  await workspace.getByRole("link", { name: "Back to Chat" }).click();
+  await expect(page).toHaveURL(/#\/threads\/t-done$/);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
+  await expect(shortcuts).toHaveCSS("width", "48px");
+  const search = shortcuts.getByRole("button", { name: "Search chats" });
+  await search.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
 });

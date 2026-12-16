@@ -65,7 +65,8 @@ describe("Stack", () => {
     await waitFor(() => expect(toasts()).toEqual(["Stack updated"]));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
 
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Stack merge method" }), "rebase");
+    await userEvent.click(screen.getByRole("button", { name: "Stack merge method" }));
+    await userEvent.click(screen.getByRole("option", { name: "Rebase" }));
     await userEvent.click(screen.getByRole("button", { name: "Merge stack" }));
     expect(act).toHaveBeenLastCalledWith("p1", 4, "merge", "rebase");
   });

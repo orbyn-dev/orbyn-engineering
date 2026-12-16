@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PermissionDecision } from "../../../generated/PermissionDecision";
 import type { ToolsPermission } from "../../../generated/ToolsPermission";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { plain } from "../model";
 import { hasControl, NotVerified, ValueText, type PaneProps } from "./ToolsShared";
 
@@ -50,15 +50,14 @@ export function LocationPane({ state, busy, canWrite, onChange }: PaneProps) {
       <div className="dt-row">
         <div className="dt-row-label"><b>Place</b><small>Used by maps and location APIs on the device</small></div>
         {canWrite ? (
-          <select
+          <NativeSelect
             className="dt-select"
-            aria-label="Place"
+            ariaLabel="Place"
             value={place}
             disabled={busy}
-            onChange={(event) => choose(event.target.value)}
-          >
-            {places.map((one) => <option key={one} value={one}>{one}</option>)}
-          </select>
+            options={places.map((one) => ({ value: one, label: one }))}
+            onChange={choose}
+          />
         ) : <ValueText value={place} />}
       </div>
       <div className="dt-row">
@@ -82,9 +81,9 @@ export function LocationPane({ state, busy, canWrite, onChange }: PaneProps) {
               disabled={busy || place !== NONE}
               onChange={(event) => setLongitude(event.target.value)}
             />
-            <Button
-              small
-              tone="quiet"
+            <NativeButton
+              size="sm"
+              variant="ghost"
               disabled={busy || !canSet}
               onClick={() => {
                 if (lat === null || lng === null) return;
@@ -92,7 +91,7 @@ export function LocationPane({ state, busy, canWrite, onChange }: PaneProps) {
               }}
             >
               Set
-            </Button>
+            </NativeButton>
           </div>
         ) : <ValueText value={unknown ? null : `${location.latitude}, ${location.longitude}`} />}
       </div>

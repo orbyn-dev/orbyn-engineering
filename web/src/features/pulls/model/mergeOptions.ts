@@ -34,8 +34,8 @@ export function resetMergeOptions() {
  * read and write this one state, for the pull request being merged. It is plain page state: nothing is written anywhere
  * (the delete choice is remembered by whoever merges), and it resets when the pull request changes.
  */
-export function useMergeOptions(projectId: string, number: number) {
-  const key = `${projectId}#${number}`;
+export function useMergeOptions(projectId: string, number: number, repoId?: string) {
+  const key = JSON.stringify([projectId, repoId, number]);
   const held = useHeld();
   const mine = held.key === key;
   const auto = mine ? held.auto : false;

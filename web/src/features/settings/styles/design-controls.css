@@ -1,4 +1,4 @@
-/* Layout reads as a block heading above its cards. */
+/* A stacked setting reads as a block heading above its control. */
 .settings-page .setting-line-stacked {
   gap: 0;
   padding: 12px 0 0;
@@ -6,9 +6,6 @@
 }
 .settings-page .setting-line-stacked .setting-line-title {
   font-weight: 500;
-}
-.settings-page .setting-line-stacked .layout-cards {
-  padding: 6px 0 14px;
 }
 .settings-page .setting-line-stacked + .setting-line,
 .setting-group:has(.setting-line-stacked) + .setting-group:not(:has(> h2)) > .setting-list > .setting-line:first-child {
@@ -91,7 +88,7 @@
   position: absolute;
   z-index: 7;
   top: 56px;
-  left: calc(var(--settings-side-w, 224px) - 4px);
+  left: calc(var(--settings-side-w, 216px) - 4px);
   width: 340px;
   max-width: calc(100% - 16px);
   max-height: calc(100% - var(--titlebar-h) - 64px);
@@ -186,9 +183,42 @@
   gap: 6px;
   margin-top: 14px;
 }
+.set-card.set-preview {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border-top: 0;
+  border-bottom: 0;
+  background: var(--color-sunken);
+}
 .set-card.set-preview .mono {
   font-family: var(--font-mono);
   color: var(--color-textSoft);
+}
+.theme-preview-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 0 12px;
+}
+.setting-toggle-bare {
+  gap: 0;
+}
+.setting-toggle-bare .native-toggle-copy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.native-toggle-track[data-checked="mixed"] {
+  background: var(--color-sendIdle);
+}
+.native-toggle-track[data-checked="mixed"] .native-toggle-thumb {
+  transform: translateX(7px);
 }
 
 /* Titled groups take the one section-heading style (Components v30, type-scale-pages): 13/500 in ink, as Usage's sections. */

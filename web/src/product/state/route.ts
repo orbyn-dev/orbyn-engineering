@@ -96,12 +96,13 @@ export type Route =
       /** The escape, backtest run or lesson an `escape`, `report` or `lesson` page names. */
       id?: string;
     }
+  | { name: "archive" }
   | { name: "usage" }
   /** The Welcome page: open or clone a project, connect a tracker, pick the engine, go back to a project. */
   | { name: "welcome" }
-  | { name: "skills"; skill?: string }
+  | { name: "skills"; skill?: string; projectId?: string }
   | { name: "tasks"; task?: string; edit?: boolean }
-  | { name: "memory" }
+  | { name: "memory"; projectId?: string }
   | { name: "gate" }
   | { name: "inspect" }
   | { name: "security-review"; reportId?: string; findingId?: string }
@@ -201,12 +202,15 @@ export function routeHref(route: Route): string {
       return `#/projects/${enc(route.projectId)}`;
     case "trust":
       return `#/trust/${enc(route.projectId)}${route.threadId ? `/${enc(route.threadId)}` : ""}`;
+    case "archive":
+      return "#/archive";
     case "usage":
       return "#/usage";
     case "welcome":
       return "#/welcome";
     case "skills":
-      return route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`;
+      return (route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`) +
+        (route.projectId ? `?project=${enc(route.projectId)}` : "");
     case "tasks": {
       const params = new URLSearchParams();
       if (route.task !== undefined) {
@@ -216,7 +220,7 @@ export function routeHref(route: Route): string {
       return params.size ? `#/tasks?${params}` : "#/tasks";
     }
     case "memory":
-      return "#/memory";
+      return route.projectId ? `#/memory?project=${enc(route.projectId)}` : "#/memory";
     case "gate":
       return "#/gate";
     case "inspect":
@@ -261,6 +265,10 @@ export function routeHref(route: Route): string {
     case "issues":
       return route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? `#/issues/${enc(route.tracker)}/${enc(route.scope)}/${enc(route.key)}` : "#/issues";
     case "settings": {
+      if (route.section === "archive") return "#/archive";
+      if (route.section === "tasks" && route.task !== undefined) {
+        return routeHref({ name: "tasks", task: route.task, edit: route.edit });
+      }
       const base = route.section ? `#/settings/${route.section}` : "#/settings";
       const path = route.section === "crew" && route.crewPage ? `${base}/${CREW_PAGE_PATH[route.crewPage]}`
         : route.section && route.sub && SETTINGS_SUBPAGES.get(route.section)?.includes(route.sub) ? `${base}/${route.sub}`
@@ -345,16 +353,18 @@ export function parseRoute(hash: string): Route {
       return first ? { name: "project", projectId: first } : { name: "home" };
     case "trust":
       return first ? { name: "trust", projectId: first, threadId: second ?? null } : { name: "home" };
+    case "archive":
+      return { name: "archive" };
     case "usage":
       return { name: "usage" };
     case "welcome":
       return { name: "welcome" };
     case "skills":
-      return first ? { name: "skills", skill: first } : { name: "skills" };
+      return { name: "skills", ...(first ? { skill: first } : {}), ...(params.get("project") ? { projectId: params.get("project")! } : {}) };
     case "tasks":
       return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
     case "memory":
-      return { name: "memory" };
+      return { name: "memory", ...(params.get("project") ? { projectId: params.get("project")! } : {}) };
     case "gate":
     case "review-gate":
       return { name: "gate" };
@@ -409,13 +419,18 @@ export function parseRoute(hash: string): Route {
     case "issues":
       return first && second && third ? { name: "issues", tracker: first, scope: second, key: third } : { name: "issues" };
     case "settings": {
+      if (first === "archive") return { name: "archive" };
+      if (first === "tasks" && params.has("task")) {
+        return { name: "tasks", task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) };
+      }
       // Presence matters: stale and empty IDs remain explicit instead of widening scope.
       const selection: ProjectSettingsSelection | undefined = params.has("checkout")
         ? { kind: "checkout", group_key: params.get("project") ?? "", project_id: params.get("checkout") ?? "" }
         : params.has("project") ? { kind: "project_group", group_key: params.get("project") ?? "" } : undefined;
-      const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
+      const movedSidebar = first === "labs" && second === "multiline-rows";
+      const section = movedSidebar ? "appearance" : SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
       const sub = section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
-      const row = section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
+      const row = movedSidebar ? "wrap-titles" : section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,
@@ -490,6 +505,7 @@ export function goToHash(hash: string): void {
  * nothing under it) swaps the entry for the page instead, so closing never leaves an entry to back out of.
  */
 export function closeSettings(underneath: Route): void {
+  if (deferNavigation(() => closeSettings(underneath))) return;
   if (holdsSettingsEntry(window.history.state)) window.history.back();
   else redirect(underneath);
 }

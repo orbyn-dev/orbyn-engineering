@@ -94,7 +94,7 @@ Errors: `400 invalid_input` when `days` is not 30, 60 or 90; `404 not_found` whi
 
 ## Answers to the four open questions
 
-The service answers them from records it already keeps (`crates/orbyn-core/src/crew/dashboard.rs`); none needed a new table or column.
+The service answers them from records it already keeps (`crates/orbyn-core/src/crew/ops/dashboard/mod.rs`); none needed a new table or column.
 
 1. **"Needed nothing from the person"** is: no row in the approval ledger for the task of the kinds `held`, `approved_once`, `denied_by_person`,
    `dismissed_by_person` or `hold_used`; no engine question asked and answered after the task's brief on its lead or worker thread (one `EXISTS` scoped to
@@ -114,8 +114,8 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
 
 ## As built (service)
 
-- Route: `GET /api/crew/dashboard` in `crates/orbynd/src/routes/crew/crew.rs`, listed in `crates/orbynd/tests/routes.json`. Read: `Core::crew_dashboard`
-  in `crates/orbyn-core/src/crew/dashboard.rs`. Types: `crates/orbyn-contracts/src/crew_dashboard.rs` (`CrewDashboard` and its rows).
+- Route: `GET /api/crew/dashboard` in `crates/orbynd/src/routes/crew/handlers/autopilot.rs`, listed in `crates/orbynd/tests/routes.json`. Read: `Core::crew_dashboard`
+  in `crates/orbyn-core/src/crew/ops/dashboard/mod.rs`. Types: `crates/orbyn-contracts/src/crew/runtime/crew_dashboard.rs` (`CrewDashboard` and its rows).
 - The project menu's counts: `GET /api/crew/dashboard/projects`, read by `Core::crew_dashboard_projects` and counted by one query
   (`Store::crew_merge_counts_since`, grouped by the lead thread's project and bounded to the window in SQL), over the service's own
   project list (`Store::list_projects`, at most 200 rows, `truncated` when it is cut). Types: `CrewDashboardProjects` and
@@ -137,12 +137,12 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
 - KC3 (the live row): `live` is read after the window and is not narrowed by it, unlike every figure in the answer. `needs_you` comes
   from the one needs-you field (`Core::crew_needs_you`) narrowed to this repository, so a device-local dismissal hides the item here
   and in the Inbox together; the same field, not a second rule and not a count that must equal the Inbox's. `working` is the one `working` function
-  (`crates/orbyn-core/src/crew/working.rs`) over this repository's tasks, with the latest fix of a finished task as the only work that outlives
+  (`crates/orbyn-crew/src/routing/working.rs`) over this repository's tasks, with the latest fix of a finished task as the only work that outlives
   the task's state. It reads at most 500 workers, which `truncated` reports, and it writes nothing. `needed` counts a `tripwire` ledger row as
   `other`: a task the trip wire stopped and a person then merged by hand did not need nothing. Tests: the `working` truth table,
   `crew::tests::dashboard`'s `the_live_row_reads_the_one_needs_you_field_and_the_one_working_function`, and `crew::tests::background_review`'s
   `what_waits_elsewhere_is_the_one_needs_you_field` for the Review queue's share of the same field.
-- Tests: `crates/orbyn-core/src/crew/tests/dashboard.rs` (window, project, weeks, offsets, question scoping, answer-key and person-pattern scrubbing,
+- Tests: `crates/orbyn-core/src/crew/tests/flow/dashboard.rs` (window, project, weeks, offsets, question scoping, answer-key and person-pattern scrubbing,
   cost units, reverts and certainty, checks, cycle, truncation, refusals, and that the read writes nothing), unit tests beside the read, and
   `crates/orbynd/src/routes/crew/crew_dashboard_tests.rs` (gate, local-only, token, request shape, not-found, unreadable history, and the empty answer).
 

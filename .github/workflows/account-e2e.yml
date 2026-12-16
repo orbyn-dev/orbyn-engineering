@@ -1,7 +1,7 @@
 name: Account end-to-end
 # Runs the two-device account test (crates/orbyn-core/src/account/tests/e2e_engine.rs) against the
 # Engine's own local stack (docs/account.md, "Testing"). The stack is the public Engine repository at
-# the tag the app pins, started with its scripts/local.sh: Docker only, no secrets, no private access.
+# the pinned revision or the legacy approval fixture, started with its scripts/local.sh: Docker only, no secrets, no private access.
 # Not a required check and not part of ci.yml: nothing in branch protection waits for it, and it runs
 # only when the account code, the Engine pin or this file changes, or by hand.
 on:
@@ -21,25 +21,33 @@ concurrency:
 
 jobs:
   e2e:
-    name: Account end-to-end (Engine stack)
+    name: Account end-to-end (${{ matrix.fixture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [current, legacy]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The tag comes from the manifest, so a bump of the pin is the only edit and the job follows it.
+      # The legacy stack keeps the original pending-device and encrypted merge tests intact.
       - name: Read the Engine pin
         id: pin
         shell: bash
         run: |
-          tag="$(sed -n 's|^orbyn-device-client = .*tag = "\(engine-v[0-9][0-9.]*\)".*|\1|p' crates/orbyn-core/Cargo.toml)"
-          [ -n "$tag" ] || { echo "no engine-v tag for orbyn-device-client in crates/orbyn-core/Cargo.toml" >&2; exit 1; }
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          revision="$(python3 -c 'import tomllib; print(tomllib.load(open("crates/orbyn-core/Cargo.toml", "rb"))["dependencies"]["orbyn-device-client"]["rev"])')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          grep -Fxq "source = \"git+https://github.com/orbyn-dev/orbyn-engine?rev=$revision#$revision\"" Cargo.lock
+          if [[ "${{ matrix.fixture }}" == legacy ]]; then
+            revision=db006e3bdf4e5dc411af1464665f63c8679172ce
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: orbyn-dev/orbyn-engine
-          ref: ${{ steps.pin.outputs.tag }}
+          ref: ${{ steps.pin.outputs.revision }}
           path: orbyn-engine
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -58,11 +66,16 @@ jobs:
           done
           echo "the Engine did not answer /health within two minutes" >&2
           exit 1
-      - name: Two-device test
+      - name: Verify device enrollment and encrypted sync
         env:
           ORBYN_E2E_REQUIRE_ENGINE: "1"
           ORBYN_E2E_ENGINE_REPO: ${{ github.workspace }}/orbyn-engine
-        run: cargo test -p orbyn-core --features engine-client account::tests::e2e_engine
+        run: |
+          if [[ "${{ matrix.fixture }}" == legacy ]]; then
+            cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine -- --skip account::tests::e2e_engine::compute
+          else
+            cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine::compute
+          fi
       # The server log only: the worker log holds the throwaway email codes.
       - name: Engine server log
         if: failure()

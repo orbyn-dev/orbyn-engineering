@@ -58,17 +58,20 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
         .await
         .unwrap();
     let (builder_task, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation(&channel.id, &profile, &profile.roster[0], "work", vec![], 0)
         .unwrap();
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .try_acquire(&channel.id, "builder", 4)
         .unwrap();
     let executing = core
-        .crew_bot_drain
+        .crew
+        .bot_drain
         .grant_execution(&channel.id, "builder")
         .unwrap();
-    core.crew_channels.sync_bot_executing(
+    core.crew.channels.sync_bot_executing(
         &channel.id,
         "builder",
         &executing,
@@ -103,7 +106,8 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
     assert!(
         DirectCaller::authenticated(&core, &binding, &channel.id, &profile, "review").is_none()
     );
-    core.crew_channel_runs
+    core.crew
+        .channel_runs
         .lock()
         .unwrap()
         .active_by_child
@@ -164,7 +168,7 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
     assert_eq!(receipt.task_id, task);
     assert_eq!(receipt.sender_bot_id, "builder");
     assert_eq!(receipt.recipient_bot_id, "review");
-    let queued = core.crew_bot_drain.queued_items(&channel.id, "review");
+    let queued = core.crew.bot_drain.queued_items(&channel.id, "review");
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].task_id, task);
     assert_eq!(queued[0].batch_run_id.as_ref(), Some(&binding.scope.run_id));
@@ -175,7 +179,7 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
         }
     );
     {
-        let registry = core.crew_channel_runs.lock().unwrap();
+        let registry = core.crew.channel_runs.lock().unwrap();
         assert_eq!(
             registry.helper_caller_by_task.get(task),
             Some(&binding.scope.thread_id)

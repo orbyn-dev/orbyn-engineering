@@ -33,7 +33,6 @@ pub fn routes() -> Router<AppState> {
 
 const BATCH: u32 = 500;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
-const ENVIRONMENT_POLL: Duration = Duration::from_millis(750);
 /// The actor recorded for decisions arriving through the AG-UI endpoint.
 const AGUI_ACTOR: &str = "agui-client";
 
@@ -153,26 +152,25 @@ pub async fn update_events(
 pub(super) fn environment_stream(
     core: Arc<Core>,
 ) -> impl Stream<Item = orbyn_contracts::EnvironmentTheme> {
-    stream::unfold(None, move |last| {
-        let core = core.clone();
-        async move {
+    let rx = core.subscribe_environment_theme();
+    stream::unfold(
+        (rx, None::<orbyn_contracts::EnvironmentTheme>, true),
+        |(mut rx, mut last, mut first)| async move {
             loop {
-                let current = match core.environment_theme() {
-                    Ok(current) => current,
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read the environment theme");
-                        None
-                    }
-                };
+                if !first {
+                    rx.changed().await.ok()?;
+                }
+                first = false;
+                let current = rx.borrow_and_update().clone();
                 if let Some(theme) = current
                     && last.as_ref() != Some(&theme)
                 {
-                    return Some((theme.clone(), Some(theme)));
+                    last = Some(theme.clone());
+                    return Some((theme, (rx, last, false)));
                 }
-                tokio::time::sleep(ENVIRONMENT_POLL).await;
             }
-        }
-    })
+        },
+    )
 }
 
 /// `GET /api/environment/events`: the published theme, then each change. A viewer
@@ -295,7 +293,6 @@ impl Projection {
                     }));
                 }
             }
-            // They carry the person's typed prompt text, which an external run never sees.
             // They carry the person's typed prompt text, which an external run never sees.
             AgUiEvent::Custom { name, .. } if name == "steer.failed" || name == "steer.state" => {}
             other => self.forward(other),
@@ -571,6 +568,9 @@ mod tests {
 
         let state = crate::http::AppState {
             core,
+            claude_auth: Arc::new(
+                orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+            ),
             access: Arc::new(crate::Access::new("token", vec![], None)),
             remote: false,
             ui_dir: None,
@@ -578,15 +578,12 @@ mod tests {
         };
         let app = routes().with_state(state);
         let served = super::super::fixture::Server::start(app, folder);
-        let mut response = reqwest::Client::new()
-            .get(format!(
-                "http://127.0.0.1:{}/api/threads/{}/events?after=99",
-                served.port(),
-                thread.id
-            ))
-            .send()
-            .await
-            .unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/api/threads/{}/events?after=99",
+            served.port(),
+            thread.id
+        );
+        let mut response = reqwest::Client::new().get(url).send().await.unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::OK);
         let chunk = tokio::time::timeout(Duration::from_secs(2), response.chunk())
             .await
@@ -594,13 +591,7 @@ mod tests {
             .expect("chunk is ok")
             .expect("stream yields bytes");
         let text = String::from_utf8(chunk.to_vec()).unwrap();
-        assert!(
-            text.contains("event: resync"),
-            "expected resync event: {text}"
-        );
-        assert!(
-            text.contains("cursor_ahead"),
-            "expected cursor_ahead: {text}"
-        );
+        assert!(text.contains("event: resync"), "resync: {text}");
+        assert!(text.contains("cursor_ahead"), "cursor_ahead: {text}");
     }
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearShellFolder, folderInRoot, hearShellFolder, parseOsc7, setShellFolder, shellFolderOf, subscribeShellFolder } from "./shellFolder";
 

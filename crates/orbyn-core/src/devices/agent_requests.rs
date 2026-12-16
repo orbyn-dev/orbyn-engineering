@@ -12,8 +12,8 @@ use orbyn_contracts::{
 };
 use serde_json::Value;
 
-use super::DEVICE_NOT_FOUND_MESSAGE;
 use crate::app::Core;
+use crate::devices::DEVICE_NOT_FOUND_MESSAGE;
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::{
     DeviceAsk, DeviceDecision, DeviceFacts, DeviceOpened, RunScope,

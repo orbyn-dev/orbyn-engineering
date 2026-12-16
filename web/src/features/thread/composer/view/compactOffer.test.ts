@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { LONG_PROMPT_CACHE_MS, PROMPT_CACHE_MS, offerCompact, promptCacheMs } from "./compactOffer";
 

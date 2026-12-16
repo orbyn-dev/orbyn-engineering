@@ -248,7 +248,7 @@ impl Core {
         commit: &str,
     ) -> Result<wire::CrewPinnedRefView> {
         let root = self.pin_root(project_id)?;
-        let _one_at_a_time = self.crew_starts.lock().await;
+        let _one_at_a_time = self.crew.starts.lock().await;
         let pin = match read_pinned(&root).await {
             Pinned::Read(pin, _) => pin,
             Pinned::Absent => {
@@ -275,7 +275,7 @@ impl Core {
     /// checkout has then, or HEAD alone when it has none.
     pub async fn crew_reset_pinned_ref(&self, project_id: &str) -> Result<wire::CrewPinnedRefView> {
         self.pin_root(project_id)?;
-        let _one_at_a_time = self.crew_starts.lock().await;
+        let _one_at_a_time = self.crew.starts.lock().await;
         self.store.reset_crew_pinned_ref(project_id, "user")?;
         drop(_one_at_a_time);
         self.crew_pinned_ref_view(project_id).await

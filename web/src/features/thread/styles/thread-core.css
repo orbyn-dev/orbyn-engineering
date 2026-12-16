@@ -63,15 +63,22 @@
   max-width: 100%;
   height: var(--topbar-h);
   min-height: var(--topbar-h);
-  /* Balance the 1px bottom border so controls share the .titlebar's 22px centre line. */
-  padding: 1px 12px 0 20px;
-  border-bottom: 1px solid var(--color-border);
+  /* Paint the divider inside the bar so overflow clipping keeps all 44px of touch targets. */
+  padding: 0 12px 0 20px;
+  box-shadow: inset 0 -1px var(--color-border);
   flex-wrap: nowrap;
   gap: 10px;
   overflow: hidden;
 }
 .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .thread-main > .topbar {
   padding-right: max(12px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+}
+:root:not([data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .thread-layout:has(> .context[data-mode="docked"]:not([data-closing])) > .thread-main > .topbar {
+  padding-right: 12px;
+}
+.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar {
+  padding-left: 12px;
+  padding-right: 12px;
 }
 .thread-main > .topbar .crumbs {
   align-items: center;
@@ -95,6 +102,9 @@
   line-height: 1.3;
 }
 .topbar-project {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+  max-width: min(20ch, 28%);
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -196,9 +206,10 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: calc(var(--reading-w) + var(--details-reserve, 0px) + 32px);
+  --chat-inset: clamp(16px, 4cqi, 36px);
+  max-width: calc(var(--reading-w) + var(--details-reserve, 0px) + 2 * var(--chat-inset));
   margin: 0 auto;
-  padding: 24px calc(var(--details-reserve, 0px) + 16px) 24px 16px;
+  padding: 32px calc(var(--details-reserve, 0px) + var(--chat-inset)) 20px var(--chat-inset);
 }
 .item[data-revealed] {
   border-radius: var(--radius-md);
@@ -211,8 +222,12 @@
 .transcript-wrap .jump {
   flex: none;
   align-self: center;
-  margin-block: 4px;
+  margin-block: 6px 10px;
+  height: auto;
   min-height: 32px;
+  max-width: calc(100% - 24px);
+  line-height: 1.35;
+  white-space: normal;
   padding-inline: 12px;
   border-radius: var(--radius-pill);
   background: var(--color-raised);
@@ -266,11 +281,14 @@
   align-items: flex-end;
 }
 .msg-bubble {
-  max-width: 80%;
-  padding: 10px 14px;
+  max-width: min(84%, 62ch);
+  padding: 10px 16px;
+  font-size: var(--chat-size, 16px);
   border: 0;
-  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
+  border-radius: var(--radius-20);
   background: var(--color-message);
+  color: var(--color-text);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -318,27 +336,14 @@
 .sent-path span {
   font-family: var(--font-mono);
 }
-.sent-files-error {
-  max-width: 80%;
-  margin-top: 4px;
-  color: var(--color-danger);
-  font-size: var(--text-meta);
-}
-.sent-preview-text {
-  max-height: 60vh;
-  margin: 0;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-}
 .msg-assistant {
   position: relative;
   min-width: 0;
-  padding: 0 4px;
-  color: var(--color-textSoft);
-  line-height: 1.7;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  line-height: 1.6;
 }
 .item-work + .item-message .msg-assistant {
   margin-top: 2px;
@@ -467,3 +472,28 @@
   background: var(--color-primary);
   border-radius: 2px;
 }
+
+.thread-main .msg-assistant > .md { line-height: 1.6; }
+.thread-main .run-status-detail { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-panel-motion="off"]) .thread-main [data-enter-reply] {
+    animation: chat-reply-enter 120ms var(--m-out);
+  }
+}
+@keyframes chat-reply-enter {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.live-work { font-size: var(--text-small); color: var(--color-muted); }
+.live-work > summary {
+  list-style: none;
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  padding: 4px 8px 4px 0;
+}
+.live-work > summary::-webkit-details-marker { display: none; }
+.live-work > summary:hover { background: var(--color-rowHover); }
+.live-work[open] > summary > svg { transform: rotate(90deg); }
+.live-work > :not(summary) { margin: 4px 0 8px 0; overflow-wrap: anywhere; }

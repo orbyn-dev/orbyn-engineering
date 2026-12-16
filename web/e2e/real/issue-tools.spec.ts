@@ -136,6 +136,8 @@ test("the read tools list and read the tracker's issues, and an unknown key is t
   expect(missing).not.toContain("Retry the queue");
 });
 
+const attributed = (body: string) => body + "\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
+
 test("a supervised write waits for approval, then create, comment and both closed states reach the tracker", async () => {
   const thread = await newThread("Issue writes");
   const title = "The queue loses a job on restart";
@@ -155,12 +157,12 @@ test("a supervised write waits for approval, then create, comment and both close
   // Once the thread may act: one REST create carries the contract's fields, and the answer is the new issue.
   await service.api("PATCH", `/api/threads/${thread}`, { permission_mode: "full_access" });
   const made = answered<ToolIssue & { body: string; note: string }>(await run(thread, "orbyn_issue_create", create));
-  expect(made).toMatchObject({ title, body, labels: ["bug"], note: NOTE });
+  expect(made).toMatchObject({ title, body: attributed(body), labels: ["bug"], note: NOTE });
   expect(made.url).toBe(`https://github.com/o/r/issues/${made.key}`);
   expect(ghCalls("api", "-X", "POST", "repos/o/r/issues", "--input", "-")).toHaveLength(1);
-  expect(forge().creates?.at(-1)).toEqual({ title, body, labels: ["bug"], assignees: ["ada"] });
+  expect(forge().creates?.at(-1)).toEqual({ title, body: attributed(body), labels: ["bug"], assignees: ["ada"] });
   const stored = await service.api<StoredIssue>("GET", `/api/issues/item?tracker=github&scope=o%2Fr&key=${made.key}`);
-  expect(stored).toMatchObject({ title, body, labels: [{ name: "bug" }] });
+  expect(stored).toMatchObject({ title, body: attributed(body), labels: [{ name: "bug" }] });
   expect(stored.assignees.map((who) => who.login)).toEqual(["ada"]);
 
   // One comment write, and the detail read carries the comment the stand-in stored.
@@ -232,7 +234,7 @@ test("create, comment and set_state each wait for one approval decided through t
   const made = answered<ToolIssue>(await runDecided(thread, "orbyn_issue_create", { title, body: "approved once" }, true));
   expect(made.title).toBe(title);
   expect(writes()).toHaveLength(base + 1);
-  expect(forge().creates?.at(-1)).toMatchObject({ title, body: "approved once" });
+  expect(forge().creates?.at(-1)).toMatchObject({ title, body: attributed("approved once") });
 
   const comment = "Approved comment.";
   const commented = answered<StoredComment>(await runDecided(thread, "orbyn_issue_comment", { key: "12", body: comment }, true));

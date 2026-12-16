@@ -24,7 +24,8 @@ impl Core {
     ) {
         let active = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child.remove(child_thread_id)
@@ -53,7 +54,8 @@ impl Core {
             .filter(|text| !text.is_empty());
 
         let proof = self
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .goal_proofs
@@ -90,13 +92,21 @@ impl Core {
             } else {
                 ("Stopped".to_owned(), run_error)
             };
-            let _ = self.crew_channels.pause_bot_task(
+            let _ = self.crew.channels.pause_bot_task(
                 &active.parent_thread_id,
                 &active.bot_id,
                 &active.task_id,
                 status_label,
                 summary_text.clone(),
                 err.clone(),
+            );
+            self.sync_session_plan_step_status(
+                &active.parent_thread_id,
+                &active.task_id,
+                &active.bot_id,
+                "cancelled",
+                None,
+                goal_step,
             );
             let outcome_target = self.resolve_bot_outcome_target(
                 &active.parent_thread_id,
@@ -149,10 +159,11 @@ impl Core {
         let (snap, status_label, mut wake_status, summary, error, succeeded) = match run_state {
             RunState::Completed => {
                 let snap = self
-                    .crew_bot_drain
+                    .crew
+                    .bot_drain
                     .complete_turn(&active.parent_thread_id, &active.bot_id)
                     .or_else(|_| {
-                        self.crew_bot_drain.settle_interrupted_turn(
+                        self.crew.bot_drain.settle_interrupted_turn(
                             &active.parent_thread_id,
                             &active.bot_id,
                             false,
@@ -171,10 +182,11 @@ impl Core {
             }
             RunState::Failed => {
                 let snap = self
-                    .crew_bot_drain
+                    .crew
+                    .bot_drain
                     .fail_turn(&active.parent_thread_id, &active.bot_id)
                     .or_else(|_| {
-                        self.crew_bot_drain.settle_interrupted_turn(
+                        self.crew.bot_drain.settle_interrupted_turn(
                             &active.parent_thread_id,
                             &active.bot_id,
                             true,
@@ -208,12 +220,13 @@ impl Core {
             && !goal_step
             && active.role == CrewBotRole::Reviewer
             && self
-                .crew_channels
+                .crew
+                .channels
                 .thread_bots(&active.parent_thread_id)
                 .state
                 == ThreadChannelState::Reviewing;
         if let Some(snap) = snap.as_ref() {
-            self.crew_channels.sync_bot_finished(
+            self.crew.channels.sync_bot_finished(
                 &active.parent_thread_id,
                 &active.bot_id,
                 snap,
@@ -243,7 +256,7 @@ impl Core {
         let mut review_gate_meta = None;
         if succeeded && !goal_step {
             if is_builder {
-                let _ = self.crew_channels.report_builder_task(
+                let _ = self.crew.channels.report_builder_task(
                     &active.parent_thread_id,
                     &active.task_id,
                     child_thread_id,
@@ -275,14 +288,15 @@ impl Core {
                     }
                 }
                 if matches!(&review_gate_meta, Some(ReviewGateMeta::Unverified { .. }))
-                    && let Some((id, _)) = self.crew_channels.review_scope(&active.parent_thread_id)
+                    && let Some((id, _)) = self.crew.channels.review_scope(&active.parent_thread_id)
                 {
-                    self.crew_channels
+                    self.crew
+                        .channels
                         .settle_unverified(&active.parent_thread_id, &id);
                 }
             } else if reviewing
                 && let Some((id, builders)) =
-                    self.crew_channels.review_scope(&active.parent_thread_id)
+                    self.crew.channels.review_scope(&active.parent_thread_id)
             {
                 let verdict = tokio::time::timeout(
                     Duration::from_secs(15),
@@ -298,7 +312,8 @@ impl Core {
                 match verdict {
                     Ok(note) => review_gate_meta = Some(ReviewGateMeta::Decision(note)),
                     Err(reason) => {
-                        self.crew_channels
+                        self.crew
+                            .channels
                             .settle_unverified(&active.parent_thread_id, &id);
                         // Unknown result statuses are rendered as Done by existing clients.
                         wake_status = "Failed".into();
@@ -310,13 +325,15 @@ impl Core {
                 }
             }
         } else if !succeeded {
-            self.crew_channels
+            self.crew
+                .channels
                 .mark_task_failed(&active.parent_thread_id, &active.task_id);
             if !goal_step
                 && (active.role == CrewBotRole::Builder || active.worktree_isolated)
                 && !is_read_only_bot_role(active.role)
                 && self
-                    .crew_channels
+                    .crew
+                    .channels
                     .review_scope(&active.parent_thread_id)
                     .is_some()
             {
@@ -330,7 +347,7 @@ impl Core {
 
         let review_notice = review_gate_meta.as_ref().map(|meta| meta.note().to_owned());
         if reviewing {
-            self.crew_channels.sync_review_finished(
+            self.crew.channels.sync_review_finished(
                 &active.parent_thread_id,
                 &active.bot_id,
                 &wake_status,
@@ -338,6 +355,19 @@ impl Core {
             );
         }
 
+        let plan_status = if wake_status == "Done" {
+            "completed"
+        } else {
+            "failed"
+        };
+        self.sync_session_plan_step_status(
+            &active.parent_thread_id,
+            &active.task_id,
+            &active.bot_id,
+            plan_status,
+            summary.as_deref(),
+            goal_step,
+        );
         self.post_bot_outcome_to_parent(
             &outcome_target,
             &active.bot_id,

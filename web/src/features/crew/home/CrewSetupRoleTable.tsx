@@ -1,8 +1,8 @@
 import type { JSX } from "react";
 import type { EngineModels, ModelInfo } from "../../../api/types";
-import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
+import "../settings/crewSettings.css";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -16,10 +16,10 @@ import {
   defaultEffortForModel,
   effortOptionsForModel,
   isDefaultCrewModel,
-  modelOptionsForProvider,
   type CrewEffort,
   type CrewRoleConfig,
 } from "./crewProfileStore";
+import { CrewModelPicker } from "./picker/CrewModelPicker";
 
 export interface CrewSetupRoleTableProps {
   roles: readonly CrewRoleConfig[];
@@ -27,7 +27,6 @@ export interface CrewSetupRoleTableProps {
   byEngine: Record<string, EngineModels>;
   animated: boolean;
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
-  onProviderChange: (role: CrewRoleConfig, provider: string) => void;
   onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
   onRemoveRole: (id: string) => void;
 }
@@ -38,7 +37,6 @@ export function CrewSetupRoleTable({
   byEngine,
   animated,
   liveModelsFor,
-  onProviderChange,
   onUpdateRole,
   onRemoveRole,
 }: CrewSetupRoleTableProps): JSX.Element {
@@ -65,11 +63,6 @@ export function CrewSetupRoleTable({
           const isCore = isCoreRoleId(role.id);
           const canIsolate = isWriterBotRole(role.role);
           const engineEntry = byEngine[toWireProvider(role.provider)];
-          const modelOptions = modelOptionsForProvider(
-            role.provider,
-            role.model,
-            liveModelsFor(role.provider),
-          );
           const selectedModel = isDefaultCrewModel(role.model)
             ? DEFAULT_CREW_MODEL
             : role.model.trim();
@@ -85,7 +78,7 @@ export function CrewSetupRoleTable({
               <td>
                 <div className="ch-role-cell">
                   <BotFace
-                    role={toCanonicalBotRole(role.role)}
+                    role={toCanonicalBotRole(role.role)} phaseSeed={role.id}
                     state="idle"
                     size={28}
                     halo
@@ -102,130 +95,97 @@ export function CrewSetupRoleTable({
                       }
                     />
                     {!isCore ? (
-                      <select
+                      <NativeSelect
                         className="ch-role-type-select"
-                        aria-label={`Role type for ${roleLabel}`}
+                        ariaLabel={`Role type for ${roleLabel}`}
+                        options={
+                          role.role === "chief"
+                            ? [{ value: "chief", label: "Chief of Staff" }, ...CUSTOM_BOT_ROLE_OPTIONS]
+                            : CUSTOM_BOT_ROLE_OPTIONS
+                        }
                         value={role.role}
-                        onChange={(event) =>
+                        onChange={(value) =>
                           onUpdateRole(
                             role.id,
-                            roleTypeUpdatePatch(role, event.target.value as CustomBotRole),
+                            roleTypeUpdatePatch(role, value as CustomBotRole),
                           )
                         }
-                      >
-                        {role.role === "chief" ? (
-                          <option value="chief">Chief of Staff</option>
-                        ) : null}
-                        {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     ) : null}
                   </div>
                 </div>
               </td>
               <td>{role.responsibility}</td>
-              <td>
-                <div className="ch-model-combo">
-                  <span className="ch-provider-picker">
-                    <ProviderLogo provider={role.provider} size={14} decorative />
-                    <select
-                      aria-label={`${roleLabel} provider`}
-                      title={`Provider: ${role.provider}`}
-                      className="ch-provider-overlay"
-                      value={role.provider}
-                      onChange={(event) => onProviderChange(role, event.target.value)}
-                    >
-                      {providerOptions.map((provider) => (
-                        <option key={provider} value={provider}>
-                          {provider}
-                        </option>
-                      ))}
-                    </select>
-                  </span>
-                  <select
-                    aria-label={`${roleLabel} model`}
-                    className="ch-model-inline-select"
-                    value={selectedModel}
-                    onChange={(event) => {
-                      const nextModel = event.target.value;
-                      const nextEffort = defaultEffortForModel(
-                        role.provider,
-                        nextModel,
-                        role.effort,
-                        engineEntry,
-                      );
-                      onUpdateRole(role.id, { model: nextModel, effort: nextEffort });
-                    }}
-                  >
-                    {modelOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </td>
-              <td>
-                <select
-                  aria-label={`${roleLabel} effort`}
-                  className="ch-role-select"
-                  value={role.effort}
-                  title={
-                    effortOptions.length === 1 && role.effort === "Default"
-                      ? "Uses the model's default reasoning effort"
-                      : undefined
-                  }
-                  onChange={(event) =>
+              <td data-field="Model">
+                <CrewModelPicker
+                  provider={role.provider}
+                  model={role.model}
+                  providerOptions={providerOptions}
+                  liveModelsFor={liveModelsFor}
+                  ariaLabel={`${roleLabel} model`}
+                  wrapperClassName="ch-model-combo"
+                  onSelect={(nextProvider, nextModel) => {
+                    const nextEntry = byEngine[toWireProvider(nextProvider)];
+                    const nextEffort = defaultEffortForModel(
+                      nextProvider,
+                      nextModel,
+                      role.effort,
+                      nextEntry,
+                    );
                     onUpdateRole(role.id, {
-                      effort: event.target.value as CrewEffort,
+                      provider: nextProvider,
+                      model: nextModel,
+                      effort: nextEffort,
+                    });
+                  }}
+                />
+              </td>
+              <td data-field="Effort">
+                <NativeSelect
+                  ariaLabel={`${roleLabel} effort`}
+                  className="ch-role-select"
+                  options={effortOptions}
+                  value={role.effort}
+                  onChange={(value) =>
+                    onUpdateRole(role.id, {
+                      effort: value as CrewEffort,
                     })
                   }
-                >
-                  {effortOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </td>
-              <td data-align="center">
+              <td data-align="center" data-field="Isolated">
                 {canIsolate ? (
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label={`Isolated worktree for ${roleLabel}`}
+                  <ToggleSwitch
+                    className="crew-table-toggle"
+                    label={`Isolated worktree for ${roleLabel}`}
                     checked={role.isolatedWorktree}
-                    onChange={(event) =>
-                      onUpdateRole(role.id, { isolatedWorktree: event.target.checked })
+                    onChange={(checked) =>
+                      onUpdateRole(role.id, { isolatedWorktree: checked })
                     }
                   />
                 ) : (
                   <span className="ch-role-readonly">Read-only</span>
                 )}
               </td>
-              <td data-align="end">
+              <td data-align="end" data-field="Enabled">
                 <div className="ch-role-end-controls">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label={`Enable ${roleLabel}`}
+                  <ToggleSwitch
+                    className="crew-table-toggle"
+                    label={`Enable ${roleLabel}`}
                     checked={role.enabled}
-                    onChange={(event) =>
-                      onUpdateRole(role.id, { enabled: event.target.checked })
+                    onChange={(checked) =>
+                      onUpdateRole(role.id, { enabled: checked })
                     }
                   />
                   {!isCore ? (
-                    <Button
-                      small
-                      tone="quiet"
+                    <NativeButton
+                      size="sm"
+                      variant="ghost"
                       aria-label={`Remove ${roleLabel}`}
                       onClick={() => onRemoveRole(role.id)}
                     >
                       Remove
-                    </Button>
+                    </NativeButton>
                   ) : null}
                 </div>
               </td>

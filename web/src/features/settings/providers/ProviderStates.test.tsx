@@ -248,7 +248,7 @@ it("lists the six ACP engines not installed as via ACP and Not found alone, with
     expect(within(row).queryByText("kiro-cli")).toBeNull();
     expect(within(row).queryByRole("button", { name })).toBeNull();
     expect(within(row).getByRole("switch", { name: `Use ${name}` })).toBeVisible();
-    expect(row.querySelector(`[aria-label="Use ${name}"]`)).not.toBeNull();
+    expect(within(row).getByRole("switch", { name: `Use ${name}` })).toHaveAccessibleName(`Use ${name}`);
   }
 });
 

@@ -43,6 +43,8 @@ export function Collapsible({
   const first = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const frame = useRef<number | undefined>(undefined);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   useLayoutEffect(() => {
     const element = panel.current;
@@ -67,6 +69,12 @@ export function Collapsible({
     element.setAttribute("data-collapsed", "");
     const raw = getComputedStyle(element).transitionDuration;
     const parsed = Number.parseFloat(raw);
+    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced && (!Number.isFinite(parsed) || parsed === 0)) {
+      element.removeAttribute("data-collapsed");
+      element.hidden = true;
+      return;
+    }
     const ms = Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : DURATION_MS;
     timer.current = setTimeout(() => {
       element.removeAttribute("data-collapsed");
@@ -81,10 +89,10 @@ export function Collapsible({
 
   useEffect(() => {
     const element = root.current;
-    const reveal = () => { setInternal(true); onOpenChange?.(true); };
+    const reveal = () => { setInternal(true); onOpenChangeRef.current?.(true); };
     element?.addEventListener("reveal-setting", reveal);
     return () => element?.removeEventListener("reveal-setting", reveal);
-  }, [onOpenChange, setInternal]);
+  }, [setInternal]);
 
   return (
     <div ref={root} className={className} {...rest}>

@@ -67,7 +67,8 @@ async fn should_hide_legacy_crew_route_tracks_ready_team_mode_and_enabled_roster
     let global = ProjectCrewStore::new(core.store.clone())
         .global_settings()
         .unwrap();
-    core.crew_channels
+    core.crew
+        .channels
         .post(
             &thread.id,
             &ThreadPostRequest {
@@ -87,7 +88,8 @@ async fn should_hide_legacy_crew_route_tracks_ready_team_mode_and_enabled_roster
     assert!(!core.should_hide_legacy_crew_route(&thread.id));
 
     // Per-thread back to Team -> true.
-    core.crew_channels
+    core.crew
+        .channels
         .post(
             &thread.id,
             &ThreadPostRequest {
@@ -319,7 +321,8 @@ async fn reusing_worker_thread_with_bot_effort_default_clears_stale_persisted_ef
         .crew_save_project_profile(&project.id, test_profile(&project.id, bot_xhigh.clone()))
         .await
         .unwrap();
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(&thread.id, &profile_xhigh, &bot_xhigh, "t-1", Vec::new(), 0)
         .unwrap();
     core.drain_project_queues(&project.id).await;
@@ -360,7 +363,8 @@ async fn reusing_worker_thread_with_bot_effort_default_clears_stale_persisted_ef
         .crew_save_project_profile(&project.id, test_profile(&project.id, bot_default.clone()))
         .await
         .unwrap();
-    core.crew_channels
+    core.crew
+        .channels
         .dispatch_bot_delegation(
             &thread.id,
             &profile_default,

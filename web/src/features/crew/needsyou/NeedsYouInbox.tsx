@@ -1,5 +1,8 @@
+import { chiefChat } from "./decisions/threadDecisions";
+import { PausedThreads } from "./decisions/PausedThreads";
+import { useWorkspace } from "../../../product/state/workspace";
 import { useMemo, useState, type MouseEvent } from "react";
-import { isCrewTaskId, navigate } from "../../../product/state/route";
+import { isCrewTaskId, navigate, useRoute } from "../../../product/state/route";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useAreaOverride } from "../autopilot/approvals/areaOverride";
@@ -11,7 +14,7 @@ import { UNAVAILABLE_REASON } from "../autopilot/review/Parts";
 import { runWrite, useWrites } from "../writes/store";
 import { ConfirmWrite, WriteStatus, type Ask } from "../writes/TaskWrite";
 import { useTerminalWaits } from "../../../product/state/terminalWaits";
-import { useConnection } from "../../../product/state/connection";
+import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
 import { kindChips, NeedsBar, NeedsEmpty, NeedsList, CHIP_NOTE, useNarrow, type NeedsActions } from "./NeedsYou";
@@ -27,42 +30,61 @@ import { useSharedNeeds } from "./NeedsYouShared";
 export function NeedsYouInbox({ requestId }: { requestId?: string } = {}) {
   // A service with Crew Preview off answers 404, and so does one with no Crew routes: both read as off, and no other route is read.
   const shared = useSharedNeeds();
-  const on = useCrewPreview();
-  if (!on) return null;
-  return shared ? <Inbox project={shared.project} state={shared.state} requestId={requestId} /> : <Alone />;
+  return shared ? <Inbox key={shared.inboxProject} project={shared.inboxProject} state={shared.state} requestId={requestId} /> : <PreviewInbox />;
+}
+
+function PreviewInbox() {
+  return useCrewPreview() ? <Alone /> : null;
 }
 
 /** Where no shared read is mounted (the Preview route), the inbox reads for itself. */
 function Alone() {
-  // The same repository the Background tab reads: the first git project, or the one in the address.
+  // Standalone design previews use their fixture context. A live inbox uses the explicit scope.
   const repo = useRepo();
-  const project = repo === "loading" || repo === null ? null : repo.id;
+  const route = useRoute();
+  const project = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : repo === "loading" || repo === null ? null : repo.id;
   const state = useNeedsYou(project);
   return <Inbox project={project} state={state} />;
 }
 
 function Inbox({ project, state, requestId }: { project: string | null; state: NeedsState; requestId?: string }) {
-  const repo = useRepo();
+  const projects = useWorkspace((s) => s.projects.data);
+  const threads = useWorkspace((s) => s.threads);
   const override = useAreaOverride({ project, reload: () => { if (state.status === "ready") void state.reloadAreas(); } });
   const [filter, setFilter] = useState<NeedsKind | "all">("all");
   const [ref, narrow] = useNarrow();
   const [asking, setAsking] = useState<{ id: string; name: string; kind: Ask } | null>(null);
   const ops = useWrites((writes) => writes.ops);
   const remote = useConnection((connection) => connection.remote);
+  const disconnected = useConnectionKind() !== null;
+  const route = useRoute();
+  const selected = route.name === "crew" ? route.repo : undefined;
+  const activity = { name: "crew", tab: "activity", ...(selected ? { repo: selected } : {}) } as const;
   const ready = state.status === "ready" ? state : null;
   const items = useMemo(() => ready?.items ?? [], [ready]);
   const view = useMemo(() => viewOf(items), [items]);
   const shown = only(items, view.filters.some((one) => one.kind === filter) ? filter : "all");
+  const names = useMemo(() => new Map(projects?.map((project) => [project.id, project.name])), [projects]);
+  const owned: NeedsItem[] = [];
+  const unscoped: NeedsItem[] = [];
+  const autonomy: NeedsItem[] = [];
+  for (const item of shown) {
+    const owner = item.project ?? (item.thread ? threads[item.thread]?.project_id : null);
+    if (!owner) unscoped.push(item);
+    else (item.kind === "autonomy" ? autonomy : owned).push({ ...item, projectName: names.get(owner) });
+  }
 
-  if (state.status === "loading") return <Loading label="Reading what needs you" rows={4} />;
+  // Keep the ranked list while the project roster is unavailable. An unknown name is not an unassigned decision.
+  const grouped = names.size > 0 || owned.length + autonomy.length === 0;
+  if (state.status === "loading") return <Loading label="Checking for requests…" rows={4} />;
   if (state.status === "error") return <ErrorState title="Can’t read what needs you" failure={state.failure} onRetry={state.retry} />;
 
   const handlers: NeedsActions = {
     act(item: NeedsItem, action: NeedsAction, anchor: HTMLElement, event?: MouseEvent<HTMLButtonElement>) {
-      if (item.kind === "questions") {
-        // The question was asked in the task's lead thread; the row only opens it.
-        if (action.key === "open-thread" && item.thread) navigate({ name: "thread", id: item.thread });
-      }
+      const destination = item.project && (projects?.length ?? 0) > 1 ? { ...activity, repo: item.project } : activity;
+      const session = item.thread ? threads[item.thread] : undefined;
+      const lead = session ? chiefChat(session) : item.thread;
+      if (action.key === "open-thread" && lead) navigate({ name: "thread", id: lead });
       else if (item.kind === "terminal_attention") {
         // Open terminal goes to the thread and brings the terminal forward and writes nothing; answering stays in the thread.
         if (action.key === "dismiss") state.dismiss(item.id);
@@ -73,16 +95,16 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       else if (item.kind === "could_not_stop") {
         // Stop again is the person's own cancel of the task; Open task goes to Activity.
         if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
-        else navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        else navigate({ ...destination, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "manual_check") {
-        navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        navigate({ ...destination, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "merge" && action.key === "open-review") {
-        navigate({ name: "crew", tab: "activity", filter: "reviewer", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        navigate({ ...destination, filter: "reviewer", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "merge") {
-        navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        navigate({ ...destination, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (item.kind === "autonomy") {
         // The demotion's own actions (needsyou-demoted): the row's Review opens the area, Override… the page's menu, Dismiss is remembered here.
@@ -101,18 +123,20 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       }
       else if (item.kind === "background") {
         if (item.id.startsWith("watch:")) useWatchFocus.getState().ask(item.ref, item.project);
-        if (item.thread) navigate({ name: "thread", id: item.thread });
-        else navigate({ name: "crew", tab: "activity" });
+        if (lead) navigate({ name: "thread", id: lead });
+        else navigate(destination);
       }
       else if (item.kind === "stopped") {
-        if (item.thread) navigate({ name: "thread", id: item.thread });
-        else navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+        if (lead) navigate({ name: "thread", id: lead });
+        else navigate({ ...destination, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (action.key === "open") {
-        navigate({ name: "crew", tab: "activity" });
+        navigate(destination);
       }
     },
     off(item, action) {
+      if (state.checking && ["approve", "deny", "retry", "stop-again", "override"].includes(action.key)) return "Checking for requests…";
+      if (disconnected && ["approve", "deny", "retry", "stop-again", "override", "dismiss"].includes(action.key)) return "Reconnect to continue";
       if (item.kind === "could_not_stop") {
         if (action.key !== "stop-again") return null;
         if (remote) return "Not available from another computer";
@@ -144,7 +168,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       return control.remote ? HELD.remote : null;
     },
     answer(item, reply) {
-      if (!item.questionId) return Promise.resolve(false);
+      if (disconnected || !item.questionId) return Promise.resolve(false);
       return state.answer(item.questionId, reply);
     },
     replyState(item) {
@@ -153,12 +177,12 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       return {
         busy: current?.busy ?? false,
         error: current?.error ?? null,
-        disabled: remote ? "Not available from another computer" : null,
+        disabled: disconnected ? "Reconnect to reply" : remote ? "Not available from another computer" : null,
       };
     },
   };
   const errors = items.flatMap((item) => {
-    if (item.kind !== "approval") return [];
+    if (item.kind !== "approval" || item.thread) return [];
     const control = state.hold(item.ref);
     const message = control?.error ?? (control?.refused ? `${HELD.refused} ${HELD.refusedNote}` : null);
     return message ? [{ id: item.id, message }] : [];
@@ -167,13 +191,14 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
   return (
     <section ref={ref} className="ny-root" aria-label="Needs you">
       {items.length === 0 && state.partial.length === 0 ? (
-        <NeedsEmpty title="Nothing needs you" action={<Button small onClick={() => navigate({ name: "crew", tab: "activity" })}>View activity</Button>}>
-          When something needs you, it appears here.
+        <NeedsEmpty title={project ? "No decisions waiting in this project" : "Nothing needs you"} action={<Button small onClick={() => navigate(activity)}>View activity</Button>}>
+          {project ? "You’re caught up on this project." : "When something needs you, it appears here."}
         </NeedsEmpty>
       ) : (
         <>
           <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={setFilter} rule={CHIP_NOTE} />
-          <NeedsList items={shown} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
+          {state.partial.length && state.checkedAt ? <p className="ny-note">Last checked {new Date(state.checkedAt).toLocaleTimeString()}</p> : null}
+          <NeedsList items={grouped ? [...owned, ...unscoped, ...autonomy] : shown} unscopedAt={grouped && unscoped.length ? owned.length : undefined} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
           {shown.some((item) => item.id.startsWith("twice:")) ? (
             <p className="ny-note">Resumed tasks are running again; see Activity.</p>
           ) : null}
@@ -183,8 +208,8 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
           {state.dismissFailure ? <p className="ny-note" role="alert">{state.dismissFailure.message}</p> : null}
         </>
       )}
-      {repo !== "loading" && repo?.several ? <p className="ny-note">Autonomy shows {repo.name} only.</p> : null}
-      {asking ? (
+      <PausedThreads project={project} />
+      {asking && !disconnected && items.some((item) => item.ref === asking.id) ? (
         <ConfirmWrite
           kind={asking.kind}
           name={asking.name}
