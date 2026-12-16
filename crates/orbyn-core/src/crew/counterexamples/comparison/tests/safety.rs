@@ -286,3 +286,155 @@ async fn retiring_during_a_comparison_makes_it_inconclusive_and_asks_nothing() {
     assert!(!view.can_choose && !view.can_accept_both);
     assert!(core.store.list_decisions(&project).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn variant_evidence_records_each_observed_tree_and_frozen_candidate_revisions() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::TwoValidFixes)));
+    let mut body = start_body(&scenario);
+    body.candidates[0].revision = Some("a-commit".into());
+    body.candidates[1].revision = Some("b-commit".into());
+    let started = core
+        .crew_counterexample_compare_start(&project, body)
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::AwaitingDecision);
+    let trees: Vec<_> = view
+        .comparison
+        .versions
+        .iter()
+        .map(|version| {
+            let tree = version.observed_tree.as_ref().expect("an observed tree");
+            assert!(tree.clean);
+            assert_eq!(tree.tree_digest, "t".repeat(64));
+            assert_eq!(tree.binary_digest, "b".repeat(64));
+            assert_eq!(tree.ui_digest, "u".repeat(64));
+            tree.commit.clone()
+        })
+        .collect();
+    assert_eq!(
+        trees,
+        ["base-commit", "a-commit", "b-commit", "combined-commit"]
+    );
+    let stored = core.store.counterexample_comparisons(&project).unwrap();
+    assert!(
+        stored[0]
+            .versions
+            .iter()
+            .all(|version| version.observed_tree.is_some())
+    );
+}
+
+#[tokio::test]
+async fn a_variant_run_without_an_observed_tree_is_inconclusive() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::MissingTree)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+    assert!(view.comparison.question.is_none());
+    assert!(
+        view.comparison
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("did not identify the candidate tree")),
+        "{:?}",
+        view.comparison.error
+    );
+    assert!(
+        view.comparison
+            .versions
+            .iter()
+            .all(|version| version.observed_tree.is_none())
+    );
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_dirty_candidate_tree_is_refused_before_it_can_answer_a_question() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::DirtyTree)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+    assert!(
+        view.comparison
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("dirty candidate tree")),
+        "{:?}",
+        view.comparison.error
+    );
+    assert!(!view.can_choose && !view.can_accept_both);
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_candidate_tree_must_match_its_frozen_revision() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::MismatchedTree)));
+    let mut body = start_body(&scenario);
+    body.candidates[0].revision = Some("a-commit".into());
+    let started = core
+        .crew_counterexample_compare_start(&project, body)
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+    assert!(
+        view.comparison
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("frozen candidate revision")),
+        "{:?}",
+        view.comparison.error
+    );
+    assert!(
+        view.comparison
+            .versions
+            .iter()
+            .all(|version| version.observed_tree.is_none())
+    );
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_candidate_tree_change_between_repeats_is_inconclusive() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::ShiftingTree)));
+    let started = core
+        .crew_counterexample_compare_start(&project, start_body(&scenario))
+        .await
+        .unwrap();
+    let view = wait_comparison(&core, &project, &started.comparison.id).await;
+    assert_eq!(view.comparison.state, ComparisonState::Inconclusive);
+    assert!(
+        view.comparison
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("candidate tree changed during the comparison")),
+        "{:?}",
+        view.comparison.error
+    );
+    let a = view
+        .comparison
+        .versions
+        .iter()
+        .find(|version| version.variant == ComparisonVariant::A)
+        .expect("A slot");
+    assert_eq!(a.status, ComparisonVersionStatus::Inconclusive);
+    assert!(a.observed_tree.is_none());
+    assert!(core.store.list_decisions(&project).unwrap().is_empty());
+}

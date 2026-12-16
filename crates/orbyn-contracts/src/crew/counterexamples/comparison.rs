@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::run::{Confidence, CounterexampleSample, ScheduleOutcome, ViolationKind};
-use super::runner::{RunnerIdentity, RunnerSchedule};
+use super::runner::{RunnerIdentity, RunnerSchedule, RunnerTree};
 use super::scenario::{CounterexampleFixture, ScenarioItem};
 
 wire! {
@@ -115,6 +115,10 @@ pub struct ComparisonVersionResult {
     /// and every summary render these recorded states; no state is invented.
     #[serde(default)]
     pub timeline: Vec<CounterexampleSample>,
+    /// The frozen tree the runner observed for this version, when the runner identifies variants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub observed_tree: Option<RunnerTree>,
 }
 }
 

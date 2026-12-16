@@ -281,6 +281,7 @@ impl ScenarioRunner for FakeRunner {
             completed: true,
             samples: frames,
             duration_ms: 20,
+            observed_tree: None,
         })
     }
 }

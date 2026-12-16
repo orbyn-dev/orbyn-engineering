@@ -206,17 +206,24 @@ behavior scope or behavior-bearing shared path; lockfiles and generated bindings
 and never selects more than four. The highest-ranked relevant pair is the one replayed; when no
 pair is relevant, no comparison is created.
 
-- **Variant runner seam.** The runner must advertise `supportsVariants`. Each comparison
+- **Variant runner.** The runner must advertise `supportsVariants`. Each comparison
   `RunnerRequest` carries a `variant` (`base`, `a`, `b`, `combined`) naming the slot and the
   two candidate ids/revisions. A runner that cannot build the variants is refused before a
   comparison starts; there is no fallback to comparing the current tree. The repository browser
-  runner reports `supportsVariants: false`, so comparisons stay unavailable through it until a
-  real frontend-variant runner exists; tests use a controlled variant-aware runner.
+  runner advertises variants only when a person-configured `--variants` map resolves four
+  distinct clean checkouts; each variant is served from its own built UI and service binary in
+  a disposable data directory. A variant observation must return its observed tree identity
+  (commit, tree digest, clean flag, binary and UI digests); the core checks it against the
+  frozen base/candidate revisions, requires it unchanged across repeats and records it per
+  version. Without a valid variant map the runner reports `supportsVariants: false` and refuses
+  comparisons; a controlled test double exercises the same contract in unit tests.
 - **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
   schedule by default (the known mismatch schedule) or an explicit `scheduleId`. Every variant
-  is repeated three times from fresh state inside the two-minute budget. Per version the record
-  holds the outcome, repeat confidence, effective status, violation, earliest frame and the
-  recorded frames of the first replay (bounded); no state is invented for display. A runner
+  is repeated three times from fresh state inside the runner's per-version replay budget (at most
+  two minutes); the whole comparison is bounded to four versions' budget. Per version the record
+  holds the outcome, repeat confidence, effective status, violation, earliest frame, the observed
+  tree identity and the recorded frames of the first replay (bounded); no state is invented for
+  display. A runner
   failure, timeout, incomplete observation or scenario change during the run is `inconclusive`,
   never a clean pass.
 - **Classification.** `clean`, `preExisting` (the shared base fails repeatably; label it, do not

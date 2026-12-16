@@ -242,14 +242,7 @@ impl Core {
                 }
                 Some(id)
             }
-            None => {
-                if thread_id.is_some() {
-                    return Err(CoreError::Invalid(
-                        "A correction names the person's message in its thread.".into(),
-                    ));
-                }
-                None
-            }
+            None => None,
         };
         let message_id = match &draft.message_id {
             Some(message_id) => {
@@ -273,6 +266,11 @@ impl Core {
             }
             None => None,
         };
+        if has_thread && message_id.is_none() {
+            return Err(CoreError::Invalid(
+                "A correction names the person's message in its thread.".into(),
+            ));
+        }
         let decision_id = match &draft.decision_id {
             Some(decision_id) => {
                 let id = safe_text(decision_id, SOURCE_ID_MAX, "the source decision")?;

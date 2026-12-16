@@ -112,6 +112,25 @@ pub struct RunnerRequest {
 
 wire! {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+/// The frozen candidate tree a variant-aware runner actually observed. Returned by a runner for
+/// every four-version comparison request; the core refuses a comparison without it, checks it
+/// against the frozen base/candidate revisions, requires a clean tree and keeps it across repeats.
+pub struct RunnerTree {
+    /// Full commit hash of the observed variant checkout.
+    pub commit: String,
+    /// SHA-256 of the tracked tree plus any uncommitted state; clean trees hash the commit tree.
+    pub tree_digest: String,
+    /// False when the checkout had uncommitted changes; variant runs must be clean.
+    pub clean: bool,
+    /// SHA-256 of the service binary used to execute this variant.
+    pub binary_digest: String,
+    /// SHA-256 of the built UI artifacts used to execute this variant.
+    pub ui_digest: String,
+}
+}
+
+wire! {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunnerResponse {
     pub ok: bool,
     pub runner: RunnerIdentity,
@@ -125,5 +144,9 @@ pub struct RunnerResponse {
     pub samples: Vec<CounterexampleSample>,
     #[ts(type = "number")]
     pub duration_ms: u64,
+    /// Present when the request named a variant; the runner identifies the tree it executed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub observed_tree: Option<RunnerTree>,
 }
 }
