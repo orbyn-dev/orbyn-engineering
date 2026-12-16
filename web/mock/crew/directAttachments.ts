@@ -1,24 +1,9 @@
-// Round-16 mock for W2's direct-bot attachments contract (local mirrors until generated TS is merged):
-// capability read, parent-thread upload metadata, and send/limit/kind validation. No bytes or paths.
-export type DirectAttachmentKind = "file" | "image";
-
-export interface DirectBotAttachment {
-  id: string;
-  name: string;
-  mime: string;
-  size: number;
-  kind: DirectAttachmentKind;
-}
-
-export interface DirectAttachmentCapabilities {
-  supported: boolean;
-  kinds: DirectAttachmentKind[];
-  max_count: number;
-  max_image_bytes: number;
-  max_file_bytes: number;
-  max_total_bytes: number;
-  reason?: string | null;
-}
+// Round-16 mock for W2's direct-bot attachments contract: capability read, parent-thread upload
+// metadata, and send/limit/kind validation. Types are generated from W2's Rust contract; no bytes or paths.
+import type { DirectAttachmentCapabilities } from "../../src/generated/DirectAttachmentCapabilities.ts";
+import type { DirectAttachmentKind } from "../../src/generated/DirectAttachmentKind.ts";
+import type { DirectBotAttachment } from "../../src/generated/DirectBotAttachment.ts";
+export type { DirectAttachmentCapabilities, DirectAttachmentKind, DirectBotAttachment };
 
 export interface UploadedAttachment extends DirectBotAttachment {
   thread_id: string;
@@ -32,7 +17,8 @@ export const DIRECT_ATTACHMENT_CAPS = {
   max_total_bytes: 83_886_080,
 } as const;
 
-export const FILE_ONLY_REASON = "This bot's engine can't take image attachments; it receives files as readable paths.";
+export const FILE_ONLY_REASON = "This bot's engine can't take image attachments; files are delivered as readable paths.";
+export const ATTACHMENTS_STEER_MESSAGE = "Attachments can't ride a steer. Send or queue the message instead.";
 const UNSUPPORTED_KIND_MESSAGE = "This bot's engine can't take image attachments. Attach files instead, or choose a bot that accepts images.";
 const NOT_READY_MESSAGE = "That attachment is not ready.";
 

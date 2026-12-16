@@ -16,7 +16,7 @@ import type { DirectBotMessageStatus } from "../../src/generated/DirectBotMessag
 import type { ProjectCrewProfile } from "../../src/generated/ProjectCrewProfile.ts";
 import type { ThreadBotsResponse } from "../../src/generated/ThreadBotsResponse.ts";
 import {
-  resolveDirectAttachments,
+  ATTACHMENTS_STEER_MESSAGE, resolveDirectAttachments,
   type DirectAttachmentCapabilities, type DirectBotAttachment, type UploadedAttachment,
 } from "./directAttachments.ts";
 
@@ -153,7 +153,7 @@ export function createDirectMessages(host: DirectMessagesHost) {
     worker_thread_id: null,
   });
 
-  const wireMessage = (stored: StoredMessage, page: ThreadBotsResponse): DirectBotMessage & { attachments: DirectBotAttachment[] } => {
+  const wireMessage = (stored: StoredMessage, page: ThreadBotsResponse): DirectBotMessage => {
     const summary = botSummary(page, stored.bot_id);
     const waiting =
       stored.status === "queued" &&
@@ -318,6 +318,10 @@ export function createDirectMessages(host: DirectMessagesHost) {
       attachmentIds, threadId, host.capabilityFor(bot.id, projectId), host.getAttachments(),
     );
     if (!resolvedAttachments.ok) return refusal(resolvedAttachments.status, resolvedAttachments.code, resolvedAttachments.message);
+    // W2: steer is text-only; attachments ride a send or queue, never a steer.
+    if (action === "steer" && resolvedAttachments.snapshots.length > 0) {
+      return refusal(422, "attachments_unsupported", ATTACHMENTS_STEER_MESSAGE);
+    }
 
     const key = clientKey(threadId, bot.id, clientRaw);
     const existing = byClient.get(key);

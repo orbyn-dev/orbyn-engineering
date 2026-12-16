@@ -28,7 +28,7 @@ describe("direct attachment capabilities", () => {
     expect(review.status).toBe(200);
     expect(review.body as DirectAttachmentCapabilities).toMatchObject({
       supported: true, kinds: ["file"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080,
-      reason: "This bot's engine can't take image attachments; it receives files as readable paths.",
+      reason: "This bot's engine can't take image attachments; files are delivered as readable paths.",
     });
     expect(cap("t-done", "ghost").status).toBe(404);
     expect(cap("t-missing", "build").status).toBe(404);
@@ -129,13 +129,21 @@ describe("direct attachment uploads, snapshots and validation", () => {
     expect(total.status).toBe(422);
     expect(total.body).toEqual({ code: "attachment_limit", message: "Attachments in one direct message can total up to 80 MiB." });
 
-    // A post-validation decline keeps the attachment snapshot as history.
+    // Steer is text-only: attachments ride a send/queue, so a steer with attachments is refused before enqueue.
     upload("t-done", "focus-trace.log");
-    const declined = attempt("review", { client_message_id: "att-declined", attachment_ids: ["att-qa-2"], action: "steer" });
+    const steer = attempt("build", { client_message_id: "att-steer", attachment_ids: ["att-qa-2"], action: "steer" });
+    expect(steer.status).toBe(422);
+    expect(steer.body).toEqual({
+      code: "attachments_unsupported",
+      message: "Attachments can't ride a steer. Send or queue the message instead.",
+    });
+
+    // A post-validation decline keeps the attachment snapshot as history (continue with no eligible session).
+    const declined = attempt("review", { client_message_id: "att-declined", attachment_ids: ["att-qa-2"], action: "continue" });
     expect(declined.status).toBe(200);
     const message = sent(declined.body).message as unknown as { status: string; reason: string; attachments: unknown[] };
     expect(message.status).toBe("declined");
-    expect(message.reason).toContain("no running turn to steer");
+    expect(message.reason).toContain("no eligible session to continue");
     expect(message.attachments).toEqual([{ id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" }]);
   });
 });
