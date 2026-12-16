@@ -3,7 +3,7 @@ import { checkConnectionNow, useConnectionKind } from "../../../product/state/co
 import { navigate } from "../../../product/state/route";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { BotFace, useBotSessionFocus, type BotReaction, type BotRole } from "../bot-faces";
-import { when } from "../flow/live/model";
+import { ledgerTime, when } from "../flow/live/model";
 import { botRoleOf, scrubFrom, statusKeyOf } from "../needsyou/NeedsYou";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { botStateForPlainStatus, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
@@ -156,8 +156,9 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
         animated={stale && !reaction ? false : undefined} reaction={reaction} />
       <div className="ch-summary-copy">
         <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>
-        <span>{friendlyBotName(session.botName, session.role)} · {stale ? "" : friendlyTaskTitle(session.label, "Working") + " · "}
-          Updated <time dateTime={session.updatedAt}>{when(session.updatedAt)}</time>
+        <span>{friendlyBotName(session.botName, session.role)} · {stale ? "Updated " : friendlyTaskTitle(session.label, "Working") + " · Updated "}
+          <time dateTime={session.updatedAt}>{stale ? ledgerTime(session.updatedAt) : when(session.updatedAt)}</time>
+          {stale ? " · last known" : ""}
         </span>
       </div>
       <NativeButton variant="ghost" size="sm" onClick={() => openSession(session)}>
@@ -166,6 +167,17 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
     </div>
     );
   });
+}
+
+/** The clock time of the newest last-known row, for the connection notice copy. */
+function lastKnownClock(sessions: readonly LiveTeamSession[]): string | null {
+  let latest: { at: number; value: string } | null = null;
+  for (const session of sessions) {
+    const at = Date.parse(session.updatedAt);
+    if (!Number.isFinite(at)) continue;
+    if (!latest || at > latest.at) latest = { at, value: ledgerTime(session.updatedAt) };
+  }
+  return latest?.value ?? null;
 }
 
 export function TeamWork({ team }: { team: TeamSnapshot }) {
@@ -182,6 +194,26 @@ export function TeamWork({ team }: { team: TeamSnapshot }) {
         phase: "connection",
       }
     : undefined;
+  const showingLast = lastKnownClock(team.lastActivity);
+  const showingLastSentence = showingLast ? `Showing last activity from ${showingLast}.` : null;
+  const connection = team.connection;
+  const headline = connection === "offline"
+    ? "Offline · Reconnect to refresh sessions"
+    : connection === "service-down"
+      ? "Disconnected"
+      : connection === "refreshing"
+        ? "Refreshing sessions…"
+        : "Some sessions are unavailable.";
+  // Reviewed Pass 619 copy: the connection row names what is shown and the specific next step.
+  // Offline has no button because the online event refreshes sessions automatically.
+  const secondary = connection === "offline"
+    ? [showingLastSentence, "Sessions refresh automatically when the device reconnects."].filter(Boolean).join(" ")
+    : connection === "service-down"
+      ? ["Can’t reach the Orbyn service.", showingLastSentence,
+          "“Check again” probes the service now; sessions refresh when it answers."].filter(Boolean).join(" ")
+      : connection === "refreshing"
+        ? showingLastSentence
+        : null;
   return (
     <>
       {team.sessions.length > 0 ? (
@@ -194,14 +226,16 @@ export function TeamWork({ team }: { team: TeamSnapshot }) {
         <section className="ch-overview" aria-label="Last activity">
           <h2>Last activity</h2>
           <div role="status" className="ch-summary-row">
-            {team.connection === "offline" ? "Offline · Reconnect to refresh sessions" : team.connection === "service-down" ? "Disconnected"
-              : team.connection === "refreshing" ? "Refreshing sessions…" : "Some sessions are unavailable."}
-            {team.connection === "service-down" ? (
+            <div className="ch-summary-copy">
+              <strong>{headline}</strong>
+              {secondary ? <span>{secondary}</span> : null}
+            </div>
+            {connection === "service-down" ? (
               <NativeButton variant="secondary" size="sm" onClick={() => checkConnectionNow()}>
                 Check again
               </NativeButton>
             ) : null}
-            {!team.connection ? (
+            {!connection ? (
               <NativeButton variant="secondary" size="sm" onClick={team.retry}>
                 Retry
               </NativeButton>

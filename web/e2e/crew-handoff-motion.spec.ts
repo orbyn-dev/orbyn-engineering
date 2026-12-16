@@ -56,7 +56,7 @@ async function openDelegation(page: Page, initial = thread, width = 1440) {
     const head = getComputedStyle(face.querySelector(".bf-head")!);
     const eyes = getComputedStyle(face.querySelector(".bf-eyes")!);
     host.reactions.push([
-      bot.dataset.botStripId, reaction, face.dataset.reactionSide,
+      bot.dataset.botStripId, reaction, face.dataset.reactionSide, face.dataset.reactionDirection,
       head.animationName, head.animationDuration, eyes.animationName,
     ].join(" "));
       }
@@ -117,12 +117,12 @@ test("one live queue dispatch pairs a glance and perk-up without changing the re
   await card.screenshot({ path: info.outputPath("crew-handoff.png") });
   await emit(page, "update", 2, "fresh");
   const pair = [
-    "build-a handoff sender bf-rx-handoff-send 0.42s bf-rx-handoff-send-eyes",
-    "review-b handoff recipient bf-rx-handoff-receive 0.42s bf-rx-handoff-receive-eyes",
+    "build-a handoff sender down bf-rx-handoff-send-down 0.42s bf-rx-handoff-send-down-eyes",
+    "review-b handoff recipient down bf-rx-handoff-receive 0.42s bf-rx-handoff-receive-eyes",
   ];
   await expect.poll(() => reactions(page)).toEqual(pair);
   expect(await layout()).toEqual(before);
-  await expect(card.locator('[data-reaction="handoff"], [data-reaction-side]')).toHaveCount(0);
+  await expect(card.locator('[data-reaction="handoff"], [data-reaction-side], [data-reaction-direction]')).toHaveCount(0);
   await emit(page, "update", 3, "fresh");
   await emit(page, "snapshot", 4, "reconnected");
   expect(await reactions(page)).toEqual(pair);

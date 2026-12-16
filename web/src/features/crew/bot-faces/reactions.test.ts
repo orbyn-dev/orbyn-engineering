@@ -53,6 +53,11 @@ describe("bot reaction resolution", () => {
     expect(resolveBotReaction({ id: "e", kind: "receive" })).toMatchObject({ kind: "handoff", side: "recipient" });
     expect(resolveBotReaction({ id: "f", kind: "handoff", side: "recipient" })).toMatchObject({ kind: "handoff", side: "recipient" });
     expect(resolveBotReaction({ id: "g", kind: "handoff" })).toMatchObject({ kind: "handoff", side: "sender" });
+    expect(resolveBotReaction({ id: "g", kind: "handoff", side: "sender" })).toMatchObject({ direction: "right" });
+    expect(resolveBotReaction({ id: "g", kind: "handoff", side: "sender", direction: "down" }))
+      .toMatchObject({ direction: "down" });
+    expect(resolveBotReaction({ id: "g", kind: "send" })).toMatchObject({ direction: "right" });
+    expect(resolveBotReaction({ id: "g", kind: "assigned", direction: "down" })).toMatchObject({ direction: undefined });
     expect(resolveBotReaction({ id: "h", kind: "unknown" as never })).toBeUndefined();
     expect(resolveBotReaction({ id: "", kind: "assigned" })).toBeUndefined();
     expect(resolveBotReaction(undefined)).toBeUndefined();
@@ -70,6 +75,9 @@ describe("bot reaction resolution", () => {
       .toBe(resolveBotReaction({ id: "task-1", kind: "send" })!.key);
     expect(resolveBotReaction({ id: "task-1", kind: "success" })!.key)
       .toBe(resolveBotReaction({ id: "task-1", kind: "verified" })!.key);
+    // Direction follows the layout; it is not part of the event identity.
+    expect(resolveBotReaction({ id: "task-1", kind: "handoff", side: "sender", direction: "down" })!.key)
+      .toBe(resolveBotReaction({ id: "task-1", kind: "handoff", side: "sender", direction: "right" })!.key);
   });
 });
 

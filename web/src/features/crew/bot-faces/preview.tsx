@@ -73,18 +73,20 @@ const REACTIONS: ReadonlyArray<{
   note: string;
 }> = [
   { kind: "assigned", label: "Assigned a task", state: "working", role: "builder", note: "Eyes brighten, quick lift and eager nod; once per new assignment." },
-  { kind: "reading", label: "Reading or searching", state: "working", role: "researcher", note: "Head leans toward the work, eyes scan twice, then settle." },
+  { kind: "reading", label: "Reading or searching", state: "working", role: "researcher", note: "Head leans 2° subtle / 4° expressive with a 2 px shift; eyes scan twice, then settle." },
   { kind: "building", label: "Building or testing", state: "working", role: "builder", note: "Two concentrating dips on a meaningful phase change." },
   { kind: "waiting", label: "Waiting for a person", state: "waiting", role: "reviewer", note: "One curious upward glance; approval and action stay visible." },
-  { kind: "handoff", label: "Handoff", state: "idle", role: "builder", note: "Sender glances toward the recipient; recipient perks up." },
+  { kind: "handoff", label: "Handoff", state: "idle", role: "builder", note: "A lane glances right, the vertical strip glances down; recipient perks up." },
   { kind: "verified", label: "Verified success", state: "idle", role: "qa", note: "One small hop with smiling eyes; only a verified result." },
   { kind: "failure", label: "Failure, quota or lost connection", state: "failed", role: "builder", note: "A quiet settle; the specific recovery action carries the message." },
 ];
 
-type ReactionVariant = "subtle" | "expressive" | "static";
+type ReactionVariant = "subtle" | "expressive" | "strip" | "static";
 const VARIANTS: readonly ReactionVariant[] = ["subtle", "expressive", "static"];
+const HANDOFF_VARIANTS: readonly ReactionVariant[] = ["subtle", "strip", "expressive", "static"];
 const VARIANT_LABEL: Record<ReactionVariant, string> = {
   subtle: "Subtle",
+  strip: "Subtle · strip",
   expressive: "Expressive",
   static: "Off · static",
 };
@@ -136,7 +138,7 @@ export default function BotFacesPreview() {
       phaseSeed={side}
       animMode={variant === "expressive" ? "expressive" : "subtle"}
       animated={variant === "static" ? false : undefined}
-      reaction={event("handoff", `${variant}:${side}`, { side })}
+      reaction={event("handoff", `${variant}:${side}`, { side, direction: variant === "strip" ? "down" : "right" })}
     />
   );
 
@@ -218,8 +220,9 @@ export default function BotFacesPreview() {
           <button type="button" className="bfp-toggle" disabled={!botAnimations} onClick={replayEvents}>Replay reactions</button>
         </div>
         <p className="bfp-note">
-          Pass 618 reactions from motion.botReactions: each plays once per event + attempt, inside the fixed face slot,
-          with zero layout shift. The third card in every row is the Off / reduced-motion static alternative.
+          Pass 618/619 reactions from motion.botReactions: each plays once per event + attempt, inside the fixed face
+          slot, with zero layout shift. The Off / static card is the reduced-motion alternative; handoff follows the
+          layout (right in a lane, down in the vertical strip).
         </p>
         <div className="bfp-react-grid">
           {REACTIONS.map((item) => (
@@ -231,14 +234,22 @@ export default function BotFacesPreview() {
                 </span>
               </div>
               <div className="bfp-react-row">
-                {VARIANTS.map((variant) => (
+                {(item.kind === "handoff" ? HANDOFF_VARIANTS : VARIANTS).map((variant) => (
                   <div key={variant} className="bfp-react-variant" data-variant={variant}>
                     {item.kind === "handoff" ? (
-                      <div className="bfp-slot bfp-slot-pair">
-                        {handoffFace(variant, "sender")}
-                        <span aria-hidden="true">→</span>
-                        {handoffFace(variant, "recipient")}
-                      </div>
+                      variant === "strip" ? (
+                        <div className="bfp-slot bfp-slot-strip">
+                          {handoffFace(variant, "sender")}
+                          <span aria-hidden="true">↓</span>
+                          {handoffFace(variant, "recipient")}
+                        </div>
+                      ) : (
+                        <div className="bfp-slot bfp-slot-pair">
+                          {handoffFace(variant, "sender")}
+                          <span aria-hidden="true">→</span>
+                          {handoffFace(variant, "recipient")}
+                        </div>
+                      )
                     ) : (
                       <div className="bfp-slot">{slotFace(item, variant)}</div>
                     )}

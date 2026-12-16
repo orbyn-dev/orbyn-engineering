@@ -42,6 +42,7 @@ export {
   type BotFaceProps,
   type BotLegacyReactionKind,
   type BotReaction,
+  type BotReactionDirection,
   type BotReactionInputKind,
   type BotReactionKind,
   type BotReactionSide,

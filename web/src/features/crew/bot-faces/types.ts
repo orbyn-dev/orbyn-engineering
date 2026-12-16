@@ -107,6 +107,9 @@ export type BotReactionInputKind = BotReactionKind | BotLegacyReactionKind;
 /** Which half of a handoff pair a face plays. Legacy send/receive imply the side. */
 export type BotReactionSide = "sender" | "recipient";
 
+/** Handoff glance direction: right in a horizontal lane, down in the vertical thread strip. */
+export type BotReactionDirection = "right" | "down";
+
 export interface BotReaction {
   /** Event identity, for example a thread/bot/task id or an approval id. */
   id: string;
@@ -120,6 +123,8 @@ export interface BotReaction {
   revision?: string;
   /** Handoff only: which half of the pair this face plays. */
   side?: BotReactionSide;
+  /** Handoff only: the glance follows the layout. Defaults to right (a horizontal lane). */
+  direction?: BotReactionDirection;
 }
 
 export interface BotFaceProps {

@@ -58,6 +58,8 @@ export function useStripHandoff(bots: readonly DelegatedBotSummary[], pair: Live
       return {
         kind: "handoff",
         side,
+        // Strip rows are stacked vertically, so the sender glances down at the recipient row.
+        direction: "down",
         id: JSON.stringify([playing.threadId, playing.task_id]),
         attempt: playing.task_id,
       } as const;

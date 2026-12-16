@@ -5,8 +5,11 @@ import { useUi } from "../../../product/state/ui";
 import { resetBotReactionHistory } from "../bot-faces";
 import type { NeedsItem } from "../needsyou/model";
 import type { NeedsState } from "../needsyou/useNeedsYou";
+import { resolveCrewRoleCard } from "../redesign/crewRedesignModel";
 import { CrewActivityTab } from "./CrewActivityTab";
 import type { ActivityItem } from "./crewActivityModel";
+import { DEFAULT_CREW_ROLES } from "./crewProfileStore";
+import { CrewTeamTab } from "./CrewTeamTab";
 import { TeamRequests, TeamWork } from "./TeamOverview";
 import type { LiveTeamSession, TeamSnapshot } from "./useCrewTeamPresence";
 import type { CrewActivityData } from "./useCrewActivityData";
@@ -37,8 +40,12 @@ function readyNeeds(items: NeedsItem[]): NeedsState {
 
 const session: LiveTeamSession = {
   threadId: "t-1", threadTitle: "Build login", botId: "build", botName: "Builder",
-  role: "builder", state: "working", label: "Building", updatedAt: "2026-12-16T00:00:00.000Z",
+  role: "builder", state: "working", label: "Building", updatedAt: "2026-12-16T10:41:00",
 };
+
+const LAST_KNOWN = "Showing last activity from 10:41.";
+const OFFLINE_SECONDARY = "Showing last activity from 10:41. Sessions refresh automatically when the device reconnects.";
+const DISCONNECTED_SECONDARY = "Can’t reach the Orbyn service. Showing last activity from 10:41. “Check again” probes the service now; sessions refresh when it answers.";
 
 function teamSnapshot(overrides: Partial<TeamSnapshot> = {}): TeamSnapshot {
   return {
@@ -79,24 +86,104 @@ describe("waiting and failure triggers on Needs-you rows", () => {
 describe("lost-connection trigger in the Team tab", () => {
   it("settles last-known faces once, names the recovery, and offers Check again when the service is down", () => {
     const view = render(<TeamWork team={teamSnapshot({ connection: "service-down" })} />);
-    expect(view.container.querySelector(".bf-root")).toHaveAttribute("data-reaction", "failure");
+    const face = view.container.querySelector(".bf-root")!;
+    expect(face).toHaveAttribute("data-reaction", "failure");
+    // A lost connection never invents a failed face: the durable face stays last-known/idle.
+    expect(face).toHaveAttribute("data-state", "idle");
+    expect(face.querySelectorAll(".bf-eyes rect")).toHaveLength(2);
+    expect(face.querySelectorAll(".bf-eyes path")).toHaveLength(0);
     expect(screen.getByText("Disconnected")).toBeVisible();
+    expect(screen.getByText(DISCONNECTED_SECONDARY)).toBeVisible();
+    const row = screen.getByText("Build login").closest(".ch-summary-row") as HTMLElement;
+    expect(row).toHaveTextContent("Builder · Updated 10:41 · last known");
     const check = screen.getByRole("button", { name: "Check again" });
     expect(check).toBeVisible();
     fireEvent.click(check);
   });
 
-  it("tells an offline person to reconnect and leaves unavailable sessions with Retry only", () => {
+  it("tells an offline person to reconnect with no button, leaves unavailable sessions with Retry, and names Refreshing", () => {
     const offline = render(<TeamWork team={teamSnapshot({ connection: "offline" })} />);
-    expect(offline.container.querySelector(".bf-root")).toHaveAttribute("data-reaction", "failure");
+    const face = offline.container.querySelector(".bf-root")!;
+    expect(face).toHaveAttribute("data-reaction", "failure");
+    expect(face).toHaveAttribute("data-state", "idle");
     expect(screen.getByText("Offline · Reconnect to refresh sessions")).toBeVisible();
+    expect(screen.getByText(OFFLINE_SECONDARY)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     offline.unmount();
 
     const unavailable = render(<TeamWork team={teamSnapshot({ unavailable: true })} />);
     expect(unavailable.container.querySelector("[data-reaction]")).toBeNull();
     expect(screen.getByText("Some sessions are unavailable.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    unavailable.unmount();
+
+    const refreshing = render(<TeamWork team={teamSnapshot({ connection: "refreshing" })} />);
+    expect(refreshing.container.querySelector("[data-reaction]")).toBeNull();
+    expect(screen.getByText("Refreshing sessions…")).toBeVisible();
+    expect(screen.getByText(LAST_KNOWN)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("maps role cards to the reviewed connection tones and keeps each responsibility line", () => {
+    const cardsFor = (overrides: Partial<TeamSnapshot>) =>
+      DEFAULT_CREW_ROLES.map((role) => resolveCrewRoleCard(role, teamSnapshot(overrides)));
+
+    for (const card of cardsFor({ connection: "offline" })) {
+      expect(card.pillLabel).toBe("Offline");
+      expect(card.tone).toBe("waiting");
+      expect(card.taskLine).toBe(card.role.responsibility);
+    }
+    for (const card of cardsFor({ connection: "service-down" })) {
+      expect(card.pillLabel).toBe("Disconnected");
+      expect(card.tone).toBe("failed");
+    }
+    for (const card of cardsFor({ unavailable: true })) {
+      expect(card.pillLabel).toBe("Status unavailable");
+      expect(card.tone).toBe("waiting");
+    }
+    for (const card of cardsFor({ connection: "refreshing" })) {
+      expect(card.pillLabel).toBe("Refreshing…");
+      expect(card.tone).toBe("working");
+    }
+  });
+});
+
+describe("Team tab connection frames (crew-team-offline, crew-team-disconnected)", () => {
+  const renderTeam = (overrides: Partial<TeamSnapshot>) => render(
+    <CrewTeamTab
+      projectId="p-app"
+      projects={[{ id: "p-app", name: "App" } as Project]}
+      team={teamSnapshot(overrides)}
+      needs={undefined}
+      onReviewRequest={vi.fn()}
+      onOpenSession={vi.fn()}
+      onEditRole={vi.fn()}
+      onSetupProject={vi.fn()}
+    />,
+  );
+
+  it.each([
+    ["offline", "Offline", "waiting"],
+    ["service-down", "Disconnected", "failed"],
+  ] as const)("keeps role-card faces static and gives %s the %s %s tone", (connection, label, tone) => {
+    const view = renderTeam({ connection, lastActivity: [session] });
+    expect(screen.getByRole("region", { name: "Last activity" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Working now" })).toBeNull();
+    const cards = Array.from(view.container.querySelectorAll(".cr-bot-card"));
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      const face = card.querySelector(".bf-root")!;
+      expect(face).toHaveAttribute("data-animated", "false");
+      expect(face).not.toHaveAttribute("data-reaction");
+      expect(face).toHaveAttribute("data-state", "idle");
+      const pill = card.querySelector(".native-status-pill")!;
+      expect(pill).toHaveAttribute("data-tone", tone);
+      expect(pill).toHaveTextContent(label);
+      // Responsibility line stays instead of a stale Working label.
+      expect(card.textContent).not.toMatch(/Building app|Reading code|Reviewing diff/);
+    }
   });
 });
 

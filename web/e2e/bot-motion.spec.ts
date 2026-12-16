@@ -149,6 +149,33 @@ test("offscreen faces do no animation work and never replay the gesture when scr
   await expect(page.locator("[data-bot-load-face] [data-reaction-static]")).toHaveCount(0);
 });
 
+test("handoff glances right in a horizontal lane and down in the vertical thread strip", async ({ page }) => {
+  await openPreview(page);
+  const card = page.locator(".bfp-react").filter({ has: page.locator(".bfp-slot-strip") });
+  await card.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => {
+    const faces = Array.from(document.querySelectorAll(".bfp-slot-pair .bf-root, .bfp-slot-strip .bf-root"));
+    return faces.length === 8 && faces.every((face) => !face.hasAttribute("data-offscreen"));
+  });
+  await clickReplay(page);
+  await page.waitForFunction(() => {
+    const lane = '.bfp-slot-pair .bf-root[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="right"]';
+    const strip = '.bfp-slot-strip .bf-root[data-reaction="handoff"][data-reaction-side="sender"][data-reaction-direction="down"]';
+    const laneFaces = document.querySelectorAll(lane);
+    const stripFaces = document.querySelectorAll(strip);
+    if (laneFaces.length !== 2 || stripFaces.length !== 1) return false;
+    const laneHead = getComputedStyle(laneFaces[0]!.querySelector(".bf-head")!).animationName;
+    const laneEyes = getComputedStyle(laneFaces[0]!.querySelector(".bf-eyes")!).animationName;
+    const stripHead = getComputedStyle(stripFaces[0]!.querySelector(".bf-head")!).animationName;
+    const stripEyes = getComputedStyle(stripFaces[0]!.querySelector(".bf-eyes")!).animationName;
+    const laneRecipients = document.querySelectorAll('.bfp-slot-pair .bf-root[data-reaction="handoff"][data-reaction-side="recipient"][data-reaction-direction="right"]').length;
+    const stripRecipients = document.querySelectorAll('.bfp-slot-strip .bf-root[data-reaction="handoff"][data-reaction-side="recipient"][data-reaction-direction="down"]').length;
+    return laneHead === "bf-rx-handoff-send" && laneEyes === "bf-rx-handoff-send-eyes"
+      && stripHead === "bf-rx-handoff-send-down" && stripEyes === "bf-rx-handoff-send-down-eyes"
+      && laneRecipients === 2 && stripRecipients === 1;
+  }, null, { timeout: 2000 });
+});
+
 test("reduced motion keeps every face still and uses the static alternatives", async ({ page }) => {
   await openPreview(page, "reduce");
   await page.locator(".bfp-load").scrollIntoViewIfNeeded();
