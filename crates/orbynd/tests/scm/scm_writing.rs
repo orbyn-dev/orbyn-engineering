@@ -186,8 +186,8 @@ async fn a_fenced_json_reply_is_accepted_for_commit_and_pull_request_text() {
 }
 
 #[tokio::test]
-async fn unsupported_codex_generation_does_not_redirect_and_manual_text_bypasses_it() {
-    let (dir, service, thread, record) = fixture("codex").await;
+async fn unsupported_fx_generation_does_not_redirect_and_manual_text_bypasses_it() {
+    let (dir, service, thread, record) = fixture("fx").await;
     let cwd = dir.path().join("project");
     std::fs::write(cwd.join("tracked.txt"), "changed\n").unwrap();
     let (status, error) = service
@@ -203,7 +203,7 @@ async fn unsupported_codex_generation_does_not_redirect_and_manual_text_bypasses
     let (status, result) = service
         .send(
             &format!("/api/threads/{thread}/git/action"),
-            json!({"commit_message":"fix: manual on codex"}),
+            json!({"commit_message":"fix: manual on fx"}),
         )
         .await;
     assert_eq!(status, 200, "{result}");
@@ -474,7 +474,7 @@ async fn pull_titles(service: &Service, thread: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn engine_without_writing_keeps_manual_pull_request_behavior_for_blank_fields() {
-    let (dir, service, thread, record) = fixture("codex").await;
+    let (dir, service, thread, record) = fixture("fx").await;
     let cwd = dir.path().join("project");
     feature_with_commit(&cwd);
     let path = format!("/api/threads/{thread}/git/action");

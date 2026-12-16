@@ -3,7 +3,9 @@
 //! the app. Links out go to the system browser.
 
 use std::sync::atomic::{AtomicU16, Ordering};
-use tauri::{AppHandle, Manager};
+use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Wry};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
@@ -41,19 +43,61 @@ fn opens_outside(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "mailto")
 }
 
+/// Keep navigation and popup policy paired with the window that requested the link.
+pub fn route_links<'a>(
+    builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
+    app: &AppHandle,
+    label: &str,
+) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    let navigating = app.clone();
+    let opening = app.clone();
+    let navigating_label = label.to_owned();
+    let opening_label = label.to_owned();
+    builder
+        .on_navigation(move |url| on_navigation(&navigating, &navigating_label, url))
+        .on_new_window(move |url, _| {
+            open_outside(&opening, &opening_label, &url);
+            NewWindowResponse::Deny
+        })
+}
+
 /// Hands a link to the system. Any other scheme is dropped, since a page must not be
 /// able to start whatever program claims it.
-pub fn open_outside(app: &AppHandle, url: &Url) {
-    if opens_outside(url) {
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+fn open_outside(app: &AppHandle, label: &str, url: &Url) {
+    open_with(
+        url,
+        label,
+        |url| app.opener().open_url(url.as_str(), None::<&str>).is_ok(),
+        |label| {
+            let app = app.clone();
+            let label = label.to_owned();
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = handle.get_webview_window(&label) {
+                    handle
+                        .dialog()
+                        .message("Couldn't open the link.")
+                        .title("Orbyn Engineering")
+                        .kind(MessageDialogKind::Error)
+                        .parent(&window)
+                        .show(|_| {});
+                }
+            });
+        },
+    );
+}
+
+fn open_with(url: &Url, label: &str, open: impl FnOnce(&Url) -> bool, failed: impl FnOnce(&str)) {
+    if opens_outside(url) && !open(url) {
+        failed(label);
     }
 }
 
-pub fn on_navigation(app: &AppHandle, url: &Url) -> bool {
+fn on_navigation(app: &AppHandle, label: &str, url: &Url) -> bool {
     let port = app.state::<ServicePort>().get();
     let inside = stays_inside(url, port);
     if !inside {
-        open_outside(app, url);
+        open_outside(app, label, url);
     }
     inside
 }
@@ -95,6 +139,65 @@ mod tests {
         assert!(!opens_outside(&url("file:///Applications/Calculator.app")));
         assert!(!opens_outside(&url("smb://host/share")));
         assert!(!opens_outside(&url("vscode://file/x")));
+    }
+
+    #[test]
+    fn opening_reports_only_an_allowed_launch_failure() {
+        use std::cell::Cell;
+
+        for scheme in [
+            "http://example.com/",
+            "https://example.com/",
+            "mailto:a@example.com",
+        ] {
+            for succeeds in [true, false] {
+                let opened = Cell::new(0);
+                let reported = Cell::new(0);
+                open_with(
+                    &url(scheme),
+                    "preview-2",
+                    |_| {
+                        opened.set(opened.get() + 1);
+                        succeeds
+                    },
+                    |label| {
+                        assert_eq!(label, "preview-2");
+                        reported.set(reported.get() + 1);
+                    },
+                );
+                assert_eq!(opened.get(), 1);
+                assert_eq!(reported.get(), usize::from(!succeeds));
+            }
+        }
+        let opened = Cell::new(false);
+        let reported = Cell::new(false);
+        open_with(
+            &url("vscode://file/x"),
+            "main",
+            |_| {
+                opened.set(true);
+                false
+            },
+            |_| reported.set(true),
+        );
+        assert!(!opened.get());
+        assert!(!reported.get());
+    }
+
+    #[test]
+    fn failures_go_only_to_the_originating_window() {
+        for origin in ["main", "preview-01", "menubar", "quick-launcher"] {
+            let mut recipients = Vec::new();
+            open_with(
+                &url("https://example.com/?secret=x"),
+                origin,
+                |_| false,
+                |label| {
+                    recipients.push(label.to_owned());
+                },
+            );
+            assert_eq!(recipients, [origin]);
+        }
     }
 
     #[test]

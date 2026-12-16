@@ -12,6 +12,9 @@ async fn shell_stream_roles_keep_other_events() {
     );
     let state = AppState {
         core: core.clone(),
+        claude_auth: Arc::new(
+            orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+        ),
         access: Arc::new(crate::Access::new("token", vec![], None)),
         remote: false,
         ui_dir: None,
@@ -122,6 +125,9 @@ async fn thread_events_emits_resync_when_cursor_is_ahead_of_newest() {
 
     let state = crate::http::AppState {
         core,
+        claude_auth: Arc::new(
+            orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+        ),
         access: Arc::new(crate::Access::new("token", vec![], None)),
         remote: false,
         ui_dir: None,

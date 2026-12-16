@@ -147,7 +147,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
 
   await waitFor(() => expect(within(dialog).getByText("Pro · 38% of weekly limit")).toBeVisible());
 
-  const quickJump = within(dialog).getByRole("button", { name: /Quick jump/ });
+  const quickJump = within(dialog).getByRole("button", { name: /Search chats/ });
   expect(quickJump).toHaveTextContent("⌥ Space");
   await user.click(quickJump);
   expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1);
@@ -192,7 +192,7 @@ it("menubar-popover-empty: shows muted empty line, Free / local engines when loc
   expect(within(dialog).getByText("Ctrl+Q")).toBeVisible();
 });
 
-it("quick-launcher-shortcut-failed (popover): shows Quick jump with no shortcut when unregistered and working pill when running", async () => {
+it("quick-launcher-shortcut-failed (popover): shows Search chats with no shortcut when unregistered and working pill when running", async () => {
   useWorkspace.setState({
     threads: {
       t2: makeThread("t2", "Fix login redirect", "p1", minsAgo(14), "running"),
@@ -213,7 +213,7 @@ it("quick-launcher-shortcut-failed (popover): shows Quick jump with no shortcut 
 
   const dialog = screen.getByRole("dialog", { name: "Orbyn menu" });
   expect(within(dialog).getByText("1 running").closest("[data-tone]")).toHaveAttribute("data-tone", "working");
-  const row = within(dialog).getByRole("button", { name: /Quick jump/ });
+  const row = within(dialog).getByRole("button", { name: /Search chats/ });
   expect(row).toHaveTextContent("no shortcut");
   await user.click(row);
   expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1);

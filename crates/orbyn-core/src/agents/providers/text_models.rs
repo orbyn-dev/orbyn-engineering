@@ -1,13 +1,7 @@
 //! The one-shot model thread titles and source-control writing use.
-//!
-//! One name cannot fit several engines, so `text_generation_models` names a model
-//! per engine and `text_generation_model` remains the fallback. A named model is
-//! used only by an engine that lists it; a name the engine does not list is passed
-//! over, never sent. The same order ends at the engine's small model and then the
-//! thread's own model. A provider-qualified id (one containing `/`) is never taken
-//! as the small model: a catalog such as OpenCode's spans providers the person may
-//! never have signed in to, so the choice falls through to the thread's own model.
-//! Both call paths go through [`text_model_for`].
+//! `text_generation_models` names a model per engine and `text_generation_model`
+//! remains the fallback, ending at the engine's small model (never provider-qualified)
+//! and then the thread's own model. Both call paths go through [`text_model_for`].
 
 use std::sync::Arc;
 
@@ -121,9 +115,7 @@ pub(crate) fn check_offered(engines: &EngineManager, value: &Value) -> Result<()
     Ok(())
 }
 
-/// The map in two layers: the global one and the project's own (empty when the project stores none), and the map a
-/// project call resolves with: the global entries, each replaced by the project's own entry for the same engine. A project
-/// that does not name an engine inherits the global choice for it. Clearing is a write without the key.
+// Global + project layers, and effective map (project entries override global).
 fn layers(store: &Store, project_id: Option<&str>) -> Result<(Value, Value, Value)> {
     let global = stored_preference(store, SETTING, None)?;
     let Some(id) = project_id else {
@@ -153,10 +145,7 @@ fn offered(models: &[ModelInfo], model: &str) -> bool {
     models.iter().any(|known| known.id == model)
 }
 
-/// The small model in a list, if one is recognisable by name. A provider-qualified
-/// id (one containing `/`) is skipped: a catalog that spans providers, such as
-/// OpenCode's, names models the person may never have signed in to, so none of them
-/// is this engine's small model.
+/// Smallest unqualified model id in `models`, skipping provider-qualified ids (`/`).
 fn smallest(models: &[ModelInfo]) -> Option<String> {
     SMALL_MODELS.iter().find_map(|family| {
         models
@@ -167,11 +156,7 @@ fn smallest(models: &[ModelInfo]) -> Option<String> {
     })
 }
 
-/// The resolver, over already-read values: the engine's own map entry, then the
-/// legacy name, then its small model, then the thread's model. Only names the engine
-/// lists are used; the thread's own model is the last resort and is not checked.
-/// Provider-qualified ids are never picked as the small model, so a multi-provider
-/// catalog falls through to the thread's model unless the person chose one.
+/// Resolves: per-engine choice -> legacy -> small model -> thread model.
 fn choose(
     engine: &str,
     per_engine: &Value,
@@ -285,6 +270,10 @@ impl Core {
                     reason: choice.map(|choice| choice.reason),
                 }
             });
+            let (supports_one_shot, supports_writing) =
+                self.engines.driver(&status.id).map_or((false, false), |d| {
+                    (d.supports_one_shot(), d.supports_writing())
+                });
             let mut models = all;
             models.truncate(MODELS_PER_ENGINE);
             engines.push(TextGeneratorEngine {
@@ -295,6 +284,8 @@ impl Core {
                 resolved: global.as_ref().map(|choice| choice.model.clone()),
                 reason: global.map(|choice| choice.reason),
                 project,
+                supports_one_shot,
+                supports_writing,
             });
         }
         Ok(TextGenerators { engines })
@@ -652,6 +643,11 @@ mod tests {
 
         let read = core.text_generators(Some(&project)).await.unwrap();
         let one = read.engines.iter().find(|e| e.engine == "one").unwrap();
+        assert!(!one.supports_one_shot && !one.supports_writing);
+        let claude = read.engines.iter().find(|e| e.engine == "claude").unwrap();
+        assert!(claude.supports_one_shot && claude.supports_writing);
+        let codex = read.engines.iter().find(|e| e.engine == "codex").unwrap();
+        assert!(codex.supports_one_shot && codex.supports_writing);
         assert_eq!(one.name, "ONE");
         assert_eq!(one.models.len(), MODELS_PER_ENGINE);
         assert_eq!(one.models[0].id, "big");

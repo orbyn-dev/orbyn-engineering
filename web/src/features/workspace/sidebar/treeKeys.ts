@@ -24,7 +24,9 @@ export function handleTreeKey(
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (at < 0) return;
     event.preventDefault();
-    rows[Math.min(rows.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+    const next = rows[Math.min(rows.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))];
+    next?.focus({ preventScroll: true });
+    next?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     return;
   }
   if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && target.matches("button.group-head")) {

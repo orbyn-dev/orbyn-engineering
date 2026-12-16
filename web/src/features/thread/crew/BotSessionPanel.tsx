@@ -12,7 +12,7 @@ import {
   botStatusLabelOf,
 } from "./botMapping";
 import { BotHelpersSection } from "./BotHelpersSection";
-import { BotSessionComposer } from "./BotSessionComposer";
+import { AskChief } from "./AskChief";
 import { BotSessionTranscript } from "./BotSessionTranscript";
 import {
   isBotActiveState,
@@ -219,11 +219,8 @@ export function BotSessionPanel({
         fallbackError={transcript.fallbackError}
       />
 
-      <BotSessionComposer
-        threadId={resolvedThreadId}
-        projectId={projectId}
-        bot={bot}
-        onSent={transcript.addOptimisticMessage}
+      <AskChief projectId={projectId} threadId={resolvedThreadId} label={bot.bot_name}
+        detail={bot.active_task_id ?? bot.last_summary ?? bot.status_label} sourceId={bot.worker_thread_id}
       />
     </div>
   );

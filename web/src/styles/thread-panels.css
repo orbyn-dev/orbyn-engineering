@@ -293,7 +293,7 @@
 /* Docked inspector floats as a calm 14px card (zero dead gap when unmounted); never squeezes thread below 360px. */
 .context[data-mode="docked"]:not([data-maximized]) {
   min-width: min(var(--panel-min-w), 100%);
-  max-width: min(60vw, calc(100% - 360px));
+  max-width: min(60vw, calc(100% - 368px));
   border: 1px solid var(--color-border);
   border-radius: var(--radius-14);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--color-shadow) 32%, transparent);

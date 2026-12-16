@@ -21,6 +21,12 @@ import { isKiro } from "./protocol.mjs";
 import { createSessionConfigOps } from "./sessionConfig.mjs";
 import { createEventHandlers, resolveCommandsWaiters } from "./events.mjs";
 import { createRequestHandlers } from "./handlers.mjs";
+import {
+  disposeSessionRegistry,
+  initSessionRegistry,
+  respondRegistryAsk,
+  stopSessionRegistryCalls,
+} from "../acpRegistry/dispatch.mjs";
 
 export function acpFamily({
   spawn = spawnAcpAgent,
@@ -28,6 +34,7 @@ export function acpFamily({
   requestTimeoutMs = REQUEST_TIMEOUT_MS,
   cancelGraceMs = CANCEL_GRACE_MS,
   steerCancelTimeoutMs = STEER_CANCEL_TIMEOUT_MS,
+  kiroCancelHoldMs = undefined,
   platform = process.platform,
 } = {}) {
   return {
@@ -76,7 +83,8 @@ export function acpFamily({
         for (const entry of [...pending.values()]) {
           if (entry.session !== session) continue;
           if (run !== undefined && entry.run !== run) continue;
-          answerAsk(entry, entry.kind === "question" ? { action: "cancel" } : { outcome: { outcome: "cancelled" } });
+          const isElicitation = entry.kind === "question" || entry.kind === "elicitationUrl";
+          answerAsk(entry, entry.cancelResult ?? (isElicitation ? { action: "cancel" } : { outcome: { outcome: "cancelled" } }));
         }
       };
 
@@ -194,43 +202,55 @@ export function acpFamily({
       const trackPrompt = (session, run, promise, generation) => {
         promise.then(
           (result) => {
-            if (run.generation === generation) settleRun(session, run, result);
+            if (run.generation !== generation) return;
+            run.promptSettled = true;
+            settleRun(session, run, result);
           },
           (cause) => {
-            if (run.generation === generation) failRun(session, run, cause);
+            if (run.generation !== generation) return;
+            run.promptSettled = true;
+            failRun(session, run, cause);
           },
         );
       };
 
-      const makeSessionState = (id, request, agent, spawnConfig) => ({
-        id,
-        cwd: spawnConfig.cwd,
-        options: request.options ?? {},
-        agent,
-        hooks: acpAgentHooks(agent.id),
-        spawn: spawnConfig,
-        child: undefined,
-        connection: undefined,
-        engineSessionId: undefined,
-        init: undefined,
-        caps: {},
-        generation: 1,
-        modelState: null,
-        configOptions: [],
-        configWaiters: new Map(),
-        availableCommands: null,
-        commandsWaiters: new Set(),
-        autopilotWrite: false,
-        modelEfforts: new Map(),
-        models: { models: [] },
-        modes: undefined,
-        run: null,
-        tools: new Map(),
-        stderrTail: "",
-        closing: false,
-        broken: false,
-        processGone: false,
-      });
+      const makeSessionState = (id, request, agent, spawnConfig) => {
+        const session = {
+          id,
+          cwd: spawnConfig.cwd,
+          options: request.options ?? {},
+          confinement: request.confinement,
+          agent,
+          hooks: acpAgentHooks(agent.id),
+          spawn: spawnConfig,
+          child: undefined,
+          connection: undefined,
+          engineSessionId: undefined,
+          init: undefined,
+          caps: {},
+          generation: 1,
+          modelState: null,
+          configOptions: [],
+          configWaiters: new Map(),
+          availableCommands: null,
+          commandsWaiters: new Set(),
+          autopilotWrite: false,
+          modelEfforts: new Map(),
+          models: { models: [] },
+          modes: undefined,
+          logicalMode: undefined,
+          permissionModes: undefined,
+          inFlightRuntimeRequests: 0,
+          run: null,
+          tools: new Map(),
+          stderrTail: "",
+          closing: false,
+          broken: false,
+          processGone: false,
+        };
+        initSessionRegistry(session);
+        return session;
+      };
 
       const beginRun = (session, request) => {
         const run = {
@@ -240,15 +260,24 @@ export function acpFamily({
           done: false,
           generation: 0,
           prompt: undefined,
+          promptSettled: false,
           steering: false,
+          hasAssistantReply: false,
+          pendingSteers: [],
+          completedPreSteerReply: false,
+          steerBoundary: session.hooks.createPromptSteerBoundary?.(),
           lastErrorDetail: undefined,
           compact: false,
           compactId: undefined,
           sawCompactionCompleted: false,
           sawCompactionFailed: false,
+          promptStarted: false,
+          promptStartedResolve: undefined,
+          promptStartedPromise: undefined,
           settledResolve: undefined,
           settled: undefined,
         };
+        run.promptStartedPromise = new Promise((resolve) => (run.promptStartedResolve = resolve));
         run.settled = new Promise((resolve) => (run.settledResolve = resolve));
         session.run = run;
         return run;
@@ -298,6 +327,7 @@ export function acpFamily({
         requestTimeoutMs,
         cancelGraceMs,
         steerCancelTimeoutMs,
+        kiroCancelHoldMs,
         sessionOf,
         runOf,
         emit,
@@ -327,12 +357,22 @@ export function acpFamily({
               return handlers.send(request);
             case "steer":
               return handlers.steer(request);
-            case "cancel":
+            case "cancel": {
+              const target = runOf(request.sendId);
+              if (target) stopSessionRegistryCalls(target);
               return handlers.cancel(request);
-            case "respond":
+            }
+            case "respond": {
+              const entry = pending.get(request.requestId);
+              if (entry && respondRegistryAsk(entry, request.decision, answerAsk)) return null;
               return handlers.respond(request);
-            case "closeSession":
-              return handlers.closeSession(request);
+            }
+            case "closeSession": {
+              const session = sessions.get(request.sessionId);
+              const res = await handlers.closeSession(request);
+              if (session) await disposeSessionRegistry(session);
+              return res;
+            }
             case "models":
               return handlers.models(request);
             case "listSessions":
@@ -352,6 +392,7 @@ export function acpFamily({
               finish(session, run, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
             }
             refuseAsks(session);
+            await disposeSessionRegistry(session);
             await Promise.resolve(session.child?.close()).catch(() => {});
           }
           sessions.clear();

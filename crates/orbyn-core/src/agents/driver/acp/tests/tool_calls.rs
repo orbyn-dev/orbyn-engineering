@@ -243,8 +243,8 @@ async fn acp_one_shot_runs_isolated_denies_tools_deletes_session_and_respects_ma
         args: Vec::new(),
     });
     assert!(
-        !custom.supports_one_shot(),
-        "custom ACP engines keep supports_one_shot=false"
+        custom.supports_one_shot(),
+        "custom and registry ACP engines support one_shot when asks=true"
     );
 
     let unmanaged = known_engine("droid").unwrap();

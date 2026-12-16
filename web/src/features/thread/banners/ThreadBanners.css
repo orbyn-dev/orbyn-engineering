@@ -1,4 +1,22 @@
-/* The usage-limit banner: its status line, then the countdown and actions line. */
+/* Mirror the composer gutters, including any space reserved for details. */
+.thread-error.thread-limit {
+  --inset: clamp(16px, 4cqi, 36px);
+  --reserve: var(--details-reserve, 0px);
+  width: min(var(--reading-w), calc(100% - 2 * var(--inset) - var(--reserve)));
+  position: relative;
+  inset-inline-end: calc(var(--reserve) / 2);
+  flex: none;
+  padding: 8px 12px;
+  gap: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.thread-error.thread-limit:not([data-waiting]) {
+  flex-direction: row;
+  align-items: center;
+}
+.thread-limit:not([data-waiting]) .limit-head { flex: 1 1 14rem; min-width: 0; }
+.thread-limit:not([data-waiting]) .limit-row { flex: none; }
+.thread-limit:not([data-waiting]) .limit-actions { margin-left: 0; }
 .limit-head {
   display: flex;
   align-items: flex-start;
@@ -91,4 +109,8 @@
   .thread-error.thread-context-full {
     width: min(var(--reading-w), calc(100% - 16px));
   }
+}
+
+@media (max-width: 599px) {
+  .thread-error.thread-limit { --inset: 8px; }
 }

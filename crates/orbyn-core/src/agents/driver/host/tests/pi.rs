@@ -1,6 +1,4 @@
-//! The Pi family on the engine host: the flag that selects it, the one mode it offers, and one real run through
-//! the stand-in host proving `open`, `send`, Pi's own events, the `session` frame and `runDone` become the timeline
-//! with no permission or question frame (Pi has no approval gate). Nothing here runs a real `pi`.
+//! The Pi family on the engine host: flag, modes, and real runs through the stand-in host.
 
 use std::sync::Arc;
 
@@ -12,10 +10,12 @@ use crate::agents::driver::host::delta::DeltaMapper;
 use crate::agents::driver::host::{HostConfig, HostDriver, HostHub};
 use crate::agents::driver::{EngineDriver, EngineEvent, EngineOutcome};
 
-/// A Pi run with no MCP endpoint: nothing is written for the extension (its own tests below give the run a folder).
+/// A Pi run with no MCP endpoint in a writable run dir.
 fn spec(prompt: &str) -> crate::agents::driver::RunSpec {
     let mut run = super::spec(prompt);
-    run.mcp_url = None;
+    let dir = std::env::temp_dir().join(format!("orbyn-pi-spec-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    (run.run_dir, run.mcp_url) = (dir, None);
     run
 }
 
@@ -43,10 +43,14 @@ async fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
         "the core maps Pi deltas"
     );
     let rust = inner();
-    // Even the Rust driver for a program that cannot ask offers the one mode.
+    let expected_modes = [
+        PermissionMode::Supervised,
+        PermissionMode::AutoEdits,
+        PermissionMode::FullAccess,
+    ];
     assert_eq!(
         rust.descriptor().capabilities.permission_modes,
-        [PermissionMode::NoApprovals]
+        expected_modes
     );
     let default_on = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
     assert!(default_on.pi && default_on.cursor && default_on.acp);
@@ -85,7 +89,7 @@ async fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
     assert!(!Arc::ptr_eq(&hosted, &rust), "the default-on flag wraps Pi");
     assert_eq!(
         hosted.descriptor().capabilities.permission_modes,
-        [PermissionMode::NoApprovals]
+        expected_modes
     );
 }
 
@@ -184,17 +188,12 @@ async fn the_options_name_the_persons_own_pi_program_and_its_model_and_thinking_
         .iter()
         .find(|request| request["type"] == "open")
         .unwrap();
-    assert_eq!(open["options"]["piPath"], "/people/bin/pi");
-    assert_eq!(
-        open["options"]["model"],
-        "openrouter/deepseek/deepseek-v4-flash"
-    );
-    assert_eq!(open["options"]["effort"], "high");
-    assert!(
-        open["options"].get("mcpServers").is_none(),
-        "Pi gets Orbyn's tools through its extension, not an mcpServers option"
-    );
-    assert!(open["options"].get("extensionPath").is_none());
+    let opts = &open["options"];
+    assert_eq!(opts["piPath"], "/people/bin/pi");
+    assert_eq!(opts["model"], "openrouter/deepseek/deepseek-v4-flash");
+    assert_eq!(opts["effort"], "high");
+    assert!(opts.get("mcpServers").is_none());
+    assert!(opts["extensionPath"].is_string() && opts.get("extensionEnv").is_none());
     rig.pool.shutdown().await;
 }
 
@@ -224,15 +223,13 @@ async fn a_session_file_that_moved_is_the_one_the_next_resume_names() {
     rig.pool.shutdown().await;
 }
 
-/// The core's own rules over a Pi driver whose host is the stand-in: Supervised is refused with the reason, and
-/// No approvals starts a run through the host that finishes.
+/// Pi offers Supervised, AutoEdits, and FullAccess without requiring a never-asks notice.
 #[tokio::test]
 async fn supervised_is_refused_with_the_reason_and_no_approvals_runs_through_the_host() {
     use orbyn_contracts::{CreateThread, RunState, UpdateThread};
 
     use crate::Core;
     use crate::app::CoreConfig;
-    use crate::error::CoreError;
     use crate::testing::TempDir;
 
     let Some(rig) = standin_family("pi", &[], fast()) else {
@@ -280,44 +277,21 @@ async fn supervised_is_refused_with_the_reason_and_no_approvals_runs_through_the
         };
         core.store.update_thread(&thread, &patch, "t").unwrap();
     };
-    // The notice comes first, as for every engine that never asks.
-    save(PermissionMode::Supervised);
-    let first = core.runs.admit(&thread, "go", "t").unwrap_err();
-    assert!(
-        matches!(&first, CoreError::EngineRefused { code, .. } if *code == "engine_notice_required"),
-        "{first:?}"
-    );
-    core.engines
-        .acknowledge_notice(&project.id, "pi", "person")
-        .unwrap();
-    for mode in [PermissionMode::Supervised, PermissionMode::AutoEdits] {
+    for mode in [
+        PermissionMode::Supervised,
+        PermissionMode::AutoEdits,
+        PermissionMode::FullAccess,
+    ] {
         save(mode);
-        match core.runs.admit(&thread, "go", "t").unwrap_err() {
-            CoreError::EngineRefused {
-                code,
-                message,
-                fields,
-            } => {
-                assert_eq!(code, "engine_mode_refused");
-                assert!(
-                    message.starts_with("Pi never asks before it acts"),
-                    "{message}"
-                );
-                assert_eq!(fields["allowed"], serde_json::json!(["no_approvals"]));
-            }
-            other => panic!("expected the typed refusal, got {other:?}"),
-        }
+        let run = core.runs.admit(&thread, "[pi] go", "t").unwrap();
+        let state = crate::testing::poll_until(std::time::Duration::from_secs(20), || {
+            let state = core.store.run(&run.id).unwrap().state;
+            state.is_terminal().then_some(state)
+        })
+        .await
+        .unwrap_or_else(|| core.store.run(&run.id).unwrap().state);
+        assert_eq!(state, RunState::Completed, "mode={mode:?}");
     }
-    assert!(core.store.thread(&thread).unwrap().active_run.is_none());
-    save(PermissionMode::NoApprovals);
-    let run = core.runs.admit(&thread, "[pi] go", "t").unwrap();
-    let state = crate::testing::poll_until(std::time::Duration::from_secs(20), || {
-        let state = core.store.run(&run.id).unwrap().state;
-        state.is_terminal().then_some(state)
-    })
-    .await
-    .unwrap_or_else(|| core.store.run(&run.id).unwrap().state);
-    assert_eq!(state, RunState::Completed);
     rig.pool.shutdown().await;
 }
 
@@ -687,9 +661,6 @@ async fn open_pi_core(rig: &super::Rig) -> (crate::Core, String, crate::testing:
         .unwrap();
     let project = core.new_project("project", false, None).await.unwrap();
     core.store.trust_project(&project.id, "t").unwrap();
-    core.engines
-        .acknowledge_notice(&project.id, "pi", "person")
-        .unwrap();
     (core, project.id, dir)
 }
 

@@ -47,14 +47,23 @@ describe("layouts by window width", () => {
     useUi.setState({ sidebarCollapsed: false });
     setViewportWidth(1160);
     render(<App />);
-    const focus = await screen.findByRole("button", { name: "Focus view" });
-    expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
-    await user.click(focus);
-    expect(focus).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
+    await user.click(await showPanel());
+    const tab = useUi.getState().panelTab;
+    expect(panel()).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Focus view" })).toBeNull();
+    expect(sidebar()).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Search chats" }));
+    await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
+    expect(sidebar()).toBeNull();
+    await waitFor(() => expect(panel()).toBeNull());
     expect(useUi.getState().sidebarCollapsed).toBe(false);
-    await user.click(focus);
-    expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
+    expect(useUi.getState().panelOpen).toBe(true);
+    await user.keyboard("{Control>}k{/Control}");
+    await user.click(await screen.findByRole("button", { name: /^Exit Focus view/ }));
+    expect(sidebar()).toBeVisible();
+    expect(panel()).toBeVisible();
+    expect(useUi.getState().panelTab).toBe(tab);
+    expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
   });
 
   it("docks the sidebar, the thread and the panel from 1160 px", async () => {

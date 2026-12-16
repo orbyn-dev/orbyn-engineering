@@ -125,7 +125,19 @@ fn turns_write_only_to_the_selected_checkout() {
     );
     assert_eq!(full["networkAccess"], true);
     assert_eq!(approval_policy(PermissionMode::FullAccess), "never");
-    assert_eq!(approval_policy(PermissionMode::Auto), "on-request");
+    assert_eq!(
+        approval_policy(PermissionMode::Auto),
+        json!({
+            "granular": {
+                "mcp_elicitations": true,
+                "request_permissions": false,
+                "rules": false,
+                "sandbox_approval": false,
+                "skill_approval": false,
+            }
+        })
+    );
+    assert_eq!(approvals_reviewer(PermissionMode::Auto), "auto_review");
 }
 
 fn elicitation(message: &str) -> Value {
@@ -213,7 +225,7 @@ fn required_fields_are_filled_from_defaults_or_the_request_is_declined() {
     let named = json!({ "_meta": { "codex_approval_kind": "mcp_tool_call" }, "requestedSchema": without["requestedSchema"] });
     assert_eq!(
         approval_response("mcpServer/elicitation/request", &named, &Verdict::Allow)["action"],
-        "decline"
+        "cancel"
     );
 }
 
@@ -281,18 +293,80 @@ async fn wire_answer(method: &str, params: Value, verdict: Option<Verdict>) -> V
 }
 
 #[cfg(unix)]
+async fn wire_question_answer(
+    method: &str,
+    params: Value,
+    answers: Option<crate::conversation::questions::Answers>,
+) -> Value {
+    use crate::agents::driver::EngineEvent;
+    use crate::agents::driver::rpc::RpcClient;
+    use std::process::Stdio;
+
+    let dir = crate::testing::TempDir::new();
+    let log = dir.path().join("wire.log");
+    let mut child = tokio::process::Command::new("sh")
+        .args(["-c", r#"cat > "$1""#, "sh"])
+        .arg(&log)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (rpc, _inbound) = RpcClient::start(
+        child.stdin.take().unwrap(),
+        child.stdout.take().unwrap(),
+        false,
+    );
+    let (events, mut asked) = tokio::sync::mpsc::channel(4);
+    answer_request(
+        &rpc,
+        &events,
+        &mapper(),
+        json!(7),
+        method.to_owned(),
+        params,
+    );
+    drop(rpc);
+    let Some(EngineEvent::Question(ask)) = asked.recv().await else {
+        panic!("the form never reached the question gate");
+    };
+    assert_eq!(ask.questions.len(), 1);
+    assert_eq!(ask.questions[0].id, "email");
+    let _ = ask.reply.send(answers);
+    let done = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await;
+    done.expect("the answer was never written").unwrap();
+    let written = std::fs::read_to_string(&log).unwrap();
+    let mut lines = written.lines();
+    let reply: Value = serde_json::from_str(lines.next().expect("one answer")).unwrap();
+    assert!(lines.next().is_none(), "exactly one answer per request");
+    assert_eq!(reply["id"], 7);
+    reply
+}
+
+#[cfg(unix)]
 #[tokio::test]
-async fn a_form_that_wants_data_is_cancelled_on_the_wire_without_asking() {
+async fn a_form_that_wants_data_routes_through_questions_and_dismissal_cancels() {
     let form = json!({
         "serverName": "x", "message": "Your email?", "mode": "form",
-        "requestedSchema": { "type": "object", "properties": { "email": { "type": "string" } } },
+        "requestedSchema": {
+            "type": "object",
+            "required": ["email"],
+            "properties": { "email": { "type": "string" } },
+        },
     });
-    let reply = wire_answer("mcpServer/elicitation/request", form, None).await;
+    let dismissed = wire_question_answer("mcpServer/elicitation/request", form.clone(), None).await;
+    assert_eq!(dismissed["result"], json!({ "action": "cancel" }));
+    assert!(dismissed.get("error").is_none());
+
+    let answers = crate::conversation::questions::Answers::from([(
+        "email".into(),
+        vec!["ada@example.com".into()],
+    )]);
+    let answered = wire_question_answer("mcpServer/elicitation/request", form, Some(answers)).await;
     assert_eq!(
-        reply["result"],
-        json!({ "action": "cancel", "content": null })
+        answered["result"],
+        json!({ "action": "accept", "content": { "email": "ada@example.com" } })
     );
-    assert!(reply.get("error").is_none());
+    assert!(answered.get("error").is_none());
 }
 
 #[cfg(unix)]
@@ -304,10 +378,7 @@ async fn a_url_request_is_cancelled_on_the_wire_without_asking() {
     });
     let reply = wire_answer("mcpServer/elicitation/request", url, None).await;
     // Cancelled with a valid answer, never accepted and never an error.
-    assert_eq!(
-        reply["result"],
-        json!({ "action": "cancel", "content": null })
-    );
+    assert_eq!(reply["result"], json!({ "action": "cancel" }));
     assert!(reply.get("error").is_none());
 }
 
@@ -344,10 +415,7 @@ async fn an_approval_waits_for_the_person_and_is_answered_from_their_verdict() {
         Some(Verdict::Allow),
     )
     .await;
-    assert_eq!(
-        guessed["result"],
-        json!({ "action": "decline", "content": null })
-    );
+    assert_eq!(guessed["result"], json!({ "action": "cancel" }));
 }
 
 #[test]
@@ -438,4 +506,69 @@ fn a_file_change_with_no_known_path_is_never_taken_for_one_in_the_checkout() {
     let known = json!({ "itemId": "known" });
     let request = classify_request("item/fileChange/requestApproval", &known, &mapper).unwrap();
     assert!(!request.has_no_known_path());
+}
+
+#[test]
+fn permanent_and_session_approval_fall_back_to_highest_offered_option() {
+    use crate::governance::approvals::ApprovalPersistence;
+
+    let session_only = json!({
+        "_meta": { "codex_approval_kind": "mcp_tool_call" },
+        "requestedSchema": {
+            "type": "object",
+            "required": ["choice"],
+            "properties": { "choice": { "type": "string", "enum": ["once", "session"] } }
+        }
+    });
+    assert_eq!(
+        approval_response(
+            "mcpServer/elicitation/request",
+            &session_only,
+            &Verdict::AllowWith(ApprovalPersistence::Permanent),
+        )["content"],
+        json!({ "choice": "session" })
+    );
+
+    let once_only = json!({
+        "_meta": { "codex_approval_kind": "mcp_tool_call" },
+        "requestedSchema": {
+            "type": "object",
+            "required": ["choice"],
+            "properties": { "choice": { "type": "string", "enum": ["once"] } }
+        }
+    });
+    for p in [ApprovalPersistence::Permanent, ApprovalPersistence::Session] {
+        let resp = approval_response(
+            "mcpServer/elicitation/request",
+            &once_only,
+            &Verdict::AllowWith(p),
+        );
+        assert_eq!(resp["action"], "accept");
+        assert_eq!(resp["content"], json!({ "choice": "once" }));
+    }
+
+    let no_once = json!({
+        "_meta": { "codex_approval_kind": "mcp_tool_call" },
+        "requestedSchema": {
+            "type": "object",
+            "required": ["choice"],
+            "properties": { "choice": { "type": "string", "enum": ["session", "always"] } }
+        }
+    });
+    assert_eq!(
+        approval_response(
+            "mcpServer/elicitation/request",
+            &no_once,
+            &Verdict::AllowWith(ApprovalPersistence::Once),
+        ),
+        json!({ "action": "cancel" })
+    );
+    assert_eq!(
+        approval_response(
+            "mcpServer/elicitation/request",
+            &session_only,
+            &Verdict::Deny("no".into()),
+        ),
+        json!({ "action": "decline", "content": null })
+    );
 }

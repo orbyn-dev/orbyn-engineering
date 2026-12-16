@@ -123,6 +123,12 @@ test("legacy Crew hashes redirect to the current workspace destinations", async 
 
 test("Needs you renders its empty inbox from the real sources", async ({ page }) => {
   await page.setViewportSize(WINDOW);
+  const index = read(page, "/api/crew/needs-you");
+  const background = new Set<string>();
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "GET" && path.startsWith("/api/crew/background")) background.add(path);
+  });
   const reads: { path: string; status: number }[] = [];
   page.on("response", (response) => {
     const path = new URL(response.url()).pathname;
@@ -133,12 +139,15 @@ test("Needs you renders its empty inbox from the real sources", async ({ page })
   await expect(inbox.getByText("Nothing needs you", { exact: true })).toBeVisible({ timeout: PAGE_READY });
   await expect(inbox.getByText("When something needs you, it appears here.", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "View activity" })).toBeVisible();
-  // The inbox stops loading when any source answers, so the others can still be in flight: retry until every Crew read
-  // behind it was answered by the real service and the sources are the real ones.
+  // A complete empty index rules out background reviews and refused starts without
+  // fetching every crew's details. Other consumers may still read the flow list.
+  const response = await answered(index, "/api/crew/needs-you");
+  expect(await response.json()).toMatchObject({ count: 0, items: [] });
   await expect(async () => {
     expect(reads.filter((entry) => entry.status !== 200)).toEqual([]);
     const paths = new Set(reads.map((entry) => entry.path));
-    for (const path of ["/api/crew/approvals/held", "/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/flow/crews", "/api/crew/background"]) {
+    expect([...background]).toEqual([]);
+    for (const path of ["/api/crew/approvals/held", "/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/needs-you"]) {
       expect(paths.has(path), `the inbox read ${path}`).toBe(true);
     }
   }).toPass({ timeout: READ_TIMEOUT });

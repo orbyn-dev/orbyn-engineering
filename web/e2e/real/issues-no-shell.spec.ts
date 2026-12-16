@@ -44,6 +44,6 @@ test("with no desktop shell the New issue and Add reaction controls are not draw
   await expect(page.locator(".iss-body").first()).toContainText("The queue stalls when the worker restarts.");
   await expect(page.getByText("I can reproduce it.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Add reaction" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   expect(sent.filter((line) => /\/item\/(create|react)$/.test(line))).toEqual([]);
 });

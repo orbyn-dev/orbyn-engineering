@@ -147,7 +147,7 @@ test("sentinel Default model skips session/set_config_option and modeMap works w
     operation: "create",
     sessionId: "s",
     cwd: WORKSPACE,
-    options: { agent: { command: "antigravity", args: [], env: {}, id: "antigravity" }, model: "Default", mode: "full_access" },
+    options: { agent: { command: "gemini", args: [], env: {}, id: "gemini" }, model: "Default", mode: "full_access" },
   });
   assert.equal((await h.next((frame) => frame.id === 2)).ok, true);
   assert.deepEqual(

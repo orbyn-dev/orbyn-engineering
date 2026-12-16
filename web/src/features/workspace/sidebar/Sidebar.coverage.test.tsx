@@ -329,7 +329,7 @@ describe("quick jump and toolbar layout", () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    expect(screen.getByRole("button", { name: "Search" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Search chats" })).toBeVisible();
     expect(screen.getByRole("link", { name: "New chat" })).toHaveAttribute("href", "#/new");
     const work = screen.getByRole("button", { name: "Work" });
     expect(work).toHaveAttribute("aria-expanded", "false");
@@ -345,7 +345,7 @@ describe("quick jump and toolbar layout", () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: /^Search$/ }));
+    await user.click(screen.getByRole("button", { name: /^Search chats$/ }));
     expect(useUi.getState().palette).toBe("root");
   });
 

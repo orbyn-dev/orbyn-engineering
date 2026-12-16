@@ -96,15 +96,30 @@ pub enum DeviceDecision {
     Deny,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalPersistence {
+    Once,
+    Session,
+    Permanent,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
+    AllowWith(ApprovalPersistence),
     Deny(String),
 }
 
 impl Verdict {
     pub fn is_allowed(&self) -> bool {
-        matches!(self, Self::Allow)
+        matches!(self, Self::Allow | Self::AllowWith(_))
+    }
+
+    pub fn persistence(&self) -> ApprovalPersistence {
+        match self {
+            Self::Allow | Self::Deny(_) => ApprovalPersistence::Once,
+            Self::AllowWith(persistence) => *persistence,
+        }
     }
 }
 
@@ -153,6 +168,8 @@ pub struct ApprovalGate {
     waiting_runs: Mutex<HashMap<String, usize>>,
     /// Words for the engine, between a denial and its waiter reading them.
     feedback: Mutex<HashMap<String, String>>,
+    /// Persistence scope for an allowed approval, between decision and its waiter reading it.
+    persistence_hints: Mutex<HashMap<String, ApprovalPersistence>>,
     timeout: Duration,
 }
 
@@ -211,6 +228,7 @@ impl Drop for PendingGuard<'_> {
             return;
         }
         self.gate.lock().remove(&self.id);
+        self.gate.take_persistence(&self.id);
         if let Err(error) = self
             .gate
             .store
@@ -227,3 +245,131 @@ mod device_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+    use crate::store::{Admission, NewProject, NewThread};
+    use crate::testing::TempDir;
+    use orbyn_contracts::PermissionMode;
+
+    fn setup() -> (TempDir, Arc<Store>, RunScope) {
+        let dir = TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
+        let project = store
+            .add_project(NewProject {
+                path: "/r",
+                name: "r",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.trust_project(&project.id, "t").unwrap();
+        let thread = store
+            .create_thread(NewThread {
+                project_id: project.id,
+                title: "t".into(),
+                engine: "fake".into(),
+                model: None,
+                cwd: "/r".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let run = store
+            .admit_run(Admission {
+                thread_id: &thread.id,
+                prompt: "p",
+                actor: "t",
+            })
+            .unwrap();
+        store.mark_starting(&run.id).unwrap();
+        store.mark_running(&run.id).unwrap();
+        let scope = RunScope {
+            run_id: run.id,
+            thread_id: thread.id,
+            project_id: thread.project_id,
+            engine: "fake".into(),
+            family: "fake".into(),
+            write_scope: None,
+            mode: PermissionMode::Supervised,
+        };
+        (dir, store, scope)
+    }
+
+    fn cmd_ask() -> ActionAsk {
+        ActionAsk {
+            kind: ActionKind::Command,
+            target: "ls".into(),
+            summary: "ls".into(),
+            detail: Value::Null,
+            paths: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn verdict_helpers_reflect_persistence_and_allow_state() {
+        assert!(Verdict::Allow.is_allowed());
+        assert_eq!(Verdict::Allow.persistence(), ApprovalPersistence::Once);
+
+        let session = Verdict::AllowWith(ApprovalPersistence::Session);
+        assert!(session.is_allowed());
+        assert_eq!(session.persistence(), ApprovalPersistence::Session);
+
+        let permanent = Verdict::AllowWith(ApprovalPersistence::Permanent);
+        assert!(permanent.is_allowed());
+        assert_eq!(permanent.persistence(), ApprovalPersistence::Permanent);
+
+        let denied = Verdict::Deny("nope".into());
+        assert!(!denied.is_allowed());
+        assert_eq!(denied.persistence(), ApprovalPersistence::Once);
+    }
+
+    #[tokio::test]
+    async fn decide_with_persistence_routes_once_session_and_permanent() {
+        let (_dir, store, scope) = setup();
+        let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
+
+        let cases = [
+            (false, None, Verdict::Allow),
+            (false, Some(ApprovalPersistence::Once), Verdict::Allow),
+            (
+                false,
+                Some(ApprovalPersistence::Session),
+                Verdict::AllowWith(ApprovalPersistence::Session),
+            ),
+            (
+                false,
+                Some(ApprovalPersistence::Permanent),
+                Verdict::AllowWith(ApprovalPersistence::Permanent),
+            ),
+            (
+                true,
+                None,
+                Verdict::AllowWith(ApprovalPersistence::Permanent),
+            ),
+        ];
+
+        for (index, (remember, persistence, expected)) in cases.into_iter().enumerate() {
+            let mut ask = cmd_ask();
+            ask.target = format!("cmd-{index}");
+            let waiting = {
+                let (gate, scope) = (gate.clone(), scope.clone());
+                tokio::spawn(async move { gate.request(&scope, ask).await })
+            };
+            let approval = loop {
+                if let Some(found) = store.pending_for_thread(&scope.thread_id).unwrap().pop() {
+                    break found;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            };
+            gate.decide_with_persistence(&approval.id, true, remember, persistence, None, "person")
+                .unwrap();
+            assert_eq!(waiting.await.unwrap(), expected);
+        }
+    }
+}

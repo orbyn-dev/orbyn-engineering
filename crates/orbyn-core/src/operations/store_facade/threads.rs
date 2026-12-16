@@ -52,6 +52,8 @@ impl Core {
     }
 
     pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
+        let message = self.store.queued(id)?;
+        crate::conversation::runs::check_person_thread(&self.store.thread(&message.thread_id)?)?;
         self.store.edit_queued(id, prompt)
     }
 

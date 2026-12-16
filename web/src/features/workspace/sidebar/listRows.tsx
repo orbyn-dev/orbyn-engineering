@@ -161,6 +161,7 @@ export function FolderHeader({
   collapsed,
   count,
   needs,
+  inboxProject = project.id,
   onToggle,
   onMenu,
 }: {
@@ -170,6 +171,7 @@ export function FolderHeader({
   count: number;
   /** Threads in the folder that wait on the person. */
   needs: number;
+  inboxProject?: string | null;
   onToggle(): void;
   onMenu(event: React.MouseEvent): void;
 }) {
@@ -198,14 +200,14 @@ export function FolderHeader({
           <span className={`project-swatch project-color-${deriveProjectIdentity(project.name).color}`} aria-hidden />
         )}
         <span className="folder-name">{label}</span>
-        {needs > 0 ? (
-          <span className="folder-needs">
-            <span aria-hidden>{needs}</span>
-            <span className="sr-only">{needs} waiting on you</span>
-          </span>
-        ) : null}
         <span className="group-count">{count}</span>
       </button>
+      {needs > 0 ? (
+        <a className="folder-needs" href={routeHref({ name: "crew", tab: "inbox", ...(inboxProject ? { repo: inboxProject } : {}) })} title={inboxProject ? `Open Inbox for ${label}` : "Open Inbox for all projects"}>
+          <span aria-hidden>{needs}</span>
+          <span className="sr-only">{needs} waiting on you in {label}</span>
+        </a>
+      ) : null}
       <a
         className="icon-btn folder-new"
         href={routeHref({ name: "new", projectId: project.id })}

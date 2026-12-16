@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -12,7 +12,9 @@ use crate::agents::driver::{EngineDriver, EngineProbe, ModelCatalog, ProbeDir, R
 use crate::error::{CoreError, Result};
 
 mod catalog;
+mod claude;
 mod engine_driver;
+pub(in crate::agents::driver::host) use catalog::refused;
 use catalog::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,25 +49,115 @@ pub(super) fn always_sdk() -> PathSetting {
 /// Non-secret check for whether a credential is saved in the OS keychain.
 pub type SavedKeyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Lookup for a Claude instance's router auth token (`ANTHROPIC_AUTH_TOKEN`) at spawn time.
+pub type RouterTokenLookup =
+    Arc<dyn Fn(&str) -> Option<crate::credentials::SpawnSecret> + Send + Sync>;
+
 pub struct HostDriver {
     pub(super) inner: Arc<dyn EngineDriver>,
-    pub(super) pool: Arc<Pool>,
+    pub(in crate::agents::driver::host) pool: Arc<Pool>,
     /// The person's own program (`claude`), which the SDK drives.
-    pub(super) program: String,
+    pub(in crate::agents::driver::host) program: String,
     /// The launch arguments the person configured for `program`; only Pi sends them.
     pub(super) args: Vec<String>,
     /// The ACP agent this driver starts; `None` for every other family.
     pub(super) acp: Option<HostAcpAgent>,
     pub(super) path: PathSetting,
     pub(super) has_saved_key: Option<SavedKeyCheck>,
+    pub(super) cursor_auth_dir: Option<PathBuf>,
+    /// Person's opt-in to Claude's modern task tools (`ORBYN_CLAUDE_TASK_TOOLS=1`).
+    pub(super) claude_task_tools: bool,
+    /// Optional token threshold before Claude auto-compacts.
+    pub(super) auto_compact_window: Option<u32>,
+    /// Named instance id, when this driver serves a `ProviderInstance`.
+    pub(super) instance_id: Option<String>,
+    /// Optional explicit `CLAUDE_CONFIG_DIR` for a Claude instance.
+    pub(super) claude_config_dir: Option<String>,
+    /// Optional explicit `ANTHROPIC_BASE_URL` for a Claude instance.
+    pub(super) claude_base_url: Option<String>,
+    /// Optional keychain lookup for `ANTHROPIC_AUTH_TOKEN` when `claude_base_url` is set.
+    pub(super) claude_router_token: Option<RouterTokenLookup>,
     /// Tests read the Claude history from a fixture root instead of the person's folder.
     #[cfg(test)]
     pub(super) history_root: Option<PathBuf>,
 }
 
 impl HostDriver {
+    fn has_cursor_browser_auth(&self) -> bool {
+        let instance_id = self.instance_id.as_deref();
+        if let Some(dir) = &self.cursor_auth_dir {
+            return crate::agents::driver::host::cursor::has_saved_browser_auth(dir, instance_id);
+        }
+        std::env::var_os("ORBYN_CURSOR_AUTH_DIR")
+            .filter(|dir| !dir.is_empty())
+            .is_some_and(|dir| {
+                crate::agents::driver::host::cursor::has_saved_browser_auth(
+                    std::path::Path::new(&dir),
+                    instance_id,
+                )
+            })
+    }
+
+    pub(super) fn cursor_instance_state_dir(&self) -> Option<PathBuf> {
+        let instance_id = self.instance_id.as_deref()?;
+        self.cursor_auth_dir.as_deref().and_then(|base| {
+            crate::agents::driver::host::cursor::instance_state_dir(base, Some(instance_id))
+        })
+    }
+
+    pub(super) fn cursor_open_options(&self, spec: &RunSpec) -> Value {
+        if let Some(instance_id) = self.instance_id.as_deref() {
+            let state_dir = self.cursor_instance_state_dir();
+            crate::agents::driver::host::cursor::open_options(
+                spec,
+                Some(instance_id),
+                state_dir.as_deref(),
+            )
+        } else {
+            crate::agents::driver::host::options::cursor(spec)
+        }
+    }
+
+    pub(super) async fn cursor_revert_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        before_turn: &str,
+    ) -> Result<Option<String>> {
+        let state_dir = self.cursor_instance_state_dir();
+        crate::agents::driver::host::cursor::revert_session(
+            &self.pool,
+            cwd,
+            session,
+            before_turn,
+            self.instance_id.as_deref(),
+            state_dir.as_deref(),
+        )
+        .await
+    }
+
+    pub(super) async fn cursor_one_shot(
+        &self,
+        prompt: &str,
+        model: Option<&str>,
+        cwd: Option<&Path>,
+    ) -> Result<String> {
+        let state_dir = self.cursor_instance_state_dir();
+        crate::agents::driver::host::cursor::one_shot(
+            &self.pool,
+            prompt,
+            model,
+            cwd,
+            self.instance_id.as_deref(),
+            state_dir.as_deref(),
+        )
+        .await
+    }
+
     pub(super) fn has_cursor_key(&self) -> bool {
-        has_cursor_login_env() || self.has_saved_key.as_ref().is_some_and(|check| check())
+        has_cursor_login_env()
+            || self.has_saved_key.as_ref().is_some_and(|check| check())
+            || self.has_cursor_browser_auth()
     }
 
     /// Cursor's `models` RPC through the engine host: requires a saved or env API key and
@@ -153,6 +245,13 @@ impl HostDriver {
             acp,
             path: always_sdk(),
             has_saved_key: None,
+            cursor_auth_dir: None,
+            claude_task_tools: false,
+            auto_compact_window: None,
+            instance_id: None,
+            claude_config_dir: None,
+            claude_base_url: None,
+            claude_router_token: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -168,6 +267,13 @@ impl HostDriver {
             acp: Some(agent),
             path: always_sdk(),
             has_saved_key: None,
+            cursor_auth_dir: None,
+            claude_task_tools: false,
+            auto_compact_window: None,
+            instance_id: None,
+            claude_config_dir: None,
+            claude_base_url: None,
+            claude_router_token: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -177,6 +283,13 @@ impl HostDriver {
     #[must_use]
     pub fn with_saved_key(mut self, has_saved_key: SavedKeyCheck) -> Self {
         self.has_saved_key = Some(has_saved_key);
+        self
+    }
+
+    /// Sets the `<data_dir>/cursor-auth` root for checking Option B browser auth presence.
+    #[must_use]
+    pub fn with_cursor_auth_dir(mut self, dir: PathBuf) -> Self {
+        self.cursor_auth_dir = Some(dir);
         self
     }
 
@@ -191,6 +304,90 @@ impl HostDriver {
     #[must_use]
     pub fn with_path(mut self, path: PathSetting) -> Self {
         self.path = path;
+        self
+    }
+
+    /// Sets the person's opt-in to Claude's modern task tools for SDK runs.
+    #[must_use]
+    pub fn with_claude_task_tools(mut self, enabled: bool) -> Self {
+        self.claude_task_tools = enabled;
+        self
+    }
+
+    /// Sets the optional auto-compact token window for Claude SDK runs.
+    #[must_use]
+    pub fn with_auto_compact_window(mut self, window: Option<u32>) -> Self {
+        self.auto_compact_window = window;
+        self
+    }
+
+    /// Sets the named `ProviderInstance` id when this driver serves a named instance.
+    #[must_use]
+    pub fn with_instance_id(mut self, instance_id: Option<String>) -> Self {
+        self.instance_id = instance_id;
+        self
+    }
+
+    /// Wraps a named Cursor `ProviderInstance` in a `HostDriver` sharing this family's pool
+    /// while carrying its `instance_id`, `cursor_auth_dir`, program, and arguments.
+    pub(super) fn cursor_instance(
+        &self,
+        instance: &orbyn_contracts::ProviderInstance,
+    ) -> Arc<dyn EngineDriver> {
+        let known = crate::agents::engines::known::known_engine("cursor");
+        let base_name = self.inner.descriptor().name;
+        let program = instance
+            .program
+            .clone()
+            .unwrap_or_else(|| self.program.clone());
+        let mut custom = known.map_or_else(
+            || orbyn_contracts::CustomEngine {
+                id: instance.id.clone(),
+                name: base_name.clone(),
+                tier: orbyn_contracts::EngineTier::Acp,
+                target: program.clone(),
+                args: self.args.clone(),
+            },
+            |known| known.as_custom_for(&program),
+        );
+        custom.id.clone_from(&instance.id);
+        custom.name = instance.name.clone().unwrap_or(base_name);
+        custom.args.extend(instance.args.iter().cloned());
+        custom.args.extend(instance.launch_args.iter().cloned());
+        let inner: Arc<dyn EngineDriver> = match known {
+            Some(known) => Arc::new(crate::agents::driver::acp::AcpDriver::known(custom, known)),
+            None => Arc::new(crate::agents::driver::acp::AcpDriver::new(custom)),
+        };
+        let mut driver = HostDriver::new(inner, self.pool.clone(), program)
+            .with_path(self.path.clone())
+            .with_instance_id(Some(instance.id.clone()));
+        if let Some(has_saved_key) = &self.has_saved_key {
+            driver = driver.with_saved_key(has_saved_key.clone());
+        }
+        if let Some(dir) = &self.cursor_auth_dir {
+            driver = driver.with_cursor_auth_dir(dir.clone());
+        }
+        Arc::new(driver)
+    }
+
+    /// Sets per-instance Claude account and router configuration for SDK runs.
+    #[must_use]
+    pub fn with_claude_instance(
+        mut self,
+        instance_id: Option<String>,
+        config_dir: Option<String>,
+        base_url: Option<String>,
+    ) -> Self {
+        self.instance_id = instance_id;
+        self.claude_config_dir = config_dir;
+        self.claude_base_url = base_url;
+        self
+    }
+
+    /// Sets the keychain lookup used for `ANTHROPIC_AUTH_TOKEN` on unconfined router runs.
+    #[must_use]
+    pub fn with_claude_router_token(mut self, lookup: RouterTokenLookup) -> Self {
+        self.claude_router_token = Some(lookup);
         self
     }
 

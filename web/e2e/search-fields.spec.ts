@@ -27,7 +27,7 @@ test("the model picker's search is one pill", async ({ page }) => {
 
 test("the quick jump search in the sidebar is one pill", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Search chats", exact: true }).click();
   await bare(page.locator(".palette-search input").first());
 });
 

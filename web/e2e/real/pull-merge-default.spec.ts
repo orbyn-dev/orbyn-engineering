@@ -27,7 +27,7 @@ const setProject = (value: unknown) =>
 /** The pull request page, read fresh so the setting is read again. */
 const openPull = async (page: Page) => {
   await page.goto(`${service.page}#/pulls`);
-  await page.getByRole("button", { name: /Merge default/ }).click();
+  await page.getByRole("option", { name: /Merge default/ }).click();
   const article = page.getByRole("article", { name: "Merge default" });
   await expect(article).toBeVisible();
   return article;

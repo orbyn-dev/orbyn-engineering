@@ -2,7 +2,6 @@ import type { CSSProperties } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
-import { WINDOWS_SIDEBAR_WIDTH } from "../../../product/shell/sidebarWidth";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -67,7 +66,7 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
 it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New chat in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
   await flushMicrotasks();
-  expect(screen.getByRole("button", { name: /^Search$/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Search chats$/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
   const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
@@ -87,12 +86,12 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   const emptyItem = plannerHead.nextElementSibling as HTMLElement;
   expect(emptyItem).toHaveClass("folder-empty");
   expect(emptyItem).toHaveTextContent("No threads");
-  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "248");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "260");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
 });
 
-it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 248 px", () => {
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 260 px", () => {
   const { container } = render(
     <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
       <SidebarRail />
@@ -103,7 +102,7 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   rail.setPointerCapture = vi.fn();
 
   expect(rail).not.toHaveAttribute("data-dragging");
-  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 248 });
+  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 260 });
   expect(rail.setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
   expect(rail).toHaveAttribute("data-dragging", "true");
 
@@ -122,29 +121,27 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   expect(rail).toHaveAttribute("aria-valuenow", "272");
 
   fireEvent.dblClick(rail);
-  expect(useUi.getState().sidebarWidth).toBe(248);
-  expect(rail).toHaveAttribute("aria-valuenow", "248");
+  expect(useUi.getState().sidebarWidth).toBe(260);
+  expect(rail).toHaveAttribute("aria-valuenow", "260");
 });
 
-it("keeps an explicit 248px sidebar width on Windows and resets to the Windows default on double-click", () => {
+it("keeps an explicit 260px sidebar width on Windows and resets to the Windows default on double-click", () => {
   document.documentElement.dataset.windowFrame = "windows";
   render(<SidebarRail />);
   const rail = screen.getByRole("separator", { name: "Resize sidebar" });
-  expect(rail).toHaveAttribute("aria-valuenow", String(WINDOWS_SIDEBAR_WIDTH));
+  expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
 
-  // Stepping down from 264px with ArrowLeft lands on 248px and stays there instead of snapping back to 252px.
-  act(() => useUi.getState().setSidebarWidth(264));
-  expect(rail).toHaveAttribute("aria-valuenow", "264");
+  act(() => useUi.getState().setSidebarWidth(276));
+  expect(rail).toHaveAttribute("aria-valuenow", "276");
   fireEvent.keyDown(rail, { key: "ArrowLeft" });
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(true);
   expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
 
-  // Double-click resets back to the Windows frame default (252px) while keeping stored width at 248px.
   fireEvent.dblClick(rail);
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(false);
-  expect(rail).toHaveAttribute("aria-valuenow", String(WINDOWS_SIDEBAR_WIDTH));
+  expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
 });
 
 it("stacks untrusted empty project status cleanly below the project name in the sidebar", async () => {
@@ -223,10 +220,10 @@ it("does not count installed providers as active and hides a disabled account de
   expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings");
   rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: "frame-sb-a" }} />);
   expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");
-  expect(screen.queryByText("Fix login redirect")).toBeNull();
+  expect(screen.getByText("Fix login redirect")).toBeVisible();
 });
 
-it("filters chats in place and replaces the chat list when Reviews opens", async () => {
+it("preserves the chat list and its active filter when Reviews opens", async () => {
   const running: Thread = {
     ...thread("frame-sb-run", "Running deploy", "frame-sb-p1"),
     active_run: { id: "r1", thread_id: "frame-sb-run", state: "running", error: null, started_at: new Date().toISOString(), ended_at: null },
@@ -268,7 +265,11 @@ it("filters chats in place and replaces the chat list when Reviews opens", async
   expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-run");
   for (const name of ["Skills", "Memory", "Usage"]) expect(screen.queryByRole("link", { name })).toBeNull();
-  expect(screen.queryByText("Running deploy")).toBeNull();
+  expect(screen.getByText("Running deploy")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Active chats only" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(work);
+  expect(work).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("link", { name: /^Reviews/ })).toBeNull();
 });
 
 it("Active filter omits empty project folders, keeps an idle parent with an active Crew bot, and preserves roving tabIndex when the selected thread is hidden", async () => {
@@ -320,4 +321,49 @@ it("keeps focus on the active filter when showing all conversations again", asyn
   expect(filter).toHaveAttribute("aria-pressed", "false");
   expect(filter).toHaveFocus();
   expect(screen.getByText("Fix login redirect")).toBeVisible();
+});
+
+
+it("keeps search keyboard-accessible while the expanded tree is inert", async () => {
+  const view = render(<Sidebar route={{ name: "home" }} />);
+  const tree = view.container.querySelector(".sidebar-scroll")!;
+  tree.scrollTop = 80;
+  view.rerender(<Sidebar route={{ name: "tasks" }} inert returnTo={{ name: "thread", id: "frame-sb-a" }} />);
+  const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
+  const search = within(rail).getByRole("button", { name: "Search chats" });
+  fireEvent.click(search);
+  expect(useUi.getState().palette).toBe("root");
+  act(() => useUi.getState().setPalette(null));
+  view.rerender(<Sidebar route={{ name: "archive" }} returnTo={{ name: "thread", id: "frame-sb-a" }} />);
+  expect(view.container.querySelector(".sidebar-scroll")).toBe(tree);
+  expect(tree.scrollTop).toBe(80);
+  expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");
+  await flushMicrotasks();
+});
+
+it("reuses project headers on an Inbox round trip while updating selection and project data", async () => {
+  const drops = await import("./projectFileDrop");
+  const renders = vi.spyOn(drops, "useProjectFileDrop");
+  const projects = Array.from({ length: 100 }, (_, index) => project(`frame-sb-p${index + 1}`, `Project ${index + 1}`));
+  useWorkspace.setState({ projects: { data: projects, error: null, loading: false } });
+  try {
+    const view = render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+    await flushMicrotasks();
+    expect(view.container.querySelectorAll(".folder-head")).toHaveLength(100);
+    const row = view.container.querySelector('a[href="#/threads/frame-sb-a"]')!;
+    renders.mockClear();
+    view.rerender(<Sidebar route={{ name: "crew", tab: "inbox" }} />);
+    expect(row).not.toHaveAttribute("aria-current");
+    view.rerender(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+    expect(row).toHaveAttribute("aria-current", "page");
+    expect(renders).not.toHaveBeenCalled();
+    act(() => useWorkspace.setState({ projects: {
+      data: [project("frame-sb-p1", "Renamed"), ...projects.slice(1)], error: null, loading: false,
+    } }));
+    await flushMicrotasks();
+    expect(view.container.querySelector('a[aria-label="New chat in Renamed"]')).not.toBeNull();
+    view.unmount();
+  } finally {
+    renders.mockRestore();
+  }
 });

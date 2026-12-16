@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-// The shell remounts each address. Keep only the current queue's place across its list and detail screens.
+// Keep the current queue's place across its list and detail screens.
 const QueueContext = createContext<Map<() => unknown, unknown> | null>(null);
 
 export function QueueScope({ children }: { children: ReactNode }) {
@@ -60,4 +60,16 @@ export function useQueueReturn(selector: string, ready: boolean, savedPlace?: Re
       listTop: button.closest<HTMLElement>("[data-queue]")?.scrollTop ?? 0,
     };
   };
+}
+
+/** A refresh may reorder matches without changing the item being edited. Use the
+ * current row object, but only choose another identity if the old one left the results. */
+export function useQueuePreview<T>(rows: readonly T[], keyOf: (row: T) => string) {
+  const [pinned, setPinned] = useState<string | null>(null);
+  const preview = (pinned === null ? undefined : rows.find((row) => keyOf(row) === pinned)) ?? rows[0];
+  const key = preview === undefined ? null : keyOf(preview);
+  useEffect(() => {
+    if (key !== null) setPinned(key);
+  }, [key]);
+  return preview;
 }

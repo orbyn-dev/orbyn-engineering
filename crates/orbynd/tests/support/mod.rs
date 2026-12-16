@@ -1,12 +1,12 @@
 //! Runs the real `orbynd` binary against the fake engine over real processes.
 //!
-//! Browser tests drive the browser a run gives them: `ORBYN_BROWSER`, or the Playwright
-//! headless shell that `npm run test:e2e:install` puts under `web/node_modules`. Without
-//! one they print why and pass, so the default checks run on a machine with no browser;
-//! `ORBYN_REQUIRE_BROWSER=1` turns that into a failure instead, so a job that should have
-//! one cannot hide behind the skip. Giving the CI jobs a browser is issue #1575.
+//! Browser tests use ORBYN_BROWSER or the Playwright shell installed by
+//! npm run test:e2e:install. Missing browsers skip by default.
+//! CI uses ORBYN_REQUIRE_BROWSER=1 to fail on a missing browser (issue #1575).
 
 #![allow(dead_code)]
+
+mod family;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};

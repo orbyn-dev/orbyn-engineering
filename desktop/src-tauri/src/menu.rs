@@ -293,6 +293,7 @@ fn edit_entries(os: Os) -> Vec<Entry> {
 fn view_entries(os: Os, devtools: bool) -> Vec<Entry> {
     let mut entries = vec![
         item_at("toggle-sidebar", "Toggle Sidebar", None),
+        item_at("toggle-focus", "Toggle Focus View", None),
         item_at("palette", "Command Palette", None),
         Entry::Separator,
         item_at("nav-back", "Back", Some("CmdOrCtrl+[")),
@@ -474,6 +475,18 @@ mod tests {
             for id in all {
                 assert!(seen.insert(id), "{os:?} declares {id} twice");
             }
+        }
+    }
+
+    #[test]
+    fn focus_view_follows_sidebar_without_a_second_accelerator() {
+        for os in [Os::Mac, Os::Other] {
+            let entries = lines(os, false);
+            assert!(entries.windows(3).any(|items| {
+                items[0] == "View > toggle-sidebar | Toggle Sidebar | -"
+                    && items[1] == "View > toggle-focus | Toggle Focus View | -"
+                    && items[2] == "View > palette | Command Palette | -"
+            }));
         }
     }
 

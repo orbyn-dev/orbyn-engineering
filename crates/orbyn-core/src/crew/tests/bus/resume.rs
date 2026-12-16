@@ -5,6 +5,7 @@ use crate::agents::driver::{
 };
 use crate::app::Core;
 use crate::crew::tests::bus::support::{Duo, duo};
+use crate::crew::tests::support::queue_worker;
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -153,10 +154,7 @@ fn resume(d: &Duo, worker: &str) {
         .store
         .move_crew_task(&d.b, "running", None)
         .unwrap();
-    d.w.core
-        .runs
-        .enqueue(worker, "Continue with the person's answer.", &[])
-        .unwrap();
+    queue_worker(&d.w.core, worker, "Continue with the person's answer.");
 }
 
 #[tokio::test]
@@ -355,10 +353,7 @@ async fn a_needs_person_worker_receives_held_messages_when_its_turn_resumes() {
         .store
         .move_crew_task(&d.b, "running", None)
         .unwrap();
-    d.w.core
-        .runs
-        .enqueue(&worker, "Continue after the person's answer.", &[])
-        .unwrap();
+    queue_worker(&d.w.core, &worker, "Continue after the person's answer.");
     d.w.until("the resumed turn starts", |w| w.sent_to(&worker).len() == 2)
         .await;
     let prompts = d.w.sent_to(&worker);
@@ -400,7 +395,7 @@ async fn a_compact_command_leaves_held_messages_for_the_next_ordinary_turn() {
         .store
         .move_crew_task(&d.b, "running", None)
         .unwrap();
-    d.w.core.runs.enqueue(&worker, "/compact", &[]).unwrap();
+    queue_worker(&d.w.core, &worker, "/compact");
     d.w.until("the compact turn starts", |w| w.sent_to(&worker).len() == 2)
         .await;
     let crew = d.w.task(&d.b).crew_id;
@@ -435,10 +430,7 @@ async fn a_compact_command_leaves_held_messages_for_the_next_ordinary_turn() {
         .store
         .move_crew_task(&d.b, "running", None)
         .unwrap();
-    d.w.core
-        .runs
-        .enqueue(&worker, "Continue after the compact.", &[])
-        .unwrap();
+    queue_worker(&d.w.core, &worker, "Continue after the compact.");
     d.w.until("the next ordinary turn starts", |w| {
         w.sent_to(&worker).len() == 3
     })

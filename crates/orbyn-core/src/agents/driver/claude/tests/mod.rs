@@ -9,6 +9,18 @@ mod catalog_and_plan;
 mod library_and_usage;
 mod probe_and_compact;
 
+#[test]
+fn claude_driver_declares_explicit_capabilities() {
+    let caps = ClaudeDriver::new("claude".into(), Duration::from_secs(60))
+        .descriptor()
+        .capabilities;
+    assert!(caps.background_tasks);
+    assert!(caps.stop_task);
+    assert!(caps.steer);
+    assert!(!caps.fork);
+    assert!(!caps.revert);
+}
+
 fn launch_frame() -> Value {
     json!({
         "type": "user",

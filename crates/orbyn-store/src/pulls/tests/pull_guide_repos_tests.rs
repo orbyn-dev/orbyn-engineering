@@ -16,7 +16,7 @@ fn write(store: &Store, thread: &str, project: &str, repo: &str, number: u64, ti
             &PullGuideWrite {
                 head_sha: None,
                 stops: &stops,
-                thread_id: thread,
+                thread_id: Some(thread),
             },
         )
         .unwrap();

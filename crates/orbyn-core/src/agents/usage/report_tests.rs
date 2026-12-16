@@ -14,6 +14,7 @@ use crate::error::CoreError;
 async fn a_billed_store_feeds_the_report_only_when_it_holds_events() {
     let dir = crate::testing::TempDir::new();
     let center = UsageCenter::new(dir.path()).unwrap();
+    center.set_skip_local_files(true);
     let settings = crate::store::default_settings();
     let cursor_row = |report: &UsageReport| {
         report
@@ -79,6 +80,7 @@ async fn a_billed_store_feeds_the_report_only_when_it_holds_events() {
 async fn an_account_that_was_read_and_reported_no_spend_is_a_scanned_engine_of_nothing() {
     let dir = crate::testing::TempDir::new();
     let center = UsageCenter::new(dir.path()).unwrap();
+    center.set_skip_local_files(true);
     let settings = crate::store::default_settings();
     let store = crate::store::Store::open(&dir.path().join("orbyn.db"), "epoch-a").unwrap();
     let cursor_row = |report: &UsageReport| {
@@ -138,6 +140,7 @@ fn seed_run_usage(
 async fn run_usage_merges_all_providers_without_double_counting() {
     let dir = crate::testing::TempDir::new();
     let center = UsageCenter::new(dir.path()).unwrap();
+    center.set_skip_local_files(true);
     let settings = crate::store::default_settings();
     let store = crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
     let project = store
@@ -232,6 +235,7 @@ async fn run_usage_merges_all_providers_without_double_counting() {
 async fn local_snapshot_fits_record_limit_and_contains_no_paths() {
     let dir = crate::testing::TempDir::new();
     let center = UsageCenter::new(dir.path()).unwrap();
+    center.set_skip_local_files(true);
     let mut settings = crate::store::default_settings();
     settings.model_prices.push(ModelPrice {
         model: "grok-3".into(),
@@ -287,6 +291,7 @@ async fn local_snapshot_fits_record_limit_and_contains_no_paths() {
 async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
     let dir = crate::testing::TempDir::new();
     let center = UsageCenter::new(dir.path()).unwrap();
+    center.set_skip_local_files(true);
     let mut settings = crate::store::default_settings();
     settings.model_prices.push(ModelPrice {
         model: "m1".into(),

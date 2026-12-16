@@ -211,6 +211,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 4px;
   padding: 0 0 4px;
 }
 .sidebar-scroll[data-dragging] {

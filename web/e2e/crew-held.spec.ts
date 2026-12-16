@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * A held command against the mock in the 3-tab Crew Home Inbox (`#/crew/inbox`, with `#/crew/approvals` redirecting there).
+ * A held command against the mock in the global Inbox (`#/crew/inbox`, with `#/crew/approvals` redirecting there).
  * Approving once is the desktop app's native dialog, which a browser cannot show, so a spec fakes the shell's side in the
  * page: the service says it started the app, and the window's bridge answers `crew_presence` as a person would (a random
  * nonce) or as the shell refuses (a code). The clicks are real, so `isTrusted` is the browser's own.
@@ -9,6 +9,14 @@ import { expect, test, type Page } from "@playwright/test";
 const ORDERS = /DELETE FROM orders/;
 
 type Seen = { calls: [string, Record<string, unknown> | undefined][]; clicks: { detail: number; trusted: boolean }[] };
+
+// Global Inbox combines this fixture's three chat approvals with the remaining held commands.
+async function expectApprovals(page: Page, held: number) {
+  const list = page.getByRole("list", { name: "Needs you" });
+  await expect(page.getByRole("button", { name: `Approvals ${3 + held}`, exact: true })).toBeVisible();
+  await expect(list.getByRole("button", { name: /^Open chat:/ })).toHaveCount(3);
+  await expect(list.getByRole("button", { name: /^Approve:/ })).toHaveCount(held);
+}
 
 async function open(page: Page, scenario: string, shell: "app" | "browser" | { refuse: string } = "app") {
   await page.route("**/api/shell", (route) => route.fulfill({ json: { attached: shell !== "browser", windows: 1, facts: {}, background: { paused: false, rule: null, profile: "balanced" } } }));
@@ -32,7 +40,7 @@ async function open(page: Page, scenario: string, shell: "app" | "browser" | { r
   await page.goto(`/__mock/scenario/${scenario}`);
   await page.goto("/#/crew/approvals");
   await expect(page).toHaveURL(/#\/crew\/inbox$/);
-  await expect(page.getByRole("button", { name: "Approvals 3" })).toBeVisible();
+  await expectApprovals(page, 3);
 }
 
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __seen: unknown }).__seen as Seen);
@@ -48,7 +56,7 @@ test("a click on Approve in Inbox asks the shell once with the hold id, then rem
   await orders.getByRole("button", { name: /^Approve/ }).click();
   // The nonce the shell made goes in the header (the mock answers 403 presence_required without it).
   expect((await sent).headers()["x-orbyn-confirm"]).toMatch(/^[0-9a-f]{32}$/);
-  await expect(page.getByRole("button", { name: "Approvals 2" })).toBeVisible();
+  await expectApprovals(page, 2);
   await expect(orders).toHaveCount(0);
   const { calls, clicks } = await seen(page);
   expect(calls).toEqual([["crew_presence", { holdId: "hold-orders" }], ["person_key", undefined]]);
@@ -76,7 +84,7 @@ test("pressing the focused Approve button with the keyboard is a trusted click w
   const orders = row(page, ORDERS);
   await orders.getByRole("button", { name: /^Approve/ }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Approvals 2" })).toBeVisible();
+  await expectApprovals(page, 2);
   const { calls, clicks } = await seen(page);
   expect(calls).toEqual([["crew_presence", { holdId: "hold-orders" }], ["person_key", undefined]]);
   // How a keyboard press reports, measured here in Chromium: a real mouse press has detail 1 or more.
@@ -92,7 +100,7 @@ test("a refusal from the shell says it could not confirm it was you, the row sta
   await expect(orders.getByRole("button")).toHaveText(["Approve", "Deny"]);
   await page.waitForTimeout(300);
   expect((await seen(page)).calls).toHaveLength(1);
-  await expect(page.getByRole("button", { name: "Approvals 3" })).toBeVisible();
+  await expectApprovals(page, 3);
 });
 
 test("cancelling the dialog says nothing", async ({ page }) => {
@@ -112,20 +120,20 @@ test("in a browser tab Approve is disabled with desktop-only reason, and Deny wo
   await expect(approve).toBeDisabled();
   await expect(approve).toHaveAttribute("title", "Approving once needs the Orbyn desktop app.");
   await orders.getByRole("button", { name: /^Deny/ }).click();
-  await expect(page.getByRole("button", { name: "Approvals 2" })).toBeVisible();
+  await expectApprovals(page, 2);
 });
 
 test("Deny needs no confirmation", async ({ page }) => {
   await open(page, "crew-held");
   const sessions = row(page, /DELETE FROM sessions/);
   await sessions.getByRole("button", { name: /^Deny/ }).click();
-  await expect(page.getByRole("button", { name: "Approvals 2" })).toBeVisible();
+  await expectApprovals(page, 2);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(sessions).toHaveCount(0);
 
   const s3 = row(page, /aws s3 rb/);
   await s3.getByRole("button", { name: /^Deny/ }).click();
-  await expect(page.getByRole("button", { name: "Approvals 1" })).toBeVisible();
+  await expectApprovals(page, 1);
   await expect(s3).toHaveCount(0);
 });
 
@@ -133,7 +141,7 @@ test("a request that expired leaves the Inbox list after the reload", async ({ p
   await open(page, "crew-held-expired");
   const orders = row(page, ORDERS);
   await orders.getByRole("button", { name: /^Approve/ }).click();
-  await expect(page.getByRole("button", { name: "Approvals 2" })).toBeVisible();
+  await expectApprovals(page, 2);
   await expect(orders).toHaveCount(0);
 });
 
@@ -141,7 +149,7 @@ test("a request decided elsewhere drops from the Inbox list after the reload", a
   await open(page, "crew-held-race");
   const orders = row(page, ORDERS);
   await orders.getByRole("button", { name: /^Deny/ }).click();
-  await expect(page.getByRole("button", { name: "Approvals 2" })).toBeVisible();
+  await expectApprovals(page, 2);
   await expect(orders).toHaveCount(0);
 });
 

@@ -17,6 +17,7 @@ fn usage_window(
     id: String,
     label: String,
     minutes: Option<u64>,
+    kind: Option<&str>,
     value: &Value,
 ) -> Option<LimitWindow> {
     let used_percent = reported_percent(value.get("utilization")?)?;
@@ -36,6 +37,9 @@ fn usage_window(
         used_percent,
         window_minutes: minutes,
         resets_at,
+        kind: kind.map(str::to_owned),
+        model_ids: None,
+        provider_ids: None,
     })
 }
 
@@ -88,11 +92,17 @@ pub(super) fn parse_usage_report(response: &Value) -> Result<Option<Value>> {
         .filter(|value| value.is_object())
         .ok_or_else(probe_failed)?;
     let mut windows = Vec::new();
-    for (id, label, minutes) in [
-        ("five_hour", "Session", 300),
-        ("seven_day", "Weekly", 10080),
+    for (id, label, minutes, kind) in [
+        ("five_hour", "Session", 300, "session"),
+        ("seven_day", "Weekly", 10080, "weekly"),
     ] {
-        if let Some(window) = usage_window(id.into(), label.into(), Some(minutes), &limits[id]) {
+        if let Some(window) = usage_window(
+            id.into(),
+            label.into(),
+            Some(minutes),
+            Some(kind),
+            &limits[id],
+        ) {
             windows.push(window);
         }
     }
@@ -110,6 +120,7 @@ pub(super) fn parse_usage_report(response: &Value) -> Result<Option<Value>> {
                 format!("model:{name}"),
                 format!("Weekly · {name}"),
                 Some(10080),
+                Some("weekly"),
                 entry,
             ) {
                 windows.push(window);
@@ -123,6 +134,9 @@ pub(super) fn parse_usage_report(response: &Value) -> Result<Option<Value>> {
             used_percent,
             window_minutes: None,
             resets_at: None,
+            kind: Some("monthly".into()),
+            model_ids: None,
+            provider_ids: None,
         });
     }
     if windows.is_empty() {
@@ -135,6 +149,23 @@ pub(super) fn parse_usage_report(response: &Value) -> Result<Option<Value>> {
         .filter(|plan| !plan.trim().is_empty())
     {
         report["planType"] = json!(plan);
+    }
+    let zero_spend_cap = limits
+        .get("extra_usage")
+        .filter(|extra| extra["is_enabled"] == true)
+        .and_then(|extra| extra.get("monthly_limit"))
+        .and_then(Value::as_f64)
+        .is_some_and(|limit| limit == 0.0);
+    if zero_spend_cap {
+        report["zero_spend_cap"] = json!(true);
+    }
+    if let Some(fp) = response
+        .get("credential_fingerprint")
+        .or_else(|| response.get("accountFingerprint"))
+        .and_then(Value::as_str)
+        .and_then(|raw| crate::agents::usage::fingerprint::validated_fingerprint("claude", raw))
+    {
+        report["credential_fingerprint"] = json!(fp);
     }
     Ok(Some(report))
 }
@@ -196,5 +227,36 @@ mod tests {
         limits["spend"]["limit"]["exponent"] = json!(2);
         limits["spend"]["limit"]["amount_minor"] = json!(0);
         assert_eq!(usage_spend_percent(&limits), None);
+    }
+
+    #[test]
+    fn kinds_zero_spend_cap_and_hashed_fingerprint_only() {
+        let zero_cap = parse_usage_report(&json!({
+            "rate_limits_available": true,
+            "accountFingerprint": "raw@example.com",
+            "rate_limits": {
+                "five_hour": { "utilization": 10.0 },
+                "extra_usage": { "is_enabled": true, "monthly_limit": 0 }
+            }
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(zero_cap["windows"][0]["kind"], "session");
+        assert_eq!(zero_cap["zero_spend_cap"], true);
+        assert!(zero_cap.get("credential_fingerprint").is_none());
+        assert!(!zero_cap.to_string().contains("raw@example.com"));
+
+        let hashed = parse_usage_report(&json!({
+            "rate_limits_available": true,
+            "accountFingerprint": "claude:fp:0123456789abcdef",
+            "rate_limits": { "seven_day": { "utilization": 22.0 } }
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(hashed["windows"][0]["kind"], "weekly");
+        assert_eq!(
+            hashed["credential_fingerprint"],
+            "claude:fp:0123456789abcdef"
+        );
     }
 }

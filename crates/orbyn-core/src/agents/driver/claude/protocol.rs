@@ -273,8 +273,8 @@ pub(super) const NO_SESSION: &str = "No conversation found";
 /// workspace or `<chief_of_staff_coordinator>` context.
 fn user_message(spec: &RunSpec, uuid: &str) -> String {
     let text = match spec.kind {
-        RunKind::Turn => &spec.prompt,
-        RunKind::Compact | RunKind::Goal(_) => &spec.user_prompt,
+        RunKind::Turn => super::args::apply_effort_prompt(&spec.prompt, spec.effort.as_deref()),
+        RunKind::Compact | RunKind::Goal(_) => spec.user_prompt.clone(),
     };
     json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": text } })
         .to_string()

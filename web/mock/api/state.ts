@@ -20,6 +20,7 @@ import type {
 import type { InstallOutcome } from "../../src/generated/InstallOutcome.ts";
 import type { ProviderEntry } from "../../src/generated/ProviderEntry.ts";
 import type { RecentRequests } from "../../src/generated/RecentRequests.ts";
+import type { AntigravityStatus } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
 import { createAccountMock } from "../account.ts";
 import { createBackgroundMock } from "../background.ts";
 import { createBacktestMock } from "../backtest.ts";
@@ -115,6 +116,17 @@ export function createMockContext(options: MockOptions = {}) {
     timers: new Set<ReturnType<typeof setTimeout>>(),
     infoPatch: {} as Partial<ServerInfo>,
     modelLists: {} as Record<string, EngineModels>,
+    antigravity: {
+      instance_id: "antigravity",
+      auth_method: "oauth-personal",
+      signed_in: false,
+      gcp_project: null,
+      gcp_location: null,
+      gemini_key_saved: false,
+      vertex_key_saved: false,
+      auth_flow: { phase: "idle", authorization_url: null, message: null },
+      runtime: { installed: false, source: "none", version: null, path: null, managed_installed: false, managed_version: null },
+    } as AntigravityStatus,
 
     accountMock: createAccountMock(),
     crewMock: createCrewMock(),

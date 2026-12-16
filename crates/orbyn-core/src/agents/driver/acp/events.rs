@@ -32,6 +32,8 @@ pub(crate) struct UpdateMapper {
     tool_args: HashMap<String, Value>,
     /// Active native ACP subagent tool calls keyed by `toolCallId`.
     subagents: HashMap<String, AcpSubagent>,
+    /// Open `swarm` tool calls awaiting deferred `action: "add"` metadata/input.
+    swarm_candidates: HashMap<String, String>,
     /// Text already shown for each version 2 `messageId`, so a whole-message
     /// update adds only what a chunk or an earlier update has not.
     shown: HashMap<String, String>,
@@ -206,12 +208,15 @@ impl UpdateMapper {
                     }
                     .into(),
                 );
-                if let Some(input) = update.get("rawInput").filter(|v| has_non_empty_input(v)) {
-                    self.tool_args.insert(id.clone(), input.clone());
+                if let Some(input) =
+                    super::antigravity::tool_raw_input(update).filter(|v| has_non_empty_input(v))
+                {
+                    let delta = input.to_string();
+                    self.tool_args.insert(id.clone(), input.into_owned());
                     events.push(
                         AgUiEvent::ToolCallArgs {
                             tool_call_id: id.clone(),
-                            delta: input.to_string(),
+                            delta,
                         }
                         .into(),
                     );
@@ -220,23 +225,27 @@ impl UpdateMapper {
                     let event = acp_subagent_event(&id, &sub, "running", update);
                     self.subagents.insert(id, sub);
                     events.push(event);
+                } else if super::antigravity::is_swarm_candidate(&title, update) {
+                    self.swarm_candidates.insert(id, title);
                 }
             }
             Some("tool_call_update") => {
                 let id = field(update, "toolCallId");
                 if self.tools.contains(&id)
-                    && let Some(input) = update.get("rawInput").filter(|v| has_non_empty_input(v))
+                    && let Some(input) = super::antigravity::tool_raw_input(update)
+                        .filter(|v| has_non_empty_input(v))
                 {
                     let should_emit = self
                         .tool_args
                         .get(&id)
-                        .is_none_or(|prev| is_richer_input(prev, input));
+                        .is_none_or(|prev| is_richer_input(prev, input.as_ref()));
                     if should_emit {
-                        self.tool_args.insert(id.clone(), input.clone());
+                        let delta = input.to_string();
+                        self.tool_args.insert(id.clone(), input.into_owned());
                         events.push(
                             AgUiEvent::ToolCallArgs {
                                 tool_call_id: id.clone(),
-                                delta: input.to_string(),
+                                delta,
                             }
                             .into(),
                         );
@@ -251,9 +260,23 @@ impl UpdateMapper {
                         let live_status = status.unwrap_or("running");
                         events.push(acp_subagent_event(&id, sub, live_status, update));
                     }
+                } else if let Some(cand_title) = self.swarm_candidates.get(&id).cloned()
+                    && let Some(sub) = acp_subagent_start(&cand_title, update)
+                {
+                    self.swarm_candidates.remove(&id);
+                    if !terminal {
+                        events.push(acp_subagent_event(
+                            &id,
+                            &sub,
+                            status.unwrap_or("running"),
+                            update,
+                        ));
+                    }
+                    self.subagents.insert(id.clone(), sub);
                 }
                 if terminal && self.tools.remove(&id) {
                     self.tool_args.remove(&id);
+                    self.swarm_candidates.remove(&id);
                     let finished_sub = self.subagents.remove(&id);
                     events.push(
                         AgUiEvent::ToolCallEnd {
@@ -603,47 +626,6 @@ fn non_empty_str(value: Option<&Value>) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-fn is_acp_subagent_tool(name: &str) -> bool {
-    let lower = name.trim().to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "subagent"
-            | "invoke_subagent"
-            | "delegate_task"
-            | "task"
-            | "agent"
-            | "spawn_agent"
-            | "run_subagent"
-            | "runsubagent"
-    )
-}
-
-fn acp_subagent_tool_name<'a>(title: &'a str, update: &'a Value) -> Option<&'a str> {
-    if is_acp_subagent_tool(title) {
-        return Some(title.trim());
-    }
-    for pointer in [
-        "/_meta/toolName",
-        "/_meta/claudeCode/toolName",
-        "/_meta/tool_name",
-        "/name",
-    ] {
-        if let Some(name) = non_empty_str(update.pointer(pointer))
-            && is_acp_subagent_tool(name)
-        {
-            return Some(name);
-        }
-    }
-    if non_empty_str(update.get("kind")).is_some_and(|kind| kind.eq_ignore_ascii_case("subagent")) {
-        return Some(if title.trim().is_empty() {
-            "subagent"
-        } else {
-            title.trim()
-        });
-    }
-    None
-}
-
 fn first_str_in(sources: &[Option<&Value>], keys: &[&str]) -> Option<String> {
     for source in sources.iter().flatten() {
         for key in keys {
@@ -705,11 +687,14 @@ fn merge_acp_subagent(sub: &mut AcpSubagent, update: &Value) -> bool {
         sub.transcript_path = Some(transcript);
         changed = true;
     }
+    if super::antigravity::merge_subagent_output(&mut sub.model, &mut sub.transcript_path, update) {
+        changed = true;
+    }
     changed
 }
 
 fn acp_subagent_start(title: &str, update: &Value) -> Option<AcpSubagent> {
-    let tool = acp_subagent_tool_name(title, update)?.to_owned();
+    let tool = super::antigravity::subagent_tool_name(title, update)?;
     let mut sub = AcpSubagent {
         tool,
         ..AcpSubagent::default()
