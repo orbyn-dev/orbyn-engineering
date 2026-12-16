@@ -7,6 +7,8 @@ import type { ReadinessStep } from "../../generated/ReadinessStep";
 /** One shared record per engine and one in-flight read: every picker and Crew setup see the same answer. */
 const records = new Map<string, ProviderReadiness>();
 const pending = new Map<string, Promise<ProviderReadiness>>();
+/** Whether the in-flight read is a refresh probe; a second refresh joins it instead of superseding it. */
+const pendingRefresh = new Map<string, boolean>();
 const sequences = new Map<string, number>();
 // The sequence a shared in-flight read belongs to, so a second consumer joining it keeps the answer.
 const pendingSequences = new Map<string, number>();
@@ -49,34 +51,61 @@ export function useEngineReadiness(engine: string | null): EngineReadinessState 
     force.current = false;
     setLoading(true);
     // Consumers that join the same in-flight read share its request id; only starting a newer read
-    // (such as a refresh) makes an older answer stale. Incrementing per consumer would leave the
-    // first of two views on the same engine waiting forever for an answer it then discards.
+    // (such as a refresh of a non-refresh read) makes an older answer stale. A second view asking for the
+    // same refresh joins the refresh already in flight, so both settle on the fresh record (a row and its
+    // setup card ask together, and the shared record stays one probe).
     let read = pending.get(engine);
     let sequence = pendingSequences.get(engine) ?? sequences.get(engine) ?? 0;
-    if (!read || wantRefresh) {
+    if (!read || (wantRefresh && !pendingRefresh.get(engine))) {
       sequence = (sequences.get(engine) ?? 0) + 1;
       sequences.set(engine, sequence);
       const started = api.readiness(engine, undefined, wantRefresh).then((record) => {
-        records.set(engine, record);
+        // A superseded read never replaces the shared record; only the current sequence writes the cache.
+        if (sequences.get(engine) === sequence) records.set(engine, record);
         return record;
       });
       read = started;
       pending.set(engine, started);
       pendingSequences.set(engine, sequence);
+      pendingRefresh.set(engine, wantRefresh);
       void started.finally(() => {
         if (pending.get(engine) === started) {
           pending.delete(engine);
           pendingSequences.delete(engine);
+          pendingRefresh.delete(engine);
         }
       }).catch(() => undefined);
     }
+    // A read superseded by a newer one (for example a refresh that started while a mount read was in flight) follows
+    // the newer read instead of settling on a stale answer or staying busy forever.
+    const followLatest = (): void => {
+      const latest = pending.get(engine);
+      if (!latest) {
+        const known = records.get(engine);
+        if (known) { setReadiness(known); setError(null); }
+        setLoading(false);
+        return;
+      }
+      const latestSequence = pendingSequences.get(engine) ?? sequences.get(engine) ?? 0;
+      void latest.then((fresh) => {
+        if (!active) return;
+        if (sequences.get(engine) === latestSequence) { setReadiness(fresh); setError(null); setLoading(false); }
+        else followLatest();
+      }, (cause) => {
+        if (!active) return;
+        if (sequences.get(engine) === latestSequence) { setError(messageOf(cause)); setLoading(false); }
+        else followLatest();
+      });
+    };
     read.then((record) => {
-      if (!active || sequences.get(engine) !== sequence) return;
+      if (!active) return;
+      if (sequences.get(engine) !== sequence) { followLatest(); return; }
       setReadiness(record);
       setError(null);
       setLoading(false);
     }).catch((cause) => {
-      if (!active || sequences.get(engine) !== sequence) return;
+      if (!active) return;
+      if (sequences.get(engine) !== sequence) { followLatest(); return; }
       setError(messageOf(cause));
       setLoading(false);
     });

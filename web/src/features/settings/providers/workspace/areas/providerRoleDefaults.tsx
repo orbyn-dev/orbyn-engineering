@@ -1,5 +1,5 @@
 /** Project role defaults (GET/PUT/DELETE /api/projects/{id}/behavior/role-defaults): the project_role layer under a turn override or pinned assignment. */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { EngineModels } from "../../../../../api/types";
 import type { ProjectRoleDefaults } from "../../../../../generated/ProjectRoleDefaults";
 import { useAsync } from "../../../../../lib/useAsync";
@@ -7,11 +7,14 @@ import { effortOption } from "../../../../../product/state/modelStore";
 import { ApiFailure, api } from "../../../api";
 import { NativeButton } from "../../../../../ui/native";
 import { Callout, TonePill } from "../providerReadinessUi";
+import { useDraftValue } from "../state/providerDrafts";
 
 const ROLE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 export interface RoleDefaultsProps {
   family: string;
+  /** The provider the draft belongs to; the unsent role form is kept per provider and project. */
+  engineId: string;
   providerLabel: string;
   models: EngineModels | null;
   projects: readonly { id: string; name: string }[];
@@ -31,20 +34,24 @@ const selectionText = (selection: { model?: string; effort?: { id?: string }; op
   return parts.join(" · ");
 };
 
-export function RoleDefaults({ family, providerLabel, models, projects, projectId, onProjectChange, roleFocus, onRoleFocus, replacementRole = null, onChanged }: RoleDefaultsProps) {
+interface RoleFormDraft { role: string; model: string; effort: string }
+
+export function RoleDefaults({ family, engineId, providerLabel, models, projects, projectId, onProjectChange, roleFocus, onRoleFocus, replacementRole = null, onChanged }: RoleDefaultsProps) {
   const roles = useAsync<ProjectRoleDefaults>(`provider-role-defaults:${projectId || "none"}`, (signal) => api.projectRoleDefaults(projectId, signal), { enabled: projectId !== "", fresh: true });
-  const [role, setRole] = useState("");
   const list = useMemo(() => models?.models ?? [], [models]);
-  const [model, setModel] = useState(list.find((entry) => entry.is_default)?.id ?? list[0]?.id ?? "");
-  const [effort, setEffort] = useState("default");
+  const defaultModel = list.find((entry) => entry.is_default)?.id ?? list[0]?.id ?? "";
+  // The unsent add-or-replace form (slug, model, effort) is kept per provider, project and family; saving or switching
+  // project clears the visible form while an unsent draft for the other project stays stored.
+  const [formDraft, setFormDraft] = useDraftValue<RoleFormDraft | null>(`role-defaults-form:${engineId}:${family}:${projectId}`, null);
+  const role = formDraft?.role ?? "";
+  const model = formDraft && list.some((entry) => entry.id === formDraft.model) ? formDraft.model : defaultModel;
+  const effortValues = useMemo(() => effortOption(list.find((entry) => entry.id === model) ?? null)?.values ?? [], [list, model]);
+  const requestedEffort = formDraft?.effort ?? "default";
+  const effort = requestedEffort === "default" || effortValues.some((value) => value.id === requestedEffort) ? requestedEffort : "default";
+  const setForm = (patch: Partial<RoleFormDraft>) => setFormDraft({ role, model, effort, ...patch });
   const [busy, setBusy] = useState<"save" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!model && list.length > 0) setModel(list.find((entry) => entry.is_default)?.id ?? list[0]?.id ?? "");
-  }, [list, model]);
-  const effortValues = useMemo(() => effortOption(list.find((entry) => entry.id === model) ?? null)?.values ?? [], [list, model]);
-  useEffect(() => { if (effort !== "default" && !effortValues.some((value) => value.id === effort)) setEffort("default"); }, [effort, effortValues]);
   const map = roles.data?.roles ?? {};
   const entries = Object.entries(map);
 
@@ -65,7 +72,7 @@ export function RoleDefaults({ family, providerLabel, models, projects, projectI
         selection: { version: 2, provider: family, model, ...(effort !== "default" ? { effort: { id: effort } } : {}), options: {} },
       });
       roles.setData(result);
-      setRole("");
+      setFormDraft(null);
       onRoleFocus(slug);
       onChanged();
       setNotice(`Role default saved for ${slug}.`);
@@ -148,20 +155,20 @@ export function RoleDefaults({ family, providerLabel, models, projects, projectI
             <div className="pw-inline-form">
               <label className="pw-field" htmlFor="pw-role-slug">
                 Role slug
-                <input id="pw-role-slug" list="pw-role-suggestions" value={role} placeholder="reviewer" spellCheck={false} onChange={(event) => setRole(event.target.value)} />
+                <input id="pw-role-slug" list="pw-role-suggestions" value={role} placeholder="reviewer" spellCheck={false} onChange={(event) => setForm({ role: event.target.value })} />
                 <datalist id="pw-role-suggestions">
                   {["reviewer", "chief", "builder", "researcher"].map((slug) => <option key={slug} value={slug} />)}
                 </datalist>
               </label>
               <label className="pw-field" htmlFor="pw-role-model">
                 Role default model
-                <select id="pw-role-model" value={model} onChange={(event) => { setModel(event.target.value); setEffort("default"); }}>
+                <select id="pw-role-model" value={model} onChange={(event) => setForm({ model: event.target.value, effort: "default" })}>
                   {list.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
                 </select>
               </label>
               <label className="pw-field" htmlFor="pw-role-effort">
                 Role default effort
-                <select id="pw-role-effort" value={effort} onChange={(event) => setEffort(event.target.value)}>
+                <select id="pw-role-effort" value={effort} onChange={(event) => setForm({ effort: event.target.value })}>
                   <option value="default">Default</option>
                   {effortValues.map((value) => <option key={value.id} value={value.id}>{value.label}</option>)}
                 </select>
