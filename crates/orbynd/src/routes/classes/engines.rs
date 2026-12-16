@@ -266,4 +266,14 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/projects/{project_id}/behavior/role-defaults/{role}",
         "clears a project role's default selection",
     ),
+    (
+        "PUT",
+        "/api/engines/{id}/executable",
+        "points a provider connection at a chosen executable",
+    ),
+    (
+        "DELETE",
+        "/api/engines/{id}/executable",
+        "returns a provider connection to Orbyn's default executable",
+    ),
 ];

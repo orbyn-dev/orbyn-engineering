@@ -306,6 +306,9 @@ impl EngineManager {
                 "{engine_id} is not a Codex engine."
             )));
         }
+        if let Some(program) = self.executable_override_for(engine_id, "codex")? {
+            return Ok(program);
+        }
         let instance_program = self
             .instances()?
             .into_iter()

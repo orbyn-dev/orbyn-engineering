@@ -35,6 +35,13 @@ impl EngineManager {
         extra_env: Vec<(String, String)>,
     ) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
+        // A saved executable override replaces the program for a known or custom engine,
+        // except DeepSeek, which runs Orbyn's bundled runtime.
+        if let Some(program) = self.executable_override_for(&engine.id, base)?
+            && !known.is_some_and(|known| known.id == "deepseek")
+        {
+            engine.target = program;
+        }
         if known.is_some_and(|known| known.id == "pi") {
             pi_args::check(&engine.args)?;
         }
@@ -227,6 +234,27 @@ impl EngineManager {
     /// A built-in, custom or known engine: anything that is not an instance. Custom
     /// comes before known, so a person's own launch of an agent wins.
     fn base_driver(&self, id: &str) -> Result<Option<Arc<dyn EngineDriver>>> {
+        // A saved executable override builds the driver with that program, ahead of the
+        // cached default driver, so status, probes and runs all see the chosen executable.
+        if let Some(program) = self.executable_override_for(id, id)? {
+            if let Some(driver) = self.native_driver_with_program(id, &program) {
+                return Ok(Some(driver));
+            }
+            if let Some(known) = self.known_engine_for(id) {
+                return self
+                    .custom_driver_for(known.as_custom_for(&program), id)
+                    .map(Some);
+            }
+            if let Some(mut own) = self
+                .store
+                .list_custom_engines()?
+                .into_iter()
+                .find(|engine| engine.id == id && !is_bundled(&engine.id))
+            {
+                own.target = program;
+                return self.custom_driver(own).map(Some);
+            }
+        }
         if let Some(driver) = lock(&self.drivers)
             .iter()
             .find(|driver| driver.descriptor().id == id)
@@ -259,6 +287,17 @@ impl EngineManager {
                 args: Vec::new(),
             };
             return self.custom_driver_for(engine, "deepseek");
+        }
+        // An executable override for this connection (or its family) wins over the
+        // instance's own program field and the engine default.
+        if let Some(program) = self.executable_override_for(&instance.id, &instance.driver)?
+            && let Some(native) = self.native_driver_with_program(&instance.driver, &program)
+        {
+            let mut plain = instance.clone();
+            plain.program = None;
+            if let Some(driver) = native.instance(&plain) {
+                return Ok(driver);
+            }
         }
         let base = self.base_driver(&instance.driver)?;
         if instance.driver == instances::LOCAL_ACP_DRIVER && base.is_none() {
@@ -367,7 +406,10 @@ impl EngineManager {
         engine_id: &str,
     ) -> Result<(String, Option<String>, Option<String>)> {
         if engine_id == "claude" {
-            return Ok((self.config.claude_program.clone(), None, None));
+            let program = self
+                .executable_override_for("claude", "claude")?
+                .unwrap_or_else(|| self.config.claude_program.clone());
+            return Ok((program, None, None));
         }
         if let Some(instance) = self
             .instances()?
@@ -380,8 +422,13 @@ impl EngineManager {
                 )));
             }
             return Ok((
-                instance
-                    .program
+                self.executable_override_for(&instance.id, &instance.driver)?
+                    .or_else(|| {
+                        instance
+                            .program
+                            .clone()
+                            .filter(|program| !program.trim().is_empty())
+                    })
                     .unwrap_or_else(|| self.config.claude_program.clone()),
                 instance.config_dir,
                 instance.base_url,
@@ -442,16 +489,38 @@ impl EngineManager {
         &self,
         mut is_installed: impl FnMut(&KnownEngine) -> bool,
     ) -> Result<Vec<Arc<dyn EngineDriver>>> {
-        let mut drivers = lock(&self.drivers).clone();
+        let mut drivers: Vec<Arc<dyn EngineDriver>> = Vec::new();
+        for driver in lock(&self.drivers).clone() {
+            let id = driver.descriptor().id;
+            // Rebuild a cached driver whose connection has a saved executable override so
+            // status, probes and model lists follow the chosen program.
+            if let Some(program) = self.executable_override_for(&id, &id)? {
+                if let Some(fresh) = self.native_driver_with_program(&id, &program) {
+                    drivers.push(fresh);
+                    continue;
+                }
+                if let Some(known) = self.known_engine_for(&id)
+                    && let Ok(fresh) = self.custom_driver_for(known.as_custom_for(&program), &id)
+                {
+                    drivers.push(fresh);
+                    continue;
+                }
+            }
+            drivers.push(driver);
+        }
         let custom = self.store.list_custom_engines()?;
         for engine in KNOWN_ENGINES {
+            let overridden = self
+                .executable_override_for(engine.id, engine.id)
+                .ok()
+                .flatten();
             if self
                 .config
                 .known_engine_ids
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
                 && self.known_engine_for(engine.id).is_some()
-                && is_installed(engine)
+                && (is_installed(engine) || overridden.is_some())
                 && !drivers
                     .iter()
                     .any(|existing| existing.descriptor().id == engine.id)

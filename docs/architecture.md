@@ -619,6 +619,27 @@ role defaults live in `provider_role_defaults` (project preference, service-owne
 are bounded lowercase and a record is validated against its provider's list. Behavior writes
 never edit a provider's own profile files.
 
+### Executable location and override
+
+`GET /api/engines/{id}/executable` (Local) reports the executable resolved for a base engine
+or a named connection: the runtime source, path and version the probe saw, its `validation`
+(`ok`, `missing`, `not_executable` or `incompatible`), a plain `explanation` when there is a
+problem, and the saved `override_path` when one applies. `PUT /api/engines/{id}/executable`
+(Person, local-only) saves an absolute path and answers with the resolved view; `DELETE`
+clears it. The override lives in Orbyn's preferences (`provider_executable_overrides`,
+service-owned), keyed by base engine or connection id, and a connection inherits its base
+engine's override until it saves its own; clearing a connection override falls back to the
+base, and clearing the base clears both. A relative or empty path is `422 invalid_executable`;
+a changed `expected_current` is `409 executable_conflict`. A missing or non-executable file
+is saved and reported with its validation and explanation, and the provider list's `problem`
+names the chosen path, so a broken override explains itself instead of being ignored. DeepSeek
+runs Orbyn's bundled runtime and is refused with `409 bundled_runtime`; an old instance
+`program` field for DeepSeek continues to be ignored. The override applies to the engine
+probe, model listing, readiness and runs: Claude and Codex native drivers, known ACP engines,
+custom engines and named connections all resolve the chosen program (a connection's own
+override wins over its instance `program`, then its base engine's override, then the product
+default). An unknown engine id is `404 not_found`.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing

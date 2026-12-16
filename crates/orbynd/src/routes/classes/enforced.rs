@@ -242,6 +242,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "DELETE",
         "/api/projects/{project_id}/behavior/role-defaults/{role}",
     ),
+    ("PUT", "/api/engines/{id}/executable"),
+    ("DELETE", "/api/engines/{id}/executable"),
     (
         "DELETE",
         "/api/settings/provider-instances/{id}/secrets/{key}",
