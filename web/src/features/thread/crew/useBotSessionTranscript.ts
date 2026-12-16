@@ -57,6 +57,7 @@ const EVIDENCE_EVENTS: ReadonlySet<string> = new Set([
   "context.compaction_failed",
   "context.compaction_stopped",
   "skill.loaded",
+  "skill.partial",
   "skill.unavailable",
   "skill.inventory",
 ]);

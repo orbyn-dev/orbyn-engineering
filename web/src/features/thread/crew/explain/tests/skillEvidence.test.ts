@@ -60,4 +60,26 @@ describe("skill evidence model", () => {
     const noRun = [custom(2, "skill.loaded", { skill_id: "x", source: "library", digest: sha("a"), library_revision: null, file: "SKILL.md", original_digest: sha("a"), original_bytes: 1, delivered_bytes: 1, truncated: false, pinned: true })];
     expect(skillEvidenceOf(noRun, "w2").receipts).toEqual([]);
   });
+
+  it("exposes selection basis and bounded purpose, and includes skill.partial receipts", () => {
+    const events = [
+      wire(1, { type: "RUN_STARTED", threadId: "w2", runId: "r1" }),
+      custom(2, "skill.loaded", {
+        skill_id: "how", source: "library", digest: sha("a"), library_revision: "b".repeat(40),
+        file: "SKILL.md", original_digest: sha("a"), original_bytes: 10, delivered_bytes: 10,
+        truncated: false, pinned: true, selection_basis: "explicit_profile", purpose: "required by profile",
+      }),
+      custom(3, "skill.partial", {
+        skill_id: "how", source: "library", digest: sha("e"), library_revision: "b".repeat(40),
+        file: "references/guide.md", original_digest: sha("e"), original_bytes: 500, delivered_bytes: 500,
+        truncated: false, pinned: true, selection_basis: "optional_discovery", purpose: "read the guide",
+      }),
+      wire(4, { type: "RUN_FINISHED", threadId: "w2", runId: "r1", outcome: { type: "success" } }),
+    ];
+    const rows = skillEvidenceOf(events, "w2").receipts;
+    expect(rows.map((row) => [row.file, row.partial, row.selectionBasis, row.purpose])).toEqual([
+      ["SKILL.md", false, "explicit_profile", "required by profile"],
+      ["references/guide.md", true, "optional_discovery", "read the guide"],
+    ]);
+  });
 });

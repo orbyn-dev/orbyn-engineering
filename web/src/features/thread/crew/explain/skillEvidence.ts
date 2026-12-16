@@ -1,5 +1,6 @@
 import type { WireThreadEvent } from "../../../../api/types";
 import { skillReceipts } from "../../../panels";
+import type { SkillSelectionBasis } from "../../../../generated/SkillSelectionBasis";
 import { shortClock } from "../session/sessionFormat";
 import { asRecord, asText, safeRelativePath, safeText } from "./evidenceFormat";
 
@@ -15,6 +16,10 @@ export interface SkillReceiptRow {
   originalDigest: string | null;
   originalBytes: number | null;
   deliveredBytes: number | null;
+  /** Why the load was selected; absent on legacy receipts. */
+  selectionBasis: SkillSelectionBasis | null;
+  /** Bounded redacted purpose from the tool call; never prompt/body text. */
+  purpose: string | null;
   at: string | null;
   /** How many times this exact receipt appeared in the loaded events. */
   count: number;
@@ -68,7 +73,12 @@ export function skillEvidenceOf(events: readonly WireThreadEvent[], threadId: st
       const source = skill.source === "Library" ? "Library" : "Device";
       const file = skill.file ?? null;
       const partial = skill.partial === true;
-      const key = [source, skill.id, file ?? "SKILL.md", skill.digest, partial ? "partial" : "full"].join("|");
+      // A repeated load collapses only when its served bytes and selection reason agree;
+      // two loads of the same skill with different bases/purposes stay separate choices.
+      const key = [
+        source, skill.id, file ?? "SKILL.md", skill.digest, partial ? "partial" : "full",
+        skill.selectionBasis ?? "", skill.purpose ?? "",
+      ].join("|");
       const existing = receiptsByKey.get(key);
       if (existing) {
         existing.count += 1;
@@ -85,6 +95,8 @@ export function skillEvidenceOf(events: readonly WireThreadEvent[], threadId: st
         originalDigest: shortDigest(skill.originalDigest ?? null),
         originalBytes: skill.originalBytes ?? null,
         deliveredBytes: skill.deliveredBytes ?? null,
+        selectionBasis: skill.selectionBasis ?? null,
+        purpose: skill.purpose ?? null,
         at: shortClock(receipt.ts),
         count: 1,
       });

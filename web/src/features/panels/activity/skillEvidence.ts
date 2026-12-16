@@ -1,4 +1,5 @@
 import type { WireThreadEvent } from "../../../api/types";
+import type { SkillSelectionBasis } from "../../../generated/SkillSelectionBasis";
 import type { useWorkspace } from "../../../product/state/workspace";
 
 export interface SkillEvidence {
@@ -13,6 +14,10 @@ export interface SkillEvidence {
   originalDigest?: string;
   originalBytes?: number;
   deliveredBytes?: number;
+  /** Why the skill was selected for this load (absent on legacy receipts). */
+  selectionBasis?: SkillSelectionBasis;
+  /** Bounded, redacted purpose from the tool call; never derived from the prompt or body. */
+  purpose?: string;
 }
 
 const SHA256 = /^[a-f0-9]{64}$/i;
@@ -21,7 +26,14 @@ const UNSAFE = /[\\:\p{Cc}\p{Cf}]|\[(?:redacted|masked|hidden)\]|•{4}/iu;
 const RECEIPT_KEYS = new Set([
   "skill_id", "source", "digest", "library_revision", "file", "original_digest",
   "original_bytes", "delivered_bytes", "truncated", "pinned", "body_digest",
+  "selection_basis", "purpose",
 ]);
+
+const SELECTION_BASES: readonly SkillSelectionBasis[] = [
+  "explicit_profile", "default_allowed", "device_approved", "optional_discovery",
+];
+const PURPOSE_CONTROL = /[\p{Cc}\p{Cf}]/u;
+const RECEIPT_EVENTS = new Set(["skill.loaded", "skill.partial"]);
 
 function validFile(value: unknown): value is string {
   if (typeof value !== "string" || !value || value.length > 512) return false;
@@ -39,7 +51,7 @@ function bytes(value: unknown): value is number {
 }
 
 /** Only the service's explicit load receipt establishes provenance. Never display file bodies or local paths. */
-export function skillEvidence(value: unknown): SkillEvidence | null {
+export function skillEvidence(value: unknown, eventName: string = "skill.loaded"): SkillEvidence | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   if (!Object.keys(value).every((key) => RECEIPT_KEYS.has(key))) return null;
   const record = value as Record<string, unknown>;
@@ -82,6 +94,18 @@ export function skillEvidence(value: unknown): SkillEvidence | null {
     truncated = record.truncated;
   }
   if ("pinned" in record && typeof record.pinned !== "boolean") return null;
+  let selectionBasis: SkillSelectionBasis | undefined;
+  if ("selection_basis" in record) {
+    if (typeof record.selection_basis !== "string" ||
+      !(SELECTION_BASES as readonly string[]).includes(record.selection_basis)) return null;
+    selectionBasis = record.selection_basis as SkillSelectionBasis;
+  }
+  let purpose: string | undefined;
+  if ("purpose" in record) {
+    if (typeof record.purpose !== "string" || !record.purpose ||
+      Array.from(record.purpose).length > 160 || PURPOSE_CONTROL.test(record.purpose)) return null;
+    purpose = record.purpose;
+  }
   // Truncation must agree with the digests and byte counts it claims.
   if (truncated === false) {
     if (originalDigest !== undefined && originalDigest.toLowerCase() !== digest.toLowerCase()) return null;
@@ -97,6 +121,11 @@ export function skillEvidence(value: unknown): SkillEvidence | null {
   if (originalDigest !== undefined) evidence.originalDigest = originalDigest;
   if (originalBytes !== undefined) evidence.originalBytes = originalBytes;
   if (deliveredBytes !== undefined) evidence.deliveredBytes = deliveredBytes;
+  // A `skill.partial` event is a partial read even when it names a supporting file
+  // (truncated false) or a capped root; only a complete root `skill.loaded` is full.
+  if (eventName === "skill.partial") evidence.partial = true;
+  if (selectionBasis !== undefined) evidence.selectionBasis = selectionBasis;
+  if (purpose !== undefined) evidence.purpose = purpose;
   return evidence;
 }
 
@@ -110,7 +139,7 @@ interface SkillReceipt {
  * Activity, but reject ambiguous starts, foreign runs and malformed receipts. */
 export function skillReceipts(events: readonly WireThreadEvent[], threadId: string): Map<string, SkillReceipt[]> {
   const result = new Map<string, SkillReceipt[]>();
-  if (!events.some(({ event }) => event.type === "CUSTOM" && event.name === "skill.loaded")) return result;
+  if (!events.some(({ event }) => event.type === "CUSTOM" && RECEIPT_EVENTS.has(event.name))) return result;
   const started = new Set<string>();
   let active: string | null = null;
   let last = 0;
@@ -133,8 +162,8 @@ export function skillReceipts(events: readonly WireThreadEvent[], threadId: stri
       active = null;
       continue;
     }
-    if (event.type !== "CUSTOM" || event.name !== "skill.loaded") continue;
-    const skill = skillEvidence(event.value);
+    if (event.type !== "CUSTOM" || !RECEIPT_EVENTS.has(event.name)) continue;
+    const skill = skillEvidence(event.value, event.name);
     if (!skill) continue;
     const skills = result.get(active) ?? [];
     skills.push({ skill, seq, ts });

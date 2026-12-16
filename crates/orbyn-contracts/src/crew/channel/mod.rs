@@ -10,6 +10,7 @@ mod person_start;
 mod session_monitoring;
 mod session_plan_recovery;
 mod session_view;
+mod skill_selection;
 mod state;
 mod tool_groups;
 
@@ -23,5 +24,6 @@ pub use person_start::*;
 pub use session_monitoring::*;
 pub use session_plan_recovery::*;
 pub use session_view::*;
+pub use skill_selection::*;
 pub use state::*;
 pub use tool_groups::*;
