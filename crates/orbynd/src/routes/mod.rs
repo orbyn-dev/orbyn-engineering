@@ -59,7 +59,7 @@ mod crew_lessons;
 mod crew_map;
 #[path = "crew_intel/crew_oracle.rs"]
 mod crew_oracle;
-#[path = "crew_ops/crew_selection.rs"]
+#[path = "crew_ops/selection/mod.rs"]
 mod crew_selection;
 #[path = "crew_ops/crew_skill_proposals.rs"]
 mod crew_skill_proposals;
@@ -254,7 +254,7 @@ mod crew_retry_tests;
 #[path = "crew_tasks/crew_review_add_lane_tests.rs"]
 mod crew_review_add_lane_tests;
 #[cfg(test)]
-#[path = "crew_ops/crew_selection_tests.rs"]
+#[path = "crew_ops/selection/tests.rs"]
 mod crew_selection_tests;
 #[cfg(test)]
 #[path = "crew/crew_self_stop_tests.rs"]
