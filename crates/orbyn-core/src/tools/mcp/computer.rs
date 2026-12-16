@@ -1,7 +1,7 @@
 //! 3-state MCP tool exposure gate and mapping for Computer Use tools.
 
 use orbyn_contracts::{ComputerAction, ComputerMode, ComputerUseConfig};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{INVALID_PARAMS, METHOD_NOT_FOUND};
 
@@ -10,6 +10,7 @@ const GUIDE_ONLY_TOOLS: &[&str] = &[
     "computer_observe_window",
     "computer_annotate",
     "computer_clear_overlay",
+    "computer_stop",
     "computer_browser_text",
     "computer_browser_screenshot",
 ];
@@ -30,16 +31,20 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "computer_list_apps",
-            "description": "List running desktop applications. Requires Computer Use approval.",
+            "description": "List running desktop applications with icons and active state.",
             "inputSchema": object_schema(json!({}), json!([])),
         }),
         json!({
             "name": "computer_observe_window",
-            "description": "Inspect a desktop application's window accessibility tree and bounds.",
+            "description": "Inspect a desktop window's normalized accessibility tree, OCR text, landmarks, and optional screenshot.",
             "inputSchema": object_schema(
                 json!({
                     "app_id": { "type": "string" },
-                    "window_id": { "type": "string" },
+                    "window_id": { "type": "integer" },
+                    "include_screenshot": { "type": "boolean" },
+                    "include_ocr": { "type": "boolean" },
+                    "max_elements": { "type": "integer" },
+                    "max_depth": { "type": "integer" },
                 }),
                 json!([]),
             ),
@@ -58,6 +63,11 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
             "inputSchema": object_schema(json!({}), json!([])),
         }),
         json!({
+            "name": "computer_stop",
+            "description": "Stop active Computer Use overlay guidance and clear overlay markings.",
+            "inputSchema": object_schema(json!({}), json!([])),
+        }),
+        json!({
             "name": "computer_browser_text",
             "description": "Read the current page's text. Requires approval by policy.",
             "inputSchema": object_schema(json!({}), json!([])),
@@ -71,6 +81,62 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
     if cfg.mode == ComputerMode::Controlled {
         tools.extend([
             json!({
+                "name": "computer_ax_action",
+                "description": "Invoke a native accessibility action on an element from a recent window snapshot. Requires per-app consent.",
+                "inputSchema": object_schema(
+                    json!({
+                        "app_id": { "type": "string" },
+                        "window_id": { "type": "integer" },
+                        "snapshot_id": { "type": "string" },
+                        "element_id": { "type": "string" },
+                        "action": {
+                            "type": "string",
+                            "enum": [
+                                "press",
+                                "set_value",
+                                "focus",
+                                "show_menu",
+                                "confirm",
+                                "increment",
+                                "decrement"
+                            ]
+                        },
+                        "text": { "type": "string" },
+                    }),
+                    json!(["app_id", "window_id", "snapshot_id", "element_id", "action"]),
+                ),
+            }),
+            json!({
+                "name": "computer_pointer",
+                "description": "Perform a normalized (0..=1000) pointer action in a window. Requires per-app consent.",
+                "inputSchema": object_schema(
+                    json!({
+                        "app_id": { "type": "string" },
+                        "window_id": { "type": "integer" },
+                        "kind": {
+                            "type": "string",
+                            "enum": [
+                                "click",
+                                "double_click",
+                                "right_click",
+                                "hover",
+                                "drag",
+                                "scroll"
+                            ]
+                        },
+                        "x": { "type": "number" },
+                        "y": { "type": "number" },
+                        "from_x": { "type": "number" },
+                        "from_y": { "type": "number" },
+                        "to_x": { "type": "number" },
+                        "to_y": { "type": "number" },
+                        "delta_x": { "type": "number" },
+                        "delta_y": { "type": "number" },
+                    }),
+                    json!(["app_id", "window_id", "kind"]),
+                ),
+            }),
+            json!({
                 "name": "computer_browser_navigate",
                 "description": "Open a URL in the governed browser. Requires approval by policy.",
                 "inputSchema": object_schema(json!({ "url": { "type": "string" } }), json!(["url"])),
@@ -82,12 +148,18 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
             }),
             json!({
                 "name": "computer_desktop",
-                "description": "Run one agent-desktop command. Requires approval by policy.",
+                "description": "Run one governed desktop command (native paste/key/list-windows/activate-window/status or sidecar fallback).",
                 "inputSchema": object_schema(
                     json!({
                         "command": { "type": "string" },
                         "target": { "type": "string" },
                         "app_id": { "type": "string" },
+                        "window_id": { "type": "integer" },
+                        "text": { "type": "string" },
+                        "key": { "type": "string" },
+                        "modifiers": { "type": "array", "items": { "type": "string" } },
+                        "paste_read_timeout_ms": { "type": "integer" },
+                        "restore_clipboard": { "type": "boolean" },
                         "args": { "type": "array", "items": { "type": "string" } },
                     }),
                     json!(["command"]),
@@ -96,6 +168,39 @@ pub fn computer_tool_specs(cfg: &ComputerUseConfig) -> Vec<Value> {
         ]);
     }
     tools
+}
+
+fn non_empty_id(args: &Value, key: &str) -> Option<String> {
+    match args.get(key) {
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn desktop_args_payload(args: &Value) -> Value {
+    let Some(map) = args.as_object() else {
+        return Value::Null;
+    };
+    let mut out = Map::new();
+    for (k, v) in map {
+        if k == "command" || k == "target" {
+            continue;
+        }
+        if k == "args" {
+            out.insert("argv".to_owned(), v.clone());
+        } else {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    if out.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(out)
+    }
 }
 
 pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction> {
@@ -120,7 +225,21 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
         }),
         "computer_observe_window" => Some(ComputerAction {
             action: "desktop.observe-window".into(),
-            target: non_empty("window_id")
+            target: non_empty_id(args, "window_id")
+                .or_else(|| non_empty("app_id"))
+                .unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_ax_action" => Some(ComputerAction {
+            action: "desktop.ax-action".into(),
+            target: non_empty_id(args, "window_id")
+                .or_else(|| non_empty("app_id"))
+                .unwrap_or_default(),
+            args: args.clone(),
+        }),
+        "computer_pointer" => Some(ComputerAction {
+            action: "desktop.pointer".into(),
+            target: non_empty_id(args, "window_id")
                 .or_else(|| non_empty("app_id"))
                 .unwrap_or_default(),
             args: args.clone(),
@@ -134,6 +253,11 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
             action: "overlay.clear".into(),
             target: String::new(),
             args: Value::Null,
+        }),
+        "computer_stop" => Some(ComputerAction {
+            action: "overlay.clear".into(),
+            target: String::new(),
+            args: json!({ "stopped": true }),
         }),
         "computer_browser_text" => Some(ComputerAction {
             action: "browser.text".into(),
@@ -155,21 +279,11 @@ pub(super) fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction
             target: field("selector"),
             args: args.get("args").cloned().unwrap_or(Value::Null),
         }),
-        "computer_desktop" => {
-            let raw_args = args.get("args").cloned().unwrap_or(Value::Null);
-            let action_args = if let Some(app_id) =
-                non_empty("app_id").or_else(|| non_empty("bundle_or_aumid"))
-            {
-                json!({ "app_id": app_id, "argv": raw_args })
-            } else {
-                raw_args
-            };
-            Some(ComputerAction {
-                action: format!("desktop.{}", field("command")),
-                target: field("target"),
-                args: action_args,
-            })
-        }
+        "computer_desktop" => Some(ComputerAction {
+            action: format!("desktop.{}", field("command")),
+            target: field("target"),
+            args: desktop_args_payload(args),
+        }),
         _ => None,
     }
 }

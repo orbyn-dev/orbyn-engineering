@@ -5,8 +5,13 @@
 mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
+pub mod native;
+mod overlay;
 pub mod policy;
+mod redact;
 
+#[cfg(test)]
+mod gateway_tests;
 #[cfg(test)]
 mod policy_tests;
 
@@ -14,8 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use orbyn_computer::DesktopDriver;
 use orbyn_contracts::{
     ActionKind, ComputerAction, ComputerResult, ComputerStatus, ComputerUseConfig,
+    DesktopOverlayCommand,
 };
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -24,6 +31,15 @@ use crate::error::{CoreError, Result};
 use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
 use crate::store::Store;
 use cdp::{BrowserSession, LaunchOptions};
+
+/// Driver-verified owning app and window metadata resolved prior to policy evaluation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedTarget {
+    pub app_id: String,
+    pub bundle_id: Option<String>,
+    pub app_name: Option<String>,
+    pub window_title: Option<String>,
+}
 
 /// A concrete action after its target is known.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,12 +52,27 @@ pub struct ResolvedAction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ComputerCommand {
-    BrowserNavigate { url: String },
+    BrowserNavigate {
+        url: String,
+    },
     BrowserText,
     BrowserScreenshot,
-    BrowserClick { selector: String },
-    Desktop { command: String, args: Vec<String> },
-    DesktopOverlay { command: String, payload: Value },
+    BrowserClick {
+        selector: String,
+    },
+    NativeDesktop {
+        command: String,
+        target: String,
+        args: Value,
+    },
+    Desktop {
+        command: String,
+        args: Vec<String>,
+    },
+    DesktopOverlay {
+        command: String,
+        payload: Value,
+    },
 }
 
 /// The actor side of the gateway, separated so its ordering is testable.
@@ -50,6 +81,12 @@ pub trait ComputerBackend: Send + Sync {
     /// Finds what an action touches. Reads only: it may ask the browser where it
     /// is, and must not change anything.
     async fn resolve(&self, action: &ComputerAction) -> Result<ResolvedAction>;
+
+    /// Authoritatively resolves owning app/window metadata from the native driver
+    /// prior to policy and consent evaluation.
+    async fn resolve_target(&self, _action: &ComputerAction) -> Result<Option<ResolvedTarget>> {
+        Ok(None)
+    }
 
     async fn perform(&self, action: &ResolvedAction) -> Result<Value>;
 
@@ -100,7 +137,14 @@ impl ComputerGateway {
 
     pub async fn act(&self, caller: Caller<'_>, action: ComputerAction) -> Result<ComputerResult> {
         let resolved = self.backend.resolve(&action).await?;
-        let initial = policy::check_computer_gate(&self.store, &caller, &action, &resolved)?;
+        let resolved_target = self.backend.resolve_target(&action).await?;
+        let initial = policy::check_computer_gate(
+            &self.store,
+            &caller,
+            &action,
+            &resolved,
+            resolved_target.as_ref(),
+        )?;
         let redacted_target = policy::redact_target(&action.action, &resolved.target);
         let redacted_args = policy::redact_args(&action.action, &action.args);
         let ask = policy::build_ask(&action, &resolved, &redacted_target, &redacted_args);
@@ -109,8 +153,13 @@ impl ComputerGateway {
                 if let Verdict::Deny(reason) = self.gate.request(scope, ask).await {
                     return Err(CoreError::PolicyDenied(reason));
                 }
-                let gate_decision =
-                    policy::check_computer_gate(&self.store, &caller, &action, &resolved)?;
+                let gate_decision = policy::check_computer_gate(
+                    &self.store,
+                    &caller,
+                    &action,
+                    &resolved,
+                    resolved_target.as_ref(),
+                )?;
                 if initial.consume_allow_once.is_some() && gate_decision.app_consent == Some("ask")
                 {
                     return Err(CoreError::PolicyDenied(ALLOW_ONCE_REVOKED.into()));
@@ -171,9 +220,11 @@ pub struct ComputerConfig {
     pub in_process_gpu: bool,
 }
 
-/// Desktop through the `agent-desktop` sidecar, browser through CDP.
+/// Desktop through the native Rust driver (with `agent-desktop` sidecar fallback), browser through CDP.
 pub struct LocalBackend {
     config: ComputerConfig,
+    driver: Arc<dyn DesktopDriver>,
+    native_available: bool,
     browser: Mutex<Option<BrowserSession>>,
 }
 
@@ -181,6 +232,17 @@ impl LocalBackend {
     pub fn new(config: ComputerConfig) -> Self {
         Self {
             config,
+            driver: Arc::from(orbyn_computer::native_driver()),
+            native_available: cfg!(any(target_os = "macos", windows)),
+            browser: Mutex::new(None),
+        }
+    }
+
+    pub fn with_driver(config: ComputerConfig, driver: Arc<dyn DesktopDriver>) -> Self {
+        Self {
+            config,
+            driver,
+            native_available: true,
             browser: Mutex::new(None),
         }
     }
@@ -234,13 +296,27 @@ impl ComputerBackend for LocalBackend {
         let name = action.action.as_str();
         let args = string_args(&action.args);
         if let Some(command) = name.strip_prefix("desktop.") {
-            if !desktop::is_known(command) {
+            let is_native = native::is_native_command(command);
+            let is_sidecar = desktop::is_known(command);
+            if !is_native && !is_sidecar {
                 return Err(CoreError::Invalid(format!(
                     "{command} is not a desktop action Orbyn offers."
                 )));
             }
             let trimmed_target = action.target.trim();
             let target = format!("{command} {trimmed_target}").trim().to_owned();
+            if is_native && (self.config.desktop_program.is_none() || !is_sidecar) {
+                return Ok(ResolvedAction {
+                    kind: ActionKind::Computer,
+                    summary: format!("Desktop: {target}"),
+                    target,
+                    command: ComputerCommand::NativeDesktop {
+                        command: command.to_owned(),
+                        target: trimmed_target.to_owned(),
+                        args: action.args.clone(),
+                    },
+                });
+            }
             let mut command_args = Vec::new();
             if !trimmed_target.is_empty() {
                 command_args.push(trimmed_target.to_owned());
@@ -300,7 +376,7 @@ impl ComputerBackend for LocalBackend {
                     },
                 ))
             }
-            "overlay.annotate" | "overlay.clear" => {
+            "overlay.annotate" | "overlay.clear" | "overlay.stop" => {
                 let target = format!("{name} {}", action.target).trim().to_owned();
                 Ok(ResolvedAction {
                     kind: ActionKind::Computer,
@@ -314,6 +390,19 @@ impl ComputerBackend for LocalBackend {
             }
             other => Err(CoreError::Invalid(format!("Unknown action {other}."))),
         }
+    }
+
+    async fn resolve_target(&self, action: &ComputerAction) -> Result<Option<ResolvedTarget>> {
+        let Some(command) = action.action.strip_prefix("desktop.") else {
+            return Ok(None);
+        };
+        if !native::is_native_command(command) {
+            return Ok(None);
+        }
+        if self.config.desktop_program.is_some() && desktop::is_known(command) {
+            return Ok(None);
+        }
+        native::resolve_target(self.driver.as_ref(), command, &action.target, &action.args).await
     }
 
     async fn perform(&self, action: &ResolvedAction) -> Result<Value> {
@@ -334,25 +423,58 @@ impl ComputerBackend for LocalBackend {
                 self.with_browser(async |session| session.click(selector).await)
                     .await
             }
+            ComputerCommand::NativeDesktop {
+                command,
+                target,
+                args,
+            } => native::perform_native(self.driver.as_ref(), command, target, args).await,
             ComputerCommand::Desktop { command, args } => {
                 let sidecar = self
                     .desktop()
                     .ok_or_else(|| CoreError::Computer("agent-desktop is not installed.".into()))?;
                 desktop::run(&sidecar, command, args).await
             }
-            ComputerCommand::DesktopOverlay { command, payload } => {
-                Ok(json!({ "overlay": true, "command": command, "payload": payload }))
-            }
+            ComputerCommand::DesktopOverlay { command, payload } => match command.as_str() {
+                "overlay.annotate" => {
+                    let validated = native::validate_overlay_command(payload)?;
+                    Ok(json!({ "overlay": true, "command": validated }))
+                }
+                "overlay.stop" => Ok(json!({
+                    "overlay": true,
+                    "stopped": true,
+                    "command": DesktopOverlayCommand::Clear,
+                })),
+                "overlay.clear" => {
+                    if payload.get("stopped").and_then(Value::as_bool) == Some(true) {
+                        Ok(json!({
+                            "overlay": true,
+                            "stopped": true,
+                            "command": DesktopOverlayCommand::Clear,
+                        }))
+                    } else {
+                        Ok(json!({
+                            "overlay": true,
+                            "command": DesktopOverlayCommand::Clear,
+                        }))
+                    }
+                }
+                _ => Ok(json!({ "overlay": true, "command": command, "payload": payload })),
+            },
         }
     }
 
     fn status(&self) -> ComputerStatus {
         let desktop = self.desktop();
         let browser = self.browser_path();
+        let native_supported = self.native_available && self.config.desktop_program.is_none();
         ComputerStatus {
-            desktop_control: desktop.is_some(),
+            desktop_control: native_supported || desktop.is_some(),
             desktop_path: desktop.map(|command| display(&command.path)),
-            desktop_version: None,
+            desktop_version: if native_supported {
+                Some("native-rust".to_owned())
+            } else {
+                None
+            },
             browser_control: browser.is_some(),
             browser_path: browser.as_deref().map(display),
             problem: None,
@@ -383,216 +505,4 @@ pub(super) fn string_args(args: &Value) -> Vec<String> {
             _ => None,
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::{Admission, NewThread};
-    use crate::testing::TempDir;
-    use orbyn_contracts::{CreatePolicyRule, PolicyEffect};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    /// Records whether the audit row existed when the effect happened.
-    struct RecordingBackend {
-        store: Arc<Store>,
-        performed: AtomicUsize,
-        audited_first: AtomicUsize,
-    }
-
-    #[async_trait]
-    impl ComputerBackend for RecordingBackend {
-        async fn resolve(&self, action: &ComputerAction) -> Result<ResolvedAction> {
-            Ok(ResolvedAction {
-                kind: ActionKind::Browser,
-                target: action.target.clone(),
-                summary: "x".into(),
-                command: ComputerCommand::BrowserText,
-            })
-        }
-
-        async fn perform(&self, _: &ResolvedAction) -> Result<Value> {
-            self.performed.fetch_add(1, Ordering::SeqCst);
-            let audit = self.store.list_audit(None, 5)?;
-            if audit.iter().any(|row| row.action == "computer.act") {
-                self.audited_first.fetch_add(1, Ordering::SeqCst);
-            }
-            Ok(json!("done"))
-        }
-
-        fn status(&self) -> ComputerStatus {
-            unreachable!("not used")
-        }
-    }
-
-    struct Fixture {
-        store: Arc<Store>,
-        backend: Arc<RecordingBackend>,
-        gateway: ComputerGateway,
-        gate: Arc<ApprovalGate>,
-        scope: RunScope,
-        _dir: TempDir,
-    }
-
-    fn fixture() -> Fixture {
-        let dir = TempDir::new();
-        let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
-        let project = store
-            .add_project(crate::store::NewProject {
-                path: "/r",
-                name: "r",
-                is_git: false,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
-        store.trust_project(&project.id, "t").unwrap();
-        let thread = store
-            .create_thread(NewThread {
-                project_id: project.id,
-                title: "t".into(),
-                engine: "fake".into(),
-                model: None,
-                cwd: "/r".into(),
-                worktree: None,
-                skill_profile: None,
-                parent_thread_id: None,
-                relation: None,
-                scratch: false,
-            })
-            .unwrap();
-        let run = store
-            .admit_run(Admission {
-                thread_id: &thread.id,
-                prompt: "p",
-                actor: "t",
-            })
-            .unwrap();
-        store.mark_starting(&run.id).unwrap();
-        store.mark_running(&run.id).unwrap();
-        let backend = Arc::new(RecordingBackend {
-            store: store.clone(),
-            performed: 0.into(),
-            audited_first: 0.into(),
-        });
-        let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
-        let gateway = ComputerGateway::new(store.clone(), gate.clone(), backend.clone());
-        Fixture {
-            _dir: dir,
-            store,
-            backend,
-            gateway,
-            gate,
-            scope: RunScope {
-                run_id: run.id,
-                thread_id: thread.id,
-                project_id: thread.project_id,
-                engine: "fake".into(),
-                family: "fake".into(),
-                write_scope: None,
-                mode: orbyn_contracts::PermissionMode::Supervised,
-            },
-        }
-    }
-
-    fn action() -> ComputerAction {
-        let (a, t) = ("browser.text".into(), "https://example.com".into());
-        ComputerAction {
-            action: a,
-            target: t,
-            args: Value::Null,
-        }
-    }
-
-    fn rule(store: &Store, effect: PolicyEffect) {
-        let r = CreatePolicyRule {
-            effect,
-            kind: ActionKind::Browser,
-            pattern: "https://*".into(),
-            engine: None,
-            note: None,
-        };
-        store.add_rule(&r, "t").unwrap();
-    }
-
-    #[tokio::test]
-    async fn allowed_action_is_audited_before_its_effect() {
-        let f = fixture();
-        rule(&f.store, PolicyEffect::Allow);
-        let result = f
-            .gateway
-            .act(Caller::Run(&f.scope), action())
-            .await
-            .unwrap();
-        assert_eq!(result.data, json!("done"));
-        assert_eq!(f.backend.performed.load(Ordering::SeqCst), 1);
-        assert_eq!(f.backend.audited_first.load(Ordering::SeqCst), 1);
-        let audit = f.store.list_audit(Some(&f.scope.thread_id), 10).unwrap();
-        assert_eq!(audit[0].action, "computer.result");
-        assert_eq!(audit[1].action, "computer.act");
-    }
-
-    #[tokio::test]
-    async fn denied_action_never_reaches_the_backend() {
-        let f = fixture();
-        rule(&f.store, PolicyEffect::Deny);
-        let denied = f.gateway.act(Caller::Run(&f.scope), action()).await;
-        assert!(matches!(denied, Err(CoreError::PolicyDenied(_))));
-        assert_eq!(f.backend.performed.load(Ordering::SeqCst), 0);
-        let audit = f.store.list_audit(Some(&f.scope.thread_id), 10).unwrap();
-        assert_eq!(audit[0].action, "action.deny");
-        assert!(audit.iter().all(|row| row.action != "computer.act"));
-    }
-
-    #[tokio::test]
-    async fn default_is_ask_and_a_person_decides_before_any_effect() {
-        let f = fixture();
-        let (gw, scope) = (Arc::new(f.gateway), f.scope.clone());
-        let acting = tokio::spawn(async move { gw.act(Caller::Run(&scope), action()).await });
-        let s = &f.store;
-        let approval = loop {
-            if let Some(found) = s.pending_for_thread(&f.scope.thread_id).unwrap().pop() {
-                break found;
-            }
-            tokio::task::yield_now().await;
-        };
-        assert_eq!(f.backend.performed.load(Ordering::SeqCst), 0);
-        f.gate.decide(&approval.id, false, false, "person").unwrap();
-        assert!(acting.await.unwrap().is_err());
-        assert_eq!(f.backend.performed.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn direct_call_cannot_wait_so_ask_refuses_and_audits() {
-        let f = fixture();
-        let caller = Caller::Direct {
-            thread_id: &f.scope.thread_id,
-            actor: "user",
-        };
-        let res = f.gateway.act(caller, action()).await;
-        assert!(matches!(res, Err(CoreError::PolicyDenied(_))));
-        assert_eq!(f.backend.performed.load(Ordering::SeqCst), 0);
-        assert_eq!(
-            f.store.list_audit(Some(&f.scope.thread_id), 1).unwrap()[0].action,
-            "action.deny"
-        );
-    }
-
-    #[tokio::test]
-    async fn local_backend_rejects_unknown_desktop_commands_and_non_web_urls() {
-        let backend = LocalBackend::new(ComputerConfig::default());
-        let bad_cmd = ComputerAction {
-            action: "desktop.format-disk".into(),
-            target: String::new(),
-            args: Value::Null,
-        };
-        assert!(backend.resolve(&bad_cmd).await.is_err());
-        let bad_url = ComputerAction {
-            action: "browser.navigate".into(),
-            target: "file:///etc/passwd".into(),
-            args: Value::Null,
-        };
-        assert!(backend.resolve(&bad_url).await.is_err());
-    }
 }

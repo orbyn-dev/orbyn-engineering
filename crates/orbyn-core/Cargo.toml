@@ -24,6 +24,7 @@ engine-client = ["dep:orbyn-device-client", "dep:chacha20poly1305", "dep:securit
 
 [dependencies]
 orbyn-contracts = { path = "../orbyn-contracts" }
+orbyn-computer = { path = "../orbyn-computer" }
 orbyn-util = { path = "../orbyn-util" }
 orbyn-host = { path = "../orbyn-host" }
 orbyn-store = { path = "../orbyn-store" }

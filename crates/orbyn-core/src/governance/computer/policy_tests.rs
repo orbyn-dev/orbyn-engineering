@@ -411,7 +411,7 @@ async fn extract_app_id_and_local_overlay_resolution() {
     let data = backend.perform(&resolved).await.unwrap();
     assert_eq!(
         (data["overlay"].clone(), data["command"].clone()),
-        (json!(true), json!("overlay.annotate"))
+        (json!(true), json!({ "kind": "clear" }))
     );
 
     let ws = backend
