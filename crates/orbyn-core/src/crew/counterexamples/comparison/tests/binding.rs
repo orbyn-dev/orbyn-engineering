@@ -1,3 +1,5 @@
+use orbyn_contracts::AgUiEvent;
+
 use super::*;
 
 #[tokio::test]
