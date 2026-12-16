@@ -265,7 +265,7 @@ impl EngineManager {
 
     /// Uses the same keychain backend and instance-secret service as the Core's credential store.
     pub(crate) fn with_instance_secrets(
-        mut self,
+        self,
         secrets: crate::credentials::InstanceSecrets,
     ) -> Self {
         *lock(&self.instance_secrets) = secrets;

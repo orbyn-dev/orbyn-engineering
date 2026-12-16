@@ -182,15 +182,6 @@ impl EngineManager {
         hub.wrap_acp(inner, agent)
     }
 
-    fn hosted(
-        &self,
-        inner: Arc<dyn EngineDriver>,
-        engine: &CustomEngine,
-        known: Option<&'static KnownEngine>,
-    ) -> Arc<dyn EngineDriver> {
-        self.hosted_with_env(inner, engine, known, Vec::new())
-    }
-
     /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
     /// exists only while the engine host can wrap its family (on by default; `ORBYN_ENGINE_HOST_PI=0`
     /// or `=false` opts out for Pi).

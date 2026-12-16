@@ -64,12 +64,40 @@ fn row_of(
 
 /// Reads the connection list with its compare-and-set revision.
 pub(crate) async fn read_row(core: &Core) -> Result<InstancesRow> {
-    let answered = core.scoped_preferences(&row_query()).await?;
-    let row = row_of(&answered)?;
-    let instances = crate::agents::engines::instances::parse(&row.value)?;
+    match core.scoped_preferences(&row_query()).await {
+        Ok(answered) => {
+            let row = row_of(&answered)?;
+            let instances = crate::agents::engines::instances::parse(&row.value)?;
+            Ok(InstancesRow {
+                revision: row.revision.clone(),
+                membership_version: answered.catalog.version,
+                instances,
+            })
+        }
+        // A service whose workspace is not set up yet can still hold provider connections;
+        // the scoped settings API needs a workspace root, so no-workspace uses the direct
+        // preference with its own content revision.
+        Err(CoreError::WorkspaceRequired) => fallback_row(core),
+        Err(error) => Err(error),
+    }
+}
+
+fn fallback_revision(value: &serde_json::Value) -> String {
+    let bytes = serde_json::to_vec(value).unwrap_or_default();
+    format!("instances:{}", crate::util::sha256_hex(&bytes))
+}
+
+fn fallback_row(core: &Core) -> Result<InstancesRow> {
+    let value = crate::settings::preferences::stored_preference(
+        &core.store,
+        crate::agents::engines::instances::PREFERENCE,
+        None,
+    )?
+    .clone();
+    let instances = crate::agents::engines::instances::parse(&value)?;
     Ok(InstancesRow {
-        revision: row.revision.clone(),
-        membership_version: answered.catalog.version,
+        revision: fallback_revision(&value),
+        membership_version: String::new(),
         instances,
     })
 }
@@ -81,11 +109,12 @@ pub(crate) async fn write_row(
     membership_version: &str,
     instances: &[ProviderInstance],
 ) -> Result<String> {
+    let value = serde_json::to_value(instances)?;
     let mut edits = BTreeMap::new();
     edits.insert(
         crate::agents::engines::instances::PREFERENCE.to_owned(),
         PreferenceEdit::Set {
-            value: serde_json::to_value(instances)?,
+            value: value.clone(),
         },
     );
     let mut if_match = BTreeMap::new();
@@ -99,7 +128,31 @@ pub(crate) async fn write_row(
         if_match,
         edits,
     };
-    let answered = core.change_scoped_preferences(&change).await?;
-    core.engines.instances_changed().await;
-    Ok(row_of(&answered)?.revision.clone())
+    match core.change_scoped_preferences(&change).await {
+        Ok(answered) => {
+            core.engines.instances_changed().await;
+            Ok(row_of(&answered)?.revision.clone())
+        }
+        Err(CoreError::WorkspaceRequired) => {
+            let current = fallback_row(core)?;
+            if current.revision != expected_revision {
+                return Err(CoreError::SettingsConflict);
+            }
+            let mut values = BTreeMap::new();
+            values.insert(
+                crate::agents::engines::instances::PREFERENCE.to_owned(),
+                value.clone(),
+            );
+            core.set_preferences(None, &values)?;
+            core.engines.instances_changed().await;
+            let value = crate::settings::preferences::stored_preference(
+                &core.store,
+                crate::agents::engines::instances::PREFERENCE,
+                None,
+            )?
+            .clone();
+            Ok(fallback_revision(&value))
+        }
+        Err(error) => Err(error),
+    }
 }
