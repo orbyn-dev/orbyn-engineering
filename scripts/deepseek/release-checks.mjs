@@ -9,6 +9,7 @@
 //
 // Checks:
 //   integrity           the stage matches the active pin and its sha256 manifest, and its Node runs
+//   runtime-sbom        runtime-packages.json lists the installed closure with licenses and a valid CycloneDX inventory
 //   clean-environment   the packaged entry starts and initializes the ACP profile offline with an
 //                       isolated HOME and a PATH holding no DeepSeek, Node, npm, pnpm or Git
 //   conflicting-dsh     a working dsh on PATH is ignored and never executed
@@ -22,6 +23,8 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPin, verifyRuntimeDir } from "./lib.mjs";
 import { runAcpSmoke } from "./acp-smoke.mjs";
+import { inventory, runtimePackages } from "../release-evidence.mjs";
+import { PACKAGES_FILE } from "./sbom.mjs";
 import { checkStagedNode } from "./verify-runtime.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -111,6 +114,7 @@ export async function runReleaseChecks(options) {
   };
 
   let verified = null;
+  let sbom = null;
   await run("integrity", async () => {
     verified = verifyRuntimeDir(runtime, { pin: active, pinName: name, platform: process.platform, arch: process.arch });
     const node = checkStagedNode(verified.nodePath, verified.manifest.node.version);
@@ -126,6 +130,50 @@ export async function runReleaseChecks(options) {
       entry: verified.manifest.entry,
       filesManifest: verified.manifest.filesManifest,
     };
+  });
+
+  await run("runtime-sbom", async () => {
+    const file = join(runtime, PACKAGES_FILE);
+    if (!existsSync(file)) throw new Error("The staged runtime has no " + PACKAGES_FILE + ".");
+    const text = readFileSync(file, "utf8");
+    const doc = JSON.parse(text);
+    const source = JSON.parse(readFileSync(join(runtime, "SOURCE_MANIFEST.json"), "utf8"));
+    const parsed = runtimePackages(text);
+    if (doc.upstream?.commit !== active.commit || doc.upstream?.version !== active.version) {
+      throw new Error("The package list is for " + doc.upstream?.version + " (" + doc.upstream?.commit + "), not the pinned " + active.version + " (" + active.commit + ").");
+    }
+    if (doc.node?.version !== verified.manifest.node.version) {
+      throw new Error("The package list names Node " + doc.node?.version + ", not the staged " + verified.manifest.node.version + ".");
+    }
+    const expectedLocal = source.build?.closurePackages;
+    if (typeof expectedLocal !== "number" || expectedLocal === 0) throw new Error("SOURCE_MANIFEST.json records no local closure package count.");
+    if (doc.closure?.localPackages !== expectedLocal || parsed.localCount !== expectedLocal) {
+      throw new Error("The package list records " + doc.closure?.localPackages + " local closure packages, not the " + expectedLocal + " the build packed.");
+    }
+    if (doc.count !== parsed.packages.length || source.sbom?.packages !== parsed.packages.length) {
+      throw new Error("The package list count disagrees with its own entries or SOURCE_MANIFEST.json.");
+    }
+    const deepseek = parsed.packages.find((pkg) => pkg.name === "@deepseek-ai/dsh");
+    if (!deepseek || deepseek.version !== active.version || !doc.packages.find((pkg) => pkg.name === "@deepseek-ai/dsh")?.local) {
+      throw new Error("The package list does not name the local @deepseek-ai/dsh " + active.version + ".");
+    }
+    const bom = inventory([{ file: PACKAGES_FILE, packages: [...parsed.packages, parsed.node] }]);
+    if (bom.components.length !== parsed.packages.length + 1) {
+      throw new Error("The CycloneDX inventory holds " + bom.components.length + " components, not the " + (parsed.packages.length + 1) + " the list names.");
+    }
+    const unlicensed = parsed.packages.filter((pkg) => !pkg.license).map((pkg) => pkg.name);
+    sbom = {
+      file: PACKAGES_FILE,
+      packages: parsed.packages.length,
+      localPackages: parsed.localCount,
+      node: parsed.node.version,
+      cyclonedxComponents: bom.components.length,
+      licenses: [...new Set(parsed.packages.map((pkg) => pkg.license).filter(Boolean))].sort(),
+      unlicensed,
+      upstream: parsed.upstream,
+      note: "inventory from the installed consumer tree (resolved by the consumer lockfile); no optional/peer package outside the tree is claimed",
+    };
+    return sbom;
   });
 
   await run("clean-environment", async () => {
@@ -290,6 +338,7 @@ export async function runReleaseChecks(options) {
     label: options.label,
     pin: { name, tag: active.tag, commit: active.commit, version: active.version, productionQualified: active.productionQualified === true },
     node: verified ? verified.manifest.node.version : null,
+    sbom,
     checks,
     passed: failed.length === 0,
     checkedAt: new Date().toISOString(),

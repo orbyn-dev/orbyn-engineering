@@ -1,6 +1,7 @@
 // Builds DeepSeek Harness from the pinned upstream source and stages the runtime
 // Orbyn ships: the built @deepseek-ai/dsh entry, its production dependency tree,
-// the Node executable that runs it, and the notices and source manifest.
+// the Node executable that runs it, and the notices, source manifest and package
+// inventory (runtime-packages.json, the source of the runtime's CycloneDX SBOM).
 //
 // It follows the upstream build (pnpm install --frozen-lockfile, pnpm run
 // build:official), validates pnpm dsh --profile acp from that checkout, packs the
@@ -21,7 +22,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runAcpSmoke } from "./acp-smoke.mjs";
-import { patchesDigest, readPin, satisfiesRange, sha256File, verifyRuntimeDir, writeRuntimeManifest } from "./lib.mjs";
+import { patchesDigest, readPin, satisfiesRange, sha256Bytes, sha256File, verifyRuntimeDir, writeRuntimeManifest } from "./lib.mjs";
+import { PACKAGES_FILE, installedPackages, runtimePackagesDoc } from "./sbom.mjs";
 import { checkStagedNode } from "./verify-runtime.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -89,6 +91,12 @@ function pnpmInvocation(pnpm, args) {
   return { command: pnpm, args };
 }
 
+/** pnpm's version; on Windows a bare pnpm resolves through cmd.exe like it does for every install step. */
+function pnpmVersionOf(pnpm) {
+  if (process.platform === "win32") return capture("cmd.exe", ["/d", "/s", "/c", pnpm, "--version"]);
+  return capture(pnpm, ["--version"]);
+}
+
 function tarPath() {
   return process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 }
@@ -133,6 +141,17 @@ function verifySource(options, active) {
   const dirty = capture("git", ["-C", dir, "status", "--porcelain", "--untracked-files=no"]);
   if (dirty !== "") throw new Error("The source checkout has tracked changes:\n" + dirty.split("\n").slice(0, 5).join("\n"));
   verifySourceHashes(dir, active);
+  const archive = spawnSync("git", ["-C", dir, "archive", "--format=tar.gz", "--prefix=" + active.source.archivePrefix, active.commit], {
+    maxBuffer: 256 * 1024 * 1024,
+    timeout: 10 * 60_000,
+  });
+  if (archive.error) throw new Error("git archive could not run: " + archive.error.message);
+  if (archive.status !== 0) throw new Error("git archive failed: " + String(archive.stderr ?? "").trim());
+  const bytes = archive.stdout.length;
+  const sha256 = sha256Bytes(archive.stdout);
+  if (sha256 !== active.source.sha256 || bytes !== active.source.bytes) {
+    throw new Error("The source archive is " + sha256 + " (" + bytes + " bytes), not the pinned " + active.source.sha256 + " (" + active.source.bytes + " bytes).");
+  }
   return dir;
 }
 
@@ -212,6 +231,7 @@ function packAndInstall(options, pnpm, active, work, sourceDir) {
   return {
     consumer,
     packageCount: closure.length,
+    closure: closure.map((entry) => ({ name: entry.name, version: entry.version ?? entry.manifest.version })),
     packedTarballs: packed.size,
     lockfileSha256: existsSync(lockfile) ? sha256File(lockfile) : null,
     localPackages: packages,
@@ -301,6 +321,18 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
   cpSync(install.consumer, appDir, { recursive: true, verbatimSymlinks: true });
   rmSync(join(appDir, "pnpm-lock.yaml"), { force: true });
   const counts = pruneApp(appDir);
+  const packages = installedPackages(join(appDir, "node_modules"));
+  const sbom = runtimePackagesDoc({
+    active,
+    nodeVersion,
+    packages,
+    closure: install.closure,
+    lockfileSha256: install.lockfileSha256,
+  });
+  if (!sbom.packages.some((pkg) => pkg.name === DSH_PACKAGE && pkg.version === active.version)) {
+    throw new Error("The installed tree does not hold " + DSH_PACKAGE + " " + active.version + ".");
+  }
+  writeFileSync(join(stageDir, PACKAGES_FILE), JSON.stringify(sbom, null, 2) + "\n");
   const nodeDir = join(stageDir, "node", "bin");
   mkdirSync(nodeDir, { recursive: true });
   const nodeName = process.platform === "win32" ? "node.exe" : "node";
@@ -342,6 +374,7 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
       prune: PRUNE_RULES,
       externalDependencies: "Resolved from the registry by the consumer install; the consumer lockfile checksum above pins the result.",
     },
+    sbom: { file: PACKAGES_FILE, packages: sbom.count, localPackages: sbom.localCount, node: nodeVersion },
     notices: ["LICENSE (DeepSeek Harness, MIT)", "THIRD_PARTY_NOTICES.md (upstream dependencies)", "node/LICENSE (Node.js)", "NOTICE.md (Orbyn)"],
   };
   writeFileSync(join(stageDir, "SOURCE_MANIFEST.json"), JSON.stringify(source, null, 2) + "\n");
@@ -367,7 +400,7 @@ function stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, 
     build: { source: "git-checkout", tools: { node: nodeVersion, pnpm: pnpmVersion }, env: recordedEnv(buildEnv), commands: source.build.commands },
   };
   writeRuntimeManifest(stageDir, manifest);
-  return { manifest, entry: join(stageDir, ...ENTRY.split("/")), node: join(stageDir, "node", "bin", nodeName), files: counts.files, bytes: counts.bytes };
+  return { manifest, entry: join(stageDir, ...ENTRY.split("/")), node: join(stageDir, "node", "bin", nodeName), files: counts.files, bytes: counts.bytes, packages: sbom.count, localPackages: sbom.localCount };
 }
 
 function archiveStage(stageDir, archivePath) {
@@ -386,7 +419,7 @@ async function main() {
     throw new Error("Node " + process.versions.node + " does not satisfy the pinned engines range " + active.toolchain.node.engines + ".");
   }
   const pnpm = options.pnpm ?? process.env.DEEPSEEK_PNPM ?? "pnpm";
-  const pnpmVersion = capture(pnpm, ["--version"]);
+  const pnpmVersion = pnpmVersionOf(pnpm);
   if (pnpmVersion !== active.toolchain.pnpm.build) throw new Error("pnpm is " + pnpmVersion + ", not the pinned build " + active.toolchain.pnpm.build + ".");
   const node = options.node ?? process.execPath;
   const nodeVersion = nodeVersionOf(node);
@@ -425,11 +458,14 @@ async function main() {
   }
   const install = packAndInstall(options, pnpm, active, work, sourceDir);
   summary.packageCount = install.packageCount;
+  summary.closurePackages = install.closure.length;
   const staged = stage(options, active, pin, sourceDir, node, nodeVersion, nodeLicense, pnpmVersion, install, options.buildEnv);
   checkStagedNode(staged.node, staged.manifest.node.version);
   const verified = verifyRuntimeDir(options.out, { pin: active, pinName: options.pinName ?? pin.active, platform: process.platform, arch: process.arch });
   summary.fileCount = verified.listed.size;
   summary.stagedBytes = staged.bytes;
+  summary.packages = staged.packages;
+  summary.localPackages = staged.localPackages;
   summary.entry = staged.manifest.entry;
   if (!options.skipPackagedSmoke) {
     const dataDir = join(work, "packaged-smoke-data");
