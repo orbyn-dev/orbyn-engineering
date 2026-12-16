@@ -151,7 +151,10 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText(/model = "gpt-6-mini"/)).toBeVisible();
     expect(screen.getByText(/model = "gpt-6-max"/)).toBeVisible();
     expect(screen.getByText("None yet")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Restore previous version" })).toBeDisabled();
+    // Another Orbyn window wrote and captured the snapshot the view read; the conflict row offers Restore over the disk generation.
+    expect(screen.getByText("Previous version · restore available after Re-read")).toBeVisible();
+    expect(screen.getAllByText(/restores over generation sha256:codex-disk/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Restore previous version" })).toBeEnabled();
     // Only the refused PUT went out; nothing was written.
     expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/codex/config")).toHaveLength(1);
     expect(wireWrites().some((call) => call.method === "POST" && call.path === "/api/engines/codex/config/reset")).toBe(false);

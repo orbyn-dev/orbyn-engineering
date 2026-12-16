@@ -13,6 +13,7 @@ import type { ProviderConfigApplyResult } from "../../generated/ProviderConfigAp
 import type { ProviderConfigPreview } from "../../generated/ProviderConfigPreview";
 import type { ProviderConfigPreviewRequest } from "../../generated/ProviderConfigPreviewRequest";
 import type { ProviderConfigResetRequest } from "../../generated/ProviderConfigResetRequest";
+import type { ProviderConfigRestoreRequest } from "../../generated/ProviderConfigRestoreRequest";
 import type { ProviderConfigView } from "../../generated/ProviderConfigView";
 import type { ProviderBehaviorView } from "../../generated/ProviderBehaviorView";
 import type { ProviderConfigWriteRequest } from "../../generated/ProviderConfigWriteRequest";
@@ -191,6 +192,9 @@ export const engineEndpoints = {
   /** Removes every managed key from a supported profile, keeping comments and unknown fields. */
   resetProviderConfig: (engineId: string, body: ProviderConfigResetRequest) =>
     request<ProviderConfigApplyResult>("POST", `/api/engines/${q(engineId)}/config/reset`, body satisfies ProviderConfigResetRequest),
+  /** Restores the exact prior profile bytes Orbyn kept after the last write/reset; Person + local-only, stale generation refused. */
+  restoreProviderConfig: (engineId: string, body: ProviderConfigRestoreRequest) =>
+    request<ProviderConfigApplyResult>("POST", `/api/engines/${q(engineId)}/config/restore`, body satisfies ProviderConfigRestoreRequest),
 
   /** The persisted endpoint binding and saved credential names for one provider instance. */
   providerInstanceBinding: (id: string, signal?: AbortSignal) =>

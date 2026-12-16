@@ -18,6 +18,10 @@ import type { MockContext } from "../api/state.ts";
 import { err, type MockResponse, type Scenario } from "../api/types.ts";
 import { scopedPreferences, writePreferences } from "../api/workspaceHelpers.ts";
 import { WORKSPACE_BINDING_SECRETS } from "./providerWorkspace.ts";
+import {
+  restoreResult, seedSnapshot, SNAPSHOT_SHA, snapshotAfterWrite, withPrevious,
+  type RestoreMode, type StoredSnapshot,
+} from "./workspaceConfigSnapshots.ts";
 
 interface StoredBinding {
   endpoint: string | null;
@@ -33,6 +37,21 @@ interface ProviderStateMock {
   /** providers-config-conflict: the first preview sees a file that changes before the write. */
   conflictArmed: boolean;
   bindings: Map<string, StoredBinding>;
+  /** One in-memory prior-version snapshot per profile, captured after a successful write/reset. */
+  snapshots: Map<string, StoredSnapshot>;
+  /** Restore refusal scenario for the next POST config/restore. */
+  restoreMode: RestoreMode;
+}
+
+const SEEDED_SNAPSHOT_TIME = "2026-12-16T11:31:00Z";
+
+function restoreModeFor(scenario: Scenario): RestoreMode {
+  if (scenario === "providers-config-restore-conflict") return "conflict";
+  if (scenario === "providers-config-restore-missing") return "missing";
+  if (scenario === "providers-config-restore-unreadable") return "unreadable";
+  if (scenario === "providers-config-restore-locked") return "locked";
+  if (scenario === "providers-config-restore-locks-unknown") return "locks_unknown";
+  return "ok";
 }
 
 const states = new WeakMap<MockContext, ProviderStateMock>();
@@ -40,19 +59,20 @@ const states = new WeakMap<MockContext, ProviderStateMock>();
 function stateFor(ctx: MockContext): ProviderStateMock {
   let state = states.get(ctx);
   if (!state) {
-    state = { scenario: ctx.scenario, configs: new Map(), serial: 0, conflictArmed: false, bindings: new Map() };
+    state = { scenario: ctx.scenario, configs: new Map(), serial: 0, conflictArmed: false, bindings: new Map(), snapshots: new Map(), restoreMode: "ok" };
     states.set(ctx, state);
   }
   return state;
 }
 
 export function resetProviderWorkspaceState(ctx: MockContext, scenario: Scenario): void {
-  const state: ProviderStateMock = { scenario, configs: new Map(), serial: 0, conflictArmed: scenario === "providers-config-conflict", bindings: new Map() };
+  const state: ProviderStateMock = { scenario, configs: new Map(), serial: 0, conflictArmed: scenario === "providers-config-conflict", bindings: new Map(), snapshots: new Map(), restoreMode: restoreModeFor(scenario) };
   if (scenario === "providers-binding") {
     for (const seed of WORKSPACE_BINDING_SECRETS) {
       state.bindings.set(seed.instance, { endpoint: "https://api.example.com/v1", host: "api.example.com", aliases: [...seed.keys].sort(), boundAt: ctx.now() });
     }
   }
+  seedConfigScenario(state, scenario);
   states.set(ctx, state);
 }
 
@@ -110,6 +130,38 @@ function codexConfig(id: string): ProviderConfigView {
   };
 }
 
+/** The profile bytes the seeded snapshot holds: model gpt-6-astra and effort high, restored over generation sha256:codex-9e4b. */
+function priorCodexConfig(id: string): ProviderConfigView {
+  const view = codexConfig(id);
+  return {
+    ...view,
+    generation: "sha256:codex-9e4b",
+    values: [
+      { key: "model", effective: "gpt-6-astra", effective_source: "harness_profile_named", orbyn_default: "gpt-6-astra", profile: "gpt-6-astra", profile_base: "gpt-6-astra" },
+      { key: "model_reasoning_effort", effective: "high", effective_source: "harness_profile", orbyn_default: "medium", profile: "high", profile_base: "high" },
+    ],
+  };
+}
+
+/** Scenarios that start with a restorable previous version (or an expired/absent one). */
+function seedConfigScenario(state: ProviderStateMock, scenario: Scenario): void {
+  const withSnapshot = scenario === "providers-config-previous"
+    || scenario === "providers-config-restore-conflict"
+    || scenario === "providers-config-restore-missing"
+    || scenario === "providers-config-restore-unreadable"
+    || scenario === "providers-config-restore-locked"
+    || scenario === "providers-config-restore-locks-unknown";
+  if (scenario === "providers-config-restore-expired") {
+    // The snapshot expired before the read, so the view offers no previous version at all.
+    state.configs.set("codex", codexConfig("codex"));
+    return;
+  }
+  if (!withSnapshot) return;
+  const seeded = seedSnapshot(codexConfig("codex"), priorCodexConfig("codex"), "sha256:codex-9e4b", SEEDED_SNAPSHOT_TIME, SNAPSHOT_SHA);
+  state.snapshots.set("codex", seeded.snapshot);
+  state.configs.set("codex", seeded.view);
+}
+
 function claudeConfig(id: string): ProviderConfigView {
   return {
     engine: id,
@@ -127,7 +179,14 @@ function claudeConfig(id: string): ProviderConfigView {
 
 function configFor(ctx: MockContext, state: ProviderStateMock, id: string): ProviderConfigView {
   const kept = state.configs.get(id);
-  if (kept) return kept;
+  if (kept) {
+    const snapshot = state.snapshots.get(id);
+    // A snapshot only describes the current generation; an external change (or an expired one) drops it from the view.
+    if (snapshot && snapshot.generationAfter !== kept.generation) state.snapshots.delete(id);
+    const current = withPrevious(kept, state.snapshots.get(id));
+    state.configs.set(id, current);
+    return current;
+  }
   const instance = currentInstances(ctx).find((entry) => entry.id === id);
   const family = instance?.driver ?? id;
   let view: ProviderConfigView;
@@ -137,8 +196,11 @@ function configFor(ctx: MockContext, state: ProviderStateMock, id: string): Prov
   else if (family === "opencode") view = unsupported(id, "OpenCode keeps its configuration in its own JSON profile. Orbyn does not edit it; reopen OpenCode's configuration instead.", true, "~/.config/opencode/opencode.json");
   else view = unsupported(id, `Orbyn does not edit ${instance?.name ?? id}'s configuration yet. Use the provider's own configuration instead.`, true, "Open the provider's own settings or configuration file, then recheck.");
   view = { ...view, ...(instance ? { connection: instance.id } : {}) };
-  state.configs.set(id, view);
-  return view;
+  const snapshot = state.snapshots.get(id);
+  if (snapshot && snapshot.generationAfter !== view.generation) state.snapshots.delete(id);
+  const current = withPrevious(view, state.snapshots.get(id));
+  state.configs.set(id, current);
+  return current;
 }
 
 const SOURCE: Record<ConfigValue["effective_source"], string> = {
@@ -253,10 +315,18 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
       preserves_comments: view.format === "toml",
       preserves_unknown_fields: true,
     };
-    // providers-config-conflict: the file changes on disk right after the first preview is taken.
+    // providers-config-conflict: another Orbyn window writes after the first preview, capturing a snapshot of the
+    // bytes this view read; the disk generation and effort move on, so this preview's generation is stale.
     if (state.conflictArmed) {
       state.conflictArmed = false;
-      state.configs.set(id, { ...view, generation: `sha256:${id}-disk` });
+      const diskValues = view.values.map((value) => value.key === "model_reasoning_effort"
+        ? { ...value, effective: "high", profile: "high", profile_base: "high", effective_source: "harness_profile" as const }
+        : { ...value });
+      const { previous: _viewPrevious, ...plainView } = view;
+      const disk: ProviderConfigView = { ...plainView, generation: `sha256:${id}-disk`, values: diskValues };
+      const { snapshot, next } = snapshotAfterWrite(view, disk, ctx.now());
+      state.snapshots.set(id, snapshot);
+      state.configs.set(id, next);
     }
     return { status: 200, body: preview };
   }
@@ -272,9 +342,58 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     if (locked) return locked;
     const { changes, nextValues } = computeChanges(view, wanted);
     if (changes.length === 0) return { status: 200, body: { config: view, changes: [], unchanged: true } };
-    const next: ProviderConfigView = { ...view, generation: nextGeneration(state, id), values: nextValues };
+    const baseNext: ProviderConfigView = { ...view, generation: nextGeneration(state, id), values: nextValues };
+    const { snapshot, next } = snapshotAfterWrite(view, baseNext, ctx.now());
+    state.snapshots.set(id, snapshot);
     state.configs.set(id, next);
     return { status: 200, body: { config: next, changes, unchanged: false, prior_generation: view.generation } };
+  }
+  if (method === "POST" && tail.length === 2 && tail[0] === "config" && tail[1] === "restore") {
+    const view = configFor(ctx, state, id);
+    if (!view.supported) return err(422, "unsupported", "This provider's configuration is not editable.");
+    const expected = typeof data.expected_generation === "string" ? data.expected_generation : "";
+    if (!expected) return err(422, "invalid", "expected_generation is required.");
+    if (state.restoreMode === "conflict") {
+      // The file changed externally before the restore landed: the snapshot no longer matches and is pruned.
+      state.snapshots.delete(id);
+      const { previous: _previous, ...plain } = view;
+      const disk: ProviderConfigView = { ...plain, generation: `sha256:${id}-disk` };
+      state.configs.set(id, disk);
+      return err(409, "config_conflict", "The profile file changed since it was read. Nothing was written; re-read it and try again.", {
+        current_generation: disk.generation,
+        expected_generation: expected,
+      });
+    }
+    if (state.restoreMode === "missing") {
+      state.snapshots.delete(id);
+      const { previous: _previous, ...plain } = view;
+      state.configs.set(id, plain);
+      return err(404, "no_previous_version", "No previous version is kept for this profile. It may have expired, been consumed, or the profile changed outside Orbyn.");
+    }
+    if (state.restoreMode === "unreadable") {
+      state.snapshots.delete(id);
+      const { previous: _previous, ...plain } = view;
+      state.configs.set(id, plain);
+      return err(422, "previous_unreadable", "The previous version snapshot could not be read, so nothing was restored. It has been removed; the profile is unchanged.");
+    }
+    if (state.restoreMode === "locked") {
+      return err(409, "config_locked", "Claude managed policy settings lock model. Orbyn cannot change it here.", { key: "model", locked_by: "Claude managed policy settings" });
+    }
+    if (state.restoreMode === "locks_unknown") {
+      return err(409, "config_locks_unknown", "Claude managed policy settings exist but could not be read, so Orbyn cannot tell whether they lock these values. Nothing was changed.");
+    }
+    if (expected !== view.generation) return conflictError(view.generation, expected);
+    const snapshot = state.snapshots.get(id);
+    if (!snapshot || snapshot.generationAfter !== view.generation) {
+      state.snapshots.delete(id);
+      const { previous: _previous, ...plain } = view;
+      state.configs.set(id, plain);
+      return err(404, "no_previous_version", "No previous version is kept for this profile. It may have expired, been consumed, or the profile changed outside Orbyn.");
+    }
+    const result = restoreResult(view, snapshot);
+    state.snapshots.delete(id);
+    state.configs.set(id, result.config);
+    return { status: 200, body: result };
   }
   if (method === "POST" && tail.length === 2 && tail[0] === "config" && tail[1] === "reset") {
     const view = configFor(ctx, state, id);
@@ -287,7 +406,9 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     if (locked) return locked;
     const { changes, nextValues } = computeChanges(view, wanted);
     if (changes.length === 0) return { status: 200, body: { config: view, changes: [], unchanged: true } };
-    const next: ProviderConfigView = { ...view, generation: nextGeneration(state, id), values: nextValues };
+    const baseNext: ProviderConfigView = { ...view, generation: nextGeneration(state, id), values: nextValues };
+    const { snapshot, next } = snapshotAfterWrite(view, baseNext, ctx.now());
+    state.snapshots.set(id, snapshot);
     state.configs.set(id, next);
     return { status: 200, body: { config: next, changes, unchanged: false, prior_generation: view.generation } };
   }
