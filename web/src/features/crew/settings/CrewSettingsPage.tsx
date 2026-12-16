@@ -1,11 +1,12 @@
 import { readProjects } from "../../../lib/async/readProjects";
-import { ChevronRight, Lock } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Lock } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { LinkButton } from "../../../ui/controls";
-import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
+import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
+import { FaceStylePicker } from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -14,6 +15,7 @@ import {
 } from "../home/botRole";
 import { buildCustomCrewRole, toWireProvider } from "../home/crewProfileCodec";
 import { loadBotSelection, saveBotSelection } from "../home/selection/crewSelectionActions";
+import { selectionPreflightError } from "../home/selection/crewSelection";
 import { useCrewSelection } from "../home/selection/useCrewSelection";
 import {
   CREW_PROVIDERS,
@@ -22,7 +24,6 @@ import {
   isAuthoritativeEngineModels,
   normalizeProviderName,
   useCrewProfiles,
-  useCrewProfileWrites,
   type BotAnimMode,
   type CrewRoleConfig,
   type CrewThreadMode,
@@ -31,101 +32,15 @@ import {
 } from "../home/crewProfileStore";
 import { DeviceNotifications } from "../notify/DeviceNotifications";
 import { CrewTemplateTable } from "./CrewTemplateTable";
+import {
+  CrewAdvancedGroup,
+  CrewSaveFeedback,
+  CrewSegmented,
+  SettingLine,
+  TURN_LIMIT_OPTIONS,
+  WORKTREE_CLEANUP_OPTIONS,
+} from "./CrewSettingsControls";
 import "./crewSettings.css";
-
-const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
-const WORKTREE_CLEANUP_OPTIONS: readonly NativeSelectOption[] = [
-  { value: "on_archive", label: "When thread is archived" },
-  { value: "on_complete", label: "When task finishes" },
-  { value: "manual", label: "Manually" },
-];
-
-function SettingLine({ id, title, description, scope, children }: { id?: string; title: string; description: string; scope?: string; children: ReactNode }) {
-  return (
-    <div id={id} tabIndex={id ? -1 : undefined} className="crew-setting-row">
-      <div className="crew-setting-text">
-        <span className="crew-setting-title">{title}</span>
-        <span className="crew-setting-desc">{description}</span>
-        {scope ? <span className="crew-setting-desc">{scope}</span> : null}
-      </div>
-      <div className="crew-setting-control">{children}</div>
-    </div>
-  );
-}
-
-function CrewSegmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { value: T; label: string }[]; onChange(value: T): void }) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const rafRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-  }, []);
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    const currentIndex = Math.max(0, options.findIndex((option) => option.value === value));
-    const nextOption = options[(currentIndex + step + options.length) % options.length];
-    if (!nextOption || nextOption.value === value) return;
-    onChange(nextOption.value);
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
-      listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    });
-  };
-
-  return (
-    <div ref={listRef} className="crew-segmented" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
-      {options.map((option, index) => {
-        const selected = option.value === value;
-        return (
-          <button key={option.value} type="button" role="tab" aria-selected={selected} tabIndex={selected || (index === 0 && !options.some((entry) => entry.value === value)) ? 0 : -1} onClick={() => onChange(option.value)}>
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function CrewAdvancedGroup({ id, label, summary, defaultOpen = false, children }: { id: string; label: string; summary: string; defaultOpen?: boolean; children: ReactNode }) {
-  const bodyId = useId();
-  const summaryId = useId();
-  const [open, setOpen] = useState(defaultOpen);
-  const rootRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const node = rootRef.current;
-    if (!node) return;
-    const onReveal = () => setOpen(true);
-    node.addEventListener("reveal-setting", onReveal);
-    return () => node.removeEventListener("reveal-setting", onReveal);
-  }, []);
-
-  return (
-    <section ref={rootRef} className="crew-adv" id={id}>
-      <button type="button" className="crew-adv-toggle" aria-label={label} aria-describedby={summaryId} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((was) => !was)}>
-        <ChevronRight size={14} aria-hidden className="crew-adv-chevron" data-open={open || undefined} />
-        <span className="crew-adv-label">{label}</span>
-        <span id={summaryId} className="crew-adv-summary">{summary}</span>
-      </button>
-      <div id={bodyId} className="crew-adv-body" hidden={!open}>
-        {children}
-      </div>
-    </section>
-  );
-}
-
-function CrewSaveFeedback({ projectId, label }: { projectId: string | null; label: string }) {
-  const status = useCrewProfileWrites((writes) => writes.get(projectId));
-  if (!status) return null;
-  if (status.state === "failed") {
-    return <div role="alert" className="field-error">
-      Couldn’t save changes for {label}. <NativeButton variant="secondary" size="sm" onClick={status.retry}>Retry</NativeButton>
-    </div>;
-  }
-  return <span role="status" className="crew-setting-desc">{label} · {status.state === "saving" ? "Saving…" : "Saved"}</span>;
-}
 
 export function CrewSettingsPage() {
   const scopeSelectId = useId();
@@ -232,10 +147,7 @@ export function CrewSettingsPage() {
 
   const handleRemoveRole = (id: string) => {
     if (isCoreRoleId(id)) return;
-    if (!selectedProject || !scopedProfile) {
-      removeGlobalRole(id);
-      return;
-    }
+    if (!selectedProject || !scopedProfile) { removeGlobalRole(id); return; }
     patchScopedProject({
       roles: activeRoles.filter((role) => role.id !== id),
     });
@@ -258,17 +170,35 @@ export function CrewSettingsPage() {
     if (!role) return;
     selection.setError("");
     const view = selection.views[id];
+    const scope = selectionScope;
+    const preflight = selectionPreflightError(role, view, { [id]: effortId }, byEngine);
+    if (preflight) {
+      selection.setError(preflight);
+      return;
+    }
     selection.chooseEffort(id, effortId);
+    let updated;
     try {
-      const updated = await saveBotSelection(selectionScope, id, role, view, effortId ?? undefined);
-      selection.setViews((current) => ({ ...current, [id]: updated }));
+      updated = await saveBotSelection(scope, id, role, view, effortId ?? undefined);
     } catch (error) {
-      selection.clearEffort(id);
-      selection.setError(
-        error instanceof Error
-          ? error.message
-          : "Couldn’t save that effort. Choose an offered value and try again.",
-      );
+      if (selection.isCurrentScope(scope)) {
+        selection.clearEffort(id);
+        selection.setError(
+          error instanceof Error
+            ? error.message
+            : "Couldn’t save that effort. Choose an offered value and try again.",
+        );
+      }
+      return;
+    }
+    selection.updateView(scope, id, updated);
+    // The PUT mirrored the legacy role fields on the service; read the scope again instead of
+    // writing a second local copy in parallel with the record.
+    try {
+      if (scope === "global") await hydrateGlobal(undefined, "require-fresh");
+      else await hydrateProject(scope, undefined, "require-fresh");
+    } catch {
+      // The record is saved and its view is updated; the next load catches the role list up.
     }
   };
 
@@ -285,7 +215,7 @@ export function CrewSettingsPage() {
       "Default",
       byEngine[toWireProvider(provider)],
     );
-    const newRole = buildCustomCrewRole(roleType, activeRoles, provider, model, effort);
+    const newRole = buildCustomCrewRole(roleType, activeRoles, provider, model, effort, global.defaultFaceStyle);
     patchScopedProject({
       roles: [...activeRoles, newRole],
     });
@@ -399,6 +329,21 @@ export function CrewSettingsPage() {
             value={global.botAnimations}
             options={[{ value: "subtle", label: "Subtle" }, { value: "expressive", label: "Expressive" }, { value: "off", label: "Off" }]}
             onChange={(next) => setGlobal({ botAnimations: next })}
+          />
+        </SettingLine>
+
+        <SettingLine
+          id="crew-default-bot-face-style"
+          layout="stacked"
+          title="Default bot face style"
+          scope="Applies to all projects"
+          description="Applied to new bots and default-style faces. Customize individual bots below."
+        >
+          <FaceStylePicker
+            value={global.defaultFaceStyle}
+            previewRole="chief_of_staff"
+            animated={global.botAnimations !== "off"}
+            onChange={(defaultFaceStyle) => setGlobal({ defaultFaceStyle })}
           />
         </SettingLine>
       </div>

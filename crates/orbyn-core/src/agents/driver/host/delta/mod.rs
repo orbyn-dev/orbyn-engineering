@@ -110,6 +110,14 @@ impl DeltaMapper {
         }
     }
 
+    /// The context window read from the host after the run, for a family whose `runDone`
+    /// usage has none (OpenCode). Other families already carry it in their result usage.
+    pub fn note_context_window(&mut self, window: Option<u64>) {
+        if let Self::OpenCode(mapper) = self {
+            mapper.note_context_window(window);
+        }
+    }
+
     /// What closes when the run ends.
     pub fn finish(&mut self) -> Vec<EngineEvent> {
         match self {

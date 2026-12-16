@@ -6,7 +6,8 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::acp::HostAcpAgent;
-use crate::agents::driver::{MCP_SERVER_NAME, RunSpec};
+use crate::agents::driver::{InstanceEnv, MCP_SERVER_NAME, RunSpec};
+use crate::agents::engines::instances::is_endpoint_env_key;
 use crate::error::Result;
 
 /// Per-instance Claude account and router options for SDK spawns.
@@ -20,6 +21,8 @@ pub struct ClaudeAccountOptions<'a> {
     /// The named connection's non-secret environment and bound keychain secrets (for example
     /// `ANTHROPIC_API_KEY`); injected into `sdk.env` only, never into profile files or logs.
     pub extra_env: &'a [(String, String)],
+    /// The named connection's bound keychain secrets; withheld from confined runs.
+    pub extra_secrets: &'a [(String, String)],
 }
 
 /// Claude: the Agent SDK's `query()` options under `sdk`, and the person's own `claude` path.
@@ -149,7 +152,26 @@ pub fn claude_with(
     // defaults, so an explicit instance secret (for example ANTHROPIC_API_KEY) reaches the
     // SDK child process. Orbyn's own runtime variables below stay authoritative.
     for (name, value) in account.extra_env {
+        // Endpoint variables never override the declared endpoint. A confined run also
+        // withholds secret-like legacy plain values (for example ANTHROPIC_AUTH_TOKEN),
+        // matching the bound-secret rule.
+        if is_endpoint_env_key(name)
+            || (spec.confine.is_some()
+                && crate::agents::engines::instances::is_secret_like_env_key(name))
+        {
+            continue;
+        }
         env.insert(name.clone(), value.clone());
+    }
+    // Bound secrets never reach a confined worker's process; its router token is withheld
+    // above for the same reason.
+    if spec.confine.is_none() {
+        for (name, value) in account.extra_secrets {
+            if is_endpoint_env_key(name) {
+                continue;
+            }
+            env.insert(name.clone(), value.clone());
+        }
     }
     for (name, value) in crate::agents::agent_access::env(spec) {
         env.insert(name, value);
@@ -203,7 +225,7 @@ pub fn muse(spec: &RunSpec) -> Value {
 
 /// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
 /// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
-pub fn opencode(spec: &RunSpec) -> Value {
+pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
     let mut options = Map::new();
     // A connection that declares a server URL attaches to that running server; an unbound
     // connection leaves this out so the host starts OpenCode's own local server.
@@ -214,6 +236,25 @@ pub fn opencode(spec: &RunSpec) -> Value {
         .filter(|url| !url.is_empty())
     {
         options.insert("serverUrl".into(), json!(url));
+        // An external server's password lives in the keychain bound to this URL; it reaches
+        // the host only as this option, never as environment or logs. Confined runs are
+        // refused before a server-URL connection starts, so no secret leaves here for them.
+        if spec.confine.is_none() {
+            let password = env
+                .secrets
+                .iter()
+                .filter(|(key, _)| {
+                    matches!(
+                        key.as_str(),
+                        "OPENCODE_SERVER_PASSWORD" | "OPENCODE_PASSWORD"
+                    )
+                })
+                .map(|(_, value)| value.as_str())
+                .find(|value| !value.is_empty());
+            if let Some(password) = password {
+                options.insert("serverPassword".into(), json!(password));
+            }
+        }
     }
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
@@ -315,7 +356,9 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     }
     crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
     let mut options = Map::new();
-    options.insert("agent".into(), agent.json()?);
+    // A confined worker's ACP agent receives plain settings only; bound secrets were
+    // moved to the agent's secret environment and are omitted here.
+    options.insert("agent".into(), agent.json_for(spec.confine.is_none())?);
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
     }

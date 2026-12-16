@@ -101,6 +101,7 @@ const role: CrewRoleConfig = {
   effort: "Extra high",
   isolatedWorktree: false,
   enabled: true,
+  faceStyle: "mochi",
 };
 
 describe("Crew selection in the role table", () => {
@@ -121,7 +122,8 @@ describe("Crew selection in the role table", () => {
     expect(screen.queryByRole("option", { name: "Extra high" })).toBeNull();
     await user.click(screen.getByRole("option", { name: "High" }));
     expect(onEffortChange).toHaveBeenCalledWith("chief", "high");
-    expect(onUpdateRole).toHaveBeenCalledWith("chief", { effort: "High" });
+    // The live pick goes through the guarded v2 action only; the parent updates legacy after it succeeds.
+    expect(onUpdateRole).not.toHaveBeenCalled();
 
     rerender(
       <CrewSetupRoleTable
@@ -235,6 +237,51 @@ describe("Crew setup selection save", () => {
       effort: { id: "high", label: "High" },
     });
   });
+
+  it("does not block saving the team for a disabled bot with an ambiguous selection", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(channel, "getBotSelection").mockImplementation(async (_project, botId) =>
+      botId === "chief" ? ambiguousView : plainView("codex"),
+    );
+    const putProfile = vi.spyOn(channel, "putProjectCrewProfile");
+    const putSelection = vi.spyOn(channel, "putBotSelection");
+    render(<CrewProjectSetup projectId="p-app" />);
+    const save = screen.getByRole("button", { name: "Save team setup" });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(await screen.findByText("Choose effort/model")).toBeVisible();
+    await user.click(screen.getByLabelText("Enable Chief of Staff"));
+    expect(screen.getByLabelText("Enable Chief of Staff")).not.toBeChecked();
+    await user.click(save);
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/team"));
+    expect(putProfile).toHaveBeenCalledOnce();
+    expect(putSelection).not.toHaveBeenCalled();
+  });
+
+  it("reports a post-profile selection refusal honestly and rolls back earlier selection writes", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(channel, "getBotSelection").mockImplementation(async (_project, botId) =>
+      botId === "chief" ? ambiguousView : plainView("codex"),
+    );
+    const putProfile = vi.spyOn(channel, "putProjectCrewProfile");
+    const putSelection = vi
+      .spyOn(channel, "putBotSelection")
+      .mockRejectedValueOnce(new Error("selection refused by service"));
+    useModelStore.setState({ byEngine: { claude: claudeModels }, loading: {}, errors: {} });
+    render(<CrewProjectSetup projectId="p-app" />);
+    const save = screen.getByRole("button", { name: "Save team setup" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await screen.findByText("Choose effort/model");
+    await waitFor(() => expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Choose effort"));
+    await user.click(screen.getByLabelText("Chief of Staff effort"));
+    await user.click(screen.getByRole("option", { name: "High" }));
+    await user.click(save);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("selection refused by service");
+    expect(alert).toHaveTextContent("Team setup profile was saved, but the selection change was not applied");
+    expect(putProfile).toHaveBeenCalledOnce();
+    expect(putSelection).toHaveBeenCalledOnce();
+    expect(window.location.hash).toContain("/crew/setup");
+  });
 });
 describe("Crew settings global default-roster selection", () => {
   let mock: ReturnType<typeof installMockFetch>;
@@ -283,5 +330,24 @@ describe("Crew settings global default-roster selection", () => {
       effort: { id: "high", label: "High" },
     });
     expect(screen.queryByText("Choose effort/model")).toBeNull();
+  });
+
+  it("keeps the legacy role unchanged when the v2 effort is refused", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(channel, "getGlobalBotSelection").mockImplementation(async (botId) =>
+      botId === "chief" ? ambiguousView : plainView("codex"),
+    );
+    const putGlobal = vi
+      .spyOn(channel, "putGlobalBotSelection")
+      .mockRejectedValueOnce(new Error("effort refused by service"));
+    render(<CrewSettingsPage />);
+    await waitFor(() => expect(screen.getByText("Choose effort/model")).toBeVisible());
+    const before = useCrewProfiles.getState().global.roles.find((role) => role.id === "chief")?.effort;
+    await user.click(screen.getByLabelText("Effort for Chief of Staff"));
+    await user.click(screen.getByRole("option", { name: "High" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("effort refused by service");
+    expect(useCrewProfiles.getState().global.roles.find((role) => role.id === "chief")?.effort).toBe(before);
+    expect(screen.getByText("Choose effort/model")).toBeVisible();
+    expect(putGlobal).toHaveBeenCalledOnce();
   });
 });

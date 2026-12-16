@@ -1,11 +1,13 @@
 use super::CodexDriver;
 use super::runtime::{
     codex_home_launch_args, materialize_shadow_home, resolve_codex_executable,
-    resolve_shared_codex_home,
+    resolve_shared_codex_home, shadow_home_dir,
 };
 use crate::agents::driver::ProbeDir;
 use crate::agents::driver::pipes::one_shot_at;
 use crate::error::Result;
+use orbyn_contracts::ProviderInstance;
+use std::path::Path;
 
 pub(super) fn exec_args<'a>(
     sh_args: &'a [String],
@@ -60,10 +62,14 @@ async fn run(
         .shadow_home
         .as_deref()
         .map(|s| s.to_string_lossy().into_owned());
-    let env: Vec<(&str, &str)> = env_home
-        .as_deref()
-        .map(|h| ("CODEX_HOME", h))
-        .into_iter()
+    let mut owned: Vec<(String, String)> = Vec::new();
+    if let Some(h) = &env_home {
+        owned.push(("CODEX_HOME".into(), h.clone()));
+    }
+    owned.extend(driver.instance_spawn_env(false));
+    let env: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     one_shot_at(&prog, &args, prompt, dir.path(), &env).await
 }
@@ -82,6 +88,133 @@ pub(super) async fn run_write_text(
     model: Option<&str>,
 ) -> Result<String> {
     run(driver, prompt, model, true).await
+}
+
+pub(super) async fn probe_login(
+    program: &str,
+    shadow: Option<&Path>,
+    parse: fn(i32, &str) -> orbyn_contracts::AuthState,
+    extra_env: &[(String, String)],
+) -> (orbyn_contracts::AuthState, Option<String>) {
+    use crate::agents::engines::probe::read_login;
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+
+    if shadow.is_none() && extra_env.is_empty() {
+        return read_login(program, &["login", "status"], parse, |_| None).await;
+    }
+
+    let read = async {
+        if let Some(shadow) = shadow {
+            materialize_shadow_home(&resolve_shared_codex_home(), shadow).ok()?;
+        }
+        let resolved = crate::host::process::resolve(program)?;
+        let mut cmd = tokio::process::Command::new(&resolved.program);
+        cmd.args(&resolved.prefix)
+            .args(["login", "status"])
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        crate::host::child_env::for_engine(cmd.as_std_mut());
+        // The selected connection's plain environment, bound secrets and declared endpoint;
+        // values are only ever handed to the child, never logged.
+        for (key, value) in extra_env {
+            cmd.env(key, value);
+        }
+        if let Some(shadow) = shadow {
+            cmd.env("CODEX_HOME", shadow);
+        }
+        let mut child = cmd.spawn().ok()?;
+        let (stdout, stderr) = (child.stdout.take()?, child.stderr.take()?);
+        const CAP: u64 = 256 * 1024;
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let (mut out_r, mut err_r) = (stdout.take(CAP), stderr.take(CAP));
+        let (r1, r2) = tokio::join!(out_r.read_to_end(&mut out), err_r.read_to_end(&mut err));
+        r1.ok()?;
+        r2.ok()?;
+        let status = match child.try_wait().ok()? {
+            Some(s) => s,
+            None if out.len() as u64 >= CAP || err.len() as u64 >= CAP => {
+                let _ = child.start_kill();
+                child.wait().await.ok()?
+            }
+            None => child.wait().await.ok()?,
+        };
+        let (out, err) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
+        Some(parse(status.code().unwrap_or(-1), &format!("{out}{err}")))
+    };
+    let auth = tokio::time::timeout(std::time::Duration::from_secs(10), read)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(orbyn_contracts::AuthState::Unknown);
+    (auth, None)
+}
+
+/// The login-status probe for a Codex driver: the base engine has no connection environment;
+/// a named connection gets the same plain environment, bound secrets and declared endpoint
+/// as its runs.
+pub(super) async fn probe_driver_login(
+    driver: &CodexDriver,
+    program: &str,
+    parse: fn(i32, &str) -> orbyn_contracts::AuthState,
+) -> (orbyn_contracts::AuthState, Option<String>) {
+    probe_login(
+        program,
+        driver.shadow_home.as_deref(),
+        parse,
+        &driver.instance_spawn_env(false),
+    )
+    .await
+}
+
+impl super::CodexDriver {
+    /// This driver as a named connection, with the connection's environment and bound
+    /// keychain secrets for its CLI process.
+    pub(super) fn named(
+        &self,
+        instance: &ProviderInstance,
+        env: crate::agents::driver::InstanceEnv,
+    ) -> Self {
+        let keep_plain = |pairs: Vec<(String, String)>| -> Vec<(String, String)> {
+            pairs
+                .into_iter()
+                .filter(|(key, _)| !crate::agents::engines::instances::is_endpoint_env_key(key))
+                .collect()
+        };
+        Self {
+            program: instance.program.clone().unwrap_or(self.program.clone()),
+            sandbox: self.sandbox.clone(),
+            named: Some((
+                instance.id.clone(),
+                instance.name.clone().unwrap_or(instance.id.clone()),
+            )),
+            data_dir: self.data_dir.clone(),
+            shadow_home: self
+                .data_dir
+                .as_deref()
+                .map(|dir| shadow_home_dir(dir, &instance.id)),
+            launch_env: keep_plain(env.plain),
+            launch_secrets: keep_plain(env.secrets),
+            base_url: crate::agents::providers::instance_store::declared_endpoint(instance),
+        }
+    }
+
+    /// The connection's spawn environment for a Codex process: plain settings always, bound
+    /// keychain secrets only while unconfined, and the declared server URL as the only
+    /// endpoint when the connection sets one. Never logged.
+    pub(super) fn instance_spawn_env(&self, confined: bool) -> Vec<(String, String)> {
+        let mut env = self.launch_env.clone();
+        if !confined {
+            env.extend(self.launch_secrets.iter().cloned());
+        }
+        if let Some(url) = self.base_url.as_deref() {
+            env.push(("OPENAI_BASE_URL".into(), url.to_owned()));
+        }
+        env
+    }
 }
 
 #[cfg(test)]

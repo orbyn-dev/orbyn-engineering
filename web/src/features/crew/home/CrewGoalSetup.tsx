@@ -1,7 +1,7 @@
 import type { EngineStatus } from "../../../api/types";
 import { Button } from "../../../ui/controls";
 import { buildCustomCrewRole, toWireProvider } from "./crewProfileCodec";
-import { DEFAULT_CREW_MODEL, type CrewRoleConfig, type ProjectCrewProfile } from "./crewProfileStore";
+import { DEFAULT_CREW_MODEL, useCrewProfiles, type CrewRoleConfig, type ProjectCrewProfile } from "./crewProfileStore";
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });
 
@@ -34,12 +34,14 @@ export function CrewGoalSetup({
     && !codex.problem && !codex.start_issue && codex.compatibility?.status !== "broken";
   const template = enabled.find((bot) => bot.role === "build");
   const unavailable = (missing.length > 0 || (needsBuilder && !template)) && !connected;
+  const defaultFaceStyle = useCrewProfiles((state) => state.global.defaultFaceStyle);
   const add = () => {
     const roles: CrewRoleConfig[] = [];
     const append = (role: "build" | "qa" | "review") => {
       const source = role === "build" ? template : undefined;
       const next = buildCustomCrewRole(role, [...draft.roles, ...roles],
-        source?.provider ?? "Codex", source?.model ?? DEFAULT_CREW_MODEL, source?.effort ?? "Default");
+        source?.provider ?? "Codex", source?.model ?? DEFAULT_CREW_MODEL, source?.effort ?? "Default",
+        defaultFaceStyle);
       roles.push({ ...next, isolatedWorktree: role === "build" });
     };
     if (needsBuilder) append("build");

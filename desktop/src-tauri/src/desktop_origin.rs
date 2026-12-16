@@ -393,71 +393,51 @@ mod tests {
             .map(|i| i.as_str().unwrap().to_string())
             .collect();
         granted.sort();
-        assert_eq!(
-            granted,
-            [
-                "allow-code-quit-guard",
-                "allow-crew-presence",
-                "allow-menubar-action",
-                "allow-person-key",
-                "allow-pick-folder",
-                "allow-quick-launcher-configure",
-                "allow-quick-launcher-hide",
-                "allow-quick-launcher-open",
-                "allow-quick-launcher-setup",
-                "allow-quick-launcher-state",
-                "allow-quit-core",
-                "allow-restart-core",
-                "allow-reveal-saved-run-page",
-                "allow-save-run-page",
-                "allow-show-core-log",
-                "allow-snapshot-capture",
-                "allow-snapshot-configure",
-                "allow-snapshot-discard",
-                "allow-snapshot-setup",
-                "allow-snapshot-state",
-                "allow-snapshot-take",
-                "allow-window-menu-run",
-                "allow-window-set-maximize-rect",
-                "allow-window-set-theme",
-                "core:event:allow-listen",
-                "core:event:allow-unlisten"
-            ]
-        );
+        let expected_perms: Vec<&str> = "\
+            allow-code-quit-guard allow-computer-overlay-clear allow-computer-overlay-dispatch \
+            allow-computer-overlay-set-mode allow-computer-overlay-state \
+            allow-computer-permissions-open-pane allow-computer-permissions-start-poll \
+            allow-computer-permissions-status allow-computer-permissions-stop-poll \
+            allow-computer-safety-panic-stop allow-computer-safety-start \
+            allow-computer-safety-status allow-computer-safety-stop allow-crew-presence \
+            allow-menubar-action allow-person-key allow-pick-folder \
+            allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
+            allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core \
+            allow-restart-core allow-reveal-saved-run-page allow-save-run-page \
+            allow-show-core-log allow-snapshot-capture allow-snapshot-configure \
+            allow-snapshot-discard allow-snapshot-setup allow-snapshot-state \
+            allow-snapshot-take allow-window-menu-run allow-window-set-maximize-rect \
+            allow-window-set-theme core:event:allow-listen core:event:allow-unlisten"
+            .split_whitespace()
+            .collect();
+        assert_eq!(granted, expected_perms);
         assert!(!include_str!("../capabilities/main.json").contains("dialog:"));
         let main = include_str!("main.rs");
         let (_, tail) = main.split_once("generate_handler![").unwrap();
         let (list, _) = tail.split_once(']').unwrap();
         let handlers: Vec<_> = list.split(',').map(str::trim).collect();
-        assert_eq!(
-            handlers,
-            [
-                "restart_core",
-                "show_core_log",
-                "quit_core",
-                "window_actions::quit::code_quit_guard",
-                "presence::crew_presence",
-                "person_key::person_key",
-                "folder_picker::pick_folder",
-                "run_page_save::save_run_page",
-                "run_page_save::reveal_saved_run_page",
-                "snapshot::snapshot_state",
-                "snapshot::snapshot_configure",
-                "snapshot::snapshot_capture",
-                "snapshot::snapshot_take",
-                "snapshot::snapshot_discard",
-                "snapshot::snapshot_setup",
-                "quick_launcher::quick_launcher_state",
-                "quick_launcher::quick_launcher_configure",
-                "quick_launcher::quick_launcher_setup",
-                "quick_launcher::quick_launcher_open",
-                "quick_launcher::quick_launcher_hide",
-                "quick_launcher::menubar_action",
-                "window_frame::window_menu_run",
-                "window_frame::window_set_maximize_rect",
-                "chrome::window_set_theme"
-            ]
-        );
+        let expected_handlers: Vec<&str> = "\
+            restart_core show_core_log quit_core window_actions::quit::code_quit_guard \
+            presence::crew_presence person_key::person_key folder_picker::pick_folder \
+            run_page_save::save_run_page run_page_save::reveal_saved_run_page \
+            snapshot::snapshot_state snapshot::snapshot_configure snapshot::snapshot_capture \
+            snapshot::snapshot_take snapshot::snapshot_discard snapshot::snapshot_setup \
+            quick_launcher::quick_launcher_state quick_launcher::quick_launcher_configure \
+            quick_launcher::quick_launcher_setup quick_launcher::quick_launcher_open \
+            quick_launcher::quick_launcher_hide quick_launcher::menubar_action \
+            window_frame::window_menu_run window_frame::window_set_maximize_rect \
+            chrome::window_set_theme computer_overlay::computer_overlay_dispatch \
+            computer_overlay::computer_overlay_clear computer_overlay::computer_overlay_set_mode \
+            computer_overlay::computer_overlay_state computer_safety::computer_safety_start \
+            computer_safety::computer_safety_stop computer_safety::computer_safety_status \
+            computer_safety::computer_safety_panic_stop \
+            computer_safety::computer_permissions_status \
+            computer_safety::computer_permissions_open_pane \
+            computer_safety::computer_permissions_start_poll \
+            computer_safety::computer_permissions_stop_poll"
+            .split_whitespace()
+            .collect();
+        assert_eq!(handlers, expected_handlers);
         // Dragging and zooming by the web title bar is granted where the system bar is gone: macOS's
         // unified frame and Windows's drawn one.
         let macos: serde_json::Value =
@@ -494,7 +474,27 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(
             config["app"]["security"]["capabilities"],
-            serde_json::json!(["main", "main-macos", "main-windows", "shell-windows"])
+            serde_json::json!([
+                "main",
+                "main-macos",
+                "main-windows",
+                "shell-windows",
+                "computer-overlay"
+            ])
+        );
+        let overlay_cap: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/computer-overlay.json")).unwrap();
+        assert!(
+            overlay_cap["windows"] == serde_json::json!(["computer-overlay"])
+                && overlay_cap.get("remote").is_none()
+        );
+        assert_eq!(
+            overlay_cap["permissions"],
+            serde_json::json!([
+                "allow-computer-overlay-state",
+                "core:event:allow-listen",
+                "core:event:allow-unlisten"
+            ])
         );
         let shell_windows: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/shell-windows.json")).unwrap();

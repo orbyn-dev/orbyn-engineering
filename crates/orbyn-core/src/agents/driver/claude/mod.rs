@@ -16,6 +16,7 @@ mod sdk;
 pub(crate) mod settings;
 mod usage;
 mod workflows;
+mod write_text;
 
 pub use args::{capability_args, console_args, run_args, session_cwd};
 pub use catalog::parse_capabilities;
@@ -36,13 +37,12 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use super::pipes::{
-    EngineProcess, one_shot_at, resolve_engine, spawn_engine_confined, spawn_engine_with,
-    track_worker_tree,
+    EngineProcess, resolve_engine, spawn_engine_confined, spawn_engine_with, track_worker_tree,
 };
 use super::worker_identity::{with_identity, worker_env};
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME, ModelCatalog,
-    ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, InstanceEnv, MCP_SERVER_NAME,
+    ModelCatalog, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
@@ -95,6 +95,8 @@ pub struct ClaudeDriver {
     /// The named connection's non-secret environment and bound keychain secrets for its
     /// CLI process. Empty for the base engine; never printed or logged.
     launch_env: Vec<(String, String)>,
+    /// The named connection's bound keychain secrets; withheld from confined runs.
+    launch_secrets: Vec<(String, String)>,
 }
 
 impl ClaudeDriver {
@@ -108,6 +110,7 @@ impl ClaudeDriver {
             task_tools: false,
             approval_timeout,
             launch_env: Vec::new(),
+            launch_secrets: Vec::new(),
         }
     }
 
@@ -176,13 +179,13 @@ impl EngineDriver for ClaudeDriver {
     }
 
     fn instance(&self, instance: &ProviderInstance) -> Option<Arc<dyn EngineDriver>> {
-        self.instance_with_env(instance, Vec::new())
+        self.instance_with_env(instance, InstanceEnv::default())
     }
 
     fn instance_with_env(
         &self,
         instance: &ProviderInstance,
-        env: Vec<(String, String)>,
+        env: InstanceEnv,
     ) -> Option<Arc<dyn EngineDriver>> {
         Some(Arc::new(self.named(instance, env)))
     }
@@ -296,40 +299,7 @@ impl EngineDriver for ClaudeDriver {
     }
 
     async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        let dir = ProbeDir::new()?;
-        let mcp = dir.path().join("mcp.json");
-        let settings = dir.path().join("settings.json");
-        write_private(&mcp, br#"{"mcpServers":{}}"#)?;
-        write_private(&settings, br#"{"disableAllHooks":true}"#)?;
-        let mcp = mcp
-            .to_str()
-            .ok_or_else(|| CoreError::Invalid("Unsupported temporary path.".into()))?;
-        let settings = settings
-            .to_str()
-            .ok_or_else(|| CoreError::Invalid("Unsupported temporary path.".into()))?;
-        let mut args = vec![
-            "-p",
-            "--output-format",
-            "text",
-            "--tools",
-            "",
-            "--no-session-persistence",
-            "--strict-mcp-config",
-            "--mcp-config",
-            mcp,
-            "--settings",
-            settings,
-            "--disable-slash-commands",
-            "--permission-mode",
-            "dontAsk",
-        ];
-        if let Some(model) = model {
-            args.extend(["--model", model]);
-        }
-        let extra = self.instance_env(false);
-        let mut env = CAPABILITY_ENV.to_vec();
-        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        one_shot_at(&self.program, &args, prompt, dir.path(), &env).await
+        write_text::write_text(self, prompt, model).await
     }
 
     fn supports_writing(&self) -> bool {
@@ -500,10 +470,11 @@ impl ClaudeDriver {
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
         env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-        // The connection's own environment and bound keychain secrets come last, so an
-        // explicit instance secret (for example ANTHROPIC_API_KEY) is what the CLI gets.
+        // The connection's own environment (for example an explicit instance ANTHROPIC_API_KEY)
+        // comes last; confined workers keep plain settings and withhold every bound secret.
+        let connection_env = self.instance_spawn_env(spec.confine.is_some());
         env.extend(
-            self.launch_env
+            connection_env
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
@@ -538,6 +509,11 @@ impl ClaudeDriver {
         env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
         env.extend(
             self.launch_env
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        env.extend(
+            self.launch_secrets
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );

@@ -5,13 +5,15 @@ mod control;
 mod direct;
 mod roster;
 
+pub(crate) use direct::settle_after_restart;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    BotFaceShape, CrewBotConfig, CrewBotRole, CrewGlobalSettings, EngineModels, EngineStatus,
-    ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal, Thread,
+    BotFaceShape, BotFaceStyle, CrewBotConfig, CrewBotRole, CrewGlobalSettings, EngineModels,
+    EngineStatus, ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal, Thread,
 };
 
 use crate::agents::provider_facts::ProviderFacts;
@@ -96,7 +98,15 @@ pub(super) fn resolve_persisted_bot_identity(
     raw_id: &str,
     project_roster: &[CrewBotConfig],
     global_roster: &[CrewBotConfig],
-) -> (String, String, CrewBotRole, BotFaceShape, String) {
+    default_face_style: BotFaceStyle,
+) -> (
+    String,
+    String,
+    CrewBotRole,
+    BotFaceShape,
+    BotFaceStyle,
+    String,
+) {
     for roster in [project_roster, global_roster] {
         if let Some(cfg) = roster
             .iter()
@@ -112,6 +122,7 @@ pub(super) fn resolve_persisted_bot_identity(
                 cfg.name.clone(),
                 cfg.role,
                 cfg.face_shape,
+                cfg.face_style,
                 cfg.face_color.clone(),
             );
         }
@@ -125,6 +136,7 @@ pub(super) fn resolve_persisted_bot_identity(
                     cfg.name.clone(),
                     cfg.role,
                     cfg.face_shape,
+                    cfg.face_style,
                     cfg.face_color.clone(),
                 );
             }
@@ -134,6 +146,7 @@ pub(super) fn resolve_persisted_bot_identity(
             default_name.to_owned(),
             role,
             default_shape,
+            default_face_style,
             default_color.to_owned(),
         );
     }
@@ -142,6 +155,7 @@ pub(super) fn resolve_persisted_bot_identity(
         raw_id.to_owned(),
         CrewBotRole::Custom,
         BotFaceShape::Circle,
+        default_face_style,
         "#64748B".to_owned(),
     )
 }

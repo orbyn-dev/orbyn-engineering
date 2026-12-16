@@ -2,6 +2,8 @@
 import type { ConfigEdit } from "../../../../../generated/ConfigEdit";
 import type { ConfigValue } from "../../../../../generated/ConfigValue";
 import type { ProviderConfigView } from "../../../../../generated/ProviderConfigView";
+import { NativeButton } from "../../../../../ui/native";
+import { Callout } from "../providerReadinessUi";
 
 export const SOURCE_LABEL: Record<ConfigValue["effective_source"], string> = {
   managed_policy: "Managed policy",
@@ -75,5 +77,36 @@ export function ComparePanels({ conflict, view }: { conflict: ConfigConflict; vi
         <pre>{keys.map((key) => profileLine(key, afterFor(key))).join("\n")}</pre>
       </div>
     </div>
+  );
+}
+
+/** The Config write rules and disk-change callouts, including what Restore previous version does. */
+export function ConfigRulesCallouts({ onOpenStates, onOpenShared }: { onOpenStates(): void; onOpenShared(): void }) {
+  return (
+    <>
+      <Callout
+        title="Write rules for a supported profile"
+        tone="warn"
+        actions={<>
+          <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
+          <NativeButton size="sm" onClick={onOpenShared}>Shared readiness record</NativeButton>
+        </>}
+      >
+        <p>
+          Re-read before writing. Detect conflicts and show both versions. Preserve comments and unknown fields. Validate. Write
+          atomically. Recover the prior version on failure. No silent global edits. When editing is unsupported, offer Open native
+          configuration instead and leave the file to the provider. Restore previous version restores the exact prior bytes after a
+          re-read and validation; it is Person-only, never automatic, and a stale generation is refused with 409 config_conflict.
+        </p>
+      </Callout>
+      <Callout title="If the file changes on disk">
+        <p>
+          The Config tab reads the effective values and their generation before a preview, and a write sends that generation back. If the
+          file changed meanwhile the service refuses the write with a 409 config_conflict, writes nothing and names both generations; the
+          conflict state keeps your preview beside the disk values. Orbyn never overwrites a changed profile silently. Restore previous
+          version re-reads the profile first and refuses a stale generation the same way; a file changed outside Orbyn drops the snapshot.
+        </p>
+      </Callout>
+    </>
   );
 }

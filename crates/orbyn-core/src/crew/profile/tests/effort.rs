@@ -220,12 +220,14 @@ fn probe_with_models_proposes_default_effort_for_opencode_without_effort_levels(
             name: "CustomBuilder".to_owned(),
             role: CrewBotRole::Builder,
             face_shape: BotFaceShape::Squircle,
+            face_style: Default::default(),
             face_color: "#4F8EF7".to_owned(),
             provider: "opencode".to_owned(),
             model: "default".to_owned(),
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         }],
         ..CrewGlobalSettings::default()
     };

@@ -142,6 +142,11 @@ async fn acp_turn_with(env: Vec<(String, String)>, dir: &TempDir) -> Vec<Value> 
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
         .await;
+    // A new thread would also initialize ACP for background title generation.
+    let (status, _) = service
+        .patch(&thread, json!({ "title": "ACP handshake" }))
+        .await;
+    assert_eq!(status, 200);
     service.admit(&thread, "hi").await;
     assert_eq!(service.finished(&thread).await, "completed");
     assert_eq!(

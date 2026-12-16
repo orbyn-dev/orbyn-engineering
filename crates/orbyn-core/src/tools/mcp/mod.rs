@@ -2,6 +2,7 @@
 //! A token is random per run, reaches only that run's engine and dies with the run.
 
 pub mod apps;
+mod classify;
 pub(crate) mod code;
 mod flight;
 mod results;
@@ -15,17 +16,20 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use orbyn_contracts::{ActionKind, ComputerAction, Question, QuestionOption};
+use orbyn_contracts::{Question, QuestionOption};
 use serde_json::{Value, json};
 
 use crate::agents::driver::MCP_SERVER_NAME;
 use crate::app::Core;
 use crate::conversation::questions::QuestionDesk;
 use crate::error::Result;
-use crate::governance::approvals::{ActionAsk, ApprovalGate, RunScope, Verdict};
+use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
 use crate::governance::computer::{Caller, ComputerGateway};
 use crate::tools::skills::SkillService;
 use crate::util::{random_token, sha256_hex};
+
+pub use classify::classify_tool;
+use classify::computer_action;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -309,13 +313,18 @@ impl McpService {
                     .await
                 {
                     Ok(served) => {
+                        // A whole root SKILL.md counts as a verified read; a supporting
+                        // file or a capped reply is partial. The ledger receives the exact
+                        // delivered digest either way, and partial rows never get a
+                        // verified badge.
+                        let complete = complete_skill(file.as_deref(), &served.text);
                         if let Some(core) = self.host.get().and_then(Weak::upgrade)
                             && let Err(error) = core.record_mcp_skill_read(
                                 &binding.scope.run_id,
                                 &binding.scope.project_id,
                                 &skill,
                                 &served.delivered_digest,
-                                served.truncated,
+                                !complete,
                             )
                         {
                             tracing::debug!(
@@ -496,95 +505,8 @@ async fn within(
     }
 }
 
-fn string_list(input: &Value, key: &str) -> Option<String> {
-    let items = input.get(key).and_then(Value::as_array)?;
-    if items.is_empty() {
-        return None;
-    }
-    let strings = items
-        .iter()
-        .map(Value::as_str)
-        .collect::<Option<Vec<&str>>>()?;
-    Some(strings.join("\n"))
-}
-
-fn command_target(tool: &str, input: &Value) -> String {
-    let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
-    field("command")
-        .or_else(|| {
-            input
-                .pointer("/metadata/command")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .or_else(|| field("resource"))
-        .or_else(|| string_list(input, "resources"))
-        .or_else(|| string_list(input, "patterns"))
-        .unwrap_or_else(|| tool.to_owned())
-}
-
-/// Maps a Claude or OpenCode tool call to the action policy reasons about.
-pub fn classify_tool(tool: &str, input: &Value) -> ActionAsk {
-    let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
-    let (kind, target) = match tool {
-        "Bash" | "bash" | "shell" | "Shell" => (ActionKind::Command, command_target(tool, input)),
-        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write" | "edit" => (
-            ActionKind::FileChange,
-            field("file_path")
-                .or_else(|| field("notebook_path"))
-                .or_else(|| field("path"))
-                .or_else(|| field("resource"))
-                .unwrap_or_else(|| tool.to_owned()),
-        ),
-        "WebFetch" | "webfetch" => (
-            ActionKind::Network,
-            field("url")
-                .or_else(|| field("resource"))
-                .unwrap_or_else(|| tool.to_owned()),
-        ),
-        "WebSearch" | "websearch" => (
-            ActionKind::Network,
-            field("query")
-                .or_else(|| field("resource"))
-                .unwrap_or_else(|| tool.to_owned()),
-        ),
-        _ => (ActionKind::Tool, tool.to_owned()),
-    };
-    let summary = match kind {
-        ActionKind::Command => format!("Run {target}"),
-        ActionKind::FileChange => format!("Change {target}"),
-        ActionKind::Network => format!("Reach {target}"),
-        _ => format!("Use {target}"),
-    };
-    ActionAsk {
-        kind,
-        target,
-        summary,
-        detail: json!({ "tool": tool, "input": input }),
-        paths: Vec::new(),
-    }
-}
-
-fn computer_action(tool: &str, args: &Value) -> Option<ComputerAction> {
-    let field = |key: &str| {
-        args.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let (action, target) = match tool {
-        "computer_browser_navigate" => ("browser.navigate".to_owned(), field("url")),
-        "computer_browser_text" => ("browser.text".to_owned(), String::new()),
-        "computer_browser_screenshot" => ("browser.screenshot".to_owned(), String::new()),
-        "computer_browser_click" => ("browser.click".to_owned(), field("selector")),
-        "computer_desktop" => (format!("desktop.{}", field("command")), field("target")),
-        _ => return None,
-    };
-    Some(ComputerAction {
-        action,
-        target,
-        args: args.get("args").cloned().unwrap_or(Value::Null),
-    })
+pub(super) fn complete_skill(file: Option<&str>, text: &str) -> bool {
+    file.unwrap_or("SKILL.md") == "SKILL.md" && text.len() <= MAX_RESULT_BYTES
 }
 
 fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
@@ -670,269 +592,4 @@ mod schema_tests;
 mod scope_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_tool_over_its_budget_answers_rather_than_hanging() {
-        let reply = within(Duration::from_millis(5), std::future::pending()).await;
-        let reply = reply.unwrap();
-        assert_eq!(reply["isError"], true);
-    }
-
-    /// The test build's budgets are its own: a test calls the service directly and shares the machine, so the
-    /// engine-facing 45 seconds must never be what ends its tool call. Production keeps 45 and 240.
-    #[test]
-    fn the_test_build_gives_every_call_its_own_clock() {
-        assert!(
-            TOOL_BUDGET >= Duration::from_secs(10 * 60),
-            "{TOOL_BUDGET:?}"
-        );
-        assert!(
-            GATED_BUDGET >= Duration::from_secs(10 * 60),
-            "{GATED_BUDGET:?}"
-        );
-    }
-
-    #[test]
-    fn only_the_permission_prompt_has_no_budget() {
-        assert_eq!(budget_for("approve"), None);
-        assert_eq!(budget_for("skill_search"), Some(TOOL_BUDGET));
-        assert_eq!(budget_for("orbyn_thread_list"), Some(TOOL_BUDGET));
-        assert_eq!(budget_for("orbyn_workflow_stop"), Some(TOOL_BUDGET));
-        assert_eq!(budget_for("orbyn_project_create"), Some(TOOL_BUDGET));
-        assert_eq!(budget_for("orbyn_project_delete"), Some(TOOL_BUDGET));
-        assert_eq!(budget_for("orbyn_thread_send"), Some(GATED_BUDGET));
-        assert_eq!(budget_for("computer_click"), Some(GATED_BUDGET));
-    }
-
-    #[test]
-    fn a_long_reply_is_reduced_on_a_character_boundary_with_a_marked_digest() {
-        let text = "é".repeat(MAX_RESULT_BYTES);
-        let result = text_result(&text, false);
-        let shown = result["content"][0]["text"].as_str().unwrap();
-        assert!(shown.len() <= MAX_RESULT_BYTES, "{}", shown.len());
-        assert!(shown.starts_with(crate::tools::output_reduction::REDUCED_PREFIX));
-        assert!(shown.contains("original unavailable (not retained)"));
-        assert!(shown.contains(&crate::util::sha256_hex(text.as_bytes())));
-        assert!(shown.ends_with("same reduction]\n"));
-        assert!(!shown.contains('\u{FFFD}'));
-        assert_eq!(text_result("short", false)["content"][0]["text"], "short");
-    }
-
-    #[test]
-    fn claude_tools_map_to_policy_actions() {
-        let bash = classify_tool("Bash", &json!({ "command": "ls -la" }));
-        assert_eq!(bash.kind, ActionKind::Command);
-        assert_eq!(bash.target, "ls -la");
-        let edit = classify_tool("Edit", &json!({ "file_path": "/a/b.rs" }));
-        assert_eq!(edit.kind, ActionKind::FileChange);
-        assert_eq!(edit.target, "/a/b.rs");
-        let fetch = classify_tool("WebFetch", &json!({ "url": "https://x.test" }));
-        assert_eq!(fetch.kind, ActionKind::Network);
-        assert_eq!(classify_tool("Mystery", &json!({})).kind, ActionKind::Tool);
-    }
-
-    #[test]
-    fn lowercase_and_opencode_shell_tools_classify_command_targets() {
-        let bash = classify_tool("bash", &json!({ "command": "git status" }));
-        assert_eq!(bash.kind, ActionKind::Command);
-        assert_eq!(bash.target, "git status");
-
-        let metadata = classify_tool("shell", &json!({ "metadata": { "command": "pwd" } }));
-        assert_eq!(metadata.kind, ActionKind::Command);
-        assert_eq!(metadata.target, "pwd");
-
-        let resource = classify_tool("bash", &json!({ "resource": "ls -la" }));
-        assert_eq!(resource.kind, ActionKind::Command);
-        assert_eq!(resource.target, "ls -la");
-
-        let single_resources = classify_tool(
-            "shell",
-            &json!({ "resources": ["pwd && ls -la && git status --short --branch | head -50"] }),
-        );
-        assert_eq!(single_resources.kind, ActionKind::Command);
-        assert_eq!(
-            single_resources.target,
-            "pwd && ls -la && git status --short --branch | head -50"
-        );
-
-        let multi_resources = classify_tool("shell", &json!({ "resources": ["ls", "rm -rf ."] }));
-        assert_eq!(multi_resources.kind, ActionKind::Command);
-        assert_eq!(multi_resources.target, "ls\nrm -rf .");
-
-        let patterns = classify_tool("bash", &json!({ "patterns": ["pwd", "ls"] }));
-        assert_eq!(patterns.kind, ActionKind::Command);
-        assert_eq!(patterns.target, "pwd\nls");
-
-        let lowercase_write = classify_tool("write", &json!({ "path": "src/main.rs" }));
-        assert_eq!(lowercase_write.kind, ActionKind::FileChange);
-        assert_eq!(lowercase_write.target, "src/main.rs");
-
-        let lowercase_read = classify_tool("read", &json!({ "file_path": "README.md" }));
-        assert_eq!(lowercase_read.kind, ActionKind::Tool);
-        assert_eq!(lowercase_read.target, "read");
-    }
-
-    #[test]
-    fn approve_is_listed_only_for_the_permission_prompt() {
-        let names = |tools: Vec<Value>| -> Vec<String> {
-            tools
-                .iter()
-                .map(|tool| tool["name"].as_str().unwrap().to_owned())
-                .collect()
-        };
-        assert!(names(tool_list(true, false)).contains(&"approve".to_owned()));
-        assert!(!names(tool_list(false, false)).contains(&"approve".to_owned()));
-    }
-
-    #[test]
-    fn computer_tools_become_gateway_actions() {
-        let action = computer_action(
-            "computer_desktop",
-            &json!({ "command": "click", "target": "@s1:e2" }),
-        )
-        .unwrap();
-        assert_eq!(action.action, "desktop.click");
-        assert_eq!(action.target, "@s1:e2");
-        assert!(computer_action("computer_unknown", &json!({})).is_none());
-    }
-
-    #[tokio::test]
-    async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delegate_at_depth_one()
-     {
-        use crate::CoreConfig;
-        use crate::crew::channel_runner::ActiveChannelBotRun;
-        use crate::store::NewProject;
-        use crate::testing::TempDir;
-        use orbyn_contracts::{CrewBotRole, DelegationOrigin, PermissionMode};
-
-        let dir = TempDir::new();
-        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-        config.engines.lookup_latest = false;
-        config.engines.claude_program = "orbyn-test-no-such-claude".into();
-        config.engines.codex_program = "orbyn-test-no-such-codex".into();
-        config.engines.known_engine_ids = Some(Vec::new());
-        config.crew_preview = true;
-        let core = Arc::new(Core::open(config).unwrap());
-        core.mcp.bind_host(&core);
-        let project = core
-            .store
-            .add_project(NewProject {
-                path: "/project",
-                name: "project",
-                is_git: false,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
-
-        {
-            let mut reg = core
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.active_by_child.insert(
-                "bot-depth-0".to_owned(),
-                ActiveChannelBotRun {
-                    parent_thread_id: "parent-1".to_owned(),
-                    project_id: project.id.clone(),
-                    bot_id: "build".to_owned(),
-                    bot_name: "Builder".to_owned(),
-                    role: CrewBotRole::Builder,
-                    worktree_isolated: false,
-                    task_id: "task-0".to_owned(),
-                    depth: 0,
-                    origin: DelegationOrigin::ChiefOfStaff,
-                    batch_run_id: Some("run-p".to_owned()),
-                    caller_thread_id: None,
-                    worktree: None,
-                    owned_paths: Vec::new(),
-                    engine: "claude".to_owned(),
-                    reports_subagents: true,
-                    native_subagents: Default::default(),
-                    waiting_approval: false,
-                    turn_budget: 20,
-                    turns_used: 0,
-                    step_count: 0,
-                    turn_budget_hit: false,
-                },
-            );
-            reg.active_by_child.insert(
-                "bot-depth-1".to_owned(),
-                ActiveChannelBotRun {
-                    parent_thread_id: "parent-1".to_owned(),
-                    project_id: project.id.clone(),
-                    bot_id: "research".to_owned(),
-                    bot_name: "Researcher".to_owned(),
-                    role: CrewBotRole::Researcher,
-                    worktree_isolated: false,
-                    task_id: "task-1".to_owned(),
-                    depth: 1,
-                    origin: DelegationOrigin::Bot {
-                        bot_id: "build".to_owned(),
-                    },
-                    batch_run_id: Some("run-b".to_owned()),
-                    caller_thread_id: Some("bot-depth-0".to_owned()),
-                    worktree: None,
-                    owned_paths: Vec::new(),
-                    engine: "claude".to_owned(),
-                    reports_subagents: true,
-                    native_subagents: Default::default(),
-                    waiting_approval: false,
-                    turn_budget: 20,
-                    turns_used: 0,
-                    step_count: 0,
-                    turn_budget_hit: false,
-                },
-            );
-        }
-
-        let list_crew_tools = |thread_id: &str| {
-            let core = Arc::clone(&core);
-            let project_id = project.id.clone();
-            let thread_id = thread_id.to_owned();
-            async move {
-                let token = core
-                    .mcp
-                    .register(McpBinding {
-                        scope: RunScope {
-                            run_id: "run-1".into(),
-                            thread_id,
-                            project_id,
-                            engine: "claude".into(),
-                            family: "claude".into(),
-                            write_scope: None,
-                            mode: PermissionMode::FullAccess,
-                        },
-                        permission_prompt: false,
-                        skills: Vec::new(),
-                    })
-                    .unwrap();
-                let resp = core
-                    .mcp
-                    .handle(
-                        &token,
-                        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
-                    )
-                    .await
-                    .unwrap()
-                    .unwrap();
-                resp["result"]["tools"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter_map(|t| t["name"].as_str())
-                    .filter(|name| name.starts_with("crew_"))
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            }
-        };
-
-        assert_eq!(list_crew_tools("bot-depth-0").await, vec!["crew_delegate"]);
-        assert!(list_crew_tools("bot-depth-1").await.is_empty());
-
-        core.runs.shutdown().await;
-    }
-}
+mod tests;

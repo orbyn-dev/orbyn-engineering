@@ -159,7 +159,22 @@ async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_no
 #[tokio::test]
 async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults() {
     let dir = TempDir::new();
-    let core = stub_core(&dir, Vec::new());
+    // The Chief's legacy model and High effort migrate against the live catalog before the new
+    // thread's model/effort are synced onto it (H2).
+    let mut chief_model = orbyn_contracts::ModelInfo {
+        id: "alpha-chief-v2".into(),
+        label: "Alpha Chief".into(),
+        description: None,
+        is_default: true,
+        custom: false,
+        options: Vec::new(),
+        input_modalities: vec!["text".into()],
+        upgrade: None,
+    };
+    chief_model
+        .options
+        .push(crate::agents::driver::effort_option(["high"], Some("high")));
+    let core = stub_core(&dir, vec![chief_model]);
     let project_dir = dir.path().join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     let project_path = project_dir.to_string_lossy().into_owned();
@@ -195,12 +210,14 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         name: "Chief of Staff".into(),
         role: CrewBotRole::Architect,
         face_shape: BotFaceShape::Diamond,
+        face_style: Default::default(),
         face_color: "amber".into(),
         provider: "alpha".into(),
         model: "alpha-chief-v2".into(),
         effort: BotEffort::High,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, test_bot(BotEffort::Medium));
     profile.roster.insert(0, chief_bot);

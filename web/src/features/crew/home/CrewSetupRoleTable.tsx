@@ -2,7 +2,7 @@ import type { JSX } from "react";
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
-import { BotFace } from "../bot-faces";
+import { BotFaceStyleButton } from "../bot-faces";
 import "../settings/crewSettings.css";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
@@ -73,12 +73,14 @@ export function CrewSetupRoleTable({
             <tr key={role.id}>
               <td>
                 <div className="ch-role-cell">
-                  <BotFace
-                    role={toCanonicalBotRole(role.role)} phaseSeed={role.id}
-                    state="idle"
+                  <BotFaceStyleButton
+                    role={toCanonicalBotRole(role.role)}
+                    value={role.faceStyle}
+                    botName={roleLabel}
                     size={28}
-                    halo
+                    phaseSeed={role.id}
                     animated={animated}
+                    onChange={(faceStyle) => onUpdateRole(role.id, { faceStyle })}
                   />
                   <div className="ch-role-meta">
                     <input

@@ -16,7 +16,7 @@ pub(in crate::crew) fn temporary(task_id: &str) -> bool {
     task_id.starts_with(SLOT_TASK)
 }
 
-pub(super) fn requires_isolation(task_id: &str) -> bool {
+pub(in crate::crew) fn requires_isolation(task_id: &str) -> bool {
     temporary(task_id) || task_id.starts_with(PRIMARY_TASK)
 }
 
@@ -93,8 +93,20 @@ pub(super) fn allocate(
 
 /// Both startup summaries and actual acquisition must resolve the same identity.
 /// A synthetic ID alone never authorizes a job or selects a different preset.
+#[cfg(test)]
 pub(in crate::crew) fn queued_config(
     profile: &ProjectCrewProfile,
+    item: &BotQueueItem,
+) -> Option<CrewBotConfig> {
+    queued_config_with_global(profile, &[], item)
+}
+
+/// As [`queued_config`], also finding an inherited global default-roster bot when the project
+/// profile does not list it. Parallel slot identity still resolves from the project roster only,
+/// because temporary slots are copies of that roster's approved Builder presets.
+pub(in crate::crew) fn queued_config_with_global(
+    profile: &ProjectCrewProfile,
+    global_roster: &[CrewBotConfig],
     item: &BotQueueItem,
 ) -> Option<CrewBotConfig> {
     let configured = || {
@@ -102,6 +114,11 @@ pub(in crate::crew) fn queued_config(
             .roster
             .iter()
             .find(|b| b.id == item.bot_id && b.enabled && !is_chief_bot(b))
+            .or_else(|| {
+                global_roster
+                    .iter()
+                    .find(|b| b.id == item.bot_id && b.enabled && !is_chief_bot(b))
+            })
     };
     if !requires_isolation(&item.task_id) {
         return configured().cloned();

@@ -23,7 +23,13 @@ impl ClaudeDriver {
 
     /// This driver as a named connection, with the connection's environment and bound
     /// keychain secrets for its CLI process.
-    pub(super) fn named(&self, instance: &ProviderInstance, env: Vec<(String, String)>) -> Self {
+    pub(super) fn named(&self, instance: &ProviderInstance, env: InstanceEnv) -> Self {
+        let keep_plain = |pairs: Vec<(String, String)>| -> Vec<(String, String)> {
+            pairs
+                .into_iter()
+                .filter(|(key, _)| !crate::agents::engines::instances::is_endpoint_env_key(key))
+                .collect()
+        };
         Self {
             program: instance.program.clone().unwrap_or(self.program.clone()),
             named: Some((
@@ -38,7 +44,18 @@ impl ClaudeDriver {
             base_url: instance.base_url.clone(),
             task_tools: self.task_tools,
             approval_timeout: self.approval_timeout,
-            launch_env: env,
+            launch_env: keep_plain(env.plain),
+            launch_secrets: keep_plain(env.secrets),
         }
+    }
+
+    /// The connection's spawn environment for a run: plain settings always, bound keychain
+    /// secrets only while unconfined. Never logged.
+    pub(super) fn instance_spawn_env(&self, confined: bool) -> Vec<(String, String)> {
+        let mut env = self.launch_env.clone();
+        if !confined {
+            env.extend(self.launch_secrets.iter().cloned());
+        }
+        env
     }
 }

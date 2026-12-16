@@ -134,17 +134,26 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (125, sql!("threads/session_plan_continuations.sql")),
     (126, sql!("threads/step_watches.sql")),
     (127, sql!("private_security_reviews.sql")),
-    (128, sql!("threads/usage_requests.sql")),
-    (129, sql!("crew_planning/crew_direct_messages.sql")),
-    (130, sql!("crew_planning/crew_skill_partial_read.sql")),
+    (128, sql!("crew_continuity.sql")),
+    (129, sql!("crew_always_on_and_grants.sql")),
+    (130, sql!("crew_reality.sql")),
+    (131, sql!("crew_routines_and_maintenance.sql")),
+    (132, sql!("crew_planning/crew_counterexamples.sql")),
+    (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
+    // 128–131 Next-Gen; 132–133 Counterexamples (db::migrate repairs a legacy 128 row); 134–137 our reconciled stack.
+    (134, sql!("threads/usage_requests.sql")),
+    (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
     (
-        131,
+        136,
+        sql!("crew_planning/direct/crew_skill_partial_read.sql"),
+    ),
+    (
+        137,
         sql!("crew_planning/deliverables/crew_deliverables.sql"),
     ),
 ];
-// What each install, update and removal of an engine did: when, whether it worked, why not, the
-// command shown to a person and the installer's last lines (already redacted). Bounded per engine
-// by the writer, which keeps the newest twenty. Nothing here is secret.
+
+// Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
 CREATE TABLE engine_installs (
     id TEXT PRIMARY KEY,
@@ -216,7 +225,6 @@ CREATE TABLE account_skipped (
     PRIMARY KEY (zone, field)
 );
 "#;
-
 // One row per firing of a task, kept to the last 50. How the run ended is read from
 // the run when listed, so nothing here goes stale. The link to the run is in 28.
 const TASK_RUNS: &str = r#"
@@ -232,7 +240,6 @@ CREATE TABLE task_runs (
 );
 CREATE INDEX task_runs_by_task ON task_runs(task_id, started_unix);
 "#;
-
 // A firing queues a message, and the run made from it carries that message's id, so
 // the history finds its own run even when many firings share one thread. A database
 // that ran 27 before these columns existed picks them up here.
@@ -409,7 +416,6 @@ GROUP BY body.thread_id, body.run_key, body.message_id;
 const STOP_REQUESTS: &str = r#"
 ALTER TABLE runs ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0;
 "#;
-
 const MODEL_OPTIONS: &str = r#"
 ALTER TABLE threads ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE queued_messages ADD COLUMN model TEXT;

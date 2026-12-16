@@ -37,6 +37,8 @@ mod crew_run_signatures;
 mod crew_runs;
 #[path = "core/crew_schema.rs"]
 pub(super) mod crew_schema;
+#[path = "core/crew_selection.rs"]
+pub(crate) mod crew_selection;
 #[cfg(test)]
 #[path = "core/crew_tests/mod.rs"]
 mod crew_tests;
@@ -175,7 +177,20 @@ mod crew_skill_proposals_tests;
 
 #[path = "planning/crew_added_lanes.rs"]
 mod crew_added_lanes;
-#[path = "planning/crew_decisions.rs"]
+#[path = "planning/crew_counterexample_comparisons.rs"]
+mod crew_counterexample_comparisons;
+#[path = "planning/crew_counterexample_reality.rs"]
+mod crew_counterexample_reality;
+#[path = "planning/crew_counterexamples.rs"]
+mod crew_counterexamples;
+pub use crew_counterexample_comparisons::{ComparisonRuleWrite, counterexample_comparison_digest};
+pub(crate) use crew_counterexample_reality::validate_import;
+pub use crew_counterexample_reality::{
+    GateCommandReceipt, GateReceipt, RealityBindingEvidence, RealityBindingIdentity,
+    RealityBindingState, RealityCandidateBinding, RealityComparisonBinding, gate_receipt_digest,
+    reality_binding_digest, reality_binding_evidence_digest, reality_measurement_digest,
+};
+#[path = "planning/crew_decisions/mod.rs"]
 pub mod crew_decisions;
 #[path = "planning/crew_deliverables.rs"]
 mod crew_deliverables;

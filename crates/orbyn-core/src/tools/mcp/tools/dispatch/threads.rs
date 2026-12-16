@@ -226,6 +226,7 @@ impl Core {
                     model: None,
                     effort: None,
                     options: std::collections::BTreeMap::new(),
+                    skill_profile: None,
                 };
                 let child = self.delegate(&own.id, &task, actor)?;
                 json!({ "thread_id": child.id })

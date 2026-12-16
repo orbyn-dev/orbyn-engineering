@@ -20,6 +20,17 @@ fn count(value: &Value, keys: &[&str]) -> u64 {
         .unwrap_or(0)
 }
 
+/// Progress output can be large; cap what becomes UI text without splitting a character.
+const MAX_PROGRESS_CHARS: usize = 16 * 1024;
+
+fn capped_progress(text: &str) -> String {
+    if text.chars().count() <= MAX_PROGRESS_CHARS {
+        text.to_owned()
+    } else {
+        text.chars().take(MAX_PROGRESS_CHARS).collect()
+    }
+}
+
 /// One OpenCode run's events in order.
 #[derive(Default)]
 pub(crate) struct OpenCodeMapper {
@@ -32,29 +43,93 @@ pub(crate) struct OpenCodeMapper {
     completed: BTreeSet<String>,
     streamed_text: BTreeSet<String>,
     streamed_reasoning: BTreeSet<String>,
-    usage: (u64, u64),
+    /// Cumulative usage from `session.usage.updated`, authoritative when present.
+    usage_absolute: Option<TokenCounts>,
+    /// Step usage from `session.step.ended`, a fallback only when no cumulative update came.
+    usage_steps: TokenCounts,
+    usage_steps_seen: bool,
     context_window: Option<u64>,
-    result_usage: Option<(u64, u64)>,
+    result_usage: Option<TokenCounts>,
     result_context_window: Option<u64>,
 }
 
-fn tokens(usage: &Value) -> (u64, u64) {
-    let input = count(usage, &["input", "inputTokens", "input_tokens"]);
-    let output = count(usage, &["output", "outputTokens", "output_tokens"])
-        + count(usage, &["reasoning", "reasoningTokens"]);
-    (input, output)
+/// OpenCode's token shape (`input`, `output`, `reasoning`, `cache: {read, write}`), as the
+/// engine host forwards it. Cached prompt tokens count as input (the host's context figure
+/// does the same); `reasoning` is reported alongside output, not added to it, so it is never
+/// counted twice and an output that already includes it stays exact.
+#[derive(Clone, Copy, Debug, Default)]
+struct TokenCounts {
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    reasoning: u64,
+    cost_usd: Option<f64>,
+}
+
+impl TokenCounts {
+    fn prompt_tokens(self) -> u64 {
+        self.input
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+    }
+
+    fn total(self) -> u64 {
+        self.prompt_tokens().saturating_add(self.output)
+    }
+
+    fn add(&mut self, other: Self) {
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = self.cache_read.saturating_add(other.cache_read);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
+        self.reasoning = self.reasoning.saturating_add(other.reasoning);
+        if self.cost_usd.is_none() {
+            self.cost_usd = other.cost_usd;
+        }
+    }
+}
+
+fn counts(usage: &Value) -> TokenCounts {
+    let cache = usage.get("cache");
+    let cache_count = |keys: &[&str]| {
+        cache
+            .map(|cache| count(cache, keys))
+            .unwrap_or_else(|| count(usage, keys))
+    };
+    TokenCounts {
+        input: count(usage, &["input", "inputTokens", "input_tokens"]),
+        output: count(usage, &["output", "outputTokens", "output_tokens"]),
+        cache_read: cache_count(&["read", "cacheRead", "cache_read"]),
+        cache_write: cache_count(&["write", "cacheWrite", "cache_write"]),
+        reasoning: count(usage, &["reasoning", "reasoningTokens", "reasoning_tokens"]),
+        cost_usd: usage
+            .get("costUsd")
+            .or_else(|| usage.get("cost_usd"))
+            .or_else(|| usage.get("cost"))
+            .and_then(Value::as_f64),
+    }
 }
 
 impl OpenCodeMapper {
     /// The host's `runDone.result.usage` (OpenCode's token shape), which is the run total.
     pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
         if let Some(usage) = usage {
-            self.result_usage = Some(tokens(usage));
+            self.result_usage = Some(counts(usage));
             self.result_context_window = usage
                 .get("contextWindow")
                 .or_else(|| usage.get("context_window"))
                 .and_then(Value::as_u64)
                 .filter(|&window| window > 0);
+        }
+    }
+
+    /// The context window read through the host `"usage"` RPC after the run: OpenCode's
+    /// `runDone` usage has no context figure. Ignored when unknown; a value from `runDone`
+    /// or `session.usage.updated` still takes precedence.
+    pub(crate) fn note_context_window(&mut self, window: Option<u64>) {
+        if let Some(window) = window.filter(|&window| window > 0) {
+            self.context_window = Some(window);
         }
     }
 
@@ -148,22 +223,72 @@ impl OpenCodeMapper {
             Some("session.tool.failed") => {
                 let message = data
                     .get("error")
-                    .and_then(|error| field(error, "message"))
+                    .and_then(|error| {
+                        field(error, "message")
+                            .or_else(|| error.as_str())
+                            .or_else(|| field(error, "type"))
+                    })
+                    .or_else(|| field(data, "message"))
                     .unwrap_or("The tool failed.");
                 self.close_tool(data, Some(message), &mut events);
             }
-            Some("session.step.ended") => {
+            Some("session.tool.progress") => {
+                if let Some(call_id) = field(data, "id").filter(|id| !id.is_empty()) {
+                    let metadata = data.get("metadata");
+                    // Some tool progress carries a text chunk (for example shell output);
+                    // it is streamed as tool output, matching the other host families'
+                    // `tool.output` convention. Otherwise the progress itself is surfaced
+                    // with the tool call id and its status when the host names one; the
+                    // real OpenCode events carry only shell/session metadata.
+                    let text = metadata
+                        .and_then(|metadata| {
+                            metadata.get("output").or_else(|| metadata.get("text"))
+                        })
+                        .or_else(|| data.get("output"))
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty());
+                    if let Some(text) = text {
+                        events.push(
+                            AgUiEvent::Custom {
+                                name: "tool.output".into(),
+                                value: json!({
+                                    "toolCallId": call_id,
+                                    "delta": capped_progress(text),
+                                }),
+                            }
+                            .into(),
+                        );
+                    } else {
+                        let mut value = json!({ "toolCallId": call_id });
+                        if let Some(status) = metadata
+                            .and_then(|metadata| field(metadata, "status"))
+                            .filter(|status| !status.is_empty())
+                        {
+                            value["status"] = json!(status);
+                        }
+                        events.push(
+                            AgUiEvent::Custom {
+                                name: "tool.progress".into(),
+                                value,
+                            }
+                            .into(),
+                        );
+                    }
+                }
+            }
+            Some("session.step.ended") | Some("session.step.failed") => {
                 if let Some(used) = data.get("tokens") {
-                    let (input, output) = tokens(used);
-                    self.usage = (
-                        self.usage.0.saturating_add(input),
-                        self.usage.1.saturating_add(output),
-                    );
+                    self.usage_steps.add(counts(used));
+                    self.usage_steps_seen = true;
                 }
             }
             Some("session.usage.updated") => {
                 if let Some(used) = data.get("tokens") {
-                    self.usage = tokens(used);
+                    let mut cumulative = counts(used);
+                    if cumulative.cost_usd.is_none() {
+                        cumulative.cost_usd = data.get("cost").and_then(Value::as_f64);
+                    }
+                    self.usage_absolute = Some(cumulative);
                     if let Some(window) = used
                         .get("contextWindow")
                         .or_else(|| used.get("context_window"))
@@ -268,17 +393,16 @@ impl OpenCodeMapper {
         );
         let content = match failure {
             Some(message) => message.to_owned(),
-            None => data
-                .get("content")
-                .and_then(Value::as_array)
-                .map(|parts| {
-                    parts
-                        .iter()
-                        .filter_map(|part| field(part, "text"))
-                        .collect::<Vec<_>>()
-                        .join("")
-                })
-                .unwrap_or_default(),
+            None => match data.get("content") {
+                Some(Value::Array(parts)) => parts
+                    .iter()
+                    .filter_map(|part| field(part, "text"))
+                    .collect::<Vec<_>>()
+                    .join(""),
+                Some(Value::String(text)) => text.clone(),
+                Some(other) => other.to_string(),
+                None => String::new(),
+            },
         };
         events.push(
             AgUiEvent::ToolCallResult {
@@ -356,136 +480,36 @@ impl OpenCodeMapper {
             .result_context_window
             .take()
             .or_else(|| self.context_window.take());
-        let (input, output) = self
+        let used = self
             .result_usage
             .take()
-            .or_else(|| (self.usage.0.saturating_add(self.usage.1) > 0).then_some(self.usage))?;
-        let total = input.saturating_add(output);
+            .or_else(|| self.usage_absolute.take())
+            .or_else(|| self.usage_steps_seen.then_some(self.usage_steps))?;
+        let input = used.prompt_tokens();
+        let output = used.output;
+        let total = used.total();
+        if total == 0 && used.reasoning == 0 {
+            return None;
+        }
+        let mut raw = json!({
+            "inputTokens": input,
+            "outputTokens": output,
+            "tokens": total,
+            "cacheReadTokens": used.cache_read,
+            "cacheWriteTokens": used.cache_write,
+            "reasoningTokens": used.reasoning,
+        });
+        if let Some(cost) = used.cost_usd {
+            raw["costUsd"] = json!(cost);
+        }
         Some(EngineEvent::Usage(ThreadUsage {
             total_tokens: Some(total),
             context_window,
-            raw: json!({
-                "inputTokens": input,
-                "outputTokens": output,
-                "tokens": total,
-            }),
+            raw,
         }))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn event(kind: &str, data: Value) -> Value {
-        json!({ "type": kind, "data": data })
-    }
-
-    #[test]
-    fn text_tool_and_usage_map_to_timeline_events() {
-        let mut mapper = OpenCodeMapper::default();
-        let start = mapper.map(&event(
-            "session.text.started",
-            json!({ "assistantMessageID": "m1", "ordinal": 0 }),
-        ));
-        assert!(matches!(
-            start[0],
-            EngineEvent::Agui(AgUiEvent::TextMessageStart { .. })
-        ));
-        let delta = mapper.map(&event(
-            "session.text.delta",
-            json!({ "assistantMessageID": "m1", "ordinal": 0, "delta": "hello " }),
-        ));
-        assert!(matches!(
-            &delta[0],
-            EngineEvent::Agui(AgUiEvent::TextMessageContent { delta, .. }) if delta == "hello "
-        ));
-        // A completion repeats no text that deltas already carried.
-        let ended = mapper.map(&event(
-            "session.text.ended",
-            json!({ "assistantMessageID": "m1", "ordinal": 0, "text": "hello " }),
-        ));
-        assert!(
-            !ended.iter().any(|event| matches!(
-                event,
-                EngineEvent::Agui(AgUiEvent::TextMessageContent { .. })
-            )),
-            "a completion repeats no text that deltas already carried: {ended:?}"
-        );
-        assert!(
-            ended
-                .iter()
-                .any(|event| matches!(event, EngineEvent::Agui(AgUiEvent::TextMessageEnd { .. })))
-        );
-        mapper.map(&event(
-            "session.tool.input.started",
-            json!({ "id": "call-1", "name": "shell" }),
-        ));
-        let tool = mapper.map(&event(
-            "session.tool.called",
-            json!({ "id": "call-1", "input": { "command": "echo hi" } }),
-        ));
-        assert!(tool.iter().any(|e| matches!(
-            e,
-            EngineEvent::Agui(AgUiEvent::ToolCallStart { tool_call_name, .. }) if tool_call_name == "shell"
-        )));
-        let done = mapper.map(&event(
-            "session.tool.success",
-            json!({ "id": "call-1", "content": [{ "type": "text", "text": "hi\n" }], "metadata": { "exit": 0 } }),
-        ));
-        assert!(done.iter().any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallResult { content, .. }) if content == "hi\n")));
-        assert!(
-            done.iter()
-                .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallEnd { .. })))
-        );
-        mapper.map(&event(
-            "session.usage.updated",
-            json!({ "tokens": { "input": 100, "output": 20, "reasoning": 5 } }),
-        ));
-        let finished = mapper.finish();
-        assert!(finished.iter().any(|e| matches!(
-            e,
-            EngineEvent::Usage(usage) if usage.total_tokens == Some(125)
-        )));
-    }
-
-    #[test]
-    fn a_failed_tool_records_a_failure_outcome_and_no_text_is_duplicated() {
-        let mut mapper = OpenCodeMapper::default();
-        let ended = mapper.map(&event(
-            "session.text.ended",
-            json!({ "assistantMessageID": "m2", "ordinal": 1, "text": "done" }),
-        ));
-        assert!(ended.iter().any(|e| matches!(
-            e,
-            EngineEvent::Agui(AgUiEvent::TextMessageContent { delta, .. }) if delta == "done"
-        )));
-        let failed = mapper.map(&event(
-            "session.tool.failed",
-            json!({ "id": "call-2", "error": { "message": "boom" } }),
-        ));
-        assert!(failed.iter().any(|e| matches!(
-            e,
-            EngineEvent::Agui(AgUiEvent::Custom { name, value })
-                if name == "tool.outcome" && value["outcome"] == "failure"
-        )));
-        assert!(failed.iter().any(|e| matches!(
-            e,
-            EngineEvent::Agui(AgUiEvent::ToolCallResult { content, .. }) if content == "boom"
-        )));
-        let open = mapper.map(&event(
-            "session.tool.called",
-            json!({ "id": "call-3", "input": {} }),
-        ));
-        assert!(
-            open.iter()
-                .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallStart { .. })))
-        );
-        let closed = mapper.finish();
-        assert!(
-            closed
-                .iter()
-                .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallEnd { .. })))
-        );
-    }
-}
+#[path = "opencode_delta_tests.rs"]
+mod tests;

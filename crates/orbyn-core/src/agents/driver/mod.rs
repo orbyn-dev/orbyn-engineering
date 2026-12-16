@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use failure::{Failure, RetryInfo, RetryWhy, ThreadDisposition};
-pub use spec::{ApprovalSpec, RunSpec};
+pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
 
 use crate::conversation::questions::Answers;
 use crate::error::Result;
@@ -330,12 +330,12 @@ pub trait EngineDriver: Send + Sync {
     }
 
     /// Like [`Self::instance`], with the connection's non-secret environment and bound
-    /// keychain secret variables for the process it starts. Drivers that carry their own
-    /// launch environment ignore it; native Claude and Codex attach it to the CLI process.
+    /// keychain secret variables for the process it starts, split so a confined run can
+    /// withhold secrets. Drivers that carry their own launch environment ignore it.
     fn instance_with_env(
         &self,
         instance: &orbyn_contracts::ProviderInstance,
-        _env: Vec<(String, String)>,
+        _env: InstanceEnv,
     ) -> Option<std::sync::Arc<dyn EngineDriver>> {
         self.instance(instance)
     }

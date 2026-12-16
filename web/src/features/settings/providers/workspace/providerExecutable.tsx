@@ -76,16 +76,16 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
   onChanged(): void;
   onRecheck(): void;
 }) {
-  // An unsent path survives a readiness Recheck, Recheck all, model refresh or window refocus for this provider; closing the
-  // dialog (or saving/clearing) discards the draft.
+  // An unsent path survives a readiness Recheck, Recheck all, model refresh or window refocus for this provider; a
+  // successful save or clear commits it and clears the draft, and closing the dialog cancels the draft.
   const draftSlot = `executable-path:${engine.id}`;
   const [draftPath, setDraftPath, clearDraft] = useDraftValue<string | null>(draftSlot, null);
-  const path = draftPath ?? view?.override_path ?? view?.runtime.path ?? "";
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [result, setResult] = useState<ProviderExecutableView | null>(null);
   const close = () => { clearDraft(); onClose(); };
   const shown = result ?? view;
+  const path = draftPath ?? shown?.override_path ?? shown?.runtime.path ?? "";
   const source = shown?.runtime.source ?? "unknown";
   const currentPath = shown?.runtime.path ?? null;
   const validation = shown ? VALIDATION[shown.validation] : null;
@@ -100,7 +100,8 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
         ...(view?.override_path ? { expected_current: view.override_path } : {}),
       });
       setResult(next);
-      setDraftPath(next.override_path ?? next.runtime.path ?? path.trim());
+      // The saved value is committed: clear the unsent draft so a later view refresh is not masked by it.
+      clearDraft();
       onChanged();
     } catch (caught) {
       const apiFailure = caught instanceof ApiFailure ? caught : null;
@@ -119,7 +120,7 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
     try {
       const next = await api.clearProviderExecutable(engine.id);
       setResult(next);
-      setDraftPath(next.runtime.path ?? "");
+      clearDraft();
       onChanged();
     } catch (caught) {
       setFailure(caught instanceof ApiFailure ? caught.message : "The chosen executable could not be cleared.");

@@ -4,7 +4,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button, IconButton } from "../../../ui/controls";
-import { BotFace, formatCrewModelLabel, toWireProvider, useCrewProfiles } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, formatCrewModelLabel, resolveEffectiveRoles, toWireProvider, useCrewProfiles } from "../../crew";
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { DirectComposer } from "./direct/DirectComposer";
 import { WorkerStats } from "./direct/WorkerStats";
@@ -51,9 +51,9 @@ export function BotSessionPanel({
 }: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
-  const globalRoles = useCrewProfiles((state) => state.global.roles);
-  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
-  const roleConfig = (profile?.roles ?? globalRoles).find(
+  const global = useCrewProfiles((state) => state.global);
+  const animated = global.botAnimations !== "off";
+  const roleConfig = resolveEffectiveRoles(global, profile).find(
     (entry) => entry.id === bot.bot_id || entry.name.toLowerCase() === bot.bot_name.toLowerCase(),
   );
 
@@ -172,7 +172,7 @@ export function BotSessionPanel({
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
       <div className="crew-dhd">
         <div className="crew-dhd-main">
-          <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
+          <BotFace role={role} faceStyle={bot.face_style ?? roleConfig?.faceStyle ?? DEFAULT_BOT_FACE_STYLE} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
             activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind}
             reaction={sessionReactions[bot.bot_id]} />
           <span className="crew-dhd-name">{bot.bot_name}</span>

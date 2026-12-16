@@ -6,7 +6,9 @@ import {
   parseCrewSubagentMention,
   readCrewFlowCrewsSafe,
   readCrewThreadBotsSafe,
+  resolveConfiguredFaceStyle,
   resolveCrewSubagentBot,
+  resolveEffectiveRoles,
   useBotSessionFocus,
   useCrewProfiles,
   type BotRole,
@@ -239,7 +241,8 @@ function buildSubagentSnapshot(threads: readonly Thread[]): ThreadBotsSnapshot {
   for (const thread of threads) {
     if (!isNestedSubagentThread(thread, parentIds)) continue;
     const parentId = thread.lifecycle!.parent_thread_id!;
-    const roster = profiles.projects[thread.project_id]?.roles ?? profiles.global.roles;
+    const projectProfile = profiles.projects[thread.project_id];
+    const roster = resolveEffectiveRoles(profiles.global, projectProfile);
     const resolved = resolveCrewSubagentBot(thread.title, roster);
     if (resolved?.isChief) continue;
     const role = resolved ? resolved.role : inferBotRole(thread.title || thread.skill_profile || "");
@@ -248,12 +251,14 @@ function buildSubagentSnapshot(threads: readonly Thread[]): ThreadBotsSnapshot {
     if (isChiefOfStaffBot({ role, id, name })) continue;
     const state = mapThreadToBotState(thread);
     const status = statusFromThread(thread, role, state);
+    const faceStyle = resolveConfiguredFaceStyle(profiles.global, projectProfile, role, id);
     const entry: DelegatedBotSummary = {
       id,
       parentThreadId: parentId,
       threadId: thread.id,
       workerThreadId: thread.id,
       role,
+      faceStyle,
       name,
       state,
       statusLabel: status.label,

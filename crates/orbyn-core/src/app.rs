@@ -245,6 +245,17 @@ impl Core {
         ));
         account.set_host_id(usage.host_id());
         let crew = CrewRuntime::open(&store)?;
+        // Counterexamples executes only through an explicitly configured, capability-verified
+        // runner. `ORBYN_COUNTEREXAMPLES_RUNNER` is the service's way to name one; no default is
+        // chosen and a missing runner can never produce a pass.
+        let counterexamples_runner = config.counterexamples_runner.clone().or_else(|| {
+            std::env::var("ORBYN_COUNTEREXAMPLES_RUNNER")
+                .ok()
+                .and_then(|value| {
+                    crate::crew::counterexamples::CounterexampleRunnerConfig::from_env_value(&value)
+                })
+        });
+        crew.counterexamples.configure(counterexamples_runner);
         let environment_theme_tx = tokio::sync::watch::channel(
             crate::settings::environment::read_environment_theme(&store)
                 .ok()
@@ -401,6 +412,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         Ok(self
             .codex_auth
             .status(
@@ -408,6 +420,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await)
     }
@@ -419,6 +432,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .start(
@@ -426,6 +440,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await?;
@@ -439,6 +454,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .cancel(
@@ -446,6 +462,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -458,6 +475,7 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         let status = self
             .codex_auth
             .logout(
@@ -465,6 +483,7 @@ impl Core {
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
             )
             .await?;
         self.refresh_codex_statuses().await;
@@ -478,11 +497,13 @@ impl Core {
     ) -> Result<orbyn_contracts::CodexMcpOauthResponse> {
         let program = self.engines.codex_program(engine_id)?;
         let shadow = self.codex_shadow_home(engine_id);
+        let env = self.engines.codex_auxiliary_env(engine_id);
         self.codex_auth
             .start_mcp_oauth(
                 &program,
                 shadow.as_deref(),
                 Some(&self.config.data_dir),
+                &env,
                 req,
             )
             .await

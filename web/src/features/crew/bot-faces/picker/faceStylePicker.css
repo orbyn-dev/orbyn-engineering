@@ -1,0 +1,177 @@
+/* 8-Tile Baby-Founder Face Style Picker & Popover Trigger */
+
+.bf-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bf-picker[data-compact="true"] {
+  gap: 6px;
+}
+
+@media (max-width: 480px) {
+  .bf-picker:not([data-compact="true"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 300px) {
+  .bf-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bf-picker-tile {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background var(--m-fast) var(--m-out), border-color var(--m-fast) var(--m-out),
+    box-shadow var(--m-fast) var(--m-out), transform var(--m-fast) var(--m-out);
+}
+
+.bf-picker[data-compact="true"] .bf-picker-tile {
+  padding: 8px 5px 6px;
+  gap: 4px;
+  border-radius: 8px;
+}
+
+.bf-picker-tile:hover {
+  background: var(--color-hover);
+  border-color: var(--color-borderStrong);
+}
+
+.bf-picker-tile[aria-checked="true"] {
+  background: var(--color-selected);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.bf-picker-tile:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.bf-picker-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.bf-picker[data-compact="true"] .bf-picker-label {
+  font-size: 10.5px;
+}
+
+.bf-picker-tile[aria-checked="true"] .bf-picker-label {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+/* BotFaceStyleButton + Popover */
+.bf-style-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bf-style-btn {
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background var(--m-fast) var(--m-out), border-color var(--m-fast) var(--m-out);
+}
+
+.bf-style-btn:not(:disabled):hover {
+  background: var(--color-hover);
+  border-color: var(--color-borderStrong);
+}
+
+.bf-style-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.bf-style-btn[aria-expanded="true"] {
+  background: var(--color-selected);
+  border-color: var(--color-borderStrong);
+}
+
+.bf-style-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.bf-style-btn-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-borderStrong);
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.bf-style-popover {
+  position: fixed;
+  z-index: 60;
+  width: min(368px, calc(100vw - 24px));
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--color-borderStrong);
+  background: var(--surface-popover, var(--color-surface));
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: blur(12px);
+}
+
+.bf-style-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.bf-style-popover-current {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-picker-tile,
+  .bf-style-btn {
+    transition: none !important;
+  }
+}

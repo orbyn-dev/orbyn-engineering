@@ -23,12 +23,14 @@ fn team(project: &str) -> ProjectCrewProfile {
         name: name.into(),
         role,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: provider.into(),
         model: "default".into(),
         effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     ProjectCrewProfile {
         project_id: project.into(),

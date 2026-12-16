@@ -2,8 +2,8 @@
 //! routes. Resolution and migration live in [super::selection].
 
 use orbyn_contracts::{
-    BotEffort, BotSelectionView, CrewBotConfig, EngineModels, SELECTION_RECORD_VERSION,
-    SelectionRecord,
+    BotEffort, BotSelectionView, CrewBotConfig, EngineModels, ModelSelectionIdentity,
+    SELECTION_RECORD_VERSION, SelectionRecord,
 };
 
 use crate::agents::selection as picked;
@@ -64,6 +64,11 @@ pub(super) fn validate_selection_record(
             "selection.version must be {SELECTION_RECORD_VERSION}."
         )));
     }
+    if selection.legacy_original.is_some() {
+        return Err(CoreError::Invalid(
+            "selection.legacy_original is owned by the service; omit it.".into(),
+        ));
+    }
     let mut record = selection.clone();
     record.provider = record.provider.trim().to_owned();
     record.model = record.model.trim().to_owned();
@@ -105,13 +110,33 @@ pub(super) fn validate_selection_record(
         ));
     }
     record.options = trimmed_options;
-    if let Some(identity) = record.identity.as_mut() {
-        identity.model.clone_from(&record.model);
+    // Identity is server-owned: the client's runtime/host/profile/connection/backend hints are
+    // never trusted to describe when the controls were read. The service records the model and
+    // (in the route validation step) the live runtime version it actually checked.
+    record.identity = Some(ModelSelectionIdentity {
+        model: record.model.clone(),
+        runtime_version: None,
+        host: None,
+        profile: None,
+        connection: None,
+        backend: None,
+        config_generation: 0,
+    });
+    let explicit = picked::explicit_model(Some(record.model.as_str())).map(str::to_owned);
+    // A default model may carry controls only when the engine's authoritative list lets the
+    // service verify them against the advertised default model. Without that list, refuse rather
+    // than store controls that a later migration could not match or verify.
+    if explicit.is_none()
+        && (record.effort.is_some() || !record.options.is_empty())
+        && !is_authoritative_catalog(catalog)
+    {
+        return Err(CoreError::UnsupportedOption(
+            "Choose an explicit model before saving an effort or option; this provider's model list is unavailable, so a default model's controls cannot be verified.".into(),
+        ));
     }
     if !is_authoritative_catalog(catalog) {
         return Ok(record);
     }
-    let explicit = picked::explicit_model(Some(record.model.as_str())).map(str::to_owned);
     let model_name;
     let chosen = match &explicit {
         Some(id) => match catalog.models.iter().find(|candidate| candidate.id == *id) {
@@ -151,13 +176,6 @@ pub(super) fn validate_selection_record(
             }
         },
     };
-    let offered_models = || offered_list(catalog.models.iter().map(|model| model.id.as_str()));
-    if explicit.is_none() && (record.effort.is_some() || !record.options.is_empty()) {
-        return Err(CoreError::UnsupportedOption(format!(
-            "Choose an explicit model before saving an effort or option; a default model has no model-scoped controls. Offered models: {}.",
-            offered_models()
-        )));
-    }
     let offered_options = || {
         offered_list(
             chosen
@@ -239,20 +257,35 @@ impl Core {
             .ok_or_else(|| CoreError::NotFound(format!("Crew bot '{bot_id}'")))
     }
 
-    /// The checked selection record: version 2, a registered provider, and model/effort/options
-    /// offered by the provider's authoritative live list when it has one.
-    async fn validated_bot_selection(&self, selection: SelectionRecord) -> Result<SelectionRecord> {
+    /// The checked selection record: version 2, the bot's own registered provider, and
+    /// model/effort/options offered by that provider's authoritative live list when it has one.
+    ///
+    /// The provider is fixed by the bot's Crew profile: a selection write chooses the model,
+    /// effort and options for that provider; switching providers is a profile edit that goes
+    /// through profile validation and staleness checks. This keeps a Ready profile's provider
+    /// from changing silently behind the profile routes.
+    async fn validated_bot_selection(
+        &self,
+        bot: &CrewBotConfig,
+        selection: SelectionRecord,
+    ) -> Result<SelectionRecord> {
         let wanted = provider_wire_id(&selection.provider);
         if wanted.is_empty() {
             return Err(CoreError::Invalid(
                 "selection.provider must not be empty.".into(),
             ));
         }
+        if wanted != provider_wire_id(&bot.provider) {
+            return Err(CoreError::UnsupportedOption(format!(
+                "This bot uses '{}'; a selection cannot switch providers. Change the bot's provider in the Crew profile, then choose the model. Offered provider: {}.",
+                bot.provider.trim(),
+                bot.provider.trim()
+            )));
+        }
         let statuses = self.engines.statuses(false).await?;
-        let engine = statuses
+        let status = statuses
             .iter()
             .find(|status| status.id == wanted || provider_wire_id(&status.id) == wanted)
-            .map(|status| status.id.clone())
             .ok_or_else(|| {
                 CoreError::UnsupportedOption(format!(
                     "'{}' is not a registered provider. Offered providers: {}.",
@@ -260,6 +293,8 @@ impl Core {
                     offered_list(statuses.iter().map(|status| status.id.as_str()))
                 ))
             })?;
+        let engine = status.id.clone();
+        let runtime_version = status.version.clone();
         let catalog = self
             .engines
             .models(&engine, false)
@@ -267,21 +302,28 @@ impl Core {
             .unwrap_or_else(|_| no_catalog(&engine));
         let mut record = validate_selection_record(&selection, &catalog)?;
         record.provider = engine;
+        if let Some(identity) = record.identity.as_mut() {
+            identity.runtime_version = runtime_version;
+        }
         Ok(record)
     }
 
-    /// The legacy provider/model/effort mirrored beside a record: the bot keeps its existing
-    /// provider label when it already maps to the same wire provider.
+    /// The legacy provider/model/effort mirrored beside a record. The provider is fixed by the
+    /// bot (validated above), so only model/effort move with the selection; the bot keeps its
+    /// existing provider label.
     fn mirrored_legacy_fields(
         bot: &CrewBotConfig,
         record: &SelectionRecord,
     ) -> (String, String, BotEffort) {
-        let provider = if provider_wire_id(&bot.provider) == provider_wire_id(&record.provider) {
-            bot.provider.clone()
-        } else {
-            record.provider.clone()
-        };
-        (provider, record.model.clone(), legacy_effort_for(record))
+        debug_assert_eq!(
+            provider_wire_id(&bot.provider),
+            provider_wire_id(&record.provider)
+        );
+        (
+            bot.provider.clone(),
+            record.model.clone(),
+            legacy_effort_for(record),
+        )
     }
 
     /// The project's stored bot, or the same not-found answer for an unknown project or bot.
@@ -328,34 +370,17 @@ impl Core {
         selection: SelectionRecord,
     ) -> Result<BotSelectionView> {
         let bot = self.crew_selection_bot(project_id, bot_id)?;
-        let record = self.validated_bot_selection(selection).await?;
-        self.save_crew_bot_selection(Some(project_id), bot_id, Some(&record))?;
+        let record = self.validated_bot_selection(&bot, selection).await?;
         let (legacy_provider, legacy_model, legacy_effort) =
             Self::mirrored_legacy_fields(&bot, &record);
-        if bot.provider != legacy_provider
-            || bot.model != legacy_model
-            || bot.effort != legacy_effort
-        {
-            let mirrored = self.store.update_project_crew_profile(
-                project_id,
-                "system:selection",
-                |mut profile| {
-                    let Some(stored) = profile.roster.iter_mut().find(|bot| bot.id == bot_id)
-                    else {
-                        return Err(CoreError::NotFound(format!("Crew bot '{bot_id}'")));
-                    };
-                    stored.provider = legacy_provider.clone();
-                    stored.model = legacy_model.clone();
-                    stored.effort = legacy_effort;
-                    profile.updated_at = Some(crate::util::now());
-                    Ok((profile, true))
-                },
-            );
-            if let Err(error) = mirrored {
-                let _ = self.save_crew_bot_selection(Some(project_id), bot_id, None);
-                return Err(error);
-            }
-        }
+        // One transaction writes the selection and its legacy mirror, with audit rows for both.
+        self.store.save_project_crew_selection(
+            project_id,
+            bot_id,
+            Some(&record),
+            Some((&legacy_provider, &legacy_model, legacy_effort)),
+            "person",
+        )?;
         let bot = self.crew_selection_bot(project_id, bot_id)?;
         self.bot_selection_view(Some(project_id), &bot).await
     }
@@ -368,31 +393,17 @@ impl Core {
         selection: SelectionRecord,
     ) -> Result<BotSelectionView> {
         let bot = self.crew_selection_global_bot(bot_id)?;
-        let record = self.validated_bot_selection(selection).await?;
-        self.save_crew_bot_selection(None, bot_id, Some(&record))?;
+        let record = self.validated_bot_selection(&bot, selection).await?;
         let (legacy_provider, legacy_model, legacy_effort) =
             Self::mirrored_legacy_fields(&bot, &record);
-        if bot.provider != legacy_provider
-            || bot.model != legacy_model
-            || bot.effort != legacy_effort
-        {
-            let mut settings = self.crew_global_settings()?;
-            let Some(stored) = settings
-                .default_roster
-                .iter_mut()
-                .find(|candidate| candidate.id == bot_id)
-            else {
-                let _ = self.save_crew_bot_selection(None, bot_id, None);
-                return Err(CoreError::NotFound(format!("Crew bot '{bot_id}'")));
-            };
-            stored.provider = legacy_provider.clone();
-            stored.model = legacy_model.clone();
-            stored.effort = legacy_effort;
-            if let Err(error) = self.crew_save_global_settings(&settings) {
-                let _ = self.save_crew_bot_selection(None, bot_id, None);
-                return Err(error);
-            }
-        }
+        // One transaction writes the record and the mirrored legacy fields inside the global
+        // settings blob, serialized with other whole-settings saves.
+        self.store.save_global_crew_selection(
+            bot_id,
+            Some(&record),
+            Some((&legacy_provider, &legacy_model, legacy_effort)),
+            "person",
+        )?;
         let bot = self.crew_selection_global_bot(bot_id)?;
         self.bot_selection_view(None, &bot).await
     }
@@ -404,14 +415,16 @@ impl Core {
         bot_id: &str,
     ) -> Result<BotSelectionView> {
         let bot = self.crew_selection_bot(project_id, bot_id)?;
-        self.save_crew_bot_selection(Some(project_id), bot_id, None)?;
+        self.store
+            .save_project_crew_selection(project_id, bot_id, None, None, "person")?;
         self.bot_selection_view(Some(project_id), &bot).await
     }
 
     /// Clear the global default-roster bot's version 2 selection record.
     pub async fn crew_clear_global_bot_selection(&self, bot_id: &str) -> Result<BotSelectionView> {
         let bot = self.crew_selection_global_bot(bot_id)?;
-        self.save_crew_bot_selection(None, bot_id, None)?;
+        self.store
+            .save_global_crew_selection(bot_id, None, None, "person")?;
         self.bot_selection_view(None, &bot).await
     }
 }

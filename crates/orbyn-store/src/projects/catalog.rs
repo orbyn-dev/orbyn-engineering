@@ -12,8 +12,13 @@ use crate::util::{new_id, now};
 use crate::{AuditRecord, Store, insert_audit, parse_json, parse_wire, wire_name};
 
 /// The settings key of one Crew bot's versioned selection record.
-fn crew_selection_key(subject: &str, bot_id: &str) -> String {
+pub(crate) fn crew_selection_key(subject: &str, bot_id: &str) -> String {
     format!("crew_selection:{subject}:{bot_id}")
+}
+
+/// The settings key prefix for every selection record in one subject.
+pub(crate) fn crew_selection_prefix(subject: &str) -> String {
+    format!("crew_selection:{subject}:")
 }
 
 fn rule_row(row: &Row<'_>) -> rusqlite::Result<PolicyRule> {
@@ -340,9 +345,14 @@ impl Store {
         subject: &str,
         bot_id: &str,
     ) -> Result<Option<orbyn_contracts::SelectionRecord>> {
-        Ok(self
-            .setting(&crew_selection_key(subject, bot_id))?
-            .and_then(|text| serde_json::from_str(&text).ok()))
+        let Some(text) = self.setting(&crew_selection_key(subject, bot_id))? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&text).map(Some).map_err(|error| {
+            CoreError::StoredDataDamaged(format!(
+                "corrupted crew selection JSON for '{subject}/{bot_id}': {error}"
+            ))
+        })
     }
 
     /// Writes a Crew bot's versioned selection record, or clears it with `None` so a rollback

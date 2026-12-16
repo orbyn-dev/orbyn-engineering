@@ -1,0 +1,77 @@
+# Counterexamples browser runner
+
+`runner.mjs` is the repository's approved Counterexamples runner. It serves the allowlisted
+Reviews fixture through a disposable real `orbynd` and a stand-in forge, drives the allowlisted
+schedule with Playwright, and returns observed frames plus the observed tree identity. The core
+judges every frame; the runner never decides a pass, finding or policy.
+
+## Commands
+
+- `node runner.mjs --capabilities` prints `RunnerCapabilities` (name, version, digest, fixtures,
+  max schedules, budget, `supportsVariants`).
+- The core normally starts it with stdin as a `RunnerRequest` JSON and reads one
+  `RunnerResponse` from stdout.
+- `--variants <file>` opts into four-version comparisons. With a valid map the runner reports
+  `supportsVariants: true`, advertises only `reviewsSwitchIdentity` (the static calibration fixture
+  cannot attest four trees), and refuses any variant request without a matching variant target.
+
+## Variant map (`--variants`)
+
+The person-configured map names four clean checkouts, their built UIs and the service binary:
+
+```json
+{
+  "base":     { "root": "/abs/checkout-base",     "orbynd": "/abs/orbynd", "ui": "/abs/ui-base",     "commit": "<40-hex>" },
+  "a":        { "root": "/abs/checkout-a",        "orbynd": "/abs/orbynd", "ui": "/abs/ui-a",        "commit": "<40-hex>" },
+  "b":        { "root": "/abs/checkout-b",        "orbynd": "/abs/orbynd", "ui": "/abs/ui-b",        "commit": "<40-hex>" },
+  "combined": { "root": "/abs/checkout-combined", "orbynd": "/abs/orbynd", "ui": "/abs/ui-combined", "commit": "<40-hex>" }
+}
+```
+
+Rules enforced before a comparison starts: every checkout is clean; base, A, B and combined are
+four distinct commits, four distinct trees and four distinct canonical physical workspaces;
+`commit`, when present, equals the checkout HEAD; the binary exists; each UI has `index.html` and
+`.counterexample-build.json`; and the stamp's `treeDigest` equals the checkout's current tree
+digest. The build stamp formula is:
+
+```
+treeDigest = sha256("tree:" + `git rev-parse HEAD^{tree}` + "\nstatus:" + `git status --porcelain`)
+```
+
+An empty status (a clean tree) is required. The stamp and map can be written by the helper:
+
+```sh
+# after building a variant's UI into its own dist directory:
+node web/e2e/counterexamples/runner/variants.mjs stamp --root /abs/checkout-base --ui /abs/ui-base
+# repeat for a, b and combined, then:
+node web/e2e/counterexamples/runner/variants.mjs map --orbynd /abs/orbynd --out /abs/variants.json \
+  --base-root /abs/checkout-base --base-ui /abs/ui-base \
+  --a-root /abs/checkout-a --a-ui /abs/ui-a \
+  --b-root /abs/checkout-b --b-ui /abs/ui-b \
+  --combined-root /abs/checkout-combined --combined-ui /abs/ui-combined
+```
+
+Run the opt-in real-build spec with the map and binary:
+
+```sh
+cd web
+ORBYN_BIN=/abs/orbynd ORBYN_COUNTEREXAMPLES_VARIANTS=/abs/variants.json ORBYN_E2E_BUILT_UI= \
+  ORBYN_E2E_PORT=5288 PLAYWRIGHT_BROWSERS_PATH=0 \
+  npx playwright test e2e/real/counterexamples/counterexamples-variants.spec.ts --reporter=line
+```
+
+The spec is skipped unless `ORBYN_COUNTEREXAMPLES_VARIANTS` is set; default CI runs the
+single-tree discovery, fixture and clean-runner specs. Each variant observation returns
+`observedTree { commit, tree, treeDigest, clean, workspace, binaryDigest, uiDigest }`: `tree` is
+the git tree object id (`git rev-parse <commit>^{tree}`), `treeDigest` is the custom SHA-256 over
+the tree id and porcelain status, and `workspace` is the canonical real checkout path (the
+isolation receipt). Reality's trusted importer checks `tree` against the candidate commit and uses
+`workspace` as the candidate's isolated workspace id.
+
+## Trust boundary
+
+The runner and fixture digests bind the runner identity (runner source, fixture pages, observer and
+service shims, plus the variant map digest). The person-configured executable path and variant map
+are the trust boundary: the runner is trusted code, not a sandbox for scenario or repository prose.
+Changing `reviews.html`, `empty.html`, `fixtures.ts` or any runner file changes the runner digest and
+an identity mismatch refuses a run or comparison.

@@ -9,6 +9,7 @@ mod claude;
 mod codex;
 mod paths;
 mod service;
+mod snapshot;
 
 pub(crate) use paths::ConfigPaths;
 
@@ -76,6 +77,8 @@ pub(crate) struct ProfilePlan {
     pub orbyn_defaults: BTreeMap<String, String>,
     /// Claude's managed policy settings file, when one can exist on this platform.
     pub managed_policy: Option<std::path::PathBuf>,
+    /// Orbyn's private data folder; prior-version snapshots live under it.
+    pub data_dir: std::path::PathBuf,
 }
 
 /// One read of a profile with every layer resolved.
@@ -93,7 +96,7 @@ struct Snapshot {
 
 enum Resolution {
     Supported(ProfilePlan),
-    Unsupported(ProviderConfigView),
+    Unsupported(Box<ProviderConfigView>),
 }
 
 fn path_text(path: &Path) -> String {
@@ -125,6 +128,7 @@ fn unsupported_view(
         locks_unknown: false,
         applies: AppliesTiming::Restart,
         notes,
+        previous: None,
     }
 }
 
@@ -289,6 +293,7 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
         locks_unknown,
         applies: AppliesTiming::Restart,
         notes: snapshot.notes.clone(),
+        previous: snapshot::previous_metadata(plan, &raw.generation),
     }
 }
 
@@ -513,6 +518,8 @@ impl ProfilePlan {
                 "The written profile could not be read back: {reason}"
             ))
         })?;
+        // Keep the version this write replaced (only when a file existed before it).
+        snapshot::remember(self, &raw, &raw_after);
         Ok(ProviderConfigApplyResult {
             config: build_view(self, &raw_after, &snapshot_after),
             changes,
@@ -529,3 +536,7 @@ impl ProfilePlan {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "restore_tests.rs"]
+mod restore_tests;

@@ -1,3 +1,4 @@
+import { createDirectMessages } from "./crew/directMessages.ts";
 import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
 import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
@@ -180,11 +181,22 @@ export function createCrewChannelMock() {
     for (const listener of set) listener(event);
   };
 
+  const directMessages = createDirectMessages({
+    getThread,
+    saveThread: (threadId, page) => {
+      threads.set(threadId, page);
+      emit(threadId, page.state, page.bots);
+    },
+    getProfile,
+    getSettings: () => settings,
+  });
+
   return {
     reset(withGoal = false, withNeedsChoice = false) {
       settings = defaultGlobalSettings();
       profiles.clear();
       threads.clear();
+      directMessages.reset();
       selectionRecords.clear();
       if (withGoal) {
         getProfile("p-app").state = "ready";
@@ -266,10 +278,16 @@ export function createCrewChannelMock() {
     },
 
     handle(method: string, path: string, body?: unknown): MockResponse | null {
+      const direct = directMessages.handle(method, path, body);
+      if (direct) return direct;
       if (path === "/api/crew/settings") {
         if (method === "GET") return { status: 200, body: structuredClone(settings) };
         if (method === "PUT" && body && typeof body === "object") {
           settings = structuredClone(body as CrewGlobalSettings);
+          const keep = new Set(settings.default_roster.map((bot) => bot.id));
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith("global|") && !keep.has(key.slice("global|".length))) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(settings) };
         }
       }
@@ -306,10 +324,19 @@ export function createCrewChannelMock() {
             updated_at: new Date().toISOString(),
           };
           profiles.set(projectId, structuredClone(next));
+          const prefix = `project|${projectId}|`;
+          const keep = new Set(next.roster.map((bot) => bot.id));
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith(prefix) && !keep.has(key.slice(prefix.length))) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(next) };
         }
         if (!isProbe && method === "DELETE") {
           profiles.delete(projectId);
+          const prefix = `project|${projectId}|`;
+          for (const key of [...selectionRecords.keys()]) {
+            if (key.startsWith(prefix)) selectionRecords.delete(key);
+          }
           return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
         }
       }
@@ -328,7 +355,7 @@ export function createCrewChannelMock() {
         }
         if (method === "PUT" && body && typeof body === "object") {
           const selection = (body as { selection?: SelectionRecord }).selection;
-          const refusal = mockSelectionError(selection);
+          const refusal = mockSelectionError(selection, bot);
           if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
           selectionRecords.set(key, structuredClone(selection));
           const mirrored = mirroredLegacyFields(bot, selection);
@@ -355,7 +382,7 @@ export function createCrewChannelMock() {
         }
         if (method === "PUT" && body && typeof body === "object") {
           const selection = (body as { selection?: SelectionRecord }).selection;
-          const refusal = mockSelectionError(selection);
+          const refusal = mockSelectionError(selection, bot);
           if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
           selectionRecords.set(key, structuredClone(selection));
           const mirrored = mirroredLegacyFields(bot, selection);
@@ -454,6 +481,7 @@ export function createCrewChannelMock() {
       if (postMatch && method === "POST" && body && typeof body === "object") {
         const threadId = decodeURIComponent(postMatch[1] ?? "");
         const req = body as ThreadPostRequest;
+        directMessages.rememberThreadProject(threadId, req.project_id);
         const profile = getProfile(req.project_id);
         const current = getThread(threadId);
         const mode = req.mode ?? profile.default_thread_mode ?? settings.default_thread_mode;

@@ -34,6 +34,18 @@ fn main() {
         "window_menu_run",
         "window_set_maximize_rect",
         "window_set_theme",
+        "computer_overlay_dispatch",
+        "computer_overlay_clear",
+        "computer_overlay_set_mode",
+        "computer_overlay_state",
+        "computer_safety_start",
+        "computer_safety_stop",
+        "computer_safety_status",
+        "computer_safety_panic_stop",
+        "computer_permissions_status",
+        "computer_permissions_open_pane",
+        "computer_permissions_start_poll",
+        "computer_permissions_stop_poll",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("run tauri-build");

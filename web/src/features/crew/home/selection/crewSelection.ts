@@ -74,6 +74,8 @@ export function offeredEfforts(
 ): CrewEffortChoice[] | undefined {
   const entry = byEngine[toWireProvider(provider)];
   if (!entry || !isAuthoritativeEngineModels(entry)) return undefined;
+  // A default model resolves to the live default (or first) model; the v2 service accepts a
+  // default-model record when that model offers the selected controls.
   const selected = isDefaultCrewModel(model)
     ? entry.models.find((candidate) => candidate.is_default) ?? entry.models[0]
     : entry.models.find((candidate) => candidate.id === model);
@@ -125,7 +127,6 @@ export function buildSelectionRecord(
     model,
     ...(effortId ? { effort: { id: effortId, label: EFFORT_LABEL[effortId] } } : {}),
     options: { ...(options.options ?? {}) },
-    identity: { model, config_generation: BigInt(0) },
   };
 }
 
@@ -141,4 +142,56 @@ export function effectiveEffortId(
   if (role.id in overrides) return overrides[role.id] ?? undefined;
   if (view) return view.resolved.effort;
   return crewEffortToId(role.effort);
+}
+
+function optionFor(model: ModelInfo, entry: EngineModels, id: string) {
+  return (
+    model.options.find((option) => option.id === id) ??
+    entry.options?.find((option) => option.id === id)
+  );
+}
+
+/**
+ * Client preflight mirroring the v2 save rule: catches the deterministic refusals before the
+ * profile is saved (default model with controls, unoffered model/effort/option on an
+ * authoritative list). Returns a person-readable refusal, or null when the server must decide.
+ */
+export function selectionPreflightError(
+  role: CrewRoleConfig,
+  view: BotSelectionView | undefined,
+  overrides: CrewSelectionEffortOverrides,
+  byEngine: Record<string, EngineModels>,
+): string | null {
+  const label = role.name || role.id;
+  const model = (view?.resolved.model ?? role.model).trim() || "default";
+  const effortId = effectiveEffortId(role, view, overrides);
+  const options = view?.resolved.options ?? {};
+  const entry = byEngine[toWireProvider(role.provider)];
+  if (!entry || !isAuthoritativeEngineModels(entry)) {
+    if (isDefaultCrewModel(model) && (effortId !== undefined || Object.keys(options).length > 0)) {
+      return `Choose an explicit model for ${label} before setting an effort or option while this provider's model list is unavailable.`;
+    }
+    return null;
+  }
+  const selected = isDefaultCrewModel(model)
+    ? entry.models.find((candidate) => candidate.is_default) ?? entry.models[0]
+    : entry.models.find((candidate) => candidate.id === model);
+  if (!selected) {
+    return `${model} is not in ${label}'s provider model list; choose an offered model.`;
+  }
+  if (effortId !== undefined) {
+    const option = optionFor(selected, entry, "effort");
+    if (!option || !option.values.some((value) => value.id === effortId)) {
+      const offered = option?.values.map((value) => value.id).join(", ") || "none";
+      return `${model} does not offer effort '${effortId}'. Offered effort values: ${offered}.`;
+    }
+  }
+  for (const [key, value] of Object.entries(options)) {
+    const option = optionFor(selected, entry, key);
+    if (!option || !option.values.some((candidate) => candidate.id === value)) {
+      const offered = option?.values.map((candidate) => candidate.id).join(", ") || "none";
+      return `${model} does not offer ${value} for ${key}. Offered values: ${offered}.`;
+    }
+  }
+  return null;
 }

@@ -203,6 +203,27 @@ pub(super) async fn opencode_limits(driver: &HostDriver) -> Result<Option<Value>
     }
 }
 
+/// Reads OpenCode's context window through the host `"usage"` RPC: the run's `runDone`
+/// usage has no context figure, while the host computes `context.maxTokens` for the
+/// session's model. Best effort: an unsupported, slow or failed lookup leaves the window
+/// unknown and never fails the run.
+pub(super) async fn opencode_context_window(
+    connection: &super::connection::Connection,
+    session: &str,
+) -> Option<u64> {
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        connection.request("usage", json!({ "sessionId": session })),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    reply
+        .pointer("/context/maxTokens")
+        .and_then(Value::as_u64)
+        .filter(|&window| window > 0)
+}
+
 /// Runs a single-turn text completion through the engine host `"oneShot"` RPC for families
 /// that support it (`"muse"` and `"opencode"`).
 pub(super) async fn host_one_shot(

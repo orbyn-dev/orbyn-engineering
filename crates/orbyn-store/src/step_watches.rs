@@ -1,6 +1,6 @@
 //! Read-only CI observations. A generation fences slow forge replies after a stop,
 //! plan edit or concurrent refresh. SQLite is also the durable local outbox.
-use orbyn_contracts::StepWatch;
+use orbyn_contracts::{AlwaysOnObservation, StepWatch};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use std::collections::BTreeMap;
 
@@ -200,6 +200,67 @@ pub(super) fn pause_bound(tx: &Transaction<'_>, thread: &str) -> Result<()> {
     Ok(())
 }
 
+/// A watch id belongs to exactly one head. The generation check and this
+/// projection commit together, so a stopped watch cannot publish a late result.
+fn project_failure(
+    tx: &Transaction<'_>,
+    card: &StepWatch,
+    affected: &[String],
+) -> Result<Option<AlwaysOnObservation>> {
+    use super::crew_always_on::UpsertObservationParams;
+    use orbyn_contracts::{AlwaysOnObservationKind, AlwaysOnObservationStatus as Status};
+    let Some(head) = card.head.as_deref() else {
+        return Ok(None);
+    };
+    if card.failed_at.is_none() || card.coverage == "revoked" {
+        return Ok(None);
+    }
+    let key = format!("step-watch:{}", card.id);
+    let status = match (card.coverage.as_str(), card.status.as_str()) {
+        ("current", "failing") => Status::Open,
+        ("current", "passing") if card.recovered_at.is_some() => Status::Resolved,
+        _ => Status::UnknownCoverage,
+    };
+    let existing: Option<(String, String)> = tx
+        .query_row(
+            "SELECT status, affected_decision_ids_json FROM crew_always_on_observations
+         WHERE project_id=?1 AND dedup_key=?2 AND revision=?3",
+            params![card.project_id, key, head],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let mut ids = affected.to_vec();
+    if let Some((prior, stored)) = existing {
+        if prior == "dismissed" || (prior == "resolved" && status != Status::Open) {
+            return Ok(None);
+        }
+        if ids.is_empty() {
+            ids = parse_json(1, &stored)?;
+        }
+        if prior == status.as_str() && serde_json::to_string(&ids).ok().as_ref() == Some(&stored) {
+            return Ok(None);
+        }
+    } else if status == Status::Resolved {
+        return Ok(None);
+    }
+    let (event, changed) = Store::upsert_observation_tx(
+        tx,
+        &UpsertObservationParams {
+            project_id: &card.project_id,
+            kind: AlwaysOnObservationKind::CiFailure,
+            source_key: &format!("step-watch:{}:pr:{}", card.id, card.number),
+            revision: head,
+            dedup_key: &key,
+            summary: &format!("Watched checks for pull request #{}", card.number),
+            affected_decision_ids: &ids,
+            evidence_uri: None,
+            status,
+            observed_at: &card.updated_at,
+        },
+    )?;
+    Ok(changed.then_some(event))
+}
+
 impl Store {
     pub fn begin_step_watch(&self, mut card: StepWatch, origin: &str) -> Result<StepWatch> {
         self.commit(|tx, _| {
@@ -276,7 +337,24 @@ impl Store {
 
     /// Compare and replace both the worker state and pending UI projection atomically.
     /// A new head ends the last card before claiming the unique active slot.
-    pub fn record_step_watch(&self, mut row: Observation) -> Result<StepWatch> {
+    pub fn record_step_watch(&self, row: Observation) -> Result<StepWatch> {
+        self.record_step_with_crew(row, None)
+    }
+
+    pub fn record_step_with_crew(
+        &self,
+        row: Observation,
+        crew: Option<&[String]>,
+    ) -> Result<StepWatch> {
+        self.record_step_and_observation(row, crew)
+            .map(|(card, _)| card)
+    }
+
+    pub fn record_step_and_observation(
+        &self,
+        mut row: Observation,
+        crew: Option<&[String]>,
+    ) -> Result<(StepWatch, Option<AlwaysOnObservation>)> {
         self.commit(|tx, _| {
             if row.card.coverage != "revoked" {
                 validate(tx, &row.card)?;
@@ -288,6 +366,9 @@ impl Store {
             if previous.card.head.is_some() && previous.card.head != row.card.head {
                 let mut old = previous;
                 finish(&mut old.card, "superseded");
+                if crew.is_some() {
+                    let _ = project_failure(tx, &old.card, &[])?;
+                }
                 save(tx, &old)?;
                 row.card.id = new_id();
                 row.card.created_at.clone_from(&row.card.updated_at);
@@ -295,7 +376,11 @@ impl Store {
             } else {
                 save(tx, &row)?;
             }
-            Ok(row.card)
+            let event = match crew {
+                Some(affected) => project_failure(tx, &row.card, affected)?,
+                None => None,
+            };
+            Ok((row.card, event))
         })
     }
 

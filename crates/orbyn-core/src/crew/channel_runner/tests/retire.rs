@@ -167,12 +167,14 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
         name: "Reviewer".into(),
         role: CrewBotRole::Reviewer,
         face_shape: BotFaceShape::Hex,
+        face_style: Default::default(),
         face_color: "#22C55E".into(),
         provider: "alpha".into(),
         model: "default".into(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, builder.clone());
     profile.roster.push(reviewer.clone());

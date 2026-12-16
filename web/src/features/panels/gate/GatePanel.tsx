@@ -5,7 +5,7 @@ import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate"
 import { useWorkspace } from "../../../product/state/workspace";
 import { Empty } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
-import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
+import { BotFace, resolveConfiguredFaceStyle, useCrewFlag, useCrewProfiles, type BotFaceStyle } from "../../crew";
 import { openInEditor } from "../files/openInEditor";
 import { gateApi, notifyGateChanged, useThreadGate } from "./gateClient";
 import type { GateFinding, GateFindingSeverity, GateStep, ThreadGateState } from "./gateTypes";
@@ -111,12 +111,14 @@ function SelectedFindings({
   gate,
   busyAction,
   animated,
+  reviewerFaceStyle,
   runAction,
 }: {
   threadId: string;
   gate: Extract<ThreadGateState, { kind: "selected" }>;
   busyAction: string | null;
   animated: boolean;
+  reviewerFaceStyle: BotFaceStyle;
   runAction(name: string, fn: (() => Promise<void>) | undefined): Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(gate.selectedId ?? gate.findings[0]?.id ?? null);
@@ -163,7 +165,7 @@ function SelectedFindings({
   return (
     <>
       <div className="gate-head" role="status">
-        <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={24} halo animated={animated} />
+        <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="idle" size={24} halo animated={animated} />
         <span className="pill">{gate.statusLabel}</span>
         <span className="gate-count">{gate.countLabel}</span>
       </div>
@@ -210,7 +212,9 @@ export function GatePanel({ threadId }: { threadId: string }) {
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
   const projectIsGit = useWorkspace((s) => s.projects.data?.find((p) => p.id === projectId)?.is_git ?? true);
   const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
-  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const global = useCrewProfiles((state) => state.global);
+  const animated = global.botAnimations !== "off";
+  const reviewerFaceStyle = resolveConfiguredFaceStyle(global, projectProfile, "reviewer");
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
 
   useEffect(() => {
@@ -236,7 +240,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
         threadId={threadId}
         animated={animated}
         compact
-        icon={<BotFace role="reviewer" phaseSeed="reviewer" size={24} halo animated={animated} />}
+        icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
         onJumpToCaller={(caller) => {
           void openInEditor(threadId, caller.file_path, caller.start_line);
         }}
@@ -269,7 +273,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
     return (
       <>
         <Empty title={reviewerStale ? "Reviewer model needs attention" : "No review gate running"}>
-          <BotFace role="reviewer" phaseSeed="reviewer" state={reviewerStale ? "failed" : "idle"} size={28} halo animated={animated} />
+          <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={reviewerStale ? "failed" : "idle"} size={28} halo animated={animated} />
           {reviewerStale ? <p className="gate-error-msg">{staleMessage}</p> : null}
           <div className="gate-actions">
             {reviewerStale ? (
@@ -298,7 +302,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {gate.kind === "running" ? (
         <>
           <div className="gate-head" role="status">
-            <BotFace role="reviewer" phaseSeed="reviewer" state="working" size={24} halo animated={animated} />
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="working" size={24} halo animated={animated} />
             <Loader2 size={14} className="spin" aria-hidden />
             <strong>{gate.title}</strong>
             {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
@@ -325,7 +329,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {gate.kind === "passed" ? (
         <>
           <div className="gate-head" role="status">
-            <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={24} halo animated={animated} />
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="idle" size={24} halo animated={animated} />
             <Check size={14} aria-hidden />
             <strong>{gate.title}</strong>
             {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
@@ -357,13 +361,13 @@ export function GatePanel({ threadId }: { threadId: string }) {
       ) : null}
 
       {gate.kind === "selected" ? (
-        <SelectedFindings threadId={threadId} gate={gate} busyAction={busyAction} animated={animated} runAction={runAction} />
+        <SelectedFindings threadId={threadId} gate={gate} busyAction={busyAction} animated={animated} reviewerFaceStyle={reviewerFaceStyle} runAction={runAction} />
       ) : null}
 
       {gate.kind === "error" ? (
         <>
           <div className="gate-error-head" role="alert">
-            <BotFace role="reviewer" phaseSeed="reviewer" state="failed" size={24} halo animated={animated} />
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="failed" size={24} halo animated={animated} />
             <X size={14} aria-hidden />
             <span>{gate.title}</span>
             {gate.exitCode !== null && gate.exitCode !== undefined ? (

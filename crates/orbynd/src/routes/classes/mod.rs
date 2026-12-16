@@ -113,7 +113,9 @@ const PERSON_PARTS: &[&[PersonEntry]] = &[
     engines::PERSON,
     devices::PERSON,
     system::PERSON,
-    crew::PERSON,
+    crew::AUTONOMY,
+    crew::PROJECTS,
+    crew::RUNTIME,
     scm::PERSON,
     threads::PERSON,
 ];
@@ -149,7 +151,7 @@ const PERSON_LEN: usize = person_len(PERSON_PARTS);
 static PERSON_DATA: [PersonEntry; PERSON_LEN] = concat_person::<PERSON_LEN>(PERSON_PARTS);
 
 /// `(method, path, why)` for each `Person` route.
-pub const PERSON: &[(&str, &str, &str)] = &PERSON_DATA;
+pub static PERSON: &[(&str, &str, &str)] = &PERSON_DATA;
 
 #[cfg(test)]
 mod tests;

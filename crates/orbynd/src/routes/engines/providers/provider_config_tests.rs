@@ -418,3 +418,156 @@ async fn remote_writes_are_refused_and_an_unreadable_profile_is_reported() {
         "model = [not valid"
     );
 }
+
+#[tokio::test]
+async fn a_previous_version_is_shown_restored_and_refused_when_stale_or_unsupported() {
+    let s = serve("restore", false).await;
+    std::fs::create_dir_all(s.codex_config().parent().unwrap()).unwrap();
+    std::fs::write(s.codex_config(), CODEX_FILE).unwrap();
+    let (code, before, raw) = s
+        .call("GET", "/api/engines/codex/config", None, false)
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert!(
+        before.get("previous").is_none(),
+        "nothing has been replaced yet"
+    );
+    let gen0 = before["generation"].as_str().unwrap().to_owned();
+
+    // A write keeps the replaced version and reports it as metadata only.
+    let (code, written, raw) = s
+        .call(
+            "PUT",
+            "/api/engines/codex/config",
+            Some(json!({
+                "edits": [{ "key": "model", "value": "gpt-6-max" }],
+                "expected_generation": gen0,
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    let gen1 = written["config"]["generation"].as_str().unwrap().to_owned();
+    let previous = &written["config"]["previous"];
+    assert_eq!(previous["generation"], gen1);
+    assert!(previous["written_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(
+        previous["sha256"].as_str().unwrap(),
+        orbyn_core::util::sha256_hex(CODEX_FILE.as_bytes()),
+        "the hash names the replaced bytes"
+    );
+    let (_, shown, _) = s
+        .call("GET", "/api/engines/codex/config", None, false)
+        .await;
+    assert_eq!(shown["previous"]["sha256"], previous["sha256"]);
+    let shown_text = shown.to_string();
+    assert!(
+        !shown_text.contains("kept by hand"),
+        "prior bytes are not returned"
+    );
+    assert!(
+        !shown_text.contains("work profile"),
+        "prior bytes are not returned"
+    );
+
+    // The restore route is the person's and local only.
+    let (code, body, raw) = s
+        .call(
+            "POST",
+            "/api/engines/codex/config/restore",
+            Some(json!({ "expected_generation": gen1 })),
+            false,
+        )
+        .await;
+    assert_eq!(code, 403, "{raw}");
+    assert_eq!(body["code"], "person_required");
+    let remote = serve("restore-remote", true).await;
+    std::fs::create_dir_all(remote.codex_config().parent().unwrap()).unwrap();
+    std::fs::write(remote.codex_config(), CODEX_FILE).unwrap();
+    let (code, body, raw) = remote
+        .call(
+            "POST",
+            "/api/engines/codex/config/restore",
+            Some(json!({ "expected_generation": "absent" })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 403, "{raw}");
+    assert_eq!(body["code"], "local_only");
+
+    // A stale generation is a conflict: nothing is restored and the snapshot stays.
+    let (code, body, raw) = s
+        .call(
+            "POST",
+            "/api/engines/codex/config/restore",
+            Some(json!({ "expected_generation": gen0 })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 409, "{raw}");
+    assert_eq!(body["code"], "config_conflict");
+    assert_eq!(body["detail"]["current_generation"], gen1);
+    assert_eq!(body["detail"]["expected_generation"], gen0);
+    let after_conflict = std::fs::read_to_string(s.codex_config()).unwrap();
+    assert!(after_conflict.contains("gpt-6-max"), "{after_conflict}");
+    assert!(!after_conflict.contains("gpt-6-mini"));
+
+    // Restoring writes the exact prior file back and consumes the snapshot.
+    let (code, restored, raw) = s
+        .call(
+            "POST",
+            "/api/engines/codex/config/restore",
+            Some(json!({ "expected_generation": gen1 })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(restored["unchanged"], false);
+    assert_eq!(restored["prior_generation"], gen1);
+    assert_eq!(restored["config"]["generation"], gen0);
+    assert!(restored["config"].get("previous").is_none());
+    assert_eq!(
+        std::fs::read_to_string(s.codex_config()).unwrap(),
+        CODEX_FILE
+    );
+    let model = restored["config"]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|value| value["key"] == "model")
+        .unwrap();
+    assert_eq!(
+        model["effective"], "gpt-6-mini",
+        "the restored active profile applies"
+    );
+    assert_eq!(
+        std::fs::read_to_string(s.codex_config())
+            .unwrap()
+            .matches("kept by hand")
+            .count(),
+        1,
+        "comments survive the restore"
+    );
+
+    // Nothing is left to restore; an unsupported provider names itself instead.
+    let (code, body, raw) = s
+        .call(
+            "POST",
+            "/api/engines/codex/config/restore",
+            Some(json!({ "expected_generation": gen0 })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 404, "{raw}");
+    assert_eq!(body["code"], "no_previous_version");
+    let (code, body, raw) = s
+        .call(
+            "POST",
+            "/api/engines/deepseek/config/restore",
+            Some(json!({ "expected_generation": "absent" })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 422, "{raw}");
+    assert_eq!(body["code"], "unsupported");
+}

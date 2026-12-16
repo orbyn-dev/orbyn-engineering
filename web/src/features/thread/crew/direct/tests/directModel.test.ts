@@ -100,5 +100,18 @@ describe("queued message helpers", () => {
     // Equal timestamps: confirmed wins except when the polled state already moved beyond queued.
     expect(mergeConfirmedMessage(polled, message({ queued_text: "Same tick edit" })).queued_text).toBe("Same tick edit");
     expect(mergeConfirmedMessage(message({ status: "delivered", updated_at: confirmed.updated_at }), confirmed).status).toBe("delivered");
+    // The wire omits queued_text once the item is picked up; the merge must not keep the old prompt.
+    expect(
+      mergeConfirmedMessage(
+        message({ queued_text: "Old prompt", updated_at: "2026-12-16T10:00:00Z" }),
+        message({ status: "queued", queued_text: null, updated_at: "2026-12-16T10:01:00Z" }),
+      ).queued_text,
+    ).toBeNull();
+    expect(
+      mergeConfirmedMessage(
+        message({ queued_text: "Old prompt", updated_at: "2026-12-16T10:00:00Z" }),
+        message({ status: "declined", reason: REMOVED_BEFORE_START_REASON, queued_text: null, updated_at: "2026-12-16T10:01:00Z" }),
+      ).queued_text,
+    ).toBeNull();
   });
 });

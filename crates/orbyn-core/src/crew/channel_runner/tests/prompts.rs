@@ -158,36 +158,42 @@ async fn chief_of_staff_context_directs_crew_delegate_and_bans_internal_subagent
         name: "Review Bot".into(),
         role: CrewBotRole::Reviewer,
         face_shape: BotFaceShape::Hex,
+        face_style: Default::default(),
         face_color: "#22C55E".into(),
         provider: "alpha".into(),
         model: "default".into(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let researcher = CrewBotConfig {
         id: "research".into(),
         name: "Research Bot".into(),
         role: CrewBotRole::Researcher,
         face_shape: BotFaceShape::Circle,
+        face_style: Default::default(),
         face_color: "#06B6D4".into(),
         provider: "alpha".into(),
         model: "default".into(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let builder = CrewBotConfig {
         id: "build".into(),
         name: "Build Bot".into(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Squircle,
+        face_style: Default::default(),
         face_color: "#4F8EF7".into(),
         provider: "alpha".into(),
         model: "default".into(),
         effort: BotEffort::Medium,
         worktree_isolated: true,
         enabled: true,
+        skill_profile: None,
     };
     let mut disabled = test_bot(BotEffort::Low);
     disabled.id = "hidden".into();
@@ -336,12 +342,14 @@ fn build_worker_prompt_includes_role_aware_sem_guidance() {
         name: name.into(),
         role,
         face_shape: BotFaceShape::Circle,
+        face_style: Default::default(),
         face_color: "#06B6D4".into(),
         provider: "alpha".into(),
         model: "default".into(),
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
 
     let researcher = build_worker_prompt(

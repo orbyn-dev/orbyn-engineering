@@ -1,4 +1,5 @@
 import type { ThemeColors } from "../../../styles/themes";
+import type { BotFaceStyle } from "../../../generated/BotFaceStyle";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -196,6 +197,8 @@ export interface Prefs {
   botAnimations: boolean;
   /** Motion level the Crew setting asks for; `off` also turns `botAnimations` off. */
   botAnimMode: "subtle" | "expressive" | "off";
+  /** Default Baby-Founder avatar style family for Crew bot faces. */
+  botFaceStyle: BotFaceStyle;
   confirmUnpin: boolean;
   confirmArchive: boolean;
   confirmDelete: boolean;

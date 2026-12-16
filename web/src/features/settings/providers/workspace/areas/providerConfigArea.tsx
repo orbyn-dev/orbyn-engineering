@@ -14,7 +14,10 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import type { MatrixEntry } from "../providerWorkspaceData";
-import { ComparePanels, SOURCE_LABEL, changeText, editsFor, initialFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
+import { ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, editsFor, initialFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
+import {
+  PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
+} from "./providerConfigRestore";
 
 export interface ConfigAreaProps {
   engine: EngineStatus;
@@ -45,9 +48,10 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const isAntigravity = family === "antigravity";
   const connections = engines.filter((entry) => entry.instance_of === family);
   const targets = [{ id: engine.id, label: engine.name }, ...connections.map((entry) => ({ id: entry.id, label: entry.name }))];
-  // Unsent Config state (edit mode, values, preview, conflict, notice) is kept per engine and target, so a readiness
+  // The unsent Config draft (edit mode, values, preview and its edits) is kept per engine and target, so a readiness
   // Recheck/Recheck all, model refresh, window refocus or tab/page switch never discards it. Saving, resetting, discarding
-  // or switching ownership to Orbyn clears it through the same setters.
+  // or switching ownership to Orbyn clears it through the same setters. Conflict, notice and prior generation are
+  // transient server-derived outcomes and stay local to this mount, so a later revisit never shows a stale result.
   const [storedTarget, setTarget] = useDraftValue<string>(`config-target:${engine.id}`, engine.id);
   const target = targets.some((entry) => entry.id === storedTarget) ? storedTarget : engine.id;
   useEffect(() => { if (storedTarget !== target) setTarget(target); }, [storedTarget, target, setTarget]);
@@ -57,14 +61,17 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
   const [drafts, setDrafts] = useDraftValue<Record<string, string>>(`${slot}:drafts`, {});
   const [preview, setPreview] = useDraftValue<ProviderConfigPreview | null>(`${slot}:preview`, null);
-  const [conflict, setConflict] = useDraftValue<ConfigConflict | null>(`${slot}:conflict`, null);
-  const [notice, setConfigNotice] = useDraftValue<ConfigNotice | null>(`${slot}:notice`, null);
-  const [priorGeneration, setPriorGeneration] = useDraftValue<string | null>(`${slot}:prior`, null);
+  const [conflict, setConflict] = useState<ConfigConflict | null>(null);
+  const [notice, setConfigNotice] = useState<ConfigNotice | null>(null);
   const [edits, setEdits] = useDraftValue<ConfigEdit[] | null>(`${slot}:edits`, null);
-  const [busy, setBusy] = useState<"preview" | "apply" | "reset" | "keep" | null>(null);
+  const [busy, setBusy] = useState<"preview" | "apply" | "reset" | "keep" | "restore" | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  useEffect(() => { setConfirmReset(false); }, [target]);
+  useEffect(() => {
+    setConfirmReset(false);
+    setConflict(null);
+    setConfigNotice(null);
+  }, [target]);
 
   const supported = view?.supported === true;
   const editing = supported && ownership === "edit";
@@ -116,7 +123,6 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       setPreview(null);
       setEdits(null);
       setConflict(null);
-      setPriorGeneration(result.prior_generation ?? null);
       setConfigNotice({
         tone: "ok",
         title: result.unchanged ? "Nothing changed" : `Written · ${result.changes.length} change${result.changes.length === 1 ? "" : "s"}`,
@@ -164,7 +170,6 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       setPreview(null);
       setEdits(null);
       setConflict(null);
-      setPriorGeneration(result.prior_generation ?? null);
       setConfigNotice({
         tone: "ok",
         title: result.unchanged ? "Nothing to reset" : "Managed keys reset to Orbyn defaults",
@@ -224,7 +229,6 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         setDrafts({});
         setPreview(null);
         setEdits(null);
-        setPriorGeneration(result.prior_generation ?? null);
         setConfigNotice({
           tone: "ok",
           title: `Your version was written · ${result.changes.length} change${result.changes.length === 1 ? "" : "s"}`,
@@ -241,6 +245,15 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       setBusy(null);
     }
   };
+
+  const { confirmRestore, setConfirmRestore, runRestore } = useConfigRestore({
+    target,
+    view,
+    config,
+    clearCommitted: () => { setDrafts({}); setPreview(null); setEdits(null); setConflict(null); },
+    setNotice: setConfigNotice,
+    setBusy: (next) => setBusy(next),
+  });
 
   const discardPreview = () => {
     clearDrafts();
@@ -356,7 +369,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         ["Locks", view.locks_unknown ? "Managed policy settings exist but could not be read; edits are refused" : view.values.some((value) => value.locked_value !== undefined) ? view.values.filter((value) => value.locked_value !== undefined).map((value) => value.key).join(", ") + " · managed policy" : "None reported"],
         ["Overrides", view.active_profile ? `Active profile ${view.active_profile} overrides base values` : "None reported"],
         ["Compatibility", view.supported ? `Supported ${view.format?.toUpperCase() ?? "profile"} · preview and validate available` : "Unsupported profile · provider's own configuration"],
-        ["Prior version", priorGeneration ? `${priorGeneration} · restore not available from this service yet` : "Not recorded by this service"],
+        ["Prior version", priorVersionFact(view.previous, { supported: view.supported })],
+        ["Restore", restoreFact(view.previous, view.supported, editing)],
       ]} />
       {view.values.length > 0 ? (
         <div className="pw-table-wrap">
@@ -455,21 +469,34 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
               ["Your preview", "Kept · not written"],
               ["Comments", view.format === "toml" ? "Preserved" : "Not applicable (JSON)"],
               ["Unknown fields", "Preserved · never echoed"],
-              ["Prior version", "Not recorded by this service"],
+              ["Prior version", priorVersionFact(view.previous, { supported: true, conflict: true })],
+              ["Restore", restoreFact(view.previous, true, true)],
               ["Writes", "None yet"],
             ]} />
           </div>
+          {view.previous ? (
+            <PreviousVersionBox previous={view.previous} title="Previous version · restore available after Re-read" showAction={false} busy={busy !== null} />
+          ) : null}
           <div className="pw-controls">
             <NativeButton size="sm" variant="primary" busy={busy === "keep"} disabled={busy !== null} onClick={() => void reReadAndCompare()}>Re-read and compare</NativeButton>
             <NativeButton size="sm" busy={busy === "keep" || busy === "apply"} disabled={busy !== null} onClick={() => void keepMyVersion()}>Keep my version</NativeButton>
-            <NativeButton size="sm" disabled aria-describedby="pw-config-restore-note">Restore previous version</NativeButton>
+            {view.previous ? (
+              <NativeButton size="sm" busy={busy === "restore"} disabled={busy !== null} onClick={() => setConfirmRestore(view.previous ?? null)}>Restore previous version</NativeButton>
+            ) : null}
             <NativeButton size="sm" disabled={busy !== null} onClick={discardPreview}>Discard preview</NativeButton>
-            <span className="pw-muted" id="pw-config-restore-note">Restoring the prior version isn't available from this service yet; only the prior generation is reported.</span>
+            <span className="pw-muted">
+              {view.previous
+                ? "Restore is Person-only and local-only; confirmation names the snapshot time; a stale generation returns 409 config_conflict and writes nothing."
+                : "No snapshot matches this profile generation; a snapshot from an older generation is dropped when the file changes outside Orbyn."}
+            </span>
           </div>
           <Callout title="Recover the prior version" tone="warn">
             <p>
-              A refused write leaves the profile as it was. The service reports the prior generation after a successful write, but it does
-              not keep a snapshot to restore yet, so restoring is not offered here and never runs automatically.
+              A refused write leaves the profile as it was. A successful write or reset captures one private snapshot of the exact replaced
+              bytes for 7 days, and Restore previous version is enabled when that snapshot matches the current profile generation. Restore
+              re-reads the profile first, refuses a stale generation with 409 config_conflict, validates the snapshot and writes atomically;
+              it is Person-only and local-only, asks for confirmation naming the snapshot time, and never runs automatically. A snapshot for an
+              older generation is dropped when the file changes outside Orbyn.
             </p>
           </Callout>
         </>
@@ -525,27 +552,24 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
         </div>
       ) : null}
 
-      <Callout
-        title="Write rules for a supported profile"
-        tone="warn"
-        actions={<>
-          <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
-          <NativeButton size="sm" onClick={onOpenShared}>Shared readiness record</NativeButton>
-        </>}
-      >
-        <p>
-          Re-read before writing. Detect conflicts and show both versions. Preserve comments and unknown fields. Validate. Write
-          atomically. Recover the prior version on failure. No silent global edits. When editing is unsupported, offer Open native
-          configuration instead and leave the file to the provider.
-        </p>
-      </Callout>
-      <Callout title="If the file changes on disk">
-        <p>
-          The Config tab reads the effective values and their generation before a preview, and a write sends that generation back. If the
-          file changed meanwhile the service refuses the write with a 409 config_conflict, writes nothing and names both generations; the
-          conflict state keeps your preview beside the disk values. Orbyn never overwrites a changed profile silently.
-        </p>
-      </Callout>
+      {supported && editing && !conflict && view.previous ? (
+        <>
+          <h3 className="pw-h">Previous version</h3>
+          <PreviousVersionBox previous={view.previous} busy={busy !== null} onRestore={() => setConfirmRestore(view.previous ?? null)} />
+        </>
+      ) : null}
+
+      <ConfigRulesCallouts onOpenStates={onOpenStates} onOpenShared={onOpenShared} />
+
+      {confirmRestore ? (
+        <RestoreConfirmDialog
+          previous={confirmRestore}
+          fileLabel={fileLabel}
+          expectedGeneration={view.generation ?? confirmRestore.generation}
+          onConfirm={async () => { await runRestore(confirmRestore); }}
+          onClose={() => setConfirmRestore(null)}
+        />
+      ) : null}
 
       {confirmReset ? (
         <ConfirmDialog

@@ -4,7 +4,7 @@ import type { Thread } from "../../../api/types";
 import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
-import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
+import { BotFace, DEFAULT_BOT_FACE_STYLE, useCrewFlag, useCrewProfiles } from "../../crew";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -93,7 +93,7 @@ export function ThreadDelegationCard({
       <div className="crew-delhead">
         <button type="button" className="crew-disclosure" aria-expanded={expanded} aria-controls={id}
           aria-label={headline + " · " + label} onClick={() => setExpanded(!expanded)}>
-          <BotFace role={botFaceRoleOf(primary.role, primary.bot_id)} state={botFaceStateOf(primary)}
+          <BotFace role={botFaceRoleOf(primary.role, primary.bot_id)} faceStyle={primary.face_style ?? DEFAULT_BOT_FACE_STYLE} state={botFaceStateOf(primary)}
             size={28} halo phaseSeed={primary.bot_id} animated={animated && !expanded} activity={action?.kind}
             reaction={sessionReactions[primary.bot_id]} />
           <span className="crew-delhead-title">{headline}</span>
@@ -147,7 +147,7 @@ export function ThreadDelegationCard({
               data-bot-strip-id={bot.bot_id}
               onClick={() => onSelectBot(bot.bot_id)}
             >
-              <BotFace role={role} state={state} size={28} halo phaseSeed={bot.bot_id}
+              <BotFace role={role} faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE} state={state} size={28} halo phaseSeed={bot.bot_id}
                 reaction={gesture} activity={active?.kind}
                 animated={animated && (Boolean(gesture) || (selectedBotId ?? primary.bot_id) === bot.bot_id)} />
               <span className="crew-delrow-name">{bot.bot_name}</span>

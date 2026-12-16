@@ -1,4 +1,5 @@
 import { canonicalFileTab } from "./fileTab";
+import type { BotFaceStyle } from "../../../generated/BotFaceStyle";
 import { recentPages } from "../../../lib/historyUrl";
 import { readJson, writeJson } from "../../../lib/storage";
 import {
@@ -88,6 +89,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   crewNotificationTriggers: state.crewNotificationTriggers,
   botAnimations: state.botAnimations,
   botAnimMode: state.botAnimMode,
+  botFaceStyle: state.botFaceStyle,
   confirmUnpin: state.confirmUnpin,
   confirmArchive: state.confirmArchive,
   confirmDelete: state.confirmDelete,
@@ -212,6 +214,20 @@ const CREW_TRIGGER_KEYS: readonly (keyof CrewNotificationTriggers)[] = [
   "dailyDigest",
 ];
 
+const VALID_BOT_FACE_STYLES: ReadonlySet<BotFaceStyle> = new Set([
+  "mochi",
+  "baby_boss",
+  "peek_a_boo",
+  "cap_baby",
+  "coffee_hoodie",
+  "doodle",
+  "pixel",
+  "ahoge",
+]);
+
+const isBotFaceStyle = (value: unknown): value is BotFaceStyle =>
+  typeof value === "string" && VALID_BOT_FACE_STYLES.has(value as BotFaceStyle);
+
 /** Per-trigger Crew notification switches: any missing or non-boolean key falls back to true. */
 function cleanCrewNotificationTriggers(value: unknown): CrewNotificationTriggers {
   const raw = isPlainObject(value) ? value : {};
@@ -292,6 +308,7 @@ export function savedPrefs(): Partial<Prefs> {
       saved.botAnimMode === "expressive" || saved.botAnimMode === "off"
         ? saved.botAnimMode
         : "subtle",
+    botFaceStyle: isBotFaceStyle(saved.botFaceStyle) ? saved.botFaceStyle : defaults.botFaceStyle,
   };
 }
 

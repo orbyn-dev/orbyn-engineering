@@ -96,58 +96,6 @@ pub fn shadow_home_dir(data_dir: &Path, instance_id: &str) -> PathBuf {
     data_dir.join("codex-homes").join(instance_id)
 }
 
-pub(super) async fn probe_login(
-    program: &str,
-    shadow: Option<&Path>,
-    parse: fn(i32, &str) -> orbyn_contracts::AuthState,
-) -> (orbyn_contracts::AuthState, Option<String>) {
-    use crate::agents::engines::probe::read_login;
-    use std::process::Stdio;
-    use tokio::io::AsyncReadExt;
-
-    let Some(shadow) = shadow else {
-        return read_login(program, &["login", "status"], parse, |_| None).await;
-    };
-
-    let read = async {
-        materialize_shadow_home(&resolve_shared_codex_home(), shadow).ok()?;
-        let resolved = crate::host::process::resolve(program)?;
-        let mut cmd = tokio::process::Command::new(&resolved.program);
-        cmd.args(&resolved.prefix)
-            .args(["login", "status"])
-            .current_dir(std::env::temp_dir())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        crate::host::child_env::for_engine(cmd.as_std_mut());
-        let mut child = cmd.env("CODEX_HOME", shadow).spawn().ok()?;
-        let (stdout, stderr) = (child.stdout.take()?, child.stderr.take()?);
-        const CAP: u64 = 256 * 1024;
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let (mut out_r, mut err_r) = (stdout.take(CAP), stderr.take(CAP));
-        let (r1, r2) = tokio::join!(out_r.read_to_end(&mut out), err_r.read_to_end(&mut err));
-        r1.ok()?;
-        r2.ok()?;
-        let status = match child.try_wait().ok()? {
-            Some(s) => s,
-            None if out.len() as u64 >= CAP || err.len() as u64 >= CAP => {
-                let _ = child.start_kill();
-                child.wait().await.ok()?
-            }
-            None => child.wait().await.ok()?,
-        };
-        let (out, err) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
-        Some(parse(status.code().unwrap_or(-1), &format!("{out}{err}")))
-    };
-    let auth = tokio::time::timeout(std::time::Duration::from_secs(10), read)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(orbyn_contracts::AuthState::Unknown);
-    (auth, None)
-}
-
 pub fn codex_home_launch_args(shadow: &Path) -> Vec<OsString> {
     let src = shadow.join(".tmp/bundled-marketplaces").join(BUNDLED);
     let quoted = serde_json::to_string(&src.to_string_lossy().into_owned())

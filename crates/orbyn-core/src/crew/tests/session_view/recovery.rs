@@ -14,6 +14,8 @@ use crate::crew::tests::support::harness::{Turn, World, brief, key};
 
 fn bot(id: &str, name: &str, role: CrewBotRole, provider: &str) -> CrewBotConfig {
     CrewBotConfig {
+        skill_profile: None,
+        face_style: Default::default(),
         id: id.to_owned(),
         name: name.to_owned(),
         role,

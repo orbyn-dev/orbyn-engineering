@@ -165,6 +165,25 @@ pub struct ProviderConfigView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub notes: Vec<String>,
+    /// Metadata of the profile version Orbyn replaced on its last successful write or
+    /// reset, while that version is still kept and restorable. Bytes are never returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<ConfigPreviousVersion>,
+}
+}
+
+wire! {
+/// Metadata of the profile version Orbyn replaced on its last successful write or reset.
+/// The prior bytes stay in Orbyn's private data folder and are never returned by a read.
+pub struct ConfigPreviousVersion {
+    /// The generation of the file Orbyn wrote from this prior version (the current file
+    /// generation a restore must present).
+    pub generation: String,
+    /// When that prior version was replaced, as an RFC 3339 UTC time.
+    pub written_at: String,
+    /// Content hash of the prior profile bytes.
+    pub sha256: String,
 }
 }
 
@@ -233,6 +252,14 @@ wire! {
 /// Remove every managed key from a supported profile, returning it to Orbyn-only or provider
 /// defaults. Other keys, tables and comments stay untouched.
 pub struct ProviderConfigResetRequest {
+    pub expected_generation: String,
+}
+}
+
+wire! {
+/// Restore the profile version Orbyn replaced on its last write or reset. Requires the
+/// current generation; a changed file is `config_conflict` and nothing is written.
+pub struct ProviderConfigRestoreRequest {
     pub expected_generation: String,
 }
 }

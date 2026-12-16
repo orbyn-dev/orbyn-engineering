@@ -23,6 +23,7 @@ const go = (hash: string) => {
   window.location.hash = hash;
 };
 
+const renderSettings = (page: string) => { go(`#/settings/${page}`); return render(<App />); };
 describe("App against the mock API", () => {
   it("opens on the draft, with approvals shown as thread status", async () => {
     render(<App />);
@@ -296,8 +297,7 @@ describe("App against the mock API", () => {
     it("checks from Settings without applying anything", async () => {
       mock.patchUpdates({ app: { ...mock.updates.app, latest: null, phase: "idle", can_apply: false } });
       const user = userEvent.setup();
-      go("#/settings/maintenance");
-      render(<App />);
+      renderSettings("maintenance");
       const before = mock.updates.checked_at;
       await user.click(await screen.findByRole("button", { name: "Check for updates" }));
       await waitFor(() => expect(mock.updates.checked_at).not.toBe(before));
@@ -314,8 +314,7 @@ describe("App against the mock API", () => {
         library: { ...mock.updates.library, behind: 0, incoming: [] },
         app: { ...mock.updates.app, unconfigured: true },
       });
-      go("#/settings/maintenance");
-      render(<App />);
+      renderSettings("maintenance");
       expect(await screen.findByText("Updates aren't set up for this build.")).toBeVisible();
       expect(screen.queryByRole("button", { name: /^Updates available/ })).toBeNull();
     });
@@ -364,8 +363,7 @@ describe("App against the mock API", () => {
 
     it("says when updates aren't set up for this build", async () => {
       mock.patchUpdates({ app: { ...mock.updates.app, latest: null, unconfigured: true } });
-      go("#/settings/maintenance");
-      render(<App />);
+      renderSettings("maintenance");
       expect(await screen.findByText("Updates aren't set up for this build.")).toBeInTheDocument();
     });
 
@@ -555,8 +553,7 @@ describe("App against the mock API", () => {
 
   it("adopts another library from Settings", async () => {
     const user = userEvent.setup();
-    go("#/settings/maintenance");
-    render(<App />);
+    renderSettings("maintenance");
     await screen.findByRole("button", { name: "Review update" });
     const advanced = await screen.findAllByText("Advanced");
     await user.click(advanced.at(-1)!);
@@ -568,8 +565,7 @@ describe("App against the mock API", () => {
   it("reviews incoming commits before updating the library", async () => {
     for (const thread of mock.threads) thread.active_run = null;
     const user = userEvent.setup();
-    go("#/settings/maintenance");
-    render(<App />);
+    renderSettings("maintenance");
     await user.click(await screen.findByRole("button", { name: "Review update" }));
     const dialog = await screen.findByRole("dialog", { name: "Update the library?" });
     expect(within(dialog).getByText("Add statechart review guidance")).toBeInTheDocument();
@@ -579,8 +575,7 @@ describe("App against the mock API", () => {
   });
 
   it("disables library updates while runs are active", async () => {
-    go("#/settings/maintenance");
-    render(<App />);
+    renderSettings("maintenance");
     expect(await screen.findByText(/runs are active/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
   });
@@ -589,8 +584,7 @@ describe("App against the mock API", () => {
     mock.patchWorkspace({
       library: { ...mock.workspace.library!, dirty: true, dirty_files: ["skills/a.md"] },
     });
-    go("#/settings/maintenance");
-    render(<App />);
+    renderSettings("maintenance");
     expect(await screen.findByText(/local changes/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Roll back" })).toBeDisabled();
@@ -598,8 +592,7 @@ describe("App against the mock API", () => {
 
   it("keeps a failed unregister visible and retries without offering file deletion", async () => {
     const user = userEvent.setup();
-    go("#/settings/projects?project=mock%3Ap-site");
-    render(<App />);
+    renderSettings("projects?project=mock%3Ap-site");
     await user.click(await screen.findByRole("button", { name: "Remove…" }));
     const dialog = await screen.findByRole("dialog", { name: /Remove.*marketing-site/ });
     expect(within(dialog).getByText("Orbyn stops tracking this project. Files on disk are not touched.")).toBeInTheDocument();
@@ -711,8 +704,7 @@ describe("App against the mock API", () => {
   it("recovers an Engines failure with retry", async () => {
     mock.fail("/api/engines", 1);
     const user = userEvent.setup();
-    go("#/settings/providers");
-    render(<App />);
+    renderSettings("providers");
     const failure = await screen.findByText("Couldn't load providers");
     const notice = failure.closest<HTMLElement>('[role="alert"]');
     if (!notice) throw new Error("Expected an actionable provider error");
@@ -722,8 +714,7 @@ describe("App against the mock API", () => {
 
   it("confirms an engine update and refuses during an active run", async () => {
     const user = userEvent.setup();
-    go("#/settings/providers");
-    render(<App />);
+    renderSettings("providers");
     await user.click(await screen.findByRole("button", { name: "Claude Code" }));
     await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
     const dialog = await screen.findByRole("dialog", { name: "Update Claude Code?" });
@@ -735,17 +726,13 @@ describe("App against the mock API", () => {
 
   it("keeps native sign-in separate from the explicit Codex API key choice", async () => {
     const user = userEvent.setup();
-    go("#/settings/providers");
-    render(<App />);
+    renderSettings("providers");
     await user.click(await screen.findByRole("button", { name: "Codex" }));
     await screen.findByRole("heading", { name: "Codex" });
     await user.click(await screen.findByRole("tab", { name: "Connections" }));
-    // The engine's own login stays the default path: the CLI sign-in command is still shown.
     expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Use device code" })).toBeInTheDocument();
-    // An API key is an explicit, labelled choice with its own explanation, empty until typed,
-    // and "Save API key" stays disabled so opening the page never captures or submits a secret.
     expect(screen.getByText("API key sign-in")).toBeInTheDocument();
     const apiKey = screen.getByLabelText("OpenAI API key");
     expect(apiKey).toHaveValue("");
@@ -756,10 +743,7 @@ describe("App against the mock API", () => {
 
   it("keeps Settings open and returns focus when Escape leaves a provider sub-view", async () => {
     const user = userEvent.setup();
-    go("#/settings/providers");
-    render(<App />);
-    // Add provider: keyboard activation moves focus to its first field; Escape returns to the
-    // trigger and leaves Settings open instead of closing to the home composer.
+    renderSettings("providers");
     const add = await screen.findByRole("button", { name: "Add provider" });
     add.focus();
     await user.keyboard("{Enter}");
@@ -768,8 +752,6 @@ describe("App against the mock API", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus());
     expect(window.location.hash).toBe("#/settings/providers");
-
-    // A provider row: its detail heading takes focus; Escape returns to the row trigger.
     const codex = await screen.findByRole("button", { name: "Codex" });
     codex.focus();
     await user.keyboard("{Enter}");
@@ -778,6 +760,26 @@ describe("App against the mock API", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Codex" })).toHaveFocus());
     expect(window.location.hash).toBe("#/settings/providers");
+  });
+
+  it("keeps Codex terminal login separate from optional API key sign-in", async () => {
+    const user = userEvent.setup();
+    renderSettings("providers");
+    await user.click(await screen.findByRole("button", { name: "Codex" }));
+    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    const copy = screen.getByRole("button", { name: "Copy sign-in command" });
+    expect(copy).toBeEnabled();
+    const login = copy.closest(".pw-row-actions");
+    expect(login).toHaveTextContent("codex login");
+    expect(login?.querySelector('input[type="password"]')).toBeNull();
+    expect(login?.textContent).not.toMatch(/api key|paste your token/i);
+    const key = screen.getByLabelText("OpenAI API key");
+    expect(Array.from(document.querySelectorAll('input[type="password"]'))).toEqual([key]);
+    expect(key).toHaveValue("");
+    expect(key).not.toBeRequired();
+    expect(key).toHaveAttribute("autocomplete", "off");
+    expect(screen.getByRole("button", { name: "Save API key" })).toBeDisabled();
+    expect(document.body.textContent).not.toMatch(/paste your token/i);
   });
 
   it("shows the thread activity surface with real data only", async () => {
@@ -1024,8 +1026,7 @@ describe("App against the mock API", () => {
   });
 
   it("sets the panel animation duration from Appearance", async () => {
-    go("#/settings/appearance");
-    render(<App />);
+    renderSettings("appearance");
     const slider = await screen.findByRole("spinbutton", { name: /Panel animations/ });
     expect(slider).toHaveValue(300);
     fireEvent.change(slider, { target: { value: "240" } });
@@ -1034,8 +1035,7 @@ describe("App against the mock API", () => {
 
   it("switches and remembers the theme", async () => {
     const user = userEvent.setup();
-    go("#/settings/appearance");
-    render(<App />);
+    renderSettings("appearance");
     const theme = await screen.findByRole("radiogroup", { name: "Theme" });
     expect(within(theme).getByRole("radio", { name: "Dark" })).toBeChecked();
     await user.click(within(theme).getByRole("radio", { name: "Light" }));
@@ -1050,8 +1050,7 @@ describe("App against the mock API", () => {
   });
 
   it("keeps the page behind settings mounted but hidden", async () => {
-    go("#/settings/appearance");
-    const { container } = render(<App />);
+    const { container } = renderSettings("appearance");
     await screen.findByRole("region", { name: "Settings" });
     const behind = container.querySelector(".main-view");
     expect(behind).not.toBeNull();

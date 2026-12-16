@@ -914,7 +914,7 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
                 || (end("/orbyn-core/src/app/crew_runtime.rs")
                     && (has("crew::backtest::Slot") || line.starts_with("backtest:")))
                 || (end("/crew/ops/changes.rs") && has(&format!("/api/crew/{word}/")))
-                || (end("/routes/crew/guards.rs")
+                || ((end("/routes/crew/guards.rs") || name.contains("/routes/crew/guards/"))
                     && (has(&format!("/api/crew/{word}/"))
                         || has(&format!("crew_{word}::"))
                         || has(&format!("core crew_{word}_"))))
