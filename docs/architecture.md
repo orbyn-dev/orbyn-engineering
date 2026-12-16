@@ -700,6 +700,21 @@ is silently substituted. A sync preflight that cannot wait on the engine validat
 on-demand answer; for an OpenCode model beyond the probe cap that has not been probed yet, the
 effort is deferred to the turn's ACP session, which rejects an unsupported value, rather than
 being denied as unavailable.
+OpenCode compaction events (`session.compaction.started`/`delta`/`ended`/`failed`) become
+the same `context.compacting` / `context.compacted` / `context.compaction_failed` custom
+events Explain reads: `reason` becomes `trigger` (`auto`/`manual`), `ended.text` (or the
+streamed delta as a fallback preview) becomes `summary`, and `failed.error.message` becomes
+the failure message (provider text only, never the response body, bounded to 2,048 chars).
+A failed attempt never completes a checkpoint and a started-only
+attempt never invents one; ended/failed without a start still produce a standalone row.
+OpenCode reports no covered-history counts, so `coveredItems`/`coveredTokens` and
+before/after tokens are absent (the row says "Not reported by this provider"). The
+compaction call's own `model`, `cost` and `tokens` are carried only as
+`summarizationModel`, `summarizationCostUsd` and `summarizationTokens` (`input`, `output`,
+`reasoning`, `cacheRead`, `cacheWrite`, each only when the event supplies it): these are
+summarization-call usage, never covered-history or before/after counts, and the untyped
+`native` bag is ignored. The engine host already forwards these raw events with their
+`sessionID` and data intact.
 OpenCode and Codex are the providers with a native endpoint override; for every other provider
 `server_url` remains a declared binding endpoint only. An endpoint written only
 inside environment variables is not detected as an endpoint change.
