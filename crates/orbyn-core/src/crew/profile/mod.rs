@@ -10,6 +10,7 @@ mod prober;
 mod readiness;
 mod reviewer;
 pub mod selection;
+mod selection_service;
 mod store;
 mod validation;
 

@@ -332,6 +332,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew write behind local_only: the person triggers SetupProber to propose a project's Crew profile",
     ),
     (
+        "PUT",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "Crew write behind local_only: saves one bot's version 2 model/effort/option selection after validation against the provider's live list and mirrors the legacy fields",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+        "Crew write behind local_only: clears one bot's version 2 selection record so its legacy fields resolve again",
+    ),
+    (
         "POST",
         "/api/crew/threads/{id}/channel/post",
         "Crew write behind local_only: the person posts and routes a message through a Chief of Staff thread channel",

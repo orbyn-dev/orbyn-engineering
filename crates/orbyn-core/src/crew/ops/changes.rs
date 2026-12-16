@@ -114,6 +114,14 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
+    (
+        "PUT",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
     ("POST", "/api/crew/threads/{id}/channel/post"),
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/messages"),
@@ -213,6 +221,10 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/projects/{id}/futures/{experiment}"),
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/profile"),
+    (
+        "GET",
+        "/api/crew/projects/{project_id}/bots/{bot_id}/selection",
+    ),
     ("GET", "/api/crew/threads/{id}/bots"),
     ("GET", "/api/crew/threads/{id}/bots/{bot_id}/messages"),
     ("GET", "/api/crew/threads/{id}/channel/stream"),

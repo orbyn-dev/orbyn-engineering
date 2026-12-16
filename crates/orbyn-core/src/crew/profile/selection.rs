@@ -7,7 +7,9 @@ use orbyn_contracts::{
     SELECTION_RECORD_VERSION, SelectionRecord, SelectionValue,
 };
 
+use crate::agents::selection as picked;
 use crate::app::Core;
+use crate::crew::profile::models::is_authoritative_catalog;
 use crate::error::Result;
 
 /// The legacy six-label display value for a Crew effort.
@@ -179,9 +181,12 @@ pub struct ResolvedBotSelection {
     pub effort: Option<String>,
     /// The legacy label could not be matched uniquely: ask for a replacement before sending.
     pub ambiguous: bool,
+    /// True when the effective selection came from a stored version 2 record; false when the
+    /// legacy provider/model/effort fields supplied it.
+    pub from_stored: bool,
 }
 
-fn no_catalog(engine: &str) -> EngineModels {
+pub(super) fn no_catalog(engine: &str) -> EngineModels {
     EngineModels {
         engine: engine.to_owned(),
         source: "none".to_owned(),
@@ -199,17 +204,34 @@ fn no_catalog(engine: &str) -> EngineModels {
 
 /// True when the legacy fields still describe the same choice as the stored record. A rollback or
 /// an older writer that edits only the legacy fields makes this false, so the legacy fields win.
+///
+/// The six legacy labels cannot name every engine value: Off, Minimal and a named variant have no
+/// legacy label. A stored record whose effort is not one of those labels therefore treats a
+/// legacy `Default` field (with no unmatched label) as the placeholder it wrote beside the record,
+/// while a legacy edit to any of the six labels still wins. A record whose effort is one of the six
+/// labels never matches a legacy `Default` edit, so resetting an effort to Default still wins.
 fn legacy_agrees(
     bot: &CrewBotConfig,
     record: &SelectionRecord,
     migrated: &SelectionRecord,
 ) -> bool {
-    record.version >= SELECTION_RECORD_VERSION
-        && provider_wire_id(&record.provider) == provider_wire_id(&bot.provider)
-        && record.model.trim() == bot.model.trim()
-        && record.effort.as_ref().map(|value| value.id.as_str())
-            == migrated.effort.as_ref().map(|value| value.id.as_str())
-        && record.legacy_original == migrated.legacy_original
+    if record.version < SELECTION_RECORD_VERSION
+        || provider_wire_id(&record.provider) != provider_wire_id(&bot.provider)
+        || record.model.trim() != bot.model.trim()
+    {
+        return false;
+    }
+    if record.effort == migrated.effort && record.legacy_original == migrated.legacy_original {
+        return true;
+    }
+    bot.effort == BotEffort::Default
+        && record.legacy_original.is_none()
+        && migrated.legacy_original.is_none()
+        && migrated.effort.is_none()
+        && record
+            .effort
+            .as_ref()
+            .is_none_or(|value| legacy_of_option_id(&value.id).is_none())
 }
 
 /// Resolve one Crew bot's selection. A stored version 2 record is used when the legacy
@@ -228,19 +250,35 @@ pub fn resolve_bot_selection(
         bot.effort,
         catalog.unwrap_or(&fallback),
     );
-    let record = match stored {
-        Some(record) if legacy_agrees(bot, record, &migrated) => record.clone(),
-        _ => migrated,
+    let (mut record, from_stored) = match stored {
+        Some(record) if legacy_agrees(bot, record, &migrated) => (record.clone(), true),
+        _ => (migrated, false),
     };
+    let mut ambiguous = record.legacy_original.is_some();
+    // A stored effort that the engine's own list no longer offers must not be sent or dropped
+    // silently: keep the record visible and ask for a replacement.
+    if from_stored
+        && !ambiguous
+        && let Some(effort) = record.effort.as_ref()
+        && let Some(catalog) = catalog.filter(|catalog| is_authoritative_catalog(catalog))
+        && !effort_offered(catalog, &record.model, &effort.id)
+    {
+        record.legacy_original = Some(effort.label.clone().unwrap_or_else(|| effort.id.clone()));
+        ambiguous = true;
+    }
     let model =
         crate::agents::selection::explicit_model(Some(record.model.as_str())).map(str::to_owned);
-    let effort = record.effort.as_ref().map(|value| value.id.clone());
-    let ambiguous = record.legacy_original.is_some();
+    let effort = if ambiguous {
+        None
+    } else {
+        record.effort.as_ref().map(|value| value.id.clone())
+    };
     ResolvedBotSelection {
         record,
         model,
         effort,
         ambiguous,
+        from_stored,
     }
 }
 
@@ -299,6 +337,36 @@ impl Core {
             catalog.as_ref(),
         ))
     }
+}
+
+/// The effort option for one model, falling back to an engine-wide option.
+pub(super) fn option_for<'a>(
+    model: &'a ModelInfo,
+    catalog: &'a EngineModels,
+    id: &str,
+) -> Option<&'a ModelOption> {
+    model
+        .options
+        .iter()
+        .find(|option| option.id == id)
+        .or_else(|| catalog.options.iter().find(|option| option.id == id))
+}
+
+/// Whether an authoritative catalog still offers this effort id for the record's model.
+fn effort_offered(catalog: &EngineModels, model: &str, effort: &str) -> bool {
+    let chosen = match picked::explicit_model(Some(model)) {
+        Some(id) => match catalog.models.iter().find(|candidate| candidate.id == id) {
+            Some(chosen) => chosen,
+            // A stale model is reported by the run path as a model swap, not as an effort issue.
+            None => return true,
+        },
+        None => match catalog.models.iter().find(|candidate| candidate.is_default) {
+            Some(chosen) => chosen,
+            None => return true,
+        },
+    };
+    option_for(chosen, catalog, picked::EFFORT)
+        .is_some_and(|option| option.values.iter().any(|value| value.id == effort))
 }
 
 #[cfg(test)]
