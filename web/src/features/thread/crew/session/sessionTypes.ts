@@ -86,17 +86,8 @@ export function sessionMonitoringOf(value: unknown): SessionMonitoringRecord[] {
 }
 
 
-/** Local mirror of W5's SessionPlanRecovery until the generated SessionPlanRecovery/SessionWorker land. */
-export interface SessionPlanRecovery {
-  state: "awaiting" | "restored" | "unavailable";
-  episode: string;
-  requested_at?: string | null;
-  restored_at?: string | null;
-  item_count?: number | null;
-  unfinished?: number | null;
-  plan_digest?: string | null;
-  note: string;
-}
+import type { SessionPlanRecovery } from "../../../../generated/SessionPlanRecovery";
+export type { SessionPlanRecovery };
 
 /**
  * Reads the optional F5 worker plan-restore state defensively. Malformed rows are dropped rather

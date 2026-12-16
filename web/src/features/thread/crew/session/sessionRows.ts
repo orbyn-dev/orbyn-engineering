@@ -121,7 +121,7 @@ export function buildWorkerRows(
       verifiedResult: worker.verified_result ?? null,
       candidateRevision: worker.candidate_revision?.trim() || null,
       checkpoint: sessionCheckpointOf(worker.checkpoint) ?? sessionCheckpointOf(attempt?.attempt.checkpoint),
-      planRecovery: sessionPlanRecoveryOf(worker as { plan_recovery?: unknown }),
+      planRecovery: sessionPlanRecoveryOf(worker),
     };
   });
 }

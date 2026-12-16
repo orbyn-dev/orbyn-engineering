@@ -253,7 +253,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     { text: "Run the project check", status: "pending" },
   ];
   const runningPlan: SessionPlanItem[] = thread.id === "t-done" && runningTask?.id === "trace-replay" ? eventLogPlan(2) : workerPlan;
-  const rawWorkers: Array<SessionWorker & { plan_recovery?: unknown }> = [];
+  const rawWorkers: SessionWorker[] = [];
   if (runningAttempt && runningTask) {
     const checkpoint = thread.id === "t-approval" ? checkpointAcknowledged : thread.id === "t-tools-live" ? checkpointRequested : undefined;
     rawWorkers.push({
