@@ -1,6 +1,6 @@
-import { engineEndpoints } from "./endpoints/engines";
-import { projectEndpoints } from "./endpoints/projects";
-import { threadEndpoints } from "./endpoints/threads";
+import { engineEndpoints } from "./endpoints/engines.ts";
+import { projectEndpoints } from "./endpoints/projects.ts";
+import { threadEndpoints } from "./endpoints/threads.ts";
 import type { JsonValue } from "./types";
 
 export {
@@ -13,7 +13,7 @@ export {
   setSlowRequestHandler,
   setUnauthorizedHandler,
   type RequestOptions,
-} from "./endpoints/transport";
+} from "./endpoints/transport.ts";
 
 export const api = {
   ...threadEndpoints,

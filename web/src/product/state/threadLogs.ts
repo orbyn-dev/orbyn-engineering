@@ -51,6 +51,54 @@ const touchesFiles = (event: WireThreadEvent) =>
 const refusedSteer = (event: WireThreadEvent) =>
   event.event.type === "CUSTOM" && event.event.name === "steer.failed";
 
+/** Maximum number of inactive thread logs kept in memory; active/watched threads are never evicted. */
+export const MAX_CACHED_THREADS = 12;
+
+/** Active stream reference counts per thread (from `useThreadStream` and `warmThread`). */
+const activeStreams = new Map<string, number>();
+
+/** Insertion-ordered recency set (oldest first, most recently used last). */
+const logRecency = new Set<string>();
+
+function touchRecency(threadId: string): void {
+  logRecency.delete(threadId);
+  logRecency.add(threadId);
+}
+
+function isThreadActive(threadId: string): boolean {
+  return (activeStreams.get(threadId) ?? 0) > 0;
+}
+
+function evictInactiveLogs(
+  logs: Record<string, ThreadLog>,
+  pinnedThreadId: string,
+): Record<string, ThreadLog> {
+  const keys = Object.keys(logs);
+  if (keys.length <= MAX_CACHED_THREADS) return logs;
+  let excess = keys.length - MAX_CACHED_THREADS;
+  for (const id of logRecency) {
+    if (excess <= 0) break;
+    if (!(id in logs)) {
+      logRecency.delete(id);
+      continue;
+    }
+    if (id === pinnedThreadId || isThreadActive(id)) continue;
+    delete logs[id];
+    logRecency.delete(id);
+    excess -= 1;
+  }
+  if (excess > 0) {
+    for (const id of keys) {
+      if (excess <= 0) break;
+      if (!(id in logs) || id === pinnedThreadId || isThreadActive(id)) continue;
+      delete logs[id];
+      logRecency.delete(id);
+      excess -= 1;
+    }
+  }
+  return logs;
+}
+
 export const useThreadLogs = create<ThreadLogState>((set, get) => ({
   logs: {},
   streams: {},
@@ -58,6 +106,7 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
   diffVersion: {},
   queueVersion: {},
   ingest(threadId, events) {
+    touchRecency(threadId);
     const log = get().logs[threadId] ?? emptyLog;
     const workspace = useWorkspace.getState();
     const thread = workspace.threads[threadId];
@@ -67,7 +116,7 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
     const previousSeq = log.lastSeq;
     const fresh = events.filter((event) => event.seq > previousSeq);
     set((state) => ({
-      logs: { ...state.logs, [threadId]: next },
+      logs: evictInactiveLogs({ ...state.logs, [threadId]: next }, threadId),
       diffVersion: fresh.some(touchesFiles)
         ? { ...state.diffVersion, [threadId]: (state.diffVersion[threadId] ?? 0) + 1 }
         : state.diffVersion,
@@ -92,6 +141,7 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
     }));
   },
   forget(threadId) {
+    logRecency.delete(threadId);
     set((state) => {
       const logs = { ...state.logs };
       delete logs[threadId];
@@ -113,6 +163,8 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
 
 /** Follows one thread's log into the store: the held log resumes by seq. */
 function followLog(threadId: string): () => void {
+  touchRecency(threadId);
+  activeStreams.set(threadId, (activeStreams.get(threadId) ?? 0) + 1);
   const reconcile = async () => {
     const workspace = useWorkspace.getState();
     await Promise.all([
@@ -120,7 +172,7 @@ function followLog(threadId: string): () => void {
       workspace.refreshApprovals(),
     ]);
   };
-  return followThread(threadId, {
+  const stop = followThread(threadId, {
     lastSeq: () => useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0,
     onEvents: (events) => useThreadLogs.getState().ingest(threadId, events),
     onResync: () => {
@@ -130,6 +182,15 @@ function followLog(threadId: string): () => void {
     onReconnect: reconcile,
     onStatus: (status, failure) => useThreadLogs.getState().setStream(threadId, status, failure),
   });
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    const count = activeStreams.get(threadId) ?? 0;
+    if (count <= 1) activeStreams.delete(threadId);
+    else activeStreams.set(threadId, count - 1);
+    stop();
+  };
 }
 
 /**
@@ -141,20 +202,22 @@ function followLog(threadId: string): () => void {
 export function useThreadStream(threadId: string, activeRunId?: string | null): void {
   useEffect(() => followLog(threadId), [threadId]);
   const stream = useThreadLogs((state) => state.streams[threadId]?.status);
-  const log = useThreadLogs((state) => state.logs[threadId]);
-  const nudged = useRef(new Set<string>());
+  const runs = useThreadLogs((state) => state.logs[threadId]?.runs);
+  const nudged = useRef<string | null>(null);
   useEffect(() => {
-    if (activeRunId !== null || stream !== "live" || !log) return;
-    const openRuns = Object.entries(log.runs)
+    // A failed subscribe or dropped connection starts a new replay window once live again.
+    if (activeRunId !== null || stream !== "live" || !runs) { nudged.current = null; return; }
+    const openRuns = Object.entries(runs)
       .filter(([, span]) => span.endedAt === null)
       .map(([runId]) => runId)
       .sort();
-    if (openRuns.length === 0) return;
-    const key = `${threadId}:${openRuns.join(",")}:${log.lastSeq}`;
-    if (nudged.current.has(key)) return;
-    nudged.current.add(key);
+    if (openRuns.length === 0) { nudged.current = null; return; }
+    // A chunk advances lastSeq but does not start another catch-up for the same open runs.
+    const key = JSON.stringify([threadId, openRuns]);
+    if (nudged.current === key) return;
+    nudged.current = key;
     resubscribeTopic(`thread:${threadId}`);
-  }, [threadId, activeRunId, stream, log]);
+  }, [threadId, activeRunId, stream, runs]);
 }
 
 /** How long a read started ahead of a click waits for the thread to open before it lets go. */

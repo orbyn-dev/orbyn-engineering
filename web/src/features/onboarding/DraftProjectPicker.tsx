@@ -1,5 +1,5 @@
 import { FolderPlus } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Project } from "../../api/types";
 import { ProjectBadge } from "../../product/ui/badges";
 import { usePopover } from "../../ui/usePopover";
@@ -23,6 +23,7 @@ export function DraftProjectPicker({
   onAdd(): void;
   onClose(): void;
 }) {
+  const listId = useId();
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -33,9 +34,13 @@ export function DraftProjectPicker({
 
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return needle ? projects.filter((project) => project.name.toLowerCase().includes(needle)) : [...projects];
+    return needle ? projects.filter((project) => project.name.toLowerCase().includes(needle) || project.path.toLowerCase().includes(needle)) : [...projects];
   }, [projects, query]);
   const count = matches.length + 1;
+  const active = Math.min(at, matches.length);
+  useLayoutEffect(() => {
+    document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [active, listId]);
   const choose = (index: number) => {
     const project = matches[index];
     if (!project) {
@@ -61,45 +66,56 @@ export function DraftProjectPicker({
       <input
         ref={input}
         aria-label="Search projects"
-        placeholder="Search projects..."
+        aria-controls={listId}
+        aria-activedescendant={`${listId}-${active}`}
+        aria-autocomplete="list"
+        placeholder="Search by name or path"
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
           setAt(0);
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
-            setAt((at + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
+            setAt((active + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
           } else if (event.key === "Enter") {
             event.preventDefault();
-            choose(at);
+            choose(active);
           }
         }}
       />
       {matches.length === 0 ? <p className="filter-empty">No matching projects.</p> : null}
-      <div role="listbox" aria-label="Projects">
+      <div id={listId} role="listbox" aria-label="Projects">
         {matches.map((project, index) => (
           <div
             key={project.id}
+            id={`${listId}-${index}`}
+            aria-label={project.name}
+            aria-description={project.path}
             role="option"
             aria-selected={project.id === current}
             className="filter-item"
-            data-active={index === at || undefined}
+            data-active={index === active || undefined}
             onPointerEnter={() => setAt(index)}
             onClick={() => choose(index)}
           >
             <span className="filter-icon">
               <ProjectBadge name={project.name} project={project} />
             </span>
-            <span className="filter-name">{project.name}</span>
+            <span className="picker-project">
+              <span className="filter-name">{project.name}</span>
+              <span className="picker-path" title={project.path}>{project.path}</span>
+            </span>
           </div>
         ))}
         <div
           role="option"
+          id={`${listId}-${matches.length}`}
           aria-selected={false}
           className="filter-item"
-          data-active={at === matches.length || undefined}
+          data-active={active === matches.length || undefined}
           onPointerEnter={() => setAt(matches.length)}
           onClick={() => choose(matches.length)}
         >

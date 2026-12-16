@@ -51,7 +51,11 @@ const isTableStart = (lines: string[], at: number): boolean => {
   return line.includes("|") && TABLE_DIVIDER.test(next) && (next.includes("|") || tableCells(line).length === 1);
 };
 
-export function parseBlocks(lines: string[], depth = 0): Block[] {
+export function parseBlocks(
+  lines: string[],
+  depth = 0,
+  onBoundary?: (nextLine: number, count: number) => void,
+): Block[] {
   const blocks: Block[] = [];
   const htmlCache = new Map<number, HtmlBlockResult | null>();
   const getHtmlBlock = (index: number): HtmlBlockResult | null => {
@@ -66,6 +70,9 @@ export function parseBlocks(lines: string[], depth = 0): Block[] {
   while (at < lines.length) {
     const line = lines[at] ?? "";
     if (line.trim() === "") {
+      // A trailing blank alone cannot commit a list: indentation on the
+      // following line may continue it. Only the outer parser reports breaks.
+      if (onBoundary && lines[at + 1]?.trim()) onBoundary(at + 1, blocks.length);
       at += 1;
       continue;
     }

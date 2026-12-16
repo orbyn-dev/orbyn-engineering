@@ -331,8 +331,7 @@ describe("an unchanged poll", () => {
     expect(calls).toEqual([true]);
     forced.resolve({ marker: 1 } as never);
     await running;
-    // Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
     // The person's read landed and stays; the quiet read ran after it and its failure showed nothing.
     expect(calls).toEqual([true, false]);
     expect(useWorkspace.getState().managed).toEqual({ data: { marker: 1 }, error: null, loading: false });

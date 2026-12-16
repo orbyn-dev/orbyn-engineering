@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Thread } from "../../../api/types";
 import {
@@ -224,7 +225,7 @@ describe("ledger order", () => {
 
   it("ranks needing you before failed before the rest", () => {
     expect(attentionRank(thread("a", {}, waiting))).toBe(0);
-    expect(attentionRank(thread("a", { limit: { kind: "usage" } } as never))).toBe(0);
+    expect(attentionRank(thread("a", { limit: { kind: "usage" } } as never))).toBe(2);
     expect(attentionRank(thread("a", {}, failed))).toBe(1);
     expect(attentionRank(thread("a"))).toBe(2);
   });

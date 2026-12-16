@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Dialog } from "../../ui/Dialog";
 import type { AccountConfirmAction } from "../../generated/AccountConfirmAction";
 import type { AccountConnectPolicy } from "../../generated/AccountConnectPolicy";
@@ -40,8 +41,10 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
   const [problem, setProblem] = useState<Problem | null>(null);
   const [wait, setWait] = useState<Wait | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const focusRaf = useRef<number | null>(null);
   // The confirmation this dialog made and has not used: dropped if the dialog goes away without using it.
   const held = useRef<string | null>(null);
+  const owner = useRef(0);
   const spinning = useAfter(busy);
   const left = useCountdown(wait);
   const throttled = left !== null && left > 0;
@@ -52,11 +55,16 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
     setBusy(true);
     setProblem(null);
     // A retry makes a new confirmation: the one an earlier try made and did not use is given up first.
+    const attempt = ++owner.current;
     const earlier = held.current;
     held.current = null;
     if (earlier) void accountApi.cancelConfirmation(earlier).catch(() => undefined);
     try {
       const { nonce } = await accountApi.confirm(password, action, deviceId, policy);
+      if (attempt !== owner.current) {
+        void accountApi.cancelConfirmation(nonce).catch(() => undefined);
+        return;
+      }
       held.current = nonce;
       setPassword("");
       const used = await onConfirmed(nonce);
@@ -67,6 +75,7 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
       held.current = null;
       onClose();
     } catch (error) {
+      if (attempt !== owner.current) return;
       const found = problemOf(error);
       setProblem(found);
       // The action may have reached the Engine before it failed: read the account and its devices again.
@@ -76,13 +85,22 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
       if (found.kind !== "network") setPassword("");
       if (found.kind === "throttled") setWait({ seconds: found.seconds, at: Date.now() });
       setBusy(false);
-      requestAnimationFrame(() => field.current?.focus());
+      if (focusRaf.current !== null) cancelAnimationFrame(focusRaf.current);
+      focusRaf.current = requestAnimationFrame(() => {
+        focusRaf.current = null;
+        field.current?.focus();
+      });
     }
   };
 
   // The page took the dialog away (the session ended, a navigation): the confirmation it made and did not use is dropped too.
   useEffect(
     () => () => {
+      owner.current++;
+      if (focusRaf.current !== null) {
+        cancelAnimationFrame(focusRaf.current);
+        focusRaf.current = null;
+      }
       const nonce = held.current;
       held.current = null;
       if (nonce) void accountApi.cancelConfirmation(nonce).catch(() => undefined);
@@ -90,6 +108,7 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
     [],
   );
   const giveUp = () => {
+    owner.current++;
     const nonce = held.current;
     held.current = null;
     if (nonce) void accountApi.cancelConfirmation(nonce).catch(() => undefined);
@@ -109,10 +128,10 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
       busy={busy}
       footer={
         <>
-          <Button onClick={giveUp} disabled={busy}>Cancel</Button>
-          <Button type="submit" form="confirm-its-you" tone="primary" busy={busy && spinning} disabled={busy || throttled || !password}>
+          <NativeButton onClick={giveUp} disabled={busy}>Cancel</NativeButton>
+          <NativeButton type="submit" form="confirm-its-you" variant="primary" busy={busy && spinning} disabled={busy || throttled || !password}>
             {busy && spinning ? "Checking…" : network ? "Try again" : confirmLabel}
-          </Button>
+          </NativeButton>
         </>
       }
     >

@@ -154,7 +154,7 @@ describe("the thread row status", () => {
   it("says Limited for a thread that hit a limit", () => {
     const { container } = row(baseThread({ lifecycle: lifecycle({ limit: { kind: "usage" } } as unknown as Partial<ThreadLifecycle>) }));
     expect(screen.getByText("Limited")).toBeInTheDocument();
-    expect(container.querySelector(".status-dot.tone-warn")).not.toBeNull();
+    expect(container.querySelector(".status-dot.tone-warn")).toBeNull();
   });
 
   it("shows a danger dot with Failed for a failed last run", () => {

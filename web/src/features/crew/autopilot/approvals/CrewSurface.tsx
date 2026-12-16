@@ -4,7 +4,7 @@ import { useBoardFocus } from "../../board/focus";
 import { CrewHome } from "../../home/CrewHome";
 import { CrewProjectSetup } from "../../home/CrewProjectSetup";
 import { useRunFocus } from "./runFocus";
-import { useCrewPreview } from "./useCrew";
+import { useCrewFlag } from "../../flow/live/useCrewFlag";
 
 export const CREW_TABS: { id: CrewTab; label: string }[] = [
   { id: "team", label: "Team" },
@@ -19,7 +19,7 @@ const LEGACY_CREW_HASH = /^#\/(?:crew\/(?:flow|board|map|lanes|background|review
  * the 3-tab Crew home (`team`, `activity`, `inbox`) or `setup`.
  */
 export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const route = useRoute();
   const [focusTab, setFocusTab] = useState<"activity" | null>(null);
 

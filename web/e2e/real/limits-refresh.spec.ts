@@ -140,9 +140,9 @@ test("a card reopened inside five minutes reads nothing more until a person refr
   const automaticReads = requests.length;
   expect(automaticReads, "the first card open reads limits").toBeGreaterThan(0);
 
-  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("group", { name: "Thread details" })).toBeHidden();
+  const sections = page.getByRole("group", { name: "Activity section" });
+  await sections.getByRole("button", { name: "Events", exact: true }).click();
+  await expect(details).toHaveCount(0);
   await openDetails(page);
   await expect(row.getByText("5 hours 88% left")).toBeVisible();
   await expect(row.getByText("Checked just now")).toBeVisible();

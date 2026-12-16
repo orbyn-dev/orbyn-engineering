@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { EngineStatus, Project, Thread } from "../../api/types";
 import { agentRow, listedAgents, noEngineReady, recentProjects } from "./welcomeModel";

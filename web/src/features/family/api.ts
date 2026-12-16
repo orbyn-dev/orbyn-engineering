@@ -1,3 +1,4 @@
+import { readChatHint } from "../../api/endpoints/chatHints";
 import { useWorkspace } from "../../product/state/workspace";
 import { ApiFailure, request } from "../../api/client";
 import type { Thread } from "../../api/types";
@@ -19,13 +20,26 @@ export type FamilyRead =
   | { status: "error"; family: null; reload(): void }
   | { status: "ready"; family: ThreadFamily; reload(): void };
 
+function countChildThreads(threads: Readonly<Record<string, Thread>>): number {
+  let count = 0;
+  for (const id in threads) {
+    if (threads[id]?.lifecycle?.parent_thread_id) count += 1;
+  }
+  return count;
+}
+
 /**
  * The thread's family. The read is made again when the app learns of a thread that has a parent, so a fork or a side
  * chat made here shows at once; the last answer stays on screen while it does.
  */
-export function useFamily(threadId: string): FamilyRead {
-  const stamp = useWorkspace((state) => Object.values(state.threads).filter((thread) => thread.lifecycle?.parent_thread_id).length);
-  const read = useAsync(`family:${threadId}:${stamp}`, (signal) => readFamily(threadId, signal), { keep: true });
+export function useFamily(threadId: string, header?: Thread): FamilyRead {
+  const stamp = useWorkspace((state) => countChildThreads(state.threads));
+  const key = JSON.stringify(["family", header?.project_id, threadId, stamp]);
+  const read = useAsync(key, (signal) => header && !header.lifecycle?.parent_thread_id
+    ? readChatHint(key, () => readFamily(threadId, signal),
+      (family) => family.threads.length === 1 && family.threads[0]?.id === threadId,
+      () => ({ thread_id: threadId, root_thread_id: threadId, threads: [header] }), signal)
+    : readFamily(threadId, signal), { keep: true });
   if (read.status === "ready") return { status: "ready", family: read.data, reload: read.reload };
   // A failed re-read of a family already shown keeps the family.
   if (read.status === "error" && read.data) return { status: "ready", family: read.data, reload: read.reload };
@@ -35,5 +49,8 @@ export function useFamily(threadId: string): FamilyRead {
 /** True when the app already knows the thread has a parent or a child, before the family is read. */
 export function hasKnownRelatives(thread: Thread, threads: Readonly<Record<string, Thread>>): boolean {
   if (thread.lifecycle?.parent_thread_id) return true;
-  return Object.values(threads).some((other) => other.lifecycle?.parent_thread_id === thread.id);
+  for (const id in threads) {
+    if (threads[id]?.lifecycle?.parent_thread_id === thread.id) return true;
+  }
+  return false;
 }

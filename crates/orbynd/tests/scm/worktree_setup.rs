@@ -94,13 +94,11 @@ setTimeout(() => process.exit(71), 30000).unref();
 }
 
 async fn wait_for(mut done: impl FnMut() -> bool) {
-    for _ in 0..1000 {
-        if done() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("condition never held");
+    support::poll_until(Duration::from_secs(10), || {
+        std::future::ready(done().then_some(()))
+    })
+    .await
+    .expect("condition never held");
 }
 
 async fn setup(service: &Service, thread: &str) -> Value {
@@ -108,14 +106,12 @@ async fn setup(service: &Service, thread: &str) -> Value {
 }
 
 async fn phase_becomes(service: &Service, thread: &str, phase: &str) -> Value {
-    for _ in 0..1000 {
+    support::poll_until(Duration::from_secs(10), || async {
         let current = setup(service, thread).await;
-        if current["phase"] == phase {
-            return current;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("setup never reached {phase}");
+        (current["phase"] == phase).then_some(current)
+    })
+    .await
+    .unwrap_or_else(|| panic!("setup never reached {phase}"))
 }
 
 async fn cancel(service: &Service, thread: &str) -> (u16, Value) {
@@ -178,12 +174,10 @@ async fn cancelling_a_synchronous_setup_stops_it_and_fails_the_waiting_turn() {
     assert_eq!(stopped["phase"], "stopped");
     assert_eq!(stopped["cancellable"], false);
     assert_eq!(service.finished(&thread).await, "failed");
-    for _ in 0..500 {
-        if terminal_alive(&service, &thread).await == Some(false) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    support::poll_until(Duration::from_secs(5), || async {
+        (terminal_alive(&service, &thread).await == Some(false)).then_some(())
+    })
+    .await;
     assert_eq!(terminal_alive(&service, &thread).await, Some(false));
     assert_eq!(turns(&dir), 0, "the engine never started");
     assert!(!cwd.join("finished").exists());

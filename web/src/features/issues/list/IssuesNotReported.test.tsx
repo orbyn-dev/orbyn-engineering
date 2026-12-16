@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createIssuesMock } from "../../../../mock/issues";
 import { IssuesNav } from "../IssuesNav";
@@ -16,8 +16,12 @@ it("draws no entry, no marker, no list and no error while the service answers 40
   vi.stubGlobal("fetch", fetching);
   window.location.hash = "#/issues";
   render(<><IssuesNav current={false} /><IssueMark threadId="thread-1" /><IssuesPage /></>);
-  // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await waitFor(() => expect(fetching).toHaveBeenCalled());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(screen.queryByRole("link", { name: "Issues" })).toBeNull();
   expect(screen.queryByRole("img")).toBeNull();
   expect(await screen.findByText("This service does not report issues.")).toBeVisible();

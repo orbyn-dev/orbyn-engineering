@@ -5,6 +5,7 @@ export type ProviderBrand =
   | "claude"
   | "codex"
   | "gemini"
+  | "antigravity"
   | "cursor"
   | "opencode"
   | "ollama"
@@ -19,6 +20,7 @@ export const PROVIDER_BRAND_LABELS: Record<ProviderBrand, string> = {
   claude: "Claude",
   codex: "Codex",
   gemini: "Gemini",
+  antigravity: "Antigravity",
   cursor: "Cursor",
   opencode: "OpenCode",
   ollama: "Ollama",
@@ -54,6 +56,7 @@ function resolveBrandFromText(raw?: string | null): ProviderBrand {
 
   if (tokens.includes("claude") || tokens.includes("anthropic")) return "claude";
   if (tokens.includes("codex")) return "codex";
+  if (tokens.includes("antigravity") || tokens.includes("agy")) return "antigravity";
   if (tokens.includes("gemini")) return "gemini";
   if (tokens.includes("cursor")) return "cursor";
   if (tokens.includes("opencode") || /\bopen code\b/.test(normalized)) return "opencode";
@@ -126,6 +129,15 @@ function renderBrandMark(brand: ProviderBrand): ReactNode {
           d="M8 1.2C8.55 5.25 10.75 7.45 14.8 8C10.75 8.55 8.55 10.75 8 14.8C7.45 10.75 5.25 8.55 1.2 8C5.25 7.45 7.45 5.25 8 1.2Z"
           fill="currentColor"
         />
+      );
+    case "antigravity":
+      return (
+        <g transform="translate(0.78 0.8) scale(0.6)">
+          <path
+            d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"
+            fill="currentColor"
+          />
+        </g>
       );
     case "cursor":
       return (

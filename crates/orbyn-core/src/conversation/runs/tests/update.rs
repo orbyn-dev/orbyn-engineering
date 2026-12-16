@@ -47,13 +47,11 @@ async fn an_updater_that_changed_nothing_is_a_failed_update() {
 
 #[cfg(unix)]
 async fn until_warm(core: &Core, thread: &str, wanted: bool) {
-    for _ in 0..2000 {
-        if core.engines.has_warm(thread) == wanted {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    panic!("warm stayed {}", !wanted);
+    crate::testing::poll_until(Duration::from_secs(4), || {
+        (core.engines.has_warm(thread) == wanted).then_some(())
+    })
+    .await
+    .unwrap_or_else(|| panic!("warm stayed {}", !wanted));
 }
 
 /// Warming is off by default; once on, an update start ends the waiting process so
@@ -156,13 +154,11 @@ async fn admission_is_refused_while_an_update_runs() {
     let f = fixture_with(finished(), "sleep 1", Duration::from_secs(30)).await;
     let engines = f.core.engines.clone();
     let updating = tokio::spawn(async move { engines.update("script", "t").await });
-    for _ in 0..500 {
+    crate::testing::poll_until_async(Duration::from_secs(4), || async {
         let statuses = f.core.engines.statuses(false).await.unwrap();
-        if statuses.iter().any(|status| status.updating) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+        statuses.iter().any(|status| status.updating).then_some(())
+    })
+    .await;
     assert!(matches!(
         f.core.runs.admit(&f.thread, "go", "t"),
         Err(CoreError::EngineBusy(_))

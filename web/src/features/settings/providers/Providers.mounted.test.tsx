@@ -52,7 +52,9 @@ it("starts no catalogue read when the page is unmounted during a check", async (
   // so there is no element to wait for and the held fetch exposes no completion signal.
   await act(async () => {
     slow.release();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
   });
 
   // The held stub sees every request from the click on: the guard started no catalogue read for the gone page.

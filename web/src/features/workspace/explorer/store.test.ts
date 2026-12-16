@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ExplorerTree } from "../../../generated/ExplorerTree";
 import type { ExplorerWorktrees } from "../../../generated/ExplorerWorktrees";

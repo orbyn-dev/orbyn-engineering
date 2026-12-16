@@ -334,3 +334,26 @@ impl ObservationSink for Core {
         self.record_always_on_offline_error(project_id, req, observed_at)
     }
 }
+
+impl Core {
+    pub(crate) fn matched_watch_decisions(
+        decisions: &[orbyn_contracts::CrewDecision],
+        paths: &[String],
+        head: &str,
+    ) -> Vec<String> {
+        let mut ids = super::decisions::resolve_for_task(
+            decisions,
+            "",
+            paths,
+            Some(head),
+            &mut Default::default(),
+        )
+        .matches
+        .into_iter()
+        .map(|m| m.decision_id)
+        .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+}

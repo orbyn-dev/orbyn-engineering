@@ -105,7 +105,7 @@ export function handleEarlyRoutes(
       }
       return ctx.sessionPlans.handle(thread.id, method, seg.slice(4), body);
     }
-    const explored = ctx.explorerRoute(method, seg, query);
+    const explored = ctx.explorerRoute(method, seg, query, data);
     if (explored) return explored;
     const terminal = ctx.terminalsMock.handle(method, seg, body);
     if (terminal) return terminal;
@@ -121,67 +121,56 @@ export function handleEarlyRoutes(
       ctx.reviewsSent.set(Number(seg[4]), [...(ctx.reviewsSent.get(Number(seg[4])) ?? []), String(data.body ?? "")]);
       return { status: 204 };
     }
-    if (method === "GET" && seg[1] === "projects" && seg[3] === "pulls" && seg[4] && ctx.scenario.startsWith("pulls") && fixtures.pageStates[Number(seg[4])]) {
-      const state = fixtures.pageStates[Number(seg[4])]!;
-      if (!seg[5]) {
-        return {
-          status: 200,
-          body: {
-            pull: state.pull,
-            body: "Login now returns people to the page they came from when `next` points inside the app, and to `/` otherwise.",
-            checks: [],
-            comments: [],
-            mergeable: state.mergeable,
-            reviewers: state.reviewers,
-            head_sha: "abc1234",
-            base_sha: "def5678",
-            additions: 4,
-            deletions: 3,
-            changed_files: 2,
-            maintainer_can_modify: null,
-            auto_merge: false,
-          },
-        };
-      }
-      if (seg[5] === "checks") return { status: 200, body: fixtures.pageChecks(Number(seg[4])) };
-      if (seg[5] === "files") return { status: 200, body: fixtures.pageFiles().map((file, index) => ({
-        ...file, viewed: ctx.scenario === "pulls-resume" && index === 0, viewed_synced: true,
-      })) };
-      // The conversation: three comments, and each review sent from this page after them.
-      if (seg[5] === "timeline") {
-        const comments = [1, 2, 3].map((id) => ({ id: `c${id}`, kind: "commented", actor: "sam", created_at: null, text: `Comment ${id}` }));
-        const sent = (ctx.reviewsSent.get(Number(seg[4])) ?? []).map((text, at) => ({ id: `r${at}`, kind: "reviewed", actor: "you", created_at: null, text }));
-        return { status: 200, body: [...comments, ...sent] };
-      }
-      if (seg[5] === "comments") return { status: 200, body: { comments: [], threads: [] } };
-      if (seg[5] === "stack") return { status: 200, body: { layers: [], position: 0 } };
-    }
     if (method === "GET" && seg[1] === "projects" && seg[3] === "pulls" && seg[4]) {
-      const pull = fixtures.pulls().find((entry) => String(entry.pull.number) === seg[4])?.pull;
-      if (!pull) return err(404, "not_found", "Pull request not found.");
+      const number = Number(seg[4]);
+      const project = ctx.projects.find(entry => entry.id === seg[2] || entry.name === seg[2]);
+      const state = ctx.scenario.startsWith("pulls") && project?.id === "p-app" ? fixtures.pageStates[number] : undefined;
+      const listed = ctx.pullEntries(number > 1000 ? "closed" : "open").find(entry =>
+        entry.pull.number === number && (entry.project_id === project?.id || entry.project_id === project?.name));
+      const pull = state?.pull ?? listed?.pull;
+      if (!pull || !project) return err(404, "not_found", "Pull request not found.");
+      const approval = number === 42;
+      const files = approval ? (fixtures.diffs["t-approval"] ?? []).map(({ path, status, additions, deletions, patch }) =>
+        ({ path, status, additions, deletions, patch, previous_path: null })) : fixtures.pageFiles();
+      const counts = fixtures.changeBreakdown(files);
       if (!seg[5]) {
         return {
           status: 200,
           body: {
             pull,
-            body: "Adds a timeout to approvals, so a forgotten request no longer holds a run open.",
+            body: approval ? "Adds a timeout to approvals, so a forgotten request no longer holds a run open."
+              : number === 142 || state ? "Login now returns people to the page they came from when `next` points inside the app, and to `/` otherwise."
+              : pull.title,
             checks: [],
             comments: [],
-            mergeable: "mergeable",
-            reviewers: ["sam"],
+            mergeable: state?.mergeable ?? "mergeable",
+            reviewers: state?.reviewers ?? ["sam"],
             head_sha: "abc1234",
             base_sha: "def5678",
-            additions: 48,
-            deletions: 12,
-            changed_files: 3,
+            additions: counts.additions,
+            deletions: counts.deletions,
+            changed_files: counts.files,
             maintainer_can_modify: null,
             auto_merge: false,
           },
         };
       }
-      if (seg[5] === "checks" || seg[5] === "timeline") return { status: 200, body: [] };
-      if (seg[5] === "comments") return { status: 200, body: fixtures.pullConversation() };
+      if (seg[5] === "breakdown") return { status: 200, body: counts };
+      if (seg[5] === "linked-threads") return { status: 200, body: ctx.threads.filter(thread =>
+        thread.project_id === project.id && thread.worktree?.branch === pull.head) };
+      if (seg[5] === "checks") return { status: 200, body: state ? fixtures.pageChecks(number) : [] };
+      if (seg[5] === "files") return { status: 200, body: files.map((file, index) => ({
+        ...file, viewed: ctx.scenario === "pulls-resume" && index === 0, viewed_synced: true,
+      })) };
+      if (seg[5] === "timeline") {
+        if (!state) return { status: 200, body: [] };
+        const comments = [1, 2, 3].map((id) => ({ id: `c${id}`, kind: "commented", actor: "sam", created_at: null, text: `Comment ${id}` }));
+        const sent = (ctx.reviewsSent.get(number) ?? []).map((text, at) => ({ id: `r${at}`, kind: "reviewed", actor: "you", created_at: null, text }));
+        return { status: 200, body: [...comments, ...sent] };
+      }
+      if (seg[5] === "comments") return { status: 200, body: state ? { comments: [], threads: [] } : fixtures.pullConversation(approval, files) };
       if (seg[5] === "stack") return { status: 200, body: { layers: [], position: 0 } };
+      return err(404, "not_found", "Unknown pull request resource.");
     }
 
     // The pull requests linked to a thread, and a refresh of them: arrays, as the side panel maps them.

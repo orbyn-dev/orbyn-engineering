@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../ui/Dialog";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../ui/native";
 import { Segmented } from "../../ui/Segmented";
 import { libraryApi, type LibraryData } from "./api";
 import { LIMITS, type EnvSet, type Kind, type Param, type ParamKind, type Prompt, type WorkflowEntry } from "./contract";
@@ -113,10 +114,10 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
       onClose={onClose}
       className="lib-dialog lib-dialog-wide"
       footer={<>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <NativeButton variant="secondary" onClick={onClose} disabled={busy}>Cancel</NativeButton>
         {conflict
-          ? <Button tone="primary" disabled={busy || invalid} onClick={() => setConfirmMine(true)}>Save mine</Button>
-          : <Button tone="primary" busy={busy} disabled={invalid} onClick={() => void send(null)}>Save</Button>}
+          ? <NativeButton variant="primary" disabled={busy || invalid} onClick={() => setConfirmMine(true)}>Save mine</NativeButton>
+          : <NativeButton variant="primary" busy={busy} disabled={invalid} onClick={() => void send(null)}>Save</NativeButton>}
       </>}
     >
       <form className="lib-form" onSubmit={(event) => { event.preventDefault(); if (!invalid && !conflict) void send(null); }}>
@@ -128,7 +129,7 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
         {conflict ? (
           <div className="lib-banner" role="alert">
             <span>This item changed since you opened it, for example in another Orbyn window. Your edits are kept here.</span>
-            <Button small tone="quiet" disabled={busy} onClick={onReload}>Reload</Button>
+            <NativeButton size="sm" variant="ghost" disabled={busy} onClick={onReload}>Reload</NativeButton>
           </div>
         ) : null}
         {item === null ? (
@@ -138,37 +139,44 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
           </div>
         ) : null}
         <Field label="Name" error={nameError}>
-          {(props) => <input {...props} type="text" className="input" value={name} data-dialog-focus autoComplete="off" onChange={(event) => setName(event.target.value)} />}
+          {(props) => <input {...props} type="text" value={name} data-dialog-focus autoComplete="off" onChange={(event) => setName(event.target.value)} />}
         </Field>
         <Field label="Description" error={base.description} hint="Optional.">
-          {(props) => <input {...props} type="text" className="input" value={description} autoComplete="off" onChange={(event) => setDescription(event.target.value)} />}
+          {(props) => <input {...props} type="text" value={description} autoComplete="off" onChange={(event) => setDescription(event.target.value)} />}
         </Field>
         {kind === "env_set" ? (
           <Field label="Variable names" error={keyProblem ?? undefined} hint="One name per line. Values are added one at a time on the set’s page, never here.">
-            {(props) => <textarea {...props} className="input lib-textarea" rows={4} spellCheck={false} autoComplete="off" value={keys} onChange={(event) => setKeys(event.target.value)} />}
+            {(props) => <textarea {...props} className="lib-textarea" rows={4} spellCheck={false} autoComplete="off" value={keys} onChange={(event) => setKeys(event.target.value)} />}
           </Field>
         ) : (
           <>
             <Field label={kind === "workflow" ? "Command" : "Prompt"} error={base.body} hint="Write a parameter as {{name}}.">
-              {(props) => <textarea {...props} className="input lib-textarea lib-mono" rows={kind === "workflow" ? 3 : 6} spellCheck={false} autoComplete="off" value={text} onChange={(event) => setText(event.target.value)} />}
+              {(props) => <textarea {...props} className="lib-textarea lib-mono" rows={kind === "workflow" ? 3 : 6} spellCheck={false} autoComplete="off" value={text} onChange={(event) => setText(event.target.value)} />}
             </Field>
             <div className="field">
               <span className="lib-label">Parameters</span>
               {rows.map((row, at) => (
                 <div className="lib-param" key={at}>
-                  <input className="input" aria-label={`Parameter ${at + 1} name`} placeholder="name" value={row.name} autoComplete="off" onChange={(event) => setRow(at, { name: event.target.value })} />
-                  <input className="input" aria-label={`Parameter ${at + 1} label`} placeholder="label" value={row.label} autoComplete="off" onChange={(event) => setRow(at, { label: event.target.value })} />
-                  <select className="input" aria-label={`Parameter ${at + 1} type`} value={row.kind} onChange={(event) => setRow(at, { kind: event.target.value as ParamKind })}>
-                    <option value="text">Text</option><option value="choice">Choice</option><option value="path">Path</option>
-                  </select>
-                  {row.kind === "choice" ? <input className="input" aria-label={`Parameter ${at + 1} choices`} placeholder="a, b, c" value={row.choices} autoComplete="off" onChange={(event) => setRow(at, { choices: event.target.value })} /> : null}
-                  <input className="input" aria-label={`Parameter ${at + 1} default`} placeholder="default" value={row.default} autoComplete="off" onChange={(event) => setRow(at, { default: event.target.value })} />
-                  <label className="lib-check"><input type="checkbox" checked={row.required} onChange={(event) => setRow(at, { required: event.target.checked })} /><span>Required</span></label>
-                  <Button small tone="quiet" onClick={() => setRows((held) => held.filter((_, i) => i !== at))}>Remove parameter {at + 1}</Button>
+                  <input aria-label={`Parameter ${at + 1} name`} placeholder="name" value={row.name} autoComplete="off" onChange={(event) => setRow(at, { name: event.target.value })} />
+                  <input aria-label={`Parameter ${at + 1} label`} placeholder="label" value={row.label} autoComplete="off" onChange={(event) => setRow(at, { label: event.target.value })} />
+                  <NativeSelect
+                    ariaLabel={`Parameter ${at + 1} type`}
+                    value={row.kind}
+                    onChange={(value) => setRow(at, { kind: value as ParamKind })}
+                    options={[
+                      { value: "text", label: "Text" },
+                      { value: "choice", label: "Choice" },
+                      { value: "path", label: "Path" },
+                    ]}
+                  />
+                  {row.kind === "choice" ? <input aria-label={`Parameter ${at + 1} choices`} placeholder="a, b, c" value={row.choices} autoComplete="off" onChange={(event) => setRow(at, { choices: event.target.value })} /> : null}
+                  <input aria-label={`Parameter ${at + 1} default`} placeholder="default" value={row.default} autoComplete="off" onChange={(event) => setRow(at, { default: event.target.value })} />
+                  <ToggleSwitch className="lib-check" checked={row.required} onChange={(checked) => setRow(at, { required: checked })} label="Required" />
+                  <NativeButton size="sm" variant="ghost" onClick={() => setRows((held) => held.filter((_, i) => i !== at))}>Remove parameter {at + 1}</NativeButton>
                 </div>
               ))}
               {base.params ? <p className="field-error" role="alert">{base.params}</p> : null}
-              <div><Button small disabled={rows.length >= LIMITS.params} onClick={() => setRows((held) => [...held, { name: "", label: "", kind: "text", default: "", required: false, choices: "" }])}>Add parameter</Button></div>
+              <div><NativeButton size="sm" variant="secondary" disabled={rows.length >= LIMITS.params} onClick={() => setRows((held) => [...held, { name: "", label: "", kind: "text", default: "", required: false, choices: "" }])}>Add parameter</NativeButton></div>
             </div>
           </>
         )}
@@ -178,14 +186,14 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
             {library.envSets.map((set) => {
               const keysText = set.keys.map((entry) => plain(entry.name, 40)).join(", ");
               return (
-                <label className="lib-check" key={set.id}>
-                  <input type="checkbox" checked={setIds.includes(set.id)} onChange={(event) => setSetIds((held) => event.target.checked ? [...held, set.id] : held.filter((id) => id !== set.id))} />
-                  <span>
-                    {plain(set.name, 40)}
-                    {keysText ? <>{" "}<span className="field-hint">({keysText})</span></> : null}
-                    {set.status === "planned" ? <span className="field-hint"> · Names only</span> : null}
-                  </span>
-                </label>
+                <ToggleSwitch
+                  className="lib-check"
+                  key={set.id}
+                  checked={setIds.includes(set.id)}
+                  onChange={(checked) => setSetIds((held) => (checked ? [...held, set.id] : held.filter((id) => id !== set.id)))}
+                  label={keysText ? `${plain(set.name, 40)} (${keysText})` : plain(set.name, 40)}
+                  description={set.status === "planned" ? "Names only" : undefined}
+                />
               );
             })}
             {setIds.length > LIMITS.envSetsPerWorkflow ? <p className="field-error" role="alert">Choose at most {LIMITS.envSetsPerWorkflow}.</p> : null}

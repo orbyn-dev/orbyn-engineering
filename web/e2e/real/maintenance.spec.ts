@@ -1,3 +1,4 @@
+import { selectNative } from "../support/nativeSelect";
 import { expect, test } from "@playwright/test";
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -37,7 +38,7 @@ test("scoped defaults and actions reach new threads while disabled provider admi
   await service.api("PUT", "/api/preferences", { values: { default_permission_mode: "full_access" } });
   await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_model: "fable" } });
   await page.goto(await projectSettingsUrl(service, projectId, "worktrees"));
-  await page.getByLabel("Submodules").selectOption("none");
+  await selectNative(page, "Submodules", "Skip");
   await page.goto(await projectSettingsUrl(service, projectId, "source-control"));
   await page.getByRole("switch", { name: "Automatically pull" }).click();
   await page.goto(await projectSettingsUrl(service, projectId));

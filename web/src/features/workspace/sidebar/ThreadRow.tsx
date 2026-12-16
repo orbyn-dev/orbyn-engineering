@@ -1,4 +1,5 @@
-import { AlarmClock, Check, ChevronRight, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
+import { useNow } from "../../../lib/useNow";
+import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
@@ -13,7 +14,6 @@ import { BotFace, useBotSessionFocus } from "../../crew";
 import type { DropVerb, SidebarSection } from "./groups";
 import { IssueMark } from "../../issues";
 import { createLongPress } from "./longPress";
-import { NestedBotRows } from "./NestedBotRows";
 import { createSwipeReveal } from "./swipeReveal";
 import { threadRunState } from "./RunState";
 import { deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
@@ -38,6 +38,13 @@ interface RowStatus {
   /** Why the person is needed, for lists that show only that: lower case, or null. */
   reason: "approval" | "question" | "limit" | "terminal" | null;
   running: boolean;
+}
+
+function LimitStatus({ reset }: { reset?: string | null }) {
+  const at = reset ? Date.parse(reset) : Number.NaN;
+  const now = useNow(Number.isFinite(at) && Date.now() <= at + 1000);
+  const label = !Number.isFinite(at) ? "Limited" : at <= now ? "Ready to retry" : `Limited until ${new Date(at).toLocaleString()}`;
+  return <><span className="status-dot" title={label} aria-hidden /><span className="sr-only">{label}</span></>;
 }
 
 function useRowStatus(thread: Thread): RowStatus {
@@ -86,13 +93,8 @@ function useRowStatus(thread: Thread): RowStatus {
   }
   if (thread.lifecycle?.limit) {
     return {
-      text: (
-        <>
-          <span className="status-dot tone-warn" title="Limited" aria-hidden />
-          <span className="sr-only">Limited</span>
-        </>
-      ),
-      reason: "limit",
+      text: <LimitStatus reset={thread.lifecycle.limit.resets_at} />,
+      reason: null,
       running: false,
     };
   }
@@ -202,10 +204,6 @@ export const ThreadRow = memo(function ThreadRow({
   actions,
   jumpHint,
   bots = EMPTY_BOTS,
-  botsExpanded = false,
-  focusedBotId = null,
-  onToggleBots,
-  onSelectBot,
 }: {
   /** A row under its project folder: indented, status at the right. */
   nested?: boolean;
@@ -228,10 +226,6 @@ export const ThreadRow = memo(function ThreadRow({
   verb: DropVerb | null;
   actions: RowActions;
   bots?: readonly DelegatedBotSummary[];
-  botsExpanded?: boolean;
-  focusedBotId?: string | null;
-  onToggleBots?: (id: string) => void;
-  onSelectBot?: (thread: Thread, bot: DelegatedBotSummary) => void;
 }) {
   const project = useWorkspace((state) => state.projects.data?.find((p) => p.id === thread.project_id));
   const engine = useWorkspace((state) => engineById(state.engines.data, thread.engine));
@@ -428,7 +422,6 @@ export const ThreadRow = memo(function ThreadRow({
   ) : null;
 
   const title = <span className="thread-row-title">{thread.title}</span>;
-  const childActive = selected && botsExpanded && focusedBotId !== null && bots.some((bot) => bot.id === focusedBotId);
 
   return (
     <li
@@ -453,22 +446,6 @@ export const ThreadRow = memo(function ThreadRow({
         actions.onFiles(thread, [...event.dataTransfer.files]);
       }}
     >
-      {hasBots ? (
-        <button
-          type="button"
-          className="sb-thread-chv"
-          tabIndex={-1}
-          aria-expanded={botsExpanded}
-          aria-label={botsExpanded ? `Collapse delegated bots for ${thread.title}` : `Expand delegated bots for ${thread.title}`}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onToggleBots?.(thread.id);
-          }}
-        >
-          <ChevronRight size={12} aria-hidden />
-        </button>
-      ) : null}
       <a
         ref={rowEl}
         className="thread-row"
@@ -477,7 +454,6 @@ export const ThreadRow = memo(function ThreadRow({
         data-unread={unread || undefined}
         data-multiline={multiline || undefined}
         data-nested={nested || undefined}
-        data-child-active={childActive ? "true" : undefined}
         href={routeHref({ name: "thread", id: thread.id })}
         aria-current={selected ? "page" : undefined}
         tabIndex={focusable ? 0 : -1}
@@ -560,14 +536,6 @@ export const ThreadRow = memo(function ThreadRow({
       <span id={detailsId} className="sr-only">
         {details}
       </span>
-      {hasBots && botsExpanded ? (
-        <NestedBotRows
-          threadTitle={thread.title}
-          bots={bots}
-          focusedBotId={selected ? focusedBotId : null}
-          onSelect={(bot) => onSelectBot?.(thread, bot)}
-        />
-      ) : null}
       {hover && !dragging ? (
         <ThreadHoverCard
           thread={thread}

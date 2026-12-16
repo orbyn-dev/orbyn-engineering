@@ -136,5 +136,6 @@ export function acpModelCatalog(setup = {}, agentId = "default") {
       ...(defaultEffort === undefined ? {} : { defaultEffort }),
     });
   }
-  return { models };
+  const permissionModes = typeof hooks.advertisedModes === "function" ? hooks.advertisedModes(setup) : undefined;
+  return { models, ...(permissionModes === undefined ? {} : { permissionModes }) };
 }

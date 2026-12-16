@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLongPress, LONG_PRESS_MS } from "./longPress";
 import { DRAG_DISTANCE } from "./pressGesture";

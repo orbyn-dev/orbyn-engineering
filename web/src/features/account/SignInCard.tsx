@@ -1,5 +1,6 @@
-import { useRef, useState, type FormEvent } from "react";
-import { Button, Field } from "../../ui/controls";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Card, Failure, TextLink } from "./Card";
 import { NETWORK_TEXT, problemOf, type Problem } from "./problem";
@@ -23,9 +24,17 @@ export function SignInCard({
   const [problem, setProblem] = useState<Problem | null>(null);
   const [wait, setWait] = useState<Wait | null>(null);
   const passwordField = useRef<HTMLInputElement>(null);
+  const focusRaf = useRef<number | null>(null);
   const spinning = useAfter(busy);
   const left = useCountdown(wait);
   const throttled = left !== null && left > 0;
+
+  useEffect(() => () => {
+    if (focusRaf.current !== null) {
+      cancelAnimationFrame(focusRaf.current);
+      focusRaf.current = null;
+    }
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -42,7 +51,11 @@ export function SignInCard({
       // The email stays; a wrong or refused password is cleared and the field gets focus.
       if (found.kind !== "network") setPassword("");
       if (found.kind === "throttled") setWait({ seconds: found.seconds, at: Date.now() });
-      requestAnimationFrame(() => passwordField.current?.focus());
+      if (focusRaf.current !== null) cancelAnimationFrame(focusRaf.current);
+      focusRaf.current = requestAnimationFrame(() => {
+        focusRaf.current = null;
+        passwordField.current?.focus();
+      });
     } finally {
       setBusy(false);
     }
@@ -73,9 +86,9 @@ export function SignInCard({
           </div>
         ) : null}
         <div className="ac-acts">
-          <Button type="submit" tone="primary" busy={busy && spinning} disabled={busy || throttled || !email.trim() || !password}>
+          <NativeButton type="submit" variant="primary" busy={busy && spinning} disabled={busy || throttled || !email.trim() || !password}>
             {busy && spinning ? "Signing in…" : problem?.kind === "network" ? "Try again" : "Sign in"}
-          </Button>
+          </NativeButton>
         </div>
       </form>
       <div className="ac-lnks">

@@ -6,6 +6,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { Empty } from "../../../product/ui/states";
 import { ForgeComments } from "./ForgeComments";
 import { SendAllDialog } from "./SendAllDialog";
@@ -85,10 +86,12 @@ export function ReviewPanel({ threadId }: { threadId: string }) {
   const shown = (list: ReviewChip[]) => list.filter((chip) => file === "" || chip.path === file);
   return <div className="review-panel">
     {files.length > 1 ? <label className="review-filter"><span className="sr-only">Filter by file</span>
-      <select aria-label="Filter by file" value={file} onChange={(event) => setFile(event.target.value)}>
-        <option value="">All files</option>
-        {files.map((path) => <option key={path} value={path}>{path}</option>)}
-      </select></label> : null}
+      <NativeSelect
+        ariaLabel="Filter by file"
+        value={file}
+        options={[{ value: "", label: "All files" }, ...files.map((path) => ({ value: path, label: path }))]}
+        onChange={setFile}
+      /></label> : null}
     {drafts.length > 0 ? <section aria-label="Drafts">
       <div className="review-group-head">
         <h4>Drafts · {drafts.length}</h4>

@@ -14,7 +14,8 @@ import { ConfirmFacts } from "../rows/ConfirmFacts";
 import { ProjectActions } from "./ProjectActions";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { Button, Pill } from "../../../ui/controls";
+import { Button } from "../../../ui/controls";
+import { StatusPill } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Loading } from "../../../product/ui/states";
 import { ProjectIconSetting } from "./ProjectIconSetting";
@@ -83,9 +84,10 @@ export function Library({ library }: { library: LibraryStatus }) {
           <dt>Changes</dt>
           <dd>
             {library.dirty ? (
-              <Pill tone="warn">
-                {library.dirty_files.length === 1 ? "1 modified file" : `${library.dirty_files.length} modified files`}
-              </Pill>
+              <StatusPill
+                tone="waiting"
+                label={library.dirty_files.length === 1 ? "1 modified file" : `${library.dirty_files.length} modified files`}
+              />
             ) : (
               "None"
             )}

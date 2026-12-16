@@ -40,6 +40,7 @@ setTimeout(hello, Number(env.STANDIN_HELLO_DELAY_MS ?? 0));
 const runs = new Map(); // sendId -> {cancelled}
 const pending = new Map(); // requestId -> {sendId}
 let stalled = false;
+let releaseHeldTask;
 
 const done = (sendId, result = { reason: "completed", threadDisposition: "reusable" }, extra = {}) =>
   write({ type: "runDone", sendId, ok: true, result, ...extra });
@@ -96,23 +97,21 @@ async function play(sendId, text) {
       type: "background",
       sessionId: session,
       event: {
-        type: "started",
-        id: "task-hold-1",
-        kind: "shell",
+        type: "started", id: "task-hold-1", kind: "shell",
         toolCallId: "call-hold-1",
         command: "cargo test -p orbyn-core",
         cwd: "/repo",
       },
     });
     write({ type: "delta", sendId, update: { text: "started held task" } });
+    const released = new Promise((resolve) => { releaseHeldTask = resolve; });
     done(sendId);
-    setTimeout(() => {
-      write({
-        type: "background",
-        sessionId: session,
-        event: { type: "ended", id: "task-hold-1", kind: "shell", status: "exited", exit: 0 },
-      });
-    }, 120);
+    await released;
+    write({
+      type: "background",
+      sessionId: session,
+      event: { type: "ended", id: "task-hold-1", kind: "shell", status: "exited", exit: 0 },
+    });
     return;
   }
   if (text.includes("[bg-crash]")) {
@@ -750,6 +749,7 @@ const handlers = {
     }
     return { stopped: true };
   },
+  releaseHeldTask: () => releaseHeldTask(),
   closeSession: () => null,
   ping: () => null,
   close: () => {

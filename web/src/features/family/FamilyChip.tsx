@@ -1,5 +1,5 @@
 import { Network, X } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Thread } from "../../api/types";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -22,13 +22,17 @@ export function FamilyChip({
   thread: Thread;
   bots?: readonly DelegatedBotSummary[];
 }) {
-  const read = useFamily(thread.id);
-  const known = useWorkspace((state) => hasKnownRelatives(thread, state.threads));
+  const read = useFamily(thread.id, thread);
+  const hasParent = Boolean(thread.lifecycle?.parent_thread_id);
+  const known = useWorkspace((state) => (hasParent ? true : hasKnownRelatives(thread, state.threads)));
   const [open, setOpen] = useState<HTMLElement | null>(null);
   const sheet = useLayoutWidth() === "phone";
+  const rows = useMemo(
+    () => (read.family ? familyRows(read.family, thread.id) : null),
+    [read.family, thread.id],
+  );
   const count = read.family ? otherCount(read.family) : null;
   if (count === 0 || (read.status === "loading" && !known) || read.status === "error") return null;
-  const rows = read.family ? familyRows(read.family, thread.id) : null;
   const heading = rows ? `Linked threads · ${rows.length} in this family` : "Linked threads";
   return (
     <>

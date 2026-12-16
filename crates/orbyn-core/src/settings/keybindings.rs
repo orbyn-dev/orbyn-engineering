@@ -117,7 +117,7 @@ pub(crate) const DEFAULTS: &[(&str, &str, &str)] = &[
     ("mod+shift+3", "usage.period.month", "usagePageOpen"),
     ("mod+shift+4", "usage.period.quarter", "usagePageOpen"),
     ("mod+alt+e", "ide.toggleMode", ""),
-    ("mod+l", "ide.toggleDock", "!previewFocus"),
+    ("mod+alt+f", "focus.toggle", "!previewFocus"),
 ];
 
 fn defaults() -> Vec<KeybindingRule> {

@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Pill } from "../../ui/controls";
+import { NativeSelect, StatusPill } from "../../ui/native";
 import { loadDevMock } from "../../product/devMocks";
 import { useUi } from "../../product/state/ui";
 import type { Device, DevicesApi, PlatformStatus } from "./contract";
@@ -206,7 +206,7 @@ function Frame({ frame }: { frame: string }) {
         <div className="dvp-panel">
           <div className="dev">
             <div className="dev-head">
-              <div className="dev-head-title"><b>Devices</b><Pill>Planned</Pill></div>
+              <div className="dev-head-title"><b>Devices</b><StatusPill tone="preview" label="Planned" /></div>
             </div>
             <SetupHub
               platforms={prepared.platforms}
@@ -223,7 +223,7 @@ function Frame({ frame }: { frame: string }) {
       ) : VERSIONS.has(frame) ? (
         <div className="dvp-panel">
           <div className="dev">
-            <div className="dev-head"><div className="dev-head-title"><b>Devices</b><Pill>Planned</Pill></div></div>
+            <div className="dev-head"><div className="dev-head-title"><b>Devices</b><StatusPill tone="preview" label="Planned" /></div></div>
             <ToolVersions onBack={() => {}} initialOpenSteps={frame === "device-tool-versions-steps" ? ["ios-runtime"] : []} />
           </div>
         </div>
@@ -254,16 +254,15 @@ export default function DevicesPreview() {
           <b>Devices preview</b>
           <span className="dev-meta">dev only · mock service</span>
         </div>
-        <label className="dvp-choose">
+        <div className="dvp-choose">
           <span>Frame</span>
-          <select
-            aria-label="Preview frame"
+          <NativeSelect
+            ariaLabel="Preview frame"
             value={frame}
-            onChange={(event) => { window.location.hash = `#/preview/devices?frame=${encodeURIComponent(event.target.value)}`; }}
-          >
-            {FRAMES.map((id) => <option key={id} value={id}>{id}</option>)}
-          </select>
-        </label>
+            options={FRAMES.map((id) => ({ value: id, label: id }))}
+            onChange={(next) => { window.location.hash = `#/preview/devices?frame=${encodeURIComponent(next)}`; }}
+          />
+        </div>
       </header>
       <Frame key={frame} frame={frame} />
     </main>

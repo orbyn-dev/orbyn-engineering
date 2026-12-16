@@ -107,6 +107,7 @@ pub const OPEN: &[(&str, &str)] = &[
 pub const READS: &[(&str, &str)] = &[
     ("GET /api/account", "the status"),
     ("GET /api/account/devices", "the device list"),
+    ("GET /api/account/compute", "read-only Compute status"),
     (
         "GET /api/account/approvals",
         "the new devices waiting for this one",
@@ -124,6 +125,7 @@ fn open_routes() -> Router<AppState> {
     Router::new()
         .route("/api/account", get(view))
         .route("/api/account/devices", get(devices))
+        .route("/api/account/compute", get(compute))
         .route("/api/account/approvals", get(approvals))
         .route("/api/account/approvals/{id}/deny", post(deny_approval))
         .route("/api/account/sign-in/approval", post(sign_in_approval))
@@ -280,6 +282,14 @@ async fn confirmed_sign_out(
 
 async fn view(State(state): State<AppState>) -> Json<wire::AccountView> {
     Json(state.core.account.view(std::env::consts::OS).await)
+}
+
+async fn compute(State(state): State<AppState>) -> ApiResult<impl axum::response::IntoResponse> {
+    let snapshot = state.core.account.compute().await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+        Json(snapshot),
+    ))
 }
 
 async fn devices(State(state): State<AppState>) -> ApiResult<Json<Vec<wire::AccountDevice>>> {

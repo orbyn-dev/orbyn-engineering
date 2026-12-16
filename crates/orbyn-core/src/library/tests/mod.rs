@@ -74,6 +74,35 @@ fn fixture() -> Fixture {
     }
 }
 
+#[cfg(unix)]
+async fn finished_output(f: &Fixture, terminal: &str) -> String {
+    let session = f.core.terminals.named(&f.thread, terminal).unwrap();
+    let mut state = session.output_state();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while *state.borrow() == crate::host::terminal::PtyOutputState::Reading {
+            state.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    String::from_utf8_lossy(&session.scrollback()).into_owned()
+}
+
+async fn close_environment_shell(f: &Fixture, id: &str) {
+    // Keep the session alive while the shell exits so the reader can drain
+    // ConPTY output before the fixture drops its last terminal handle.
+    let session = f.core.terminals.named(&f.thread, id).unwrap();
+    let mut exit = session.exited();
+    f.core.terminals.close_one(&f.thread, id).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while exit.borrow().is_none() {
+            exit.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the environment shell should exit before service teardown");
+}
+
 fn code(error: &CoreError) -> (u16, &'static str) {
     (error.status(), error.code())
 }

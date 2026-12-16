@@ -22,7 +22,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
   expect(searchSettings("App updates", true, new Set())).toEqual([]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
-  expect(searchSettings("free disk space", false)).toEqual([]);
+  expect(searchSettings("free disk space", false).map(item => item.id)).toEqual(["maintenance-crew-free-disk-space"]);
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
 });
 
@@ -135,7 +135,7 @@ it("matches PR as an initialism, shows the full path and highlights the selected
   const results = within(screen.getByLabelText("Search results"));
   expect(results.queryByText("Project grouping")).toBeNull();
   const link = results.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-  expect(link).toHaveTextContent("Projects & code review › Diffs & pull requests");
+  expect(link).toHaveTextContent("Chat & Code › Diffs & pull requests");
   const row = document.getElementById("diffs-open-pull-request-links-here")!;
   const original = row.querySelector('[aria-checked="true"]');
   await user.keyboard("{Enter}");
@@ -161,7 +161,7 @@ it("finds Keybindings by shortcut and only offers the bot destination when Crew 
   expect(within(screen.getByLabelText("Search results")).queryByRole("link", { name: "Crew" })).toBeNull();
 });
 
-it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget and omitting retired crew-free-disk-space", () => {
+it("indexes Crew rows and keeps the turn budget in General and disk space in Maintenance", () => {
   const expected: readonly [string, string][] = [
     ["Default mode for new threads", "crew-default-new-thread-mode"],
     ["Auto-setup new projects", "crew-auto-setup-new-projects"],
@@ -178,7 +178,7 @@ it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget 
     expect(matches.some((item) => item.id === id && item.section === "crew")).toBe(true);
   }
   expect(searchSettings("Crew turn budget", false).map((item) => item.id)).toContain("general-crew-turn-budget");
-  expect(searchSettings("Free disk space Crew needs", false)).toEqual([]);
+  expect(searchSettings("Free disk space Crew needs", false).map(item => item.section)).toEqual(["maintenance"]);
 });
 
 it("hides Crew settings search results in SettingsPage while Crew Preview is off", async () => {
@@ -248,4 +248,26 @@ it("keeps Crew usable while explaining an unknown nested path", async () => {
   render(<SettingsPage section="crew" onClose={() => undefined} />);
   expect(await screen.findByText(/This Crew page is unavailable/)).toBeVisible();
   expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Crew");
+});
+
+it.each([
+  ["skills", "Skills", "#/skills"],
+  ["memory", "Memory", "#/memory"],
+  ["usage", "Usage", "#/usage"],
+  ["scheduled tasks", "Scheduled tasks", "#/tasks"],
+  ["archive", "Archive", "#/archive"],
+])("finds the management destination for %s", async (query, label, href) => {
+  installMockFetch();
+  const user = userEvent.setup();
+  const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), query);
+  expect(container.querySelector(`.settings-search-menu a[aria-label="${label}"]`)).toHaveAttribute("href", href);
+});
+
+it("keeps only the run defaults in Preferences and links to the Work list", async () => {
+  installMockFetch();
+  render(<SettingsPage section="tasks" onClose={() => undefined} />);
+  expect(await screen.findByRole("switch", { name: "Notify when a run finishes or fails" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Scheduled tasks" })).toHaveAttribute("href", "#/tasks");
+  expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
 });

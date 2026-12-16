@@ -55,7 +55,7 @@ test("a person continues a saved checklist in an empty Solo session and can retu
     const composer = (title: string) => page.getByRole("textbox", { name: `Message ${title}`, exact: true });
     await composer(source.title).fill(draft);
     const open = page.getByRole("button", { name: "Session", exact: true });
-    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     await open.click();
     await session.getByRole("button", { name: "Attach plan" }).click();
     const editor = page.getByRole("dialog", { name: "Attach plan", exact: true });
@@ -118,7 +118,7 @@ test("a person continues a saved checklist in an empty Solo session and can retu
       }
     });
     await page.keyboard.press("ControlOrMeta+k");
-    const palette = page.getByRole("dialog", { name: "Command palette" });
+    const palette = page.getByRole("dialog", { name: "Search chats" });
     await palette.getByRole("button", { name: "Search plan steps" }).click();
     const query = "verify dates";
     await palette.getByRole("combobox", { name: "Search plan steps" }).fill(query);
@@ -203,7 +203,7 @@ test("a saved prerequisite blocks stale completion and unlocks only after the re
     } });
     const openSession = async (tab: Page) => {
       await tab.getByRole("button", { name: "Session", exact: true }).click();
-      return tab.getByRole("dialog", { name: "Session plan", exact: true });
+      return tab.getByRole("dialog", { name: /.+/ }).filter({ has: tab.getByLabel("Session metadata") });
     };
     const revise = async (tab: Page) => {
       await tab.getByRole("button", { name: "Revise plan", exact: true }).click();
@@ -288,7 +288,7 @@ test("two desktop windows review a combined plan without saving until the latest
     const initial = await read();
     const other = await page.context().newPage();
     await desktopPerson(other, service.personKey ?? "");
-    const session = (tab: Page) => tab.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = (tab: Page) => tab.getByRole("dialog", { name: /.+/ }).filter({ has: tab.getByLabel("Session metadata") });
     const editor = (tab: Page) => tab.getByRole("dialog", { name: "Revise plan", exact: true });
     const open = (tab: Page) => tab.getByRole("button", { name: "Session", exact: true }).click();
     const revise = (tab: Page) => session(tab).getByRole("button", { name: "Revise plan", exact: true }).click();
@@ -402,7 +402,7 @@ test("acceptance checks carry forward while evidence and dependent completion st
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto(`${service.page}#/threads/${source.id}`);
     const open = page.getByRole("button", { name: "Session", exact: true });
-    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     await open.click();
     await session.getByRole("button", { name: "Revise plan" }).click();
     const editor = page.getByRole("dialog", { name: "Revise plan", exact: true });
@@ -496,9 +496,10 @@ test("a user message revises only the selected saved check without starting anot
     await expect(opener).toHaveCount(1);
     await opener.press("Enter");
     const correction = page.getByRole("dialog", { name: action, exact: true });
-    const choice = correction.getByRole("combobox", { name: "Plan step" });
-    await expect(choice).toHaveValue("");
-    await choice.selectOption("dates");
+    const choice = correction.getByLabel("Plan step");
+    await expect(choice).toHaveText("Choose a step");
+    await choice.click();
+    await page.getByRole("option", { name: "2. Check invoice dates", exact: true }).click();
     await expect(correction).toContainText("Both dates appear.");
     const check = correction.getByRole("textbox", { name: "Proposed acceptance check" });
     await expect(check).toHaveValue(message);
@@ -516,7 +517,8 @@ test("a user message revises only the selected saved check without starting anot
     await expect(page.getByText("Revision 2 saved", { exact: true })).toBeVisible();
     await page.reload();
     await opener.press("Enter");
-    await choice.selectOption("dates");
+    await choice.click();
+    await page.getByRole("option", { name: "2. Check invoice dates", exact: true }).click();
     await expect(correction).toContainText(replacement);
     await expect(check).toHaveValue(message);
     const saved = await read();

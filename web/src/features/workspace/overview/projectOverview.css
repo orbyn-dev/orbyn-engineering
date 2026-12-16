@@ -3,7 +3,7 @@
 .po-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .po-group h3 { font-size: 14px; font-weight: 500; color: var(--color-text); }
 .po-group h3 span { margin-inline-start: 4px; font-size: 12px; color: var(--color-muted); }
-.po-items { margin-top: 8px; border: 1px solid var(--color-borderStrong); border-radius: 12px; }
+.po-items { margin-top: 8px; border: 1px solid var(--color-border); border-radius: 12px; }
 .po-items > button {
   display: flex;
   gap: 10px;
@@ -27,5 +27,5 @@
 .po-items small { display: block; color: var(--color-muted); margin-top: 3px; font-size: 12px; }
 @media (max-width: 640px) {
   .project-overview > :is(.dialog-head,.dialog-body) { padding-inline: 14px; }
-  .po-line .btn { min-height: 44px; height: auto; white-space: normal; }
+  .po-line :is(.btn, .native-btn) { min-height: 44px; height: auto; white-space: normal; }
 }

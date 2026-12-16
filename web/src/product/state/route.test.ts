@@ -40,7 +40,8 @@ describe("routes", () => {
     { name: "settings", section: "threads", machine: "remote/missing" },
     { name: "settings", section: "worktrees", selection: { kind: "project_group", group_key: "group:/one?x" } },
     { name: "settings", section: "threads", selection: { kind: "checkout", group_key: "group:/one", project_id: "id/2" } },
-    { name: "settings", section: "tasks", task: "task/1 x" },
+    { name: "archive" },
+    { name: "settings", section: "tasks" },
     { name: "settings", section: "crew", crewPage: "areas" },
     { name: "settings", section: "crew", crewPage: "areas", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "thresholds", repo: "p-app" },
@@ -256,13 +257,16 @@ describe("routes", () => {
     expect(window.location.hash).toBe("#/settings/threads");
   });
 
-  it("keeps a task link until another settings route replaces it", () => {
-    expect(parseRoute("#/settings/tasks?task=")).toEqual({ name: "settings", section: "tasks", task: "" });
-    window.location.hash = "#/settings/tasks?task=task-1&project=g";
-    navigate({ name: "settings", section: "tasks", task: "task-2" });
-    expect(window.location.hash).toBe("#/settings/tasks?project=g&task=task-2");
-    navigate({ name: "settings", section: "threads" });
-    expect(window.location.hash).toBe("#/settings/threads?project=g");
+  it("moves archived chats and selected schedules out of preferences while retaining defaults", () => {
+    expect(parseRoute("#/settings/tasks?task=")).toEqual({ name: "tasks", task: "" });
+    expect(parseRoute("#/settings/tasks?task=a%2Fb&edit=1")).toEqual({ name: "tasks", task: "a/b", edit: true });
+    expect(routeHref({ name: "settings", section: "tasks", task: "task-2", edit: true })).toBe("#/tasks?task=task-2&edit=1");
+    expect(parseRoute("#/settings/tasks/notify-runs?project=g")).toEqual({
+      name: "settings", section: "tasks", row: "notify-runs", selection: { kind: "project_group", group_key: "g" },
+    });
+    expect(parseRoute("#/settings/labs/multiline-rows")).toEqual({ name: "settings", section: "appearance", row: "wrap-titles" });
+    expect(parseRoute("#/settings/archive")).toEqual({ name: "archive" });
+    expect(routeHref({ name: "settings", section: "archive" })).toBe("#/archive");
   });
 
   it("reads a page inside a page, and keeps an unknown page name as data, never as a lookup key", () => {
@@ -313,8 +317,9 @@ describe("an address that names no screen", () => {
 describe("closing Settings", () => {
   const settle = async () => {
     await act(async () => {
-      // Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      await Promise.resolve();
+      await Promise.resolve();
     });
   };
 

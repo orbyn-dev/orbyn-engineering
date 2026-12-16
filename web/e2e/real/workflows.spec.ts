@@ -108,8 +108,14 @@ test("a project script runs in its own terminal, and a watch-only terminal sends
     return (await service.api<{ text: string }>("GET", `/api/threads/${made.id}/terminals/${script.id}/scrollback`)).text;
   }).toContain("from-the-script");
 
-  await page.getByRole("button", { name: "Watch only" }).click();
-  await expect(page.getByRole("button", { name: "Watch only" })).toHaveAttribute("aria-pressed", "true");
+  const menu = page.getByRole("button", { name: "Terminal menu" });
+  const watch = page.getByRole("menuitemcheckbox", { name: "Watch only" });
+  await menu.click();
+  await expect(watch).not.toBeChecked();
+  await watch.click();
+  await menu.click();
+  await expect(watch).toBeChecked();
+  await page.keyboard.press("Escape");
   await page.locator(".xterm").first().click();
   await page.keyboard.type("echo not-sent\n");
   await page.waitForTimeout(300);
@@ -123,7 +129,7 @@ test("a project script runs in its own terminal, and a watch-only terminal sends
 test("Rescan asks the hosts again, and shows the signed-in state", async ({ page }) => {
   await page.goto(`${service.page}#/settings/source-control`);
   // Every host's command line is asked, and a missing one can take a while to say so.
-  await expect(page.locator(".set-tr").filter({ hasText: "GitHub" })).toContainText("Signed in", { timeout: 25_000 });
+  await expect(page.locator(".set-host").filter({ hasText: "GitHub" })).toContainText("Signed in", { timeout: 25_000 });
   const before = service.ghCalls().filter((call) => call[0] === "auth").length;
   await page.getByRole("button", { name: "Rescan" }).click();
   await expect.poll(() => service.ghCalls().filter((call) => call[0] === "auth").length).toBeGreaterThan(before);
@@ -150,30 +156,55 @@ test("a new worktree starts from the base the draft names", async ({ page }) => 
 test("the editor menu lists what's installed and opens the chosen one", async ({ page }) => {
   const log = standInEditor();
   const made = await thread("Editors");
+  // The two-line Tools result can arrive while the editor picker is already open.
+  let releaseTools!: () => void;
+  const toolsReady = new Promise<void>((resolve) => { releaseTools = resolve; });
+  await page.route(`**/api/threads/${made.id}/tools`, async (route) => {
+    await toolsReady;
+    await route.continue();
+  });
   await page.goto(`${service.page}#/threads/${made.id}`);
   const card = await openDetails(page);
-  await card.getByRole("button", { name: "Choose editor" }).click();
+  try {
+    await card.getByRole("button", { name: "Choose editor" }).click();
+    await expect(page.getByRole("menu", { name: "Open in", exact: true })).toBeVisible();
+  } finally {
+    releaseTools();
+  }
+  await expect(card.getByRole("button", { name: "Tools", exact: true })).toContainText("ready");
   await page.getByRole("menuitem", { name: "VS Code" }).or(page.getByRole("menuitemradio", { name: "VS Code" })).first().click();
   await expect.poll(() => existsSync(log)).toBe(true);
   expect(readFileSync(log, "utf8")).toContain(".");
   await expect(card.getByRole("button", { name: /^Open in an outside editor/ })).toHaveAttribute("title", "Open in VS Code");
 });
 
-test("a file's menu opens it elsewhere, and dragging it mentions it", async ({ page }) => {
+test("a Code file opens in the chosen editor and attaches to the current Chat draft by menu or drop", async ({ page }) => {
   const log = standInEditor();
   const made = await thread("File menu");
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${made.id}`);
-  const tree = await openExplorer(page);
-  const file = tree.getByRole("treeitem", { name: /^README\.md/ }).first();
+  const draft = page.getByRole("textbox", { name: /^Message/ }).first();
+  await draft.fill("Review this");
+  const tree = await openExplorer(page, service.repo);
+  const file = tree.locator('.code-row[title="README.md"]');
   await file.click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: /^Open/, exact: false }).first()).toBeVisible();
   await page.getByRole("menuitem", { name: "Open in an outside editor" }).click();
   await expect.poll(() => (existsSync(log) ? readFileSync(log, "utf8") : "")).toContain("README.md");
-  const data = await page.evaluateHandle(() => new DataTransfer());
-  await file.dispatchEvent("dragstart", { dataTransfer: data });
-  await page.locator(".composer-box").first().dispatchEvent("drop", { dataTransfer: data });
-  await expect(page.getByRole("textbox", { name: /^Message/ }).first()).toHaveValue("@README.md ");
+  await file.focus();
+  await file.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Add to Chat" }).click();
+  const chips = page.getByRole("list", { name: "Context chips" });
+  await expect(chips).toContainText("README.md");
+  await expect(draft).toHaveValue("Review this");
+  await chips.getByRole("button", { name: "Remove file chip" }).click();
+  await openExplorer(page, service.repo);
+  const chat = page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Chat", exact: true });
+  await file.dragTo(chat);
+  await expect(chips).toContainText("README.md");
+  await expect(chips.getByRole("listitem")).toHaveCount(1);
+  await expect(draft).toHaveValue("Review this");
+  expect(threadIdOf(page)).toBe(made.id);
+  expect((await service.api<{ active_run: unknown }>("GET", `/api/threads/${made.id}`)).active_run).toBeNull();
 });
 
 test("stopping a parent stops the child it delegated to", async ({ page }) => {

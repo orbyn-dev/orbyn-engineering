@@ -109,11 +109,13 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();
       return;
     }
+    if (event.target !== inputRef.current) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (total === 0) return;
       event.preventDefault();
@@ -137,18 +139,19 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
           ref={inputRef}
           autoFocus
           role="combobox"
+          aria-autocomplete="list"
           aria-expanded
           aria-controls={listId}
           aria-activedescendant={activeOptionId}
-          aria-label="Start a thread, or find one"
-          placeholder="Start a thread, or find one"
+          aria-label="Find a chat or start a new one"
+          placeholder="Find a chat or start a new one"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);
           }}
         />
-        <kbd className="ql-esc">Esc</kbd>
+        <button type="button" className="ql-esc" aria-label="Close quick launcher" onClick={close}>Esc</button>
       </div>
 
       <div id={listId} className="ql-list" role="listbox" aria-label="Quick launcher options">
@@ -165,6 +168,8 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
                   id={optionId}
                   type="button"
                   role="option"
+                  tabIndex={-1}
+                  onMouseDown={event => event.preventDefault()}
                   aria-selected={isSelected}
                   className="ql-row"
                   data-active={isSelected || undefined}
@@ -191,7 +196,7 @@ export function QuickLauncher({ now, onFocusThread, onNewThread, onClose }: Quic
           </div>
         ))}
         {model.noActiveThreads ? (
-          <div className="ql-empty">No thread is running or waiting for you.</div>
+          <div className="ql-empty">No chats need attention.</div>
         ) : null}
       </div>
 

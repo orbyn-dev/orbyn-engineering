@@ -152,7 +152,7 @@ it("runs a workflow in one click after the service has rendered the exact comman
   const dialog = await screen.findByRole("dialog");
   const run = within(dialog).getByRole("button", { name: "Run" });
   await waitFor(() => expect(within(dialog).getByTestId("rendered")).toHaveTextContent("npm test -- 'auth'"));
-  await user.selectOptions(within(dialog).getByLabelText("Package"), "web");
+  await user.click(within(dialog).getByRole("button", { name: "Package" })); await user.click(screen.getByRole("option", { name: "web" }));
   expect(run).toBeDisabled();
   await waitFor(() => expect(within(dialog).getByTestId("rendered")).toHaveTextContent("npm test -- 'web'"));
   await user.dblClick(run);
@@ -559,7 +559,7 @@ it("ignores the second click of a double click that lands after the first export
   await waitFor(() => expect(saved.files).toHaveLength(1));
   // The same gesture's second click, once the first request has already finished: one gesture, one file.
   fireEvent.click(button, { detail: 2 });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
   expect(request).toHaveBeenCalledTimes(1);
   expect(saved.files).toHaveLength(1);
   // A new click gesture still exports.

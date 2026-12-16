@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { NO_SUCH_ROUTE, assigneeChoice, assigneeIdsProblem, createProblem, routeAbsent, updateProblem } from "./edit";
 

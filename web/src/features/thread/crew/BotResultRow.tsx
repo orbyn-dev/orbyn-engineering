@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Reply, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, TriangleAlert } from "lucide-react";
 import { useContext } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
@@ -8,7 +8,7 @@ import { Markdown } from "../../content";
 import { BotFace, useBotSessionFocus } from "../../crew";
 import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
-import { useCrewReplyTargets } from "./useComposerCrew";
+import { AskChief } from "./AskChief";
 import "./crewThread.css";
 
 const KNOWN_ROLES: readonly CrewBotRole[] = [
@@ -60,7 +60,6 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const parentThreadId = useContext(TimelineThread);
   const openPanelTab = useUi((state) => state.openPanelTab);
   const threadId = useThreadOfTimeline();
-  const setReplyTarget = useCrewReplyTargets((state) => state.setReplyTarget);
   const role = botFaceRoleOf(toCrewBotRole(item.role), item.botId);
   const worktree = worktreeLabel(item.worktree);
   const cardClass =
@@ -97,6 +96,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         <div className="crew-rwho">
           <BotFace
             role={role}
+            phaseSeed={item.botId}
             state={item.status === "Failed" ? "failed" : "idle"}
             size={24}
             halo
@@ -104,7 +104,6 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
           />
           <span className="crew-rname">{item.botName}</span>
           {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
-          <span className="crew-rtask">{item.taskId}</span>
         </div>
         <div className="crew-racts">
           {item.status === "Done" ? (
@@ -123,23 +122,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
               Stopped
             </span>
           )}
-          {threadId ? (
-            <button
-              type="button"
-              className="crew-ropen"
-              aria-label={`Reply to ${item.botName} task ${item.taskId}`}
-              onClick={() =>
-                setReplyTarget(threadId, {
-                  taskId: item.taskId,
-                  botId: item.botId,
-                  botName: item.botName,
-                })
-              }
-            >
-              <Reply size={12} aria-hidden="true" />
-              <span>Reply</span>
-            </button>
-          ) : null}
+          {threadId ? <AskChief sourceId={item.workerThreadId} threadId={threadId} label={item.botName} detail={item.taskId} /> : null}
           <button
             type="button"
             className="crew-ropen"

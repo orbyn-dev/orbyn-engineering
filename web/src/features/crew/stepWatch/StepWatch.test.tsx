@@ -37,7 +37,7 @@ it("keeps checks-only opt-in separate from a legacy prompt watch", async () => {
   expect(screen.getByText(/Turn off Watch/)).toBeVisible();
   rerender(<PullStepWatch target={target} legacy={false} offline={false} />);
   await user.click(screen.getByRole("button", { name: "Watch this step" }));
-  expect(await screen.findByLabelText("Plan step")).toHaveValue("");
+  expect(await screen.findByLabelText("Plan step")).toHaveTextContent("Checks only");
   expect(wireWrites()).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Watch checks" }));
   await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path, body: { step: null } }]));
@@ -51,7 +51,8 @@ it("rebinds explicitly to an open step from the current revision and does not st
   render(<StepWatchCard watch={card} />);
   expect(screen.queryByText("Review fix with Crew")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Rebind step" }));
-  await user.selectOptions(await screen.findByLabelText("Plan step"), "verify");
+  await user.click(await screen.findByLabelText("Plan step"));
+  await user.click(screen.getByRole("option", { name: "Verify CSV" }));
   expect(screen.getByText("Export invoices · Revision 4")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Watch this step" }));
   await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path, body: { step: { ...card.step, revision: 4 } } }]));

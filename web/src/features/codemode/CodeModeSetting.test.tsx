@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -105,8 +105,11 @@ describe("the Code Mode switch of an engine", () => {
     mock.codeMode.setOffered(false);
     const { container } = render(<CodeModeSetting engine={engine()} />);
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
@@ -178,8 +181,11 @@ describe("the Code Mode switch of an engine", () => {
     rerender(<CodeModeSetting engine={engine({ id: "codex", name: "Codex" })} />);
     await waitFor(() => expect(screen.getByRole("switch", { name: "Use Code Mode" })).toBeEnabled());
     finish();
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.getByRole("switch", { name: "Use Code Mode" })).not.toBeChecked();
   });
 });

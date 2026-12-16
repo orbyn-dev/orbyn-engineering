@@ -55,11 +55,9 @@ test("review-comments-narrow: at 320 px the actions wrap under the text, the pat
   await openTab(page, /^Review$/);
 
   await page.setViewportSize({ width: 320, height: 640 });
-  // The phone layout puts the panel away on the resize; the Details row for the changed files brings it back, then the tab is chosen again.
+  // Resizing closes the panel. Reopen the phone sheet and select Review.
   await expect(page.locator(".review-panel")).toBeHidden();
-  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await page.getByRole("group", { name: "Thread details" }).getByRole("button", { name: /Changes|file/ }).first().click();
+  await page.getByRole("button", { name: "Show side panel", exact: true }).click();
   await openTab(page, /^Review$/);
   const panel = page.locator(".review-panel");
   await expect(panel).toBeVisible();

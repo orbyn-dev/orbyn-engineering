@@ -1,15 +1,12 @@
-/* Orbyn Designs panel-workflow v1, panel-workflow-{320,380,520,720,more,add}. */
+/* Orbyn Designs panel-workflow v1, panel-workflow-{320,380,520,720,more,add} & #eng2-right-sidebar. */
 .context .ctx-tab {
   container: panel-tab / inline-size;
-  padding-inline: 7px 4px;
-  gap: 2px;
 }
 @container panel-tab (width < 94px) {
   .ctx-tab-btn > svg {
     display: none;
   }
 }
-.context .ctx-tab::after,
 .context .term-head .ptab::after {
   content: "";
   position: absolute;
@@ -20,7 +17,6 @@
   opacity: 0;
   transition: opacity var(--m-fast) var(--m-out);
 }
-.context .ctx-tab[data-selected]::after,
 .context .term-head .ptab[data-selected]::after {
   opacity: 1;
 }
@@ -36,8 +32,8 @@
 .context .ctx-more[data-attention]::before {
   content: "";
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: 2px;
+  right: 2px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -68,7 +64,6 @@
   color: var(--color-warnText);
 }
 @media (prefers-reduced-motion: reduce) {
-  .context .ctx-tab::after,
   .context .term-head .ptab::after {
     transition: none;
   }
@@ -175,4 +170,36 @@
 .context .x2main [data-row],
 .context .x2main .gut {
   scroll-margin-block-start: var(--patch-header-height, 0px);
+}
+
+.panel-resizer:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: -2px;
+}
+
+/* The pane's trailing margin moves the shared edge. Its contents stay at their
+   final width, clipped by the thread layout, including on a mid-flight reversal. */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves]:not([data-maximized]) {
+    --dock-offset: calc(-1 * min(var(--panel-request), 60vw, 100% - 368px));
+    translate: none;
+    opacity: 1;
+    transition: margin-right 180ms ease-in-out;
+  }
+  :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves][data-closing]:not([data-maximized]) {
+    margin-right: var(--dock-offset);
+  }
+  @starting-style {
+    :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves]:not([data-maximized]) {
+      margin-right: var(--dock-offset);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .context[data-moves][data-mode], :root .context-scrim[data-closing], :root .context-scrim {
+    transition: none;
+  }
+  @starting-style {
+    :root .context[data-moves][data-mode], :root .context-scrim { opacity: 1; translate: none; }
+  }
 }

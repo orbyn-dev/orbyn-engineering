@@ -13,7 +13,7 @@ function paste(payload: string) {
   const prevented = vi.fn();
   handleComposerPaste(
     { clipboardData: { getData: (type: string) => (type === CHIP_MIME ? payload : "") }, preventDefault: prevented } as unknown as ClipboardEvent<HTMLTextAreaElement>,
-    { thread: { id: "t" }, shiftPaste: { current: false }, addChips, upload: vi.fn() },
+    { thread: { id: "t" }, shiftPaste: { current: false }, addChips, upload: vi.fn(), setError: vi.fn() },
   );
   return { addChips, prevented };
 }
@@ -57,20 +57,21 @@ it("reads a pasted file of the thread's own checkout with no repo_id, as before"
 });
 
 /* Paste that reads no file: the HTML form of a chip copy, a payload that is no chip, files, and long or short text. */
-type PasteData = { json?: string; html?: string; text?: string; files?: File[] };
+type PasteData = { json?: string; html?: string; text?: string; files?: File[]; items?: Partial<DataTransferItem>[] };
 
 function pasteOf(data: PasteData, shift = false) {
   const preventDefault = vi.fn<() => void>();
   const values: Record<string, string> = { [CHIP_MIME]: data.json ?? "", "text/html": data.html ?? "", "text/plain": data.text ?? "" };
   const event = {
     preventDefault,
-    clipboardData: { getData: (type: string) => values[type] ?? "", files: data.files ?? [] },
+    clipboardData: { getData: (type: string) => values[type] ?? "", files: data.files ?? [], items: data.items },
   } as unknown as ClipboardEvent<HTMLTextAreaElement>;
   const addChips = vi.fn<(threadId: string, chips: ComposerChip[]) => void>();
   const upload = vi.fn<(files: FileList | File[] | null) => void>();
   const shiftPaste: MutableRefObject<boolean> = { current: shift };
-  handleComposerPaste(event, { thread: { id: "t" }, shiftPaste, addChips, upload });
-  return { preventDefault, addChips, upload, shiftPaste };
+  const setError = vi.fn();
+  handleComposerPaste(event, { thread: { id: "t" }, shiftPaste, addChips, upload, setError });
+  return { preventDefault, addChips, upload, shiftPaste, setError };
 }
 
 const textChip = (excerpt: string): FileChip => ({ id: "c1", kind: "file", path: "src/app.ts", line: null, excerpt, language: null });
@@ -105,6 +106,25 @@ describe("paste that reads no file", () => {
 });
 
 describe("paste of files and text", () => {
+  it("uses image items when files are empty and never reads both representations", () => {
+    const image = new File(["x"], "shot.png", { type: "image/png" });
+    const item = { kind: "file", type: image.type, getAsFile: vi.fn(() => image) };
+    const both = pasteOf({ files: [image], items: [item] });
+    expect(item.getAsFile).not.toHaveBeenCalled();
+    expect(both.upload).toHaveBeenCalledExactlyOnceWith([image]);
+    const fallback = pasteOf({ items: [item, { kind: "string", type: "text/plain" }] });
+    expect(fallback.preventDefault).toHaveBeenCalled();
+    expect(fallback.upload).toHaveBeenCalledExactlyOnceWith([image]);
+  });
+
+  it("reports an unreadable image without swallowing plain text", () => {
+    const item = { kind: "file", type: "image/png", getAsFile: () => { throw new Error("unavailable"); } };
+    const one = pasteOf({ items: [item], text: "keep me" });
+    expect(one.preventDefault).not.toHaveBeenCalled();
+    expect(one.upload).not.toHaveBeenCalled();
+    expect(one.setError).toHaveBeenCalledWith(expect.stringMatching(/couldn’t read the pasted image/i));
+  });
+
   it("uploads pasted files and keeps the paste from the field", () => {
     const image = new File(["x"], "shot.png", { type: "image/png" });
     const one = pasteOf({ files: [image], text: "ignored" });

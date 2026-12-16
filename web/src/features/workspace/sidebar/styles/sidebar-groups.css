@@ -4,7 +4,7 @@
   gap: 4px;
   height: 20px;
   padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--color-primary) 40%, transparent);
+  border: none;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   color: var(--color-primary);
@@ -39,7 +39,7 @@
   justify-content: center;
   height: 36px;
   margin: 2px;
-  border: 1px dashed var(--color-borderStrong);
+  border: 1px dashed var(--color-border);
   border-radius: var(--radius-md);
   color: var(--color-muted);
   font-size: var(--text-meta);
@@ -60,7 +60,8 @@ li[data-highlight] .thread-row {
 .folder-head:first-child {
   margin-top: 0;
 }
-/* The plus floats over the row's right end, so the row keeps its footprint free (`padding-right: 28px` above). */
+/* The toggle, decision link and new-chat button occupy independent columns. */
+.folder-head { padding-inline-end: 34px; }
 .folder-toggle {
   position: relative;
   display: flex;
@@ -69,7 +70,7 @@ li[data-highlight] .thread-row {
   gap: 10px;
   min-width: 0;
   height: 24px;
-  padding: 0 28px 0 18px;
+  padding: 0 4px 0 18px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -80,6 +81,7 @@ li[data-highlight] .thread-row {
 }
 .folder-toggle .group-count {
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: 11px;
   color: var(--color-muted);
   margin-right: 0;
@@ -118,7 +120,7 @@ li[data-highlight] .thread-row {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A small plus at the right of the row starts a thread in that project; it shows on hover and keyboard focus. */
+/* Keep the first chat discoverable before the user hovers or tabs into the project. */
 .folder-head {
   position: relative;
 }
@@ -126,21 +128,26 @@ li[data-highlight] .thread-row {
   position: absolute;
   top: 50%;
   right: 6px;
-  width: 22px;
-  height: 22px;
-  margin-top: -11px;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
   border-radius: 6px;
   color: var(--color-muted);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
+.folder-head[data-empty] > .folder-new,
 .folder-head:hover > .folder-new,
 .folder-head:has(:focus-visible) > .folder-new {
   opacity: 1;
   pointer-events: auto;
 }
 @media (hover: none) { .folder-head > .folder-new { opacity: 1; pointer-events: auto; } }
+.folder-head > .folder-new:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
 .folder-head > .folder-new:focus-visible {
   outline: 2px solid var(--color-text);
   outline-offset: 1px;
@@ -165,13 +172,15 @@ li[data-highlight] .thread-row {
   width: min(288px, calc(100vw - 16px));
   max-height: min(320px, calc(100dvh - 16px));
   padding: 4px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-raised);
-  box-shadow:
-    inset 0 0 0 1px var(--color-outline),
-    0 18px 44px -18px var(--color-shadow);
+  box-shadow: 0 18px 44px -18px var(--color-shadow);
 }
-.filter-popup input {
+.filter-popup .filter-search {
+  width: 100%;
+}
+.filter-popup input:not(.native-search-input) {
   min-height: 0;
   height: 32px;
   padding: 0 8px;
@@ -197,6 +206,7 @@ li[data-highlight] .thread-row {
   font-size: var(--text-small);
   cursor: pointer;
 }
+.filter-item:hover,
 .filter-item[data-active] {
   background: var(--color-hover);
 }
@@ -232,6 +242,9 @@ li[data-highlight] .thread-row {
   color: var(--color-text);
   font-size: var(--text-meta);
   cursor: pointer;
+}
+.undo-notice button:hover {
+  text-decoration: underline;
 }
 .group + .group {
   margin-top: 3px;
@@ -304,6 +317,9 @@ details[open] > summary > .chev {
   padding: 0 8px;
   height: 28px;
 }
+.sidebar-rail-wrap {
+  display: contents;
+}
 .sidebar-rail {
   position: absolute;
   z-index: 3;
@@ -311,23 +327,14 @@ details[open] > summary > .chev {
   right: -8px;
   bottom: 0;
   width: 16px;
-  cursor: col-resize;
-  touch-action: none;
 }
-.sidebar-rail::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 7px;
-  width: 2px;
+.sidebar-rail .native-pane-splitter-line {
+  background: transparent;
+}
+.sidebar-rail:hover .native-pane-splitter-line,
+.sidebar-rail:focus-visible .native-pane-splitter-line,
+.sidebar-rail[data-dragging="true"] .native-pane-splitter-line {
   background: var(--color-focus);
-  opacity: 0;
-  transition: opacity var(--m-fast) var(--m-io);
-}
-.sidebar-rail:hover::after,
-.sidebar-rail:focus-visible::after,
-.sidebar-rail[data-dragging]::after {
   opacity: 0.6;
 }
 .shell[data-layout="phone"] .sidebar-rail {
@@ -338,6 +345,10 @@ details[open] > summary > .chev {
   margin-bottom: 4px;
 }
 .folder-needs {
+  display: inline-grid;
+  place-content: center;
+  min-width: 24px;
+  min-height: 24px;
   flex: none;
   color: var(--color-warnText);
   font-size: var(--text-label);

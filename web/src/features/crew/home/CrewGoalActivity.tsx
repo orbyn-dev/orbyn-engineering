@@ -8,6 +8,7 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, LinkButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 import { controlCrewGoal, getThreadBots, startCrewGoal, subscribeThreadChannel } from "./crewChannelApi";
 import { CrewGoalRows } from "./CrewGoalRows";
 import { CrewGoalSummary } from "./CrewGoalSummary";
@@ -41,9 +42,15 @@ export function CrewGoalActivity({
       {ids.length > 1 && (
         <label className="cg-options">
           Recent goals
-          <select value={threadId} onChange={(event) => navigate({ name: "crew", tab: "activity", repo: projectId, goal: event.target.value })}>
-            {ids.map((id) => <option key={id} value={id}>{goals[id]?.plan.objective ?? threads[id]?.title}</option>)}
-          </select>
+          <NativeSelect
+            ariaLabel="Recent goals"
+            options={ids.map((id) => ({
+              value: id,
+              label: goals[id]?.plan.objective ?? threads[id]?.title ?? id,
+            }))}
+            value={threadId}
+            onChange={(value) => navigate({ name: "crew", tab: "activity", repo: projectId, goal: value })}
+          />
         </label>
       )}
       <LiveGoal key={threadId} threadId={threadId} />
@@ -52,8 +59,8 @@ export function CrewGoalActivity({
 }
 
 function LiveGoal({ threadId }: { threadId: string }) {
-  const read = useAsync("crew-goal:" + threadId, async (signal) => {
-    const channel = await getThreadBots(threadId, signal);
+  const read = useAsync("crew-goal:" + threadId, async (signal, { force, background }) => {
+    const channel = await getThreadBots(threadId, signal, force || background);
     if (channel.thread_id !== threadId) throw new ApiFailure("channel_mismatch", "Couldn’t verify this goal’s thread.", 0);
     return channel.goal ?? null;
   });

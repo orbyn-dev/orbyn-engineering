@@ -36,7 +36,7 @@ const mount = async () => {
   await user.click(screen.getByRole("button", {name: "Explore consequences"}));
   return user;
 };
-
+const pick = async (user: ReturnType<typeof userEvent.setup>, el: HTMLElement, name: string) => { await user.click(el); await user.click(screen.getByRole("option", { name })); };
 beforeEach(() => useConnection.setState({remote: false}));
 afterEach(() => { vi.restoreAllMocks(); act(() => useConnection.setState({remote: false})); });
 
@@ -52,7 +52,7 @@ describe("Futures in a Team thread", () => {
       .mockResolvedValueOnce(emptyDecisions);
     const user = await mount();
     const submit = await screen.findByRole("button", {name: "Preview experiment"});
-    expect(screen.getByLabelText("Example")).toHaveValue("theme");
+    expect(screen.getByLabelText("Example")).toHaveTextContent("Workspace theme");
     expect(screen.getByText("Replays and decisions stay on this device.")).toBeVisible();
     expect(screen.queryByRole("button", {name: /enable|disable/i})).toBeNull();
     expect(calls).toHaveBeenCalledTimes(2);
@@ -70,7 +70,7 @@ describe("Futures in a Team thread", () => {
     await user.click(screen.getByRole("button", {name: "Reset default"}));
     expect(within(table).getByText("Saved value")).toBeVisible();
     await user.click(screen.getByRole("button", {name: "Change default to Light"}));
-    await user.selectOptions(screen.getByLabelText("Your decision"), "preserve");
+    await pick(user, screen.getByLabelText("Your decision"), "Keep personal choices");
     await user.click(screen.getByRole("button", {name: "Save and replay"}));
     expect(calls).toHaveBeenCalledWith("POST", `${base}/ex1/decide`, {digest: "proof1", choice: "preserve", save_kind: "project_rule"});
     expect(await screen.findByText("Matched the agreed rule.")).toBeVisible();
@@ -90,7 +90,7 @@ describe("Futures in a Team thread", () => {
       .mockResolvedValueOnce(emptyDecisions);
     const user = await mount();
     await user.click(await screen.findByRole("button", {name: /Workspace theme.*Deferred/}));
-    await user.selectOptions(screen.getByLabelText("Your decision"), "custom");
+    await pick(user, screen.getByLabelText("Your decision"), "Describe another rule");
     expect(screen.getByRole("button", {name: "Save decision"})).toBeDisabled();
     await user.type(screen.getByLabelText("Your rule"), "Ask on next launch");
     await user.click(screen.getByRole("button", {name: "Save decision"}));
@@ -131,8 +131,8 @@ describe("Futures in a Team thread", () => {
       .mockResolvedValueOnce({...preview, operation})
       .mockResolvedValueOnce(null);
     const user = await mount();
-    await user.selectOptions(await screen.findByLabelText("Example"), "notifications");
-    await user.selectOptions(screen.getByLabelText("Experiment"), "combine");
+    await pick(user, await screen.findByLabelText("Example"), "Notifications");
+    await pick(user, screen.getByLabelText("Experiment"), "Combine behaviors");
     await user.click(screen.getByLabelText("Keep personal choices"));
     expect(screen.getByRole("button", {name: "Preview experiment"})).toBeDisabled();
     await user.click(screen.getByLabelText("Enforce policy immediately"));
@@ -157,7 +157,7 @@ describe("Futures in a Team thread", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Trust this project first.");
     expect(screen.queryByLabelText("Example")).toBeNull();
     await user.click(screen.getByRole("button", {name: "Refresh"}));
-    expect(await screen.findByLabelText("Example")).toHaveValue("theme");
+    expect(await screen.findByLabelText("Example")).toHaveTextContent("Workspace theme");
     expect(calls.mock.calls.map(([method]) => method)).toEqual(["GET", "GET", "GET", "GET"]);
   });
 
@@ -188,9 +188,9 @@ describe("Futures in a Team thread", () => {
     const name = await screen.findByLabelText("Setting name");
     expect(screen.getByRole("button", {name: "Preview experiment"})).toBeDisabled();
     await user.type(name, "Team colors");
-    await user.selectOptions(screen.getByLabelText("Saved state"), "resolvedAndOverride");
-    await user.selectOptions(screen.getByLabelText("After restart"), "useOverride");
-    await user.selectOptions(screen.getByLabelText("Agreed rule"), "explicitWins");
+    await pick(user, screen.getByLabelText("Saved state"), "Value and personal override");
+    await pick(user, screen.getByLabelText("After restart"), "Read the personal override");
+    await pick(user, screen.getByLabelText("Agreed rule"), "Keep personal choices");
     await user.click(screen.getByLabelText(/Older records contain/));
     await user.click(screen.getByRole("button", {name: "Preview experiment"}));
     expect(calls).toHaveBeenCalledWith("POST", `${base}/preview`, {threadId: "t1", operation: preview.operation, model});
@@ -235,8 +235,8 @@ describe("Futures in a Team thread", () => {
     const user = await mount();
     await user.click(await screen.findByRole("button", {name: /Permissions.*Decision needed/}));
     await user.click(await screen.findByRole("button", {name: "Revise requirements"}));
-    expect(screen.getByLabelText("Example")).toHaveValue("permissions");
-    expect(screen.getByLabelText("Experiment")).toHaveValue("combine");
+    expect(screen.getByLabelText("Example")).toHaveTextContent("Permissions");
+    expect(screen.getByLabelText("Experiment")).toHaveTextContent("Combine behaviors");
     expect(screen.getByLabelText("Keep personal choices")).toHaveFocus();
     expect(screen.getByLabelText("Keep personal choices")).not.toBeChecked();
     expect(screen.getByLabelText("Follow the organization default")).not.toBeChecked();
@@ -258,7 +258,7 @@ describe("Futures in a Team thread", () => {
       });
     const user = await mount();
     await user.click(await screen.findByRole("button", { name: /Workspace theme.*Decision needed/ }));
-    await user.selectOptions(screen.getByLabelText("Your decision"), "preserve");
+    await pick(user, screen.getByLabelText("Your decision"), "Keep personal choices");
     await user.click(screen.getByRole("radio", { name: /Example/ }));
     await user.click(screen.getByRole("button", { name: "Save and replay" }));
     expect(calls).toHaveBeenCalledWith("POST", `${base}/ex1/decide`, {

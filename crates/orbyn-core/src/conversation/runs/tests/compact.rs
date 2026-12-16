@@ -340,13 +340,12 @@ async fn steer_compact_is_rejected_and_steering_active_compact_queues_followup()
     assert_eq!(until_terminal(&f.core, &r2.id).await, RunState::Completed);
 
     // Wait for the queued follow-up turn to finish.
-    for _ in 0..2000 {
+    crate::testing::poll_until(Duration::from_secs(4), || {
         let t = f.core.store.thread(&f.thread).unwrap();
-        if t.active_run.is_none() && f.core.store.list_queue(&f.thread).unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+        (t.active_run.is_none() && f.core.store.list_queue(&f.thread).unwrap().is_empty())
+            .then_some(())
+    })
+    .await;
     assert!(f.core.store.list_queue(&f.thread).unwrap().is_empty());
     assert_eq!(f.core.store.run_count(&f.thread).unwrap(), 3);
 }
@@ -423,13 +422,12 @@ async fn compact_validation_rejects_fx_and_empty_history_and_allows_queued_behin
         .unwrap();
     let queued_compact = f.core.runs.enqueue(&f.thread, "/compact", &[]).unwrap();
     assert_eq!(queued_compact.prompt, "/compact");
-    for _ in 0..2000 {
+    crate::testing::poll_until(Duration::from_secs(4), || {
         let t = f.core.store.thread(&f.thread).unwrap();
-        if t.active_run.is_none() && f.core.store.list_queue(&f.thread).unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+        (t.active_run.is_none() && f.core.store.list_queue(&f.thread).unwrap().is_empty())
+            .then_some(())
+    })
+    .await;
 
     // `fx` and instances of `fx` reject `/compact` as Unsupported even when history exists.
     f.core
@@ -449,11 +447,8 @@ async fn compact_validation_rejects_fx_and_empty_history_and_allows_queued_behin
         id: "fx-inst".into(),
         driver: "fx".into(),
         name: Some("FX Inst".into()),
-        accent: None,
-        enabled: true,
         program: Some("/nonexistent/fx-inst".into()),
-        args: Vec::new(),
-        auto_compact_window: None,
+        ..Default::default()
     }];
     f.core
         .store

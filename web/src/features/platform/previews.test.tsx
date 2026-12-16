@@ -9,8 +9,8 @@ const headings: Record<PreviewScreenName, string> = {
   account: "Sign in to Orbyn",
   "connect-planner": "Connect Orbyn Planner",
   "pair-phone": "Pair a phone",
-  phone: "Threads",
-  "phone-offline": "Threads",
+  phone: "Chats",
+  "phone-offline": "Chats",
 };
 
 describe("platform preview routes", () => {

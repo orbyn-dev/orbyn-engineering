@@ -1,11 +1,15 @@
 //! Codex through `codex app-server`: JSONL over stdio, without the `jsonrpc`
 //! header. Login stays Codex's own; this driver never calls `account/login/*`.
 
+mod audio;
+pub mod auth;
 mod background;
 mod catalog;
 mod events;
 mod limits;
+mod one_shot;
 mod protocol;
+pub mod runtime;
 mod sandbox;
 mod short_sessions;
 mod tools;
@@ -14,6 +18,7 @@ mod turn;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -26,7 +31,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::pipes::{one_shot_cli, resolve_engine, spawn_engine_confined, track_worker_tree};
+use super::pipes::{spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
@@ -34,12 +39,15 @@ use super::{
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
-use crate::agents::engines::probe::{probe_cli, read_login};
+use crate::agents::engines::probe::probe_cli;
 use crate::error::{CoreError, Result};
-use catalog::{apply_configured_tier, parse_model};
 use limits::limit_fields;
 pub(crate) use protocol::is_invalid_encrypted_content;
-use protocol::{feedback_params, feedback_receipt, is_missing_thread};
+use protocol::{feedback_params, feedback_receipt};
+use runtime::{
+    codex_home_launch_args, materialize_shadow_home, resolve_codex_executable,
+    resolve_shared_codex_home, shadow_home_dir,
+};
 pub use sandbox::console_args;
 use turn::run_protocol;
 
@@ -106,6 +114,8 @@ pub struct CodexDriver {
     sandbox: String,
     /// The id and name of an instance, when this is one.
     named: Option<(String, String)>,
+    data_dir: Option<PathBuf>,
+    shadow_home: Option<PathBuf>,
 }
 
 impl CodexDriver {
@@ -115,7 +125,14 @@ impl CodexDriver {
             program,
             sandbox,
             named: None,
+            data_dir: None,
+            shadow_home: None,
         }
+    }
+
+    pub fn with_data_dir(mut self, data_dir: Option<PathBuf>) -> Self {
+        self.data_dir = data_dir;
+        self
     }
 }
 
@@ -150,7 +167,7 @@ impl EngineDriver for CodexDriver {
                 background_tasks: true,
                 stop_task: false,
                 steer: true,
-                fork: false,
+                fork: true,
                 revert: true,
             },
         }
@@ -168,19 +185,27 @@ impl EngineDriver for CodexDriver {
                 instance.id.clone(),
                 instance.name.clone().unwrap_or(instance.id.clone()),
             )),
+            data_dir: self.data_dir.clone(),
+            shadow_home: self
+                .data_dir
+                .as_deref()
+                .map(|dir| shadow_home_dir(dir, &instance.id)),
         }))
     }
 
     fn check_launch_available(&self) -> Result<()> {
-        resolve_engine(&self.program).map(|_| ())
+        resolve_codex_executable(&self.program, self.data_dir.as_deref()).map(|_| ())
     }
 
     async fn probe(&self) -> EngineProbe {
-        let mut probe = probe_cli(&self.program, &["--version"]).await;
+        let prog = resolve_codex_executable(&self.program, self.data_dir.as_deref()).map_or_else(
+            |_| self.program.clone(),
+            |c| c.path.to_string_lossy().into_owned(),
+        );
+        let mut probe = probe_cli(&prog, &["--version"]).await;
         if probe.path.is_some() {
-            // Codex names the sign-in method, not the account.
             let (auth, account) =
-                read_login(&self.program, &["login", "status"], parse_login, |_| None).await;
+                runtime::probe_login(&prog, self.shadow_home.as_deref(), parse_login).await;
             probe.auth = Some(auth);
             probe.account = account;
         }
@@ -217,23 +242,16 @@ impl EngineDriver for CodexDriver {
         true
     }
 
+    fn supports_writing(&self) -> bool {
+        true
+    }
+
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        let mut args = vec![
-            "exec",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
-            "--color",
-            "never",
-            "-c",
-            "model_reasoning_effort=\"low\"",
-        ];
-        if let Some(model) = model {
-            args.extend(["--model", model]);
-        }
-        args.push("-");
-        one_shot_cli(&self.program, &args, prompt).await
+        one_shot::run_one_shot(self, prompt, model).await
+    }
+
+    async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        one_shot::run_write_text(self, prompt, model).await
     }
 
     /// Asks a short-lived app-server. Codex answers from its own login, and this
@@ -266,42 +284,7 @@ impl EngineDriver for CodexDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        let session = self.short_session().await?;
-        let mut models = Vec::new();
-        let mut cursor = Value::Null;
-        for _ in 0..MODEL_PAGES {
-            let page = session
-                .rpc
-                .call(
-                    "model/list",
-                    json!({ "cursor": cursor, "limit": 100, "includeHidden": false }),
-                    CALL_TIMEOUT,
-                )
-                .await?;
-            let items = page.get("data").and_then(Value::as_array);
-            models.extend(items.into_iter().flatten().filter_map(parse_model));
-            let next = page.get("nextCursor").cloned().unwrap_or(Value::Null);
-            if next.is_null() || next == cursor {
-                break;
-            }
-            cursor = next;
-        }
-        // Read without a folder, so one project's config cannot shape the list. A
-        // failure only costs the configured tier its default mark.
-        let configured = session
-            .rpc
-            .call(
-                "config/read",
-                json!({ "includeLayers": false }),
-                CALL_TIMEOUT,
-            )
-            .await
-            .ok()
-            .and_then(|reply| text(reply.get("config")?, "service_tier"));
-        if let Some(tier) = configured {
-            apply_configured_tier(&mut models, &tier);
-        }
-        Ok(Some(ModelCatalog::engine(models)))
+        self.read_models().await
     }
 
     /// A report goes through Codex's own `feedback/upload`, so the Codex login on
@@ -335,29 +318,7 @@ impl EngineDriver for CodexDriver {
         tool: &str,
         arguments: &Value,
     ) -> Result<Value> {
-        let session = self.short_session_in(cwd).await?;
-        let thread = session
-            .rpc
-            .call(
-                "thread/start",
-                json!({ "cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "ephemeral": true }),
-                CALL_TIMEOUT,
-            )
-            .await?;
-        let thread = thread
-            .pointer("/thread/id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                CoreError::EngineUnavailable("Codex started no thread for the app's call.".into())
-            })?;
-        session
-            .rpc
-            .call(
-                "mcpServer/tool/call",
-                json!({ "server": server, "threadId": thread, "tool": tool, "arguments": arguments }),
-                CALL_TIMEOUT,
-            )
-            .await
+        self.call_mcp_app_tool(cwd, server, tool, arguments).await
     }
 
     /// One tool's descriptor from an MCP App's own server, through a short-lived
@@ -395,43 +356,22 @@ impl EngineDriver for CodexDriver {
             .ok_or_else(|| CoreError::Internal("Codex did not answer.".into()))
     }
 
-    /// Codex 0.166.0's `thread/revert` keeps the turns before `before_turn` as the
-    /// thread's durable history and leaves files alone. It answers only for a thread
-    /// it has loaded, so a short-lived app-server in the checkout resumes it first.
+    async fn fork_session(
+        &self,
+        cwd: &std::path::Path,
+        session: &str,
+        at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        self.fork_thread(cwd, session, at_turn).await
+    }
+
     async fn revert_session(
         &self,
         cwd: &std::path::Path,
         session: &str,
         before_turn: &str,
     ) -> Result<Option<String>> {
-        let short = self.short_session_in(cwd).await?;
-        match short
-            .rpc
-            .call(
-                "thread/resume",
-                json!({ "threadId": session, "cwd": cwd }),
-                CALL_TIMEOUT,
-            )
-            .await
-        {
-            Ok(_) => {}
-            Err(error)
-                if is_missing_thread(&error.to_string())
-                    || is_invalid_encrypted_content(&error.to_string()) =>
-            {
-                return Err(CoreError::SessionLost);
-            }
-            Err(error) => return Err(error),
-        }
-        short
-            .rpc
-            .call(
-                "thread/revert",
-                json!({ "threadId": session, "beforeTurnId": before_turn }),
-                CALL_TIMEOUT,
-            )
-            .await?;
-        Ok(None)
+        self.revert_thread(cwd, session, before_turn).await
     }
 
     async fn start_run(
@@ -453,10 +393,20 @@ impl CodexDriver {
         events: mpsc::Sender<EngineEvent>,
         codex_workers_allowed: bool,
     ) -> Result<RunHandle> {
-        let codex_home =
+        let confined =
             confined_home(&spec, codex_workers_allowed)?.map(std::path::Path::to_path_buf);
-        let command = resolve_engine(&self.program)?;
-        let args = [OsString::from("app-server")];
+        let command = resolve_codex_executable(&self.program, self.data_dir.as_deref())?;
+        let mut args = vec![OsString::from("app-server")];
+        if let Some(sh) = self.shadow_home.as_deref() {
+            materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
+            args.extend(codex_home_launch_args(sh));
+        }
+        let codex_home = confined.or_else(|| {
+            spec.confine
+                .is_none()
+                .then(|| self.shadow_home.clone())
+                .flatten()
+        });
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, "codex", spec.model.as_deref())
         });
@@ -618,7 +568,7 @@ mod session_writer_tests {
         assert!(caps.background_tasks);
         assert!(!caps.stop_task);
         assert!(caps.steer);
-        assert!(!caps.fork);
+        assert!(caps.fork);
         assert!(caps.revert);
     }
 }

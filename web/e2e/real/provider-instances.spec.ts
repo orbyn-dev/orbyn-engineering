@@ -51,7 +51,7 @@ test("Local ACP command is added with one CAS, keeps literal args, and stays whe
     const id = (await instances(service))[0]!.id;
     expect((await instances(service))[0]).toEqual({ id, driver: "_local_acp", name: "Browser work", program: executable, args: ["acp", "two literal words", ""], enabled: true });
     // A local ACP command is not one of the families with a detail page (providerDetailFamily.ts), so its row
-    // keeps the list and instance-edit controls and offers nothing the detail page owns: no Models, no Remove.
+    // offers Edit and Remove directly in the table, with no Models page.
     const providers = page.getByRole("table", { name: "Providers" });
     const browserWork = providers.getByRole("row").filter({ hasText: "Browser work" });
     await expect(browserWork).toBeVisible();
@@ -60,7 +60,13 @@ test("Local ACP command is added with one CAS, keeps literal args, and stays whe
     await expect(page.getByRole("heading", { name: "Browser work", exact: true })).toHaveCount(0);
     await expect(page.getByText("Models", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Add custom model", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Remove Browser work", exact: true })).toHaveCount(0);
+    await browserWork.getByRole("button", { name: "Remove Browser work", exact: true }).click();
+    const remove = page.getByRole("dialog", { name: "Remove Browser work?" });
+    await expect(remove.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(remove).toBeHidden();
+    expect(seen).toHaveLength(1);
+    expect((await instances(service)).map((entry) => entry.id)).toEqual([id]);
     await browserWork.getByRole("button", { name: "Edit Browser work", exact: true }).click();
     const editor = page.getByRole("dialog", { name: /^Edit / });
     await expect(editor.getByRole("textbox", { name: "Executable", exact: true })).toHaveValue(executable);

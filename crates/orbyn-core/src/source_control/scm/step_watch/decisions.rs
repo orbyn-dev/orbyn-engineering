@@ -1,7 +1,6 @@
 //! Link only paths reported by the pinned commit in the trusted checkout.
 //! Never infer changes from a branch name, a dirty tree or review prose.
 use super::*;
-use crate::crew::decisions::resolve_for_task;
 use crate::source_control::git::git_hardened_capped;
 
 impl Core {
@@ -56,13 +55,6 @@ impl Core {
         if paths.is_empty() || paths.len() > 64 {
             return vec![];
         }
-        let mut ids = resolve_for_task(&decisions, "", &paths, Some(head), &mut Default::default())
-            .matches
-            .into_iter()
-            .map(|m| m.decision_id)
-            .collect::<Vec<_>>();
-        ids.sort();
-        ids.dedup();
-        ids
+        Self::matched_watch_decisions(&decisions, &paths, head)
     }
 }

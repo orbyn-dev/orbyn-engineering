@@ -66,18 +66,15 @@ fn fake_tools(dir: &Path, tools: &[&str]) -> PathBuf {
     bin
 }
 
-/// A service whose PATH can find only the fake tools and node, so a tool left out is
-/// genuinely missing rather than found on this machine. The few programs the service
-/// and the fake launchers still call by name come along on Unix.
+/// Keep the runner's login PATH out of discovery. In particular, a macOS login
+/// shell adds /usr/bin/xcrun even if the test omitted it from the fixture.
 fn service_without_tool(dir: &TempDir, missing: &str) -> Service {
     let tools: Vec<&str> = ["adb", "emulator", "xcrun"]
         .into_iter()
         .filter(|tool| *tool != missing)
         .collect();
     let bin = fake_tools(dir.path(), &tools);
-    link_into(&bin, "git");
-    link_into(&bin, "dirname");
-    let path = std::env::join_paths([bin, node_folder()]).unwrap();
+    let path = fixture_path(&bin);
     Service::start(
         &dir.path().join("data"),
         Options {
@@ -85,36 +82,34 @@ fn service_without_tool(dir: &TempDir, missing: &str) -> Service {
             env: vec![
                 ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
                 ("ORBYN_LOG".into(), "info".into()),
+                ("ORBYN_NO_LOGIN_SHELL".into(), "1".into()),
                 ("PATH".into(), path.to_string_lossy().into_owned()),
             ],
         },
     )
 }
 
-/// The folder the test process found `node` in, so the fake launchers can run with
-/// only the fake bin and this folder on PATH.
-fn node_folder() -> PathBuf {
-    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|folder| folder.join(&name))
-        .find(|candidate| candidate.is_file())
-        .and_then(|node| node.parent().map(Path::to_path_buf))
-        .expect("node is installed for the device tests")
-}
-
-/// Links the machine's own `program` into `folder`, the way the restricted PATH keeps
-/// `git` (the service opens its library folder) and `dirname` (the fake launchers use
-/// it) reachable. Windows finds node by folder and needs neither link.
-fn link_into(folder: &Path, program: &str) {
+fn fixture_path(bin: &Path) -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let find = |program: &str| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(program))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("device tests require {program}"))
+    };
     #[cfg(unix)]
-    if let Some(found) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
     {
-        let _ = std::os::unix::fs::symlink(found, folder.join(program));
+        // Link just the helpers, since node may share a directory with the missing tool.
+        for program in ["git", "dirname", "node"] {
+            std::os::unix::fs::symlink(find(program), bin.join(program)).unwrap();
+        }
+        bin.as_os_str().to_owned()
     }
     #[cfg(not(unix))]
-    let _ = (folder, program);
+    {
+        let node = find("node.exe");
+        std::env::join_paths([bin, node.parent().unwrap()]).unwrap()
+    }
 }
 
 fn options(bin: &Path, with_person_key: bool) -> Options {

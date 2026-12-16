@@ -12,4 +12,12 @@ acceptance?: string,
 /**
  * Private human note, never verification or engine context. Empty clears.
  */
-evidence?: string, };
+evidence?: string, 
+/**
+ * Assigned Crew bot identifier (e.g. "builder", "reviewer").
+ */
+owner_bot?: string, 
+/**
+ * Live step status: "pending" | "in_progress" | "completed" | "failed" | "cancelled".
+ */
+status?: string, };

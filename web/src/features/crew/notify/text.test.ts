@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import type { NeedsYouKind } from "../../../generated/NeedsYouKind";

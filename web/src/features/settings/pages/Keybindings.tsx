@@ -7,6 +7,7 @@ import { formatShortcut, runHandlers, shortcutForEvent } from "../../../product/
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { AlertCircle, MoreHorizontal, Pencil, Search } from "lucide-react";
 import { IconButton } from "../../../ui/controls";
+import { StatusPill } from "../../../ui/native";
 import { Menu } from "../../../ui/Menu";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
@@ -195,7 +196,7 @@ export function KeybindingsSection() {
                           : off ? <span className="kb-shortcut"><span className="t3">Not set</span><small className="t3">Default: {formatShortcut(rule.key)}</small></span>
                           : <span className="kb-shortcut">
                               <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>
-                              {isCustom(rule) ? <span className="set-pill">Custom</span> : null}
+                              {isCustom(rule) ? <StatusPill tone="idle" label="Custom" /> : null}
                             </span>}
                       </span>
                       <span role="cell" className="kb-actions">

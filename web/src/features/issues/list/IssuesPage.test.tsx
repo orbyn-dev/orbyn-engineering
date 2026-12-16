@@ -462,7 +462,7 @@ it("groups toolbar controls in .iss-ctls so Views does not orphan alone at 768 p
   const ctls = document.querySelector<HTMLElement>(".iss-toolbar > .iss-ctls");
   expect(ctls).not.toBeNull();
   const labels = [...ctls!.querySelectorAll("button.iss-ctl")].map((button) => button.textContent?.trim());
-  expect(labels).toEqual(["AllAll trackers", "Filters", "Sort: Updated", "Views"]);
+  expect(labels).toEqual(["All trackers", "Filters", "Sort: Updated", "Views"]);
   const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
   expect(css).toMatch(/\.iss-ctls\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
   expect(css).toMatch(/\.iss-search:focus-within\s*\{[^}]*outline:\s*2px solid var\(--color-focus\);/s);

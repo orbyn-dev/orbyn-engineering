@@ -1,46 +1,88 @@
 import { expect, test } from "@playwright/test";
-import { send, settled, startProject, threadIdOf, type Service } from "../service";
+import { openExplorer, send, settled, startProject, threadIdOf, type Service } from "../service";
 
-test.describe("ADE <-> IDE mode (unavailable by default)", () => {
+test.describe("Chat and integrated Code", () => {
   let service: Service;
+  let projectId = "";
 
   test.beforeAll(async () => {
-    ({ service } = await startProject({ fakeEngines: true }));
+    ({ service, projectId } = await startProject({ fakeEngines: true }));
   });
 
   test.afterAll(async () => {
     await service?.stop();
   });
 
-  test("clicking IDE shows unavailable fallback notice and Return to ADE dismisses it with no horizontal overflow", async ({ page }) => {
-    test.setTimeout(60_000);
-    await page.setViewportSize({ width: 600, height: 800 });
-    await page.goto(`${service.page}#/`);
+  test("Code opens README.md without a conversation pane and returns to the same chat without reloading at wide and narrow widths", async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.goto(`${service.page}#/new/${projectId}`);
+
+    await send(page, "hello from integrated ade");
+    await expect(page).toHaveURL(/#\/threads\//, { timeout: 30_000 });
+    const threadId = threadIdOf(page);
+    await settled(service, threadId);
+
+    // Stamp both window and <main> DOM node so any page reload or <main> remount is caught.
+    await page.evaluate(() => {
+      (window as unknown as { __ideStayLive?: boolean }).__ideStayLive = true;
+      const main = document.querySelector("main");
+      if (main) (main as unknown as { __ideMainNode?: boolean }).__ideMainNode = true;
+    });
 
     const group = page.getByRole("group", { name: "Workspace mode" });
     await expect(group).toBeVisible({ timeout: 30_000 });
     await expect(group).not.toContainText("⌘");
 
-    await group.getByRole("button", { name: "IDE", exact: true }).click();
+    const explorer = await openExplorer(page, service.repo);
+    const stage = page.getByRole("region", { name: "Code workspace" });
+    const toolbar = stage.getByRole("navigation", { name: "Code tools" });
+    await expect(toolbar).toBeVisible();
+    await expect(toolbar).not.toContainText("⌘");
+    await expect(toolbar).not.toContainText("Ctrl");
+    await expect(toolbar.locator("kbd")).toHaveCount(0);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(await overflow()).toBe(false);
 
-    const notice = page.locator(".ide-fallback-notice");
-    await expect(notice).toBeVisible();
-    await expect(notice).toContainText(
-      "IDE mode needs the Orbyn desktop IDE shell. Your ADE workspace stays ready here.",
-    );
+    await explorer.locator('.code-row[title="README.md"]').click();
+    const editorTab = stage.getByRole("tab", { name: "README.md" });
+    await expect(editorTab).toHaveAttribute("aria-selected", "true");
+    const editor = stage.getByRole("textbox", { name: "README.md" });
+    await expect(editor).toContainText("# Repo");
+    await expect(page.locator(".thread-view, .composer, .transcript")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp("#/threads/" + threadId + "$"));
+    expect(
+      await page.evaluate(() => {
+        const win = (window as unknown as { __ideStayLive?: boolean }).__ideStayLive === true;
+        const main = (document.querySelector("main") as unknown as { __ideMainNode?: boolean } | null)?.__ideMainNode === true;
+        return win && main;
+      }),
+    ).toBe(true);
 
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    expect(overflow).toBe(false);
+    await page.setViewportSize({ width: 760, height: 860 });
+    await expect(stage.locator(".code-grid")).toHaveAttribute("data-narrow", "true");
+    await expect(explorer).toBeVisible();
+    await toolbar.getByRole("button", { name: "Explorer", exact: true }).click();
+    await expect(editor).toBeVisible();
+    await expect(stage.getByRole("button", { name: "Terminal", exact: true })).toBeVisible();
+    await expect(page.locator(".thread-view, .composer, .transcript")).toHaveCount(0);
+    expect(await overflow()).toBe(false);
 
-    await notice.getByRole("button", { name: "Return to ADE", exact: true }).click();
-    await expect(notice).toHaveCount(0);
-    await expect(group.getByRole("button", { name: "ADE", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await group.getByRole("button", { name: "Chat", exact: true }).click();
+    await expect(stage).toHaveCount(0);
+    await expect(group.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("main")).toContainText("hello from integrated ade");
+    expect(
+      await page.evaluate(() => {
+        const win = (window as unknown as { __ideStayLive?: boolean }).__ideStayLive === true;
+        const main = (document.querySelector("main") as unknown as { __ideMainNode?: boolean } | null)?.__ideMainNode === true;
+        return win && main;
+      }),
+    ).toBe(true);
   });
 });
 
-test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
+test.describe("Chat and native Code (ORBYN_IDE_MODE=1)", () => {
   let service: Service;
   let projectId = "";
 
@@ -55,7 +97,7 @@ test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
     await service?.stop();
   });
 
-  test("switches to docked live thread without reload, receives selection handoff chip, and expands back to ADE", async ({ page }) => {
+  test("native Code hides the chat and returns the selection to its draft without reloading", async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto(`${service.page}#/new/${projectId}`);
@@ -72,15 +114,16 @@ test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
 
     const group = page.getByRole("group", { name: "Workspace mode" });
     await expect(group).toBeVisible();
-    await group.getByRole("button", { name: "IDE", exact: true }).click();
+    await group.getByRole("button", { name: "Code", exact: true }).click();
 
-    const shell = page.locator(".shell");
-    await expect(shell).toHaveAttribute("data-ide-dock", "true");
+    const back = page.getByRole("button", { name: "Return to Chat", exact: true });
+    await expect(back).toBeVisible();
+    await expect(page.locator(".thread-view, .composer, .transcript, .code-workspace")).toHaveCount(0);
     expect(
       await page.evaluate(() => (window as unknown as { __ideStayLive?: boolean }).__ideStayLive),
     ).toBe(true);
 
-    // Handoff a code selection from the IDE shell into the live docked thread.
+    // Send a native selection while the web conversation is unmounted.
     await service.api("POST", "/api/ide/handoff", {
       thread_id: threadId,
       project_id: projectId,
@@ -93,14 +136,14 @@ test.describe("ADE <-> IDE mode (ORBYN_IDE_MODE=1)", () => {
       prompt: null,
     });
 
+    await back.click();
+    await expect(group.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(new RegExp("#/threads/" + threadId + "$"));
     const chipList = page.getByRole("list", { name: "Context chips", exact: true });
     await expect(chipList).toBeVisible({ timeout: 15_000 });
     await expect(chipList).toContainText("src/rounding.rs");
 
-    // Expand back to ADE mode without reloading.
-    await page.getByRole("button", { name: "Expand to ADE", exact: true }).click();
-    await expect(shell).not.toHaveAttribute("data-ide-dock", "true");
-    await expect(group.getByRole("button", { name: "ADE", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("main")).toContainText("hello from ade");
     expect(
       await page.evaluate(() => (window as unknown as { __ideStayLive?: boolean }).__ideStayLive),
     ).toBe(true);

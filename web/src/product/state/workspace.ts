@@ -1,3 +1,4 @@
+import { readProjects } from "../../lib/async/readProjects";
 import { forgetProjectImages, invalidateProjectImages } from "../projects/projectImages";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -59,7 +60,7 @@ interface WorkspaceState {
   refreshThreads(projectId: string): Promise<void>;
   refreshThread(id: string): Promise<void>;
   /** One global list read supplies every project's threads and the scratch threads; false when it failed. */
-  refreshPolledThreads(projectIds: string[]): Promise<boolean>;
+  refreshPolledThreads(projectIds: string[], onFailure?: () => void): Promise<boolean>;
   refreshApprovals(): Promise<void>;
   refreshEngines(): Promise<void>;
   /**
@@ -359,7 +360,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
   /** One global read supplies the project lists and the scratch threads. */
-  async refreshPolledThreads(projectIds) {
+  async refreshPolledThreads(projectIds, onFailure) {
     const current = new Map(projectIds.map((id) => [id, claim(`threads:${id}`)]));
     const scratchCurrent = claim("scratch");
     const pollGen = beginThreadPoll();
@@ -377,28 +378,33 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       list = await api.allThreads();
     } catch {
       // Preserve independent project failures and keep scratch on a global-read failure.
-      await Promise.all(projectIds.filter((id) => current.get(id)?.()).map((id) => get().refreshThreads(id)));
+      onFailure?.();
+      await readProjects(projectIds, async (id) => {
+        if (current.get(id)?.()) await get().refreshThreads(id);
+      });
       return false;
     }
-    for (const id of projectIds) {
-      if (!current.get(id)?.()) continue;
-      const state = get();
+    const byProject = new Map<string, string[]>();
+    for (const [id, valid] of current) if (valid()) byProject.set(id, []);
+    const accepted: Thread[] = [];
+    const includeScratch = scratchCurrent();
+    for (const thread of list) {
+      const ids = byProject.get(thread.project_id);
+      if (ids) ids.push(thread.id);
+      else if (!includeScratch || !thread.scratch || current.has(thread.project_id)) continue;
+      accepted.push(thread);
+    }
+    const state = get();
+    let threadIds = state.threadIds;
+    for (const [id, ids] of byProject) {
       const known = state.threadIds[id];
-      const projectThreads = list.filter((thread) => thread.project_id === id);
-      const ids = projectThreads.map((thread) => thread.id);
-      const orderChanged = !known?.data || known.data.length !== ids.length || known.data.some((value, at) => value !== ids[at]);
-      const merged = reuseThreads(state.threads, acceptPolledThreads(projectThreads, pollGen));
-      const entryChanged = orderChanged || !known || known.loading || known.error;
-      if (merged.changed || entryChanged) set({
-        ...(merged.changed ? { threads: merged.threads } : {}),
-        ...(entryChanged ? { threadIds: { ...state.threadIds, [id]: { data: orderChanged ? ids : (known?.data ?? ids), error: null, loading: false } } } : {}),
-      });
+      const changed = !known?.data || known.data.length !== ids.length || known.data.some((value, at) => value !== ids[at]);
+      if (!changed && !known.loading && !known.error) continue;
+      if (threadIds === state.threadIds) threadIds = { ...threadIds };
+      threadIds[id] = { data: changed ? ids : known.data, error: null, loading: false };
     }
-    if (scratchCurrent()) {
-      const scratch = list.filter((thread) => thread.scratch && (!current.has(thread.project_id) || current.get(thread.project_id)?.()));
-      const merged = reuseThreads(get().threads, acceptPolledThreads(scratch, pollGen));
-      if (merged.changed) set({ threads: merged.threads });
-    }
+    const merged = reuseThreads(state.threads, acceptPolledThreads(accepted, pollGen));
+    if (merged.changed || threadIds !== state.threadIds) set({ threads: merged.threads, threadIds });
     return true;
   },
 
@@ -467,16 +473,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const quick = options?.quick === true;
     // The workspace status names each project's branch, so it starts with the projects.
     const managed = quick ? Promise.resolve() : refreshManaged();
+    // Neither a slow catalog nor the fallback queue should hold up a known approval.
+    let pending: Promise<void> | undefined;
+    const watch = () => pending ??= get().refreshApprovals();
+    if (approvalsToWatch(get().threads, get().approvals)) void watch();
     await refreshProjects();
+    if (get().projects.error) void watch();
     const projects = get().projects.data ?? [];
-    // One global read: the per-project lists are a slice of it, so reading them separately
-    // would only repeat the same thread rows on every full load.
-    const threads = get().refreshPolledThreads(projects.map((p) => p.id));
-    // A run known from the last poll is watched at once; otherwise this poll's thread list decides. A list
-    // or catalog read that failed cannot rule a run out, so approvals are read then too.
-    const watching = approvalsToWatch(get().threads, get().approvals);
-    const approvals = watching ? get().refreshApprovals()
-      : threads.then((observed) => !observed || get().projects.error || approvalsToWatch(get().threads, get().approvals) ? get().refreshApprovals() : undefined);
+    const threads = get().refreshPolledThreads(projects.map((p) => p.id), watch);
+    const approvals = threads.then(() => pending ?? (approvalsToWatch(get().threads, get().approvals) ? watch() : undefined));
     await Promise.all([
       threads,
       approvals,

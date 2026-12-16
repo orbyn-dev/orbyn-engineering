@@ -722,10 +722,8 @@ async fn the_key_is_in_no_file_env_argv_or_log() {
     assert!(handle.is_empty() || !handle.contains("person"));
 }
 
-/// Step 3: every `Person` route, called by an engine with the service token alone, is refused; and the same calls with
-/// the shell's key are not refused for want of the key. A request with the key reaches the handler, which answers for the
-/// fake ids and empty body with whatever it does (a 4xx), so only the person codes are ruled out; the other answers are the
-/// routes' own tests. The ids are not real, so no handler can act.
+/// Probe every Person route with only the service token. Keyed calls with fake ids can return handler errors,
+/// but must not fail the person check. Socket upgrades with a key are tested separately.
 #[tokio::test]
 async fn every_person_route_refuses_a_token_only_engine_and_takes_the_key() {
     let routes = person_routes();
@@ -743,14 +741,23 @@ async fn every_person_route_refuses_a_token_only_engine_and_takes_the_key() {
         failures.join("\n")
     );
 
-    // The sockets are GET routes: without an upgrade they are refused the same way, and the key as a subprotocol opens one.
-    let sockets: Vec<&(String, String, String)> = routes
+    // Checkout terminal listing and scrollback are ordinary HTTP reads, not upgrades.
+    let mut sockets: Vec<_> = routes
         .iter()
-        .filter(|(m, p, _)| m == "GET" && p.contains("/terminal"))
+        .filter(|(m, p, _)| m == "GET" && p.starts_with("/ws/") && p.contains("/terminal"))
+        .map(|(_, path, _)| path.as_str())
         .collect();
-    assert_eq!(sockets.len(), 2, "the two terminal sockets");
+    sockets.sort_unstable();
+    assert_eq!(
+        sockets,
+        [
+            "/ws/projects/x/worktrees/x/terminals/x",
+            "/ws/terminal/x",
+            "/ws/terminal/x/x"
+        ]
+    );
     let mut failures = Vec::new();
-    for (_, path, _) in &sockets {
+    for path in sockets {
         match f.service.get(path).send().await {
             Ok(refused) if refused.status() == 403 => {}
             Ok(refused) => failures.push(format!(
@@ -761,10 +768,8 @@ async fn every_person_route_refuses_a_token_only_engine_and_takes_the_key() {
         }
     }
 
-    // With the key, the person layer lets each one through. The route's own answer follows (not found, invalid and so on).
-    // Routes whose handler takes no body and acts on the machine or the network (updates, the skills workspace, every
-    // engine's update) are not called with the key here: an empty request could do real work. The layer's behavior for them is
-    // covered with a stub handler in `routes/classes.rs` (`the_layer_guards_every_enforced_route`).
+    // Empty requests can trigger real updates or workspace changes. Exercise those with the stub in
+    // routes/classes.rs (the_layer_guards_every_enforced_route).
     const SKIPPED: [&str; 7] = [
         "/api/updates/app/apply",
         "/api/updates/app/download",
@@ -774,10 +779,10 @@ async fn every_person_route_refuses_a_token_only_engine_and_takes_the_key() {
         "/api/workspace/setup",
         "/api/workspace/rollback",
     ];
-    for (method, path, body) in routes
-        .iter()
-        .filter(|(m, p, _)| m != "GET" && !SKIPPED.contains(&p.as_str()))
-    {
+    for (method, path, body) in routes.iter().filter(|(m, p, _)| {
+        (m != "GET" || p.starts_with("/api/projects/x/worktrees/x/terminals"))
+            && !SKIPPED.contains(&p.as_str())
+    }) {
         let verb = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let url = format!("{}{path}", f.service.url);
         let sent = format!(
@@ -818,12 +823,7 @@ async fn every_person_route_refuses_a_token_only_engine_and_takes_the_key() {
             ));
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} failed probes:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn current_branch(folder: &Path) -> String {

@@ -14,8 +14,8 @@ import { startProject, type Service } from "./service";
  * and no New issue control, and the separate no-match block for a filter that matches nothing; a real error state with
  * its Retry, on the detail read, whose `GET /api/issues/item` really rejects (502) while the stand-in cannot answer and
  * succeeds on Retry once the stand-in is restored; the detail's no-thread state (the Linked threads card's empty line and
- * both Start a thread controls, with no header chip); and the page at 390x844, where the rows collapse to the phone grid,
- * the head/labels/assignees and the tracker and Sort controls are gone, Filters opens as a modal sheet carrying the
+ * one Start a thread action and a separate Link control, with no header chip); and the page at 390x844, where the rows collapse to the phone grid,
+ * labels and assignees stack under the title, the column headings and desktop tracker and Sort controls are gone, Filters opens as a modal sheet carrying the
  * tracker, the detail stacks its two columns and both views have no horizontal page overflow.
  *
  * The list's own `Can’t reach GitHub` block comes from a 200 `IssueList`, not a rejected read: `crates/orbyn-core/src/
@@ -64,10 +64,11 @@ test.describe("with the stand-in's issues", () => {
     });
     await page.goto(`${service.page}#/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });
-    // Before the answer lands the page says Loading, marks the table busy and draws the header; the skeleton waits 400 ms.
+    // Before the answer lands the page says Loading, marks the table busy and keeps the queue filter available; the skeleton waits 400 ms.
     await expect(page.locator(".iss-table")).toHaveAttribute("aria-busy", "true");
     await expect(page.getByRole("status").filter({ hasText: "Loading" })).toBeVisible();
-    await expect(page.getByText("Title and tracker")).toBeVisible();
+    await expect(page.getByPlaceholder("Filter issues")).toBeVisible();
+    await expect(page.locator(".iss-head")).toBeHidden();
     await expect(page.locator(".iss-skel > li")).toHaveCount(6);
     await expect(rows(page)).toHaveCount(0);
     // The real answer replaces the state: both open issues, no skeleton, no busy table and an Updated line.
@@ -79,14 +80,14 @@ test.describe("with the stand-in's issues", () => {
     await expect(page.getByRole("status").filter({ hasText: "Loading" })).toHaveCount(0);
   });
 
-  test("an issue with no thread says so in its Linked threads card and offers both ways to start one", async ({ page }) => {
+  test("an issue with no thread says so in its Linked threads card and offers one way to start and one to link", async ({ page }) => {
     await page.goto(`${service.page}#/issues/github/o%2Fr/7`);
     await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible({ timeout: 30_000 });
     // No thread links this issue: the real GET /api/issues/links answers {}.
     expect(await service.api("GET", "/api/issues/links")).toEqual({});
     const card = page.getByRole("group", { name: "Linked threads" });
     await expect(card).toContainText("No thread is linked to this issue yet.");
-    await expect(card.getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Start a thread/ })).toHaveCount(1);
     await expect(card.getByRole("button", { name: "Link to a thread…" })).toBeVisible();
     await expect(card.locator(".iss-threads > li")).toHaveCount(0);
     // The page itself offers Start a thread, and the header has no Linked threads chip without a link.
@@ -106,16 +107,16 @@ test.describe("with the stand-in's issues", () => {
     await expect(page.getByRole("button", { name: /^Tracker:/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Sort:/ })).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: /^Updated / })).toHaveCount(0);
-    // The 760 px rule hides the column head, labels and assignees, and stacks title over state with the age at the end.
+    // At phone width the labels and assignees have their own rows below the state.
     await expect(page.locator(".iss-head")).toBeHidden();
     const first = rows(page).first();
-    await expect(first.locator(".iss-labels")).toBeHidden();
-    await expect(first.locator(".iss-people")).toBeHidden();
+    await expect(first.locator(".iss-labels")).toBeVisible();
+    await expect(first.locator(".iss-people")).toBeVisible();
     await expect(first.locator(".iss-open")).toHaveText("Retry the queue");
     await expect(first.locator(".iss-sub")).toContainText("#7 · GitHub · opened by grace");
     await expect(first.locator(".iss-state")).toBeVisible();
     await expect(first.locator(".iss-age")).toBeVisible();
-    expect(await first.evaluate((element) => getComputedStyle(element).gridTemplateAreas)).toBe('"title age" "state age"');
+    expect(await first.evaluate((element) => getComputedStyle(element).gridTemplateAreas)).toBe('"title age" "state age" "labels labels" "people people"');
     const box = await first.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE.width);
@@ -171,14 +172,14 @@ test.describe("with a stand-in holding no issues", () => {
     await expect(rows(page)).toHaveCount(0);
     // The no-issues block draws no New issue control (IssuesPage.tsx: `noIssues ? null : newIssue`).
     await expect(page.getByRole("button", { name: "New issue", exact: true })).toHaveCount(0);
-    // A filter with no match is the separate block, in the filter's own words, with its own Clear filters.
+    // A filter with no match is the separate block, in the filter's own words, with Clear search in the toolbar.
     await search(page).fill("zebra");
     await search(page).press("Enter");
     await expect(page.getByText("No issue matches")).toBeVisible();
     await expect(page.getByText("Nothing in open issues matches “zebra”.")).toBeVisible();
-    await expect(page.locator(".iss-nomatch").getByRole("button", { name: "Clear filters" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Clear search", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "No open issues", exact: true })).toHaveCount(0);
-    await page.locator(".iss-nomatch").getByRole("button", { name: "Clear filters" }).click();
+    await page.getByRole("button", { name: "Clear search", exact: true }).click();
     await expect(page.getByRole("heading", { name: "No open issues", exact: true })).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
   });

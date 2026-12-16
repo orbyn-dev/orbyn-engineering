@@ -182,7 +182,7 @@ it("renders a primary Install button next to Check again when install_command is
   open(missingAgy);
 
   const installBtn = await screen.findByRole("button", { name: "Install Antigravity" });
-  expect(installBtn).toHaveClass("btn-primary");
+  expect(installBtn).toHaveClass("native-btn-primary");
   expect(installBtn).toHaveAttribute("title", command);
   expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Open Antigravity’s instructions · antigravity.google" })).toBeVisible();

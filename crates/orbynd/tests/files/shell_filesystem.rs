@@ -286,3 +286,36 @@ async fn attachments_of_an_unknown_thread_are_not_found_and_an_upload_without_a_
     assert_eq!(body["name"], "attachment");
     assert_eq!(body["mime"], "application/octet-stream");
 }
+
+#[tokio::test]
+async fn browse_offloaded_lists_git_directory_and_rejects_relative_path() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let workspace = dir.path().join("workspace");
+    let repo = workspace.join("my-repo");
+    let plain = workspace.join("plain-dir");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&plain).unwrap();
+    let init = Command::new("git")
+        .args(["init", "--quiet"])
+        .arg(&repo)
+        .status()
+        .expect("git runs");
+    assert!(init.success());
+
+    let (status, listing) = browse(&service, &[("path", workspace.to_str().unwrap())]).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(listing["is_git"], false);
+    assert_eq!(names(&listing), ["my-repo", "plain-dir"]);
+    let entries = listing["entries"].as_array().unwrap();
+    assert_eq!(entries[0]["is_git"], true);
+    assert_eq!(entries[1]["is_git"], false);
+
+    let (bad_status, bad_body) = browse(&service, &[("path", "not/an/absolute/path")]).await;
+    assert_eq!(bad_status, 400, "{bad_body}");
+    assert!(
+        bad_body.to_string().contains("absolute folder path"),
+        "{bad_body}"
+    );
+    service.stop().await;
+}

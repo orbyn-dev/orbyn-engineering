@@ -71,6 +71,9 @@ test("failed action saves keep the draft and cannot overwrite an external edit",
     await expect(form.getByLabel("Command", { exact: true })).toHaveValue("echo retained-draft");
     expect(await scripts(service, projectId)).toEqual([{ name: "Existing", command: "echo external" }]);
     await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: "Discard action changes?" });
+    await confirmation.getByRole("button", { name: "Discard", exact: true }).click();
+    await expect(form).toBeHidden();
     await expect(settings).toBeVisible();
     await expect(settings.getByRole("button", { name: "Add action", exact: true })).toBeFocused();
   } finally { await service.stop(); }

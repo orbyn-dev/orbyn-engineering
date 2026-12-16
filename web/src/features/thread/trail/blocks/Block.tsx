@@ -5,6 +5,7 @@ import { parsed, toolFailed } from "../../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../../product/timeline/types";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
+import { openChatSource } from "../../messages/ChatSourceLinks";
 import { useThreadOfTimeline } from "../../timeline/timelineThread";
 import { callKind, callPath, listEntries, shownPath, type CallState } from "../../tools/toolCalls";
 import { Dot, FooterText } from "./BlockParts";
@@ -65,7 +66,7 @@ export function Block({ item, running, state, ms, cwd, live = false, onNavigate 
     shown,
     stopped,
     subagent,
-    revealFile: (...args) => { onNavigate?.(); revealFile(...args); },
+    revealFile: (path, line, from, repoId) => { onNavigate?.(); openChatSource(from.threadId, path, line, path, repoId); },
     revealDiff: (...args) => { onNavigate?.(); revealDiff(...args); },
     showInBrowser: (...args) => { onNavigate?.(); showInBrowser(...args); },
     timing,

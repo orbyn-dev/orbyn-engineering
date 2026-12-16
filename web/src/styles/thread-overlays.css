@@ -5,8 +5,8 @@
   gap: 8px;
   margin-block: 8px;
   padding: 12px 16px;
-  border: 1px solid var(--color-borderStrong);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
   background: var(--color-background);
 }
 .plan-card header {
@@ -98,7 +98,7 @@
   margin: 0 auto 8px;
   padding: 10px 14px;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-14);
   background: var(--color-dangerSoft);
   color: var(--color-text);
   font-size: var(--text-small);
@@ -115,7 +115,8 @@
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  border: 1px solid var(--color-warnBorder);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
   background: var(--color-warnSoft);
 }
 .setup-card {
@@ -126,8 +127,8 @@
   max-width: var(--reading-w);
   margin: 0 auto 8px;
   padding: 12px 14px;
-  border: 0;
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
   background: var(--color-sunken);
   color: var(--color-muted);
   font-size: var(--text-small);
@@ -177,7 +178,7 @@
   min-height: 48px;
   padding: 8px 8px 8px 20px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-14);
   color: var(--color-muted);
   font-size: var(--text-small);
 }
@@ -233,6 +234,30 @@
   display: flex;
   flex-direction: column;
   padding: 8px 12px;
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
   background: var(--color-chip);
 }
+.minimap-track {
+  height: 100%;
+  background: repeating-linear-gradient(to bottom, var(--color-textSoft) 0 3px, transparent 3px 8px);
+}
+.minimap-track > span {
+  position: absolute;
+  width: 100%;
+  height: 8px;
+  background: var(--color-text);
+  transform: translateY(-50%);
+}
+.minimap input[type="range"] {
+  position: absolute;
+  inset: 0 auto 0 -7px;
+  width: 20px;
+  height: 100%;
+  writing-mode: vertical-lr;
+  direction: ltr;
+  cursor: pointer;
+  opacity: 0;
+  margin: 0;
+}
+.minimap:has(input:focus-visible) { outline: 2px solid var(--color-text); outline-offset: 3px; }

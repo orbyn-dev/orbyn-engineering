@@ -26,15 +26,78 @@
   height: auto;
 }
 .md-file-link {
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 8px;
   border: 0;
-  background: transparent;
-  color: var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  color: var(--color-text);
   font: inherit;
+  font-variant-ligatures: none;
+  line-height: 1.4;
+  text-align: left;
+  vertical-align: baseline;
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io);
 }
 .md-file-link:hover {
-  text-decoration: underline;
+  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+  text-decoration: none;
+}
+.md-file-icon {
+  flex: none;
+  align-self: center;
+}
+.md-file-icon[data-file-kind="markdown"] {
+  color: var(--tint-1);
+}
+.md-file-icon[data-file-kind="rust"] {
+  color: var(--color-warn);
+}
+.md-file-icon[data-file-kind="script"] {
+  color: var(--tint-5);
+}
+.md-file-icon[data-file-kind="style"] {
+  color: var(--tint-4);
+}
+.md-file-icon[data-file-kind="json"] {
+  color: var(--tint-2);
+}
+.md-file-icon[data-file-kind="image"] {
+  color: var(--tint-3);
+}
+.md-file-icon[data-file-kind="code"] {
+  color: var(--tint-1);
+}
+.md-file-icon[data-file-kind="text"],
+.md-file-icon[data-file-kind="file"] {
+  color: var(--color-muted);
+}
+.md-file-link-code {
+  padding: 1px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  color: var(--color-text);
+  font-variant-ligatures: none;
+}
+.md-file-link-code:hover {
+  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+  text-decoration: none;
+}
+.md-file-link-code:hover code {
+  text-decoration: none;
+}
+.md .md-file-link-code > code,
+.md-file-link-code code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-variant-ligatures: none;
 }
 .md-image {
   display: block;
@@ -132,7 +195,7 @@
   margin: 4px 0 6px 22px;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-14);
   background: var(--color-sunken);
 }
 .render-card figcaption {
@@ -266,7 +329,7 @@
   margin-bottom: 8px;
   padding: 8px 12px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-14);
   background: var(--color-raised);
   font-size: var(--text-small);
 }

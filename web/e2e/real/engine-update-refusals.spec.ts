@@ -21,7 +21,7 @@ async function openUpdateDialog(page: Page, fixture: UpdateFixture) {
   await expect.poll(async () => (await fixture.status())?.version, { timeout: 30_000 }).toBe(FROM);
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${fixture.service.page}#/settings/providers`);
-  await page.getByRole("button", { name: /Claude \(CLI\)/ }).first().click();
+  await page.getByRole("table", { name: "Providers" }).getByRole("button", { name: "Claude", exact: true }).click();
   await page.getByRole("button", { name: "Update", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Update Claude Code?" });
   await expect(dialog).toBeVisible();

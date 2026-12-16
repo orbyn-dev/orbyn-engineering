@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -146,6 +147,10 @@ describe("design tokens", () => {
     expect(MOTION).toEqual({ fast: ms("m-fast"), baseOut: ms("m-base-out"), slow: ms("m-slow"), slowOut: ms("m-slow-out"), wait: ms("m-wait") });
     expect(tokens).toContain("--ease-drawer: var(--m-out);");
     expect(tokens).toContain("--panel-duration: var(--m-slow);");
+    expect(tokens).toContain("--spring-snappy: cubic-bezier(0.22, 1.12, 0.36, 1);");
+    expect(tokens).toContain("--spring-drawer: cubic-bezier(0.2, 0.9, 0.25, 1);");
+    expect(tokens).toContain("--spring-handoff: cubic-bezier(0.32, 0.72, 0, 1);");
+    expect(tokens).toContain("--m-reduce: 120ms linear;");
   });
 
   it("runs one loop only: the spinner, 900ms linear", () => {
@@ -168,8 +173,8 @@ describe("design tokens", () => {
 describe("control radii (Orbyn Components)", () => {
   const block = (text: string, selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(text)?.[1] ?? "";
 
-  it("gives buttons 9px, every segmented control 10px with 7px segments, menus 12px and fields 10px", () => {
-    expect(block(allCss["styles/base.css"]!, ".btn")).toContain("border-radius: var(--radius-9)");
+  it("gives buttons pill radius, every segmented control 10px with 7px segments, and menus 14px", () => {
+    expect(block(allCss["styles/base.css"]!, ".btn")).toContain("border-radius: var(--radius-pill)");
     expect(block(allCss["styles/pages.css"]!, ".segmented")).toContain("border-radius: var(--radius-10)");
     expect(block(allCss["styles/pages.css"]!, ".segmented button")).toContain("border-radius: var(--radius-7)");
     expect(block(allCss["styles/pages.css"]!, ".segment")).toContain("border-radius: var(--radius-10)");
@@ -177,7 +182,7 @@ describe("control radii (Orbyn Components)", () => {
     expect(block(allCss["styles/model-picker.css"]!, ".access-segment")).toContain("border-radius: var(--radius-10)");
     expect(block(allCss["styles/model-picker.css"]!, ".access-segment button")).toContain("border-radius: var(--radius-7)");
     expect(block(allCss["app/shell/styles/shell-chrome.css"]!, ".route-tabs button")).toContain("border-radius: var(--radius-md)");
-    expect(block(allCss["product/ui/styles/fields-dialogs.css"]!, ".menu")).toContain("border-radius: var(--radius-lg)");
+    expect(block(allCss["styles/base.css"]!, ".menu")).toContain("border-radius: var(--radius-14)");
   });
 
   it("escapes a selector's backslash and plus before matching its block", () => {

@@ -103,8 +103,16 @@ impl EngineManager {
     ) -> Result<EngineStatus> {
         let driver = self.driver(id)?;
         let before = driver.probe().await;
-        let plan = driver.update_plan(&before).await.ok_or_else(|| {
-            CoreError::UpdateUnavailable(driver.manual_hint().unwrap_or_else(|| {
+        let resolved = maintenance::resolve_provider(
+            &driver.family(),
+            &before,
+            driver.update_plan(&before).await,
+        )
+        .await;
+        let env_overrides = resolved.env_overrides;
+        let manual_hint = resolved.manual_hint.or_else(|| driver.manual_hint());
+        let plan = resolved.plan.ok_or_else(|| {
+            CoreError::UpdateUnavailable(manual_hint.clone().unwrap_or_else(|| {
                 "Orbyn cannot prove which installer owns this engine.".to_owned()
             }))
         })?;
@@ -122,7 +130,7 @@ impl EngineManager {
                     )));
                 }
                 maintenance::pinned(&plan, version).ok_or_else(|| {
-                    CoreError::UpdateUnavailable(driver.manual_hint().unwrap_or_else(|| {
+                    CoreError::UpdateUnavailable(manual_hint.clone().unwrap_or_else(|| {
                         "Orbyn cannot prove which installer owns this engine.".to_owned()
                     }))
                 })?
@@ -156,7 +164,15 @@ impl EngineManager {
         };
         let mut ran = Ran::default();
         let result = self
-            .apply_update(id, driver.as_ref(), &plan, before.version, actor, &mut ran)
+            .apply_update(
+                id,
+                driver.as_ref(),
+                &plan,
+                &env_overrides,
+                before.version,
+                actor,
+                &mut ran,
+            )
             .await;
         finish.sent = true;
         if let Some(attempt) = finish.attempt.take() {
@@ -179,11 +195,13 @@ impl EngineManager {
 
     /// Runs the installer and checks what it did. The caller holds the update marker
     /// and the installer lock.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_update(
         &self,
         id: &str,
         driver: &dyn EngineDriver,
         plan: &UpdatePlan,
+        env_overrides: &[(String, Option<String>)],
         before: Option<String>,
         actor: &str,
         ran: &mut Ran,
@@ -198,7 +216,7 @@ impl EngineManager {
             run_id: None,
             detail: json!({ "engine": id, "from": before }),
         })?;
-        let result = self.run_update(id, plan, ran).await;
+        let result = self.run_update(id, plan, env_overrides, ran).await;
         let after = driver.probe().await;
         self.store.append_audit(&AuditRecord {
             actor: "system:update".into(),
@@ -341,7 +359,7 @@ impl EngineManager {
             detail: json!({ "engine": id }),
         })?;
         let result = self
-            .run_plan_command(id, &plan.program, &plan.args, "install", ran)
+            .run_plan_command(id, &plan.program, &plan.args, &[], "install", ran)
             .await;
         let outcome = match result {
             Ok(output) => {
@@ -389,8 +407,14 @@ impl EngineManager {
 
     /// Runs the installer to the end, sending each line it prints as progress. It is
     /// never stopped partway by a person: that could leave a half-written engine.
-    async fn run_update(&self, id: &str, plan: &UpdatePlan, ran: &mut Ran) -> Result<String> {
-        self.run_plan_command(id, &plan.program, &plan.args, "update", ran)
+    async fn run_update(
+        &self,
+        id: &str,
+        plan: &UpdatePlan,
+        env_overrides: &[(String, Option<String>)],
+        ran: &mut Ran,
+    ) -> Result<String> {
+        self.run_plan_command(id, &plan.program, &plan.args, env_overrides, "update", ran)
             .await
     }
 
@@ -399,6 +423,7 @@ impl EngineManager {
         id: &str,
         program: &str,
         args: &[String],
+        env_overrides: &[(String, Option<String>)],
         verb: &str,
         ran: &mut Ran,
     ) -> Result<String> {
@@ -406,6 +431,21 @@ impl EngineManager {
             .ok_or_else(|| CoreError::UpdateFailed(format!("{program} was not found.")))?;
         let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
         let mut builder = engine_command(&command, &args, &std::env::temp_dir());
+        for (key, value) in env_overrides {
+            match value {
+                Some(val) => {
+                    builder.env(key, val);
+                }
+                None => {
+                    builder.env_remove(key);
+                    for (existing_key, _) in std::env::vars_os() {
+                        if existing_key.to_string_lossy().eq_ignore_ascii_case(key) {
+                            builder.env_remove(&existing_key);
+                        }
+                    }
+                }
+            }
+        }
         builder.stdin(Stdio::null());
         let mut child = ManagedChild::spawn(builder)?;
         let mut stdout = child.child_mut().stdout.take();

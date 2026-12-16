@@ -522,4 +522,18 @@ async fn applying_an_env_set_over_http_opens_a_terminal_and_never_echoes_values(
     );
     assert!(!answer.to_string().contains(SECRET));
     assert_eq!(s.core.terminals.list(&s.thread).len(), 1);
+
+    // Keep the session alive while the shell exits so the reader can drain
+    // ConPTY output before the fixture drops its last terminal handle.
+    let id = answer["terminal_id"].as_str().unwrap();
+    let session = s.core.terminals.named(&s.thread, id).unwrap();
+    let mut exit = session.exited();
+    s.core.terminals.close_one(&s.thread, id).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while exit.borrow().is_none() {
+            exit.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the environment shell should exit before service teardown");
 }

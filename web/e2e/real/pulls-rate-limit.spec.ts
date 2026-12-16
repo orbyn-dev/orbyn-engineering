@@ -37,6 +37,8 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1500, height: 1000 }
 
 test("a spent rate limit pauses the details filters: every row, a neutral banner, a paused chip", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   // Earlier tests left some pull requests closed, so only that there are rows is asserted.
   await expect(page.locator(".pull-rows > li").first()).toBeVisible();
   // The reviewer filter is offered once reviews are known.
@@ -59,7 +61,7 @@ test("a spent rate limit pauses the details filters: every row, a neutral banner
 test("a viewed mark GitHub does not save is kept here and the toast says so", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
   await page.getByRole("button", { name: "Merged", exact: true }).click();
-  await page.getByRole("button", { name: /Marked later/ }).click();
+  await page.getByRole("option", { name: /Marked later/ }).click();
   const article = detail(page, "Marked later");
   await expect(article).toBeVisible();
   await article.getByRole("tab", { name: /^Files changed/ }).click();

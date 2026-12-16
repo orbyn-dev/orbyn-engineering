@@ -4,7 +4,6 @@ mod decisions;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::account::usage_record::local_device_name;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::{
@@ -13,7 +12,7 @@ use crate::source_control::forge::{
 };
 use crate::source_control::git::{git_hardened, text};
 use crate::store::step_watches::Observation;
-use crate::util::{new_id, now};
+use crate::util::{local_device_name, new_id, now};
 use orbyn_contracts::{ReviewStepWatch, StartStepWatch, StepWatch, StepWatchCheck};
 
 use super::watch::MAX_WATCH_FAILURES;
@@ -71,7 +70,7 @@ fn checks_for(
             return Sample::Limited;
         }
         let displayed = StepWatchCheck {
-            name: crate::crew::redact(&name),
+            name: crate::redaction::redact(&name),
             state: match r.state {
                 CrewCheckState::Success => "pass",
                 CrewCheckState::Failed => "fail",

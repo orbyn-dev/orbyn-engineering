@@ -2,8 +2,9 @@ import { Check } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { publicationHosts, publishedUrl, publishPrimary, reposApi } from "./api";
 import type { RepoRow } from "./contract";
 import { usePublishDestination } from "./PublishDestination";
@@ -81,15 +82,15 @@ export function PublishDialog({ projectId, repo, onClose, onDone, startAtReposit
 
   const footer = step === "provider" ? (
     <>
-      <Button onClick={onClose}>Cancel</Button>
-      <Button tone="primary" disabled={provider === null} onClick={() => setStep("repository")}>Next</Button>
+      <NativeButton onClick={onClose}>Cancel</NativeButton>
+      <NativeButton variant="primary" disabled={provider === null} onClick={() => setStep("repository")}>Next</NativeButton>
     </>
   ) : step === "repository" ? (
     <>
-      <Button disabled={busy} onClick={() => { setError(null); setPlanned(null); destination.reset(); setStep("provider"); }}>Back</Button>
-      <Button tone="primary" busy={busy} disabled={!valid || planned !== null} onClick={() => void publish()}>Publish</Button>
+      <NativeButton disabled={busy} onClick={() => { setError(null); setPlanned(null); destination.reset(); setStep("provider"); }}>Back</NativeButton>
+      <NativeButton variant="primary" busy={busy} disabled={!valid || planned !== null} onClick={() => void publish()}>Publish</NativeButton>
     </>
-  ) : <Button tone="primary" data-dialog-focus onClick={onClose}>Done</Button>;
+  ) : <NativeButton variant="primary" data-dialog-focus onClick={onClose}>Done</NativeButton>;
 
   return (
     <Dialog title="Publish repository" showClose busy={busy} onClose={onClose} className="repos-dialog" footer={footer}>
@@ -146,7 +147,7 @@ export function PublishDialog({ projectId, repo, onClose, onDone, startAtReposit
           <b>Repository published</b>
           <p>{plain(repo.branch ?? "The branch")} is now live on {result.host}.</p>
           <ConfirmFacts facts={[{ label: "Repository", value: result.name, mono: true }]} />
-          {result.url ? <a className="btn btn-secondary" href={result.url} target="_blank" rel="noopener noreferrer">Open on {result.host}</a> : null}
+          {result.url ? <a className="native-btn native-btn-secondary native-btn-md" href={result.url} target="_blank" rel="noopener noreferrer">Open on {result.host}</a> : null}
         </div>
       ) : null}
     </Dialog>

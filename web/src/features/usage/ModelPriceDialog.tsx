@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { api } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton, NativeSelect } from "../../ui/native";
 import { TIER_LABELS } from "./usageModel";
 
 const RATES = [
@@ -69,32 +70,31 @@ export function ModelPriceDialog({ model, onClose, onSaved }: { model: string; o
       busy={busy}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <NativeButton variant="secondary" onClick={onClose} disabled={busy}>
             Cancel
-          </Button>
-          <Button tone="primary" busy={busy} disabled={!settings.data} onClick={() => void save()}>
+          </NativeButton>
+          <NativeButton variant="primary" busy={busy} disabled={!settings.data} onClick={() => void save()}>
             Save price
-          </Button>
+          </NativeButton>
         </>
       }
     >
       <p>Dollars per million tokens. Another tier never borrows the standard rate.</p>
       <Field label="Tier">
         {(props) => (
-          <select
-            {...props}
+          <NativeSelect
+            id={props.id}
+            ariaLabel="Tier"
             value={tier}
-            onChange={(event) => {
-              setTier(event.target.value);
+            onChange={(value) => {
+              setTier(value);
               setRates({});
             }}
-          >
-            {PRICE_TIERS.map((entry) => (
-              <option key={entry} value={entry}>
-                {TIER_LABELS[entry]}
-              </option>
-            ))}
-          </select>
+            options={PRICE_TIERS.map((entry) => ({
+              value: entry,
+              label: TIER_LABELS[entry] ?? entry,
+            }))}
+          />
         )}
       </Field>
       {RATES.map((rate) => (

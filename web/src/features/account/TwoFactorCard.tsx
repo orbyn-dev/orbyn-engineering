@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Card, Failure } from "./Card";
 import {
@@ -49,8 +50,8 @@ export function TwoFactorCard({ onDone, onCancel }: { onDone(): void; onCancel(t
         <Failure>Five codes in a row didn’t work, so this sign-in was closed. Nothing was changed on your account.</Failure>
         <p>Start again with your email and password. If you can’t use your authenticator, use one of your recovery codes.</p>
         <div className="ac-acts">
-          <Button tone="primary" onClick={() => leave("sign-in")}>Start again</Button>
-          <Button onClick={() => leave("home")}>Back to Account</Button>
+          <NativeButton variant="primary" onClick={() => leave("sign-in")}>Start again</NativeButton>
+          <NativeButton onClick={() => leave("home")}>Back to Account</NativeButton>
         </div>
       </Card>
     );
@@ -92,8 +93,8 @@ export function TwoFactorCard({ onDone, onCancel }: { onDone(): void; onCancel(t
         </Field>
         {problem?.kind === "network" ? <Failure>{NETWORK_TEXT}</Failure> : null}
         <div className="ac-acts">
-          <Button type="submit" tone="primary" busy={busy && spinning} disabled={busy || !complete}>Verify</Button>
-          <Button onClick={() => leave("sign-in")} disabled={busy}>Cancel</Button>
+          <NativeButton type="submit" variant="primary" busy={busy && spinning} disabled={busy || !complete}>Verify</NativeButton>
+          <NativeButton onClick={() => leave("sign-in")} disabled={busy}>Cancel</NativeButton>
         </div>
       </form>
       <div className="ac-lnks">

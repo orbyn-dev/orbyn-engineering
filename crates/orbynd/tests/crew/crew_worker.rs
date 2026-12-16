@@ -59,39 +59,61 @@ fn project(dir: &TempDir) -> PathBuf {
 /// stopped, is waiting for a person or has failed is a failure with its own read.
 async fn passed_task(service: &Service, task: &str) -> Value {
     let path = format!("/api/crew/flow/tasks/{task}/run");
-    for _ in 0..1_200 {
+    let last = std::sync::Mutex::new(None);
+    support::poll_until(Duration::from_secs(60), || async {
         let page = service.json(&path).await;
         match page["state"].as_str().unwrap_or_default() {
             // The state and the result are two writes: wait for the result's commit too.
-            "passed" if page["commit"].is_string() => return page,
+            "passed" if page["commit"].is_string() => Some(page),
             "failed" | "changed_approach" | "needs_person" | "stopped" | "cancelled" => {
                 panic!("the crew task did not pass: {page}")
             }
-            _ => {}
+            _ => {
+                *last.lock().unwrap() = Some(page);
+                None
+            }
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let page = service.json(&path).await;
-    panic!("the crew task did not pass in time: {page}");
+    })
+    .await
+    .unwrap_or_else(|| panic!("the crew task did not pass in time: {last:?}"))
 }
 
 /// Waits on the task's Run page until it is stopped, and returns that page. Any other end is a
 /// failure with its own read.
 async fn stopped_task(service: &Service, task: &str) -> Value {
     let path = format!("/api/crew/flow/tasks/{task}/run");
-    for _ in 0..1_200 {
+    let last = std::sync::Mutex::new(None);
+    support::poll_until(Duration::from_secs(60), || async {
         let page = service.json(&path).await;
         match page["state"].as_str().unwrap_or_default() {
-            "stopped" if page["commit"].is_string() => return page,
+            "stopped" if page["commit"].is_string() => Some(page),
             "passed" | "failed" | "needs_person" | "cancelled" => {
                 panic!("the crew task did not stop: {page}")
             }
-            _ => {}
+            _ => {
+                *last.lock().unwrap() = Some(page);
+                None
+            }
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let page = service.json(&path).await;
-    panic!("the crew task did not stop in time: {page}");
+    })
+    .await
+    .unwrap_or_else(|| panic!("the crew task did not stop in time: {last:?}"))
+}
+
+/// Waits until the task's sample outcome is written and returns the samples response.
+async fn task_samples(service: &Service, task: &str) -> Value {
+    let path = format!("/api/crew/tasks/{task}/samples");
+    let last = std::sync::Mutex::new(None);
+    support::poll_until(Duration::from_secs(10), || async {
+        let read = service.json(&path).await;
+        if read["samples"][0]["outcome"].is_string() {
+            return Some(read);
+        }
+        *last.lock().unwrap() = Some(read);
+        None
+    })
+    .await
+    .unwrap_or_else(|| panic!("the task sample outcome was not written in time: {last:?}"))
 }
 
 /// The lead starts one worker task through `crew_start` and returns the task's id. `outcome` is
@@ -190,14 +212,7 @@ async fn a_passed_crew_task_answers_its_one_recorded_outcome_and_an_unknown_task
     let (task, _) = passing_task(&service, &lead).await;
     let path = format!("/api/crew/tasks/{task}/samples");
     // The outcome is written with the move to passed, which the Run page's result may trail.
-    let mut first = service.json(&path).await;
-    for _ in 0..200 {
-        if first["samples"][0]["outcome"].is_string() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        first = service.json(&path).await;
-    }
+    let first = task_samples(&service, &task).await;
     assert_eq!(first["task_id"], task.as_str(), "{first}");
     let samples = first["samples"].as_array().expect("a samples list");
     assert_eq!(samples.len(), 1, "{first}");
@@ -248,15 +263,7 @@ async fn a_lesson_that_reaches_a_crew_brief_is_named_by_id_in_the_task_sample() 
     let lesson_id = lesson["id"].as_str().expect("the lesson id").to_owned();
 
     let (task, _) = passing_task(&service, &lead).await;
-    let path = format!("/api/crew/tasks/{task}/samples");
-    let mut read = service.json(&path).await;
-    for _ in 0..200 {
-        if read["samples"][0]["outcome"].is_string() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        read = service.json(&path).await;
-    }
+    let read = task_samples(&service, &task).await;
     let sample = &read["samples"][0];
     assert_eq!(sample["outcome"], "passed", "{read}");
     assert_eq!(sample["had_lessons"], true, "{read}");
@@ -296,18 +303,7 @@ async fn a_crew_worker_that_spends_its_turn_budget_is_stopped_for_it() {
     let lead_count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", "HEAD"]);
     assert_eq!(lead_count.trim(), "1", "lead checkout stays at base");
 
-    let mut samples = service
-        .json(&format!("/api/crew/tasks/{task}/samples"))
-        .await;
-    for _ in 0..200 {
-        if samples["samples"][0]["outcome"].is_string() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        samples = service
-            .json(&format!("/api/crew/tasks/{task}/samples"))
-            .await;
-    }
+    let samples = task_samples(&service, &task).await;
     assert_eq!(samples["samples"][0]["outcome"], "stopped", "{samples}");
     assert_eq!(samples["samples"][0]["stop_reason"], "budget", "{samples}");
 
@@ -334,37 +330,42 @@ async fn a_crew_worker_that_spends_its_turn_budget_is_stopped_for_it() {
 /// and `changed_approach` on the way, which are not an end here.
 async fn stopped_after_retries(service: &Service, task: &str) -> Value {
     let path = format!("/api/crew/flow/tasks/{task}/run");
-    for _ in 0..2_400 {
+    let last = std::sync::Mutex::new(None);
+    support::poll_until(Duration::from_secs(120), || async {
         let page = service.json(&path).await;
         match page["state"].as_str().unwrap_or_default() {
-            "stopped" if page["commit"].is_string() => return page,
+            "stopped" if page["commit"].is_string() => Some(page),
             "passed" | "needs_person" | "cancelled" => {
                 panic!("the crew task did not stop: {page}")
             }
-            _ => {}
+            _ => {
+                *last.lock().unwrap() = Some(page);
+                None
+            }
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let page = service.json(&path).await;
-    panic!("the crew task did not stop in time: {page}");
+    })
+    .await
+    .unwrap_or_else(|| panic!("the crew task did not stop in time: {last:?}"))
 }
 
 /// The repository's lessons once there is one: the core writes a repeated-failure lesson after the
 /// task is stored as stopped, so a read right at the stop can come first.
 async fn lessons_once_written(service: &Service, query: &str) -> Value {
     let path = format!("/api/crew/lessons?{query}");
-    for _ in 0..2_400 {
+    let last = std::sync::Mutex::new(None);
+    support::poll_until(Duration::from_secs(120), || async {
         let lessons = service.json(&path).await;
         if lessons["lessons"]
             .as_array()
             .is_some_and(|list| !list.is_empty())
         {
-            return lessons;
+            return Some(lessons);
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let lessons = service.json(&path).await;
-    panic!("no lesson was written in time: {lessons}");
+        *last.lock().unwrap() = Some(lessons);
+        None
+    })
+    .await
+    .unwrap_or_else(|| panic!("no lesson was written in time: {last:?}"))
 }
 
 /// The worker prompts the fake Claude engine recorded for `task`, in order: every prompt whose
@@ -492,15 +493,7 @@ async fn a_failure_repeated_on_two_crew_tasks_writes_a_lesson_a_third_brief_carr
 
     // The third task passes, and its brief carries the lesson.
     let (third, _) = passing_task(&service, &lead_three).await;
-    let path = format!("/api/crew/tasks/{third}/samples");
-    let mut read = service.json(&path).await;
-    for _ in 0..200 {
-        if read["samples"][0]["outcome"].is_string() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        read = service.json(&path).await;
-    }
+    let read = task_samples(&service, &third).await;
     let sample = &read["samples"][0];
     assert_eq!(sample["outcome"], "passed", "{read}");
     assert_eq!(sample["had_lessons"], true, "{read}");

@@ -43,7 +43,7 @@ export function folderMenuItems(
   const overridden = folder.projects.some((member) => projectGroupingOverrides[member.id]);
   return [
     {
-      label: "New thread",
+      label: "New chat",
       icon: <SquarePen size={14} aria-hidden />,
       onSelect: () => navigate({ name: "new", projectId: project.id }),
     },
