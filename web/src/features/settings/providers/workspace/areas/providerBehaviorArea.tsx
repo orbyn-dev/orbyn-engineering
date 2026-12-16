@@ -98,6 +98,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const isVariant = effectiveMatrix?.reasoning.kind === "named_variant";
   const variantValue = isVariant ? (reasoningRow?.invalidSaved ?? (reasoningRow?.requestedRaw && !reasoningRow.offeredIds.includes(reasoningRow.requestedRaw) ? reasoningRow.requestedRaw : "") ?? "") : "";
   const missing = effectiveMatrix?.missing ?? [];
+  // The role table marks the applied role when the behavior view reports its saved selection as unavailable.
+  const projectRoleLayer = view?.layers.find((layer) => layer.layer === "project_role");
+  const replacementRole = projectRoleLayer?.applied && unavailable.length > 0 ? roleFocus || null : null;
   const roleCaps = record?.role_capabilities ?? null;
   const roleFit = roleCaps ? (roleCaps.follow_up && roleCaps.steer && roleCaps.stop && roleCaps.resume && roleCaps.skills ? "Chat · Chief · Crew roles" : "Chat only") : "Unknown";
   const offers = reasonRowOffers();
@@ -540,6 +543,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
             onProjectChange={setProjectId}
             roleFocus={roleFocus}
             onRoleFocus={setRoleFocus}
+            replacementRole={replacementRole}
             onChanged={() => { void reloadView(); }}
           />
         </>

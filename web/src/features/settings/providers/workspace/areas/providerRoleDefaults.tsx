@@ -19,6 +19,8 @@ export interface RoleDefaultsProps {
   onProjectChange(id: string): void;
   roleFocus: string;
   onRoleFocus(role: string): void;
+  /** The applied project role whose saved selection the behavior view reports as unavailable; its row reads Replacement required. */
+  replacementRole?: string | null;
   onChanged(): void;
 }
 
@@ -29,7 +31,7 @@ const selectionText = (selection: { model?: string; effort?: { id?: string }; op
   return parts.join(" · ");
 };
 
-export function RoleDefaults({ family, providerLabel, models, projects, projectId, onProjectChange, roleFocus, onRoleFocus, onChanged }: RoleDefaultsProps) {
+export function RoleDefaults({ family, providerLabel, models, projects, projectId, onProjectChange, roleFocus, onRoleFocus, replacementRole = null, onChanged }: RoleDefaultsProps) {
   const roles = useAsync<ProjectRoleDefaults>(`provider-role-defaults:${projectId || "none"}`, (signal) => api.projectRoleDefaults(projectId, signal), { enabled: projectId !== "", fresh: true });
   const [role, setRole] = useState("");
   const list = useMemo(() => models?.models ?? [], [models]);
@@ -126,7 +128,11 @@ export function RoleDefaults({ family, providerLabel, models, projects, projectI
                 <tbody>
                   {entries.map(([slug, selection]) => (
                     <tr key={slug}>
-                      <th scope="row"><b>{slug}</b>{roleFocus === slug ? <TonePill tone="good" label="Layer preview" /> : null}</th>
+                      <th scope="row">
+                        <b>{slug}</b>
+                        {roleFocus === slug ? <TonePill tone="good" label="Layer preview" /> : null}
+                        {replacementRole === slug ? <TonePill tone="wait" label="Replacement required" /> : null}
+                      </th>
                       <td>{selection.provider}</td>
                       <td>{selectionText(selection)}</td>
                       <td><NativeButton size="sm" variant="ghost" busy={busy === "remove"} disabled={busy !== null} aria-label={`Remove role default ${slug}`} onClick={() => void remove(slug)}>Remove…</NativeButton></td>

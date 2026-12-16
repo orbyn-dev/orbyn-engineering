@@ -100,9 +100,14 @@ function ensureState(ctx: MockContext): BehaviorState {
     if (ctx.scenario === "providers-antigravity-behavior") state.lastTurns.set("antigravity", { model: "antigravity-pro", effort: "high" });
     if (ctx.scenario === "providers-variant") state.lastTurns.set("opencode_work", { model: "atlas-coder-2", effort: "team-review" });
   }
-  state.roleDefaults.set("p-app", {
-    reviewer: { version: 2, provider: "claude", model: "opus-4.6", effort: { id: "high" }, options: {} },
-  });
+  state.roleDefaults.set("p-app", ctx.scenario === "providers-role-defaults"
+    ? {
+        // Pass 620 provider-role-defaults: Pi roles, where builder's saved Max is no longer offered.
+        reviewer: { version: 2, provider: "pi", model: "example/atlas-coder-2", effort: { id: "high" }, options: {} },
+        builder: { version: 2, provider: "pi", model: "example/atlas-coder-2", effort: { id: "max" }, options: {} },
+        chief: { version: 2, provider: "pi", model: "example/atlas-coder-2", effort: { id: "low" }, options: {} },
+      }
+    : { reviewer: { version: 2, provider: "claude", model: "opus-4.6", effort: { id: "high" }, options: {} } });
   states.set(ctx, state);
   return state;
 }
