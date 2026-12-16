@@ -155,7 +155,7 @@
     "crates/orbyn-core/src/source_control/scm/tests.rs": 769,
     "crates/orbyn-core/src/store_tests/crew_background_tests.rs": 1194,
     "crates/orbyn-core/src/store_tests/crew_escape_retention_tests.rs": 684,
-    "crates/orbyn-core/src/store_tests/crew_goal_tests.rs": 681,
+    "crates/orbyn-core/src/store_tests/crew_goal_tests.rs": 841,
     "crates/orbyn-core/src/store_tests/crew_person_commits_tests.rs": 627,
     "crates/orbyn-core/src/store_tests/crew_provenance_tests.rs": 736,
     "crates/orbyn-core/src/store_tests/thread_lifecycle_tests.rs": 823,
