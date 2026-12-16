@@ -6,6 +6,7 @@ import * as botApi from "../bot-faces";
 import type { Thread } from "../../../api/types";
 import type { BotSessionState } from "../../../generated/BotSessionState";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
+import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import {
   actionLabelForRole,
@@ -200,13 +201,112 @@ describe("Team overview evidence", () => {
 
   it("compares connected samples of the same worker without replaying settled history", () => {
     expect(teamReactions({}, { one: [done] })).toEqual({});
+    expect(teamReactions({}, { one: [running] })).toEqual({});
     expect(teamReactions({ one: [done] }, { one: [done] })).toEqual({});
-    expect(teamReactions({ one: [running] }, { one: [waiting] }).builder?.kind).toBe("look-up");
-    expect(teamReactions({ one: [waiting] }, { one: [running] }).builder?.kind).toBe("focus");
-    expect(teamReactions({ one: [running] }, { one: [done] }).builder?.kind).toBe("success");
+    expect(teamReactions({ one: [running] }, { one: [waiting] }).builder).toMatchObject({ kind: "waiting", phase: "approval" });
+    expect(teamReactions({ one: [waiting] }, { one: [running] })).toEqual({});
+    // A Done label is a checklist word, not verification: never celebrate it alone.
+    expect(teamReactions({ one: [running] }, { one: [done] })).toEqual({});
     for (const other of [{ status_label: "Stopped" }, { status_label: "" }, { last_error: "Failed" }, { worker_thread_id: "another" }]) {
       expect(teamReactions({ one: [running] }, { one: [{ ...done, ...other }] })).toEqual({});
     }
+  });
+
+  it("announces a new assignment once per new task and stays quiet without one", () => {
+    const queued = bot("one", "build", "builder", "queued");
+    expect(teamReactions({ one: [queued] }, { one: [running] }).builder)
+      .toMatchObject({ kind: "assigned", attempt: "task-1", phase: "assigned" });
+    expect(teamReactions({ one: [running] }, { one: [{ ...running, active_task_id: "task-2" }] }).builder)
+      .toMatchObject({ kind: "assigned", attempt: "task-2" });
+    expect(teamReactions({ one: [running] }, { one: [running] })).toEqual({});
+    const noTask = bot("one", "build", "builder", "executing");
+    expect(teamReactions({ one: [queued] }, { one: [noTask] })).toEqual({});
+  });
+
+  it("reacts to a meaningful read or build phase, not to every tool call", () => {
+    const tool = (id: string, kind: "read" | "edit" | "run") => ({ id, kind, label: id, running: true });
+    const read = { ...running, active_tool_calls: [tool("call-1", "read")] };
+    const readAgain = { ...running, active_tool_calls: [tool("call-2", "read")] };
+    const edit = { ...running, active_tool_calls: [tool("call-3", "edit")] };
+    const run = { ...running, active_tool_calls: [tool("call-4", "run")] };
+    expect(teamReactions({ one: [running] }, { one: [read] }).builder)
+      .toMatchObject({ kind: "reading", phase: "read", attempt: "task-1" });
+    expect(teamReactions({ one: [read] }, { one: [readAgain] })).toEqual({});
+    expect(teamReactions({ one: [read] }, { one: [edit] }).builder).toMatchObject({ kind: "building", phase: "edit" });
+    expect(teamReactions({ one: [edit] }, { one: [run] }).builder).toMatchObject({ kind: "building", phase: "run" });
+    expect(teamReactions({ one: [read] }, { one: [running] })).toEqual({});
+  });
+
+  it("settles failures and quota once per attempt and reason", () => {
+    const failed = bot("one", "build", "builder", "dormant", {
+      status_label: "Failed", last_error: "tests failed", active_task_id: "task-1",
+    });
+    expect(teamReactions({ one: [running] }, { one: [failed] }).builder)
+      .toMatchObject({ kind: "failure", phase: "failure", attempt: "task-1" });
+    expect(teamReactions({ one: [failed] }, { one: [failed] })).toEqual({});
+    const quota = { ...failed, last_error: "Usage limit reached" };
+    expect(teamReactions({ one: [running] }, { one: [quota] }).builder)
+      .toMatchObject({ kind: "failure", phase: "quota" });
+  });
+
+  const goalAttempt = (
+    overrides: Partial<CrewGoal["attempts"][number]> & Pick<CrewGoal["attempts"][number], "task_id" | "step_id">,
+  ): CrewGoal["attempts"][number] => ({
+    bot_id: "builder", bot_name: "Builder", reason: "", state: "succeeded",
+    queued_at: "2026-12-13T09:40:00.000Z", started_at: "2026-12-13T09:40:01.000Z", ended_at: "2026-12-13T09:40:30.000Z",
+    ...overrides,
+  });
+  const goalWith = (attempts: CrewGoal["attempts"], id = "goal-1"): CrewGoal => ({
+    id, baseline_head: "a".repeat(40), checks: ["npm test"], state: "completed",
+    created_at: "2026-12-13T09:40:00.000Z", updated_at: "2026-12-13T09:43:00.000Z",
+    plan: {
+      objective: "Check the export", acceptance: "Checks pass", delivery: "patch",
+      steps: [
+        { id: "work", kind: "work", title: "Work", depends_on: [] },
+        { id: "check", kind: "check", title: "Check", depends_on: ["work"] },
+        { id: "review", kind: "review", title: "Review", depends_on: ["work"] },
+      ],
+    },
+    attempts,
+  });
+  const writerOk = goalAttempt({ task_id: "work-1", step_id: "work", writer_head: "be63ec" });
+  const checkOk = goalAttempt({
+    task_id: "check-1", step_id: "check", bot_id: "tester", bot_name: "QA",
+    queued_at: "2026-12-13T09:41:00.000Z", started_at: "2026-12-13T09:41:01.000Z", ended_at: "2026-12-13T09:42:00.000Z",
+  });
+  const reviewOk = goalAttempt({
+    task_id: "review-1", step_id: "review", bot_id: "reviewer", bot_name: "Reviewer",
+    queued_at: "2026-12-13T09:41:00.000Z", started_at: "2026-12-13T09:41:01.000Z", ended_at: "2026-12-13T09:42:00.000Z",
+  });
+
+  it("celebrates only a passing check for the current candidate, never history or stale work", () => {
+    const before = goalWith([writerOk]);
+    const checked = goalWith([writerOk, checkOk]);
+    // Initial paint and reconnect (no previous goal) never replay history.
+    expect(teamReactions({}, {}, {}, { one: checked })).toEqual({});
+    expect(teamReactions({}, {}, { one: before }, { one: checked }).qa)
+      .toMatchObject({ kind: "verified", attempt: "check-1", phase: "check", revision: "be63ec" });
+    expect(teamReactions({}, {}, { one: checked }, { one: checked })).toEqual({});
+    // A failed, superseded, stale or still-being-written candidate never celebrates.
+    const failedCheck = goalWith([writerOk, { ...checkOk, state: "failed" }]);
+    expect(teamReactions({}, {}, { one: before }, { one: failedCheck })).toEqual({});
+    const superseded = goalWith([writerOk, { ...checkOk, superseded_at: "2026-12-13T09:43:00.000Z" }]);
+    expect(teamReactions({}, {}, { one: before }, { one: superseded })).toEqual({});
+    const newerWriter = goalAttempt({ task_id: "work-2", step_id: "work", writer_head: "c0ffee", queued_at: "2026-12-13T09:42:30.000Z", started_at: "2026-12-13T09:42:31.000Z", ended_at: "2026-12-13T09:43:00.000Z" });
+    expect(teamReactions({}, {}, { one: before }, { one: goalWith([writerOk, newerWriter, checkOk]) })).toEqual({});
+    const busyWriter = goalAttempt({ task_id: "work-3", step_id: "work", state: "running", queued_at: "2026-12-13T09:42:30.000Z", started_at: "2026-12-13T09:42:31.000Z", ended_at: null });
+    expect(teamReactions({}, {}, { one: before }, { one: goalWith([writerOk, busyWriter, checkOk]) })).toEqual({});
+    // A replaced goal or a repeated result does not replay.
+    expect(teamReactions({}, {}, { one: before }, { one: { ...checked, id: "goal-2" } })).toEqual({});
+    // A new attempt is a new verified result; a passing review uses the Reviewer face.
+    const secondCheck = goalAttempt({
+      task_id: "check-2", step_id: "check", bot_id: "tester", bot_name: "QA",
+      queued_at: "2026-12-13T09:42:10.000Z", started_at: "2026-12-13T09:42:11.000Z", ended_at: "2026-12-13T09:42:20.000Z",
+    });
+    expect(teamReactions({}, {}, { one: checked }, { one: goalWith([writerOk, checkOk, secondCheck]) }).qa)
+      .toMatchObject({ kind: "verified", attempt: "check-2" });
+    expect(teamReactions({}, {}, { one: before }, { one: goalWith([writerOk, reviewOk]) }).reviewer)
+      .toMatchObject({ kind: "verified", attempt: "review-1", phase: "review" });
   });
 
   it("requires a terminal label and separates completion, failure and stopping from verification", () => {

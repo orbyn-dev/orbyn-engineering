@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { useConnectionKind } from "../../../product/state/connection";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { NativeButton, StatusPill } from "../../../ui/native";
-import { BotFace, useBotSessionFocus, type BotRole } from "../bot-faces";
+import { BotFace, useBotSessionFocus, type BotReaction, type BotRole } from "../bot-faces";
 import { when } from "../flow/live/model";
 import { botRoleOf, scrubFrom, statusKeyOf } from "../needsyou/NeedsYou";
 import type { NeedsState } from "../needsyou/useNeedsYou";
@@ -83,10 +83,17 @@ export function TeamRequests({ needs, onReview }: {
     <section className="ch-overview" aria-label="Needs you">
       <h2>Needs you</h2>
       {!requests.length && !needs.partial.length ? <span className="ch-summary-copy">No pending requests</span> : null}
-      {requests.slice(0, 3).map((item) => (
+      {requests.slice(0, 3).map((item) => {
+        const statusKey = statusKeyOf(item.kind);
+        const isFresh = fresh.has(item.id);
+        return (
         <div className="ch-summary-row ch-request cr-request-card" key={item.id}>
-          <BotFace role={botRoleOf(item)} phaseSeed={item.workerRole ?? botRoleOf(item)} state={botStateForPlainStatus(statusKeyOf(item.kind))} size={32} halo
-            reaction={fresh.has(item.id) ? { id: item.id, kind: "look-up" } : undefined} />
+          <BotFace role={botRoleOf(item)} phaseSeed={item.workerRole ?? botRoleOf(item)} state={botStateForPlainStatus(statusKey)} size={32} halo
+            reaction={isFresh
+              ? statusKey === "waiting"
+                ? { id: JSON.stringify(["waiting", item.id]), kind: "waiting", attempt: item.thread, phase: item.kind }
+                : { id: JSON.stringify(["failure", item.id]), kind: "failure", attempt: item.thread, phase: item.kind }
+              : undefined} />
           <div className="ch-summary-copy">
             <strong>{item.kind === "questions" && item.cost ? item.cost : item.title}</strong>
             <span>{scrubFrom(item.from, botRoleOf(item))}</span>
@@ -117,7 +124,8 @@ export function TeamRequests({ needs, onReview }: {
             ) : null}
           </div>
         </div>
-      ))}
+        );
+      })}
       {needs.partial.length ? (
         <div className="ch-summary-row">
           Some requests are unavailable.
@@ -135,10 +143,17 @@ export function TeamRequests({ needs, onReview }: {
   );
 }
 
-function SessionRows({ sessions, stale = false }: { sessions: LiveTeamSession[]; stale?: boolean }) {
-  return sessions.map((session) => (
+function SessionRows({ sessions, stale = false, reactionFor }: {
+  sessions: LiveTeamSession[];
+  stale?: boolean;
+  reactionFor?: (session: LiveTeamSession) => BotReaction | undefined;
+}) {
+  return sessions.map((session) => {
+    const reaction = reactionFor?.(session);
+    return (
     <div className="ch-summary-row" key={JSON.stringify([session.threadId, session.botId])}>
-      <BotFace role={session.role} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state} animated={stale ? false : undefined} />
+      <BotFace role={session.role} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state}
+        animated={stale && !reaction ? false : undefined} reaction={reaction} />
       <div className="ch-summary-copy">
         <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>
         <span>{friendlyBotName(session.botName, session.role)} · {stale ? "" : friendlyTaskTitle(session.label, "Working") + " · "}
@@ -149,10 +164,24 @@ function SessionRows({ sessions, stale = false }: { sessions: LiveTeamSession[];
         Open session
       </NativeButton>
     </div>
-  ));
+    );
+  });
 }
 
 export function TeamWork({ team }: { team: TeamSnapshot }) {
+  // One quiet settle per lost connection, never one per render or poll.
+  const lossToken = useMemo(
+    () => team.connection === "offline" || team.connection === "service-down"
+      ? `${team.connection}:${Date.now()}` : undefined,
+    [team.connection],
+  );
+  const lossReaction = (session: LiveTeamSession): BotReaction | undefined => lossToken
+    ? {
+        kind: "failure",
+        id: JSON.stringify(["connection", lossToken, session.threadId, session.botId]),
+        phase: "connection",
+      }
+    : undefined;
   return (
     <>
       {team.sessions.length > 0 ? (
@@ -165,15 +194,20 @@ export function TeamWork({ team }: { team: TeamSnapshot }) {
         <section className="ch-overview" aria-label="Last activity">
           <h2>Last activity</h2>
           <div role="status" className="ch-summary-row">
-            {team.connection === "offline" ? "Offline" : team.connection === "service-down" ? "Disconnected"
+            {team.connection === "offline" ? "Offline · Reconnect to refresh sessions" : team.connection === "service-down" ? "Disconnected"
               : team.connection === "refreshing" ? "Refreshing sessions…" : "Some sessions are unavailable."}
+            {team.connection === "service-down" ? (
+              <NativeButton variant="secondary" size="sm" onClick={() => checkConnectionNow()}>
+                Check again
+              </NativeButton>
+            ) : null}
             {!team.connection ? (
               <NativeButton variant="secondary" size="sm" onClick={team.retry}>
                 Retry
               </NativeButton>
             ) : null}
           </div>
-          <SessionRows sessions={team.lastActivity} stale />
+          <SessionRows sessions={team.lastActivity} stale reactionFor={lossReaction} />
         </section>
       ) : null}
     </>
