@@ -12,7 +12,7 @@ test("a linked continuation preserves progress and the unsent source draft witho
   const draft = "Unsent question about the date format";
   await message.fill(draft);
   const open = page.getByRole("button", { name: "Session", exact: true });
-  const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+  const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   await open.click();
   await session.getByRole("button", { name: "Continue in new session…" }).click();
   const preview = page.getByRole("dialog", { name: "Continue in new session" });
@@ -56,7 +56,7 @@ test("a 375px continuation preview fits and Cancel restores focus without touchi
   });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Session", exact: true }).click();
-  const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+  const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   const trigger = session.getByRole("button", { name: "Continue in new session…", exact: true });
   await trigger.click();
   const preview = page.getByRole("dialog", { name: "Continue in new session", exact: true });

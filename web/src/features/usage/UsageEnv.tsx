@@ -1,7 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { DeviceUsageSummary, UsageReport } from "../../api/types";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { formatSyncAge } from "./usageModel";
 import type { ScanProgress } from "./useUsageScan";
 
@@ -103,9 +103,15 @@ export function ScanLine({
         <button type="button" className="text-action" aria-expanded={open} aria-controls={open ? "usage-scan-details" : undefined} onClick={() => setOpen(!open)}>
           Details
         </button>
-        <Button small disabled={pending} onClick={onScan}>
-          <RefreshCw size={12} className={pending ? "spin" : undefined} aria-hidden /> Scan again
-        </Button>
+        <NativeButton
+          size="sm"
+          variant="secondary"
+          disabled={pending}
+          icon={<RefreshCw size={12} strokeWidth={1.5} className={pending ? "spin" : undefined} aria-hidden />}
+          onClick={onScan}
+        >
+          Scan again
+        </NativeButton>
       </div>
       {open ? (
         <ul id="usage-scan-details" className="usage-scan-details" aria-label="Scan details">

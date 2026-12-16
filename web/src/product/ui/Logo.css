@@ -30,3 +30,18 @@
   background: var(--color-background);
   color: var(--color-textSoft);
 }
+
+.logo-splash .launch-stage {
+  position: absolute;
+  top: calc(50% + 42px);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .logo-splash:not([data-restored]) .logo, .logo-splash .launch-stage {
+    animation: launch-in 140ms ease-out both;
+  }
+}
+@keyframes launch-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

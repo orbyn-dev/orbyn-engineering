@@ -8,7 +8,7 @@ library as the harness. It is free locally, with Pro for remote access and sync.
 core is Rust, the UI is React, and the desktop app is a thin Tauri 2 shell. Desktop
 bundles target macOS and Windows (`release.yml`), while `orbynd` and Rust tests also
 run on Linux with Landlock/`bwrap` worker confinement
-([`crates/orbyn-core/src/host/confine/linux.rs`](crates/orbyn-core/src/host/confine/linux.rs)).
+([`crates/orbyn-host/src/confine/linux/mod.rs`](crates/orbyn-host/src/confine/linux/mod.rs)).
 
 - **Documentation hub:** [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc) (public product-line docs: setup, architecture, contributor guides)
 - **UI designs:** [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) (open-source UI design frames and briefs)
@@ -85,13 +85,17 @@ preview-only in inventory, with the `#/preview/*` hash routes (`account`,
 | Path | What it holds |
 | --- | --- |
 | `crates/orbyn-contracts` | Wire types. They generate `web/src/generated`. |
-| `crates/orbyn-core` | All product behaviour: runs, drivers, workspace, approvals, storage. |
+| `crates/orbyn-util` | Shared `CoreError`, helpers, `util::swr` cache and test utilities. |
+| `crates/orbyn-host` | Child processes, child-env scrubbing, confinement, terminals, shell and IDE bridge. |
+| `crates/orbyn-store` | SQLite durable state, migrations, runs, threads, crew and session-plan storage. |
 | `crates/orbyn-code-sandbox` | QuickJS + TypeScript sandbox for Code Mode. |
-| `crates/orbynd` | The local service and CLI: transport only. |
+| `crates/orbyn-core` | Product behaviour: runs, drivers, workspace, approvals, crew; re-exports `store`, `host`, `util` and builds `orbyn-confine`. |
+| `crates/orbynd` | The local service and CLI (`orbynd`, `orbyn`, `orbyn-fake-engine`): transport only. |
 | `engine-host` | Node host running engine SDKs over stdio. |
 | `web` | The React UI, shared by the desktop app and the browser. |
-| `desktop/src-tauri` | The thin desktop shell. |
-| `scripts` | Bundling, release and parity tools. `library.lock` pins the bundled library. |
+| `desktop/src-tauri` | The default thin Tauri 2 desktop shell (excluded from root workspace). |
+| `desktop/src-gpui` | Opt-in GPUI / RSCode desktop host for ADE ↔ IDE mode (excluded from root workspace). |
+| `scripts` | Bundling, release, architecture guardrails and parity tools. `library.lock` pins the bundled library. |
 | `docs` | Architecture, setup, deployment, parity list, design and design inventory, handoff. |
 
 [docs/architecture.md](docs/architecture.md) is the contract: its product rules
@@ -143,13 +147,15 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 cd web && npm run check && npm test
 ```
 
-`Real-spec smoke`, `Contributor licence agreement`, `Release` (manual), `CodeQL` and
-`Dependabot` are active in `.github/workflows/`. Every other workflow is
-currently disabled on GitHub (`ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`,
-`pr-ai-usage.yml`, `ui-preview.yml`, `ui-preview-cleanup.yml`, `account-e2e.yml`,
-`ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`; #2186),
-and no status check is set as required on `main`; `main`
-takes changes only through pull requests with one code-owner approval. See
+Six fast workflows run automatically on pull requests: `Arch guardrails`
+(`arch-guardrails.yml`), `Real-spec smoke` (`real-smoke.yml`, informational),
+`Title` (`pr-title.yml`), `Commit trailers` (`pr-commit-trailers.yml`),
+`PR AI usage` (`pr-ai-usage.yml`) and `Contributor licence agreement` (`cla.yml`).
+`CI` (`ci.yml`) and `Release` (`release.yml`) run on manual `workflow_dispatch`;
+`CodeQL` and `Dependabot` are also active, while eight optional workflows remain
+disabled on GitHub (`ui-preview.yml`, `ui-preview-cleanup.yml`, `account-e2e.yml`,
+`ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`).
+`main` takes changes only through pull requests with one code-owner approval. See
 [CONTRIBUTING.md](CONTRIBUTING.md#protected-main).
 
 ## Contributing

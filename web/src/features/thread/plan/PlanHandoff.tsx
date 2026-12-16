@@ -6,6 +6,7 @@ import { blockedHelp, dependencyLabel, ready } from "../../../lib/sessionPlanSte
 import { useAsync } from "../../../lib/useAsync";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { StartCrewDialog, useCrewFlag } from "../../crew";
 import { api, readSessionPlan } from "../api";
 import { readAssignments } from "../../../api/planAssignments";
@@ -62,10 +63,15 @@ export function PlanHandoff(props: Props) {
   if (!open.length && !target) return null;
   return <div className="sp-line">
     {open.length > 0 && <>
-    <select aria-label="Open step for Crew" value={step?.id ?? ""} onChange={(event) => props.choose(event.target.value)}>
-      {!step && <option disabled value="">Choose another open step</option>}
-      {open.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-    </select>
+    <NativeSelect
+      ariaLabel="Open step for Crew"
+      value={step?.id ?? ""}
+      options={[
+        ...(!step ? [{ value: "", label: "Choose another open step", disabled: true }] : []),
+        ...open.map((item) => ({ value: item.id, label: item.title })),
+      ]}
+      onChange={props.choose}
+    />
     <Button small disabled={!props.ready || !allowed} onClick={() => {
       if (step && allowed) { props.choose(step.id); setTarget({ project: project.id, step: step.id }); }
     }}>Hand off to Crew</Button>

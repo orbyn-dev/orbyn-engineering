@@ -173,7 +173,7 @@ A message never contains a token or a raw tracker body.
 
 ## GitLab as built
 
-`gitlab` reads issues in `crates/orbyn-core/src/issues/gitlab.rs`, behind the same `ORBYN_ISSUES` flag. List and
+`gitlab` reads issues in `crates/orbyn-issues/src/gitlab/mod.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
 and the `candidates` read are built (R15 PR4), and the list's `sort` option orders the page (`order_by` `updated_at` or `created_at`, newest first).
 
@@ -228,7 +228,7 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option orde
 
 ## Forgejo as built
 
-`forgejo` reads issues in `crates/orbyn-core/src/issues/forgejo.rs`, behind the same `ORBYN_ISSUES` flag. List and
+`forgejo` reads issues in `crates/orbyn-issues/src/forgejo/mod.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
 and the `candidates` read are built (R15 PR5), and the list's `sort` orders the fetch too (`sort=recentupdate` for `updated`, `sort=latest` for `created`, newest first).
 
@@ -295,7 +295,7 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` orders the 
 
 ## Azure DevOps as built
 
-`azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
+`azure_devops` reads work items in `crates/orbyn-issues/src/azure/mod.rs`, behind the same `ORBYN_ISSUES` flag.
 List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
 writes and the `candidates` read are built (R15 PR6), and the list's `sort` orders the fetch and the cut too
 (`ORDER BY [System.ChangedDate|CreatedDate] DESC`).
@@ -428,7 +428,7 @@ writes and the `candidates` read are built (R15 PR6), and the list's `sort` orde
 
 ## Linear as built
 
-`linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
+`linear` reads issues in `crates/orbyn-issues/src/linear/mod.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
 and the `candidates` read are built (R15 PR7), and the list's `sort` orders the fetch too (`orderBy: updatedAt` or `createdAt`).
 
@@ -583,7 +583,7 @@ write answers the updated `IssueDetail`.
   one, so that apply stops with a sentence naming her instead of dropping her from the set or sending her login as an
   id (`assigneeChoice`, `web/src/features/issues/edit.ts`). A display name the people list carries more than once is
   refused the same way: Linear's candidate `login` is the display name a read reports
-  (`crates/orbyn-core/src/issues/linear_edit.rs`, `candidates`), so two members can share one and no id on this side
+  (`crates/orbyn-issues/src/linear/edit.rs`, `candidates`), so two members can share one and no id on this side
   can say which of them was picked, and that apply stops with a sentence naming them rather than sending either
   member's id. `update` and `create` also refuse an id of the shape those two trackers cannot take — not all digits on
   GitLab, not a workspace user id on Linear (`assigneeIdsProblem`) — and, when the caller hands them the people list

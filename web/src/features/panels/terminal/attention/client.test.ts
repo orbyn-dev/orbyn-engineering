@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamHandlers } from "../../../../api/sse";
 import type { WireThreadEvent } from "../../../../api/types";

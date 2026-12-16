@@ -273,8 +273,9 @@ test("New issue: the tracker menu, title, description, a label and an assignee m
   const made = (await answer.json()) as { key: string };
   expect(creates()).toBe(1);
   // GitLab takes the description, the labels comma-joined and the assignees as numeric ids.
-  expect(writesSince(from)).toEqual([["POST /issues", { title, description: body, labels: "docs", assignee_ids: [12] }]]);
-  expect(gitlab.issue(Number(made.key))).toMatchObject({ title, description: body, state: "opened", labels: ["docs"], assignees: [12] });
+  const description = `${body}\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)`;
+  expect(writesSince(from)).toEqual([["POST /issues", { title, description, labels: "docs", assignee_ids: [12] }]]);
+  expect(gitlab.issue(Number(made.key))).toMatchObject({ title, description, state: "opened", labels: ["docs"], assignees: [12] });
 
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`#/issues/gitlab/${encodeURIComponent(SCOPE)}/${made.key}$`));

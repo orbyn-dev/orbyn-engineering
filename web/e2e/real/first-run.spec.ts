@@ -16,31 +16,28 @@ test.beforeAll(async () => {
 
 test.afterAll(() => service.stop());
 
-test("a fresh install opens the welcome steps and leaves them for the Welcome page", async ({ page }) => {
+test("a fresh install opens project actions and retains the optional Welcome tools", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   await page.goto(service.page);
-  // The welcome steps open first and are never a gate: one click leaves them for the Welcome page.
-  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeVisible();
-  await page.getByRole("button", { name: "Skip for now" }).click();
-  // The shipped empty home is the Welcome page, not a separate first-project screen.
-  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering", level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Add your first project" })).toHaveCount(0);
-  const projects = page.getByRole("region", { name: "Projects" });
-  await expect(projects).toBeVisible();
-  await expect(page.getByRole("region", { name: "Agents" })).toBeVisible();
-  await expect(projects.getByRole("button", { name: "Add a folder" })).toBeVisible();
-  await expect(projects.getByRole("button", { name: "Clone a repository" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a project", level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open folder" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clone repository" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect provider" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();
   await expect(page.getByText(/set up/i)).toHaveCount(0);
   await expect(page.getByText("Skills library")).toBeHidden();
   await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.evaluate(() => (location.hash = "#/welcome"));
+  await expect(page.getByRole("region", { name: "Projects" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Agents" })).toBeVisible();
 });
 
 test("a folder is added where it is, and a thread can start without a project", async ({ page }) => {
   await libraryReady(service);
   await page.setViewportSize(WINDOW);
   await page.goto(service.page);
-  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(page.getByRole("heading", { name: "Open a project" })).toBeVisible();
   // The empty home no longer offers a project-less start; its draft is still the scratch route.
   await page.evaluate(() => (location.hash = "#/new/scratch"));
   await expect(page.getByRole("heading", { name: "What should we work on?" })).toBeVisible();
@@ -53,7 +50,7 @@ test("a folder is added where it is, and a thread can start without a project", 
   await palette.getByLabel("Folder path").fill(service.folder);
   await palette.getByLabel("Folder path").press("Enter");
   await page.getByRole("button", { name: "Trust folder" }).click();
-  await expect(page.locator(".hero-project")).toHaveText("my-folder");
+  await expect(page.locator(".hero-project")).toHaveAccessibleName("my-folder");
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("Keep this draft");
   expect(existsSync(join(service.folder, ".git"))).toBe(false);
 
@@ -79,7 +76,7 @@ test("a folder is added where it is, and a thread can start without a project", 
 
 test("the pull requests page reads the real list", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
-  await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Reviews", exact: true })).toBeVisible();
   // Which end state is the real one depends on the machine: with no forge CLI signed in (a CI runner has gh, signed out) the page
   // asks for the sign-in; otherwise it reads the list and finds it empty. The left bar's count reads the forges first, so the page
   // knows at once and never shows the empty list in between.

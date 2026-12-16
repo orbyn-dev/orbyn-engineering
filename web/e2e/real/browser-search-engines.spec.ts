@@ -1,3 +1,4 @@
+import { selectNative } from "../support/nativeSelect";
 import { expect, test, type Page } from "@playwright/test";
 import { openPanelTab, startProject, type Service } from "./service";
 
@@ -15,7 +16,7 @@ test.beforeAll(async () => { ({ service, projectId } = await startProject({ fake
 test.afterAll(() => service.stop());
 
 const WORDS = "orbyn search test";
-const engine = (page: Page, value: string) => page.getByLabel("Search engine", { exact: true }).selectOption(value);
+
 const bar = (page: Page) => page.getByRole("combobox", { name: "Search or enter URL" });
 
 test("each search engine and a custom address turn typed words into its search address", async ({ page }) => {
@@ -36,17 +37,17 @@ test("each search engine and a custom address turn typed words into its search a
   };
   const choose = async (value: string, custom?: string) => {
     await page.goto(`${service.page}#/settings/chat`);
-    await engine(page, value);
+    await selectNative(page, "Search engine", value);
     if (custom !== undefined) await page.getByLabel("Search address", { exact: true }).fill(custom);
   };
 
   const expected: [string, RegExp][] = [
-    ["duckduckgo", /^https:\/\/duckduckgo\.com\/\?q=orbyn(\+|%20)search(\+|%20)test/],
-    ["google", /^https:\/\/www\.google\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
-    ["bing", /^https:\/\/www\.bing\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
-    ["brave", /^https:\/\/search\.brave\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
-    ["kagi", /^https:\/\/kagi\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
-    ["startpage", /^https:\/\/www\.startpage\.com\/(do\/search|sp\/search)\?.*orbyn(\+|%20)search(\+|%20)test/],
+    ["DuckDuckGo", /^https:\/\/duckduckgo\.com\/\?q=orbyn(\+|%20)search(\+|%20)test/],
+    ["Google", /^https:\/\/www\.google\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
+    ["Bing", /^https:\/\/www\.bing\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
+    ["Brave", /^https:\/\/search\.brave\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
+    ["Kagi", /^https:\/\/kagi\.com\/search\?q=orbyn(\+|%20)search(\+|%20)test/],
+    ["Startpage", /^https:\/\/www\.startpage\.com\/(do\/search|sp\/search)\?.*orbyn(\+|%20)search(\+|%20)test/],
   ];
   for (const [value, pattern] of expected) {
     await choose(value);
@@ -54,22 +55,22 @@ test("each search engine and a custom address turn typed words into its search a
   }
 
   // A typed address stays an address whatever the engine is.
-  await choose("google");
+  await choose("Google");
   expect(await search("example.com/docs")).toMatch(/^https?:\/\/example\.com\/docs/);
 
   // A custom address with one %s is used, and the settings page previews it.
-  await choose("custom", "https://search.example.test/find?term=%s");
+  await choose("Custom…", "https://search.example.test/find?term=%s");
   await expect(page.locator(".search-address-preview")).toContainText("https://search.example.test/find?term=");
   expect(await search(WORDS)).toMatch(/^https:\/\/search\.example\.test\/find\?term=orbyn(\+|%20)search(\+|%20)test/);
 
   // The choice is kept across a reload of the page.
   await page.goto(`${service.page}#/settings/chat`);
   await page.reload();
-  await expect(page.getByLabel("Search engine", { exact: true })).toHaveValue("custom");
+  await expect(page.getByLabel("Search engine", { exact: true })).toHaveText("Custom…");
   await expect(page.getByLabel("Search address", { exact: true })).toHaveValue("https://search.example.test/find?term=%s");
 
   // An address without %s is refused with its sentence and the bar falls back to Google.
-  await choose("custom", "https://nowhere.example.test/");
+  await choose("Custom…", "https://nowhere.example.test/");
   await expect(page.getByRole("alert").filter({ hasText: /%s/ })).toBeVisible();
   // The last valid address stays in use while the draft is bad; with none saved (a fresh reload of an emptied one) it is Google.
   await page.getByLabel("Search address", { exact: true }).fill("");

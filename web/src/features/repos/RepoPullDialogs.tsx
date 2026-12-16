@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { pullsApi } from "../../api/pulls";
 import { toFailure, useAsync } from "../../lib/useAsync";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton, NativeSelect } from "../../ui/native";
 import { allowsPullAction, canRequestChanges, pullHostLink } from "../pulls";
 import { ActionDialog } from "./ActionDialog";
 
@@ -64,16 +65,23 @@ function RepoReview({ projectId, pull, onClose, onDone }: ReviewProps) {
       {denied ? <p role="alert">Reviews aren’t available for this pull request.</p> : null}
       {stale ? <p role="alert">This pull request changed. Review the updated diff and checks before submitting again.</p> : null}
       {denied || incomplete ? null : stale && head && head !== stale ? (
-        <Button small onClick={() => setStale(undefined)}>I reviewed {head.slice(0, 8)}</Button>
+        <NativeButton size="sm" onClick={() => setStale(undefined)}>I reviewed {head.slice(0, 8)}</NativeButton>
       ) : (!head || !!stale) && !detail.refreshing && detail.status !== "loading" ? (
-        <p role="alert">Current commit unavailable. {projectId ? <Button small onClick={() => void detail.reloadNow()}>Refresh review</Button> : null}</p>
+        <p role="alert">Current commit unavailable. {projectId ? <NativeButton size="sm" onClick={() => void detail.reloadNow()}>Refresh review</NativeButton> : null}</p>
       ) : null}
       {choices.length > 0 && <Field label="Review">
         {(field) => (
-          <select {...field} data-dialog-focus disabled={incomplete} value={event} onChange={(change) => setEvent(change.target.value)}>
-            {!choices.some((one) => one.value === event) && <option value={event} disabled>Choose another review</option>}
-            {choices.map((one) => <option key={one.value} value={one.value}>{one.label}</option>)}
-          </select>
+          <NativeSelect
+            {...field}
+            data-dialog-focus
+            disabled={incomplete}
+            value={event}
+            options={[
+              ...(!choices.some((one) => one.value === event) ? [{ value: event, label: "Choose another review", disabled: true }] : []),
+              ...choices,
+            ]}
+            onChange={setEvent}
+          />
         )}
       </Field>}
       <Field label="Note">{(field) => <textarea {...field} rows={3} readOnly={denied || incomplete} value={note} onChange={(change) => setNote(change.target.value)} />}</Field>
@@ -94,11 +102,17 @@ export function RepoMergeDialog({ pull, onClose, onDone }: { pull: RepoPull; onC
       onConfirm={async () => { await pullsApi.threadMerge(pull.threadId, pull.number, { method, auto: false, delete_branch: deleteBranch, strip_credits: false }, pull.repoId); onDone(); }}>
       <Field label="Merge method">
         {(field) => (
-          <select {...field} data-dialog-focus value={method} onChange={(change) => setMethod(change.target.value)}>
-            <option value="squash">Squash and merge</option>
-            <option value="merge">Create a merge commit</option>
-            <option value="rebase">Rebase and merge</option>
-          </select>
+          <NativeSelect
+            {...field}
+            data-dialog-focus
+            value={method}
+            options={[
+              { value: "squash", label: "Squash and merge" },
+              { value: "merge", label: "Create a merge commit" },
+              { value: "rebase", label: "Rebase and merge" },
+            ]}
+            onChange={setMethod}
+          />
         )}
       </Field>
       <label className="check">

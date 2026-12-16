@@ -2,6 +2,10 @@ import { useEffect, useRef } from "react";
 import type { BotReaction, BotState } from "./types";
 
 let visibility: IntersectionObserver | undefined;
+const visibleFaces = new Set<HTMLElement>();
+function syncWindowVisibility() {
+  for (const node of visibleFaces) node.toggleAttribute("data-background", document.visibilityState === "hidden");
+}
 
 /** One observer per window, including long transcript and sidebar lists. */
 export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotReaction) {
@@ -13,16 +17,24 @@ export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotR
   const motionState = (kind === "send" || kind === "receive") && state !== "waiting" && state !== "failed" ? "idle" : state;
   useEffect(() => {
     const node = root.current;
-    if (!node || !enabled || typeof IntersectionObserver === "undefined") return;
-    visibility ??= new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const target = entry.target as HTMLElement;
-        target.toggleAttribute("data-offscreen", !entry.isIntersecting);
-        if (!entry.isIntersecting) delete target.dataset.reaction;
-      }
-    });
-    visibility.observe(node);
+    if (!node || !enabled) return;
+    if (!visibleFaces.size) document.addEventListener("visibilitychange", syncWindowVisibility);
+    visibleFaces.add(node);
+    node.toggleAttribute("data-background", document.visibilityState === "hidden");
+    if (typeof IntersectionObserver !== "undefined") {
+      visibility ??= new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const target = entry.target as HTMLElement;
+          target.toggleAttribute("data-offscreen", !entry.isIntersecting);
+          if (!entry.isIntersecting) delete target.dataset.reaction;
+        }
+      });
+      visibility.observe(node);
+    }
     return () => {
+      visibleFaces.delete(node);
+      if (!visibleFaces.size) document.removeEventListener("visibilitychange", syncWindowVisibility);
+      node.removeAttribute("data-background");
       visibility?.unobserve(node);
       node.removeAttribute("data-offscreen");
     };
@@ -42,7 +54,7 @@ export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotR
     if (kind === "focus" && motionState !== "working") return;
     node.dataset.reaction = kind;
     const stop = () => { delete node.dataset.reaction; };
-    const timer = window.setTimeout(stop, 700);
+    const timer = window.setTimeout(stop, kind === "send" || kind === "receive" ? 360 : 700);
     document.addEventListener("visibilitychange", stop);
     return () => {
       stop();

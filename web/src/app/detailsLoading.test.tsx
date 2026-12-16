@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as fixtures from "../../mock/fixtures";
 import { api } from "../api/client";
@@ -7,13 +7,11 @@ import type { EngineTools, FileDiff, LocalServer, PullRequest, ScheduledTask } f
 import type { ProjectScript } from "../generated/ProjectScript";
 import { useThreadPulls } from "../features/pulls";
 import * as threadApi from "../features/thread/api";
+import { DetailsPanel } from "../features/thread/details/DetailsPanel";
 import { useExplorer } from "../features/workspace";
 import { useUi } from "../product/state/ui";
-import { installMockFetch, setViewportWidth } from "../test-support";
-import "./routeScreens.test-support";
-import { App } from "./App";
-
-const wait = { timeout: 8000 };
+import { useWorkspace } from "../product/state/workspace";
+import { installMockFetch } from "../test-support";
 
 const readyTools = (): EngineTools => {
   const base = fixtures.engineTools("claude");
@@ -71,15 +69,16 @@ const sampleScripts: ProjectScript[] = [
   sampleScript("build", "vite build"),
 ];
 
-const threadMenu = () => screen.findByRole("button", { name: "Thread menu" }, wait);
-
 beforeEach(() => {
   installMockFetch();
   useExplorer.getState().reset();
   useThreadPulls.setState({ byThread: {} });
+  useWorkspace.setState({
+    engines: { data: fixtures.engines, error: null, loading: false },
+    projects: { data: fixtures.projects, error: null, loading: false },
+  });
   useUi.getState().setPrefs({ welcomeDone: true });
-  useUi.setState({ panelOpen: false, panelTab: null, terminalOpen: false, workspaceLayout: "console" });
-  window.location.hash = "#/threads/t-done";
+  useUi.setState({ detailsHidden: ["usage"] });
 });
 
 afterEach(() => {
@@ -87,7 +86,6 @@ afterEach(() => {
 });
 
 it("keeps labels while loading, waits 400 ms before showing still bars on Pull requests and Local servers without holding up other rows, and shows no bars when filled sooner", async () => {
-  setViewportWidth(1400);
   const pullResolvers: Array<(rows: PullRequest[]) => void> = [];
   const serverResolvers: Array<(rows: LocalServer[]) => void> = [];
   vi.spyOn(pullsApi, "linked").mockImplementation(() => new Promise<PullRequest[]>((resolve) => pullResolvers.push(resolve)));
@@ -98,13 +96,13 @@ it("keeps labels while loading, waits 400 ms before showing still bars on Pull r
   vi.spyOn(api, "threadTools").mockResolvedValue(readyTools());
   vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ path: "orbyn.toml", file: null, problem: null, scripts: sampleScripts });
 
-  const slowView = render(<App />);
+  await useExplorer.getState().loadWorktrees("p-app", { thread: "t-done", quiet: true });
+  const project = fixtures.projects.find((p) => p.id === "p-app")!;
+  const thread = fixtures.threads().find((t) => t.id === "t-done")!;
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const slowView = render(<DetailsPanel thread={thread} project={project} />);
   try {
-    const button = await threadMenu();
-    await waitFor(() => expect(useExplorer.getState().worktrees["p-app"]?.data).toBeTruthy(), wait);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fireEvent.click(button);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Details" }));
     const card = screen.getByRole("group", { name: "Thread details" });
 
     // Before 400 ms: labels stay, filled rows render at once, and loading rows show no skeleton bar.
@@ -148,16 +146,11 @@ it("keeps labels while loading, waits 400 ms before showing still bars on Pull r
 
   // A card whose reads finish before 400 ms never shows the still bars.
   useThreadPulls.setState({ byThread: {} });
-  useUi.setState({ panelOpen: false, panelTab: null, layouts: {} });
   vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
   vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([]);
-  const fastView = render(<App />);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const fastView = render(<DetailsPanel thread={thread} project={project} />);
   try {
-    const button = await threadMenu();
-    await waitFor(() => expect(useExplorer.getState().worktrees["p-app"]?.data).toBeTruthy(), wait);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fireEvent.click(button);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Details" }));
     const card = screen.getByRole("group", { name: "Thread details" });
     await act(() => vi.advanceTimersByTimeAsync(500));
     expect(card.querySelector(".sk")).toBeNull();

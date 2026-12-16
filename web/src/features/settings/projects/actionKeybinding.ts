@@ -31,6 +31,6 @@ export function useActionKeybinding(initialId: string | null) {
     view.setData(next); setDraft(null);
     runHandlers("keybindings.reload");
   };
-  return { value, capture, save, ready: view.status === "ready",
+  return { value, capture, save, dirty: draft !== null && draft !== (ruleFor(id)?.key ?? ""), ready: view.status === "ready",
     error: view.status === "error" ? toFailure(view.error).message : view.data?.issues[0] ?? null };
 }

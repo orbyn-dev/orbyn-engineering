@@ -55,13 +55,20 @@ impl HostAcpAgent {
         } else {
             engine.args.clone()
         };
-        let env: Vec<(String, String)> = known.map_or_else(Vec::new, |known| {
+        let mut env: Vec<(String, String)> = known.map_or_else(Vec::new, |known| {
             known
                 .env
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect()
         });
+        if id == "antigravity"
+            && !env
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("AGY_CLI_DISABLE_AUTO_UPDATE"))
+        {
+            env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(), "true".to_owned()));
+        }
         Self {
             id: id.to_owned(),
             command: engine.target.clone(),

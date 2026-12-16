@@ -57,13 +57,18 @@ it("reads the setup again each second only while the topic is not live", async (
   const reads = countReads();
   render(<WorktreeSetupCard thread={thread} />);
   expect(await screen.findByText("Running setup: install dependencies")).toBeVisible();
-  act(() => { follows[0]!.onStatus(true); });
-  const live = reads();
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2300)); });
-  expect(reads()).toBe(live);
-  act(() => { follows[0]!.onStatus(false); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1300)); });
-  expect(reads()).toBeGreaterThan(live);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    act(() => { follows[0]!.onStatus(true); });
+    const live = reads();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2300); });
+    expect(reads()).toBe(live);
+    act(() => { follows[0]!.onStatus(false); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1300); });
+    expect(reads()).toBeGreaterThan(live);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("stops following when the card goes away", async () => {

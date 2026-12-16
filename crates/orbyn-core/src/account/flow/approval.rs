@@ -115,13 +115,16 @@ impl AccountCenter {
                 .await);
         }
         match status {
+            Ok(ApprovalStatus::Trusted(session)) => {
+                return self.finish_approval(&id, serial, session).await;
+            }
             Ok(ApprovalStatus::Waiting) => {}
             Ok(ApprovalStatus::Allowed) => {
                 let mut inner = self.inner.lock().await;
                 if let Some(approval) = inner
                     .approval
                     .as_mut()
-                    .filter(|a| a.request_id == id && a.answer.is_none())
+                    .filter(|a| a.request_id == id && a.serial == serial && a.answer.is_none())
                 {
                     approval.allowed = true;
                 }
@@ -213,7 +216,7 @@ impl AccountCenter {
                 let Some(approval) = inner
                     .approval
                     .as_mut()
-                    .filter(|a| a.request_id == id && a.answer.is_none())
+                    .filter(|a| a.request_id == id && a.serial == serial && a.answer.is_none())
                 else {
                     return Ok(None);
                 };
@@ -285,12 +288,16 @@ impl AccountCenter {
         session: SessionInfo,
     ) -> Result<Option<AccountApprovalView>> {
         let backend = self.backend()?.clone();
+        // A cancellation or timeout can be wiping the pending credentials. Wait for it
+        // to finish, then check this exact request before establishing a session.
+        let gate = self.cancelling.lock().await;
         let mut inner = self.inner.lock().await;
         let current = inner.approval.as_ref().is_some_and(|approval| {
             approval.request_id == id && approval.serial == serial && approval.answer.is_none()
         });
         if !current {
             drop(inner);
+            drop(gate);
             return self.discard_answer(&backend, serial, session).await;
         }
         let mut shown = match inner.approval.as_mut() {
@@ -423,10 +430,9 @@ impl AccountCenter {
     ) -> Option<AccountApprovalView> {
         let (shown, owed) = {
             let mut inner = self.inner.lock().await;
-            let approval = inner
-                .approval
-                .as_mut()
-                .filter(|approval| approval.request_id == id && approval.serial == serial)?;
+            let approval = inner.approval.as_mut().filter(|approval| {
+                approval.request_id == id && approval.serial == serial && approval.answer.is_none()
+            })?;
             approval.answer = Some(state);
             let shown = self.approval_view(approval);
             (shown, std::mem::take(&mut inner.owed_sign_out))
@@ -434,6 +440,7 @@ impl AccountCenter {
         if owed {
             let _ = backend.account.sign_out().await;
         }
+        backend.account.discard_pending().await;
         self.status
             .update(|s| s.state = SyncState::SignedOut { reason: None });
         Some(shown)

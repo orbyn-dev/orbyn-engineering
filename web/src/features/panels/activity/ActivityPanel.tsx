@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clockTime, fullTime } from "../../../lib/format";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import { Empty } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { BackgroundTasks } from "./BackgroundTasks";
 import { CallEvidence } from "./FailedCall";
 import { hasThreadLedger, RedactionLedgerView, useRedactionLedger } from "./RedactionLedger";
@@ -161,17 +162,33 @@ function useLiveEdge(latest: number, reviewing: boolean) {
   return { root, edge, freeze: () => setEdge((before) => before ?? latest), resume: () => { setEdge(null); root.current?.scrollIntoView?.({ block: "start" }); } };
 }
 
+export interface ActivitySections { details: ReactNode; linked: ReactNode }
+
 /** A fresh target also needs to reveal its row when Activity is already mounted. */
-export function ActivityDestination({ threadId }: { threadId: string }) {
+export function ActivityDestination({ threadId, sections }: { threadId: string; sections?: ActivitySections }) {
   const pending = useActivityTarget((state) => state.pending?.threadId === threadId ? state.pending : null);
   const [target, setTarget] = useState(pending);
+  const [section, setSection] = useState<"events" | "details" | "linked">(pending?.section ?? "events");
   useEffect(() => {
     if (pending && useActivityTarget.getState().pending === pending) {
       setTarget(pending);
+      setSection(pending.section ?? "events");
       useActivityTarget.setState({ pending: null });
     }
   }, [pending]);
-  return <ActivityPanel key={target?.request ?? 0} threadId={threadId} initialRunId={target?.runId} initialSeq={target?.seq} />;
+  return (
+    <>
+      {sections && (
+        <div className="segment activity-sections" role="group" aria-label="Activity section">
+          <button type="button" aria-pressed={section === "events"} onClick={() => setSection("events")}>Events</button>
+          <button type="button" aria-pressed={section === "details"} onClick={() => setSection("details")}>Details</button>
+          <button type="button" aria-pressed={section === "linked"} onClick={() => setSection("linked")}>Linked threads</button>
+        </div>
+      )}
+      {sections && section !== "events" ? sections[section]
+        : <ActivityPanel key={target?.request ?? 0} threadId={threadId} initialRunId={target?.runId} initialSeq={target?.seq} />}
+    </>
+  );
 }
 
 /** The panel host keys this component by thread. A direct opening covers the entire thread. */
@@ -299,13 +316,18 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
             <span>Newest first</span>
           </div> : <div className="activity-controls">
             <div className="activity-scope">
-              <select aria-label="Activity scope" value={run ? "run" : "thread"} onChange={(event) => {
-                setRun(event.target.value === "run" ? latestRun ?? undefined : undefined);
-                setLimit(BATCH);
-              }}>
-                <option value="thread">Entire thread</option>
-                {latestRun ? <option value="run">This run</option> : null}
-              </select>
+              <NativeSelect
+                ariaLabel="Activity scope"
+                value={run ? "run" : "thread"}
+                options={[
+                  { value: "thread", label: "Entire thread" },
+                  ...(latestRun ? [{ value: "run", label: "This run" }] : []),
+                ]}
+                onChange={(value) => {
+                  setRun(value === "run" ? latestRun ?? undefined : undefined);
+                  setLimit(BATCH);
+                }}
+              />
               <div className="segment" aria-label="Activity view" role="group">
               <button type="button" aria-pressed={overview} onClick={() => { setOverview(true); setLimit(BATCH); }}>Overview</button>
               <button type="button" aria-pressed={!overview} onClick={() => { setOverview(false); setLimit(BATCH); }}>All events</button>

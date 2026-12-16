@@ -1,7 +1,7 @@
 // The person key (#441, docs/worker-token-isolation.md): a per-launch secret only the desktop shell holds. The page asks the
 // shell for it through one Tauri command and sends it as `x-orbyn-person` on the routes that need the person, and on no other.
 // It is kept in this module's memory only: never in storage, a URL or a log.
-import { bridge } from "./bridge";
+import { bridge } from "./bridge.ts";
 
 /** The header the service reads. */
 export const PERSON_HEADER = "x-orbyn-person";
@@ -153,6 +153,11 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Engines, updates, workspace and the shell.
   ["POST", "/api/acp/registry/{id}"],
   ["DELETE", "/api/acp/registry/{id}"],
+  ["POST", "/api/acp/registry/{id}/update"],
+  ["POST", "/api/acp/registry/{id}/auth/login"],
+  ["POST", "/api/acp/registry/{id}/auth/logout"],
+  ["POST", "/api/acp/registry/{id}/providers/set"],
+  ["POST", "/api/acp/registry/{id}/providers/disable"],
   ["DELETE", "/api/devices/agent-access/grant"],
   ["POST", "/api/devices/agent-access/requests/{id}/answer"],
   ["POST", "/api/devices/tools/agent-device/install"],
@@ -170,10 +175,35 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/engines/custom/{id}"],
   ["POST", "/api/engines/probe-binary"],
   ["POST", "/api/engines/update-all"],
+  ["POST", "/api/engines/{id}/auth/login"],
+  ["POST", "/api/engines/{id}/auth/code"],
+  ["GET", "/api/engines/{id}/auth/status"],
+  ["POST", "/api/engines/{id}/auth/cancel"],
+  ["POST", "/api/engines/{id}/auth/logout"],
+  ["GET", "/api/engines/{id}/router-token"],
+  ["PUT", "/api/engines/{id}/router-token"],
+  ["DELETE", "/api/engines/{id}/router-token"],
+  ["POST", "/api/engines/{id}/mcp/{server}/auth/start"],
+  ["POST", "/api/engines/{id}/mcp/{server}/auth/callback"],
+  ["POST", "/api/engines/{id}/mcp/{server}/reconnect"],
+  ["GET", "/api/engines/{id}/reset-credits"],
+  ["POST", "/api/engines/{id}/reset-credits/redeem"],
   ["POST", "/api/engines/{id}/install"],
   ["POST", "/api/engines/{id}/install-recommended"],
   ["POST", "/api/engines/{id}/native-sessions/delete"],
   ["POST", "/api/engines/{id}/update"],
+  ["PUT", "/api/engines/antigravity/config"],
+  ["POST", "/api/engines/antigravity/auth/start"],
+  ["POST", "/api/engines/antigravity/auth/submit"],
+  ["POST", "/api/engines/antigravity/auth/cancel"],
+  ["POST", "/api/engines/antigravity/auth/logout"],
+  ["POST", "/api/engines/antigravity/runtime/install"],
+  ["DELETE", "/api/engines/antigravity/runtime"],
+  ["POST", "/api/engines/{id}/codex-auth/start"],
+  ["POST", "/api/engines/{id}/codex-auth/cancel"],
+  ["POST", "/api/engines/{id}/codex-auth/logout"],
+  ["POST", "/api/engines/{id}/codex-auth/mcp-oauth"],
+  ["POST", "/api/engines/{id}/codex-auth/install-managed"],
   ["POST", "/api/shell/actions"],
   ["POST", "/api/updates/app/apply"],
   ["POST", "/api/updates/app/download"],
@@ -187,10 +217,15 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/policy/rules/{id}"],
   ["PUT", "/api/preferences"],
   ["PUT", "/api/projects/{id}/preferences"],
+  ["POST", "/api/settings/cursor-auth/cancel"],
+  ["POST", "/api/settings/cursor-auth/login"],
+  ["POST", "/api/settings/cursor-auth/logout"],
   ["PUT", "/api/settings/engine-credentials/{engine}"],
   ["PUT", "/api/settings/engine-credentials/{engine}/key"],
   ["DELETE", "/api/settings/engine-credentials/{engine}/key"],
   ["POST", "/api/settings/engine-credentials/{engine}/retry"],
+  ["PUT", "/api/settings/provider-instances/{id}/secrets/{key}"],
+  ["DELETE", "/api/settings/provider-instances/{id}/secrets/{key}"],
   ["PUT", "/api/settings/preferences"],
   ["POST", "/api/settings/reset-app"],
   ["PUT", "/api/settings/secrets/formats/{id}"],
@@ -258,6 +293,14 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Field-level routes (`FIELD_LEVEL` in classes.rs): `Local` as a whole, and the service reads the key for part of the body only.
   // File actions: the key is read for every action except a plain read.
   ["POST", "/api/projects/{id}/worktrees/{worktree}/file-actions"],
+  ["PUT", "/api/projects/{id}/worktrees/{worktree}/files/content"],
+  ["POST", "/api/projects/{id}/worktrees/{worktree}/stage"],
+  ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals"],
+  ["POST", "/api/projects/{id}/worktrees/{worktree}/terminals"],
+  ["PATCH", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
+  ["DELETE", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
+  ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}/scrollback"],
+  ["GET", "/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
   // Pull checkout: only when the body has `worktree: false`, which switches the project's own checkout. The web sends the key for both.
   ["POST", "/api/projects/{id}/pulls/{number}/checkout"],
   // Runs and AG-UI resume: only when the body raises `permission_mode` (or has a non-empty `resume`).

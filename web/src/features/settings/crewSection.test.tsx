@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import { useConnection } from "../../product/state/connection";
@@ -15,22 +15,23 @@ beforeEach(() => {
 const crewCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew"));
 
 describe("the Crew category of Settings", () => {
-  it("is there in the Agents & automation group while the service says Crew Preview is on", async () => {
+  it("is there in the Crew & automation group while the service says Crew Preview is on", async () => {
     mock.reset("crew");
     useConnection.setState({ crewPreview: true });
     render(<SettingsPage section={null} onClose={() => undefined} />);
-    const link = await screen.findByRole("link", { name: "Crew" });
-    expect(link).toBeVisible();
-    const agentsGroup = link.closest(".settings-group-list");
-    expect(agentsGroup?.querySelector(".settings-group")?.textContent).toBe("Agents & automation");
+    const link = await screen.findByRole("link", { name: "Crew & automation" });
+    expect(link).toHaveAttribute("href", "#/settings/crew");
   });
 
   it("is not there while it is off or not known yet, and Settings asks no Crew route (a 404 there is logged by the browser)", async () => {
     mock.reset("crew");
     render(<SettingsPage section={null} onClose={() => undefined} />);
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0));
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryByRole("link", { name: "Crew" })).toBeNull();
     expect(crewCalls().filter(([url]) => String(url).includes("/api/crew/preview"))).toHaveLength(0);
   });

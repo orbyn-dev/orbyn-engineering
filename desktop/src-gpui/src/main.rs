@@ -105,14 +105,13 @@ fn run_checks() -> Result<(), String> {
         return Err("ADE layout invariant failed".to_string());
     }
     layout.handle_shortcut("mod+alt+e");
-    let docked = layout.webview_bounds(win);
-    if !docked.visible || docked.width != 380 || layout.webview_id() != 1 {
-        return Err("IDE docked layout invariant failed".to_string());
-    }
-    layout.handle_shortcut("mod+l");
     let hidden = layout.webview_bounds(win);
-    if hidden.visible || layout.webview_id() != 1 {
-        return Err("IDE hidden layout invariant failed".to_string());
+    if hidden.visible || hidden.width != 0 || layout.handle_shortcut("mod+l").is_some() {
+        return Err("Code must occupy the full editor area".to_string());
+    }
+    layout.handle_shortcut("mod+alt+e");
+    if layout.webview_bounds(win) != ade || layout.webview_id() != 1 {
+        return Err("Chat lost its original view".to_string());
     }
 
     Ok(())

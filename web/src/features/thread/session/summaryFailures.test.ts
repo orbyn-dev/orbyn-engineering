@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { ToolItem } from "../../../product/timeline/types";
 import { callOutcome, summarizeWork } from "../../../product/timeline/toolTrace";

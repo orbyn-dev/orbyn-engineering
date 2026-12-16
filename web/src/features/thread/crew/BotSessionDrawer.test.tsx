@@ -77,6 +77,8 @@ describe("Interactive BotSessionPanel", () => {
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     expect(container.querySelector(".crew-drawer-scrim")).toBeNull();
+    expect(within(panel).queryByRole("textbox")).toBeNull();
+    expect(within(panel).getByRole("button", {name: "Ask Chief of Staff"})).toBeDisabled();
     expect(within(panel).queryByRole("button", { name: "Close drawer" })).toBeNull();
 
     const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
@@ -139,7 +141,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(panel).queryByText("12%")).toBeNull();
     expect(within(panel).queryByText("42%")).toBeNull();
     expect(
-      within(panel).getByText("Queued behind 2 tasks — or message Builder directly below."),
+      within(panel).getByText("Queued behind 2 tasks."),
     ).toBeInTheDocument();
 
     rerender(
@@ -150,7 +152,7 @@ describe("Interactive BotSessionPanel", () => {
       />,
     );
     expect(
-      within(panel).getByText("Queued behind 1 task — or message Builder directly below."),
+      within(panel).getByText("Queued behind 1 task."),
     ).toBeInTheDocument();
 
     rerender(
@@ -161,7 +163,7 @@ describe("Interactive BotSessionPanel", () => {
       />,
     );
     expect(
-      within(panel).getByText("No messages yet — message Builder directly below."),
+      within(panel).getByText("No messages yet."),
     ).toBeInTheDocument();
 
     rerender(
@@ -246,63 +248,6 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(log).queryByText(/You are Crew bot/)).toBeNull();
     expect(within(log).queryByText("Summary")).toBeNull();
     expect(within(log).getByRole("alert")).toHaveTextContent("Provider session expired");
-  });
-
-  it("direct composer sends via postThreadChannel with target_bot_id, supports Shift+Enter, appends optimistic message, and preserves draft on error", async () => {
-    const user = userEvent.setup();
-    const postSpy = vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
-      thread_id: "thread-main",
-      state: "dispatched",
-      target: { kind: "direct_bot", bot_id: "builder" },
-      llm_routing_calls: 0,
-      stale_reasons: [],
-      delegated_bots: [ACTIVE_BOT],
-    });
-
-    render(
-      <BotSessionPanel
-        bot={ACTIVE_BOT}
-        threadId="thread-main"
-        projectId="proj-1"
-      />,
-    );
-
-    const input = screen.getByPlaceholderText("Message Builder…");
-    expect(input).toHaveAccessibleName("Message Builder");
-    expect(input).not.toBeDisabled();
-
-    // Shift+Enter inserts a newline and does NOT send.
-    await user.type(input, "Line one{Shift>}{Enter}{/Shift}Line two");
-    expect(postSpy).not.toHaveBeenCalled();
-    expect(input).toHaveValue("Line one\nLine two");
-
-    // Enter sends directly to the bot with target_bot_id.
-    await user.keyboard("{Enter}");
-    await waitFor(() => {
-      expect(postSpy).toHaveBeenCalledTimes(1);
-    });
-    expect(postSpy).toHaveBeenCalledWith("thread-main", {
-      project_id: "proj-1",
-      text: "Line one\nLine two",
-      mode: "team",
-      reply_to_task_id: "task-build-1",
-      run_solo_once: false,
-      estimated_files: null,
-      requires_new_test: false,
-      target_bot_id: "builder",
-    });
-
-    // Draft clears and optimistic message appears in transcript.
-    expect(input).toHaveValue("");
-    const log = screen.getByRole("log", { name: "Builder session transcript" });
-    expect(within(log).getByText(/Line one/)).toBeInTheDocument();
-
-    // Failed send preserves draft text and surfaces inline error.
-    postSpy.mockRejectedValueOnce(new ApiFailure("conflict", "Bot session busy", 409));
-    await user.type(input, "Please re-run tests{Enter}");
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Bot session busy");
-    expect(input).toHaveValue("Please re-run tests");
   });
 
   it("loads worker_thread_id transcript, streams live updates, and cleans up on unmount", async () => {
@@ -457,99 +402,6 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(log).queryByRole("alert")).toBeNull();
     expect(within(log).queryByRole("button", { name: "Allow" })).toBeNull();
     expect(decideSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it("preserves draft and surfaces stale_reasons on HTTP 200 setup_gate response", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
-      thread_id: "thread-main",
-      state: "setup_gate",
-      target: { kind: "setup_gate" },
-      llm_routing_calls: 0,
-      stale_reasons: ["Builder provider signed out"],
-      delegated_bots: [],
-    });
-
-    render(
-      <BotSessionPanel
-        bot={ACTIVE_BOT}
-        threadId="thread-main"
-        projectId="proj-1"
-      />,
-    );
-
-    const input = screen.getByPlaceholderText("Message Builder…");
-    await user.type(input, "Check the failing migration{Enter}");
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Builder provider signed out");
-    expect(input).toHaveValue("Check the failing migration");
-
-    // Must not have appended an optimistic message to the transcript.
-    const log = screen.getByRole("log", { name: "Builder session transcript" });
-    expect(within(log).queryByText("Check the failing migration")).toBeNull();
-  });
-
-  it("retains repeat identical optimistic messages until each copy echoes from the worker thread", async () => {
-    const user = userEvent.setup();
-    let capturedHandlers: sse.StreamHandlers | null = null;
-    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
-      capturedHandlers = handlers;
-      handlers.onStatus("live");
-      return () => undefined;
-    });
-    vi.spyOn(api, "thread").mockResolvedValueOnce({
-      id: "worker-t-1",
-      project_id: "proj-1",
-      title: "Builder worker",
-      engine: "claude",
-      model: "sonnet-4-6",
-      cwd: "/repo",
-      worktree: null,
-      skill_profile: null,
-      scratch: false,
-      created_at: "2026-12-08T00:00:00Z",
-      updated_at: "2026-12-08T00:00:00Z",
-      active_run: null,
-      last_run_state: null,
-    });
-    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValue({
-      thread_id: "thread-main",
-      state: "dispatched",
-      target: { kind: "direct_bot", bot_id: "builder" },
-      llm_routing_calls: 0,
-      stale_reasons: [],
-      delegated_bots: [ACTIVE_BOT],
-    });
-
-    render(
-      <BotSessionPanel
-        bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-t-1" }}
-        threadId="thread-main"
-        projectId="proj-1"
-      />,
-    );
-
-    const input = screen.getByPlaceholderText("Message Builder…");
-    await user.type(input, "continue{Enter}");
-    await user.type(input, "continue{Enter}");
-
-    const log = screen.getByRole("log", { name: "Builder session transcript" });
-    await waitFor(() => {
-      expect(within(log).getAllByText("continue")).toHaveLength(2);
-    });
-
-    // Server echoes only the first turn (with @Builder prefix): second optimistic copy must remain visible.
-    act(() => {
-      capturedHandlers?.onEvents([
-        wire(1, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
-        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "u1", delta: "@Builder continue" }),
-        wire(3, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
-      ]);
-    });
-
-    expect(within(log).getByText("@Builder continue")).toBeInTheDocument();
-    expect(within(log).getAllByText("continue")).toHaveLength(1);
   });
 
   it("renders Chief-of-Staff Markdown (bold, code block, GFM table) and collapsible Thought/tool blocks via TimelineRow", async () => {
@@ -787,39 +639,6 @@ describe("Interactive BotSessionPanel", () => {
     expect(refreshNeedsSpy).toHaveBeenCalled();
   });
 
-  it("BotSessionComposer clears unsent draft and error when threadId or bot.bot_id changes", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(crewFeature, "postThreadChannel").mockRejectedValueOnce(
-      new ApiFailure("conflict", "Session busy", 409),
-    );
-    const reviewBot: DelegatedBotSummaryExt = {
-      ...ACTIVE_BOT,
-      bot_id: "reviewer",
-      bot_name: "Reviewer",
-      role: "reviewer",
-    };
-
-    const { rerender } = render(
-      <BotSessionPanel bot={ACTIVE_BOT} threadId="thread-1" projectId="proj-1" />,
-    );
-
-    const builderInput = screen.getByPlaceholderText("Message Builder…");
-    await user.type(builderInput, "Unsent thread 1 draft{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Session busy");
-    expect(builderInput).toHaveValue("Unsent thread 1 draft");
-
-    // Switching threadId clears draft and error.
-    rerender(<BotSessionPanel bot={ACTIVE_BOT} threadId="thread-2" projectId="proj-1" />);
-    expect(screen.getByPlaceholderText("Message Builder…")).toHaveValue("");
-    expect(screen.queryByRole("alert")).toBeNull();
-
-    // Switching bot.bot_id also clears unsent draft.
-    await user.type(screen.getByPlaceholderText("Message Builder…"), "Builder-only draft");
-    expect(screen.getByPlaceholderText("Message Builder…")).toHaveValue("Builder-only draft");
-
-    rerender(<BotSessionPanel bot={reviewBot} threadId="thread-2" projectId="proj-1" />);
-    expect(screen.getByPlaceholderText("Message Reviewer…")).toHaveValue("");
-  });
   it("does not flash blank on SSE onResync and atomically replaces the transcript when replay arrives", () => {
     let capturedHandlers!: sse.StreamHandlers;
     vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {

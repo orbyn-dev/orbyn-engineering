@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -68,33 +68,39 @@ impl Drop for Cleanup {
     }
 }
 
+fn poll_sync<T>(timeout: Duration, mut check: impl FnMut() -> Option<T>) -> Option<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(crate::support::poll_until(timeout, || {
+            std::future::ready(check())
+        }))
+}
+
+fn try_pid_when_up(data: &Path) -> Result<u64, String> {
+    let output = orbyn(data, &["--json", "status"]);
+    if output.status.success() {
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        return Ok(report["pid"].as_u64().expect("status reports a pid"));
+    }
+    Err(text(&output.stderr))
+}
+
 /// The running service's pid, once `orbyn status` can reach it.
 fn pid_when_up(data: &Path) -> u64 {
-    let until = Instant::now() + Duration::from_secs(60);
-    loop {
-        let output = orbyn(data, &["--json", "status"]);
-        if output.status.success() {
-            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-            return report["pid"].as_u64().expect("status reports a pid");
-        }
-        assert!(
-            Instant::now() < until,
-            "the service never came up: {}",
-            text(&output.stderr)
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    }
+    let mut last_err = String::new();
+    poll_sync(Duration::from_secs(60), || {
+        try_pid_when_up(data).map_err(|e| last_err = e).ok()
+    })
+    .unwrap_or_else(|| panic!("the service never came up: {last_err}"))
 }
 
 fn is_down(data: &Path) -> bool {
-    let until = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < until {
-        if !orbyn(data, &["status"]).status.success() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    false
+    poll_sync(Duration::from_secs(30), || {
+        (!orbyn(data, &["status"]).status.success()).then_some(())
+    })
+    .is_some()
 }
 
 #[test]
@@ -158,18 +164,11 @@ fn service_installs_updates_restarts_reports_and_uninstalls_under_systemd() {
     // Restart replaces the process.
     let output = orbyn(&data, &["service", "restart"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    let until = Instant::now() + Duration::from_secs(60);
-    let second = loop {
-        let pid = pid_when_up(&data);
-        if pid != first {
-            break pid;
-        }
-        assert!(
-            Instant::now() < until,
-            "restart left the same process running (pid {first})"
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    };
+    let second = poll_sync(Duration::from_secs(60), || match try_pid_when_up(&data) {
+        Ok(pid) if pid != first => Some(pid),
+        _ => None,
+    })
+    .unwrap_or_else(|| panic!("restart left the same process running (pid {first})"));
     assert_ne!(first, second);
 
     // Uninstall stops it, removes the unit, and keeps the data folder.

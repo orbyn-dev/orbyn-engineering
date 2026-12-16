@@ -7,7 +7,7 @@ import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { SettingGroup, SettingRow } from "./SettingRow";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PreferenceInheritance, preferenceSource } from "./PreferenceInheritance";
 import type { PreferenceRow, PreferenceControl, PreferenceSaveResult } from "./preferenceTypes";
 import { Segmented } from "../../../ui/Segmented";
@@ -111,8 +111,8 @@ export function ScopedRows({ groups, query, inheritance }: {
           note={source}
           tag={status && !failure ? <span role="status" className="setting-line-desc">{status.state === "saving" ? "Saving…" : "Saved"}</span> : null}
           error={failure && <>{failure.message} {retry
-            ? <Button small tone="quiet" disabled={disabled} onClick={() => save(value, retry)}>Retry</Button>
-            : <Button small tone="quiet" disabled={list.refreshing} onClick={() => { clearFailure(row.key); list.reload(); }}>Reload</Button>}</>} actions={
+            ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(value, retry)}>Retry</NativeButton>
+            : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(row.key); list.reload(); }}>Reload</NativeButton>}</>} actions={
           <div className="setting-inheritance-actions">
             {provenance ? <PreferenceInheritance row={row} view={value.members[0]?.view ?? value.environment} global={value.environment}
               members={value.members} mixed={value.mixed} overrides={all ? value.overrides : []} disabled={disabled}
@@ -121,10 +121,10 @@ export function ScopedRows({ groups, query, inheritance }: {
                 const group = result.catalog.groups.find((entry) => entry.members.some((member) => member.project_id === id));
                 if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
               }} /> : null}
-            {!all && hasOverride ? <Button small tone="quiet" disabled={disabled}
-              aria-label={`Use inherited value for ${row.title}`} title="Reset to inherited value" onClick={() => save(value, { op: "inherit" })}>Use inherited value</Button> : null}
-            {all && value.environment.source === "global" ? <Button small tone="quiet" disabled={disabled}
-              aria-label={`Reset ${row.title} to default`} onClick={() => save(value, { op: "inherit" })}>Reset</Button> : null}
+            {!all && hasOverride ? <NativeButton size="sm" variant="ghost" disabled={disabled}
+              aria-label={`Use inherited value for ${row.title}`} title="Reset to inherited value" onClick={() => save(value, { op: "inherit" })}>Use inherited value</NativeButton> : null}
+            {all && value.environment.source === "global" ? <NativeButton size="sm" variant="ghost" disabled={disabled}
+              aria-label={`Reset ${row.title} to default`} onClick={() => save(value, { op: "inherit" })}>Reset</NativeButton> : null}
           </div>
         }>
           <fieldset className="preference-control" disabled={disabled || (!all && !value.project_scoped)} aria-busy={status?.state === "saving" || undefined}>
@@ -149,19 +149,40 @@ function ValueControl({ row, value, save, control }: { row: PreferenceRow; value
   if (row.options) {
     const selected = value.mixed ? "__mixed__" : row.shown ? row.shown(value.value) : String(value.value ?? "");
     // A stored value the options do not offer (a custom model, or one from a list that is loading) still shows, and changes nothing until picked.
-    const options = value.mixed || row.options.some((option) => option.value === selected)
+    const baseOptions = value.mixed || row.options.some((option) => option.value === selected)
       ? row.options
       : [...row.options, { value: selected, label: selected }];
-    return <select aria-label={row.title} value={selected}
-      onChange={(event) => save(row.parse ? row.parse(event.target.value) : event.target.value)}>
-      {value.mixed ? <option value="__mixed__" disabled>Mixed</option> : null}
-      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>;
+    const selectOptions = [
+      ...(value.mixed ? [{ value: "__mixed__", label: "Mixed", disabled: true }] : []),
+      ...baseOptions.map((option) => ({ value: option.value, label: option.label, disabled: option.disabled })),
+    ];
+    return <NativeSelect ariaLabel={row.title} value={selected} disabled={control.disabled} options={selectOptions}
+      onChange={(next) => save(row.parse ? row.parse(next) : next)} />;
   }
-  if (typeof value.default === "boolean") return <input type="checkbox" role="switch" aria-label={row.title}
-    aria-checked={value.mixed ? "mixed" : value.value === true}
-    ref={(element) => { if (element) element.indeterminate = value.mixed; }}
-    checked={!value.mixed && value.value === true} onChange={(event) => save(event.target.checked)} />;
+  if (typeof value.default === "boolean") {
+    return value.mixed ? (
+      <button
+        type="button"
+        role="switch"
+        aria-label={row.title}
+        aria-checked="mixed"
+        disabled={control.disabled}
+        className="native-toggle-track"
+        data-checked="mixed"
+        onClick={() => save(true)}
+      >
+        <span className="native-toggle-thumb" aria-hidden="true" />
+      </button>
+    ) : (
+      <ToggleSwitch
+        checked={value.value === true}
+        disabled={control.disabled}
+        onChange={save}
+        label={row.title}
+        className="setting-toggle-bare"
+      />
+    );
+  }
   const props = {
     "aria-label": row.title, placeholder: value.mixed ? "Mixed" : row.placeholder,
     defaultValue: value.mixed ? "" : String(value.value ?? ""),

@@ -104,6 +104,6 @@ it("opens another exact event in a mounted panel even when the engine reuses an 
     act(() => openActivityAt("t", `${text}-run`, seq));
     await waitFor(() => expect(screen.getByText(text)).toBeVisible());
     expect(document.querySelector(`[data-activity-seq="${seq}"] .timeline-label`)).toHaveFocus();
-    expect(screen.getByRole("combobox", { name: "Activity scope" })).toHaveValue("run");
+    expect(screen.getByRole("button", { name: "Activity scope" })).toHaveTextContent("This run");
   }
 });

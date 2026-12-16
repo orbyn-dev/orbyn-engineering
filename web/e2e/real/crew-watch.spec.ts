@@ -85,7 +85,9 @@ test("a watch's failing baseline runs its fixed command with no model call, and 
 
   // Legacy #/crew/background redirects to Crew Activity, and a baseline-only watch raises nothing in Inbox.
   await page.goto(`${service.page}#/crew/background`);
-  await expect(page.getByRole("tablist", { name: "Crew" })).toBeVisible({ timeout: PAGE_READY });
+  await expect(page).toHaveURL(/#\/crew\/activity(?:\?|$)/, { timeout: PAGE_READY });
+  await expect(page.getByRole("heading", { name: "Project activity" })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "Activity" })).toBeVisible();
   await expect(page.getByText("No delegated runs yet")).toBeVisible({ timeout: PAGE_READY });
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(page.getByText("Nothing needs you")).toBeVisible({ timeout: PAGE_READY });

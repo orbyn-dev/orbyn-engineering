@@ -24,6 +24,7 @@ const centre = async (target: Locator) => {
  * dragover state, which a pointer drag never sets, so it cannot serve as the signal.)
  */
 async function pickUp(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
   const at = await centre(target);
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
@@ -55,6 +56,7 @@ async function recordOrderSaves(page: Page) {
 
 test.describe("onto the composer", () => {
   test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1600 });
     await page.goto("/__mock/scenario/default");
     await page.goto("/#/threads/t-done");
     await expect(row(page, "Tool call states")).toBeVisible();

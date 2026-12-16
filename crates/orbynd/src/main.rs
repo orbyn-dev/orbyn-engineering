@@ -216,7 +216,6 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
         lookup_latest: !env_flag("ORBYN_OFFLINE"),
         update_timeout: defaults.update_timeout,
         known_engine_ids: known_engine_ids(std::env::var_os("ORBYN_KNOWN_ENGINE_IDS").as_deref())?,
-        cache_dir: None,
         approval_timeout: defaults.approval_timeout,
         engine_host: orbyn_core::agents::driver::host::HostConfig::from_env(
             std::env::var_os("ORBYN_ENGINE_HOST"),
@@ -227,6 +226,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
                 .with_cursor(std::env::var("ORBYN_ENGINE_HOST_CURSOR").ok().as_deref())
                 .with_pi(std::env::var("ORBYN_ENGINE_HOST_PI").ok().as_deref())
         }),
+        ..defaults
     };
     if let Ok(seconds) = std::env::var("ORBYN_APPROVAL_TIMEOUT_SECS") {
         let seconds: u64 = seconds
@@ -579,13 +579,12 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
                 })
             }),
     );
-    let app = routes::router(AppState {
-        core: core.clone(),
+    let app = routes::router(AppState::new(
+        core.clone(),
         access,
-        remote: args.remote,
-        ui_dir: args.ui_dir.clone(),
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
+        args.remote,
+        args.ui_dir.clone(),
+    ));
 
     // Attach before readiness so the early parent reader cannot drop a reply
     // sent immediately after the shell receives the ready line. Forward later,

@@ -4,4 +4,8 @@ export type LimitWindow = {
 /**
  * The engine's window ID; Codex uses `primary` and `secondary`.
  */
-id: string, label: string, used_percent: number, window_minutes: bigint | null, resets_at: string | null, };
+id: string, label: string, used_percent: number, window_minutes: bigint | null, resets_at: string | null, 
+/**
+ * `"session" | "weekly" | "monthly" | "other"`.
+ */
+kind?: string, model_ids?: Array<string>, provider_ids?: Array<string>, };

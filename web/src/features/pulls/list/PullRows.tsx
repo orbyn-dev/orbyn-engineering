@@ -1,3 +1,4 @@
+import { useRef, type KeyboardEvent } from "react";
 import { CircleCheck, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MessageSquare, SquareCheck } from "lucide-react";
 import { compactAge } from "../../../lib/format";
 import { Button, IconButton } from "../../../ui/controls";
@@ -115,10 +116,25 @@ export interface PullRowsProps {
 
 export function PullRows(props: PullRowsProps) {
   const { rows, details, runs, env, picked } = props;
+  const listRef = useRef<HTMLUListElement>(null);
   // The phone row's third line duplicates what the hidden columns say, so it is rendered only in the phone layout.
   const phone = useLayoutWidth() === "phone";
+
+  const onListKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>(".pull-open");
+    if (!buttons || buttons.length === 0) return;
+    const current = Array.from(buttons).findIndex((btn) => btn === document.activeElement || btn.closest("li")?.contains(document.activeElement));
+    if (current < 0) return;
+    event.preventDefault();
+    const next = event.key === "ArrowDown" ? Math.min(current + 1, buttons.length - 1) : Math.max(current - 1, 0);
+    buttons[next]?.focus();
+  };
+
   return (
-    <ul className="pull-rows" data-reveal={props.revealed || undefined}>
+    <ul ref={listRef} className="pull-rows" aria-label="Pull requests" data-reveal={props.revealed || undefined} onKeyDown={onListKeyDown}>
       {rows.map((entry) => {
         const { project_id: project, repo_id: repoId, pull } = entry;
         const rowKey = detailsKey(project, pull.number, repoId);

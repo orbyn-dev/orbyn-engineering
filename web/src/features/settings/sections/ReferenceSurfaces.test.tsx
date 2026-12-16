@@ -47,17 +47,19 @@ const saveRetention = () => mock.handle("PUT", "/api/preferences", { values: { s
 it("s-x-maint-retention: turns automatic cleanup off or on a chosen cadence through the retention object", async () => {
   const user = userEvent.setup();
   render(<EnvironmentCleanup query={{}} disabled={false} />);
-  const auto = await screen.findByRole("combobox", { name: "Run automatically" });
+  const auto = await screen.findByRole("button", { name: "Run automatically" });
   await waitFor(() => expect(auto).not.toBeDisabled());
-  expect(auto).toHaveValue("");
+  expect(auto).toHaveTextContent("Off");
   expect(screen.getByText("Removes what the rules above allow, on its own. Off by default.")).toBeVisible();
 
-  await user.selectOptions(auto, "7");
+  await user.click(auto);
+  await user.click(screen.getByRole("option", { name: "Every 7 days" }));
   await waitFor(() => expect(wireWrites().find((call) => call.path === "/api/settings/preferences")?.body)
     .toMatchObject({ edits: { storage_cleanup: { op: "set", value: { auto_every_days: 7 } } } }));
   await waitFor(() => expect(auto).not.toBeDisabled());
 
-  await user.selectOptions(auto, "");
+  await user.click(auto);
+  await user.click(screen.getByRole("option", { name: "Off" }));
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/settings/preferences").at(-1)?.body)
     .toMatchObject({ edits: { storage_cleanup: { op: "set", value: { auto_every_days: null } } } }));
 });

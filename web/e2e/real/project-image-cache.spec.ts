@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startProject } from "./service";
+import { projectSettingsUrl, startProject } from "./service";
 
 const svg = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="${color}"/></svg>`;
 interface Cached { key: string; project_id: string; revision: string; data_url: string; used_at: number }
@@ -31,7 +31,7 @@ test("real project images restore from IndexedDB, reuse matching bytes and clear
   const image = () => page.locator(".badge-image:not(.project-image-pending) img").first();
   try {
     writeFileSync(join(service.repo, "favicon.svg"), svg("blue"));
-    await page.goto(`${service.page}#/new/${projectId}`);
+    await page.goto(await projectSettingsUrl(service, projectId));
     await expect(image()).toBeVisible(); await expect.poll(async () => (await stored(page)).filter((item) => item.project_id === projectId).length).toBe(1);
     const initial = (await stored(page)).find((item) => item.project_id === projectId)!;
     expect(initial.data_url).toContain("data:image/svg+xml;base64,");
@@ -56,7 +56,7 @@ test("a changed real image replaces its persisted revision after decoding", asyn
   const { service, projectId } = await startProject();
   try {
     writeFileSync(join(service.repo, "favicon.svg"), svg("blue"));
-    await page.goto(`${service.page}#/new/${projectId}`);
+    await page.goto(await projectSettingsUrl(service, projectId));
     await expect.poll(async () => (await stored(page)).find((item) => item.project_id === projectId)?.revision).toMatch(/^[a-f0-9]{64}$/);
     const before = (await stored(page)).find((item) => item.project_id === projectId)!;
     writeFileSync(join(service.repo, "favicon.svg"), svg("red"));

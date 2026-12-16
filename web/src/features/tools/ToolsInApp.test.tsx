@@ -13,25 +13,20 @@ beforeEach(() => {
   useUi.setState({
     projectFolders: true,
     panelOpen: true,
-    layouts: { "t-done": { panelTab: "diff", panelTabOrder: ["diff", "browser", "activity", "side", "tools"], panelTabsClosed: ["browser", "activity", "side", "tools"], terminalOpen: false, panelMaximized: false, panelWidth: null, sideChat: null } },
+    layouts: { "t-done": { panelTab: "diff", panelTabOrder: ["diff", "browser", "activity", "tools"], panelTabsClosed: ["browser", "activity", "tools"], terminalOpen: false, panelMaximized: false, panelWidth: null, sideChat: null } },
   });
   useUi.getState().setPrefs({ welcomeDone: true });
   window.location.hash = "#/threads/t-done";
 });
 
-it("the Details panel's Tools row counts what is ready, names what is not, and opens the Tools tab", async () => {
+it("opens the Tools tab from the panel launcher, shows the thread's MCP servers, and closes like any other tab", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
-  const row = await screen.findByRole("button", { name: "Tools" });
-  await waitFor(() => expect(row).toHaveTextContent("8 ready"));
-  expect(row).toHaveTextContent("1 needs sign-in · 1 failed");
   // The tab is not in the row until it is asked for.
+  await screen.findByRole("button", { name: "Open a tab" });
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
-  await user.click(row);
-  // Switching to Tools hides the Details tab body.
-  await waitFor(() => expect(screen.queryByRole("group", { name: "Thread details" })).toBeNull());
+  await user.click(screen.getByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Tools" }));
   const tab = await screen.findByRole("tab", { name: "Tools" });
   expect(tab).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByRole("region", { name: "Your MCP servers" })).toBeInTheDocument();
@@ -41,25 +36,23 @@ it("the Details panel's Tools row counts what is ready, names what is not, and o
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
 });
 
-it("says Shown once this engine has run on the row before a reporting engine has run", async () => {
+it("says No tools reported for this run in the Tools tab before a reporting engine has run", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("claude"), reported: false, groups: [], not_reported: [] });
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
-  const row = await screen.findByRole("button", { name: "Tools" });
-  await waitFor(() => expect(row).toHaveTextContent("Shown once this engine has run"));
+  await user.click(await screen.findByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Tools" }));
+  expect(await screen.findByText("No tools reported for this run")).toBeInTheDocument();
 });
 
-it("says Not reported by the engine on the row for one that lists no tools", async () => {
+it("says Not reported by the engine in the Tools tab for one that lists no tools", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockRejectedValue(new ApiFailure("unsupported", "This engine does not report its tools.", 422));
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
-  const row = await screen.findByRole("button", { name: "Tools" });
-  await waitFor(() => expect(row).toHaveTextContent(/^Tools\s*Not reported by Claude Code/));
-  expect(row).not.toHaveTextContent("Couldn’t read");
+  await user.click(await screen.findByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Tools" }));
+  expect(await screen.findByRole("heading", { name: "Not reported by Claude Code" })).toBeInTheDocument();
+  expect(screen.queryByText(/Couldn’t read/)).toBeNull();
 });
 
 it("Settings › Agents lists Tools and connectors, one tab per engine, read-only, with Check again", async () => {

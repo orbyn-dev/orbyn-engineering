@@ -1,9 +1,11 @@
-import { CircleCheck, CircleSlash, Clock, FileDiff, SquareTerminal, Wrench } from "lucide-react";
+import { CircleCheck, CircleSlash, Clock, FileDiff, SquareTerminal, TriangleAlert, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { Approval, JsonValue } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
+import { useConnectionKind } from "../../../product/state/connection";
+import { useApprovalQueue } from "./ApprovalQueue";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ConfirmDialog } from "../../../ui/Dialog";
@@ -24,8 +26,18 @@ const kindIcon = (kind: Approval["kind"]) =>
 
 const kindLabel: Partial<Record<Approval["kind"], string>> = { command: "command", file_change: "file change" };
 
+function securityWarningOf(detail: JsonValue): string | null {
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return null;
+  const raw = detail.security_warning;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 /** An approval as a work row: what it would do, then More, Always allow this command, Deny and Allow. */
 export function ApprovalCard({ approval, minimapKey }: { approval: Approval; minimapKey?: string }) {
+  const connection = useConnectionKind();
+  const pending = useApprovalQueue();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -46,6 +58,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const queue = useViaQueue(approval, via);
 
   const decide = async (allow: boolean, remember: boolean) => {
+    if (connection || busy || approval.state !== "pending") return;
     setBusy(true);
     setError(null);
     try {
@@ -78,6 +91,14 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const decided = approval.state === "pending" ? null : outcome[approval.state];
   const reaches = touchesOf(approval.detail).filter((touch) => touch.label === "Address" || touch.label === "Folder");
   const why = approval.summary && !targets.includes(approval.summary) ? approval.summary : null;
+  const securityWarning = securityWarningOf(approval.detail);
+  if (!decided && pending && pending.current !== approval.id) {
+    return (
+      <button type="button" className="approval-queued" data-minimap={minimapKey} onClick={() => pending.show(approval.id)}>
+        <Icon size={14} aria-hidden /> Review · {approval.summary}
+      </button>
+    );
+  }
   if (via && approval.state !== "pending") {
     if (approval.state === "expired") return <ViaClosed approval={approval} via={via} />;
     return <ViaDone approval={approval} via={via} />;
@@ -91,7 +112,11 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
             Needs you · {kindLabel[approval.kind] ?? "tool"}
             {via && queue.total > 1 ? ` · ${queue.index + 1} of ${queue.total}` : ""}
           </p>
-          <span className="approval-wait">Waiting for approval</span>
+          {pending ? (
+            <button type="button" className="text-action approval-wait" disabled={busy} onClick={pending.next}>
+              Next request · {pending.total} pending
+            </button>
+          ) : <span className="approval-wait">Waiting for approval</span>}
         </div>
       )}
       {via ? (
@@ -108,6 +133,12 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
       )}
       {/* Only the first of several calls of one run carries the script: the rest are quieter, never without their buttons. */}
       {via && queue.index === 0 ? <ViaContext via={via} /> : null}
+      {securityWarning ? (
+        <div className="approval-security-warning" role="note">
+          <TriangleAlert size={14} aria-hidden />
+          <span>{securityWarning}</span>
+        </div>
+      ) : null}
       {decided || via ? null : (
         <>
           {why ? (
@@ -135,7 +166,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <button
             type="button"
             aria-haspopup="menu"
-            disabled={busy}
+            disabled={busy || !!connection}
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               setMore({ x: rect.left, y: rect.bottom + 4 });
@@ -146,23 +177,27 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <button
             type="button"
             className="approval-always"
-            disabled={busy}
+            disabled={busy || !!connection}
             title={foreverText}
             aria-description={foreverText}
             onClick={() => setConfirming(true)}
           >
             Always allow this command
           </button>
-          <button type="button" disabled={busy} onClick={() => void decide(false, false)}>
+          <button type="button" disabled={busy || !!connection} onClick={() => void decide(false, false)}>
             Deny
           </button>
-          <button type="button" className="approval-primary" disabled={busy} onClick={() => void decide(true, false)}>
+          <button type="button" className="approval-primary" title="Allow once" aria-description="Only for this request" disabled={busy || !!connection} onClick={() => void decide(true, false)}>
             Allow
           </button>
         </div>
       )}
+      {!decided && !via ? <p className="approval-scope">Allow applies only to this request.</p> : null}
       {via ? <ViaAlways approval={approval} /> : null}
-      {confirming ? (
+      {!decided && connection ? (
+        <p className="field-error" role="status">Reconnect to decide this request.</p>
+      ) : null}
+      {confirming && !connection && !decided ? (
         <ConfirmDialog
           title={`Always allow ${commandText}?`}
           confirmLabel="Always allow"
@@ -173,7 +208,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
           <p>Applies in every project.</p>
         </ConfirmDialog>
       ) : null}
-      <Presence>{more ? (
+      <Presence>{more && !connection && !decided ? (
         <Menu
           {...more}
           label="More approval options"

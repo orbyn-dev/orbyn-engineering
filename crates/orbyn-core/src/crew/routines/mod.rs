@@ -9,7 +9,7 @@
 //! - Pauses for human approval (`PausedForApproval`) whenever `requires_approval` is true
 //!   or the action is mutating (`PrepareCorrection`, `PrepareLinkedPr`) and `!has_approval`.
 
-pub mod dag;
+pub use crate::store::crew_routines::{dag, is_in_quiet_hours};
 mod observations;
 
 use orbyn_contracts::{CreateRoutineChainRequest, CrewRoutineChain, RoutineTriggerOutcome};
@@ -82,20 +82,6 @@ fn validate_quiet_hours(start: Option<u8>, end: Option<u8>) -> Result<(Option<u8
         _ => Err(CoreError::Invalid(
             "quiet_hours_start and quiet_hours_end must both be set or both omitted.".into(),
         )),
-    }
-}
-
-/// Returns true when `hour_utc` falls inside `[start, end)` (supports midnight wrap-around).
-pub fn is_in_quiet_hours(hour_utc: u8, start: Option<u8>, end: Option<u8>) -> bool {
-    let (Some(s), Some(e)) = (start, end) else {
-        return false;
-    };
-    if s < e {
-        hour_utc >= s && hour_utc < e
-    } else if s > e {
-        hour_utc >= s || hour_utc < e
-    } else {
-        false
     }
 }
 

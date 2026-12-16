@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import type { EngineStatus } from "../../api/types";
 import { useAsync } from "../../lib/useAsync";
 import { engineInstalls } from "./api";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 
 /** One missing agent: its name, and the vendor's own install page when the service keeps one for it. */
 function VendorLine({ engine }: { engine: EngineStatus }) {
@@ -34,9 +34,9 @@ export function AgentsNone({ engines, onCheckAgain }: { engines: readonly Engine
         ))}
       </ul>
       <div>
-        <Button small icon={<RefreshCw size={14} aria-hidden />} onClick={() => { setRound((n) => n + 1); onCheckAgain(); }}>
+        <NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} onClick={() => { setRound((n) => n + 1); onCheckAgain(); }}>
           Check again
-        </Button>
+        </NativeButton>
       </div>
     </section>
   );

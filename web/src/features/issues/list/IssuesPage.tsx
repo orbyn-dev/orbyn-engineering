@@ -1,11 +1,11 @@
 import { RefreshCw } from "lucide-react";
 import "../issues.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { relativeTime } from "../../../lib/format";
-import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
+import { useQueuePlace, useQueuePreview, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
-import { useLayoutWidth } from "../../../lib/useLayout";
+import { isWide, useLayoutWidth } from "../../../lib/useLayout";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { PageBar } from "../../../product/ui/PageBar";
@@ -14,6 +14,7 @@ import { issuesApi, markNotOffered, useApiVersion, useTrackers } from "../api";
 import type { IssueList, IssueQuery, IssueSummary, TrackerKind, TrackerRow } from "../contract";
 import { NewIssue, NewIssueNote } from "../detail/IssueCreate";
 import { IssueDetail } from "../detail/IssueDetail";
+import { IssueListRail } from "../rail/IssueListRail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
 import { FailedStrips, FailedTrackers, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
@@ -53,7 +54,11 @@ interface QueuePlace {
   pages: number;
 }
 
-function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueuePlace }) {
+type Selection = { tracker: string; scope: string; key: string };
+function IssuesList({ trackers, place, wide, detail }: {
+  trackers: TrackerRow[]; place: QueuePlace; wide: boolean; detail: Selection | null;
+}) {
+  const cacheScope = useId();
   const connected = trackers.filter((row) => row.connected);
   const [query, setQuery] = useState<IssueQuery>(() => {
     if (place.query) return place.query;
@@ -108,10 +113,22 @@ function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueueP
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   useEffect(() => { if (read.status === "ready" && !read.refreshing) setLoadedAt(Date.now()); }, [read.status, read.refreshing, read.data]);
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) setNow(Date.now()); };
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, []);
 
   const picked = query.tracker === null ? null : trackers.find((row) => row.tracker === query.tracker) ?? null;
-  const change = (next: IssueQuery) => { if (next.tracker !== query.tracker) remember(next.tracker); setQuery(next); };
+  const change = (next: IssueQuery) => {
+    if (next.tracker !== query.tracker) remember(next.tracker);
+    if (wide && detail) navigate({ name: "issues" });
+    place.query = next;
+    place.row.current = null;
+    place.pages = 0;
+    setQuery(next);
+  };
   const filtered = query.text !== "" || query.labels.length > 0 || query.assignee !== "any";
   const who = query.tracker !== null ? trackerName(query.tracker) : connected.length === 1 ? trackerName(connected[0]!.tracker) : "the tracker";
   const where = picked?.connected && picked.scope ? `${picked.scope} on ${trackerName(picked.tracker)}` : connected.length === 1 ? `${connected[0]!.scope ?? ""} on ${trackerName(connected[0]!.tracker)}` : "your trackers";
@@ -180,7 +197,7 @@ function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueueP
   useEffect(() => {
     if (restoring && !paging) void loadMore();
   });
-  const rememberRow = useQueueReturn(".iss-rows .iss-open", !loading && !restoring && !paging, place.row);
+  const rememberRow = useQueueReturn(".iss-rows .iss-open", !detail && !loading && !restoring && !paging, place.row);
   const openIssue = (issue: IssueSummary) => {
     rememberRow(refKey(issue));
     place.query = query;
@@ -202,13 +219,18 @@ function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueueP
   const updated = allFailed ? "" : loadedAt ? `Updated ${relativeTime(new Date(loadedAt).toISOString(), now).toLowerCase()}` : "";
   const status = loading ? "Loading" : read.refreshing ? "Refreshing" : updated;
 
-  return (
+  const preview = useQueuePreview(issues, refKey);
+  const shown = wide ? detail ?? preview : null;
+  const active = shown && [shown.tracker, shown.scope, shown.key];
+  const list = (
     <>
-      <PageBar actions={phone ? refresh : <>{noIssues ? null : newIssue}<span className="iss-upd" role="status">{status}</span>{refresh}</>}>
+      {wide ? <h1 className="sr-only" data-page-title tabIndex={-1}>Issues</h1> : <PageBar actions={phone ? refresh : <>{noIssues ? null : newIssue}<span className="iss-upd" role="status">{status}</span>{refresh}</>}>
         <h1 tabIndex={-1} data-page-title>Issues</h1>
-      </PageBar>
+      </PageBar>}
       {phone || noIssues ? null : <NewIssueNote trackers={trackers} />}
       <IssuesToolbar
+        compact={wide}
+        actions={wide ? <>{noIssues ? null : newIssue}{refresh}<span className="sr-only" role="status">{status}</span></> : undefined}
         query={query}
         onQuery={change}
         trackers={trackers}
@@ -253,7 +275,7 @@ function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueueP
             ) : (
               <>
                 <IssuesHead />
-                <IssueRows issues={issues} onOpen={openIssue} />
+                <IssueRows issues={issues} onOpen={openIssue} active={active ? JSON.stringify(active) : undefined} />
                 {pageFailed.length > 0 ? <FailedStrips failed={pageFailed} onRetry={() => void loadMore()} /> : null}
                 {Object.keys(nextCursors).length > 0 ? <LoadMoreRow busy={paging} failure={pageFailure} onLoad={() => void loadMore()} /> : null}
               </>
@@ -263,6 +285,16 @@ function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueueP
       </div>
     </>
   );
+  if (!wide) return <div className="iss-page">{list}</div>;
+  const host = trackers.find((row) => row.tracker === shown?.tracker)?.host ?? null;
+  return (
+    <IssueListRail list={list} selected={JSON.stringify(active)}>
+      {shown ? <IssueDetail key={JSON.stringify([version, host, active])} cacheScope={cacheScope} tracker={shown.tracker}
+        scope={shown.scope} issueKey={shown.key} host={host} /> : (
+        <p className="iss-rail-empty">{loading ? "Loading issues…" : "No issue selected"}</p>
+      )}
+    </IssueListRail>
+  );
 }
 
 const createIssuePlace = (): QueuePlace => ({ row: { current: null }, pages: 0 });
@@ -270,10 +302,15 @@ const createIssuePlace = (): QueuePlace => ({ row: { current: null }, pages: 0 }
 export function IssuesPage() {
   const route = useRoute();
   const place = useQueuePlace(createIssuePlace);
+  const layoutWidth = useLayoutWidth();
+  const threeCol = isWide(layoutWidth);
   const { rows, settled } = useTrackers();
   const detail = route.name === "issues" && route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? { tracker: route.tracker, scope: route.scope, key: route.key } : null;
   // The Facts show the host the service reports for this issue's tracker, from the rows this page already reads.
   const host = detail && rows ? rows.find((row) => row.tracker === detail.tracker)?.host ?? null : null;
+  if (settled && rows?.some((row) => row.connected) && (threeCol || !detail)) {
+    return <IssuesList trackers={rows} place={place} wide={threeCol} detail={detail} />;
+  }
   const body = !settled ? null : rows === null ? (
     <>
       <PageBar><h1 tabIndex={-1} data-page-title>Issues</h1></PageBar>
@@ -285,9 +322,7 @@ export function IssuesPage() {
       <NotConnected rows={rows} />
     </>
   ) : detail ? (
-    <IssueDetail key={`${detail.tracker}:${detail.scope}:${detail.key}`} tracker={detail.tracker} scope={detail.scope} issueKey={detail.key} host={host} />
-  ) : (
-    <IssuesList trackers={rows} place={place} />
-  );
+    <IssueDetail key={JSON.stringify([detail.tracker, detail.scope, detail.key, host])} tracker={detail.tracker} scope={detail.scope} issueKey={detail.key} host={host} />
+  ) : null;
   return <div className="iss-page">{body}</div>;
 }

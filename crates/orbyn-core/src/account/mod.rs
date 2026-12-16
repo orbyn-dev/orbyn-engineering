@@ -12,20 +12,17 @@ use crate::error::{CoreError, Result};
 use crate::store::{Store, SyncConflict};
 
 pub mod api;
-pub mod apply;
-pub mod changes;
 pub mod codes;
 pub mod device_api;
 pub mod digits;
 #[cfg(feature = "engine-client")]
 pub mod engine;
 pub mod flow;
-pub mod merge;
-pub mod policy;
-pub mod settings_record;
+mod records;
 pub mod status;
 pub mod sync;
-pub mod usage_record;
+
+pub use records::{apply, changes, merge, policy, settings_record, usage_record};
 
 #[cfg(any(test, debug_assertions))]
 mod dev;
@@ -120,6 +117,7 @@ pub struct AccountCenter {
     inner: tokio::sync::Mutex<flow::Inner>,
     /// One cancel of a waiting sign-in at a time: a second one waits for the first's answer.
     cancelling: tokio::sync::Mutex<()>,
+    startup_checked: OnceLock<()>,
     confirmed: Mutex<Option<flow::Grant>>,
     approval_life: Mutex<std::time::Duration>,
     /// Whether the person has been told the service ended their session, and whether they ended
@@ -127,6 +125,8 @@ pub struct AccountCenter {
     ended: Mutex<flow::Ended>,
     host_id: OnceLock<String>,
     active_api: Arc<Mutex<Option<Arc<dyn DeviceApi>>>>,
+    environment_theme_tx:
+        OnceLock<tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>>,
     /// The nonce the last confirmation answered with, so a test can play the window that typed it.
     #[cfg(test)]
     last_nonce: Mutex<String>,
@@ -212,11 +212,13 @@ impl AccountCenter {
             status: Arc::new(StatusHub::default()),
             inner: tokio::sync::Mutex::default(),
             cancelling: tokio::sync::Mutex::default(),
+            startup_checked: OnceLock::new(),
             confirmed: Mutex::new(None),
             approval_life: Mutex::new(flow::APPROVAL_LIFETIME),
             ended: Mutex::new(flow::Ended::default()),
             host_id: OnceLock::new(),
             active_api: Arc::new(Mutex::new(None)),
+            environment_theme_tx: OnceLock::new(),
             #[cfg(test)]
             last_nonce: Mutex::new(String::new()),
         }
@@ -314,6 +316,13 @@ impl AccountCenter {
         self.status.set_notify(notify.clone());
     }
 
+    pub(crate) fn set_environment_theme_tx(
+        &self,
+        tx: tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>,
+    ) {
+        let _ = self.environment_theme_tx.set(tx);
+    }
+
     pub fn status(&self) -> AccountStatus {
         self.status.current()
     }
@@ -381,6 +390,7 @@ impl AccountCenter {
                 status: self.status.clone(),
                 keybindings: self.keybindings.clone(),
                 timing,
+                environment_theme_tx: self.environment_theme_tx.get().cloned(),
             },
             self_device_id,
         ))

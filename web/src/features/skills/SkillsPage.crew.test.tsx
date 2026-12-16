@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -207,7 +207,7 @@ it("draws one skill added from lessons on its own page with approval time, sourc
   const code = files.querySelector("pre > code") as HTMLElement;
   expect(code).not.toBeNull();
   expect(code.textContent).toBe(SKILL_TEXT);
-  expect(screen.getByRole("button", { name: "Use in a new thread" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use in a new chat" })).toBeInTheDocument();
 });
 
 it("falls back to Added by you. when approved_at is absent and renders skill text safely as plain text", async () => {
@@ -238,8 +238,12 @@ it("keeps a bookmark to a skill when the Crew read failed, since a failed read p
   answers.proposals = { status: 500, body: { code: "internal", message: "The service failed." } };
   render(<SkillsPage skill="redirect-checks" />);
   await waitFor(() => expect(calls.some((url) => url.includes("/api/crew/skill-proposals?"))).toBe(true));
-  // One turn of the event loop after the answer, so the read's failure has been drawn before the address is judged.
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Drain microtasks after the answer so the read's failure has been drawn before the address is judged.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(window.location.hash).toBe("#/skills/redirect-checks");
 });
 

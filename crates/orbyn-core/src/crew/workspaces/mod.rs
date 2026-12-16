@@ -10,6 +10,8 @@
 //! role grants on cancellation.
 
 pub mod grants;
+mod runtime;
+pub(crate) use runtime::WorkspacePermit;
 pub mod takeover;
 
 #[cfg(test)]
@@ -243,6 +245,16 @@ impl Core {
         workspace_id: &str,
         revoke_grants: bool,
     ) -> Result<CrewRoleWorkspace> {
+        self.teardown_role_workspace_as(project_id, workspace_id, revoke_grants, "person")
+    }
+
+    fn teardown_role_workspace_as(
+        &self,
+        project_id: &str,
+        workspace_id: &str,
+        revoke_grants: bool,
+        actor: &str,
+    ) -> Result<CrewRoleWorkspace> {
         self.workspaces_access(project_id)?;
         let workspace_id = validate_path_segment(workspace_id, "workspaceId")?;
         let existing = self.store.get_role_workspace(project_id, &workspace_id)?;
@@ -253,10 +265,11 @@ impl Core {
             &workspace_id,
             RoleWorkspaceStatus::TornDown,
             Some(&torn_down_at),
-            "person",
+            actor,
         )?;
 
-        self.crew_takeovers.remove_workspace(&workspace_id);
+        self.detach_workspace_browser(&existing.run_id, &workspace_id);
+        self.crew.takeovers.remove_workspace(&workspace_id);
 
         if let Ok(ws_dir) = self.workspace_dir(project_id, &existing.run_id, &existing.id)
             && ws_dir.exists()
@@ -288,7 +301,7 @@ impl Core {
             if ws.status == RoleWorkspaceStatus::TornDown {
                 continue;
             }
-            let status = self.crew_takeovers.status(&ws.id, ts_ms);
+            let status = self.crew.takeovers.status(&ws.id, ts_ms);
             if ws.status == RoleWorkspaceStatus::PausedForTakeover
                 && !status.active
                 && let Ok(reconciled) = self.store.update_role_workspace_status(
@@ -330,7 +343,7 @@ impl Core {
             "person",
         )?;
         let (status, lease_id) =
-            self.crew_takeovers
+            self.crew.takeovers
                 .take_control(&workspace_id, &viewer_id, now_ms());
         Ok(TakeControlResponse { status, lease_id })
     }
@@ -346,7 +359,7 @@ impl Core {
         self.workspaces_access(project_id)?;
         let workspace_id = validate_path_segment(workspace_id, "workspaceId")?;
         let existing = self.store.get_role_workspace(project_id, &workspace_id)?;
-        self.crew_takeovers
+        self.crew.takeovers
             .verify_release_lease(&workspace_id, lease_id)?;
         if existing.status == RoleWorkspaceStatus::PausedForTakeover {
             let _ = self.store.update_role_workspace_status(
@@ -357,6 +370,6 @@ impl Core {
                 "person",
             )?;
         }
-        self.crew_takeovers.release_control(&workspace_id, lease_id)
+        self.crew.takeovers.release_control(&workspace_id, lease_id)
     }
 }

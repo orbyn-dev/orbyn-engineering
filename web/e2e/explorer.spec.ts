@@ -1,173 +1,257 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openExplorer, openPanelTab } from "./real/workspace/contextPanel";
 
-/** The left explorer, against the mock service: the same three reads as the real one. */
-const tree = (page: Page) => page.getByRole("tree", { name: "Projects, worktrees and files" });
-const row = (page: Page, name: string | RegExp) => tree(page).getByRole("treeitem", { name }).first();
+const project = "/Users/dev/code/orbyn-engineering-app";
+const code = (page: Page) => page.getByRole("region", { name: "Code workspace" });
+const tree = (page: Page) => code(page).getByRole("complementary", { name: "Explorer" });
+const row = (page: Page, path: string) => tree(page).locator(`.code-row[title="${path}"]`);
+const checkout = (page: Page) => code(page).getByRole("button", { name: "Checkout", exact: true });
+const editor = (page: Page, path: string) => code(page).getByRole("textbox", { name: path, exact: true });
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/__mock/scenario/default");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/#/threads/t-done");
-  await page.getByRole("button", { name: "Toggle project files" }).click();
-  await expect(tree(page)).toBeVisible();
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
 });
 
-test("the Files view lists the thread's project and unfolds its own worktree, and the Files tab is gone from the panel", async ({ page }) => {
-  await expect(row(page, /^main/)).toHaveAttribute("aria-expanded", "true");
-  await expect(row(page, /^README\.md/)).toBeVisible();
-  await expect(row(page, /^approval-timeout/)).toHaveAttribute("aria-expanded", "false");
-  await page.getByRole("button", { name: "Show side panel" }).click();
-  await page.getByRole("button", { name: "Open a tab" }).click();
-  await expect(page.getByRole("menuitem", { name: "Files" })).toHaveCount(0);
+test("Code lists the project's checkouts and Chat has no duplicate file tree", async ({ page }) => {
+  const panel = await openPanelTab(page);
+  await panel.getByRole("button", { name: "Open a tab" }).click();
+  await expect(page.getByRole("menuitem", { name: "Files", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await openExplorer(page, project);
+  await expect(row(page, "README.md")).toBeVisible();
+  await checkout(page).click();
+  await expect(page.getByRole("option", { selected: true })).toContainText("main");
+  await expect(page.getByRole("option", { name: /approval-timeout/ })).toBeVisible();
 });
 
-test("a folder is read when it is unfolded, and a file opens as an icon-only tab named by its file", async ({ page }) => {
+test("a folder is read only on expansion and the file opens in a named editor tab", async ({ page }) => {
   const reads: string[] = [];
-  page.on("request", (request) => {
-    if (request.url().includes("/worktrees/")) reads.push(request.url());
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/tree") && url.searchParams.get("path") === "src") reads.push(url.pathname);
   });
-  await row(page, /^src/).click();
-  await expect(row(page, /^main\.rs/)).toBeVisible();
-  expect(reads.filter((url) => url.includes("path=src"))).toHaveLength(1);
-  await row(page, /^main\.rs/).click();
-  const open = page.getByRole("tab", { name: "main.rs" });
-  await expect(open).toHaveAttribute("aria-selected", "true");
-  await expect(open).toHaveText("");
-  await expect(page.locator(".ctx-title b")).toHaveText("main.rs");
-  await expect(row(page, /^main\.rs/)).toHaveAttribute("aria-selected", "true");
-  // The tab closes like any other, and a closed file is gone.
-  await page.getByRole("button", { name: "Open a tab" }).click();
-  await page.getByRole("menuitem", { name: "Tools" }).click();
-  await open.click();
-  await page.getByRole("button", { name: "Tab menu" }).click();
-  await page.getByRole("menuitem", { name: "Close tab" }).click();
-  await expect(page.getByRole("tab", { name: "main.rs" })).toHaveCount(0);
+  await openExplorer(page, project);
+  await expect(row(page, "src")).toHaveAttribute("aria-expanded", "false");
+  expect(reads).toEqual([]);
+  await row(page, "src").click();
+  await row(page, "src/main.rs").click();
+  expect(reads).toEqual(["/api/projects/p-app/worktrees/p-app-main/tree"]);
+  const tab = code(page).getByRole("tab", { name: "main.rs" });
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(editor(page, "src/main.rs")).toContainText("// main");
+  await expect(row(page, "src/main.rs")).toHaveAttribute("data-current", "true");
+  await code(page).getByRole("button", { name: "Close src/main.rs" }).click();
+  await expect(tab).toHaveCount(0);
 });
 
-test("another worktree is read-only: its row says so and its file opens with a banner and a way to start a thread there", async ({ page }) => {
-  await row(page, /^approval-timeout/).click();
-  await expect(row(page, /^approval-timeout/).getByText("Read-only")).toBeVisible();
-  // Its own copy of the files is read when it unfolds: wait for it before taking the last one.
-  await expect(tree(page).getByRole("treeitem", { name: /^README\.md/ })).not.toHaveCount(1);
-  await tree(page).getByRole("treeitem", { name: /^README\.md/ }).last().click();
-  await expect(page.getByText("Read-only · not this thread’s worktree.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Read README.md" })).toHaveValue(/\/\/ approval-timeout/);
-  await page.getByRole("button", { name: "Start a thread here" }).click();
-  await expect(page).toHaveURL(/#\/new\/p-app$/);
+test("switching checkout reads its own file and respects the running thread lock", async ({ page }) => {
+  await openExplorer(page, project);
+  await checkout(page).click();
+  await page.getByRole("option", { name: /approval-timeout/ }).click();
+  await expect(checkout(page)).toHaveText("approval-timeout");
+  await row(page, "README.md").click();
+  await expect(editor(page, "README.md")).toContainText("// approval-timeout");
+  await expect(code(page).getByText("Read only", { exact: true })).toBeVisible();
+  await expect(tree(page).getByRole("button", { name: "New file" })).toBeDisabled();
 });
 
-test("a missing worktree is muted and says Missing, and its tab says so; a locked one says Locked and reads with its own banner", async ({ page }) => {
-  const gone = row(page, /^feat\/gone/);
+test("missing checkouts cannot open and locked checkouts only allow reading", async ({ page }) => {
+  await openExplorer(page, project);
+  await checkout(page).click();
+  const gone = page.getByRole("option", { name: /feat\/gone/ });
   await expect(gone).toContainText("Missing");
-  await expect(gone).not.toHaveAttribute("aria-expanded");
-  await gone.click();
-  await expect(page.getByText("This worktree is missing from disk.")).toBeVisible();
-  await expect(page.getByText("Nothing to browse")).toBeVisible();
-  await row(page, /^feat\/locked/).click();
-  await expect(row(page, /^feat\/locked/)).toContainText("Locked");
-  // Its own copy of the files is read when it unfolds: wait for it before taking the last one.
-  await expect(tree(page).getByRole("treeitem", { name: /^README\.md/ })).not.toHaveCount(1);
-  await tree(page).getByRole("treeitem", { name: /^README\.md/ }).last().click();
-  await expect(page.getByText("This worktree is locked. Files open read-only.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start a thread here" })).toHaveCount(0);
+  await expect(gone).toBeDisabled();
+  const locked = page.getByRole("option", { name: /feat\/locked/ });
+  await expect(locked).toContainText("Locked");
+  await locked.click();
+  await row(page, "README.md").click();
+  await expect(editor(page, "README.md")).toContainText("// feat/locked");
+  await expect(editor(page, "README.md")).toHaveAttribute("contenteditable", "false");
+  await expect(code(page).getByRole("button", { name: "Save file" })).toBeDisabled();
 });
 
-test("change letters: a conflict is a bold neutral ! on a tinted row, a deleted file is struck through, a folder shows no letter", async ({ page }) => {
-  await row(page, /^src/).click();
-  await row(page, /^auth/).click();
-  const bang = row(page, /^token\.ts/).getByText("!");
-  await expect(bang).toBeVisible();
-  expect(await bang.evaluate((node) => getComputedStyle(node).fontWeight)).toBe("700");
-  expect(await row(page, /^legacy\.ts/).locator(".nm").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("line-through");
-  await expect(row(page, /^legacy\.ts/)).toContainText("D");
-  await expect(row(page, /^login\.ts/)).toContainText("R");
-  await expect(row(page, /^src/)).not.toContainText(/[MADRU!]$/);
+test("conflicts, deleted files and renames have distinct markers, folders do not", async ({ page }) => {
+  await openExplorer(page, project);
+  await row(page, "src").click();
+  await row(page, "src/auth").click();
+  await expect(row(page, "src/auth/token.ts").getByText("!")).toHaveCSS("font-weight", "700");
+  const deleted = row(page, "src/auth/legacy.ts");
+  await expect(deleted).toBeDisabled();
+  await expect(deleted.locator(".nm")).toHaveCSS("text-decoration-line", "line-through");
+  await expect(deleted).toContainText("D");
+  await expect(row(page, "src/auth/login.ts")).toContainText("R");
+  await expect(row(page, "src")).not.toContainText(/[MADRU!]$/);
 });
 
-test("a project that is not a Git repository is one folder: its files sit directly under it, with no worktrees", async ({ page }) => {
-  await row(page, /^vendor-sdk/).click();
-  await expect(row(page, /^index\.html/)).toBeVisible();
-  await expect(tree(page).getByRole("treeitem", { name: "Worktrees" })).toHaveCount(1);
+test("a non-Git folder needs trust and has no checkout chooser or source control", async ({ page }) => {
+  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Code" }).click();
+  await code(page).getByRole("button", { name: /vendor-sdk/ }).click();
+  await expect(tree(page)).toHaveCount(0);
+  await code(page).getByRole("button", { name: "Trust folder" }).click();
+  await expect(row(page, "index.html")).toBeVisible();
+  await expect(checkout(page)).toHaveCount(0);
+  await expect(code(page).getByRole("button", { name: "Source Control" })).toHaveCount(0);
 });
 
-test("a large folder shows 200 children and a row for the rest", async ({ page }) => {
-  await row(page, /^src/).click();
-  await row(page, /^generated/).click();
-  // Only the rows on screen are in the page, whatever the folder holds.
-  await expect(row(page, /^file-000/)).toBeVisible();
-  expect(await tree(page).getByRole("treeitem").count()).toBeLessThan(80);
-  const scroll = () => tree(page).evaluate((element) => { element.parentElement!.scrollTop = element.parentElement!.scrollHeight; });
-  await scroll();
-  await expect(tree(page).getByText("Show 60 more")).toBeVisible();
-  await tree(page).getByText("Show 60 more").click();
-  await scroll();
-  await expect(row(page, /^file-259/)).toBeVisible();
-  await expect(tree(page).getByText(/Show \d+ more/)).toHaveCount(0);
+test("a large folder pages after 200 children", async ({ page }) => {
+  await openExplorer(page, project);
+  await row(page, "src").click();
+  await row(page, "src/generated").click();
+  await expect(row(page, "src/generated/file-000.ts")).toBeVisible();
+  await expect(tree(page).locator('[title^="src/generated/"]')).toHaveCount(200);
+  const more = tree(page).getByRole("button", { name: "Show 60 more" });
+  await more.click();
+  await expect(row(page, "src/generated/file-259.ts")).toBeVisible();
+  await expect(more).toHaveCount(0);
 });
 
-test("a folder the service cut ends in one quiet row, 1,000 of 3,482 shown, with no filter hint", async ({ page }) => {
-  await row(page, /^src/).click();
-  await row(page, /^renders/).click();
-  const scroll = () => tree(page).evaluate((element) => { element.parentElement!.scrollTop = element.parentElement!.scrollHeight; });
-  for (let page_ = 0; page_ < 4; page_ += 1) {
-    await scroll();
-    await tree(page).getByText(/Show \d+ more/).click();
+test("the service cap remains clear after paging and a filter narrows the folder", async ({ page }) => {
+  await openExplorer(page, project);
+  await row(page, "src").click();
+  await row(page, "src/renders").click();
+  for (const remaining of [800, 600, 400, 200]) {
+    await tree(page).getByRole("button", { name: `Show ${remaining} more` }).click();
   }
-  await scroll();
-  const capped = tree(page).getByRole("treeitem", { name: "1,000 of 3,482 shown" });
-  await expect(capped).toBeVisible();
-  await expect(capped).toHaveAttribute("aria-disabled", "true");
+  await expect(tree(page).getByText("1,000 of 3,482 shown")).toBeVisible();
+  await tree(page).getByRole("textbox", { name: "Filter this folder" }).fill("0999");
+  await expect(tree(page).locator('[title^="src/renders/"]')).toHaveCount(1);
+  await expect(row(page, "src/renders/frame-0999.png")).toBeVisible();
 });
 
-test("with no thread open a file opens as a read-only tab beside the new-thread composer, and the page is the composer", async ({ page }) => {
-  await page.goto("/#/");
-  await expect(tree(page)).toBeVisible();
-  await row(page, /^orbyn-engineering-app/).click();
-  // No worktree is marked as the thread's.
-  await expect(tree(page).getByRole("img", { name: "Current worktree" })).toHaveCount(0);
-  await row(page, /^main/).click();
-  await row(page, /^README\.md/).click();
-  const panel = page.getByRole("complementary", { name: "Files" });
-  await expect(panel.getByText("Read-only · no thread is open")).toBeVisible();
-  await expect(panel.getByRole("textbox", { name: "Read README.md" })).toHaveValue(/\/\/ main/);
-  await expect(panel.getByRole("tab")).toHaveCount(1);
-  await expect(panel.getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".ctx-title b")).toHaveText("README.md");
-  // The only text field in the panel is the file itself, which cannot be typed in.
-  await expect(panel.getByRole("textbox")).toHaveCount(1);
-  await expect(panel.getByRole("textbox", { name: "Read README.md" })).toHaveAttribute("readonly", "");
-  // The page beside it is still the composer for a thread that does not exist yet, and the route has not changed.
-  await expect(page.getByRole("textbox").first()).toBeVisible();
-  await expect(page).toHaveURL(/#\/$/);
-  await panel.getByRole("button", { name: "Close side panel" }).click();
-  await expect(panel).toHaveCount(0);
-});
-
-test("the arrow keys walk the tree, and the last view is remembered across a reload", async ({ page }) => {
-  await row(page, /^docs/).focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(row(page, /^docs/)).toHaveAttribute("aria-expanded", "true");
-  await page.keyboard.press("ArrowRight");
-  await expect(row(page, /^guide\.md/)).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("tab", { name: "guide.md", selected: true })).toBeFocused();
-  await page.reload();
-  await expect(tree(page)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Toggle project files" })).toHaveAttribute("aria-pressed", "true");
-});
-
-test("at the minimum width the files toggle is an icon button and file names shorten in the middle", async ({ page }) => {
-  await page.evaluate(() => {
-    const prefs = JSON.parse(localStorage.getItem("orbyn.prefs.v1") ?? "{}");
-    localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, sidebarWidth: 180 }));
+test("Code opens a checkout without creating a thread or rendering Chat", async ({ page }) => {
+  await page.goto("/#/new/p-app");
+  const created: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/threads") created.push(request.url());
   });
+  await openExplorer(page, project);
+  await row(page, "README.md").click();
+  await expect(editor(page, "README.md")).toContainText("// main");
+  await expect(page.locator(".composer, .thread-view")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/new\/p-app$/);
+  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Chat" }).click();
+  await expect(page.locator(".composer")).toBeVisible();
+  expect(created).toEqual([]);
+});
+
+test("arrow keys walk the tree and reload restores Code and the open file", async ({ page }) => {
+  await openExplorer(page, project);
+  const folder = row(page, "docs");
+  await folder.press("ArrowRight");
+  const file = row(page, "docs/guide.md");
+  await expect(file).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(file).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(folder).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(editor(page, "docs/guide.md")).toBeFocused();
   await page.reload();
   await expect(tree(page)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Toggle project files" })).toHaveText("");
-  await row(page, /^src/).click();
-  await row(page, /^auth/).click();
-  const long = row(page, /^redirect\.test\.ts/);
-  await expect(long).toBeVisible();
-  await expect(long).toHaveAttribute("title", "redirect.test.ts");
+  await expect(editor(page, "docs/guide.md")).toContainText("// main");
+});
+
+test("the narrow explorer keeps long names and their file extensions legible", async ({ page }) => {
+  await openExplorer(page, project);
+  await page.setViewportSize({ width: 760, height: 860 });
+  await row(page, "src").click();
+  await row(page, "src/auth").click();
+  const long = row(page, "src/auth/redirect.test.ts");
+  await expect(long.locator(".nm-tail")).toHaveText("test.ts");
+  await expect(long).toHaveAttribute("title", "src/auth/redirect.test.ts");
+  await expect(code(page).getByRole("button", { name: "Explorer", exact: true })).toHaveText("");
+});
+
+test("Source Control contains a malformed checkout read and retries against scoped changes", async ({ page }) => {
+  await openExplorer(page, project);
+  await row(page, "README.md").click();
+  const tools = code(page).getByRole("complementary", { name: "Source Control" });
+  await page.route("**/worktrees/*/diff?*", (route) => route.fulfill({ json: [{ id: "project", path: "/unexpected" }] }), { times: 1 });
+  await code(page).getByRole("button", { name: "Source Control" }).click();
+  await expect(tools.getByRole("alert")).toContainText("Couldn’t read changes");
+  await expect(editor(page, "README.md")).toBeVisible();
+  await tools.getByRole("button", { name: "Retry" }).click();
+  await expect(tools.getByRole("button", { name: "Unstage src/main.rs" })).toBeVisible();
+  await expect(tools.getByRole("button", { name: "Stage scratch.md" })).toBeVisible();
+  await expect(tools.locator('button[title="src/auth/token.ts"]')).toContainText("Conflict");
+  await tools.locator('button[title="src/auth/login.ts"]').click();
+  await expect(code(page).locator(".code-patch")).toContainText("rename from src/auth/signin.ts");
+  await code(page).getByRole("button", { name: "Close diff" }).click();
+  await expect(editor(page, "README.md")).toBeVisible();
+});
+
+test("Code highlights only the visible pane when a terminal and a tool cross width boundaries", async ({ page }) => {
+  await openExplorer(page, project);
+  const workbench = code(page);
+  const tools = workbench.getByRole("navigation", { name: "Code tools" });
+  const explorer = tools.getByRole("button", { name: "Explorer" });
+  await workbench.getByRole("button", { name: "Terminal", exact: true }).click();
+  for (const width of [900, 899, 600, 599]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(explorer).toHaveAttribute("aria-pressed", String(width >= 900));
+    await expect(tree(page)).toHaveCount(width >= 900 ? 1 : 0);
+    await expect(workbench.locator(".code-terminal")).toBeVisible();
+  }
+  await explorer.click();
+  await expect(tree(page)).toBeVisible();
+  await expect(workbench.locator(".code-terminal")).toHaveCount(0);
+  for (const width of [599, 600, 899, 900]) {
+    await page.setViewportSize({ width, height: 760 });
+    for (const name of ["Search", "Source Control", "Explorer"]) {
+      const button = tools.getByRole("button", { name, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await expect(tools.locator('[aria-pressed="true"]')).toHaveCount(1);
+      await expect(workbench.getByRole("complementary", { name, exact: true })).toBeVisible();
+    }
+  }
+});
+
+test("open files have one tab stop with arrow, Home, End and Delete navigation", async ({ page }) => {
+  await openExplorer(page, project);
+  for (const path of ["README.md", "Cargo.toml"]) {
+    await row(page, path).dblclick();
+    await expect(editor(page, path)).toBeVisible();
+  }
+  const list = code(page).getByRole("tablist", { name: "Open files" });
+  const readme = list.getByRole("tab", { name: "README.md" });
+  const cargo = list.getByRole("tab", { name: "Cargo.toml" });
+  await expect(list.locator("button:not([tabindex='-1'])")).toHaveCount(1);
+  await cargo.focus();
+  for (const [key, target] of [["ArrowRight", readme], ["ArrowLeft", cargo], ["Home", readme], ["End", cargo]] as const) {
+    await page.keyboard.press(key);
+    await expect(target).toBeFocused();
+    await expect(target).toHaveAttribute("aria-selected", "true");
+    await expect(target).toHaveAttribute("tabindex", "0");
+  }
+  await page.keyboard.press("Delete");
+  await expect(cargo).toHaveCount(0);
+  await expect(readme).toBeFocused();
+});
+
+test("recent folders show different path endings even when names and prefixes match", async ({ page }) => {
+  const shared = "/Users/dev/code/" + "long-parent-".repeat(7);
+  await page.route("**/api/projects", async (route) => {
+    const response = await route.fetch();
+    const [project] = await response.json();
+    await route.fulfill({ response, json: ["alpha", "bravo"].map((id) => ({
+      ...project, id, name: "Atlas", path: shared + "/" + id + "/atlas",
+    })) });
+  });
+  await page.goto("/#/new");
+  await page.reload();
+  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Code", exact: true }).click();
+  const paths = code(page).locator(".code-roots .code-muted");
+  await expect(paths).toHaveCount(2);
+  for (const width of [320, 599, 900, 1440]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(paths).toHaveText([shared + "/alpha/atlas", shared + "/bravo/atlas"]);
+    const clipped = await paths.evaluateAll(nodes => nodes.some(node =>
+      node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1 ||
+      node.getBoundingClientRect().right > innerWidth));
+    expect(clipped).toBe(false);
+  }
 });

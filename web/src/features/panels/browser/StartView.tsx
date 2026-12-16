@@ -3,6 +3,7 @@ import { listBrowserProfiles, listThreadServers, stopThreadServer } from "../api
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 
 /** Reachable servers from this thread's processes, and pages opened before. */
 export function StartView({
@@ -35,14 +36,15 @@ export function StartView({
       {profiles.data && profiles.data.length > 0 ? (
         <label className="browser-profile">
           Profile
-          <select aria-label="Profile" value={profile} onChange={(event) => setProfile(event.target.value)}>
-            <option value="">None, ends with the tab</option>
-            {profiles.data.map((entry) => (
-              <option key={entry.id} value={entry.id} disabled={entry.in_use}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
+          <NativeSelect
+            ariaLabel="Profile"
+            value={profile}
+            options={[
+              { value: "", label: "None, ends with the tab" },
+              ...profiles.data.map((entry) => ({ value: entry.id, label: entry.name, disabled: entry.in_use })),
+            ]}
+            onChange={setProfile}
+          />
         </label>
       ) : null}
       {list.length > 0 ? (
@@ -69,7 +71,7 @@ export function StartView({
         </ul>
       ) : null}
       {list.length > 0 ? <p>Listed when this tab opened. Open a new tab to look again.</p> : null}
-      {recent.length > 0 ? (
+      {!isPrivate && recent.length > 0 ? (
         <ul aria-label="Recent pages">
           {recent.map((url) => (
             <li key={url}>

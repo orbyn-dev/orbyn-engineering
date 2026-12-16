@@ -48,10 +48,10 @@ pub use settings::Settings;
 pub(crate) use settings::{Chord, ShortcutKind};
 pub use state::SnapShotState;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
@@ -62,7 +62,26 @@ use setup::{ScreenRecordingSetup, SetupPlatform};
 use shortcut::Registration;
 use state::PlatformFacts;
 
-const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
+struct ReaperState {
+    stop: bool,
+    deadlines: VecDeque<Instant>,
+}
+
+fn schedule_reaper(sync: &(Mutex<ReaperState>, Condvar), at: Instant) {
+    let (lock, cv) = sync;
+    if let Ok(mut state) = lock.lock() {
+        let pos = state
+            .deadlines
+            .iter()
+            .position(|&existing| existing > at)
+            .unwrap_or(state.deadlines.len());
+        state.deadlines.insert(pos, at);
+        while state.deadlines.len() > pending::MAX_PENDING {
+            state.deadlines.pop_front();
+        }
+        cv.notify_one();
+    }
+}
 
 pub struct SnapShot {
     settings: Mutex<Settings>,
@@ -70,52 +89,80 @@ pub struct SnapShot {
     pub(crate) gate: Arc<Gate>,
     registration: Mutex<Registration>,
     screen_recording_setup: Mutex<ScreenRecordingSetup>,
-    stop: Arc<AtomicBool>,
+    reaper_sync: Arc<(Mutex<ReaperState>, Condvar)>,
     reaper: Option<JoinHandle<()>>,
-    reaper_thread: thread::Thread,
     #[cfg(test)]
-    sweeps: Arc<(Mutex<u64>, std::sync::Condvar)>,
+    sweeps: Arc<(Mutex<u64>, Condvar)>,
 }
 
 impl Default for SnapShot {
     fn default() -> Self {
         let pending = Arc::new(Mutex::new(Pending::default()));
-        let stop = Arc::new(AtomicBool::new(false));
+        let reaper_sync = Arc::new((
+            Mutex::new(ReaperState {
+                stop: false,
+                deadlines: VecDeque::new(),
+            }),
+            Condvar::new(),
+        ));
         let watched = pending.clone();
-        let stopped = stop.clone();
+        let sync_in_thread = reaper_sync.clone();
         #[cfg(test)]
-        let sweeps = Arc::new((Mutex::new(0u64), std::sync::Condvar::new()));
+        let sweeps = Arc::new((Mutex::new(0u64), Condvar::new()));
         #[cfg(test)]
         let sweeps_in_thread = sweeps.clone();
         let reaper = thread::spawn(move || {
-            while !stopped.load(Ordering::Relaxed) {
-                thread::park_timeout(SWEEP_INTERVAL);
-                if stopped.load(Ordering::Relaxed) {
+            let (lock, cv) = &*sync_in_thread;
+            let mut state = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            loop {
+                if state.stop {
                     break;
                 }
-                if let Ok(mut pending) = watched.lock() {
-                    pending.sweep();
+                let now = Instant::now();
+                let mut due = false;
+                while state.deadlines.front().is_some_and(|&at| at <= now) {
+                    state.deadlines.pop_front();
+                    due = true;
                 }
-                #[cfg(test)]
-                {
-                    let (count, cv) = &*sweeps_in_thread;
-                    if let Ok(mut guard) = count.lock() {
-                        *guard += 1;
-                        cv.notify_all();
+                if due {
+                    drop(state);
+                    if let Ok(mut pending) = watched.lock() {
+                        pending.sweep();
                     }
+                    #[cfg(test)]
+                    {
+                        let (count, sweep_cv) = &*sweeps_in_thread;
+                        if let Ok(mut guard) = count.lock() {
+                            *guard += 1;
+                            sweep_cv.notify_all();
+                        }
+                    }
+                    state = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    continue;
                 }
+                state = if let Some(&next) = state.deadlines.front() {
+                    let wait = next.saturating_duration_since(now);
+                    cv.wait_timeout(state, wait)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .0
+                } else {
+                    cv.wait(state)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                };
             }
         });
-        let reaper_thread = reaper.thread().clone();
         Self {
             settings: Mutex::new(Settings::default()),
             pending,
             gate: Arc::new(Gate::default()),
             registration: Mutex::new(Registration::default()),
             screen_recording_setup: Mutex::new(ScreenRecordingSetup::default()),
-            stop,
+            reaper_sync,
             reaper: Some(reaper),
-            reaper_thread,
             #[cfg(test)]
             sweeps,
         }
@@ -124,8 +171,11 @@ impl Default for SnapShot {
 
 impl Drop for SnapShot {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.reaper_thread.unpark();
+        let (lock, cv) = &*self.reaper_sync;
+        if let Ok(mut state) = lock.lock() {
+            state.stop = true;
+            cv.notify_all();
+        }
         if let Some(reaper) = self.reaper.take() {
             let _ = reaper.join();
         }
@@ -213,7 +263,10 @@ impl SnapShot {
             return Err("unsupported");
         }
         let own_bundle_id = app.config().identifier.clone();
-        let events: Arc<dyn Events> = Arc::new(TauriEvents { app: app.clone() });
+        let events: Arc<dyn Events> = Arc::new(TauriEvents {
+            app: app.clone(),
+            reaper_sync: self.reaper_sync.clone(),
+        });
         let flow = Flow::new(self.pending.clone(), self.gate.clone(), events);
         let (id, cancelled) = flow.begin().map_err(|_| "unavailable")?;
         if let Some(cancelled) = cancelled {
@@ -230,10 +283,14 @@ impl SnapShot {
 
 struct TauriEvents {
     app: AppHandle,
+    reaper_sync: Arc<(Mutex<ReaperState>, Condvar)>,
 }
 
 impl Events for TauriEvents {
     fn emit(&self, name: &str, payload: Value) {
+        if name == "snapshot://ready" {
+            schedule_reaper(&self.reaper_sync, Instant::now() + pending::PENDING_TTL);
+        }
         let _ = self.app.emit_to("main", name, payload);
     }
 }
@@ -291,7 +348,7 @@ mod tests {
 
         // Wake the reaper immediately and wait for it to finish one sweep without touching
         // `pending` from the test thread.
-        snapshot.reaper_thread.unpark();
+        schedule_reaper(&snapshot.reaper_sync, Instant::now());
         let (count, cv) = &*snapshot.sweeps;
         let guard = count.lock().expect("the sweep counter lock");
         let (_guard, wait_result) = cv

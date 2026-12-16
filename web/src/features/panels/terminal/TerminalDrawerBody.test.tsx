@@ -15,7 +15,7 @@ import { runHandlers } from "../../../product/shell/shortcuts";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { useAttention } from "./attention/store";
 
-vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus, observe }: { terminalId?: string; autoFocus?: boolean; observe?: boolean }) => <div data-autofocus={autoFocus ? "yes" : "no"} data-observe={observe ? "yes" : "no"}>Output of {terminalId ?? "main"}<textarea className="xterm-helper-textarea" aria-label="xterm" /></div> }));
+vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus, observe, embedded, showInput }: { terminalId?: string; autoFocus?: boolean; observe?: boolean; embedded?: boolean; showInput?: boolean }) => <div data-autofocus={autoFocus ? "yes" : "no"} data-observe={observe ? "yes" : "no"} data-embedded={embedded ? "yes" : "no"} data-show-input={showInput === false ? "no" : "yes"}>Output of {terminalId ?? "main"}<textarea className="xterm-helper-textarea" aria-label="xterm" /></div> }));
 
 let mock: MockApi;
 const deletes = () => wire().filter((call) => call.method === "DELETE").map((call) => call.path);
@@ -196,7 +196,7 @@ describe("terminal drawer", () => {
   it("x-term-menu: offers Clear, Copy and Watch from a tab's right-click menu, and End process only while it runs, after the split choices", async () => {
     const user = await show([terminal({})]);
     await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: /npm test/ }) });
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Split right", "Split down", "Clear output", "Copy all output", "Clear all blocks…", "Watch only", "End process"]);
+    expect(Array.from(screen.getByRole("menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).map((item) => item.textContent)).toEqual(["Split right", "Split down", "Clear output", "Copy all output", "Clear all blocks…", "Watch only", "End process"]);
   });
 
   it("disables Clear and Copy for a tab that is not showing, and never says Output copied when nothing was copied", async () => {
@@ -317,9 +317,9 @@ describe("terminal drawer", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Terminal" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New terminal" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Watch only" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Watch only" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open engine console" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Split pane" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Split pane" })).not.toBeInTheDocument();
     const menuButton = screen.getByRole("button", { name: "Terminal menu" });
     expect(menuButton).toBeVisible();
     expect(menuButton.querySelector("svg.lucide-sliders-horizontal")).not.toBeNull();
@@ -333,7 +333,7 @@ describe("terminal drawer", () => {
     await user.click(screen.getByRole("button", { name: "New terminal" }));
     const tablist = await screen.findByRole("tablist", { name: "Terminals" });
     expect(tablist).not.toHaveAttribute("data-single");
-    expect(screen.queryByRole("button", { name: "Terminal menu" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Terminal menu" })).toBeVisible();
     expect(within(tablist).getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "zsh 1" })).toBeInTheDocument();
   });
@@ -815,7 +815,7 @@ describe("terminal split and vertical split", () => {
     await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (4)" }) });
     expect(screen.getByRole("menuitem", { name: "Split right" })).toBeDisabled();
     expect(screen.getByRole("menuitem", { name: "Split down" })).toBeDisabled();
-    expect(screen.getByRole("menuitem", { name: "Watch only" })).toBeEnabled();
+    expect(screen.getByRole("menuitemcheckbox", { name: "Watch only" })).toBeEnabled();
     expect(screen.getByRole("menuitem", { name: "End process" })).toBeEnabled();
   });
 
@@ -850,7 +850,7 @@ describe("terminal split and vertical split", () => {
       await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (2)" }) });
       expect(screen.getByRole("menuitem", { name: "Split right" })).toBeEnabled();
       expect(screen.getByRole("menuitem", { name: "Split down" })).toBeDisabled();
-      expect(screen.getByRole("menuitem", { name: "Watch only" })).toBeEnabled();
+      expect(screen.getByRole("menuitemcheckbox", { name: "Watch only" })).toBeEnabled();
       expect(screen.getByRole("menuitem", { name: "End process" })).toBeEnabled();
 
       const panelTabsCss = readFileSync(join(process.cwd(), "src/styles/panelTabs.css"), "utf8");

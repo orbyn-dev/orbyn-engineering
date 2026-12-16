@@ -201,7 +201,8 @@ fn run_view(report: BacktestReport) -> wire::BacktestRun {
 
 impl Core {
     fn backtest_escapes(&self) -> SharedEscapes {
-        self.crew_backtest
+        self.crew
+            .backtest
             .lock()
             .escapes
             .clone()
@@ -349,7 +350,7 @@ impl Core {
         self.crew_preview_only()?;
         let request = request_of(input)?;
         request.validate()?;
-        let Some(runner) = self.crew_backtest.lock().runner.clone() else {
+        let Some(runner) = self.crew.backtest.lock().runner.clone() else {
             return Err(CoreError::Unsupported(
                 "A backtest cannot run yet: no replay engine is connected. The estimate and the report are available."
                     .into(),
@@ -371,7 +372,7 @@ impl Core {
                 tracing::warn!(%error, run = %run_id, "a backtest did not finish");
             }
         });
-        self.crew_backtest.lock().task = Some(task);
+        self.crew.backtest.lock().task = Some(task);
         Ok(run_view(report(&self.store, &id)?))
     }
 
@@ -456,7 +457,7 @@ impl Core {
         runner: Arc<dyn LaneRunner + Send + Sync>,
         escapes: Option<Arc<dyn EscapeSource + Send + Sync>>,
     ) {
-        let mut parts = self.crew_backtest.lock();
+        let mut parts = self.crew.backtest.lock();
         parts.runner = Some(runner);
         parts.escapes = escapes;
     }
@@ -481,7 +482,7 @@ impl Core {
     /// Tests: waits until the run in progress has ended.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn crew_backtest_join(&self) {
-        let task = self.crew_backtest.lock().task.take();
+        let task = self.crew.backtest.lock().task.take();
         if let Some(task) = task {
             let _ = task.await;
         }

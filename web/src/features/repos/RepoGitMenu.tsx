@@ -5,9 +5,8 @@ import { pullsApi } from "../../api/pulls";
 import { toFailure } from "../../lib/useAsync";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { Field, IconButton } from "../../ui/controls";
-import { Menu, type MenuItem } from "../../ui/Menu";
-import { Presence } from "../../ui/Presence";
+import { Field } from "../../ui/controls";
+import { ContextMenu, NativeButton, type ContextMenuItem } from "../../ui/native";
 import { ActionDialog } from "./ActionDialog";
 import { reposApi } from "./api";
 import type { RepoRow, ThreadGitAction, ThreadRepo } from "./contract";
@@ -32,6 +31,7 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
   const pushToast = useUi((state) => state.pushToast);
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [trust, setTrust] = useState<RepoRow | null>(null);
   const [text, setText] = useState("");
@@ -85,26 +85,43 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
     await pullsApi.refreshLinked(threadId, target?.repoId).catch(() => []);
     onChanged();
   };
-  const untrusted = repo.trusted ? undefined : "This repository is not trusted. Trust it in the project's settings first.";
-  const once = (item: MenuItem): MenuItem => ({ ...item, onSelect: () => { if (picked.current) return; picked.current = true; item.onSelect?.(); } });
-  const items: MenuItem[] = [
-    { label: "Commit…", disabled: !repo.trusted, title: untrusted, onSelect: () => { setText(""); setOpen("commit"); } },
-    { label: "Push", disabled: !repo.trusted, title: untrusted, onSelect: () => { void quick({ kind: "push" }); } },
-    ...(pull ? [{ label: `Pull request #${Number(pull.number)}`, disabled: true, title: pull.title ? plain(pull.title) : undefined, shortcut: STATE_WORDS[pull.state] ?? plain(pull.state) }] : []),
+  const once = (item: ContextMenuItem): ContextMenuItem => ({ ...item, onSelect: () => { if (picked.current) return; picked.current = true; item.onSelect(); } });
+  const items: ContextMenuItem[] = [
+    { id: "commit", label: "Commit…", disabled: !repo.trusted, onSelect: () => { setText(""); setOpen("commit"); } },
+    { id: "push", label: "Push", disabled: !repo.trusted, onSelect: () => { void quick({ kind: "push" }); } },
+    ...(pull ? [{ id: "pull", label: `Pull request #${Number(pull.number)}`, disabled: true, shortcut: STATE_WORDS[pull.state] ?? plain(pull.state), onSelect: () => {} }] : []),
     ...(isOpen ? [
-      { label: "Review…", disabled: !repo.trusted, title: untrusted, onSelect: () => setOpen("review") },
-      { label: "Merge…", disabled: !repo.trusted, title: untrusted, onSelect: () => setOpen("merge") },
-    ] : [{ label: "Create pull request…", disabled: !repo.trusted, title: untrusted, onSelect: () => { setText(""); setOpen("pull_request"); } }]),
+      { id: "review", label: "Review…", disabled: !repo.trusted, onSelect: () => setOpen("review") },
+      { id: "merge", label: "Merge…", disabled: !repo.trusted, onSelect: () => setOpen("merge") },
+    ] : [{ id: "create-pr", label: "Create pull request…", disabled: !repo.trusted, onSelect: () => { setText(""); setOpen("pull_request"); } }]),
   ].map(once);
   const close = () => setOpen(null);
   return (
     <>
-      <IconButton label={`Git actions for ${name}`} aria-haspopup="menu" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); picked.current = false; setMenu({ x: box.left, y: box.bottom + 4 }); }}>
-        <Ellipsis size={14} aria-hidden />
-      </IconButton>
-      <Presence>
-        {menu ? <Menu x={menu.x} y={menu.y} label={`Git menu for ${name}`} heading={`${name} · ${plain(repo.branch)}`} items={items} onClose={() => setMenu(null)} /> : null}
-      </Presence>
+      <NativeButton
+        ref={triggerRef}
+        variant="ghost"
+        size="sm"
+        className="icon-btn"
+        aria-label={`Git actions for ${name}`}
+        title={`Git actions for ${name}`}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        icon={<Ellipsis size={14} aria-hidden />}
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          picked.current = false;
+          setMenu((prev) => (prev ? null : { x: box.left, y: box.bottom + 4 }));
+        }}
+      />
+      <ContextMenu
+        anchorRef={triggerRef}
+        position={menu}
+        open={menu !== null}
+        ariaLabel={`Git menu for ${name}`}
+        sections={[{ id: "git-actions", label: `${name} · ${plain(repo.branch)}`, items }]}
+        onClose={() => setMenu(null)}
+      />
       {open === "commit" ? (
         <ActionDialog title={`Commit ${name}`} confirmLabel="Commit" disabled={text.trim() === ""} onClose={close}
           onConfirm={() => run({ kind: "commit", message: text.trim() })}>

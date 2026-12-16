@@ -165,3 +165,5 @@ export type { SemDiffParams, SemImpactParams } from "../../api/sem";
 export function publicationHosts(signal: AbortSignal) {
   return request<ForgeStatus[]>("GET", "/api/forges?rescan=true", undefined, signal);
 }
+
+export { readChatHint } from "../../api/endpoints/chatHints";

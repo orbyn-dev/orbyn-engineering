@@ -307,15 +307,14 @@ fn is_listed_folder(entry: &std::fs::DirEntry) -> bool {
 /// The folder picker under Add a folder: a parent link, and the folders a person may choose
 /// from. A `.`-named folder is left out on every platform; on Windows so is a folder Windows
 /// hides or marks system, and a junction or a link.
-async fn browse(Query(query): Query<BrowseQuery>) -> ApiResult<Json<FsListing>> {
-    let requested = query
-        .path
+fn browse_blocking(path_arg: Option<String>) -> Result<FsListing, CoreError> {
+    let requested = path_arg
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(orbyn_core::util::home_dir)
         .ok_or_else(|| CoreError::Invalid("Choose a folder.".into()))?;
     if !requested.is_absolute() {
-        return Err(CoreError::Invalid("Choose an absolute folder path.".into()).into());
+        return Err(CoreError::Invalid("Choose an absolute folder path.".into()));
     }
     let path = orbyn_core::util::canonicalize(&requested)
         .map_err(|_| CoreError::Invalid(format!("{} cannot be opened.", requested.display())))?;
@@ -348,7 +347,7 @@ async fn browse(Query(query): Query<BrowseQuery>) -> ApiResult<Json<FsListing>> 
             .map(|drive| row(&drive));
         entries.splice(0..0, drives);
     }
-    Ok(Json(FsListing {
+    Ok(FsListing {
         parent: path
             .parent()
             .map(FsPath::to_string_lossy)
@@ -356,7 +355,14 @@ async fn browse(Query(query): Query<BrowseQuery>) -> ApiResult<Json<FsListing>> 
         path: path.to_string_lossy().into_owned(),
         entries,
         is_git: orbyn_core::source_control::git::is_git_repo(&path),
-    }))
+    })
+}
+
+async fn browse(Query(query): Query<BrowseQuery>) -> ApiResult<Json<FsListing>> {
+    let listing = tokio::task::spawn_blocking(move || browse_blocking(query.path))
+        .await
+        .map_err(|err| CoreError::Internal(format!("folder browse task failed: {err}")))??;
+    Ok(Json(listing))
 }
 
 /// The project's current binding, from stored state; `{ "binding": null }` when it has none.

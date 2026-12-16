@@ -507,3 +507,25 @@ fn migration_127_to_128_upgrade_preserves_existing_tables_and_passes_integrity_c
         assert_eq!(exists, 1, "missing table {table}");
     }
 }
+
+#[test]
+fn a_failed_worker_with_a_reset_still_needs_reconciliation() {
+    let dir = TempDir::new();
+    let (core, project) = open_core(&dir);
+    core.save_interrupted_bot(
+        &project,
+        "builder",
+        "task-1",
+        "thread-1",
+        "run-1",
+        Some("2099-01-01T00:00:00Z".into()),
+    )
+    .unwrap();
+    let state = core.crew_continuity_state(&project).unwrap();
+    assert_eq!(state.checkpoints.len(), 1);
+    let saved = &state.checkpoints[0];
+    assert_eq!(saved.status, CheckpointStatus::PausedForOwner);
+    assert_eq!(saved.replay_safety, ReplaySafetyClass::Unknown);
+    assert_eq!(saved.checkpoint_ref.as_deref(), Some("task-1"));
+    assert!(saved.verified_evidence.is_empty());
+}

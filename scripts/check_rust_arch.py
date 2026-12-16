@@ -40,10 +40,42 @@ from pathlib import Path
 MAX_LINES = 1500
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).resolve().parent / "rust-arch-baseline.json"
-STORE_USE = re.compile(r"\b(?:crate|orbyn_core)::store\b|\b(?:crate|orbyn_core)::\{[^;]*?\bstore\b", re.S)
+STORE_USE = re.compile(
+    r"\b(?:crate|orbyn_core)::store\b|\b(?:crate|orbyn_core)::\{[^;]*?\bstore\b|\borbyn_store\b",
+    re.S,
+)
 STORE_ATTR = re.compile(r"\.\s*store\b(?!\s*\()")
 COMMENTS = re.compile(r"/\*.*?\*/|(?<!:)//[^\n]*", re.S)
+ORBYN_CORE = "crates/orbyn-core/src/"
 ORBYND = "crates/orbynd/src/"
+CRATE_GROUP_REF = re.compile(r"\bcrate::([a-z_]+)\b")
+CRATE_BRACE_USE = re.compile(r"\bcrate::\{")
+FORBIDDEN_GROUP_IMPORTS = {
+    "redaction": {
+        "account",
+        "agents",
+        "browser",
+        "conversation",
+        "crew",
+        "devices",
+        "governance",
+        "issues",
+        "library",
+        "memory",
+        "operations",
+        "profiles",
+        "project",
+        "repos",
+        "settings",
+        "source_control",
+        "tools",
+        "vcs",
+    },
+    "source_control": {"crew", "conversation", "agents", "account"},
+    "issues": {"crew", "conversation", "agents", "account"},
+    "devices": {"crew", "conversation", "agents", "account"},
+    "vcs": {"crew", "conversation", "agents", "account"},
+}
 COMMAND_ALIAS = re.compile(
     r"\buse\s+[^;]*\b(?:std|tokio)::process::(?:\{[^;]*\bCommand\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b[^;]*\}|Command\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b)",
     re.S,
@@ -58,7 +90,7 @@ SPAWN_EXCEPTIONS = {
         1,
         "a best-effort `git worktree remove` in Drop; the crew module is owned by the crew work and routes it next",
     ),
-    "crates/orbyn-core/src/host/child_env.rs": (
+    "crates/orbyn-host/src/child_env/mod.rs": (
         1,
         "the login-shell PATH probe starts from a cleared environment so the service's tokens and ORBYN_* settings never reach a person's rc files; every routed helper widens PATH through this same probe, so routing it would recurse",
     ),
@@ -145,9 +177,51 @@ def exception_for(rel):
     return next((key for key in SPAWN_EXCEPTIONS if rel.startswith(key)), None)
 
 
+def core_group(rel):
+    """Top-level `orbyn-core` module group for `rel`, or None outside `crates/orbyn-core/src/`."""
+    if not rel.startswith(ORBYN_CORE):
+        return None
+    head = rel[len(ORBYN_CORE) :].split("/", 1)[0]
+    return head[:-3] if head.endswith(".rs") else head
+
+
+def forbidden_group_imports(rel, prod_text):
+    """Sorted forbidden target groups referenced by `crate::...` in this non-test `orbyn-core` file."""
+    group = core_group(rel)
+    forbidden = FORBIDDEN_GROUP_IMPORTS.get(group)
+    if not forbidden:
+        return []
+    found = set()
+    for match in CRATE_GROUP_REF.finditer(prod_text):
+        target = match.group(1)
+        if target in forbidden:
+            found.add(target)
+    for match in CRATE_BRACE_USE.finditer(prod_text):
+        i, depth = match.end(), 1
+        item_start = i
+        while i < len(prod_text) and depth:
+            ch = prod_text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    if m := re.match(r"\s*([a-z_]+)\b", prod_text[item_start:i]):
+                        if m.group(1) in forbidden:
+                            found.add(m.group(1))
+                    break
+            elif ch == "," and depth == 1:
+                if m := re.match(r"\s*([a-z_]+)\b", prod_text[item_start:i]):
+                    if m.group(1) in forbidden:
+                        found.add(m.group(1))
+                item_start = i + 1
+            i += 1
+    return sorted(found)
+
+
 def scan(files):
     """files: {relative posix path: text}. Returns the current measurements."""
-    long_files, git, store, spawns = {}, {}, {}, {}
+    long_files, git, store, spawns, group_imports = {}, {}, {}, {}, {}
     for rel, raw in sorted(files.items()):
         if not rel.endswith(".rs"):
             continue
@@ -160,13 +234,21 @@ def scan(files):
         prod_text = strip_test_modules(text)
         if found := unrouted_spawns(rel, text, prod_text):
             spawns[rel] = len(found)
+        if found := forbidden_group_imports(rel, prod_text):
+            group_imports[rel] = found
         if rel.startswith(ORBYND):
             git_re = command_pattern(["Command", *command_aliases(prod_text)], r'new\(\s*"git"\s*\)')
             if found := len(git_re.findall(prod_text)):
                 git[rel] = found
             if found := len(STORE_USE.findall(prod_text)) + len(STORE_ATTR.findall(prod_text)):
                 store[rel] = found
-    return {"long_files": long_files, "orbynd_git_spawns": git, "orbynd_store_refs": store, "unrouted_spawns": spawns}
+    return {
+        "long_files": long_files,
+        "orbynd_git_spawns": git,
+        "orbynd_store_refs": store,
+        "unrouted_spawns": spawns,
+        "forbidden_group_imports": group_imports,
+    }
 
 
 def compare(current, baseline):
@@ -203,6 +285,11 @@ def compare(current, baseline):
         for rel in known:
             if rel not in current[key]:
                 failures.append(f"{rel} no longer has {what}; run --update so the baseline shrinks")
+    for rel, targets in current.get("forbidden_group_imports", {}).items():
+        group = core_group(rel)
+        failures.append(
+            f"{rel} ({group}) imports forbidden domain group(s): {', '.join(targets)} (FORBIDDEN_GROUP_IMPORTS)"
+        )
     return failures, notices
 
 
@@ -234,7 +321,8 @@ def read_tree(root):
 def main(argv):
     current = scan(read_tree(ROOT))
     if "--update" in argv:
-        body = {"_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.", "max_lines": MAX_LINES, **current}
+        baseline_data = {k: v for k, v in current.items() if k != "forbidden_group_imports"}
+        body = {"_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.", "max_lines": MAX_LINES, **baseline_data}
         BASELINE.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
         print(f"rust arch baseline written: {len(current['long_files'])} long files")
         return 0

@@ -160,6 +160,7 @@ const UI_TO_WIRE_PROVIDER: Record<string, string> = {
   dsh: "deepseek",
   cursor: "cursor",
   antigravity: "antigravity",
+  agy: "antigravity",
   kiro: "kiro",
   pi: "pi",
   fx: "fx",

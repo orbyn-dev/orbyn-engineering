@@ -47,7 +47,7 @@ for (const width of [375, 1280]) {
       await page.getByRole("button", { name: "Thread menu", exact: true }).click();
       await page.getByRole("menuitem", { name: "Session", exact: true }).click();
     } else await page.getByRole("button", { name: "Session", exact: true }).click();
-    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
     const toggle = session.getByText("Plan summary", { exact: true });
     await toggle.focus();
     await expect(toggle).toBeFocused();

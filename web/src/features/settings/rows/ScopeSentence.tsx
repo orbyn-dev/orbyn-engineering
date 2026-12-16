@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { usePopover } from "../../../ui/usePopover";
 import { useSettingsScope } from "./SettingsScopeContext";
 
@@ -96,8 +96,8 @@ function ScopePicker({ axis, label, value, options, allLabel, disabled, onSelect
 /** This app has one device, so the select holds that one choice. */
 function LocalEnvironmentSelect() {
   const info = useAsync("settings-environment-label", (signal) => api.info(signal), { keep: true });
-  if (info.error) return <span role="alert">{info.error.message} <Button small onClick={info.reload}>Retry</Button></span>;
-  return <select aria-label="Device scope" value="this" onChange={() => undefined}><option value="this">{info.data?.environment_label ?? "Loading…"}</option></select>;
+  if (info.error) return <span role="alert">{info.error.message} <NativeButton size="sm" onClick={info.reload}>Retry</NativeButton></span>;
+  return <NativeSelect ariaLabel="Device scope" value="this" options={[{ value: "this", label: info.data?.environment_label ?? "Loading…" }]} onChange={() => undefined} />;
 }
 
 /** The local project/checkouts axis; remote environment choices are outside this app's scope. */
@@ -131,7 +131,7 @@ export function ScopeSentence() {
         <span>on</span><LocalEnvironmentSelect />
 
       </div>
-      {scope.error ? <p role="alert">{scope.error.message} <Button small onClick={scope.reload}>Retry</Button></p> : null}
+      {scope.error ? <p role="alert">{scope.error.message} <NativeButton size="sm" onClick={scope.reload}>Retry</NativeButton></p> : null}
       {unsupported ? <p role="status">The linked device is unavailable. Choose a project on this computer to continue.</p>
         : unavailable ? <p role="status">This selection is no longer available. Choose a project or checkout to continue.</p> : null}
     </div>

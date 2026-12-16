@@ -119,7 +119,11 @@ describe("a terminal that waits for the person (terminal_attention)", () => {
     // The same wait read again (a reload reads the open items) stays hidden.
     attention.useAttention.setState({ entries: new Map(), cleared: new Map() });
     tell(waiting());
-    await new Promise((done) => setTimeout(done, 20));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.queryAllByRole("listitem").filter((one) => one.getAttribute("data-kind") === "terminal_attention")).toHaveLength(0);
     // A new wait of the terminal is a new id, and shows again.
     tell(waiting({ id: "w2" }));

@@ -77,3 +77,24 @@ test("dragging the surface divider does not select page text", async ({ page }) 
   await text.dblclick();
   expect(await page.evaluate(() => getSelection()?.toString().length)).toBeGreaterThan(0);
 });
+
+for (const reducedMotion of ["reduce", "no-preference"] as const) {
+  test(`the dock keeps its visible width and returns focus after maximized Escape (${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.setViewportSize({ width: 1160, height: 800 });
+    const edge = page.getByRole("separator", { name: "Resize panel" });
+    const toggle = page.locator("[data-panel-toggle]");
+    await edge.press("End");
+    await expect.poll(() => edge.evaluate(el => Math.abs(Number(el.getAttribute("aria-valuenow")) -
+      el.parentElement!.getBoundingClientRect().width))).toBeLessThan(1);
+    expect(await page.locator(".thread-main").evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(360);
+    await page.getByRole("button", { name: "Maximise panel" }).click();
+    await expect(page.locator(".thread-main")).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(toggle).toBeFocused();
+    await expect(page.locator(".context")).toHaveCount(0);
+    await toggle.press("Enter");
+    await expect(edge).toBeVisible();
+    await expect(page.locator(".thread-main")).toBeVisible();
+  });
+}

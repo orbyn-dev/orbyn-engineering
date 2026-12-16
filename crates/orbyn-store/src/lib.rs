@@ -1,0 +1,157 @@
+//! Durable state. Every run, approval and event write is a transaction that
+//! checks the current owner and state first; followers are woken only after
+//! commit. Calls are short local SQLite operations and never span an await.
+
+macro_rules! store_sql {
+    ($path:literal) => {
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/sql/", $path))
+    };
+}
+use store_sql;
+
+use orbyn_util::error;
+#[cfg(test)]
+use orbyn_util::testing;
+use orbyn_util::util;
+
+use std::sync::Mutex;
+
+use orbyn_contracts::Worktree;
+use rusqlite::Connection;
+
+use crate::util::{new_id, now};
+
+mod account;
+mod audit;
+mod billing;
+pub mod code_runs;
+mod crew;
+pub mod crew_always_on;
+pub mod crew_maintenance;
+pub mod crew_reality;
+pub mod crew_routines;
+mod crew_workspaces;
+mod crew_continuity;
+mod db;
+mod devices;
+mod governance;
+mod hub;
+pub(crate) mod migrations;
+mod plan_preview_upgrade;
+mod projects;
+mod pulls;
+mod runs;
+pub mod scoped_settings;
+mod session_plan;
+pub mod step_watches;
+#[cfg(test)]
+mod tests;
+mod threads;
+
+// Crate-internal aliases preserving sibling/submodule `crate::<mod>` and `super::<item>` paths.
+pub(crate) use account::sync as account_sync;
+pub(crate) use audit::{audit_row, insert_audit};
+#[cfg(test)]
+pub(crate) use db::migrate;
+pub(crate) use db::{
+    Appended, event_row, insert_event, parse_json, parse_wire, run_row, wire_name,
+};
+pub(crate) use devices::grants as device_grants;
+pub(crate) use error::{CoreError, Result};
+pub(crate) use governance::{approvals, questions};
+pub(crate) use projects::core::{ensure_live, project_row, tombstone_project};
+pub(crate) use projects::{profiles, setup};
+pub(crate) use threads::core::{thread_row, with_run_state};
+
+use crew::{crew_escape_retention, crew_goal, crew_merge_forge, crew_plan_steps, crew_schema};
+
+// Public re-exports preserving the exact `orbyn_store` crate API.
+pub use account::sync::{MergeReport, SyncConflict, is_old_tombstone};
+pub use audit::AuditRecord;
+pub use billing::billed_events::{
+    AccountRead, BilledEvent, BilledTotal, Recorded, parse_billed_events,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use crew::last_events_sql;
+pub use crew::*;
+pub use crew::{
+    ForgeCorrection, Lane, Publication, PublicationState, ReviewConsent, ReviewControl,
+    crew_decisions, lane,
+};
+pub use devices::grants::{DeviceGrant, DeviceGrantFacts};
+pub use devices::usage_snapshots::StoredPeerUsageSnapshot;
+pub use governance::approvals::{NewApproval, RememberRule};
+pub use governance::redaction::StoredRedactionLedgerRow;
+pub use hub::EventHub;
+/// The ordered schema list, so an edge test can build a database at a chosen older version from
+/// the same list a start applies. Test support only: nothing in a normal build reads it.
+#[cfg(any(test, feature = "test-support"))]
+pub use migrations::MIGRATIONS;
+pub use projects::issue_trackers as project_issue_trackers;
+pub use projects::library::{
+    EnvSetFields, EnvSetRow, MAX_ENV_SETS, MAX_PROMPTS, MAX_WORKFLOWS, PromptFields, PromptRow,
+    WorkflowFields, WorkflowRow, name_key as library_name_key,
+};
+pub use projects::memory::{MEMORY_UNDO_SECS, MemoryFilter, NewMemory};
+pub use projects::profiles::{
+    CrewApply, EngineSwitch, PROFILE_LIMIT, ProfileRow, ProfileSettings, ThreadApply,
+};
+pub use projects::repos as project_repos;
+pub use projects::setup::{NewSetup, SetupState};
+pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
+pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
+pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
+pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal, WriterRecoveryInput};
+pub use session_plan::receipt::SoloPlanStamp;
+pub use session_plan::session_plan_prerequisites;
+pub use threads::changes::{KeptChange, Snapshot};
+pub use threads::checkpoints::NativeSessionMove;
+pub use threads::core::delete_thread_in;
+pub use threads::lifecycle::{LifecycleRules, LimitStop, TickReport, default_settings};
+pub use threads::repos as thread_repos;
+pub use threads::search;
+
+pub(crate) const ACTIVE_STATES: &str = "('admitted', 'starting', 'running', 'awaiting_approval')";
+
+/// Events read from the end of a thread when looking for one named event: a run reports its
+/// tools near its start, so a recent run is found well inside this, and a lookup never
+/// reads a whole thread's history.
+pub(crate) const LATEST_EVENT_SCAN: i64 = 5000;
+
+pub struct Store {
+    pub(crate) write: Mutex<Connection>,
+    pub(crate) read: Mutex<Connection>,
+    pub(crate) epoch: String,
+    pub(crate) hub: EventHub,
+    pub(crate) project_changes: tokio::sync::watch::Sender<u64>,
+    /// Counts runs starting and ending, for what shows whether a run is active.
+    pub(crate) run_changes: tokio::sync::watch::Sender<u64>,
+    /// Counts local changes that queued an account field, to wake the sync worker.
+    pub(crate) account_changes: tokio::sync::watch::Sender<u64>,
+    pub(crate) upgrade: Option<orbyn_contracts::DatabaseUpgrade>,
+    /// One lock per Crew task being cancelled, so two cancels of a task run one after the other.
+    pub(crate) cancels:
+        Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+}
+
+pub struct NewThread {
+    pub project_id: String,
+    pub title: String,
+    pub engine: String,
+    pub model: Option<String>,
+    pub cwd: String,
+    pub worktree: Option<Worktree>,
+    pub skill_profile: Option<String>,
+    pub parent_thread_id: Option<String>,
+    pub relation: Option<String>,
+    pub scratch: bool,
+}
+
+/// A folder to register.
+pub struct NewProject<'a> {
+    pub path: &'a str,
+    pub name: &'a str,
+    pub is_git: bool,
+    pub managed: bool,
+    pub scratch: bool,
+}

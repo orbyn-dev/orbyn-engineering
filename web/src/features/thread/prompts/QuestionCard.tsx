@@ -5,6 +5,7 @@ import { ApiFailure, request } from "../../../api/client";
 import type { Question } from "../../../api/types";
 import type { NeedsYouList } from "../../../generated/NeedsYouList";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { useConnectionKind } from "../../../product/state/connection";
 import { Button } from "../../../ui/controls";
 import { Markdown } from "../../content";
 
@@ -177,6 +178,7 @@ function QuestionRow({
  * worker's text, so it is drawn as plain characters and, when the service hid it, as one line saying so with a masked answer box.
  */
 export function QuestionCard({ threadId, waiting, worker }: { threadId: string; waiting: boolean; worker?: { bar: ReactNode } }) {
+  const connection = useConnectionKind();
   const list = useAsync(`questions:${threadId}:${waiting}`, (signal) =>
     waiting ? pending(threadId, signal) : Promise.resolve([]),
   );
@@ -246,6 +248,7 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
   );
   const complete = visible.every((question) => (picked[question.id]?.length ?? 0) > 0 || Boolean(others[question.id]?.trim()));
   const finish = async (path: string, body?: unknown) => {
+    if (connection || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -361,7 +364,7 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
                 type="file"
                 hidden
                 aria-label={`Attach a file to ${question.question}`}
-                disabled={uploading !== null}
+                disabled={uploading !== null || !!connection}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) void attach(question.id, file);
@@ -377,14 +380,15 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
           {error}
         </p>
       ) : null}
+      {connection ? <p className="field-error" role="status">Reconnect to answer.</p> : null}
       <div className="question-actions">
-        <Button small tone="quiet" disabled={busy} onClick={() => void finish("dismiss")}>
+        <Button small tone="quiet" disabled={busy || !!connection} onClick={() => void finish("dismiss")}>
           Dismiss
         </Button>
         <Button
           small
           tone="primary"
-          disabled={busy || !complete || uploading !== null}
+          disabled={busy || !!connection || !complete || uploading !== null}
           onClick={() =>
             void finish("answer", {
               answers,

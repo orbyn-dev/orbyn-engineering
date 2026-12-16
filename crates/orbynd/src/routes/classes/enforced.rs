@@ -2,6 +2,29 @@
 
 /// The `Person` routes that need the person key. Each must also be in [`PERSON`], and every `PERSON` route is here.
 pub const ENFORCED: &[(&str, &str)] = &[
+    (
+        "PUT",
+        "/api/projects/{id}/worktrees/{worktree}/files/content",
+    ),
+    ("POST", "/api/projects/{id}/worktrees/{worktree}/stage"),
+    ("GET", "/api/projects/{id}/worktrees/{worktree}/terminals"),
+    ("POST", "/api/projects/{id}/worktrees/{worktree}/terminals"),
+    (
+        "PATCH",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+    ),
+    (
+        "GET",
+        "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}/scrollback",
+    ),
+    (
+        "GET",
+        "/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}",
+    ),
     // Account (behind its own local_only layer).
     ("POST", "/api/account/approvals/{id}/approve"),
     ("POST", "/api/account/approvals/{id}/deny"),
@@ -193,6 +216,11 @@ pub const ENFORCED: &[(&str, &str)] = &[
     // Engines, updates, workspace and the shell.
     ("POST", "/api/acp/registry/{id}"),
     ("DELETE", "/api/acp/registry/{id}"),
+    ("POST", "/api/acp/registry/{id}/update"),
+    ("POST", "/api/acp/registry/{id}/auth/login"),
+    ("POST", "/api/acp/registry/{id}/auth/logout"),
+    ("POST", "/api/acp/registry/{id}/providers/set"),
+    ("POST", "/api/acp/registry/{id}/providers/disable"),
     ("POST", "/api/engine-host/{family}/restart"),
     ("POST", "/api/engine-host/{family}/stop"),
     ("POST", "/api/engines/custom"),
@@ -203,6 +231,18 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/{id}/install-recommended"),
     ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
+    ("PUT", "/api/engines/antigravity/config"),
+    ("POST", "/api/engines/antigravity/auth/start"),
+    ("POST", "/api/engines/antigravity/auth/submit"),
+    ("POST", "/api/engines/antigravity/auth/cancel"),
+    ("POST", "/api/engines/antigravity/auth/logout"),
+    ("POST", "/api/engines/antigravity/runtime/install"),
+    ("DELETE", "/api/engines/antigravity/runtime"),
+    ("POST", "/api/engines/{id}/codex-auth/start"),
+    ("POST", "/api/engines/{id}/codex-auth/cancel"),
+    ("POST", "/api/engines/{id}/codex-auth/logout"),
+    ("POST", "/api/engines/{id}/codex-auth/mcp-oauth"),
+    ("POST", "/api/engines/{id}/codex-auth/install-managed"),
     (
         "POST",
         "/api/projects/{project_id}/engines/{engine}/notice/acknowledge",
@@ -223,10 +263,18 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("DELETE", "/api/policy/rules/{id}"),
     ("PUT", "/api/preferences"),
     ("PUT", "/api/projects/{id}/preferences"),
+    ("POST", "/api/settings/cursor-auth/cancel"),
+    ("POST", "/api/settings/cursor-auth/login"),
+    ("POST", "/api/settings/cursor-auth/logout"),
     ("PUT", "/api/settings/engine-credentials/{engine}"),
     ("PUT", "/api/settings/engine-credentials/{engine}/key"),
     ("POST", "/api/settings/engine-credentials/{engine}/retry"),
     ("DELETE", "/api/settings/engine-credentials/{engine}/key"),
+    ("PUT", "/api/settings/provider-instances/{id}/secrets/{key}"),
+    (
+        "DELETE",
+        "/api/settings/provider-instances/{id}/secrets/{key}",
+    ),
     ("PUT", "/api/settings/preferences"),
     ("POST", "/api/settings/reset-app"),
     ("PUT", "/api/settings/secrets/formats/{id}"),
@@ -375,4 +423,18 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "PATCH",
         "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}",
     ),
+    // Claude account sign-in, keychain router tokens, MCP OAuth, and reset credits.
+    ("POST", "/api/engines/{id}/auth/login"),
+    ("POST", "/api/engines/{id}/auth/code"),
+    ("GET", "/api/engines/{id}/auth/status"),
+    ("POST", "/api/engines/{id}/auth/cancel"),
+    ("POST", "/api/engines/{id}/auth/logout"),
+    ("GET", "/api/engines/{id}/router-token"),
+    ("PUT", "/api/engines/{id}/router-token"),
+    ("DELETE", "/api/engines/{id}/router-token"),
+    ("POST", "/api/engines/{id}/mcp/{server}/auth/start"),
+    ("POST", "/api/engines/{id}/mcp/{server}/auth/callback"),
+    ("POST", "/api/engines/{id}/mcp/{server}/reconnect"),
+    ("GET", "/api/engines/{id}/reset-credits"),
+    ("POST", "/api/engines/{id}/reset-credits/redeem"),
 ];

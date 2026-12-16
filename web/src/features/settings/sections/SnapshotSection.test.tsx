@@ -119,7 +119,8 @@ describe("the settings, off and on", () => {
     await user.click(screen.getByRole("switch", { name: "Play a sound" }));
     await waitFor(() => expect(mock.configured.at(-1)).toMatchObject({ snapshot_play_sound: false }));
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Sound" }), "camera-shutter");
+    await user.click(screen.getByRole("button", { name: "Sound" }));
+    await user.click(screen.getByRole("option", { name: "Shutter" }));
     await waitFor(() => expect(mock.configured.at(-1)).toMatchObject({ snapshot_sound: "camera-shutter" }));
 
     await user.click(screen.getByRole("switch", { name: "Include accessibility text" }));

@@ -132,7 +132,7 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
         .unwrap()
         .to_owned();
 
-    // Evaluate both candidates with shared baseRevision and fixtureDigest.
+    // Even a person key plus matching identities cannot attest to test results.
     let eval_path = format!("{base}/{run_id}/evaluate");
     let eval_a = json!({
         "candidateId": cand_a,
@@ -156,8 +156,7 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
         403
     );
     let (status, mid) = served.call("POST", &eval_path, true, Some(eval_a)).await;
-    assert_eq!(status, 200, "{mid}");
-    assert_eq!(mid["status"], json!("running"));
+    assert_eq!(status, 400, "{mid}");
 
     let eval_b = json!({
         "candidateId": cand_b,
@@ -174,9 +173,9 @@ async fn reality_http_lifecycle_trust_person_gates_and_cancel() {
         "securityPassed": true
     });
     let (status, compared) = served.call("POST", &eval_path, true, Some(eval_b)).await;
-    assert_eq!(status, 200, "{compared}");
-    assert_eq!(compared["status"], json!("compared"));
-    assert_eq!(compared["winningCandidateId"], json!(cand_a));
+    assert_eq!(status, 400, "{compared}");
+    let unchanged = served.core.list_reality_runs(&project.id).unwrap();
+    assert!(unchanged[0].winning_candidate_id.is_none());
 
     // Cancel requires person key and transitions cleanly.
     let cancel_path = format!("{base}/{run_id}/cancel");

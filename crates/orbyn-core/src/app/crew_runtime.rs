@@ -1,0 +1,108 @@
+//! Crew runtime locks, schedulers, channel state, and test hooks owned by [`super::Core`].
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::error::Result;
+use crate::store::Store;
+
+/// Runtime coordination state for Crew tasks, channels, autopilot, and test hooks.
+pub(crate) struct CrewRuntime {
+    /// Crew Preview: one `crew_start` at a time, so two briefs cannot both be granted a path.
+    pub(crate) starts: tokio::sync::Mutex<()>,
+    /// Crew Preview: the last unix second a person started a task from a brief in a project, for the five second gap. In memory
+    /// only: it is a guard against a double click, not a record.
+    pub(crate) brief_starts: Mutex<HashMap<String, i64>>,
+    /// Crew Preview: one lease step at a time, so the live-lease read and the grant or terminal
+    /// objects it allows are one step, whether a member's request, a start, a correction or a
+    /// release writes it.
+    pub(crate) lease_grants: tokio::sync::Mutex<()>,
+    /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
+    pub(crate) run_signing_lock: Mutex<()>,
+    pub(crate) takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
+    /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
+    pub(crate) browser_host: Mutex<Option<Arc<dyn crate::crew::BrowserHost>>>,
+    /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
+    pub(crate) bus: crate::crew::Bus,
+    /// Crew Preview: who approves for the lead and who may be a second key (Autopilot).
+    pub(crate) autopilot: crate::crew::Autopilot,
+    /// Crew Preview: one merge or revert at a time, so the queue moves a branch in order.
+    pub(crate) merges: tokio::sync::Mutex<()>,
+    /// Crew Preview: the progress of the bisect a watch is running now. In memory only; the outcome is stored.
+    pub(crate) bisect: Mutex<Option<orbyn_contracts::AutopilotBisect>>,
+    /// Crew Preview: the reviewer replay's runner and its run in progress.
+    pub(crate) backtest: crate::crew::backtest::Slot,
+    /// Crew Preview: optional test hook for independent oracle probing and execution.
+    pub(crate) oracle: crate::crew::oracle::Slot,
+    /// Crew Preview: per-(thread, bot) FIFO drain scheduler (Region D).
+    pub(crate) bot_drain: Arc<crate::crew::bot_drain::BotDrainScheduler>,
+    /// Crew Preview: Chief of Staff thread channel router & delegated bot summaries (Region B).
+    pub(crate) channels: Arc<crate::crew::channel_router::ThreadChannelService>,
+    /// Crew Preview: serialises draining queued channel bot sessions per project.
+    pub(crate) drain_lock: tokio::sync::Mutex<()>,
+    /// Crew Preview: tracks active and reusable persistent child threads for channel bots.
+    pub(crate) channel_runs: Arc<Mutex<crate::crew::channel_runner::ChannelRunRegistry>>,
+    /// Crew Preview: serialises persisting `ChannelWakeCoordinator` snapshots to SQLite.
+    pub(crate) wake_persist_lock: Arc<Mutex<()>>,
+}
+
+impl CrewRuntime {
+    /// Initializes Crew runtime coordination state and rehydrates persisted queues/wakes from `store`.
+    pub(crate) fn open(store: &Arc<Store>) -> Result<Self> {
+        let bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
+            store.clone(),
+        )?);
+        let channels = Arc::new(crate::crew::channel_router::ThreadChannelService::new(
+            bot_drain.clone(),
+        ));
+        channels.rehydrate_persisted_queues(store);
+        let channel_runs = Arc::new(Mutex::new(
+            crate::crew::channel_runner::ChannelRunRegistry::load(store),
+        ));
+        let wake_persist_lock = Arc::new(Mutex::new(()));
+        {
+            let stop_runs = Arc::clone(&channel_runs);
+            let stop_persist = Arc::clone(&wake_persist_lock);
+            let stop_store = Arc::clone(store);
+            channels.set_on_stop_all(Arc::new(move |thread_id| {
+                let changed = {
+                    let mut reg = stop_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.wake.clear_thread(thread_id)
+                };
+                if changed {
+                    let _persist = stop_persist
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let snapshot = {
+                        let reg = stop_runs
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reg.wake.snapshot()
+                    };
+                    crate::crew::channel_wake::save_wake_snapshot(&stop_store, &snapshot);
+                }
+            }));
+        }
+        Ok(Self {
+            starts: tokio::sync::Mutex::new(()),
+            brief_starts: Mutex::new(HashMap::new()),
+            lease_grants: tokio::sync::Mutex::new(()),
+            run_signing_lock: Mutex::new(()),
+            takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
+            browser_host: Mutex::new(None),
+            bus: crate::crew::Bus::default(),
+            autopilot: crate::crew::Autopilot::default(),
+            merges: tokio::sync::Mutex::new(()),
+            bisect: Mutex::new(None),
+            backtest: Default::default(),
+            oracle: Default::default(),
+            bot_drain,
+            channels,
+            drain_lock: tokio::sync::Mutex::new(()),
+            channel_runs,
+            wake_persist_lock,
+        })
+    }
+}

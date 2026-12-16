@@ -1,16 +1,20 @@
 import { constants } from "node:fs";
-import { access } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { access, readFile } from "node:fs/promises";
+import { basename, delimiter, extname, join } from "node:path";
 import { envValue } from "../shared.mjs";
 
 export const SDK_VERSION = "1.4.6"; // keep equal to package.json (a test checks it)
 
 export const START_TIMEOUT_MS = 20_000;
 export const REQUEST_TIMEOUT_MS = 30_000;
+export const ONE_SHOT_TIMEOUT_MS = 180_000;
 export const WAKE_GRACE_MS = 5_000;
 export const CANCEL_GRACE_MS = 5_000;
 export const ASK_MODE = "promptUnmatched";
 export const ASK_PROFILE = ":ask-me";
+export const AUTO_PROFILE = ":auto-review";
+export const FULL_ACCESS_MODE = "allowAll";
+export const FULL_ACCESS_PROFILE = ":unrestricted";
 
 export const AUTH = /not logged in|log ?in|unauthori[sz]ed|authentication|sign in|api key/i;
 export const LIMIT = /rate.?limit|usage limit|quota/i;
@@ -148,3 +152,202 @@ export function museModels(catalog) {
 }
 
 export const requirementKey = (approval) => JSON.stringify(approval?.currentRequirementId ?? null);
+
+/** Normalizes Orbyn session mode spellings to Muse's three policy tiers. */
+export function normalizeMuseMode(mode) {
+  if (mode === "full-access" || mode === "full_access") return "full-access";
+  if (mode === "auto") return "auto";
+  return "supervised";
+}
+
+export function museApprovalMode(mode) {
+  return normalizeMuseMode(mode) === "full-access" ? FULL_ACCESS_MODE : ASK_MODE;
+}
+
+export function musePermissionProfile(mode) {
+  const normalized = normalizeMuseMode(mode);
+  if (normalized === "full-access") return FULL_ACCESS_PROFILE;
+  return normalized === "auto" ? AUTO_PROFILE : ASK_PROFILE;
+}
+
+export function museServeArgs({ readOnly = false, sessionLogging = false, mode, disableSandbox = false } = {}) {
+  const args = ["serve"];
+  if (readOnly) {
+    args.push("--disable-shell", "--disable-write");
+    if (sessionLogging !== true) args.push("--no-session-log");
+  } else {
+    args.push("--trust-workspace");
+    if (normalizeMuseMode(mode) === "full-access" || disableSandbox === true) args.push("--disable-sandbox");
+  }
+  return args;
+}
+
+export function museInitializeParams(readOnly = false) {
+  return {
+    clientInfo: { name: "orbyn", title: "Orbyn", version: "1" },
+    capabilities: { requestedCapabilities: readOnly ? [] : ["sessionMcp"] },
+  };
+}
+
+/**
+ * Builds Muse's `config: { mcpServers }` block from `options.mcpServers` and/or `options.mcpUrl`.
+ * Returns `undefined` when no valid HTTP MCP server entries are supplied.
+ */
+export function buildMuseMcpConfig(options = {}) {
+  const servers = {};
+  if (options.mcpServers !== undefined) {
+    if (typeof options.mcpServers !== "object" || options.mcpServers === null || Array.isArray(options.mcpServers)) {
+      throw hostError("InvalidMcpServers", "options.mcpServers must be an object.", "invalid_request");
+    }
+    for (const [name, raw] of Object.entries(options.mcpServers)) {
+      if (!name) continue;
+      if (typeof raw === "string" && raw.length > 0) {
+        servers[name] = { transport: "streamableHttp", mode: "optional", url: raw };
+        continue;
+      }
+      if (!raw || typeof raw !== "object" || typeof raw.url !== "string" || raw.url.length === 0) continue;
+      const headers = raw.headers && typeof raw.headers === "object" && !Array.isArray(raw.headers) ? raw.headers : undefined;
+      servers[name] = {
+        transport: typeof raw.transport === "string" && raw.transport ? raw.transport : "streamableHttp",
+        mode: typeof raw.mode === "string" && raw.mode ? raw.mode : "optional",
+        url: raw.url,
+        ...(headers ? { headers } : {}),
+      };
+    }
+  }
+  if (typeof options.mcpUrl === "string" && options.mcpUrl.length > 0) {
+    const name = typeof options.mcpServerName === "string" && options.mcpServerName ? options.mcpServerName : "orbyn";
+    if (!Object.hasOwn(servers, name)) {
+      const headers =
+        options.mcpHeaders && typeof options.mcpHeaders === "object" && !Array.isArray(options.mcpHeaders)
+          ? options.mcpHeaders
+          : typeof options.mcpAuthorization === "string" && options.mcpAuthorization
+            ? { Authorization: options.mcpAuthorization }
+            : undefined;
+      servers[name] = {
+        transport: "streamableHttp",
+        mode: "optional",
+        url: options.mcpUrl,
+        ...(headers ? { headers } : {}),
+      };
+    }
+  }
+  return Object.keys(servers).length > 0 ? { mcpServers: servers } : undefined;
+}
+
+const IMAGE_EXTENSIONS = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+]);
+
+/** Detects common image MIME types from magic bytes (PNG, JPEG, GIF, WebP). */
+export function detectImageMimeType(bytes) {
+  if (!bytes || bytes.length < 4) return undefined;
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return undefined;
+}
+
+/**
+ * Builds the `turn/start` `input` array for Muse from prompt text and optional attachments.
+ * Non-image/file attachments append their paths cleanly to the prompt text.
+ * Image attachments read file bytes (or accept pre-supplied `base64Data`), detect MIME type,
+ * and append `{ type: "image", base64Data, mediaType }` parts alongside `{ type: "text", text }`.
+ */
+export async function buildMuseTurnInput(text, attachments) {
+  if (attachments === undefined || attachments.length === 0) return [{ type: "text", text }];
+  if (!Array.isArray(attachments)) throw hostError("InvalidMessage", "message.attachments must be a list.", "invalid_request");
+
+  let promptText = text;
+  const imageParts = [];
+
+  for (const raw of attachments) {
+    const isString = typeof raw === "string";
+    if (!isString && (!raw || typeof raw !== "object")) {
+      throw hostError("InvalidAttachment", "Attachment must be a path string or object.", "invalid_request");
+    }
+    const path = isString ? raw : typeof raw.path === "string" && raw.path.length > 0 ? raw.path : undefined;
+    const preBase64 = !isString && typeof raw.base64Data === "string" && raw.base64Data.length > 0 ? raw.base64Data : undefined;
+    const explicitMime = !isString
+      ? (typeof raw.mediaType === "string" && raw.mediaType) || (typeof raw.mimeType === "string" && raw.mimeType) || undefined
+      : undefined;
+    const extMime = path ? IMAGE_EXTENSIONS.get(extname(path).toLowerCase()) : undefined;
+    const isImage =
+      preBase64 !== undefined ||
+      (!isString && raw.type === "image") ||
+      (explicitMime !== undefined && explicitMime.toLowerCase().startsWith("image/")) ||
+      extMime !== undefined;
+
+    if (isImage) {
+      let bytes;
+      let base64Data;
+      if (preBase64 !== undefined) {
+        base64Data = preBase64;
+        bytes = Buffer.from(preBase64, "base64");
+      } else {
+        if (!path) throw hostError("InvalidAttachment", "Image attachment requires a path or base64Data.", "invalid_request");
+        try {
+          bytes = await readFile(path);
+        } catch (cause) {
+          throw hostError("InvalidAttachment", `Could not read image attachment at ${path}.`, "invalid_request", cause);
+        }
+        base64Data = bytes.toString("base64");
+      }
+      const mediaType = detectImageMimeType(bytes) ?? explicitMime ?? extMime;
+      if (!mediaType) {
+        throw hostError("InvalidAttachment", "Could not determine image media type.", "invalid_request");
+      }
+      imageParts.push({ type: "image", base64Data, mediaType });
+      continue;
+    }
+
+    if (!path) throw hostError("InvalidAttachment", "File attachment requires a non-empty path.", "invalid_request");
+    const name = !isString && typeof raw.name === "string" && raw.name.length > 0 ? raw.name : basename(path);
+    const note = `[Attached file "${name}" is saved at: ${path}]`;
+    promptText = promptText ? `${promptText}\n\n${note}` : note;
+  }
+
+  const input = [];
+  if (promptText.length > 0 || imageParts.length === 0) input.push({ type: "text", text: promptText });
+  input.push(...imageParts);
+  return input;
+}

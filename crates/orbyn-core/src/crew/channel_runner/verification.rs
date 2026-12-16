@@ -241,7 +241,8 @@ impl Core {
             return Err(INVALID.into());
         }
         let state = self
-            .crew_channels
+            .crew
+            .channels
             .record_review_verdict(lead, review_id, &active.bot_id, verdict)
             .map_err(|err| err.public_message())?;
         let Some((task, commit)) = candidate else {
@@ -253,9 +254,7 @@ impl Core {
         let proof = self
             .check_review_proof(active, review_id, builders, task.as_str(), &commit)
             .await?;
-        self.crew_channels
-            .record_verified_review(lead, proof)
-            .map_err(|err| err.public_message())?;
+        self.record_review_and_link(active, task.as_str(), commit.as_str(), proof)?;
         Ok(format!(
             "Independent review approved. Crew task {task} passed all keyed checks at {commit}. {summary}"
         ))
@@ -392,7 +391,7 @@ mod tests {
             .await
             .unwrap();
 
-        let channels = &core.crew_channels;
+        let channels = &core.crew.channels;
         let (builder_id, _, _) = channels
             .dispatch_bot_delegation(&lead, &profile, &builder, "implement", vec![], 0)
             .unwrap();
@@ -404,10 +403,12 @@ mod tests {
                 .unwrap();
             (task, thread(Some(&lead), path))
         });
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .try_acquire(&lead, "builder", 4)
             .unwrap();
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .grant_execution(&lead, "builder")
             .unwrap();
         // A failed attempt on the primary is reassigned to the isolated checkout.
@@ -424,7 +425,7 @@ mod tests {
         // A retry on the same checkout must still compare against the original base.
         let retry = BuilderStart::capture(checkout).await.unwrap();
         channels.record_builder_start(&lead, &builder_id, retry);
-        let snap = core.crew_bot_drain.complete_turn(&lead, "builder").unwrap();
+        let snap = core.crew.bot_drain.complete_turn(&lead, "builder").unwrap();
         channels.sync_bot_finished(&lead, "builder", &snap, "Done".into(), None, None);
         channels
             .report_builder_task(

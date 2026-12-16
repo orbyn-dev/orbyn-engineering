@@ -35,7 +35,12 @@ const signedIn = { id: "github", name: "GitHub", program: "gh", installed: true,
 
 const toasts = () => useUi.getState().toasts.map((toast) => toast.text);
 
-const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+const settle = () =>
+  act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 
 beforeEach(() => {
   forgetKept();
@@ -57,14 +62,14 @@ afterEach(() => {
 
 describe("the list's states", () => {
   it("pr-list-none: says there is nothing yet when the service lists no pull requests", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     expect(await screen.findByText("No pull requests yet.")).toBeInTheDocument();
   });
 
   it("says it could not load, and Try again reads the list again", async () => {
     const list = vi.mocked(pullsApi.list);
     list.mockRejectedValue(new ApiFailure("bad_gateway", "The service is down.", 502));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     expect(await screen.findByText("Couldn't load pull requests")).toBeInTheDocument();
     list.mockResolvedValue(listOf(entry(1)));
     fireEvent.click(screen.getByRole("button", { name: /Try again|Retry/ }));
@@ -75,7 +80,7 @@ describe("the list's states", () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [], failed: [{ project_id: "p", message: "no route to host" }] } as never);
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     expect(await screen.findByText("Can’t reach GitHub")).toBeInTheDocument();
     expect(screen.getByText("GitHub did not answer. Your pull requests are not changed. Orbyn tries again when you press Retry.")).toBeInTheDocument();
     // The counts have nothing to say while the list cannot be read: an en dash, never 0.
@@ -94,7 +99,7 @@ describe("the list's states", () => {
   it("says copying failed when the clipboard refuses", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [], failed: [{ project_id: "p", message: "down" }] } as never);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: () => Promise.reject(new Error("denied")) } });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: /Copy details/ }));
     await settle();
     expect(toasts()).toContain("Couldn't copy");
@@ -102,7 +107,7 @@ describe("the list's states", () => {
 
   it("pr-list-signedout: offers sign-in when the forge is installed but nobody is signed in, and Sign in opens the source control settings", async () => {
     vi.mocked(pullsApi.forges).mockResolvedValue([{ ...signedIn, signed_in: false, viewer: undefined }]);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     expect(await screen.findByRole("heading", { name: "Sign in to GitHub" })).toBeInTheDocument();
     expect(screen.getByText("Orbyn needs your GitHub account to list pull requests, checks and reviews. Nothing is posted without you.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
@@ -114,7 +119,7 @@ describe("the list's states", () => {
   it("goes home on Not now when there is no history to go back to", async () => {
     vi.mocked(pullsApi.forges).mockResolvedValue([{ ...signedIn, signed_in: false, viewer: undefined }]);
     vi.spyOn(window.history, "length", "get").mockReturnValue(1);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
     expect(window.location.hash).toBe("#/");
   });
@@ -123,14 +128,14 @@ describe("the list's states", () => {
     vi.mocked(pullsApi.forges).mockResolvedValue([{ ...signedIn, signed_in: false, viewer: undefined }]);
     vi.spyOn(window.history, "length", "get").mockReturnValue(3);
     const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
     expect(back).toHaveBeenCalled();
   });
 
   it("pr-list-offline: says it is offline with the age of what is shown, and Retry reads again", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     await act(async () => useConnection.setState({ offline: true }));
     expect(screen.getByText(/You’re offline\. Showing what was loaded/)).toBeInTheDocument();
@@ -144,7 +149,7 @@ describe("the list's states", () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1, { review_state: "approved", checks_state: "pass" })));
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 1, mergeable: "mergeable" }], paused: [] } as never);
     useConnection.setState({ offline: true });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     await settle();
     expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
@@ -155,7 +160,7 @@ describe("the list's states", () => {
 describe("searching and filtering", () => {
   it("pr-list-filtered: says nothing matches a search, and Clear filters brings every row back", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     vi.mocked(pullsApi.list).mockResolvedValue(listOf());
     const field = screen.getByRole("textbox", { name: "Search pull requests" });
@@ -172,7 +177,7 @@ describe("searching and filtering", () => {
 
   it("names a label word in the empty answer", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     const field = screen.getByRole("textbox", { name: "Search pull requests" });
     fireEvent.change(field, { target: { value: "label:bug " } });
@@ -181,7 +186,7 @@ describe("searching and filtering", () => {
   });
 
   it("asks the service for closed pull requests when the Closed pill is chosen", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("No pull requests yet.");
     fireEvent.click(screen.getByRole("button", { name: "Closed" }));
     await settle();
@@ -190,7 +195,7 @@ describe("searching and filtering", () => {
 
   it("narrows the rows to drafts from the Drafts pill and counts them", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1), entry(2, { draft: true })));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     expect(screen.getByRole("button", { name: "Drafts · 1" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Drafts · 1" }));
@@ -203,7 +208,7 @@ describe("what a row does", () => {
   it("reopens a closed pull request, says so, and reads the list again", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(5, { state: "closed" })));
     const action = vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Reopen #5" }));
     await settle();
     expect(action).toHaveBeenCalledWith("p", 5, "reopen");
@@ -213,7 +218,7 @@ describe("what a row does", () => {
   it("says why a reopen failed", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(5, { state: "closed" })));
     vi.spyOn(pullsApi, "action").mockRejectedValue(new ApiFailure("conflict", "Branch was deleted.", 409));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Reopen #5" }));
     await settle();
     expect(toasts()).toContain("Couldn't do that. Branch was deleted.");
@@ -222,7 +227,7 @@ describe("what a row does", () => {
   it("marks a draft ready for review", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(6, { draft: true })));
     const update = vi.spyOn(pullsApi, "update").mockResolvedValue(undefined);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Ready for review #6" }));
     await settle();
     expect(update).toHaveBeenCalledWith("p", 6, { draft: false });
@@ -232,7 +237,7 @@ describe("what a row does", () => {
   it("asks before closing, names the title, and closes only on the confirmation", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(7)));
     const action = vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Close #7" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Close #7?")).toBeInTheDocument();
@@ -247,7 +252,7 @@ describe("what a row does", () => {
   it("leaves the pull request open when the confirmation is cancelled", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(7)));
     const action = vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Close #7" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -259,7 +264,7 @@ describe("what a row does", () => {
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 8, mergeable: "mergeable" }], paused: [] } as never);
     vi.spyOn(pullsApi, "detail").mockReturnValue(new Promise(() => {}));
     vi.spyOn(pullsApi, "mergeMethodSetting").mockResolvedValue(null);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("button", { name: "Merge #8" }));
     const dialog = await screen.findByRole("dialog");
     expect(pullsApi.detail).toHaveBeenCalledWith("p", 8, expect.anything());
@@ -270,7 +275,7 @@ describe("what a row does", () => {
   it("opens the pull request page from the title, from a click on the row, and reads the list again on the way back", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(9)));
     vi.spyOn(pullsApi, "detail").mockReturnValue(new Promise(() => {}));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click((await screen.findByText("Pull 9")).closest("li") as HTMLElement);
     expect(window.location.hash).toBe("#/pulls/p/9");
     expect(await screen.findByRole("article", { name: "Pull request #9" })).toBeInTheDocument();
@@ -284,7 +289,7 @@ describe("what a row does", () => {
   it("ignores a click on a control inside the row", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(9, { state: "closed" })));
     vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select #9" }));
     expect(window.location.hash).toBe("#/pulls");
   });
@@ -295,7 +300,7 @@ describe("closing several at once", () => {
 
   it("counts the picked rows, and Clear drops the selection", async () => {
     two();
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select #1" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select #2" }));
     expect(screen.getByText("2 selected")).toBeInTheDocument();
@@ -308,7 +313,7 @@ describe("closing several at once", () => {
   it("sends one request per project and says how many were closed", async () => {
     two();
     const closeMany = vi.spyOn(pullsApi, "closeMany").mockResolvedValue([{ number: 1, ok: true }, { number: 3, ok: true }] as never);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select #1" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select #3" }));
     fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
@@ -322,7 +327,7 @@ describe("closing several at once", () => {
   it("names the pull requests the service could not close", async () => {
     two();
     vi.spyOn(pullsApi, "closeMany").mockResolvedValue([{ number: 1, ok: true }, { number: 2, ok: false }] as never);
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select #1" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select #2" }));
     fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
@@ -333,7 +338,7 @@ describe("closing several at once", () => {
   it("keeps the selection and says so when the request itself fails", async () => {
     two();
     vi.spyOn(pullsApi, "closeMany").mockRejectedValue(new ApiFailure("bad_gateway", "No answer.", 502));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select #1" }));
     fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
     await settle();
@@ -346,7 +351,7 @@ describe("the details the list asks for", () => {
   it("says the details are unavailable on a failed read, and Retry asks again", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
     vi.mocked(pullsApi.details).mockRejectedValue(new ApiFailure("bad_gateway", "no", 502));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     const retry = await screen.findByRole("button", { name: "Retry loading details" });
     const reads = vi.mocked(pullsApi.details).mock.calls.length;
@@ -359,7 +364,7 @@ describe("the details the list asks for", () => {
     setViewportWidth(500);
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
     vi.mocked(pullsApi.details).mockRejectedValue(new ApiFailure("bad_gateway", "no", 502));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     const retry = await screen.findByRole("button", { name: "Retry loading details" });
     expect(retry.closest("p")).toHaveClass("pulls-upd-phone");
@@ -379,7 +384,7 @@ describe("the details the list asks for", () => {
     );
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 142");
     await waitFor(() => expect(screen.getAllByText("Crew run")).toHaveLength(1));
   });
@@ -389,7 +394,7 @@ describe("the refresh button", () => {
   it("reads again when Refresh is pressed on the phone layout too", async () => {
     setViewportWidth(500);
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     const reads = vi.mocked(pullsApi.list).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -399,7 +404,7 @@ describe("the refresh button", () => {
 
   it("says Updated once the list is read", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     expect(screen.getByRole("status")).toHaveTextContent(/^Updated/);
   });

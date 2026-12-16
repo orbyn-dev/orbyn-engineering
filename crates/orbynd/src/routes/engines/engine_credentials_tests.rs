@@ -395,6 +395,9 @@ async fn a_message_built_from_a_key_shaped_string_is_redacted_on_its_way_out() {
     // The layer on a route that fails with such a message.
     let state = AppState {
         core: app.core.clone(),
+        claude_auth: Arc::new(
+            orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+        ),
         access: Arc::new(Access::new("token", vec![], None)),
         remote: false,
         ui_dir: None,

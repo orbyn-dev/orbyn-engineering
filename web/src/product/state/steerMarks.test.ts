@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applySteerEvents, steerMarksOf, steerWithMark, useSteerMarks, withSteerMarks } from "./steerMarks";
 import type { MessageItem } from "../timeline/types";

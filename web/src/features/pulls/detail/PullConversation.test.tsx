@@ -1,5 +1,5 @@
 import { PullHost } from "./pullHost";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
@@ -37,11 +37,11 @@ const show = async (data = conversation()) => {
   return view;
 };
 
-const detailsFor = (text: string) => {
-  const node = screen.getAllByText(text).find((one) => one.closest("details"));
-  const details = node?.closest("details");
-  if (!details) throw new Error(`No thread around ${text}`);
-  return details;
+const threadFor = (text: string) => {
+  const node = screen.getAllByText(text).find((one) => one.closest(".pull-thread"));
+  const container = node?.closest<HTMLElement>(".pull-thread");
+  if (!container) throw new Error(`No thread around ${text}`);
+  return container;
 };
 
 beforeEach(() => {
@@ -57,6 +57,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("the conversation", () => {
   it("pr-detail-conversation: lists comments and threads with their paths, resolution and reply boxes", async () => {
+    const user = userEvent.setup();
     await show(
       conversation(
         [
@@ -78,7 +79,8 @@ describe("the conversation", () => {
     expect(screen.getByText("auth/login.ts:15")).toBeInTheDocument();
     expect(screen.getByText("Resolved")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Reply on auth/login.ts" })).toBeInTheDocument();
-    const emptyThread = detailsFor("Conversation");
+    const emptyThread = threadFor("Conversation");
+    await user.click(emptyThread.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!);
     expect(within(emptyThread).getByRole("textbox", { name: "Reply on conversation" })).toBeInTheDocument();
     expect(within(emptyThread).getByRole("button", { name: "Reply" })).toBeDisabled();
     expect(within(emptyThread).getByRole("button", { name: "Unresolve" })).toBeInTheDocument();
@@ -222,7 +224,7 @@ describe("a review thread", () => {
     await show(conversation([], [thread({ id: "t1", comments: [comment({ id: "first" })] })]));
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
     await user.type(reply, "Yes, it does.");
-    await user.click(within(detailsFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
     expect(pullsApi.comment).toHaveBeenCalledWith("p", 7, "Yes, it does.", "first");
     await waitFor(() => expect(reply).toHaveValue(""));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -234,7 +236,7 @@ describe("a review thread", () => {
     await show(conversation([], [thread()]));
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
     await user.type(reply, "Keep me.");
-    await user.click(within(detailsFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
         "Couldn't reply. GitHub refused.",
@@ -255,11 +257,12 @@ describe("a review thread", () => {
         ],
       ),
     );
-    const open = detailsFor("auth/login.ts:15");
-    const done = detailsFor("auth/logout.ts:8");
+    const open = threadFor("auth/login.ts:15");
+    const done = threadFor("auth/logout.ts:8");
     await user.click(within(open).getByRole("button", { name: "Resolve" }));
     expect(pullsApi.resolve).toHaveBeenCalledWith("p", 7, "open", true);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await user.click(done.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!);
     await user.click(within(done).getByRole("button", { name: "Unresolve" }));
     expect(pullsApi.resolve).toHaveBeenCalledWith("p", 7, "done", false);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
@@ -269,7 +272,7 @@ describe("a review thread", () => {
     vi.mocked(pullsApi.resolve).mockRejectedValue(new ApiFailure("forbidden", "GitHub refused.", 403));
     const user = userEvent.setup();
     await show(conversation([], [thread()]));
-    await user.click(within(detailsFor("auth/login.ts:15")).getByRole("button", { name: "Resolve" }));
+    await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Resolve" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
         "Couldn't change that. GitHub refused.",
@@ -278,11 +281,15 @@ describe("a review thread", () => {
   });
 
   it("keeps its open state when the person toggles the thread", async () => {
+    const user = userEvent.setup();
     await show(conversation([], [thread()]));
-    const details = detailsFor("auth/login.ts:15");
-    details.setAttribute("open", "");
-    fireEvent(details, new Event("toggle"));
-    expect(details).toHaveAttribute("open");
+    const container = threadFor("auth/login.ts:15");
+    const trigger = container.querySelector<HTMLButtonElement>(".native-disclosure-trigger")!;
+    expect(container).toHaveAttribute("data-open", "true");
+    await user.click(trigger);
+    expect(container).toHaveAttribute("data-open", "false");
+    await user.click(trigger);
+    expect(container).toHaveAttribute("data-open", "true");
   });
 });
 

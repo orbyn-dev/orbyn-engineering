@@ -58,7 +58,7 @@ const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(0))
 
 describe("a row's details cells", () => {
   it("fills the cells from the list and the details, with the checks word first", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () =>
       answer({
@@ -89,7 +89,7 @@ describe("a row's details cells", () => {
       pulls: [entry(1, { review_state: "approved" }), entry(2, { review_state: "changes_requested" }), entry(3, { review_state: "changes_requested", author: "me" })],
       failed: [],
     });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     const reviewers = { requested_reviewers: [{ name: "riley", kind: "user" }], comment_count: 0, viewer_review_state: "none" };
     await act(async () => answer({ details: [details(1, reviewers), details(2, reviewers), details(3, reviewers)], paused: [] }));
@@ -98,7 +98,7 @@ describe("a row's details cells", () => {
   });
 
   it("pr-row-pending: shows nothing for 400 ms from the request, then quiet bars that are replaced by the values", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     expect(row().querySelectorAll(".pull-pending")).toHaveLength(0);
     act(() => void vi.advanceTimersByTime(MOTION.wait));
@@ -110,7 +110,7 @@ describe("a row's details cells", () => {
   });
 
   it("pr-row-pending-failed: shows an en dash with the reason, and the header offers Retry, when details cannot load", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => refuse());
     expect(within(row()).getAllByText("—")).toHaveLength(3);
@@ -122,7 +122,7 @@ describe("a row's details cells", () => {
   });
 
   it("says the rate limit paused comment counts instead of showing a count", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1, { requested_reviewers: [], viewer_review_state: "none" })], paused: ["comment_count"] }));
     expect(within(row()).getByText("Comment counts are paused until GitHub’s rate limit resets", { selector: "[role=tooltip]" })).toBeInTheDocument();
@@ -130,7 +130,7 @@ describe("a row's details cells", () => {
 
   it("names the forge when it does not provide a field", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { url: "https://gitlab.com/o/r/-/merge_requests/1", checks: undefined })], failed: [] });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1)], paused: [] }));
     const tips = within(row()).getAllByRole("tooltip", { hidden: true }).map((tip) => tip.textContent);
@@ -141,7 +141,7 @@ describe("a row's details cells", () => {
 describe("a filter that needs details", () => {
   /** Reviews are asked, so Needs my review is offered; then the Closed list brings rows without details. */
   const chooseThenSwitchList = async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -172,7 +172,7 @@ describe("a filter that needs details", () => {
   });
 
   it("keeps rows whose details are missing when a filter needs details", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -185,7 +185,7 @@ describe("a filter that needs details", () => {
   });
 
   it("pr-tb-filter-rate-limited: when the rate limit pauses reviewers, shows every row, a neutral banner without Retry and a paused chip, then asks again at the reset", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -205,7 +205,7 @@ describe("a filter that needs details", () => {
   });
 
   const limitedList = async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -243,7 +243,7 @@ describe("a filter that needs details", () => {
   });
 
   it("says they resume soon when the service gives no time", async () => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -259,7 +259,7 @@ describe("a filter that needs details", () => {
 describe("details in chunks", () => {
   it("asks for at most 100 rows a request", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: Array.from({ length: 230 }, (_, at) => entry(at + 1)), failed: [] });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     expect(vi.mocked(pullsApi.details).mock.calls.map(([body]) => body.pulls.length)).toEqual([100, 100, 30]);
   });
@@ -272,7 +272,7 @@ describe("one details chunk failing", () => {
       if (body.pulls.length === 50) throw new Error("no");
       return { details: body.pulls.map((one) => details(Number(one.number), { requested_reviewers: [], comment_count: 5, viewer_review_state: "none" })), paused: [] };
     });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     const rows = document.querySelectorAll(".pull-rows > li");
     expect(rows[0]!.querySelector(".pull-count")).not.toBeNull();
@@ -283,7 +283,7 @@ describe("one details chunk failing", () => {
   it("offers Merge on a row only when it is Ready to merge, and not while offline", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" }), entry(2, { review_state: "changes_requested" })], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, { mergeable: "mergeable" })], paused: [] });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(screen.getAllByRole("button", { name: /^Merge #/ }).map((one) => one.getAttribute("aria-label"))).toEqual(["Merge #1"]);
   });
@@ -291,7 +291,7 @@ describe("one details chunk failing", () => {
   it("pr-row-actions-hover: draws a row's actions as text buttons: Merge only on a Ready to merge row, then Close", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, { mergeable: "mergeable" })], paused: [] });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     const actions = within(row()).getByRole("button", { name: "Merge #1" }).parentElement!;
     expect([...actions.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Merge", "Close"]);
@@ -301,7 +301,7 @@ describe("one details chunk failing", () => {
   it("pr-row-actions-hover: adds a small bar with Close and Clear once rows are selected", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1), entry(2)], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [], paused: [] });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     expect(screen.queryByText(/selected$/)).toBeNull();
     for (const box of screen.getAllByRole("checkbox", { name: /^Select #/ })) fireEvent.click(box);
@@ -319,7 +319,7 @@ describe("one details chunk failing", () => {
       .mockResolvedValueOnce({ details: [details(1, full)], paused: [] })
       .mockResolvedValueOnce({ details: [details(1)], paused: ["requested_reviewers", "comment_count"], resume_at: new Date(Date.now() + 600_000).toISOString() })
       .mockResolvedValue({ details: [details(1, { ...full, comment_count: 6 })], paused: [] });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     expect(row().querySelector(".pull-count")).toHaveTextContent("5");
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -333,7 +333,7 @@ describe("one details chunk failing", () => {
       details: body.pulls.map((one) => details(Number(one.number), { mergeable: Number(one.number) === 1 ? "conflicting" : "mergeable" })),
       paused: [],
     }));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect([...document.querySelectorAll(".pull-state-word")].map((one) => one.textContent)).toEqual(["Conflicts", "Ready to merge"]);
     expect(screen.getAllByRole("button", { name: /^Merge #/ }).map((one) => one.getAttribute("aria-label"))).toEqual(["Merge #2"]);
@@ -343,7 +343,7 @@ describe("one details chunk failing", () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
     let land: (value: { details: ReturnType<typeof details>[]; paused: [] }) => void = () => undefined;
     vi.mocked(pullsApi.details).mockImplementation(() => new Promise((resolve) => { land = resolve as typeof land; }));
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(row()).toBeInTheDocument();
     expect(document.querySelector(".pull-state-word")).toHaveTextContent("Checking merge status");
@@ -359,7 +359,7 @@ describe("one details chunk failing", () => {
   it("reports unavailable when the forge does not establish mergeability", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, {})], paused: [] });
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(document.querySelector(".pull-state-word")).toHaveTextContent("Status unavailable");
     expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
@@ -369,7 +369,7 @@ describe("one details chunk failing", () => {
 describe("the phone row's checks line", () => {
   const line = () => document.querySelector(".pull-rows > li .pull-phone-line") as HTMLElement | null;
   const settleDetails = async (value: Record<string, unknown>) => {
-    render(<PullsPage />);
+    render(<PullsPage initialView="table" />);
     await settle();
     await act(async () => answer({ details: [details(1, value)], paused: [] }));
     await settle();
@@ -420,7 +420,7 @@ it("keeps a review request beside a failed check and only reads that check on ex
   vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, {
     requested_reviewers: [{ name: "me", kind: "user" }], viewer_review_state: "none", approval_count: 2,
   })], paused: [] });
-  render(<PullsPage />);
+  render(<PullsPage initialView="table" />);
   await settle();
   expect(checks).not.toHaveBeenCalled();
   expect(within(row()).getByText("Review requested")).toBeInTheDocument();

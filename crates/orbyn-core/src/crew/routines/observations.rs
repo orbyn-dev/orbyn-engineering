@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::util::unix_now;
 
 impl Core {
-    pub(in crate::crew) fn route_observation(
+    pub(crate) fn route_observation(
         &self,
         event: &AlwaysOnObservation,
         paths: &[String],

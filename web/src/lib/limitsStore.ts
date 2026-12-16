@@ -68,6 +68,16 @@ export function limitsAnsweredAt(key: string): number | null {
   return entries.get(key)?.at ?? null;
 }
 
+/**
+ * Passive cache reader: returns the last cached limits value for `key` (or `null` if none),
+ * without triggering any network fetch or touching backoff state.
+ */
+export function readCachedLimits<T>(key = "overview"): T | null {
+  const entry = entries.get(key);
+  if (!entry || entry.data === undefined) return null;
+  return entry.data as T;
+}
+
 /** Drops what is remembered for one key, so the next read goes out (for a read made outside the store). */
 export function forgetLimits(key: string) {
   entries.delete(key);

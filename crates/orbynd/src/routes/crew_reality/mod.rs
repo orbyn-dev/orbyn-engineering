@@ -47,12 +47,15 @@ async fn start_run(
 
 async fn evaluate_candidate(
     State(state): State<AppState>,
-    Path((project, run_id)): Path<(String, String)>,
-    ApiJson(input): ApiJson<wire::RecordCandidateEvaluationRequest>,
+    Path((project, _)): Path<(String, String)>,
+    ApiJson(_): ApiJson<wire::RecordCandidateEvaluationRequest>,
 ) -> ApiResult<Json<wire::CrewRealityRun>> {
-    Ok(Json(state.core.record_candidate_evaluation(
-        &project, &run_id, input, "person",
-    )?))
+    // A person key authorizes a request, not the truth of its measurements.
+    state.core.crew_reality_project(&project)?;
+    Err(orbyn_core::CoreError::Invalid(
+        "Caller-supplied scores cannot verify candidates. Use a measured comparison.".into(),
+    )
+    .into())
 }
 
 async fn cancel_run(

@@ -1,8 +1,9 @@
-import { Loader2, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { Fragment, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { issuesApi, useTrackers } from "../api";
 import { TRACKER_ADDRESS, TRACKER_NAMES, type TrackerKind, type TrackerRow, type TrackerStatus } from "../contract";
 import { hostFor, knownTrackers, reasonOf, trackerDetail, trackerLine, trackerMark, trackerStatus } from "../model/model";
@@ -18,17 +19,17 @@ import "./trackers.css";
  */
 
 const ADDRESS = new Map(Object.entries(TRACKER_ADDRESS));
-const CHIPS = new Map<TrackerStatus, { label: string; tone: "ok" | "err" | "plain" }>([
-  ["signed_in", { label: "Signed in", tone: "ok" }],
-  ["saved", { label: "Saved", tone: "ok" }],
-  ["attention", { label: "Needs attention", tone: "err" }],
-  ["not_connected", { label: "Not connected", tone: "plain" }],
+const CHIPS = new Map<TrackerStatus, { label: string; tone: StatusPillTone }>([
+  ["signed_in", { label: "Signed in", tone: "done" }],
+  ["saved", { label: "Saved", tone: "done" }],
+  ["attention", { label: "Needs attention", tone: "failed" }],
+  ["not_connected", { label: "Not connected", tone: "idle" }],
 ]);
-const chipOf = (status: TrackerStatus) => CHIPS.get(status) ?? { label: "Unknown", tone: "plain" as const };
+const chipOf = (status: TrackerStatus) => CHIPS.get(status) ?? { label: "Unknown", tone: "idle" as const };
 
 export function StatusChip({ status }: { status: TrackerStatus }) {
   const chip = chipOf(status);
-  return <span className={chip.tone === "plain" ? "set-pill dot" : `set-pill ${chip.tone} dot`}>{chip.label}</span>;
+  return <StatusPill tone={chip.tone} label={chip.label} />;
 }
 
 /** The one hidden field, the address where the tracker needs one, and two buttons. The token is read once, on Save, and emptied at that moment. */
@@ -162,7 +163,7 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
       <div role="row" className="set-tr trk-row" data-tracker={row.tracker}>
         <span role="cell"><span className="set-mark">{trackerMark(row.tracker)}</span></span>
         <span role="cell"><span className="name">{name}</span><br /><span className="sub">{trackerLine(row)}</span></span>
-        <span role="cell" className="trk-chip">{busy === "saving" ? <span className="set-pill info"><Loader2 size={11} className="spin" aria-hidden />Saving</span> : <StatusChip status={status} />}</span>
+        <span role="cell" className="trk-chip">{busy === "saving" ? <StatusPill tone="working" label="Saving" /> : <StatusChip status={status} />}</span>
         <span role="cell" className="trk-acts">
           {idle && needsToken && status === "not_connected" ? <Button small onClick={() => setStep("enter")}>Add token…</Button> : null}
           {idle && status === "attention" ? <Button small tone="quiet" onClick={retry}>Retry</Button> : null}
@@ -191,7 +192,7 @@ export function IssueTrackersSettings({ projectId = null }: { projectId?: string
   return (
     <section aria-labelledby="trk-head">
       {trackers.filter((row) => trackerStatus(row) === "attention").map((row) => <TrackerBanner key={row.tracker} row={row} refresh={refresh} />)}
-      <div className="set-grp" id="trk-head">Issue trackers <span className="set-pill">Beta</span></div>
+      <div className="set-grp" id="trk-head">Issue trackers <StatusPill tone="preview" label="Beta" /></div>
       <p className="setting-line-desc">GitHub uses gh; other tracker tokens are saved in your keychain and never shown again.</p>
       <div className="set-tbl trk-table" role="table" aria-label="Issue trackers">
         {trackers.map((row) => (

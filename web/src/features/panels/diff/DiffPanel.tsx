@@ -46,15 +46,16 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const [source, setSource] = useState<DiffSource>(resume?.source ?? "worktree");
   const [viewMode, setViewMode] = useState<DiffViewMode>("line");
   const [semRefresh, setSemRefresh] = useState(0);
+  // Where the turn or commit picker is open, under the header.
+  const [pickerAt, setPickerAt] = useState<{ x: number; y: number } | null>(null);
+  const turnPickerOpen = source === "turn" && pickerAt !== null;
   const {
     repoId, projectId, thread, turns, pickedRun, setPickedRun, latestRun, totals,
     pairBranches, canCreate, commits, picked, setPicked, sha, pickedBase, setPickedBase,
     base, scope, origin, diff, branchAhead,
-  } = useDiffData({ threadId, version, source, setSource, resume, threadRepos, choice });
+  } = useDiffData({ threadId, version, source, setSource, resume, threadRepos, choice, turnPickerOpen });
   const { reload } = diff;
 
-  // Where the turn or commit picker is open, under the header.
-  const [pickerAt, setPickerAt] = useState<{ x: number; y: number } | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [creating, setCreating] = useState(false);
   // The repository the pull request dialog opened for. Held until it closes, so a repository read that fails while it is

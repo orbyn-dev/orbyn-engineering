@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it } from "vitest";
 import { historyOf, maskSecrets, recordCommand, recordExitCode, searchHistory, suggestion, type HistoryEntry } from "./history";
 

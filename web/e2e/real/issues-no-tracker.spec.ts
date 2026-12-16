@@ -1,14 +1,15 @@
 import { expect, test } from "@playwright/test";
+import type { TrackerRow } from "../../src/generated/TrackerRow";
 import { startProject } from "./service";
 
 /**
- * F68: the Issues page when the service has no tracker to read, in a real browser against a real `orbynd`. No stand-in `gh` is on
- * the service's PATH and nothing is mocked in the browser. Two states the page draws before any list exists:
+ * F68: the Issues page when the service has no tracker to read, in a real browser against a real `orbynd`. Only GitHub CLI discovery
+ * is normalized when the runner has `gh` installed. Two states the page draws before any list exists:
  *
  * - The Issues flag is off (`ORBYN_ISSUES=0`): `GET /api/issues/trackers` answers 404, the client reads that as "this service
  *   reports no issues", and the page says `Issues are not available` with the sentence `This service does not report issues.`
  *   It draws no list, no tabs, no New issue control and no error toast, and sends no other issues read.
- * - The flag is on and no tracker is connected (no `gh` sign-in on this machine and no token): the page draws `Connect a tracker`
+ * - The flag is on and no tracker is connected (no `gh` installation and no token): the page draws `Connect a tracker`
  *   with the five trackers, each not connected with a Connect button that only goes to Settings > Source control.
  *
  * Not covered: a connected tracker whose list cannot be read (issues-states.spec.ts), and a tracker that needs a real account.
@@ -58,6 +59,20 @@ test("with the flag on and no tracker connected the page offers the five tracker
   const { service } = await startProject({ issues: true });
   try {
     await page.setViewportSize(WINDOW);
+    // The service treats a gh executable on PATH as connected, even without credentials.
+    // Preserve the real service's response on machines without gh and every token-backed tracker.
+    await page.route("**/api/issues/trackers", async (route) => {
+      const response = await route.fetch();
+      const rows = await response.json() as TrackerRow[];
+      const github = rows.find((row) => row.tracker === "github");
+      if (github?.connected) {
+        github.connected = false;
+        github.detail = "gh is not installed";
+        await route.fulfill({ response, json: rows });
+      } else {
+        await route.fulfill({ response });
+      }
+    });
     const READ_ONLY_POSTS = new Set(["/api/settings/preferences/query", "/api/settings/project-scopes"]);
     const writes: string[] = [];
     page.on("request", (request) => {

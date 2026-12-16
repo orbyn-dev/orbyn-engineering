@@ -1,6 +1,6 @@
 //! Muse Code on the engine host: the known engine, the family that is always there,
-//! and the two modes it may run. No real `muse` exists here, so this checks the wiring
-//! rather than a model turn.
+//! and the modes and capabilities it offers. No real `muse` exists here, so this checks
+//! the wiring rather than a model turn.
 
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use orbyn_contracts::PermissionMode;
 use crate::agents::driver::EngineDriver;
 use crate::agents::driver::acp::AcpDriver;
 use crate::agents::driver::host::delta::DeltaMapper;
-use crate::agents::driver::host::{HostConfig, HostHub};
+use crate::agents::driver::host::{HostConfig, HostHub, muse_opencode};
 use crate::agents::engines::known::known_engine;
 use crate::agents::permission_modes::{effective, offered};
 
@@ -18,7 +18,7 @@ fn inner(known: &'static crate::agents::engines::known::KnownEngine) -> Arc<dyn 
 }
 
 #[test]
-fn muse_is_a_known_host_engine_with_supervised_and_full_access_only() {
+fn muse_is_a_known_host_engine_with_supervised_auto_and_full_access() {
     let known = known_engine("muse").expect("muse is a known engine");
     assert_eq!(known.programs, ["muse"]);
     assert!(known.args.is_empty(), "the host family runs `muse serve`");
@@ -29,13 +29,25 @@ fn muse_is_a_known_host_engine_with_supervised_and_full_access_only() {
     );
     assert_eq!(
         offered(known.id),
-        [PermissionMode::Supervised, PermissionMode::FullAccess]
+        [
+            PermissionMode::Supervised,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ]
     );
     assert_eq!(
         effective(&offered(known.id), PermissionMode::AutoEdits),
         PermissionMode::Supervised,
         "a saved Auto edits never starts as one"
     );
+    assert_eq!(
+        effective(&offered(known.id), PermissionMode::Auto),
+        PermissionMode::Auto
+    );
+    assert!(muse_opencode::supports_attachments("muse"));
+    assert!(muse_opencode::supports_attachments("pi"));
+    assert!(!muse_opencode::supports_attachments("claude"));
+
     let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
     let hub = HostHub::new(&config);
     assert!(hub.knows("muse"), "Muse needs no flag");
@@ -48,7 +60,13 @@ fn muse_is_a_known_host_engine_with_supervised_and_full_access_only() {
     let capabilities = hosted.descriptor().capabilities;
     assert_eq!(
         capabilities.permission_modes,
-        [PermissionMode::Supervised, PermissionMode::FullAccess]
+        [
+            PermissionMode::Supervised,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ]
     );
     assert!(capabilities.approvals && capabilities.managed);
+    assert!(hosted.supports_one_shot());
+    assert!(hosted.supports_writing());
 }

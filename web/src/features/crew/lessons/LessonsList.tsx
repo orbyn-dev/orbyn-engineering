@@ -264,9 +264,6 @@ function Ready({
         ) : (
           <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>
             <b>Nothing learned yet</b>
-            <Button tone="primary" onClick={add}>
-              Add a lesson
-            </Button>
           </div>
         )
       ) : (

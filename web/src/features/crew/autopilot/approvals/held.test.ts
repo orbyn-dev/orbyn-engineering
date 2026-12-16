@@ -71,7 +71,7 @@ describe("presence guards", () => {
     const waiting = afterKeyboardRelease(gesture({ detail: 0 })).then(() => {
       enterDone = true;
     });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
     expect(enterDone).toBe(false);
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter" }));
     await waiting;

@@ -411,7 +411,7 @@ describe("one pull request as a page", () => {
     await flush();
     // The page's menu chose the method, so the dialog only says which.
     expect(screen.getByText("Rebase and merge #142 into main.")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Merge method" })).toBeNull();
+    expect(screen.queryByLabelText("Merge method")).toBeNull();
   });
 
   it("waits for the project's merge method before the page dialog opens", async () => {
@@ -927,7 +927,7 @@ describe("the Run tab", () => {
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("proof-none: renders nothing when Crew Preview is off, and renders No proof from Crew on Summary when run-link returns 404", async () => {
+  it("proof-none: keeps Summary clear when Crew is off or a pull has no linked run", async () => {
     await show(detail());
     expect(screen.queryByRole("heading", { name: "Proof from Crew" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "No proof from Crew" })).toBeNull();
@@ -936,10 +936,7 @@ describe("the Run tab", () => {
     cleanup();
     useConnection.setState({ crewPreview: true });
     await show(detail());
-    expect(screen.getByRole("heading", { name: "No proof from Crew" })).toBeInTheDocument();
-    expect(
-      screen.getByText("This pull request wasn't made by a crew, so there is nothing to verify here. You can still run Crew's checks on it."),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "No proof from Crew" })).toBeNull();
   });
 });
 

@@ -24,6 +24,9 @@ it("draws the 64 px splash mark only after the wait, with the label read at once
   expect(container.querySelector("svg.logo")).toBeNull();
   act(() => vi.advanceTimersByTime(MOTION.wait));
   expect(container.querySelector("svg.logo")).toHaveAttribute("data-logo", "64");
+  expect(screen.getByRole("status")).toHaveClass("sr-only");
+  act(() => vi.advanceTimersByTime(2000 - MOTION.wait));
+  expect(screen.getByRole("status")).toHaveClass("launch-stage");
 });
 
 it("thread-empty: a thread that is loading draws four still bars after the wait, and one that failed to load says what failed with the service's words and Retry", () => {

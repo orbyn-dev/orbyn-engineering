@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openPanelTab, send, settled, startProject } from "./service";
+import { send, settled, startProject } from "./service";
 
 async function fixture() {
   const { service } = await startProject({ scenes: true });
@@ -32,6 +32,12 @@ async function conversation(page: Page, f: Awaited<ReturnType<typeof fixture>>) 
   await expect(page.getByRole("button", { name: "repository path", exact: true })).toBeVisible();
 }
 
+const code = (page: Page) => page.getByRole("region", { name: "Code workspace" });
+async function returnToChat(page: Page) {
+  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(code(page)).toBeHidden();
+}
+
 test("subfolder file links stay local while repository-wide patches remain visible", async ({ page }) => {
   const f = await fixture();
   try {
@@ -42,12 +48,15 @@ test("subfolder file links stay local while repository-wide patches remain visib
     });
     await conversation(page, f);
     await page.getByRole("button", { name: "repository path", exact: true }).click();
-    await expect(page.locator(".ed-ta")).toHaveValue(/child-diff-new/);
-    await expect(page.locator(".ed-ta")).not.toHaveValue(/literal-duplicate-must-not-open/);
+    await expect(code(page).getByRole("textbox", { name: "kept.txt" })).toContainText("child-diff-new");
+    await expect(code(page).getByRole("textbox", { name: "kept.txt" })).not.toContainText("literal-duplicate-must-not-open");
     expect(reads).toContain("kept.txt");
     expect(reads).not.toContain("packages/web/kept.txt");
-    await page.getByRole("button", { name: "sibling path", exact: true }).click();
-    await expect(page.getByText("That path is outside this checkout.", { exact: true })).toBeVisible();
+    await returnToChat(page);
+    // Traversal links stay plain text, so neither Code nor the browser can follow them.
+    await expect(page.locator(".transcript")).toContainText("sibling path");
+    await expect(page.getByRole("button", { name: "sibling path", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "sibling path", exact: true })).toHaveCount(0);
     expect(reads.some((path) => path.includes("README.md"))).toBe(false);
     await page.getByRole("button", { name: "View diff", exact: true }).click();
     // One file shows at a time: both are in the list, and the other opens from it.
@@ -82,23 +91,24 @@ test("new file clicks and route changes cancel older subfolder lookups", async (
     await page.getByRole("button", { name: "repository path", exact: true }).click();
     await expect.poll(() => releases.length).toBeGreaterThan(0);
     await page.getByRole("button", { name: "other local path", exact: true }).click();
-    await expect(page.locator(".ed-ta")).toHaveValue(/newest-file-only/);
+    await expect(code(page).getByRole("textbox", { name: "other.txt" })).toContainText("newest-file-only");
     for (const release of releases.splice(0)) release();
     await expect.poll(() => pending).toBe(0);
-    await expect(page.locator(".ed-ta")).not.toHaveValue(/child-diff-new/);
+    await expect(code(page).getByRole("tab", { name: "other.txt" })).toHaveAttribute("aria-selected", "true");
+    await expect(code(page).getByRole("tab", { name: "kept.txt" })).toHaveCount(0);
+    await returnToChat(page);
     await page.getByRole("button", { name: "repository path", exact: true }).click();
     await expect.poll(() => releases.length).toBeGreaterThan(0);
-    await page.getByRole("button", { name: "Close side panel", exact: true }).click();
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     for (const release of releases.splice(0)) release();
     await expect.poll(() => pending).toBe(0);
     await expect(page).toHaveURL(/#\/settings/);
     await page.goBack();
     await expect(page.getByRole("heading", { name: "Subfolder browser", exact: true })).toBeVisible();
-    // The file tab opened by the link is remembered with the thread, and reads the file afresh.
-    await openPanelTab(page);
-    // Its lookups are held by the route above and released with the others on the way out.
-    await expect(page.getByRole("tab", { name: "kept.txt", exact: true })).toBeVisible();
+    await expect(code(page)).toHaveCount(0);
+    await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "Code", exact: true }).click();
+    await expect(code(page).getByRole("tab", { name: "other.txt" })).toHaveAttribute("aria-selected", "true");
+    await expect(code(page).getByRole("tab", { name: "kept.txt" })).toHaveCount(0);
   } finally {
     for (const release of releases.splice(0)) release();
     await f.service.stop();
@@ -120,8 +130,7 @@ test("a moved thread rejects a file-link lookup captured at its old cwd", async 
     await page.setViewportSize({ width: 1500, height: 900 });
     await page.goto(`${f.service.page}#/threads/${f.thread.id}`);
     await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
-    // The explorer shows nothing for a subfolder project (the service refuses a worktree list that does not hold the project's
-    // own folder), so the file opens from the palette, as a file tab.
+    // Exercise links inside a file tab separately from source links in Chat.
     await page.keyboard.press("ControlOrMeta+p");
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await palette.getByRole("combobox", { name: "Search" }).fill("links.md");

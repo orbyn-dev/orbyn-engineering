@@ -6,15 +6,18 @@ import { useUi } from "../../product/state/ui";
 import { useSteerMarks, withSteerMarks } from "../../product/state/steerMarks";
 import { Button } from "../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
+import { ChatSourceLinks } from "./messages/ChatSourceLinks";
+import { ApprovalQueue } from "./prompts/ApprovalQueue";
 import { TimelineRow } from "./timeline/items";
 import { PlanCorrectionProvider } from "./plan-review/PlanCorrectionAction";
 import { TurnSkills, useTurnSkills } from "./messages/TurnSkills";
 import { TimelineThread } from "./timeline/timelineThread";
 import { Minimap, type MinimapItem } from "./view/Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
-import { rowOfItems, rowWhere } from "./view/threadSearch";
+import { createTranscriptRows } from "./timeline/transcriptRows";
+import { rowWhere } from "./view/threadSearch";
 import { liveRunTools } from "../../product/timeline/liveRunTools";
-import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
+import { entryForMessage, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
 import { registerTranscript } from "./timeline/transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
@@ -25,7 +28,7 @@ import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
 import { useAnnounce } from "./timeline/useAnnounce";
 import { useHeldRows } from "./timeline/useHeldRows";
-import { useRowWindow, type Anchor } from "./timeline/useRowWindow";
+import { NEAR_BOTTOM, useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
 function entryHasTool(entry: TimelineEntry): boolean {
   if (entry.kind === "work") return entry.items.some((item) => item.kind === "tool");
@@ -35,7 +38,6 @@ function entryHasTool(entry: TimelineEntry): boolean {
 
 /** Farther than this many viewports from the end, a scroll has left it, whatever was last seen. */
 const FAR_FROM_END = 2;
-const NEAR_BOTTOM = 80;
 const NO_RUNS = {};
 const NO_ITEMS: readonly ThreadItem[] = [];
 const NO_PROMPTS: readonly LocalPrompt[] = [];
@@ -45,10 +47,7 @@ const REVEAL_MS = 2000;
 const scrollMemory = new Map<string, Anchor>();
 const Row = memo(TimelineRow);
 
-const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
-const indexByKeyCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
-const entryKeysCache = new WeakMap<readonly TimelineEntry[], string[]>();
-
+const turnPromptsCache = new WeakMap<ReadonlyMap<string, number>, MinimapItem[]>();
 export { isCrewWakePrompt };
 
 function isOmittedInternalPrompt(item: ThreadItem): boolean {
@@ -59,8 +58,9 @@ function isOmittedInternalPrompt(item: ThreadItem): boolean {
   );
 }
 
-function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
-  const cached = turnPromptsCache.get(items);
+// The row index survives only a pure assistant-tail edit. Prompt text, failures and decisions stay unchanged.
+function cachedTurnPrompts(items: readonly ThreadItem[], index: ReadonlyMap<string, number>): MinimapItem[] {
+  const cached = turnPromptsCache.get(index);
   if (cached) return cached;
   const out: MinimapItem[] = [];
   for (const item of items) {
@@ -73,25 +73,8 @@ function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
       out.push({ key: item.key, text: item.approval.summary, kind: "ask" });
     }
   }
-  turnPromptsCache.set(items, out);
+  turnPromptsCache.set(index, out);
   return out;
-}
-
-function cachedIndexByKey(entries: readonly TimelineEntry[]): Map<string, number> {
-  const cached = indexByKeyCache.get(entries);
-  if (cached) return cached;
-  const map = new Map<string, number>();
-  for (let at = 0; at < entries.length; at++) map.set(entries[at]!.key, at);
-  indexByKeyCache.set(entries, map);
-  return map;
-}
-
-function cachedEntryKeys(entries: readonly TimelineEntry[]): string[] {
-  const cached = entryKeysCache.get(entries);
-  if (cached) return cached;
-  const keys = entries.map((entry) => entry.key);
-  entryKeysCache.set(entries, keys);
-  return keys;
 }
 
 /** Shows accepted prompts the log hasn't echoed, at the start of their run. Bare `/compact` prompts are omitted. */
@@ -129,6 +112,7 @@ export function Transcript({
   threadId,
   active,
   activeRunId,
+  statusInFooter,
   header,
   footer,
   readUpTo,
@@ -138,7 +122,8 @@ export function Transcript({
   activeRunId?: string | null;
   /** Rows after this time are new to you, and a line marks where they start. */
   readUpTo?: string | null;
-  /** The run status line, which sits at the end of the conversation. */
+  /** Main Chat draws the run at the live edge. Side chats retain the inline row. */
+  statusInFooter?: boolean;
   /** Pinned at the top of the column while the transcript scrolls. */
   header?: ReactNode;
   footer?: ReactNode;
@@ -150,14 +135,22 @@ export function Transcript({
   const steerMarks = useSteerMarks((state) => state.marks[threadId]);
   const thread = useWorkspace((state) => state.threads[threadId]);
   const engine = useWorkspace((state) => (thread ? engineById(state.engines.data, thread.engine) : null));
+  const logItems = log?.items ?? NO_ITEMS;
+  const logRuns = log?.runs ?? NO_RUNS;
+  const localItems = useMemo(
+    () => withLocalPrompts(logItems, prompts ?? NO_PROMPTS),
+    [logItems, prompts],
+  );
   const items = useMemo(
-    () => withSteerMarks(withLocalPrompts(log?.items ?? NO_ITEMS, prompts ?? NO_PROMPTS), steerMarks ?? NO_MARKS),
-    [log, prompts, steerMarks],
+    () => withSteerMarks(localItems, steerMarks ?? NO_MARKS),
+    [localItems, steerMarks],
   );
 
-  const entries = useMemo(
-    () => arrangeTimeline(items, log?.runs ?? NO_RUNS, activeRunId ?? null),
-    [items, log?.runs, activeRunId],
+  const [buildRows] = useState(createTranscriptRows);
+  const hideWorking = Boolean(statusInFooter || thread?.active_run?.state === "awaiting_approval");
+  const { entries, indexes: { indexByKey, entryKeys, rowOfItem } } = useMemo(
+    () => buildRows(items, logRuns, activeRunId ?? null, hideWorking),
+    [buildRows, items, logRuns, activeRunId, hideWorking],
   );
   const skillsByRow = useTurnSkills(threadId, stream?.status === "failed" ? undefined : log?.skillEvents ?? log?.events, entries);
   const firstToolEntryKey = useMemo(() => {
@@ -169,12 +162,12 @@ export function Transcript({
   const run = thread?.id === threadId ? thread.active_run : null;
   const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
     [active, activeRunId, log, run, threadId]);
-  const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
+  const turnPrompts = cachedTurnPrompts(items, indexByKey);
 
   const [arrivedAt] = useState(() => new Date().toISOString());
   const spoken = useAnnounce(items, arrivedAt);
   const newKey = useMemo(() => firstUnread(items, readUpTo ?? null, arrivedAt), [items, readUpTo, arrivedAt]);
-  const newAt = newKey ? entryIndexOf(entries, newKey) : -1;
+  const newAt = newKey ? rowOfItem.get(newKey) ?? -1 : -1;
 
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -187,9 +180,6 @@ export function Transcript({
   }, []);
   const unpin = useCallback(() => setPinned(false), [setPinned]);
 
-  const indexByKey = useMemo(() => cachedIndexByKey(entries), [entries]);
-  const entryKeys = useMemo(() => cachedEntryKeys(entries), [entries]);
-  const rowOfItem = useMemo(() => rowOfItems(entries), [entries]);
   const held = useHeldRows(scroller, indexByKey, entryKeys);
   const win = useRowWindow({ threadId, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
   const { scrollToIndex, offsetOfRow, onScroll: windowScrolled } = win;
@@ -244,6 +234,20 @@ export function Transcript({
     if (pinned.current) stickToEnd();
   }, [items, following, stickToEnd]);
 
+  // Only the first block of a newly arrived reply enters. Neither history remounts
+  // nor token updates should animate. Skip arrivals while the reader is upthread.
+  const seenReply = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const latest = items[items.length - 1];
+    if (!activeRunId || latest?.kind !== "message" || latest.role !== "assistant"
+      || latest.runId !== activeRunId || latest.ts <= arrivedAt || !latest.text || seenReply.current === activeRunId) return;
+    seenReply.current = activeRunId;
+    if (!pinned.current || document.visibilityState !== "visible") return;
+    const replies = inner.current?.querySelectorAll<HTMLElement>(".item-message .msg-assistant");
+    const reply = replies?.item(replies.length - 1);
+    if (reply?.dataset.messageKey === latest.key) reply.setAttribute("data-enter-reply", "");
+  }, [items, activeRunId, arrivedAt]);
+
   const reveal = useUi((state) => (state.messageReveal?.threadId === threadId ? state.messageReveal : null));
   const clearReveal = useUi((state) => state.clearMessageReveal);
   const revealTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -290,7 +294,7 @@ export function Transcript({
     const element = scroller.current;
     if (!element) return;
     setPinned(true);
-    stickToEnd();
+    stickToEnd(true);
   };
 
   const locate = useCallback(
@@ -327,7 +331,7 @@ export function Transcript({
           {header}
           {empty && status === "failed" && stream?.failure ? (
             <ErrorState title="Couldn't load this thread" failure={stream.failure} />
-          ) : empty && (status === "connecting" || status === "reconnecting") ? (
+          ) : empty && active ? null : empty && (status === "connecting" || status === "reconnecting") ? (
             <Loading label="Loading messages" rows={3} />
           ) : empty ? (
             <Empty title="No messages yet">
@@ -335,6 +339,8 @@ export function Transcript({
             </Empty>
           ) : (
             <TimelineThread value={threadId}>
+              <ChatSourceLinks threadId={threadId}>
+              <ApprovalQueue threadId={threadId} items={items}>
               <PlanCorrectionProvider>
               <OpenStateScope value={threadId}>
               {win.segments.map((segment) => {
@@ -362,6 +368,8 @@ export function Transcript({
               })}
               </OpenStateScope>
               </PlanCorrectionProvider>
+              </ApprovalQueue>
+              </ChatSourceLinks>
             </TimelineThread>
           )}
           {footer}

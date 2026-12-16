@@ -708,15 +708,15 @@ async fn a_repo_id_opens_the_named_repositorys_file_in_the_configured_editor() {
     let other = fixture.other.clone();
     let opened_for = |path: &std::path::Path| path.to_str().unwrap().to_owned();
     let wait_for_record = || async {
-        for _ in 0..6000 {
-            if let Ok(seen) = std::fs::read_to_string(&record)
-                && !seen.trim().is_empty()
-            {
-                return seen.trim().to_owned();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        panic!("the editor never ran");
+        support::poll_until(std::time::Duration::from_secs(30), || {
+            let s = std::fs::read_to_string(&record)
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            std::future::ready(s)
+        })
+        .await
+        .expect("the editor never ran")
     };
 
     // The named repository's worktree file, not the primary's file of the same relative name.

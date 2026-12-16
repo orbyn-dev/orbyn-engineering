@@ -4,10 +4,14 @@
 
 #[path = "account/account.rs"]
 pub mod account;
+#[path = "engines/acp_registry/mod.rs"]
+mod acp_registry;
 #[path = "devices/agent_device.rs"]
 mod agent_device;
 #[path = "engines/agent_mcp.rs"]
 mod agent_mcp;
+#[path = "engines/antigravity/mod.rs"]
+mod antigravity;
 #[path = "devices/assets.rs"]
 mod assets;
 #[path = "account/auth.rs"]
@@ -16,14 +20,19 @@ mod auth;
 mod automations;
 #[path = "threads/blocks.rs"]
 mod blocks;
+#[path = "scm/checkout.rs"]
+mod checkout;
 #[path = "threads/checkpoints.rs"]
 mod checkpoints;
 mod classes;
+#[path = "engines/claude_auth.rs"]
+mod claude_auth;
 #[path = "threads/code_mode.rs"]
 mod code_mode;
+#[path = "engines/codex/auth.rs"]
+mod codex_auth;
 #[path = "threads/composer.rs"]
 mod composer;
-#[path = "crew/crew.rs"]
 mod crew;
 #[path = "crew_intel/crew_areas.rs"]
 mod crew_areas;
@@ -60,6 +69,8 @@ mod crew_oracle;
 mod crew_skill_proposals;
 #[path = "crew_tasks/crew_tasks.rs"]
 mod crew_tasks;
+#[path = "engines/cursor_auth.rs"]
+mod cursor_auth;
 #[path = "devices/devices.rs"]
 mod devices;
 #[path = "engines/engine_credentials.rs"]
@@ -75,6 +86,8 @@ mod gate;
 #[path = "account/governance.rs"]
 mod governance;
 mod ide;
+#[path = "engines/instance_secrets.rs"]
+mod instance_secrets;
 #[path = "engines/interactions.rs"]
 mod interactions;
 #[path = "scm/issues.rs"]
@@ -149,6 +162,9 @@ mod account_logging_tests;
 #[cfg(test)]
 #[path = "account/account_tests.rs"]
 mod account_tests;
+#[cfg(test)]
+#[path = "engines/codex/auth_tests.rs"]
+mod codex_auth_tests;
 #[cfg(test)]
 #[path = "crew_ops/crew_add_check_tests.rs"]
 mod crew_add_check_tests;
@@ -310,6 +326,8 @@ pub fn router(state: AppState) -> Router {
         .merge(settings::routes())
         .merge(secrets::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
+        .merge(instance_secrets::routes(state.clone()))
+        .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())
         .merge(workspace::routes())
@@ -325,6 +343,7 @@ pub fn router(state: AppState) -> Router {
         .merge(repos::routes())
         .merge(library::routes())
         .merge(memory::routes())
+        .merge(checkout::routes())
         .merge(explorer::routes())
         .merge(files::routes())
         .merge(raw_files::routes())
@@ -333,8 +352,12 @@ pub fn router(state: AppState) -> Router {
         .merge(source_control::routes())
         .merge(sem::routes())
         .merge(pulls::routes())
-        .merge(usage::routes())
+        .merge(usage::routes(state.clone()))
+        .merge(claude_auth::routes(state.clone()))
+        .merge(acp_registry::routes(state.clone()))
         .merge(engines::routes(state.clone()))
+        .merge(antigravity::routes(state.clone()))
+        .merge(codex_auth::routes(state.clone()))
         .merge(automations::routes())
         .merge(blocks::routes())
         .merge(preview::routes())

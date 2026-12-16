@@ -7,4 +7,4 @@ export type PooledWindow = { label: string, window_minutes: bigint | null, used_
 /**
  * The soonest reset among the engines counted.
  */
-resets_at: string | null, engines: Array<string>, };
+resets_at: string | null, engines: Array<string>, account_count?: number, };

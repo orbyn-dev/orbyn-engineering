@@ -1,9 +1,11 @@
+import { useLayoutWidth } from "../../../lib/useLayout";
+import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
-import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, TriangleAlert, Users } from "lucide-react";
+import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, Users } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, pullsApi } from "../api";
+import { api } from "../api";
 import { compactAge } from "../../../lib/format";
-import { toFailure, useAsync } from "../../../lib/useAsync";
+import { toFailure } from "../../../lib/useAsync";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { navigate, parseRoute, SETTINGS_SECTIONS, useRoute, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
@@ -11,13 +13,13 @@ import { useVisibleProjects, useWorkspace } from "../../../product/state/workspa
 import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { useAccountAvailable } from "../../account";
-import { usePickedRepo, useThreadRepos, TrustOffer } from "../../repos";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { AddProjectPalette } from "./AddProjectPalette";
 import { loadFrecency, rankEntries, recordUse, saveFrecency } from "./paletteRanking";
 import { eligiblePlanThread } from "../../../product/state/planStep";
 import { PlanStepSearch } from "./PlanStepSearch";
 import { usePlanSearch } from "./usePlanSearch";
+import { FilesNote, PullsNote, searchTitle, useCheckoutSearch, useMessageSearch, usePullSearch } from "./parts/paletteSearch";
 import "./quickJump.css";
 
 interface Entry {
@@ -38,6 +40,7 @@ interface Entry {
     | "project-overview"
     | "search-steps"
     | { overview: string }
+    | "toggle-focus"
     | "toggle-theme"
     | "restart-session"
     | "welcome-steps"
@@ -47,138 +50,6 @@ interface Entry {
 
 const title = (section: string) =>
   section.charAt(0).toUpperCase() + section.slice(1);
-
-const searchTitle: Partial<Record<PaletteStart, string>> = {
-  files: "Go to file",
-  search: "Search in project",
-};
-
-/** The thread and repository one file read named, carried with its rows so a row opens where it was found. */
-interface FileScope {
-  threadId: string;
-  repoId: string | undefined;
-}
-
-/**
- * One answer to the file palette: the rows the read found, and the scope that read named. The two travel together, so a row
- * always opens in the repository it was found in. The rows and the chip's repository otherwise change in different renders:
- * the chip reads state that moves at once, while `useAsync` drops its old data in an effect, so one committed render shows
- * rows found in the previous repository against the new one, and a selection landing there would open the wrong file (#1777).
- */
-interface FileFound {
-  hits: Awaited<ReturnType<typeof api.searchFiles>>;
-  scope: FileScope;
-  /** Set when the service refused the read because the repository is not trusted (`409 repo_untrusted`). */
-  refused: ReturnType<typeof toFailure> | null;
-}
-
-const NOTHING_FOUND: FileFound = { hits: [], scope: { threadId: "", repoId: undefined }, refused: null };
-
-/** Files or text in the open thread's checkout, read in the repository the explorer's chip names. */
-function useCheckoutSearch(start: PaletteStart, query: string) {
-  const route = parseRoute(window.location.hash);
-  const threadId = route.name === "thread" ? route.id : null;
-  const content = start === "search";
-  const searching = threadId !== null && searchTitle[start] !== undefined;
-  // A multi-repository thread searches the repository its chip names, the primary until the person picks
-  // another: the read carries that `repo_id`, and absent (an ordinary thread, or the primary) is unchanged.
-  const { repos, settled } = useThreadRepos(threadId ?? "", 0, searching);
-  const repoId = usePickedRepo(threadId ?? "", repos).repoId;
-  // The thread's repository list is read before the search: until it answers the chosen repository is unknown, so a search
-  // now would be the primary's even while the explorer's chip names another, and its files would open in the wrong repository.
-  // A settled, ordinary or failed read searches the primary as before.
-  const ready = !searching || settled;
-  const key = `palette:${start}:${threadId ?? ""}:${ready ? repoId ?? "primary" : "pending"}:${query}`;
-  const found = useAsync<FileFound>(key, async (signal) => {
-    // The scope is captured with the answer, not read again when a row is picked: it is the repository this read named.
-    const scope = { threadId: threadId ?? "", repoId };
-    if (!ready || !threadId || !query.trim() || !searchTitle[start]) return { hits: [], scope, refused: null };
-    try {
-      return { hits: await api.searchFiles(threadId, query.trim(), content, signal, repoId), scope, refused: null };
-    } catch (error) {
-      // The service refuses a read in a repository that is not trusted (`409 repo_untrusted`): the palette says so and offers
-      // the trust prompt instead of drawing an empty list. The refusal belongs to the repository it was asked about, so it
-      // carries that scope too. Every other outcome is the read's own error.
-      const failure = toFailure(error);
-      if (failure.status === 409 && failure.code === "repo_untrusted") return { hits: [], scope, refused: failure };
-      throw error;
-    }
-  });
-  return { found: found.data ?? NOTHING_FOUND, retry: found.reload };
-}
-
-const MESSAGE_SEARCH_MIN = 2;
-const MESSAGE_SEARCH_DELAY_MS = 150;
-
-/**
- * What "Go to file" and "Search in project" say when the service refuses the read because the repository is not trusted
- * (`409 repo_untrusted`): its own message as text, in the palette's own note line, and the shared trust offer a refused file read
- * shows (`TrustOffer`), so the repository can be trusted from here and the search read again. Trusting does not repeat the read;
- * the person's next keystroke, or the offer's own done, reads again.
- */
-function FilesNote({ message, threadId, repoId, onRetry }: { message: string; threadId: string | null; repoId: string | undefined; onRetry(): void }) {
-  return (
-    <div className="palette-note" role="status">
-      <TriangleAlert className="palette-note-icon" size={14} aria-hidden />
-      {threadId && repoId
-        ? <TrustOffer threadId={threadId} repoId={repoId} message={message} onDone={onRetry} />
-        : <span>{message}</span>}
-    </div>
-  );
-}
-
-/** Whole messages across threads. The service decides when a query is long enough. */
-function useMessageSearch(query: string, enabled: boolean) {
-  const needle = query.trim();
-  const hits = useAsync(`palette:messages:${enabled ? needle : ""}`, async (signal) => {
-    if (!enabled || needle.length < MESSAGE_SEARCH_MIN) return [];
-    await new Promise((done) => setTimeout(done, MESSAGE_SEARCH_DELAY_MS));
-    if (signal.aborted) return [];
-    return (await api.searchMessages(needle, signal)).hits;
-  });
-  return hits.data ?? [];
-}
-
-type PullList = Awaited<ReturnType<typeof pullsApi.list>>;
-type PullEntry = PullList["pulls"][number];
-
-/**
- * Open pull requests across projects, read from the list the Pull requests page uses, only once a query is typed.
- * A project whose forge could not be read is named by the service in the list's own `failed` rows rather than by
- * failing the whole answer, so those rows are what mark the group unreadable. Retry is the person's own re-read: the
- * service keeps a list for a while, so it asks for a fresh one instead of the answer it already served.
- */
-function usePullSearch(query: string, enabled: boolean): { pulls: PullEntry[]; status: "idle" | "loading" | "error"; retry(): void } {
-  const on = enabled && query.trim().length >= MESSAGE_SEARCH_MIN;
-  const list = useAsync<PullList>(`palette:pulls:${on ? "on" : "off"}`, async (signal, how) => {
-    if (!on) return { pulls: [], failed: [] };
-    return pullsApi.list("open", "", signal, undefined, how.force);
-  });
-  const unreadable = list.status === "error" || (list.data?.failed ?? []).length > 0;
-  return {
-    pulls: list.data?.pulls ?? [],
-    status: !on ? "idle" : list.status === "loading" ? "loading" : unreadable ? "error" : "idle",
-    retry: list.reloadNow,
-  };
-}
-
-/**
- * What the palette says in the Pull requests group while the list is read or cannot be (palette-prs-loading,
- * palette-prs-unreadable). A partial read can have rows under the group's heading already, so `heading` is false then:
- * the note sits under the one heading those rows drew.
- */
-function PullsNote({ status, heading, onRetry }: { status: "loading" | "error"; heading: boolean; onRetry(): void }) {
-  return (
-    <div>
-      {heading ? <div className="palette-group">Pull requests</div> : null}
-      <div className="palette-note" role="status">
-        {status === "error" ? <TriangleAlert className="palette-note-icon" size={14} aria-hidden /> : null}
-        <span>{status === "loading" ? "Looking for pull requests…" : "Couldn’t read pull requests. Threads and commands still work."}</span>
-        {status === "error" ? <Button small onClick={onRetry}>Retry</Button> : null}
-      </div>
-    </div>
-  );
-}
 
 export function CommandPalette({ start, onClose }: { start: PaletteStart; onClose(): void }) {
   const threads = useWorkspace((state) => state.threads);
@@ -191,6 +62,9 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const projects = useVisibleProjects();
   const [query, setQuery] = useState("");
   const route = useRoute();
+  const layout = useLayoutWidth();
+  const focused = useFocusView((state) => state.active);
+  const focusAllowed = start === "root" && canFocusChat(route.name === "thread" ? threads[route.id] : undefined, layout);
   const connection = useConnectionKind();
   const remote = useConnection((state) => state.remote);
   const projectId = useWorkspace((state) => route.name === "thread" ? eligiblePlanThread(state, route.id) : null);
@@ -205,7 +79,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     dialog.showModal();
     return () => {
       if (dialog.open) dialog.close();
-      if (opener?.isConnected) opener.focus();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 
@@ -217,6 +91,40 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
   const plans = usePlanSearch(start === "root" && !adding && !pickingProject && query.trim().length >= 2);
   const [book, setBook] = useState(() => loadFrecency());
+  const chatIndex = useMemo(() => {
+    if (start !== "root") return { recent: [], workers: new Set<string>() };
+    const names = new Map<string, number>();
+    for (const project of allProjects ?? []) names.set(project.name, (names.get(project.name) ?? 0) + 1);
+    const projectLabels = new Map(allProjects?.map((project) => [
+      project.id, (names.get(project.name) ?? 0) > 1 ? project.name + " · " + project.path : project.name,
+    ]));
+    const workers = new Set<string>();
+    const rows = Object.values(threads).filter((thread) => {
+      if (["side", "subagent", "crew"].includes(thread.lifecycle?.relation ?? "")) {
+        workers.add(thread.id);
+        return false;
+      }
+      return !thread.lifecycle?.archived_at;
+    }).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const repeats = new Set<string>();
+    const seen = new Set<string>();
+    const chats = rows.map((thread) => {
+      const project = thread.scratch ? "No project" : projectLabels.get(thread.project_id) ?? "Project unavailable";
+      const context = [project, thread.worktree?.branch].filter(Boolean).join(" · ");
+      const key = JSON.stringify([thread.title, context]);
+      if (seen.has(key)) repeats.add(key);
+      seen.add(key);
+      return { thread, context, key };
+    });
+    return { workers, recent: chats.map(({ thread, context, key }) => ({
+      key: thread.id, track: true, group: "Chats", label: thread.title,
+      meta: compactAge(thread.updated_at),
+      context: repeats.has(key) ? context + " · " + thread.id.slice(-8) : context,
+      search: context,
+      icon: <MessageSquare size={16} aria-hidden />,
+      route: { name: "thread", id: thread.id } as Route,
+    })) };
+  }, [allProjects, threads, start]);
   const entries = useMemo<Entry[]>(() => {
     if (searchTitle[start]) {
       // Every row carries the repository and thread its read named, so picking one opens it there whatever the chip or the
@@ -237,17 +145,22 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       }));
     }
     const actions: Entry[] = [
-      { key: "theme", group: "Actions", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
-      { key: "new", group: "Actions", label: "New thread", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
-      { key: "new-in", group: "Actions", label: "New thread in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
-      ...(projects?.length ? [{ key: "project-overview", group: "Actions", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
-      ...(canSearch ? [{ key: "search-steps", group: "Actions", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
-      { key: "welcome", group: "Actions", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
-      { key: "welcome-steps", group: "Actions", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
-      { key: "add", group: "Actions", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
+      ...(focusAllowed ? [{
+        key: "focus", group: "Commands", label: focused ? "Exit Focus view" : "Focus view",
+        meta: focused ? "Restore chat panes" : "Hide sidebar and side panel",
+        icon: <MessageSquare size={16} aria-hidden />, route: "toggle-focus" as const,
+      }] : []),
+      { key: "theme", group: "Commands", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
+      { key: "new", group: "Commands", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
+      { key: "new-in", group: "Commands", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
+      ...(projects?.length ? [{ key: "project-overview", group: "Commands", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
+      ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
+      { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
+      { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
+      { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [
-            { key: "restart", group: "Actions", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
+            { key: "restart", group: "Commands", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
           ]
         : []),
       ...(crewPreview
@@ -310,35 +223,19 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         route: { name: "settings", section } as Route,
       })),
     ];
-    const projectNames = new Map(allProjects?.map((project) => [project.id, project.name]));
-    const recent = Object.values(threads)
-      .filter((thread) => !thread.lifecycle?.archived_at)
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-      .map((thread) => {
-        const project = thread.scratch ? "No project" : projectNames.get(thread.project_id) ?? "Project unavailable";
-        const context = [project, thread.worktree?.branch].filter(Boolean).join(" · ");
-        return {
-          key: thread.id,
-          track: true,
-          group: "Threads",
-          label: thread.title,
-          meta: compactAge(thread.updated_at),
-          context,
-          search: context,
-          icon: <MessageSquare size={16} aria-hidden />,
-          route: { name: "thread", id: thread.id } as Route,
-        };
-      });
+    const { recent, workers } = chatIndex;
     const needle = query.trim().toLowerCase();
     const inProjects: Entry[] = (projects ?? []).map((project) => ({
       key: `in:${project.id}`,
       group: picker === "project-overview" ? "Project overview" : "Projects",
       label: project.name,
-      meta: picker === "project-overview" ? project.path : undefined,
+      context: picker === "new-in" ? undefined : project.path,
+      search: project.path,
       icon: <ProjectBadge name={project.name} project={project} />,
-      route: picker === "project-overview" ? { overview: project.id } : { name: "new", projectId: project.id },
+      route: picker === "new-in" ? { name: "new", projectId: project.id }
+        : picker === "project-overview" ? { overview: project.id } : { name: "project", projectId: project.id },
     }));
-    const attached: Entry[] = plans.rows.map(({ plan, project, thread }) => ({
+    const attached: Entry[] = plans.rows.filter(({ thread }) => !workers.has(thread.id)).map(({ plan, project, thread }) => ({
       key: `plan:${thread.id}:${plan.revision}`,
       group: "Attached plans",
       label: plan.title,
@@ -347,13 +244,16 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       icon: <ListChecks size={16} aria-hidden />,
       route: { name: "thread", id: thread.id },
     }));
-    const all = pickingProject ? inProjects : [...actions, ...recent, ...attached];
+    if (!needle && !pickingProject) {
+      return [...recent.slice(0, 8).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 6), ...actions];
+    }
+    const all = pickingProject ? inProjects : [...recent, ...inProjects, ...actions, ...attached];
     const words = needle.split(/\s+/).filter(Boolean);
     const found = (entry: Entry) => {
       const text = `${entry.label} ${entry.search ?? ""}`.toLowerCase();
       return words.every((word) => text.includes(word));
     };
-    const inMessages: Entry[] = messages.map((hit) => ({
+    const inMessages: Entry[] = messages.filter((hit) => !workers.has(hit.thread_id)).map((hit) => ({
       key: `message:${hit.thread_id}:${hit.message_id}:${hit.seq}`,
       group: "Messages",
       label: hit.snippet,
@@ -375,7 +275,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [threads, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
+  }, [chatIndex, focusAllowed, focused, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
 
   useLayoutEffect(() => {
     ref.current?.querySelector<HTMLElement>("#palette-list button[data-active]")?.scrollIntoView?.({ block: "nearest" });
@@ -388,6 +288,12 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       const next = recordUse(book, entry.key, Date.now());
       setBook(next);
       saveFrecency(next);
+    }
+    if (entry.route === "toggle-focus") {
+      if (!focusAllowed || route.name !== "thread") return;
+      onClose();
+      useFocusView.getState().toggle(route.id);
+      return;
     }
     if (entry.route === "search-steps") {
       if (canSearch && route.name === "thread" && projectId) {
@@ -456,7 +362,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setActive((active + step + entries.length) % Math.max(entries.length, 1));
+      setActive((Math.min(active, entries.length - 1) + step + entries.length) % Math.max(entries.length, 1));
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(entries[Math.min(active, entries.length - 1)]);
@@ -470,7 +376,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       ref={ref}
       className="palette"
       data-subdialog={subdialog || undefined}
-      aria-label="Command palette"
+      aria-label={start === "root" ? "Search chats" : "Command palette"}
       onCancel={(event) => {
         event.preventDefault();
         if (stepSource) setStepSource(null);
@@ -499,7 +405,8 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           aria-expanded
           aria-controls="palette-list"
           aria-label="Search"
-          placeholder={searchTitle[start] ?? "Search or jump…"}
+          aria-activedescendant={entries.length ? "palette-entry-" + Math.min(active, entries.length - 1) : undefined}
+          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search chats, projects and commands")}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -514,7 +421,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       <div id="palette-list" className="palette-list">
         {fileFound.refused ? <FilesNote message={fileFound.refused.message} threadId={fileFound.scope.threadId} repoId={fileFound.scope.repoId} onRetry={retrySearch} /> : null}
         {plans.loading && <p className="sidebar-empty" role="status">Looking for attached plans…</p>}
-        {plans.failed && <div className="palette-note" role="status">Couldn’t read attached plans. <Button small tone="quiet" onClick={() => void plans.retry()}>Retry plans</Button></div>}
+        {plans.failed && <div className="palette-note" role="status">Couldn’t read attached plans. <NativeButton size="sm" variant="ghost" onClick={() => void plans.retry()}>Retry plans</NativeButton></div>}
         {entries.length === 0 && !plans.loading && pullStatus === "idle" && !fileFound.refused ? <p className="sidebar-empty">No results</p> : null}
         {entries.map((entry, at) => {
           // The pull request line sits after the ranked groups, ahead of the messages.
@@ -528,9 +435,10 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
               {heading ? <div className="palette-group">{heading}</div> : null}
               <button
                 type="button"
+                id={"palette-entry-" + at}
                 aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
                 data-active={at === Math.min(active, entries.length - 1) || undefined}
-                onMouseMove={() => setActive(at)}
+                onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))}
                 onClick={() => choose(entry)}
               >
                 {entry.icon}

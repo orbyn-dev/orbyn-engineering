@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { engineName, itemTitle, notificationText, toastText, whyLine } from "./text";
 

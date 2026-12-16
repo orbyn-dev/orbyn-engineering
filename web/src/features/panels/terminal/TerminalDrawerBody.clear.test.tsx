@@ -101,7 +101,7 @@ describe("Clear all blocks", () => {
   it("offers Clear all blocks… after Copy all output, and one press only asks", async () => {
     const user = await show([finished("b1", "npm test")]);
     await openTabMenu(user);
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    expect(Array.from(screen.getByRole("menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).map((item) => item.textContent)).toEqual([
       "Split right",
       "Split down",
       "Clear output",
@@ -190,7 +190,7 @@ describe("Clear all blocks", () => {
     const user = await show([finished("b1", "npm test")]);
     await openTabMenu(user);
     expect(screen.queryByRole("menuitem", { name: "Clear all blocks…" })).toBeNull();
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    expect(Array.from(screen.getByRole("menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).map((item) => item.textContent)).toEqual([
       "Split right",
       "Split down",
       "Clear output",

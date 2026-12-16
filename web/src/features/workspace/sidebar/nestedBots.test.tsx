@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -206,7 +206,12 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(screen.queryByRole("link", { name: "Chief of Staff" })).toBeNull();
   });
 
-  it("nests subagent children under their parent thread and keeps fork and orphan subagents top-level", () => {
+  function botSource() {
+    const rows = Object.values(useWorkspace.getState().threads);
+    return renderHook(() => useThreadBots(rows, true));
+  }
+
+  it("shows the parent once and keeps fork and orphan subagents top-level", () => {
     const run = {
       id: "r1",
       thread_id: "sub-build",
@@ -228,12 +233,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     const parentItem = document.querySelector<HTMLElement>('li[data-thread-item="parent"]')!;
     expect(parentItem).toHaveAttribute("data-has-bots", "true");
     expect(parentItem.querySelector(":scope > a.thread-row")).not.toBeNull();
-    expect(parentItem.querySelector(":scope > button.sb-thread-chv")).toHaveAttribute("aria-expanded", "true");
-
-    const nestedGroup = within(parentItem).getByRole("group", { name: "Delegated bots for Fix login redirect" });
-    expect(nestedGroup).toHaveClass("sb-nbots");
-    expect(within(nestedGroup).getByRole("link", { name: /Builder/ })).toBeVisible();
-    expect(within(nestedGroup).getByRole("link", { name: /Reviewer/ })).toBeVisible();
+    expect(parentItem.querySelector("button.sb-thread-chv, .sb-nbots")).toBeNull();
 
     expect(document.querySelector('li[data-thread-item="sub-build"]')).toBeNull();
     expect(document.querySelector('li[data-thread-item="sub-review"]')).toBeNull();
@@ -241,151 +241,16 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(screen.getByRole("link", { name: /^Orphan worker/ })).toBeVisible();
   });
 
-  it("toggles nested bots with chevron and supports ArrowLeft/ArrowRight/ArrowDown navigation", async () => {
-    load([
-      thread("parent", "Fix login redirect"),
-      thread("sub-1", "Builder", {}, { relation: "subagent", parent_thread_id: "parent" }),
-      thread("next", "Project icon picker"),
-    ]);
-
-    render(<Sidebar route={{ name: "home" }} />);
-
-    const parentItem = document.querySelector<HTMLElement>('li[data-thread-item="parent"]')!;
-    const parentLink = parentItem.querySelector<HTMLElement>(":scope > a.thread-row")!;
-    const chevron = parentItem.querySelector<HTMLElement>(":scope > button.sb-thread-chv")!;
-    const botBtn = parentItem.querySelector<HTMLElement>(".sb-nbot")!;
-
-    parentLink.focus();
-    fireEvent.keyDown(parentLink, { key: "ArrowRight" });
-    expect(botBtn).toHaveFocus();
-
-    fireEvent.keyDown(botBtn, { key: "ArrowLeft" });
-    expect(parentLink).toHaveFocus();
-
-    fireEvent.keyDown(parentLink, { key: "ArrowLeft" });
-    expect(chevron).toHaveAttribute("aria-expanded", "false");
-    expect(parentItem.querySelector(".sb-nbots")).toBeNull();
-
-    fireEvent.keyDown(parentLink, { key: "ArrowRight" });
-    expect(chevron).toHaveAttribute("aria-expanded", "true");
-    const reopenedBot = parentItem.querySelector<HTMLElement>(".sb-nbot")!;
-    expect(reopenedBot).toBeVisible();
-
-    fireEvent.keyDown(parentLink, { key: "ArrowDown" });
-    expect(reopenedBot).toHaveFocus();
-
-    fireEvent.click(chevron);
-    expect(chevron).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("focuses the bot session and navigates to the parent thread on bot click, and clears on parent click", async () => {
-    setThreadBotsAdapter({
-      read: () => ({
-        byThread: new Map([
-          [
-            "t1",
-            [
-              {
-                id: "bot-build",
-                parentThreadId: "t1",
-                threadId: "sub-t1",
-                role: "builder",
-                name: "Builder",
-                state: "working",
-                statusLabel: "Building",
-              },
-            ],
-          ],
-        ]),
-        unconfiguredProjects: new Set(),
-      }),
-    });
-
+  it("clears an externally focused bot only on normal navigation to its parent", () => {
     load([thread("t1", "Fix login redirect")]);
-    const view = render(<Sidebar route={{ name: "thread", id: "t1" }} />);
-
-    const botLink = await screen.findByRole("link", { name: /Builder/ });
-    expect(botLink).toHaveAttribute("href", "#/threads/t1");
-    let bubbledHref: string | null = null;
-    const onParentClick = (e: MouseEvent) => {
-      const anchor = (e.target as Element).closest("a[href]");
-      bubbledHref = anchor?.getAttribute("href") ?? null;
-    };
-    document.addEventListener("click", onParentClick);
-    try {
-      fireEvent.click(botLink);
-    } finally {
-      document.removeEventListener("click", onParentClick);
-    }
-    expect(bubbledHref).toBe("#/threads/t1");
-
-    expect(useBotSessionFocus.getState().focused?.id).toBe("bot-build");
-    expect(window.location.hash).toBe("#/threads/t1");
-
-    view.rerender(<Sidebar route={{ name: "thread", id: "t1" }} />);
-    expect(screen.getByRole("link", { name: /Builder/ })).toHaveAttribute("aria-current", "true");
-    const parentLink = document.querySelector<HTMLElement>('li[data-thread-item="t1"] > a.thread-row')!;
-    expect(parentLink).toHaveAttribute("data-child-active", "true");
-
-    fireEvent.click(parentLink);
+    useBotSessionFocus.getState().focus({ id: "bot-1", role: "builder", label: "Builder", threadId: "t1", state: "working" });
+    render(<Sidebar route={{ name: "thread", id: "t1" }} />);
+    const parent = screen.getByRole("link", { name: /^Fix login redirect/ });
+    fireEvent.click(parent, { metaKey: true });
+    expect(useBotSessionFocus.getState().focused?.id).toBe("bot-1");
+    fireEvent.click(parent);
     expect(useBotSessionFocus.getState().focused).toBeNull();
   });
-
-  it("preserves bot focus on Cmd/Ctrl-click, clears data-child-active on collapse, and clears multi-select on selectBot", async () => {
-    setThreadBotsAdapter({
-      read: () => ({
-        byThread: new Map([
-          [
-            "t1",
-            [
-              {
-                id: "bot-build",
-                parentThreadId: "t1",
-                threadId: "sub-t1",
-                role: "builder",
-                name: "Builder",
-                state: "waiting",
-                statusLabel: "Waiting",
-              },
-            ],
-          ],
-        ]),
-        unconfiguredProjects: new Set(),
-      }),
-    });
-
-    load([thread("t1", "Fix login redirect"), thread("t2", "Other thread")]);
-    render(<Sidebar route={{ name: "thread", id: "t1" }} />);
-
-    const botLink = await screen.findByRole("link", { name: /Builder/ });
-    const otherLink = screen.getByRole("link", { name: /^Other thread/ });
-    const mod = /mac/i.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-
-    fireEvent.click(otherLink, mod);
-    const otherItem = document.querySelector<HTMLElement>('li[data-thread-item="t2"]')!;
-    expect(otherItem).toHaveAttribute("data-selected", "true");
-
-    fireEvent.click(botLink);
-    expect(useBotSessionFocus.getState().focused?.id).toBe("bot-build");
-    expect(otherItem).not.toHaveAttribute("data-selected");
-
-    const parentItem = document.querySelector<HTMLElement>('li[data-thread-item="t1"]')!;
-    const parentLink = parentItem.querySelector<HTMLElement>(":scope > a.thread-row")!;
-    expect(parentLink).toHaveAttribute("data-child-active", "true");
-
-    fireEvent.click(otherLink, mod);
-    expect(otherItem).toHaveAttribute("data-selected", "true");
-    expect(useBotSessionFocus.getState().focused?.id).toBe("bot-build");
-
-    const chevron = parentItem.querySelector<HTMLElement>(":scope > button.sb-thread-chv")!;
-    fireEvent.click(chevron);
-    expect(parentLink).not.toHaveAttribute("data-child-active");
-    expect(document.getElementById("thread-row-details-t1")).toHaveTextContent("Delegated bot waiting");
-
-    fireEvent.click(chevron);
-    expect(parentLink).toHaveAttribute("data-child-active", "true");
-  });
-
   it("keeps subagents under settled, snoozed, and archived parents excluded from flat top-level rows (NoSidebarSpam)", () => {
     const a = thread("a", "Top thread");
     const b = thread("b", "Child subagent", {}, { relation: "subagent", parent_thread_id: "a" });
@@ -458,44 +323,6 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(document.querySelector('li[data-thread-item="snoozed-sub"]')).toBeNull();
     expect(document.querySelector('li[data-thread-item="archived-sub"]')).toBeNull();
     expect(document.querySelector('li[data-thread-item="orphan-crew-sub"]')).toBeNull();
-  });
-
-  it("handles Arrow keys while focused on button.sb-thread-chv", () => {
-    load([
-      thread("parent", "Fix login redirect"),
-      thread("sub-1", "Builder", {}, { relation: "subagent", parent_thread_id: "parent" }),
-      thread("next", "Project icon picker"),
-    ]);
-
-    render(<Sidebar route={{ name: "home" }} />);
-    const parentItem = document.querySelector<HTMLElement>('li[data-thread-item="parent"]')!;
-    const parentLink = parentItem.querySelector<HTMLElement>(":scope > a.thread-row")!;
-    const chevron = parentItem.querySelector<HTMLElement>(":scope > button.sb-thread-chv")!;
-    const botLink = parentItem.querySelector<HTMLElement>(".sb-nbot")!;
-
-    chevron.focus();
-    fireEvent.keyDown(chevron, { key: "ArrowRight" });
-    expect(botLink).toHaveFocus();
-
-    chevron.focus();
-    fireEvent.keyDown(chevron, { key: "ArrowDown" });
-    expect(botLink).toHaveFocus();
-
-    chevron.focus();
-    fireEvent.keyDown(chevron, { key: "ArrowLeft" });
-    expect(chevron).toHaveAttribute("aria-expanded", "false");
-    expect(parentItem.querySelector(".sb-nbots")).toBeNull();
-
-    fireEvent.keyDown(chevron, { key: "ArrowLeft" });
-    expect(parentLink).toHaveFocus();
-
-    chevron.focus();
-    fireEvent.keyDown(chevron, { key: "ArrowRight" });
-    expect(chevron).toHaveAttribute("aria-expanded", "true");
-    expect(parentItem.querySelector(".sb-nbot")).toBeVisible();
-
-    fireEvent.keyDown(chevron, { key: "ArrowUp" });
-    expect(parentLink).toHaveFocus();
   });
 
   it("clears bot focus when the focused parent thread is removed", async () => {
@@ -590,7 +417,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(result.current.byThread.get("t1")).toBeUndefined();
   });
 
-  it("shows Set up team under unconfigured project folders only when crewPreview is true", async () => {
+  it("keeps setup out of project folders and routes to Crew through Work", async () => {
     useUi.setState({ projectFolders: true });
     setThreadBotsAdapter({
       read: () => ({
@@ -608,9 +435,9 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
 
     useConnection.setState({ crewPreview: true });
     view.rerender(<Sidebar route={{ name: "home" }} />);
-    const setup = await screen.findByRole("link", { name: "Set up team for orbyn-planner" });
-    expect(setup).toHaveAttribute("href", "#/settings/crew");
-    expect(setup).toHaveTextContent("Set up team");
+    expect(screen.queryByRole("link", { name: /Set up team/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    expect(screen.getByRole("link", { name: "Crew" })).toBeVisible();
   });
 
   it("makes zero /api/crew/* requests when crewPreview is false", async () => {
@@ -869,19 +696,13 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     useConnection.setState({ crewPreview: true });
     load([thread("t1", "Fix login redirect")], [project("p1", "orbyn-planner")]);
 
-    render(<Sidebar route={{ name: "home" }} />);
-
-    const builderLink = await screen.findByRole("link", { name: /Builder/ });
-    expect(builderLink).toHaveTextContent("Patching API");
-    expect(builderLink.querySelector(".bf-root")).not.toHaveStyle({ "--bf-color": "#2563eb" });
-
-    const archLink = screen.getByRole("link", { name: /Architect/ });
-    expect(archLink).toHaveTextContent("Planning schema");
-    expect(archLink.querySelector(".bf-root")).toHaveAttribute("style", expect.stringContaining("--bf-color: #8b5cf6"));
-
-    expect(screen.queryByRole("link", { name: /Retired/ })).toBeNull();
-    const setup = await screen.findByRole("link", { name: "Set up team for orbyn-planner" });
-    expect(setup).toHaveAttribute("href", "#/settings/crew");
+    const { result } = botSource();
+    await waitFor(() => expect(result.current.byThread.get("t1")).toHaveLength(2));
+    expect(result.current.byThread.get("t1")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Builder", statusLabel: "Patching API" }),
+      expect.objectContaining({ name: "Architect", statusLabel: "Planning schema", color: "#8b5cf6" }),
+    ]));
+    expect(result.current.unconfiguredProjects.has("p1")).toBe(true);
   });
 
   it("deduplicates by bot.id preferring live channel bot over matching subagent entry", async () => {
@@ -992,20 +813,9 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
 
     render(<Sidebar route={{ name: "home" }} />);
 
-    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
-    await waitFor(() => {
-      expect(within(nestedGroup).getAllByRole("link")).toHaveLength(1);
-    });
-    const researcherLink = within(nestedGroup).getByRole("link", { name: /Researcher/ });
-    expect(researcherLink).toBeVisible();
-    expect(researcherLink).toHaveAttribute("data-state", "failed");
-    expect(researcherLink.querySelector(".bf-root")).toHaveAttribute("data-state", "failed");
-    const pill = researcherLink.querySelector(".bf-pill");
-    expect(pill).toHaveAttribute("data-state", "failed");
-    expect(pill).toHaveAttribute("data-muted", "false");
-    expect(within(nestedGroup).queryByRole("link", { name: /Crew @research/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /Delegated bots/ })).toBeNull();
     const parentRow = document.querySelector<HTMLElement>('li[data-thread-item="parent"] > a.thread-row')!;
-    expect(parentRow.querySelector(".sb-bot-face .bf-root")).toHaveAttribute("data-state", "failed");
+    await waitFor(() => expect(parentRow.querySelector(".sb-bot-face .bf-root")).toHaveAttribute("data-state", "failed"));
     expect(document.getElementById("thread-row-details-parent")).toHaveTextContent("Delegated bot failed");
   });
 
@@ -1058,14 +868,8 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       thread("t-child", "Crew @research", { last_run_state: "failed" }, { relation: "subagent", parent_thread_id: "parent" }),
     ]);
 
-    render(<Sidebar route={{ name: "home" }} />);
-
-    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
-    await waitFor(() => {
-      expect(within(nestedGroup).getAllByRole("link")).toHaveLength(1);
-    });
-    expect(within(nestedGroup).getByRole("link", { name: /Researcher/ })).toBeVisible();
-    expect(within(nestedGroup).queryByRole("link", { name: /Crew @research/ })).toBeNull();
+    const { result } = botSource();
+    await waitFor(() => expect(result.current.byThread.get("parent")).toMatchObject([{ name: "Researcher", state: "failed" }]));
   });
 
   it("does not suppress unrecognized Crew @custom mention subagent behind a Builder live bot", async () => {
@@ -1116,14 +920,8 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       thread("t-custom", "Crew @secops", { last_run_state: "failed" }, { relation: "subagent", parent_thread_id: "parent" }),
     ]);
 
-    render(<Sidebar route={{ name: "home" }} />);
-
-    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
-    await waitFor(() => {
-      expect(within(nestedGroup).getByRole("link", { name: /Builder/ })).toBeVisible();
-    });
-    expect(within(nestedGroup).getAllByRole("link")).toHaveLength(2);
-    expect(within(nestedGroup).getByRole("link", { name: /Crew @secops/ })).toBeVisible();
+    const { result } = botSource();
+    await waitFor(() => expect(result.current.byThread.get("parent")?.map(bot => bot.name).sort()).toEqual(["Builder", "Crew @secops"]));
   });
 
   it("normalizes Crew @research subagent to Researcher when live delegated bots endpoint returns empty", async () => {
@@ -1159,26 +957,11 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       thread("t-child", "Crew @research", { last_run_state: "failed" }, { relation: "subagent", parent_thread_id: "parent" }),
     ]);
 
-    render(<Sidebar route={{ name: "home" }} />);
-
-    await waitFor(() => {
-      expect(botsCalled).toBe(1);
-    });
-    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
-    expect(within(nestedGroup).getAllByRole("link")).toHaveLength(1);
-    const link = within(nestedGroup).getByRole("link", { name: /Researcher/ });
-    expect(link).toBeVisible();
-    expect(link).toHaveTextContent("Failed");
-    expect(within(nestedGroup).queryByRole("link", { name: /Crew @research/ })).toBeNull();
-
-    // Clicking the fallback row focuses canonical bot id AND workerThreadId so the panel tab always opens.
-    fireEvent.click(link);
-    expect(useBotSessionFocus.getState().focused).toMatchObject({
-      id: "research",
-      label: "Researcher",
-      threadId: "parent",
-      workerThreadId: "t-child",
-    });
+    const { result } = botSource();
+    await waitFor(() => expect(botsCalled).toBe(1));
+    expect(result.current.byThread.get("parent")).toMatchObject([
+      { id: "research", name: "Researcher", state: "failed", workerThreadId: "t-child" },
+    ]);
   });
 
   it("does not let sibling subagents or numeric FlowCrewRow placeholders suppress normalized Crew @mention subagents", async () => {
@@ -1243,16 +1026,9 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       thread("p2", "Thread Two"),
     ]);
 
-    render(<Sidebar route={{ name: "home" }} />);
-
-    const p2Group = await screen.findByRole("group", { name: "Delegated bots for Thread Two" });
-    await waitFor(() => {
-      expect(within(p2Group).getByRole("link", { name: /Builder/ })).toBeVisible();
-    });
-    const p1Group = screen.getByRole("group", { name: "Delegated bots for Thread One" });
-    expect(within(p1Group).getByRole("link", { name: /Research auth/ })).toBeVisible();
-    expect(within(p1Group).getByRole("link", { name: /^Researcher.*Done/ })).toBeVisible();
-    expect(within(p1Group).getByRole("link", { name: /^Builder.*Done/ })).toBeVisible();
+    const { result } = botSource();
+    await waitFor(() => expect(result.current.byThread.get("p2")?.some(bot => bot.name.includes("Builder"))).toBe(true));
+    expect(result.current.byThread.get("p1")?.map(bot => bot.name)).toEqual(expect.arrayContaining(["Research auth", "Researcher", "Builder"]));
   });
 
   it("does not abort remaining /api/crew/threads/*/bots reads on a per-thread 404 and falls back cleanly", async () => {
@@ -1578,13 +1354,12 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       thread("sub-review", "Reviewer", {}, { relation: "subagent", parent_thread_id: "parent" }),
     ]);
 
-    const view = render(<Sidebar route={{ name: "home" }} />);
-    const parentItem = document.querySelector<HTMLElement>('li[data-thread-item="parent"]')!;
-    const nestedGroup = await within(parentItem).findByRole("group", { name: "Delegated bots for Fix login redirect" });
-    expect(within(nestedGroup).queryByRole("link", { name: /Chief/ })).toBeNull();
-    for (const label of [/Builder/, /Reviewer/, /Researcher/, /Designer/, /QA/]) {
-      expect(within(nestedGroup).getByRole("link", { name: label })).toBeVisible();
-    }
+    const view = botSource();
+    await waitFor(() => {
+      const names = view.result.current.byThread.get("parent")?.map(bot => bot.name);
+      expect(names).toEqual(expect.arrayContaining(["Builder", "Reviewer", "Researcher", "Designer", "QA"]));
+      expect(names?.some(name => name.includes("Chief"))).toBe(false);
+    });
     view.unmount();
 
     // 2. Wire bots from /api/crew/threads/{id}/bots
@@ -1644,10 +1419,8 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
 
     useConnection.setState({ crewPreview: true });
     load([thread("parent", "Fix login redirect")]);
-    render(<Sidebar route={{ name: "home" }} />);
-    const liveGroup = await screen.findByRole("group", { name: "Delegated bots for Fix login redirect" });
-    expect(within(liveGroup).queryByRole("link", { name: /Chief/ })).toBeNull();
-    expect(within(liveGroup).getByRole("link", { name: /Builder/ })).toBeVisible();
+    const live = botSource();
+    await waitFor(() => expect(live.result.current.byThread.get("parent")?.map(bot => bot.name)).toEqual(["Builder"]));
   });
 
   it("keeps stale-while-revalidating live overlay bots without flashing back to fallback rows during refetch", async () => {
@@ -1757,7 +1530,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     });
   });
 
-  it("shows truthful count and section notice on project folders when threads are lifted into Working", () => {
+  it("counts running work once in its own project folder", () => {
     useUi.setState({ projectFolders: true });
     const run = {
       id: "r1",
@@ -1777,11 +1550,11 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
 
     render(<Sidebar route={{ name: "home" }} />);
 
-    // p1's thread is in Working: folder count must be 1 (not 0), and expanding must not say "No threads".
     const engToggle = screen.getByRole("button", { name: /orbyn-engineering/ });
     expect(engToggle.querySelector(".group-count")).toHaveTextContent("1");
-    fireEvent.click(engToggle);
-    expect(screen.getByText("1 in Working")).toBeVisible();
+    if (engToggle.getAttribute("aria-expanded") === "false") fireEvent.click(engToggle);
+    expect(screen.getAllByRole("link", { name: /Running task/ })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^Working/ })).toBeNull();
 
     // p3's thread is in Settled: folder count must be 1 (not 0) and expanding shows "1 settled".
     const settledToggle = screen.getByRole("button", { name: /settled-repo/ });

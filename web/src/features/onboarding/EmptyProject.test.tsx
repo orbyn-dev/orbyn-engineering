@@ -18,20 +18,12 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it("thread-empty: shows the 48 px mark, the headline and one New thread button for a project with no threads", () => {
-  load([project()], []);
-  const { container } = render(<EmptyProject projectId="p1" />);
-  expect(screen.getByRole("heading", { name: "No threads yet" })).toBeVisible();
-  expect(screen.getByText("orbyn-engineering")).toBeVisible();
-  expect(container.querySelector("svg.logo")).toHaveAttribute("data-logo", "48");
-  expect(screen.getAllByRole("button")).toHaveLength(1);
-});
-
-it("opens the new-thread composer route for that project", async () => {
+it("opens a draft immediately for a trusted empty project without creating a thread", () => {
   load([project()], []);
   render(<EmptyProject projectId="p1" />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "New thread" }));
   expect(parseRoute(window.location.hash)).toEqual({ name: "new", projectId: "p1" });
+  expect(useWorkspace.getState().threadIds.p1?.data).toEqual([]);
+  expect(screen.queryByText("No threads yet")).toBeNull();
 });
 
 it("decides nothing until the project's thread list is known, then passes a project with threads on to the composer", () => {
@@ -45,11 +37,10 @@ it("decides nothing until the project's thread list is known, then passes a proj
   expect(parseRoute(window.location.hash)).toEqual({ name: "new", projectId: "p1" });
 });
 
-it("passes a project that is not trusted yet on to the composer", () => {
-  load([project({ trusted: false })], []);
+it("requests trust before loading the contents of an unfamiliar folder", () => {
+  load([project({ trusted: false })], null);
   render(<EmptyProject projectId="p1" />);
-  expect(screen.queryByText("No threads yet")).toBeNull();
-  expect(parseRoute(window.location.hash)).toEqual({ name: "new", projectId: "p1" });
+  expect(parseRoute(window.location.hash)).toEqual({ name: "trust", projectId: "p1", threadId: null });
 });
 
 it("waits while the projects load", () => {

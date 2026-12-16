@@ -1,6 +1,6 @@
 // Elicitation forms (T3 provider-acp/elicitationForm.ts, ported to plain JS).
 
-import { isRecord } from "./process.mjs";
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const formText = (value) => (typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined);
 
@@ -177,4 +177,149 @@ export function formAnswers(form, decision) {
     }
   }
   return byId;
+}
+
+const ASK_QUESTION_ID = /^q\d+$/;
+const isOtherField = (field) => isRecord(field) && field.type === "string" && field.title === "Other";
+const ATTACHMENT_LINE = /^Attached (?:file|image) "(?:\\.|[^"\\])*": "(?:\\.|[^"\\])*"(?: \(text extracted to: "(?:\\.|[^"\\])*"\))?$/;
+
+function rawAskQuestionChoiceEntries(property) {
+  if (!isRecord(property) || property.minItems !== undefined || property.maxItems !== undefined) return undefined;
+  const entries = property.type === "string" ? property.oneOf : property.type === "array" && isRecord(property.items) ? property.items.anyOf : undefined;
+  if (!Array.isArray(entries) || entries.length === 0) return undefined;
+  return entries.every((e) => isRecord(e) && typeof e.const === "string" && (e.title === undefined || typeof e.title === "string") && (e.description === undefined || typeof e.description === "string"))
+    ? entries : undefined;
+}
+
+function buildAskQuestionOptions(entries) {
+  const baseLabels = entries.map((e) => formText(e.title) ?? (formText(e.const) || JSON.stringify(e.const)));
+  const counts = new Map();
+  for (const label of baseLabels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const used = new Set(baseLabels.filter((l) => counts.get(l) === 1));
+  const labelToConst = new Map();
+  const options = entries.map((entry, index) => {
+    const base = baseLabels[index];
+    let label = base;
+    if ((counts.get(base) ?? 0) > 1) {
+      let suffix = index + 1;
+      label = `${base} (${suffix})`;
+      while (used.has(label)) label = `${base} (${++suffix})`;
+    }
+    used.add(label);
+    labelToConst.set(label, entry.const);
+    return { label, description: formText(entry.description) ?? label };
+  });
+  return { options, labelToConst };
+}
+
+function splitSingleSelectAttachmentAnswer(answer, labelToConst) {
+  let best;
+  for (const [label, constValue] of labelToConst) {
+    if (best !== undefined && label.length <= best.length) continue;
+    const prefix = `${label}\n\n`;
+    if (!answer.startsWith(prefix)) continue;
+    const attachments = answer.slice(prefix.length);
+    if (attachments.length > 0 && attachments.split("\n").every((line) => ATTACHMENT_LINE.test(line))) {
+      best = { length: label.length, constValue, attachments };
+    }
+  }
+  return best === undefined ? undefined : { constValue: best.constValue, attachments: best.attachments };
+}
+
+/** Antigravity `ask_question`: `qN`/`qN_other` single+multi-select, numeric order, label disambiguation. */
+export function extractAntigravityElicitationForm(request) {
+  if (request?.mode !== "form" || !isRecord(request?.requestedSchema?.properties)) return undefined;
+  const parsed = parseElicitationForm(request.requestedSchema, typeof request.message === "string" ? request.message : "The agent asks a question.");
+  if (parsed === undefined) return undefined;
+  const { properties } = request.requestedSchema;
+  const otherCompanions = new Map();
+  for (const q of parsed.questions) {
+    if (q.options.length > 0 && isOtherField(properties[`${q.id}_other`])) {
+      otherCompanions.set(q.id, new Set(q.options.map((opt) => opt.value ?? opt.label)));
+    }
+  }
+  const folded = new Set([...otherCompanions.keys()].map((id) => `${id}_other`));
+  const visible = parsed.questions.filter((q) => !folded.has(q.id));
+  const isAskQuestion = visible.length > 0 && visible.every((q) => ASK_QUESTION_ID.test(q.id) && q.options.length > 0 && isOtherField(properties[`${q.id}_other`]));
+  const ordered = visible.every((q) => ASK_QUESTION_ID.test(q.id)) ? [...visible].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1))) : visible;
+  const builtOptions = isAskQuestion ? ordered.map((q) => {
+    const entries = rawAskQuestionChoiceEntries(properties[q.id]);
+    return entries === undefined ? undefined : buildAskQuestionOptions(entries);
+  }) : [];
+  const labelToConstByQ = new Map();
+  const answerByLabel = isAskQuestion && builtOptions.every((b) => b !== undefined);
+  const questions = ordered.map((q, index) => {
+    let next = otherCompanions.has(q.id) ? { ...q, allowCustomAnswer: true } : q;
+    const built = answerByLabel ? builtOptions[index] : undefined;
+    if (built !== undefined) {
+      labelToConstByQ.set(q.id, built.labelToConst);
+      next = { ...next, options: built.options };
+    }
+    const field = properties[q.id];
+    if (isRecord(field) && !formText(field.description) && formText(field.title)) {
+      next = { ...next, header: `Question ${index + 1}`, question: field.title.trim() };
+    }
+    return next;
+  });
+  const required = new Set(Array.isArray(request.requestedSchema.required) ? request.requestedSchema.required.filter((id) => typeof id === "string") : []);
+  if (!answerByLabel) {
+    return {
+      questions,
+      respond: (answers) => {
+        const prepared = { ...answers };
+        for (const [id, values] of otherCompanions) {
+          const answer = answers[id];
+          const extra = typeof answer === "string" ? (values.has(answer) ? [] : [answer]) : Array.isArray(answer) ? answer.filter((item) => !values.has(item)) : [];
+          if (extra.length === 0) continue;
+          const selected = Array.isArray(answer) ? answer.filter((item) => values.has(item)) : [];
+          prepared[id] = selected.length > 0 ? selected : undefined;
+          prepared[`${id}_other`] = extra.join("\n");
+        }
+        const content = parsed.content(prepared);
+        return content === undefined ? { action: "cancel" } : { action: "accept", content };
+      },
+    };
+  }
+  return {
+    questions,
+    respond: (answers) => {
+      const content = {};
+      for (const q of questions) {
+        const answer = Object.hasOwn(answers ?? {}, q.id) ? answers[q.id] : undefined;
+        const labelToConst = labelToConstByQ.get(q.id);
+        const otherId = `${q.id}_other`;
+        if (answer === undefined || labelToConst === undefined) {
+          if (required.has(q.id) || required.has(otherId)) return { action: "cancel" };
+          continue;
+        }
+        if (q.multiSelect) {
+          if (typeof answer === "string" && answer.length > 0) content[otherId] = answer;
+          else if (Array.isArray(answer)) {
+            const selected = [];
+            const extra = [];
+            for (const item of answer) {
+              if (typeof item !== "string") continue;
+              const mapped = labelToConst.get(item);
+              if (mapped !== undefined) { if (!selected.includes(mapped)) selected.push(mapped); }
+              else if (item.length > 0) extra.push(item);
+            }
+            if (selected.length > 0 || answer.length === 0) content[q.id] = selected;
+            if (extra.length > 0) content[otherId] = extra.join("\n");
+          }
+          if (required.has(q.id) && !Object.hasOwn(content, q.id)) return { action: "cancel" };
+        } else if (typeof answer === "string") {
+          const mapped = labelToConst.get(answer);
+          if (mapped !== undefined) content[q.id] = mapped;
+          else {
+            const split = splitSingleSelectAttachmentAnswer(answer, labelToConst);
+            if (split !== undefined) { content[q.id] = split.constValue; content[otherId] = split.attachments; }
+            else if (answer.length > 0) content[otherId] = answer;
+          }
+          if (required.has(q.id) && !Object.hasOwn(content, q.id) && !Object.hasOwn(content, otherId)) return { action: "cancel" };
+        } else if (required.has(q.id)) return { action: "cancel" };
+        if (required.has(otherId) && !Object.hasOwn(content, otherId)) return { action: "cancel" };
+      }
+      return { action: "accept", content };
+    },
+  };
 }

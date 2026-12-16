@@ -27,7 +27,7 @@ engine ──MCP──▶ orbyn_code_run(code) ──▶ run task ──▶ sand
 
 The sandbox is a pure JavaScript engine with no way out. The only door is one host function, and the host
 function calls the same entry point the MCP service calls
-([`tools/mcp/tools/dispatch.rs`](../crates/orbyn-core/src/tools/mcp/tools/dispatch.rs), `call_orbyn_tool`).
+([`tools/mcp/tools/dispatch/mod.rs`](../crates/orbyn-core/src/tools/mcp/tools/dispatch/mod.rs), `call_orbyn_tool`).
 The script never holds the MCP token or the run's `McpBinding`: the host function closes over the binding,
 so a script cannot call as another run or thread.
 
@@ -236,7 +236,7 @@ lost, live or finished, and never confirms that the id exists. A thread has at m
 and Crew worker runs across all worker threads at most 8, so workers cannot take the lead's last slots.
 A start over a limit is refused with the limit named, and the slot is reserved before the script is prepared
 so concurrent starts cannot exceed it. The thread filter is tested by
-[`crew/tests/code_mode.rs::a_run_is_resumed_by_its_thread_only`](../crates/orbyn-core/src/crew/tests/code_mode.rs);
+[`crew/tests/code_mode.rs::a_run_is_resumed_by_its_thread_only`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs);
 the caps and the reservation by
 [`tools/mcp/code/tests.rs::many_concurrent_starts_respect_the_thread_and_core_caps`](../crates/orbyn-core/src/tools/mcp/code/tests.rs)
 and
@@ -254,7 +254,7 @@ code: the core then replays the script from the start with the recorded results.
   effect is never repeated. A recorded call without a stored full result (over 256 KiB) ends the replay
   as `lost`. Before a recorded answer is returned the allow list is checked again, so a tightened list
   refuses the call instead of answering it (tested by
-  [`crew/tests/code_mode.rs::a_replay_rechecks_the_allow_list_before_answering_from_the_record`](../crates/orbyn-core/src/crew/tests/code_mode.rs)).
+  [`crew/tests/code_mode.rs::a_replay_rechecks_the_allow_list_before_answering_from_the_record`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs)).
 - A call that was in flight at the crash and has an effect ends the replay as `lost`: the core cannot know
   whether it happened. A read in flight is run again.
 - Past the last recorded call the script runs live, through the gate as usual.
@@ -313,17 +313,17 @@ The callable set for a run is computed per call, from the binding:
   "another tool"). That is the search-and-describe claim only: `tools/list` is separate, unchanged, and not
   filtered by the worker allow list, so it still shows a worker names it cannot call. Claim A (per call,
   including a name never listed) is tested by
-  [`crew/tests/code_mode.rs::a_workers_script_is_held_to_the_allow_list_on_every_call`](../crates/orbyn-core/src/crew/tests/code_mode.rs);
+  [`crew/tests/code_mode.rs::a_workers_script_is_held_to_the_allow_list_on_every_call`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs);
   claim B (search and describe) by
-  [`crew/tests/code_mode.rs::a_workers_search_lists_only_tools_it_may_call`](../crates/orbyn-core/src/crew/tests/code_mode.rs)
+  [`crew/tests/code_mode.rs::a_workers_search_lists_only_tools_it_may_call`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs)
   and
-  [`crew/tests/code_mode.rs::a_workers_describe_declares_only_tools_it_may_call`](../crates/orbyn-core/src/crew/tests/code_mode.rs).
+  [`crew/tests/code_mode.rs::a_workers_describe_declares_only_tools_it_may_call`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs).
   The redaction of nested strings is tested by
   [`tools/mcp/code/tests.rs::redaction_covers_values_but_not_keys_and_matches_whole_names`](../crates/orbyn-core/src/tools/mcp/code/tests.rs).
   Nesting and the attachment own-thread scope are covered by
-  [`crew/tests/code_mode.rs::a_workers_script_cannot_nest_code_mode_tools`](../crates/orbyn-core/src/crew/tests/code_mode.rs)
+  [`crew/tests/code_mode.rs::a_workers_script_cannot_nest_code_mode_tools`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs)
   and
-  [`crew/tests/code_mode.rs::an_attachment_tool_in_a_workers_script_stays_on_its_own_thread`](../crates/orbyn-core/src/crew/tests/code_mode.rs).
+  [`crew/tests/code_mode.rs::an_attachment_tool_in_a_workers_script_stays_on_its_own_thread`](../crates/orbyn-core/src/crew/tests/code_mode/mod.rs).
 - **Not in a script, ever:** `approve`, the three Code Mode tools, and anything that reads or answers the
   approval queue as the person.
 - **Not in a script in v1 (a v2 item):** `crew_*`, `computer_*`, `skill_load` and `skill_search`. Each

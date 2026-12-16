@@ -5,6 +5,7 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 import { usePublishDestination } from "../../repos";
 import { api, publicationHosts } from "../api";
 
@@ -46,12 +47,18 @@ export function PublishDialog({ thread, onClose }: { thread: Thread; onClose(): 
       </>
     }>
       <Field label="Host" hint={destination.problem}>
-        {(props) => <select {...props} value={forge} disabled={busy} onChange={(event) => {
-          setForge(event.target.value as keyof typeof HOSTS);
-          destination.reset();
-        }}>
-          {Object.entries(HOSTS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>}
+        {(props) => (
+          <NativeSelect
+            {...props}
+            value={forge}
+            disabled={busy}
+            options={Object.entries(HOSTS).map(([value, label]) => ({ value, label }))}
+            onChange={(value) => {
+              setForge(value as keyof typeof HOSTS);
+              destination.reset();
+            }}
+          />
+        )}
       </Field>
       {destination.fields}
       {error ? <p className="field-error" role="alert">{error}</p> : null}

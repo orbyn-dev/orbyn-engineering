@@ -5,17 +5,14 @@
 //! rest of the API, and nothing here reaches another machine.
 
 pub mod bridge;
-mod console;
 mod crash;
-mod expressions;
-mod favicon;
+mod inspect;
 mod load;
 mod open;
 mod profiles;
 mod pump;
 pub(crate) mod recording;
 mod servers;
-mod snapshots;
 mod tabs;
 pub(crate) mod trace;
 
@@ -35,6 +32,7 @@ use crate::error::{CoreError, Result};
 use crate::governance::computer::cdp::{BrowserSession, HistoryState, LaunchOptions};
 
 pub(crate) use expressions::{DEFAULT_SCROLL, MAX_SCROLL, MAX_TYPE_CHARS, MAX_WAIT_TEXT_CHARS};
+use inspect::{console, expressions, favicon, snapshots};
 pub(crate) use snapshots::MAX_SELECTOR_CHARS;
 
 const MAX_TABS: usize = 4;

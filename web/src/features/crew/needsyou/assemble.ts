@@ -448,6 +448,7 @@ export function backgroundItems(runs: { crew: BackgroundCrew; runs: BackgroundRu
         const reset = daily ? RESET_AT.exec(reason)?.[1] : undefined;
         return {
           id: `background:${run.id}`,
+          project: crew.project_id,
           kind: "background" as const,
           // A run that spent its budget is paused; any other run waiting on the person needs approval.
           title: run.stop_reason === "budget" ? "Paused: budget reached" : "Needs approval",
@@ -539,6 +540,18 @@ export function autonomyItems(rows: AutopilotAreaRow[], project: string): NeedsI
         { key: "override" as const, label: "Override…" },
         { key: "dismiss" as const, label: "Dismiss" },
       ],
+      project,
       ref: row.area_key,
     }));
+}
+
+/** Keep service-wide decisions visible even when their source supplies no project. */
+export function projectInbox(items: NeedsItem[], project: string | null, threadProject: (id: string) => string | undefined): NeedsItem[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const owner = item.project ?? (item.thread ? threadProject(item.thread) : undefined);
+    if ((project && owner && owner !== project) || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
 }

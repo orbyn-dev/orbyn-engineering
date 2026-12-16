@@ -1,0 +1,429 @@
+use std::sync::Arc;
+
+use orbyn_contracts::{
+    BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegateTask, FlowSubagents,
+    ModelSelection, ProjectCrewProfile, RunState, Thread, ThreadChannelState, UpdateThread,
+    Worktree,
+};
+
+use super::super::prompts::build_worker_prompt;
+use super::super::{
+    ActiveChannelBotRun, BuilderStart, inherited_bot_permission_mode, is_writer_bot_config,
+    verification,
+};
+use crate::agents::driver::EngineDriver;
+use crate::app::Core;
+use crate::crew::channel_wake::BotWakeOutcome;
+use crate::crew::flow::helpers::NativeSubagentTracker;
+use crate::crew::flow::map::reports_subagents;
+use crate::crew::guard::redact;
+use crate::crew::profile::bot_effort_wire;
+use crate::error::Result as CoreResult;
+
+pub(super) struct AcquiredBotLaunch<'a> {
+    pub(super) project_id: &'a str,
+    pub(super) thread_id: &'a str,
+    pub(super) bot_id: &'a str,
+    pub(super) profile: &'a ProjectCrewProfile,
+    pub(super) item: &'a BotQueueItem,
+    pub(super) bot_cfg: &'a CrewBotConfig,
+    pub(super) provider: &'a str,
+    pub(super) driver: &'a Arc<dyn EngineDriver>,
+    pub(super) resolved_model: Option<String>,
+    pub(super) parent_thread: &'a Thread,
+    pub(super) caller_thread_id: Option<String>,
+    pub(super) worktree_path: Option<String>,
+    pub(super) bot_worktree: Option<Worktree>,
+    pub(super) target_checkout: Option<String>,
+    pub(super) effective_owned_paths: Vec<String>,
+}
+
+impl Core {
+    pub(super) async fn launch_acquired_bot(self: &Arc<Self>, launch: AcquiredBotLaunch<'_>) {
+        let AcquiredBotLaunch {
+            project_id,
+            thread_id,
+            bot_id,
+            profile,
+            item,
+            bot_cfg,
+            provider,
+            driver,
+            resolved_model,
+            parent_thread,
+            caller_thread_id,
+            worktree_path,
+            bot_worktree,
+            target_checkout,
+            effective_owned_paths,
+        } = launch;
+
+        let exec_snap = match self.crew.bot_drain.grant_execution(thread_id, bot_id) {
+            Ok(snap) => snap,
+            Err(_) => {
+                if let Some(updated) = self.crew.bot_drain.snapshot(thread_id, bot_id) {
+                    self.crew
+                        .channels
+                        .sync_bot_waiting_lease(thread_id, bot_id, &updated);
+                }
+                return;
+            }
+        };
+        {
+            let mut reg = self
+                .crew
+                .channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.task_target_repo.remove(&item.task_id);
+            reg.helper_caller_by_task.remove(&item.task_id);
+        }
+
+        let turns_used = self
+            .crew
+            .channels
+            .record_task_turn_started(thread_id, &item.task_id);
+
+        let wanted = ModelSelection {
+            model: resolved_model.clone(),
+            effort: bot_effort_wire(item.effort.unwrap_or(bot_cfg.effort)).map(str::to_owned),
+            options: Default::default(),
+        };
+
+        let mut worker_prompt =
+            build_worker_prompt(bot_cfg, &item.task_id, item.depth, &item.prompt);
+        if bot_cfg.role == CrewBotRole::Reviewer
+            && self.crew.channels.thread_bots(thread_id).state == ThreadChannelState::Reviewing
+            && let Some((id, _)) = self.crew.channels.review_scope(thread_id)
+        {
+            worker_prompt.push_str(&verification::instructions(&id));
+        }
+        let desired_mode = inherited_bot_permission_mode(
+            parent_thread,
+            &driver.descriptor().capabilities.permission_modes,
+        );
+        let expected_cwd = worktree_path
+            .as_deref()
+            .or(target_checkout.as_deref())
+            .unwrap_or(&parent_thread.cwd)
+            .to_owned();
+
+        if is_writer_bot_config(bot_cfg)
+            && let Some(start) = Box::pin(BuilderStart::capture(&expected_cwd)).await
+        {
+            self.crew
+                .channels
+                .record_builder_start(thread_id, &item.task_id, start);
+        }
+        let reports_subagents = self
+            .engines
+            .engine_tier_and_family(provider)
+            .is_some_and(|(tier, family)| reports_subagents(tier, &family));
+        let active_entry = ActiveChannelBotRun {
+            parent_thread_id: thread_id.to_owned(),
+            project_id: project_id.to_owned(),
+            bot_id: bot_id.to_owned(),
+            bot_name: bot_cfg.name.clone(),
+            role: bot_cfg.role,
+            worktree_isolated: bot_cfg.worktree_isolated,
+            task_id: item.task_id.clone(),
+            depth: item.depth,
+            origin: item.origin.clone(),
+            batch_run_id: item.batch_run_id.clone(),
+            caller_thread_id,
+            worktree: worktree_path.clone(),
+            owned_paths: effective_owned_paths.clone(),
+            engine: provider.to_owned(),
+            reports_subagents,
+            native_subagents: NativeSubagentTracker::default(),
+            waiting_approval: false,
+            turn_budget: profile.turn_budget,
+            turns_used,
+            step_count: 0,
+            turn_budget_hit: false,
+        };
+
+        let reusable_child =
+            self.find_reusable_bot_child(parent_thread, bot_cfg, provider, &expected_cwd);
+
+        let start_result: CoreResult<String> = if let Err(error) = self
+            .start_goal_attempt(
+                parent_thread,
+                &active_entry,
+                &expected_cwd,
+                profile,
+                (provider, &wanted),
+                &mut worker_prompt,
+            )
+            .await
+        {
+            Err(error)
+        } else if let Some(child_thread) = reusable_child {
+            let child_id = child_thread.id.clone();
+            let needs_mode = child_thread
+                .lifecycle
+                .as_ref()
+                .is_none_or(|l| l.permission_mode != desired_mode);
+            let clear_effort = wanted.effort.is_none() && child_thread.effort.is_some();
+            let prep = if needs_mode || clear_effort {
+                self.store
+                    .update_thread(
+                        &child_id,
+                        &UpdateThread {
+                            permission_mode: needs_mode.then_some(desired_mode),
+                            effort: clear_effort.then(String::new),
+                            ..Default::default()
+                        },
+                        "crew",
+                    )
+                    .map(|_| ())
+            } else {
+                Ok(())
+            };
+            match prep {
+                Ok(()) => {
+                    // Drop any leftover/held queued prompts and reset the provider session
+                    // after a failed/cancelled turn so a retried or newly delegated task is
+                    // never concatenated with an unanswered prior prompt.
+                    if let Ok(stale_queued) = self.store.list_queue(&child_id) {
+                        for queued in stale_queued {
+                            let _ = self.store.remove_queued(&queued.id);
+                        }
+                    }
+                    if matches!(
+                        child_thread.last_run_state,
+                        Some(RunState::Failed | RunState::Cancelled | RunState::Interrupted)
+                    ) {
+                        let _ = self.store.clear_engine_session(&child_id);
+                    }
+                    {
+                        let mut reg = self
+                            .crew
+                            .channel_runs
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reg.active_by_child
+                            .insert(child_id.clone(), active_entry.clone());
+                        reg.last_owned_paths_by_child
+                            .insert(child_id.clone(), effective_owned_paths.clone());
+                    }
+                    self.crew.channels.sync_bot_executing(
+                        thread_id,
+                        bot_id,
+                        &exec_snap,
+                        &child_id,
+                        worktree_path.clone(),
+                        item.owned_paths.clone(),
+                        Some(if active_entry.reports_subagents {
+                            FlowSubagents::Reported
+                        } else {
+                            FlowSubagents::NotReported
+                        }),
+                    );
+                    match self
+                        .runs
+                        .enqueue_delegated(&child_id, &worker_prompt, &wanted)
+                    {
+                        Ok(_) => Ok(child_id),
+                        Err(err) => {
+                            let mut reg = self
+                                .crew
+                                .channel_runs
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            reg.active_by_child.remove(&child_id);
+                            Err(err)
+                        }
+                    }
+                }
+                Err(err) => Err(err),
+            }
+        } else {
+            let delegate_task = DelegateTask {
+                prompt: worker_prompt,
+                title: Some(format!("Crew @{}", bot_cfg.id)),
+                engine: Some(provider.to_owned()),
+                model: resolved_model,
+                // Pass `Some("")` when `BotEffort::Default` is configured (`wanted.effort` is
+                // `None`) so `delegation.rs` / `selection::merged` / `apply_selection` use the
+                // engine/model default instead of inheriting the lead thread's effort.
+                effort: Some(wanted.effort.clone().unwrap_or_default()),
+                skill_profile: bot_cfg.skill_profile.clone(),
+                ..Default::default()
+            };
+            let before_start = |child: &Thread| -> CoreResult<()> {
+                if child
+                    .lifecycle
+                    .as_ref()
+                    .is_none_or(|l| l.permission_mode != desired_mode)
+                {
+                    self.store.update_thread(
+                        &child.id,
+                        &UpdateThread {
+                            permission_mode: Some(desired_mode),
+                            ..Default::default()
+                        },
+                        "crew",
+                    )?;
+                }
+                {
+                    let mut reg = self
+                        .crew
+                        .channel_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.active_by_child
+                        .insert(child.id.clone(), active_entry.clone());
+                    reg.last_owned_paths_by_child
+                        .insert(child.id.clone(), effective_owned_paths.clone());
+                }
+                self.crew.channels.sync_bot_executing(
+                    thread_id,
+                    bot_id,
+                    &exec_snap,
+                    &child.id,
+                    worktree_path.clone(),
+                    item.owned_paths.clone(),
+                    Some(if active_entry.reports_subagents {
+                        FlowSubagents::Reported
+                    } else {
+                        FlowSubagents::NotReported
+                    }),
+                );
+                Ok(())
+            };
+            let created = match (
+                bot_worktree.as_ref(),
+                worktree_path.as_deref().or(target_checkout.as_deref()),
+            ) {
+                (Some(wt), _) => self.delegate_then_in_worktree(
+                    thread_id,
+                    &delegate_task,
+                    "crew",
+                    wt,
+                    before_start,
+                ),
+                (None, Some(checkout)) => self.delegate_then_in_checkout(
+                    thread_id,
+                    &delegate_task,
+                    "crew",
+                    checkout,
+                    before_start,
+                ),
+                (None, None) => self.delegate_then(thread_id, &delegate_task, "crew", before_start),
+            };
+            match created {
+                Ok(child) => {
+                    let mut reg = self
+                        .crew
+                        .channel_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.persistent_child
+                        .insert((thread_id.to_owned(), bot_id.to_owned()), child.id.clone());
+                    Ok(child.id)
+                }
+                Err(err) => {
+                    let mut reg = self
+                        .crew
+                        .channel_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.active_by_child.retain(|_, v| v.task_id != item.task_id);
+                    Err(err)
+                }
+            }
+        };
+
+        if let Err(err) = start_result {
+            self.crew
+                .channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .goal_proofs
+                .remove(&item.task_id);
+            let scrubbed = redact(&err.public_message());
+            self.sync_session_plan_step_status(
+                thread_id,
+                &item.task_id,
+                bot_id,
+                "failed",
+                None,
+                false,
+            );
+            let mut should_rekick = false;
+            let failed_snap = self
+                .crew
+                .bot_drain
+                .fail_turn(thread_id, bot_id)
+                .or_else(|_| {
+                    self.crew
+                        .bot_drain
+                        .settle_interrupted_turn(thread_id, bot_id, true)
+                });
+            if let Ok(snap) = failed_snap {
+                should_rekick = snap.state == BotSessionState::Queued
+                    || !self
+                        .crew
+                        .bot_drain
+                        .queued_sessions_for_project(project_id)
+                        .is_empty();
+                self.crew.channels.sync_bot_finished(
+                    thread_id,
+                    bot_id,
+                    &snap,
+                    "Failed".to_owned(),
+                    None,
+                    Some(scrubbed.clone()),
+                );
+            }
+            self.crew
+                .channels
+                .mark_task_failed(thread_id, &item.task_id);
+            let outcome_target = self.resolve_bot_outcome_target(
+                thread_id,
+                &item.origin,
+                active_entry.caller_thread_id.as_deref(),
+            );
+            self.post_bot_outcome_to_parent(
+                &outcome_target,
+                bot_id,
+                &bot_cfg.name,
+                bot_cfg.role,
+                &item.task_id,
+                None,
+                worktree_path.as_deref(),
+                "Failed",
+                None,
+                Some(&scrubbed),
+                None,
+                active_entry.batch_run_id.as_deref(),
+            );
+            self.record_cos_wake_outcome(
+                &outcome_target,
+                project_id,
+                BotWakeOutcome {
+                    review_notice: None,
+                    bot_id: bot_id.to_owned(),
+                    bot_name: bot_cfg.name.clone(),
+                    task_id: item.task_id.clone(),
+                    status: "Failed".to_owned(),
+                    summary: None,
+                    error: Some(scrubbed),
+                },
+            );
+            if should_rekick {
+                self.kick_channel_drain(project_id.to_owned());
+            }
+        } else {
+            self.sync_session_plan_step_status(
+                thread_id,
+                &item.task_id,
+                bot_id,
+                "in_progress",
+                None,
+                false,
+            );
+        }
+    }
+}

@@ -1,0 +1,106 @@
+//! Store integration and persistence tests.
+
+use std::path::PathBuf;
+
+use orbyn_contracts::{ActionKind, AgUiEvent, PolicyDecision, PolicyEffect};
+use serde_json::json;
+
+use crate::error::Result;
+use crate::testing::TempDir;
+use crate::util::new_id;
+use crate::{Admission, NewApproval, NewThread, Store};
+
+mod approvals_and_migrations;
+mod runs_and_admission;
+mod usage_and_recovery;
+
+pub(super) struct Fixture {
+    pub(super) path: PathBuf,
+    pub(super) store: Store,
+    pub(super) thread: String,
+    _dir: TempDir,
+}
+
+pub(super) fn fixture() -> Fixture {
+    let dir = TempDir::new();
+    let path = dir.path().join("orbyn.sqlite3");
+    let store = Store::open(&path, "epoch-a").unwrap();
+    let project = store
+        .add_project(crate::NewProject {
+            path: "/repo",
+            name: "repo",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    store.trust_project(&project.id, "tester").unwrap();
+    let thread = thread_in(&store, &project.id);
+    Fixture {
+        _dir: dir,
+        path,
+        store,
+        thread,
+    }
+}
+
+pub(super) fn thread_in(store: &Store, project: &str) -> String {
+    store
+        .create_thread(NewThread {
+            project_id: project.to_owned(),
+            title: "t".into(),
+            engine: "fake".into(),
+            model: None,
+            cwd: "/repo".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap()
+        .id
+}
+
+pub(super) fn admit(store: &Store, thread: &str) -> Result<orbyn_contracts::Run> {
+    store.admit_run(Admission {
+        thread_id: thread,
+        prompt: "hi",
+        actor: "tester",
+    })
+}
+
+pub(super) fn pending(store: &Store, run: &str) -> orbyn_contracts::Approval {
+    store
+        .create_approval(NewApproval {
+            id: new_id(),
+            run_id: run.to_owned(),
+            engine: "fake".into(),
+            kind: ActionKind::Command,
+            target: "ls *".into(),
+            summary: "ls".into(),
+            detail: json!({}),
+            decision: PolicyDecision {
+                effect: PolicyEffect::Ask,
+                rule_id: None,
+                source: "default".into(),
+                reason: "no rule".into(),
+            },
+            via: None,
+        })
+        .unwrap()
+}
+
+pub(super) fn running(store: &Store, thread: &str) -> String {
+    let run = admit(store, thread).unwrap();
+    store.mark_starting(&run.id).unwrap();
+    store.mark_running(&run.id).unwrap();
+    run.id
+}
+
+pub(super) fn delta() -> AgUiEvent {
+    AgUiEvent::TextMessageContent {
+        message_id: "m".into(),
+        delta: "x".into(),
+    }
+}
