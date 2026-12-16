@@ -1,11 +1,22 @@
 import { request } from "./transport.ts";
 import type { AppUpdateRequest } from "../../generated/AppUpdateRequest";
 import type { BinaryProbe } from "../../generated/BinaryProbe";
+import type { ConnectionTestResult } from "../../generated/ConnectionTestResult";
 import type { DependencyHealth } from "../../generated/DependencyHealth";
 import type { EngineControlMatrix } from "../../generated/EngineControlMatrix";
 import type { EngineUpdateOutcome } from "../../generated/EngineUpdateOutcome";
 import type { GateHistorySummary } from "../../generated/GateHistorySummary";
 import type { ProbeBinary } from "../../generated/ProbeBinary";
+import type { ProviderConfigApplyResult } from "../../generated/ProviderConfigApplyResult";
+import type { ProviderConfigPreview } from "../../generated/ProviderConfigPreview";
+import type { ProviderConfigPreviewRequest } from "../../generated/ProviderConfigPreviewRequest";
+import type { ProviderConfigResetRequest } from "../../generated/ProviderConfigResetRequest";
+import type { ProviderConfigView } from "../../generated/ProviderConfigView";
+import type { ProviderConfigWriteRequest } from "../../generated/ProviderConfigWriteRequest";
+import type { ProviderInstanceBinding } from "../../generated/ProviderInstanceBinding";
+import type { ProviderInstanceBindingResult } from "../../generated/ProviderInstanceBindingResult";
+import type { ProviderInstanceEndpointRequest } from "../../generated/ProviderInstanceEndpointRequest";
+import type { ProviderInstanceRebindRequest } from "../../generated/ProviderInstanceRebindRequest";
 import type { ProviderReadiness } from "../../generated/ProviderReadiness";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import type { TaskRun } from "../../generated/TaskRun";
@@ -151,6 +162,32 @@ export const engineEndpoints = {
   /** Removes one secret from the OS keychain for a provider instance. */
   removeInstanceSecret: (id: string, key: string) =>
     request<InstanceSecretStatus>("DELETE", `/api/settings/provider-instances/${q(id)}/secrets/${q(key)}`),
+
+  /** Effective configuration ownership for an engine or named connection. Read-only; never echoes unknown fields or secrets. */
+  providerConfig: (engineId: string, signal?: AbortSignal) =>
+    request<ProviderConfigView>("GET", `/api/engines/${q(engineId)}/config`, undefined, signal),
+  /** A validated preview of managed-key edits against the current profile; nothing is written. */
+  previewProviderConfig: (engineId: string, body: ProviderConfigPreviewRequest, signal?: AbortSignal) =>
+    request<ProviderConfigPreview>("POST", `/api/engines/${q(engineId)}/config/preview`, body satisfies ProviderConfigPreviewRequest, signal),
+  /** Writes managed-key edits atomically; a stale generation is refused with 409 `config_conflict`. */
+  writeProviderConfig: (engineId: string, body: ProviderConfigWriteRequest) =>
+    request<ProviderConfigApplyResult>("PUT", `/api/engines/${q(engineId)}/config`, body satisfies ProviderConfigWriteRequest),
+  /** Removes every managed key from a supported profile, keeping comments and unknown fields. */
+  resetProviderConfig: (engineId: string, body: ProviderConfigResetRequest) =>
+    request<ProviderConfigApplyResult>("POST", `/api/engines/${q(engineId)}/config/reset`, body satisfies ProviderConfigResetRequest),
+
+  /** The persisted endpoint binding and saved credential names for one provider instance. */
+  providerInstanceBinding: (id: string, signal?: AbortSignal) =>
+    request<ProviderInstanceBinding>("GET", `/api/settings/provider-instances/${q(id)}/binding`, undefined, signal),
+  /** Tests a connection with one empty GET and the shared readiness probe; sends no credential and no prompt. */
+  testProviderInstance: (id: string) =>
+    request<ConnectionTestResult>("POST", `/api/settings/provider-instances/${q(id)}/test`),
+  /** Changes a connection's endpoint and explicitly binds every saved credential to it. */
+  setProviderInstanceEndpoint: (id: string, body: ProviderInstanceEndpointRequest) =>
+    request<ProviderInstanceBindingResult>("PUT", `/api/settings/provider-instances/${q(id)}/endpoint`, body satisfies ProviderInstanceEndpointRequest),
+  /** Explicitly binds every saved credential to the connection's current endpoint without moving it. */
+  rebindProviderInstance: (id: string, body: ProviderInstanceRebindRequest) =>
+    request<ProviderInstanceBindingResult>("POST", `/api/settings/provider-instances/${q(id)}/rebind`, body satisfies ProviderInstanceRebindRequest),
 
   gateHistory: (signal?: AbortSignal) =>
     request<GateHistorySummary>("GET", "/api/gate/history", undefined, signal),
