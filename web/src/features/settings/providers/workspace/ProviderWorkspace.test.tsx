@@ -1,14 +1,14 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../mock/api";
-import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
-import { useConnection } from "../../../product/state/connection";
-import { useModelStore } from "../../../product/state/modelStore";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import { wire, wireWrites } from "../../../wire.test-support";
-import { ProvidersSection } from "./Providers";
+import type { MockApi } from "../../../../../mock/api";
+import type { ScopedPreferencesResult } from "../../../../generated/ScopedPreferencesResult";
+import { useConnection } from "../../../../product/state/connection";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { wire, wireWrites } from "../../../../wire.test-support";
+import { ProvidersSection } from "../Providers";
 
 /** Settings → Providers against the committed provider frames (providers-index, provider-*, provider-readiness-*). */
 let mock: MockApi;

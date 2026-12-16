@@ -1,9 +1,9 @@
 /** Settings → Providers → Config ownership (frames provider-config, provider-config-conflict): Orbyn-only defaults are the safe default; profile editing awaits the config endpoints. */
 import { useState } from "react";
-import type { EngineStatus } from "../../../api/types";
-import { NativeButton } from "../../../ui/native";
-import { Callout, Facts, SummaryStrip } from "./providerReadinessUi";
-import type { MatrixEntry } from "./providerWorkspaceData";
+import type { EngineStatus } from "../../../../../api/types";
+import { NativeButton } from "../../../../../ui/native";
+import { Callout, Facts, SummaryStrip } from "../providerReadinessUi";
+import type { MatrixEntry } from "../providerWorkspaceData";
 
 export interface ConfigAreaProps {
   engine: EngineStatus;

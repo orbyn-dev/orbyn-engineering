@@ -1,11 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../mock/api";
-import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import { wire } from "../../../wire.test-support";
-import { ProvidersSection } from "./Providers";
+import type { MockApi } from "../../../../../mock/api";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { wire } from "../../../../wire.test-support";
+import { ProvidersSection } from "../Providers";
 
 /** provider-usage: four separate readings from the existing usage and limits endpoints, no fabricated numbers. */
 let mock: MockApi;

@@ -1,13 +1,13 @@
 /** Settings → Providers → Runtime: readiness steps, role capabilities, runtime facts and the repair state (frames provider-deepseek, provider-deepseek-repair, provider-antigravity, provider-unknown, provider-narrow). */
-import { CopyCommand } from "../../../ui/controls";
-import { NativeButton } from "../../../ui/native";
-import type { EngineModels, EngineStatus } from "../../../api/types";
+import { CopyCommand } from "../../../../ui/controls";
+import { NativeButton } from "../../../../ui/native";
+import type { EngineModels, EngineStatus } from "../../../../api/types";
 import {
   STEP_LABELS, authText, displayedActions, formatProbeTime, readinessStagePlan, relativeFrom, shortenHome, stageOf,
   type MatrixEntry, type ReadinessRecord, type StatusTone,
 } from "./providerWorkspaceData";
 import { Callout, Facts, ReadinessSteps, RoleCapabilities, SummaryStrip, TonePill } from "./providerReadinessUi";
-import { UpdateAction } from "./ProviderParts";
+import { UpdateAction } from "../ProviderParts";
 
 export interface RuntimeCallbacks {
   onRecheck(): void;

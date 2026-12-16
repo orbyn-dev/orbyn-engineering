@@ -4,7 +4,7 @@ import type { AntigravityAuthMethod } from "../../src/features/settings/provider
 import * as fixtures from "../fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
-import { providerMatrix, providerReadiness } from "../providerWorkspace.ts";
+import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";

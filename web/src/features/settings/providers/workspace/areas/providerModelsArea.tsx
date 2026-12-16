@@ -1,14 +1,14 @@
 /** Settings → Providers → Models: live lists per account, advertised reasoning values, custom IDs and preserved stale choices (frame provider-codex). */
 import { useState } from "react";
-import type { EngineStatus, ModelInfo } from "../../../api/types";
-import type { ProviderInstanceRecord } from "./providerInstanceData";
-import { effortOption, useEngineModels, useModelStore } from "../../../product/state/modelStore";
-import { useUi } from "../../../product/state/ui";
-import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
-import { Callout, Facts, SummaryStrip } from "./providerReadinessUi";
-import { familyOf, formatProbeTime, relativeFrom } from "./providerWorkspaceData";
-import { useCustomModels } from "./ProviderParts";
-import type { MatrixEntry } from "./providerWorkspaceData";
+import type { EngineStatus, ModelInfo } from "../../../../../api/types";
+import type { ProviderInstanceRecord } from "../../providerInstanceData";
+import { effortOption, useEngineModels, useModelStore } from "../../../../../product/state/modelStore";
+import { useUi } from "../../../../../product/state/ui";
+import { NativeButton, StatusPill, ToggleSwitch } from "../../../../../ui/native";
+import { Callout, Facts, SummaryStrip } from "../providerReadinessUi";
+import { familyOf, formatProbeTime, relativeFrom } from "../providerWorkspaceData";
+import { useCustomModels } from "../../ProviderParts";
+import type { MatrixEntry } from "../providerWorkspaceData";
 
 export interface ModelsAreaProps {
   engine: EngineStatus;
