@@ -285,13 +285,6 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
               </SpSection>
             ) : null}
 
-            <SpSection
-              label="Deliverables"
-              count={deliverableOutline.rows.length > 0 ? deliverableCountSummary(deliverableOutline) : undefined}
-            >
-              <DeliverablesSection deliverables={view.deliverables} threadId={thread.id} onRefresh={refresh} />
-            </SpSection>
-
             {view.background_jobs.length > 0 ? (
               <SpSection label="Background jobs" count={jobCountSummary(view.background_jobs)}>
                 <JobSection rows={fold.jobs.rows} threadId={thread.id} threadTasks={threadTasks} onRefresh={refresh} />
@@ -333,6 +326,14 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
             ) : null}
 
             <RecoverySection rows={recovery} goalState={env.goal_state} onOpenBot={openBot} />
+
+            {/* Deliverables last in the panel (after notices and recovery), per design Pass 620 session-panel / session-panel-questions / crew-deliverables. */}
+            <SpSection
+              label="Deliverables"
+              count={deliverableOutline.rows.length > 0 ? deliverableCountSummary(deliverableOutline) : undefined}
+            >
+              <DeliverablesSection deliverables={view.deliverables} threadId={thread.id} onRefresh={refresh} />
+            </SpSection>
           </>
         ) : null}
       </div>
