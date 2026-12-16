@@ -1,7 +1,7 @@
 import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
 import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
-import { mirroredLegacyFields, mockSelectionError, resolveMockSelection } from "./crewSelection.ts";
+import { mirroredLegacyFields, mockSelectionError, resolveMockSelection } from "./crew/selection.ts";
 import type { CrewGlobalSettings } from "../src/generated/CrewGlobalSettings.ts";
 import type { DelegatedBotSummary } from "../src/generated/DelegatedBotSummary.ts";
 import type { ProjectCrewProfile } from "../src/generated/ProjectCrewProfile.ts";

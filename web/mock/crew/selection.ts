@@ -1,6 +1,6 @@
-import type { BotSelectionView } from "../src/generated/BotSelectionView.ts";
-import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
-import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
+import type { BotSelectionView } from "../../src/generated/BotSelectionView.ts";
+import type { CrewBotConfig } from "../../src/generated/CrewBotConfig.ts";
+import type { SelectionRecord } from "../../src/generated/SelectionRecord.ts";
 
 const LEGACY_EFFORT_LABEL: Record<string, string> = {
   default: "Default",
