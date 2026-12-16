@@ -23,7 +23,10 @@ impl Core {
             .unwrap_or(&bot.provider);
         let holds = self
             .crew_active_provider_holds(project, None)
-            .map_err(|e| e.public_message())?;
+            .map_err(|error| match error {
+                crate::error::CoreError::FolderUntrusted => "project folder is not trusted".into(),
+                other => other.public_message(),
+            })?;
         if !holds.iter().any(|h| h.provider == provider) {
             return Ok(());
         }
