@@ -8,7 +8,7 @@ use super::{Core, resolve_explicit_model};
 use crate::crew::continuity::{InterruptionContext, TargetCapabilities};
 
 impl Core {
-    pub(super) async fn apply_worker_hold(
+    pub(in crate::crew::channel_runner) async fn apply_worker_hold(
         &self,
         project: &str,
         bot: &CrewBotConfig,
