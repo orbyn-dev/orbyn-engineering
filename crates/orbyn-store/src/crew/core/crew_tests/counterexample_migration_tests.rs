@@ -40,9 +40,9 @@ fn fresh_database_records_main_128_to_133_and_usage_134_to_140() {
     let path = dir.path().join("fresh.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&store);
-    assert_eq!(versions.last(), Some(&140));
+    assert_eq!(versions.last(), Some(&141));
     assert!(versions.contains(&127), "prior migrations apply");
-    for version in 128..=140 {
+    for version in 128..=141 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded"
@@ -168,7 +168,7 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132_and_13
     let integrated = Store::open(&path, "epoch-a").unwrap();
     let versions = recorded_versions(&integrated);
     assert!(versions.contains(&128), "Next-Gen 128 is untouched");
-    for version in 128..=140 {
+    for version in 128..=141 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded after reopen"
@@ -196,12 +196,16 @@ fn usage_134_to_140_reapplies_over_main_ledger_and_reopens() {
     let path = dir.path().join("usage.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
     drop(store);
-    // Rewind the reconciled usage/selection stack (134–140) while leaving main's 128–133 ledger
-    // and Counterexamples tables in place, then check that reopening reapplies only ours.
+    // Rewind the reconciled usage/selection stack (134–140) while leaving main's 128–133 ledger,
+    // Counterexamples tables and the 141 plugins/computer ledger in place, then check that
+    // reopening reapplies only ours and keeps 141 recorded.
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM schema_migrations WHERE version >= 134", [])
-            .unwrap();
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version >= 134 AND version <= 140",
+            [],
+        )
+        .unwrap();
         for table in [
             "crew_deliverables",
             "crew_checkpoint_requests",
@@ -216,13 +220,13 @@ fn usage_134_to_140_reapplies_over_main_ledger_and_reopens() {
     for attempt in 0..2 {
         let reopened = Store::open(&path, "epoch-a").unwrap();
         let versions = recorded_versions(&reopened);
-        for version in 128..=140 {
+        for version in 128..=141 {
             assert!(
                 versions.contains(&version),
                 "attempt {attempt}: migration {version} must stay recorded"
             );
         }
-        assert_eq!(versions.last(), Some(&140));
+        assert_eq!(versions.last(), Some(&141));
         for table in [
             "usage_requests",
             "run_usage_context",
@@ -281,13 +285,13 @@ fn usage_tables_beside_main_ledger_without_132_apply_132_to_140() {
         versions.contains(&128),
         "the 128 ledger row is not re-labelled"
     );
-    for version in 128..=140 {
+    for version in 128..=141 {
         assert!(
             versions.contains(&version),
             "migration {version} is recorded after reopen"
         );
     }
-    assert_eq!(versions.last(), Some(&140));
+    assert_eq!(versions.last(), Some(&141));
     assert!(has_table(&reopened.reader(), "usage_requests"));
     assert!(has_table(&reopened.reader(), "crew_workflows"));
     for table in COUNTEREXAMPLE_TABLES {

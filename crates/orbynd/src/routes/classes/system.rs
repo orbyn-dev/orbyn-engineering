@@ -12,9 +12,29 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "the person renames their own browser profile; only the stored name changes, so a profile open in a tab can be renamed",
     ),
     (
+        "PUT",
+        "/api/computer/config",
+        "enabling Computer Use or changing its control mode grants desktop authority",
+    ),
+    (
+        "PUT",
+        "/api/computer/grants",
+        "granting or denying per-app Computer Use changes desktop authority",
+    ),
+    (
+        "DELETE",
+        "/api/computer/grants/{app_id}",
+        "revoking a per-app Computer Use grant changes desktop authority",
+    ),
+    (
         "POST",
         "/api/keybindings/reset",
         "the person resets one of their own keybindings to its built-in default",
+    ),
+    (
+        "PUT",
+        "/api/plugins/{id}",
+        "enabling or configuring a plugin changes host capabilities",
     ),
     (
         "POST",
@@ -155,6 +175,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/updates/apply-all",
         "installs app and engine updates",
+    ),
+    (
+        "PUT",
+        "/api/voice/config",
+        "changing voice capture and hotkey settings alters local audio configuration",
     ),
     (
         "POST",

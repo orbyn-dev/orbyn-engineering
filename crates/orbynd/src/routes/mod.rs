@@ -110,6 +110,7 @@ mod mcp_apps;
 mod media;
 #[path = "threads/memory.rs"]
 mod memory;
+mod plugins;
 #[path = "system/precompressed.rs"]
 mod precompressed;
 #[path = "devices/preview.rs"]
@@ -413,6 +414,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tools::routes())
         .merge(gate::routes())
         .merge(governance::routes())
+        .merge(plugins::routes())
         .merge(stream::routes())
         .merge(stream_mux::routes())
         .merge(terminal::routes())

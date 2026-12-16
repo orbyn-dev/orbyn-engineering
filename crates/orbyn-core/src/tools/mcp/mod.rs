@@ -4,6 +4,7 @@
 pub mod apps;
 mod classify;
 pub(crate) mod code;
+mod computer;
 mod flight;
 mod results;
 pub mod tools;
@@ -29,7 +30,6 @@ use crate::tools::skills::SkillService;
 use crate::util::{random_token, sha256_hex};
 
 pub use classify::classify_tool;
-use classify::computer_action;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -248,6 +248,7 @@ impl McpService {
                 if self.code_mode_enabled(&binding.scope.engine) {
                     tools.extend(code::specs());
                 }
+                tools.extend(computer::computer_tool_specs(&self.computer.config()));
                 Ok(json!({ "tools": tools }))
             }
             "tools/call" => {
@@ -373,7 +374,9 @@ impl McpService {
                 {
                     return Ok(text_result(&why, true));
                 }
-                let Some(action) = computer_action(other, &args) else {
+                let Some(action) =
+                    computer::computer_action_for_config(&self.computer.config(), other, &args)?
+                else {
                     return Err((METHOD_NOT_FOUND, format!("Unknown tool {other}.")));
                 };
                 match self.computer.act(Caller::Run(&binding.scope), action).await {
@@ -533,38 +536,6 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
                 json!(["name"]),
             ),
         }),
-        json!({
-            "name": "computer_browser_navigate",
-            "description": "Open a URL in the governed browser. Requires approval by policy.",
-            "inputSchema": object(json!({ "url": { "type": "string" } }), json!(["url"])),
-        }),
-        json!({
-            "name": "computer_browser_text",
-            "description": "Read the current page's text. Requires approval by policy.",
-            "inputSchema": object(json!({}), json!([])),
-        }),
-        json!({
-            "name": "computer_browser_screenshot",
-            "description": "Capture the current page. Requires approval by policy.",
-            "inputSchema": object(json!({}), json!([])),
-        }),
-        json!({
-            "name": "computer_browser_click",
-            "description": "Click a CSS selector on the current page. Requires approval by policy.",
-            "inputSchema": object(json!({ "selector": { "type": "string" } }), json!(["selector"])),
-        }),
-        json!({
-            "name": "computer_desktop",
-            "description": "Run one agent-desktop command. Requires approval by policy.",
-            "inputSchema": object(
-                json!({
-                    "command": { "type": "string" },
-                    "target": { "type": "string" },
-                    "args": { "type": "array", "items": { "type": "string" } },
-                }),
-                json!(["command"]),
-            ),
-        }),
     ]);
     if permission_prompt {
         tools.insert(
@@ -586,6 +557,8 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
     tools
 }
 
+#[cfg(test)]
+mod computer_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

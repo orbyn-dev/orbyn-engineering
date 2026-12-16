@@ -5,19 +5,24 @@
 mod browser_stderr;
 pub mod cdp;
 pub mod desktop;
+pub mod policy;
+
+#[cfg(test)]
+mod policy_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use orbyn_contracts::{ActionKind, ComputerAction, ComputerResult, ComputerStatus, PolicyEffect};
+use orbyn_contracts::{
+    ActionKind, ComputerAction, ComputerResult, ComputerStatus, ComputerUseConfig,
+};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::error::{CoreError, Result};
-use crate::governance::approvals::{ActionAsk, ApprovalGate, RunScope};
-use crate::governance::policy;
-use crate::store::{AuditRecord, Store};
+use crate::governance::approvals::{ApprovalGate, RunScope, Verdict};
+use crate::store::Store;
 use cdp::{BrowserSession, LaunchOptions};
 
 /// A concrete action after its target is known.
@@ -36,6 +41,7 @@ pub enum ComputerCommand {
     BrowserScreenshot,
     BrowserClick { selector: String },
     Desktop { command: String, args: Vec<String> },
+    DesktopOverlay { command: String, payload: Value },
 }
 
 /// The actor side of the gateway, separated so its ordering is testable.
@@ -51,6 +57,9 @@ pub trait ComputerBackend: Send + Sync {
 
     async fn shutdown(&self) {}
 }
+
+const ALLOW_ONCE_REVOKED: &str =
+    "One-time Computer Use consent grant was already consumed or revoked.";
 
 pub struct ComputerGateway {
     store: Arc<Store>,
@@ -81,98 +90,75 @@ impl ComputerGateway {
         self.backend.status()
     }
 
+    pub fn config(&self) -> ComputerUseConfig {
+        self.store.computer_use_config().unwrap_or_default()
+    }
+
     pub async fn shutdown(&self) {
         self.backend.shutdown().await;
     }
 
     pub async fn act(&self, caller: Caller<'_>, action: ComputerAction) -> Result<ComputerResult> {
         let resolved = self.backend.resolve(&action).await?;
-        let ask = ActionAsk {
-            kind: resolved.kind,
-            target: resolved.target.clone(),
-            summary: resolved.summary.clone(),
-            detail: json!({ "action": action.action, "target": resolved.target, "args": action.args }),
-            paths: Vec::new(),
-        };
-        let (thread_id, run_id, actor) = match &caller {
+        let initial = policy::check_computer_gate(&self.store, &caller, &action, &resolved)?;
+        let redacted_target = policy::redact_target(&action.action, &resolved.target);
+        let redacted_args = policy::redact_args(&action.action, &action.args);
+        let ask = policy::build_ask(&action, &resolved, &redacted_target, &redacted_args);
+        let (thread_id, run_id, actor, gate_decision) = match &caller {
             Caller::Run(scope) => {
-                let verdict = self.gate.request(scope, ask).await;
-                if let crate::governance::approvals::Verdict::Deny(reason) = verdict {
+                if let Verdict::Deny(reason) = self.gate.request(scope, ask).await {
                     return Err(CoreError::PolicyDenied(reason));
+                }
+                let gate_decision =
+                    policy::check_computer_gate(&self.store, &caller, &action, &resolved)?;
+                if initial.consume_allow_once.is_some() && gate_decision.app_consent == Some("ask")
+                {
+                    return Err(CoreError::PolicyDenied(ALLOW_ONCE_REVOKED.into()));
                 }
                 (
                     scope.thread_id.clone(),
                     Some(scope.run_id.clone()),
                     format!("engine:{}", scope.engine),
+                    gate_decision,
                 )
             }
             Caller::Direct { thread_id, actor } => {
-                self.check_direct(thread_id, actor, &ask)?;
-                ((*thread_id).to_owned(), None, (*actor).to_owned())
+                policy::check_direct(&self.store, thread_id, actor, &ask)?;
+                ((*thread_id).to_owned(), None, (*actor).to_owned(), initial)
             }
         };
-        self.store.append_audit(&AuditRecord {
-            actor: actor.clone(),
-            action: "computer.act".into(),
-            target: resolved.target.clone(),
-            decision: Some(PolicyEffect::Allow),
-            source: "gateway".into(),
-            thread_id: Some(thread_id.clone()),
-            run_id: run_id.clone(),
-            detail: json!({ "action": action.action, "kind": resolved.kind }),
-        })?;
+        if let Some(ref id) = gate_decision.consume_allow_once
+            && !self.store.consume_allow_once_grant(id)?
+        {
+            return Err(CoreError::PolicyDenied(ALLOW_ONCE_REVOKED.into()));
+        }
+        policy::record_act_audit(
+            &self.store,
+            &policy::ActAudit {
+                actor: &actor,
+                thread_id: &thread_id,
+                run_id: run_id.as_deref(),
+                target: &redacted_target,
+                action: &action.action,
+                kind: resolved.kind,
+                decision: &gate_decision,
+                redacted_args: &redacted_args,
+            },
+        )?;
         let outcome = self.backend.perform(&resolved).await;
-        self.store.append_audit(&AuditRecord {
-            actor,
-            action: "computer.result".into(),
-            target: resolved.target.clone(),
-            decision: None,
-            source: "gateway".into(),
-            thread_id: Some(thread_id),
-            run_id,
-            detail: json!({
-                "ok": outcome.is_ok(),
-                "error": outcome.as_ref().err().map(ToString::to_string),
-            }),
-        })?;
+        policy::record_result_audit(
+            &self.store,
+            &actor,
+            &thread_id,
+            run_id.as_deref(),
+            &redacted_target,
+            &outcome,
+        )?;
         Ok(ComputerResult {
             ok: true,
-            target: resolved.target,
+            target: redacted_target,
             data: outcome?,
         })
-    }
-
-    /// A direct call has no run to pause, so `ask` cannot be answered and is a
-    /// refusal. The denial is audited like any other.
-    fn check_direct(&self, thread_id: &str, actor: &str, ask: &ActionAsk) -> Result<()> {
-        let rules = self.store.list_rules()?;
-        let decision = policy::evaluate(&rules, ask.kind, &ask.target, "direct");
-        let allowed = decision.effect == PolicyEffect::Allow;
-        self.store.append_audit(&AuditRecord {
-            actor: actor.to_owned(),
-            action: if allowed {
-                "action.allow".into()
-            } else {
-                "action.deny".into()
-            },
-            target: ask.target.clone(),
-            decision: Some(if allowed {
-                PolicyEffect::Allow
-            } else {
-                PolicyEffect::Deny
-            }),
-            source: decision.source,
-            thread_id: Some(thread_id.to_owned()),
-            run_id: None,
-            detail: json!({ "reason": decision.reason, "kind": ask.kind }),
-        })?;
-        if allowed {
-            Ok(())
-        } else {
-            Err(CoreError::PolicyDenied(
-                "This action needs an allow rule, or a run that can ask for approval.".into(),
-            ))
-        }
     }
 }
 
@@ -253,10 +239,11 @@ impl ComputerBackend for LocalBackend {
                     "{command} is not a desktop action Orbyn offers."
                 )));
             }
-            let target = format!("{command} {}", action.target).trim().to_owned();
+            let trimmed_target = action.target.trim();
+            let target = format!("{command} {trimmed_target}").trim().to_owned();
             let mut command_args = Vec::new();
-            if !action.target.is_empty() {
-                command_args.push(action.target.clone());
+            if !trimmed_target.is_empty() {
+                command_args.push(trimmed_target.to_owned());
             }
             command_args.extend(args);
             return Ok(ResolvedAction {
@@ -313,6 +300,18 @@ impl ComputerBackend for LocalBackend {
                     },
                 ))
             }
+            "overlay.annotate" | "overlay.clear" => {
+                let target = format!("{name} {}", action.target).trim().to_owned();
+                Ok(ResolvedAction {
+                    kind: ActionKind::Computer,
+                    summary: format!("Overlay: {target}"),
+                    target,
+                    command: ComputerCommand::DesktopOverlay {
+                        command: name.to_owned(),
+                        payload: action.args.clone(),
+                    },
+                })
+            }
             other => Err(CoreError::Invalid(format!("Unknown action {other}."))),
         }
     }
@@ -341,6 +340,9 @@ impl ComputerBackend for LocalBackend {
                     .ok_or_else(|| CoreError::Computer("agent-desktop is not installed.".into()))?;
                 desktop::run(&sidecar, command, args).await
             }
+            ComputerCommand::DesktopOverlay { command, payload } => {
+                Ok(json!({ "overlay": true, "command": command, "payload": payload }))
+            }
         }
     }
 
@@ -366,18 +368,21 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn string_args(args: &Value) -> Vec<String> {
-    match args {
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| match item {
-                Value::String(text) => Some(text.clone()),
-                Value::Number(number) => Some(number.to_string()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+pub(super) fn string_args(args: &Value) -> Vec<String> {
+    let items = match args {
+        Value::Array(items) => Some(items),
+        Value::Object(map) => map.get("argv").and_then(Value::as_array),
+        _ => None,
+    };
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| match item {
+            Value::String(text) => Some(text.clone()),
+            Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -385,7 +390,7 @@ mod tests {
     use super::*;
     use crate::store::{Admission, NewThread};
     use crate::testing::TempDir;
-    use orbyn_contracts::CreatePolicyRule;
+    use orbyn_contracts::{CreatePolicyRule, PolicyEffect};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -468,8 +473,8 @@ mod tests {
         store.mark_running(&run.id).unwrap();
         let backend = Arc::new(RecordingBackend {
             store: store.clone(),
-            performed: AtomicUsize::new(0),
-            audited_first: AtomicUsize::new(0),
+            performed: 0.into(),
+            audited_first: 0.into(),
         });
         let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
         let gateway = ComputerGateway::new(store.clone(), gate.clone(), backend.clone());
@@ -492,26 +497,23 @@ mod tests {
     }
 
     fn action() -> ComputerAction {
+        let (a, t) = ("browser.text".into(), "https://example.com".into());
         ComputerAction {
-            action: "browser.text".into(),
-            target: "https://example.com".into(),
+            action: a,
+            target: t,
             args: Value::Null,
         }
     }
 
     fn rule(store: &Store, effect: PolicyEffect) {
-        store
-            .add_rule(
-                &CreatePolicyRule {
-                    effect,
-                    kind: ActionKind::Browser,
-                    pattern: "https://*".into(),
-                    engine: None,
-                    note: None,
-                },
-                "t",
-            )
-            .unwrap();
+        let r = CreatePolicyRule {
+            effect,
+            kind: ActionKind::Browser,
+            pattern: "https://*".into(),
+            engine: None,
+            note: None,
+        };
+        store.add_rule(&r, "t").unwrap();
     }
 
     #[tokio::test]
@@ -546,22 +548,14 @@ mod tests {
     #[tokio::test]
     async fn default_is_ask_and_a_person_decides_before_any_effect() {
         let f = fixture();
-        let gateway = Arc::new(f.gateway);
-        let scope = f.scope.clone();
-        let acting = {
-            let gateway = gateway.clone();
-            tokio::spawn(async move { gateway.act(Caller::Run(&scope), action()).await })
-        };
+        let (gw, scope) = (Arc::new(f.gateway), f.scope.clone());
+        let acting = tokio::spawn(async move { gw.act(Caller::Run(&scope), action()).await });
+        let s = &f.store;
         let approval = loop {
-            if let Some(found) = f
-                .store
-                .pending_for_thread(&f.scope.thread_id)
-                .unwrap()
-                .pop()
-            {
+            if let Some(found) = s.pending_for_thread(&f.scope.thread_id).unwrap().pop() {
                 break found;
             }
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            tokio::task::yield_now().await;
         };
         assert_eq!(f.backend.performed.load(Ordering::SeqCst), 0);
         f.gate.decide(&approval.id, false, false, "person").unwrap();
@@ -576,33 +570,29 @@ mod tests {
             thread_id: &f.scope.thread_id,
             actor: "user",
         };
-        assert!(matches!(
-            f.gateway.act(caller, action()).await,
-            Err(CoreError::PolicyDenied(_))
-        ));
+        let res = f.gateway.act(caller, action()).await;
+        assert!(matches!(res, Err(CoreError::PolicyDenied(_))));
         assert_eq!(f.backend.performed.load(Ordering::SeqCst), 0);
-        let audit = f.store.list_audit(Some(&f.scope.thread_id), 1).unwrap();
-        assert_eq!(audit[0].action, "action.deny");
+        assert_eq!(
+            f.store.list_audit(Some(&f.scope.thread_id), 1).unwrap()[0].action,
+            "action.deny"
+        );
     }
 
     #[tokio::test]
     async fn local_backend_rejects_unknown_desktop_commands_and_non_web_urls() {
-        let dir = TempDir::new();
-        let backend = LocalBackend::new(ComputerConfig {
-            profile_dir: dir.path().to_path_buf(),
-            ..ComputerConfig::default()
-        });
-        let unknown = ComputerAction {
+        let backend = LocalBackend::new(ComputerConfig::default());
+        let bad_cmd = ComputerAction {
             action: "desktop.format-disk".into(),
             target: String::new(),
             args: Value::Null,
         };
-        assert!(backend.resolve(&unknown).await.is_err());
-        let file = ComputerAction {
+        assert!(backend.resolve(&bad_cmd).await.is_err());
+        let bad_url = ComputerAction {
             action: "browser.navigate".into(),
             target: "file:///etc/passwd".into(),
             args: Value::Null,
         };
-        assert!(backend.resolve(&file).await.is_err());
+        assert!(backend.resolve(&bad_url).await.is_err());
     }
 }
