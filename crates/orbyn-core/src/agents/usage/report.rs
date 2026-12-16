@@ -207,10 +207,15 @@ impl UsageCenter {
                 }
                 let engine = row.harness.clone();
                 let covered = scan_covers(&scan_days, &engine, &row.day);
-                let explicitly_included = matches!(
-                    row.overlap.as_str(),
-                    "included_in_parent" | "included_in_history" | "included_in_account"
-                );
+                // A request marked included in local history is attribution evidence only while
+                // the history scan actually covers its day. When the history has no entry for
+                // that day, the stored request is counted so a call is not lost to a scan that
+                // never saw it.
+                let explicitly_included = match row.overlap.as_str() {
+                    "included_in_parent" | "included_in_account" => true,
+                    "included_in_history" => scan_covers(&scan_days, &engine, &row.day),
+                    _ => false,
+                };
                 if explicitly_included {
                     let entry = ledger_entry(settings, &row);
                     contributions_by_engine
@@ -244,6 +249,14 @@ impl UsageCenter {
                         .or_default()
                         .insert(format!(
                             "Stored request usage on {} overlaps the local history scan; the request keys cannot be matched to aggregated history, so both sources are shown and may overlap.",
+                            row.day
+                        ));
+                } else if row.overlap == "included_in_history" && !covered {
+                    coverage_by_engine
+                        .entry(engine.clone())
+                        .or_default()
+                        .insert(format!(
+                            "Stored request usage on {} is counted because the local history scan has no entry for that day.",
                             row.day
                         ));
                 } else if covered && row.account == engine {

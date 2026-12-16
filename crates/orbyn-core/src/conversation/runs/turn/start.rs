@@ -383,6 +383,19 @@ impl RunManager {
                 explicit_skills,
             },
         )?;
+        // Capture the resolved model now, so a later usage event is attributed to what actually
+        // ran rather than the thread's model at read time.
+        if let Err(error) = self.store.record_run_usage_context(
+            &scope.run_id,
+            &crate::store::RunUsageContext {
+                model: chosen.model.clone(),
+                backend: None,
+                endpoint: None,
+                runtime_version: None,
+            },
+        ) {
+            tracing::debug!(%error, "could not record run usage context");
+        }
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),

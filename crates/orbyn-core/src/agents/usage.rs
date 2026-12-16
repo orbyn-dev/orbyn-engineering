@@ -54,6 +54,13 @@ use scan::{EngineProgress, SCANNED, ScanCache, ScanFlight, Scans, scan_engine};
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, write_private};
 
+/// Engines whose local session history is the authoritative local usage source: a live request
+/// row for the same default account is attribution evidence while the history scan covers that
+/// day, so the report counts the call once.
+pub(crate) fn is_history_engine(family: &str) -> bool {
+    SCANNED.iter().any(|(name, _)| *name == family)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tokens {
     pub input: u64,

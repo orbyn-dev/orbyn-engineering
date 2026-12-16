@@ -269,6 +269,9 @@ impl Store {
                     created_at,
                 ],
             )?;
+            if changed == 1 {
+                link_request_parents(tx, request)?;
+            }
             Ok(changed == 1)
         })?;
         Ok(inserted)
@@ -362,6 +365,95 @@ impl Store {
             .optional()
             .map_err(Into::into)
     }
+
+    /// The engine session recorded on a run, so cumulative snapshots group by session even
+    /// when the caller only holds the run id.
+    pub fn run_usage_session(&self, run_id: &str) -> Result<Option<String>> {
+        self.reader()
+            .query_row(
+                "SELECT engine_session FROM runs WHERE id = ?1",
+                [run_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(|value| value.flatten())
+            .map_err(Into::into)
+    }
+
+    /// The latest billable request key recorded for a thread's runs, for linking a worker
+    /// request under its parent thread.
+    pub fn latest_usage_request_key_for_thread(&self, thread_id: &str) -> Result<Option<String>> {
+        self.reader()
+            .query_row(
+                "SELECT u.request_key FROM usage_requests u JOIN runs r ON r.id = u.run
+                 WHERE r.thread_id = ?1 AND u.operation = 'billable' ORDER BY u.id DESC LIMIT 1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+}
+
+/// Links a request recorded for a worker thread under its parent thread's request. The
+/// worker's call stays counted on its own (a separate request, not included in the parent);
+/// only the attribution link is filled, and an explicit `parent_key` is never overwritten.
+fn link_request_parents(tx: &rusqlite::Transaction<'_>, request: &NewUsageRequest) -> Result<()> {
+    if request.operation != "billable" {
+        return Ok(());
+    }
+    let Some(run_id) = request.run.as_deref() else {
+        return Ok(());
+    };
+    let row: Option<(String, Option<String>, Option<String>)> = tx
+        .query_row(
+            "SELECT r.thread_id, t.parent_thread_id, t.relation FROM runs r
+             LEFT JOIN threads t ON t.id = r.thread_id WHERE r.id = ?1",
+            [run_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((thread_id, parent_thread_id, relation)) = row else {
+        return Ok(());
+    };
+    let is_worker = matches!(relation.as_deref(), Some("subagent" | "crew_worker"));
+    if request.parent_key.is_none()
+        && is_worker
+        && let Some(parent) = parent_thread_id.as_deref()
+    {
+        let parent_key: Option<String> = tx
+            .query_row(
+                "SELECT u.request_key FROM usage_requests u JOIN runs r ON r.id = u.run
+                 WHERE r.thread_id = ?1 AND u.operation = 'billable' AND u.request_key != ?2
+                 ORDER BY u.id DESC LIMIT 1",
+                params![parent, request.request_key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(parent_key) = parent_key {
+            tx.execute(
+                "UPDATE usage_requests SET parent_key = ?2 WHERE request_key = ?1 AND parent_key IS NULL",
+                params![request.request_key, parent_key],
+            )?;
+        }
+    }
+    // A parent request adopts workers recorded before it finished, so the link does not
+    // depend on which side recorded its usage first.
+    let mut statement = tx.prepare(
+        "SELECT id FROM threads WHERE parent_thread_id = ?1 AND relation IN ('subagent', 'crew_worker')",
+    )?;
+    let children = statement
+        .query_map([thread_id.as_str()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    drop(statement);
+    for child in children {
+        tx.execute(
+            "UPDATE usage_requests SET parent_key = ?2 WHERE parent_key IS NULL
+             AND run IN (SELECT id FROM runs WHERE thread_id = ?1)",
+            params![child, request.request_key],
+        )?;
+    }
+    Ok(())
 }
 
 /// Resolves stored request rows into the rows that contribute to totals, without dropping
@@ -393,7 +485,9 @@ pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageReques
             .entry(key)
             .and_modify(|kept| {
                 let previous = &rows[*kept];
-                if (row.sequence, row.id) >= (previous.sequence, previous.id) {
+                // Insertion order is monotonic across runs; per-run sequence restarts at zero,
+                // so it cannot order snapshots from two attempts.
+                if row.id > previous.id {
                     *kept = index;
                 }
             })

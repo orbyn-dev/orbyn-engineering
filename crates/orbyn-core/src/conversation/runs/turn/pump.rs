@@ -68,6 +68,8 @@ impl RunManager {
             in_flight_tools: InFlightTools::default(),
             last_step: LastStepTracker::default(),
             is_compact,
+            usage_sequence: 0,
+            last_usage_fingerprint: None,
         };
         let early_outcome = if is_compact {
             let compacting = AgUiEvent::Custom {
