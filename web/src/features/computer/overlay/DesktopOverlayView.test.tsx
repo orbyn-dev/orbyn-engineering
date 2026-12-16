@@ -1,5 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../../app/App";
+import { installMockFetch } from "../../../test-support";
 import { DesktopOverlayView } from "./DesktopOverlayView";
 import { OVERLAY_STATE_COMMAND } from "./overlayBridge";
 import {
@@ -414,5 +416,18 @@ describe("DesktopOverlayView", () => {
 
     clearTimeoutSpy.mockRestore();
     tauri.cleanup();
+  });
+
+  it("renders DesktopOverlayView directly on #/computer-overlay without Shell chrome", async () => {
+    installMockFetch();
+    const prevHash = window.location.hash;
+    window.location.hash = "#/computer-overlay";
+    try {
+      render(<App />);
+      expect(await screen.findByTestId("desktop-overlay-canvas")).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
+    } finally {
+      window.location.hash = prevHash;
+    }
   });
 });

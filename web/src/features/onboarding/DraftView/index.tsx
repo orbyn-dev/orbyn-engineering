@@ -1,4 +1,5 @@
 import { recordUserPrompt } from "../../workspace";
+import { ComposerVoiceButton, ComposerVoiceTray } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
@@ -352,12 +353,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         <header className="topbar">
           <NarrowBack />
           <div className="crumbs">
-            <span className="crumb-title">
-              New chat
-            </span>
-            <span className="page-sub">
-              <span className="page-sub-item">{project?.name ?? "No project"}</span>
-            </span>
+            <span className="crumb-title">New chat</span>
+            <span className="page-sub"><span className="page-sub-item">{project?.name ?? "No project"}</span></span>
           </div>
         </header>
     <div className="thread-stage draft-stage" data-hero>
@@ -432,6 +429,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       ))}
                     </ul>
                   ) : null}
+                  <ComposerVoiceTray />
                   <textarea
                     ref={field}
                     rows={1}
@@ -469,6 +467,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         <Paperclip size={16} aria-hidden />
                       </IconButton>
                       {snapshot.button}
+                      <ComposerVoiceButton />
                       {draftCrew.modeToggle}
                     </span>
                     {draftCrew.setupBlocked ? null : chiefLabel ? (

@@ -2,6 +2,7 @@ import * as fixtures from "../fixtures.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
 import { seedInvoicePlan } from "../sessionPlans.ts";
+import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
 
@@ -145,6 +146,31 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       ctx.logs["t-approval"] = fixtures.codeModeLog();
       ctx.approvals = [fixtures.codeModeApproval()];
       ctx.codeModeMock.seedDemo();
+    }
+    if (next === "computer-consent") {
+      const computerApproval = consentDemoApproval();
+      ctx.pluginsMock.seedConsentDemo();
+      ctx.approvals = [
+        computerApproval,
+        ...ctx.approvals.filter((approval) => approval.thread_id !== "t-approval"),
+      ];
+      const baseLog = ctx.logs["t-approval"] ?? [];
+      const withoutPriorApprovals = baseLog.filter(
+        (entry) =>
+          entry.event.type !== "ACTIVITY_SNAPSHOT" ||
+          entry.event.activityType !== "approval",
+      );
+      const lastTs = withoutPriorApprovals.at(-1)?.ts ?? fixtures.iso(-340);
+      ctx.logs["t-approval"] = fixtures.sequence([
+        ...withoutPriorApprovals,
+        {
+          seq: 0,
+          thread_id: "t-approval",
+          run_id: "r-approval",
+          ts: lastTs,
+          event: fixtures.approvalEvent(computerApproval),
+        },
+      ]);
     }
     ctx.managed = fixtures.workspaceStatus(ctx.projects);
     ctx.failNextSetup = false;

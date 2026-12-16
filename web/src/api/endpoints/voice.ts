@@ -1,0 +1,224 @@
+import type { VoiceEngineKind } from "../../generated/VoiceEngineKind";
+import type { VoiceStatus } from "../../generated/VoiceStatus";
+import type { VoiceTranscriptEvent as VoiceTranscriptEventWire } from "../../generated/VoiceTranscriptEvent";
+import { serviceUrl } from "../origin.ts";
+import { authHeaders, failureFrom, request } from "./transport.ts";
+
+/** Streaming Voice transcript frame with optional runtime error and server turn-routing fields. */
+export type VoiceTranscriptEvent = VoiceTranscriptEventWire & {
+  error?: string | null;
+  route_error?: string | null;
+  routed_thread_id?: string | null;
+  routed_turn_id?: string | null;
+};
+
+/** Optional request payload for `POST /api/voice/start`. */
+export interface VoiceStartRequest {
+  locale?: string;
+  thread_id?: string;
+  active_app_id?: string;
+  active_window_id?: string;
+  app_name?: string;
+  window_title?: string;
+}
+
+/** JSON response returned by `POST /api/voice/start`. */
+export interface VoiceStartResponse {
+  session_id: string;
+  listening: boolean;
+  engine: VoiceEngineKind;
+  ready: boolean;
+  error?: string | null;
+}
+
+/** JSON response returned by `POST /api/voice/stop`. */
+export interface VoiceStopResponse {
+  stopped: boolean;
+  session_id?: string | null;
+  last_transcript?: string | null;
+}
+
+export interface VoiceStreamHandlers {
+  onStatus?: (status: VoiceStatus) => void;
+  onTranscript?: (event: VoiceTranscriptEvent) => void;
+  onError?: (error: unknown) => void;
+  onClose?: () => void;
+}
+
+type VoiceSseFrame = {
+  eventName: string | undefined;
+  data: string;
+};
+
+/** Incremental `text/event-stream` parser preserving `event:` names for `/api/voice/stream`. */
+class VoiceSseParser {
+  private buffer = "";
+  private currentEvent: string | undefined;
+  private dataLines: string[] = [];
+
+  push(chunk: string): VoiceSseFrame[] {
+    this.buffer += chunk;
+    const out: VoiceSseFrame[] = [];
+    for (;;) {
+      const match = /\r\n|\n|\r/.exec(this.buffer);
+      if (!match) break;
+      // A lone trailing CR might be the first half of CRLF in the next chunk.
+      if (match[0] === "\r" && match.index === this.buffer.length - 1) break;
+      const line = this.buffer.slice(0, match.index);
+      this.buffer = this.buffer.slice(match.index + match[0].length);
+      if (line === "") {
+        if (this.dataLines.length > 0) {
+          out.push({
+            eventName: this.currentEvent,
+            data: this.dataLines.join("\n"),
+          });
+        }
+        this.currentEvent = undefined;
+        this.dataLines = [];
+      } else if (line.startsWith(":")) {
+        continue;
+      } else if (line.startsWith("event:")) {
+        this.currentEvent = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const value = line.slice(5);
+        this.dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+      }
+    }
+    return out;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseTranscriptFrame(raw: unknown): VoiceTranscriptEvent | null {
+  if (!isRecord(raw) || typeof raw.text !== "string") return null;
+  return {
+    session_id: typeof raw.session_id === "string" ? raw.session_id : "",
+    text: raw.text,
+    is_final: raw.is_final === true,
+    vad_active: raw.vad_active === true,
+    ...(typeof raw.active_app_id === "string" ? { active_app_id: raw.active_app_id } : {}),
+    ...(typeof raw.active_window_id === "string" ? { active_window_id: raw.active_window_id } : {}),
+    ...(typeof raw.error === "string" || raw.error === null ? { error: raw.error } : {}),
+    ...(typeof raw.route_error === "string" || raw.route_error === null
+      ? { route_error: raw.route_error }
+      : {}),
+    ...(typeof raw.routed_thread_id === "string" || raw.routed_thread_id === null
+      ? { routed_thread_id: raw.routed_thread_id }
+      : {}),
+    ...(typeof raw.routed_turn_id === "string" || raw.routed_turn_id === null
+      ? { routed_turn_id: raw.routed_turn_id }
+      : {}),
+  };
+}
+
+function dispatchVoiceFrame(frame: VoiceSseFrame, handlers: VoiceStreamHandlers): void {
+  if (frame.eventName !== "status" && frame.eventName !== "transcript") return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(frame.data);
+  } catch {
+    return;
+  }
+  if (frame.eventName === "status") {
+    handlers.onStatus?.(parsed as VoiceStatus);
+  } else {
+    const transcript = parseTranscriptFrame(parsed);
+    if (transcript) {
+      handlers.onTranscript?.(transcript);
+    }
+  }
+}
+
+/**
+ * Opens an authenticated `GET /api/voice/stream` SSE subscription and dispatches
+ * `"status"` and `"transcript"` frames. Returns a teardown function that aborts the stream.
+ */
+export function subscribeVoiceStream(
+  handlers: VoiceStreamHandlers,
+  signal?: AbortSignal,
+): () => void {
+  const controller = new AbortController();
+  let stopped = false;
+
+  const onExternalAbort = () => {
+    stopped = true;
+    controller.abort();
+  };
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    signal?.removeEventListener("abort", onExternalAbort);
+    controller.abort();
+  };
+
+  if (signal) {
+    if (signal.aborted) {
+      stopped = true;
+      controller.abort();
+      return stop;
+    }
+    signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  const run = async () => {
+    let reader: ReadableStreamDefaultReader<string> | null = null;
+    let errored = false;
+    try {
+      const response = await fetch(serviceUrl("/api/voice/stream"), {
+        signal: controller.signal,
+        credentials: "same-origin",
+        headers: {
+          ...authHeaders(),
+          Accept: "text/event-stream",
+        },
+      });
+      if (!response.ok || !response.body) {
+        errored = true;
+        if (!stopped && !controller.signal.aborted) {
+          handlers.onError?.(await failureFrom(response));
+        }
+        return;
+      }
+      const parser = new VoiceSseParser();
+      reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || stopped || controller.signal.aborted) break;
+        for (const frame of parser.push(value)) {
+          if (stopped || controller.signal.aborted) break;
+          dispatchVoiceFrame(frame, handlers);
+        }
+      }
+    } catch (error) {
+      errored = true;
+      if (!stopped && !controller.signal.aborted) {
+        handlers.onError?.(error);
+      }
+    } finally {
+      reader?.releaseLock();
+      signal?.removeEventListener("abort", onExternalAbort);
+      if (!errored && !stopped && !controller.signal.aborted) {
+        handlers.onClose?.();
+      }
+    }
+  };
+
+  void run();
+  return stop;
+}
+
+export const voiceEndpoints = {
+  /** Starts a live Streaming Voice capture session. */
+  voiceStart: (body: VoiceStartRequest = {}) =>
+    request<VoiceStartResponse>("POST", "/api/voice/start", body),
+
+  /** Stops the currently active Streaming Voice session, if any. */
+  voiceStop: () => request<VoiceStopResponse>("POST", "/api/voice/stop"),
+
+  /** Subscribes to the Streaming Voice status and transcript SSE stream. */
+  subscribeVoiceStream,
+};

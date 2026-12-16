@@ -10,9 +10,12 @@ import type {
   SystemPermissionStatus,
   VoiceConfig,
   VoiceEngineKind,
-  VoiceStatus,
 } from "../../src/api/types.ts";
+import { consentDemoGrants, consentDemoHistory } from "./consentDemo.ts";
 import { err, type MockResponse } from "./types.ts";
+import { createVoicePluginMock, type VoiceStreamFrame } from "./voicePlugin.ts";
+
+export type { VoiceStreamFrame };
 
 const PROTECTED_APP_MARKERS = [
   "com.apple.keychainaccess",
@@ -210,9 +213,21 @@ export function createPluginsMock() {
     detail: "OS permission status is queried by the desktop shell.",
   };
   let stampCounter = 0;
+  const voiceRuntime = createVoicePluginMock(() => voice);
 
   const nextUpdatedAt = () =>
     new Date(Date.UTC(2026, 11, 16, 12, 0, ++stampCounter)).toISOString();
+
+  function seedConsentDemo(): void {
+    computerUse = {
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    };
+    grants = new Map(consentDemoGrants().map((grant) => [grant.app_id, structuredClone(grant)]));
+    history = consentDemoHistory();
+  }
 
   function reset(): void {
     computerUse = defaultComputerUse();
@@ -229,6 +244,7 @@ export function createPluginsMock() {
       detail: "OS permission status is queried by the desktop shell.",
     };
     stampCounter = 0;
+    voiceRuntime.reset();
   }
 
   function overviewBody(): PluginsOverview {
@@ -511,17 +527,13 @@ export function createPluginsMock() {
         if (method === "PUT") return handleVoiceConfigPut(body);
       }
       if (method === "GET" && seg[2] === "status" && seg.length === 3) {
-        const status: VoiceStatus = {
-          ready: voice.enabled,
-          engine: voice.engine,
-          model_installed: true,
-          model_name:
-            voice.engine === "os_native"
-              ? "os-native-speech"
-              : "sherpa-onnx-streaming-zipformer-en",
-          listening: false,
-        };
-        return { status: 200, body: status };
+        return { status: 200, body: voiceRuntime.voiceSnapshot() };
+      }
+      if (method === "POST" && seg[2] === "start" && seg.length === 3) {
+        return voiceRuntime.handleStart(body);
+      }
+      if (method === "POST" && seg[2] === "stop" && seg.length === 3) {
+        return voiceRuntime.handleStop();
       }
       return null;
     }
@@ -532,6 +544,11 @@ export function createPluginsMock() {
   return {
     reset,
     handle,
+    subscribeVoice: voiceRuntime.subscribeVoice,
+    voiceSnapshot: voiceRuntime.voiceSnapshot,
+    seedConsentDemo,
+    emitVoiceTranscript: voiceRuntime.emitVoiceTranscript,
+    emitVoiceStatus: voiceRuntime.emitVoiceStatus,
     setPermissions(next: Partial<SystemPermissionStatus>) {
       permissions = { ...permissions, ...next };
     },
