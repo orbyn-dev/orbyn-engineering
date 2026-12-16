@@ -422,9 +422,10 @@ impl Store {
         }
     }
 
-    /// Finds the finding for one scenario version (the finding digest names the version and its
-    /// digest, not a run), so rerunning a scenario does not duplicate an active finding or reset
-    /// its repair attempts.
+    /// Finds the latest finding for one scenario version (the finding digest names the version and
+    /// its digest, not a run), so rerunning a scenario does not duplicate an active finding or reset
+    /// its repair attempts; after a finding was verified or dismissed, a new failure starts a new
+    /// record and this returns the newest one.
     pub fn counterexample_finding_by_digest(
         &self,
         project: &str,
@@ -435,7 +436,7 @@ impl Store {
             .query_row(
                 "SELECT record FROM crew_counterexample_findings
                  WHERE project_id=?1 AND json_extract(record, '$.digest')=?2
-                 ORDER BY created_at ASC, id ASC LIMIT 1",
+                 ORDER BY created_at DESC, id DESC LIMIT 1",
                 params![project, digest],
                 |row| row.get(0),
             )
