@@ -277,6 +277,12 @@ async fn concurrent_delete_and_same_id_resend_keep_one_row_and_no_orphan_queue_i
                 DirectBotMessageStatus::Queued | DirectBotMessageStatus::Accepted
             )
         }) && w.core.store.thread(&worker).unwrap().active_run.is_none()
+            && w.core
+                .crew_bot_drain()
+                .snapshot(&w.lead, "builder")
+                .is_ok_and(|snapshot| {
+                    snapshot.queue_depth == 0 && snapshot.active_task_id.is_none()
+                })
     })
     .await;
     let rows = w

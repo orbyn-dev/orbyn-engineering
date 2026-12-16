@@ -1,8 +1,8 @@
 //! Orbyn's privacy policy overlay: written before launch and preflight, repaired when
 //! missing or altered, and fail-closed when it cannot be written.
 
-use super::super::{Bundled, PRIVACY_PATCH, PRIVACY_PATCH_FILE, PRIVACY_PROBLEM, resolve};
-use super::{P1, probe_lines, stage};
+use super::super::{Bundled, PIN, PRIVACY_PATCH, PRIVACY_PATCH_FILE, PRIVACY_PROBLEM, resolve};
+use super::{probe_lines, stage};
 use crate::testing::TempDir;
 
 fn policy_path(data: &std::path::Path) -> std::path::PathBuf {
@@ -28,7 +28,7 @@ fn the_privacy_overlay_disables_session_log_and_telemetry() {
 #[test]
 fn a_missing_or_damaged_privacy_overlay_is_rewritten_before_launch() {
     let temp = TempDir::new();
-    let staged = stage(&temp.path().join("runtime"), &P1, 0);
+    let staged = stage(&temp.path().join("runtime"), &PIN, 0);
     let data = temp.path().join("data");
     let policy = policy_path(&data);
     let ready = |data: &std::path::Path| {
@@ -65,7 +65,7 @@ fn a_missing_or_damaged_privacy_overlay_is_rewritten_before_launch() {
 #[test]
 fn a_privacy_overlay_that_cannot_be_written_keeps_the_runtime_unavailable() {
     let temp = TempDir::new();
-    let staged = stage(&temp.path().join("runtime"), &P1, 0);
+    let staged = stage(&temp.path().join("runtime"), &PIN, 0);
     let data = temp.path().join("data");
     // A directory at the overlay path makes the atomic replace fail on every platform.
     std::fs::create_dir_all(policy_path(&data)).unwrap();
