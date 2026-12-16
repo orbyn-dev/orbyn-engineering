@@ -40,6 +40,7 @@ use super::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME, ModelCatalog,
     ProbeDir, RunHandle, RunSpec,
 };
+use crate::agents::deepseek::compaction;
 use crate::agents::engines::start_issue::clear_start_issue;
 #[cfg(test)]
 use crate::agents::selection::MODE;
@@ -547,6 +548,7 @@ impl EngineDriver for AcpDriver {
             },
             family: family.clone(),
         };
+        let events = compaction::watch_bundled(self.bundled.as_ref(), events, &spec.cwd);
         let task = tokio::spawn(antigravity::with_run_context(
             &family,
             mode,

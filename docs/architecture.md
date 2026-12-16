@@ -3608,7 +3608,16 @@ disables upstream's default-on `session-log-deepseek` upload (`enabled: false`) 
 the `session-telemetry-otel` feedback export (`disabled: true`), so Orbyn's DeepSeek
 runs do not send upstream's incremental session log or OpenTelemetry feedback while
 the shipped ACP profile stays otherwise intact; `DSH_TELEMETRY_DISABLED` is not relied
-on because it covers OTel only. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
+on because it covers OTel only. DSH writes its compaction facts only to that local
+session log (`compaction/summary` and `compaction/prune` under
+`$DSH_HOME/sessions/<project>/<session>/session.v4.jsonl.zstd`); its ACP bridge
+forwards no compaction events. For each DeepSeek run Orbyn reads the run session's
+current log generation read-only, counts and provenance only (never the summary or
+raw output), and emits the existing `context.compacted` event for Explain:
+`coveredItems` is the exact `shadowedSeqs.length`, `coveredTokens` is DSH's
+heuristic `shadowedTokenCount` marked estimated, with `trigger`/`compactionId`/
+`prune` and source fields; a missing, malformed or unmapped log emits nothing and no
+checkpoint is fabricated. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
 `DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
 not read or written. The launch never consults `PATH`, an installer, a path override or a
 global CLI; a missing or altered runtime reports installed=false with the first failing

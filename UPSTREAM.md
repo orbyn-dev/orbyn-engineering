@@ -82,6 +82,11 @@ Each keeps its own login and license.
   `session-telemetry-otel` (`disabled: true`); the shipped ACP profile is otherwise intact, and
   `DSH_TELEMETRY_DISABLED` is not relied on because it covers OTel only. The overlay sits
   outside the profile snapshot, so rollback and profile cleanup never remove or restore it.
+  **Compaction counts.** DSH logs `compaction/summary` and `compaction/prune` only to its
+  local session log under `$DSH_HOME/sessions`; ACP forwards no compaction events.
+  `coveredItems` is the exact `shadowedSeqs.length` and `coveredTokens` is DSH's
+  heuristic `shadowedTokenCount` (estimated, not provider-reported); Orbyn reads those
+  counts/metadata read-only for the run session and never copies summary content.
   The runtime's own data lives in Orbyn's data folder under
   `deepseek/dsh-home`, isolated from any `~/.dsh`. Never pull a moving branch at app
   startup. The source archive and lockfile checksums are re-verified with
