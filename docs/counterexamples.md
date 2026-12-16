@@ -96,8 +96,10 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   credentials. It advertises `reviews.switch-identity.v1` (the real Reviews page) and
   `reviews.switch-identity-fixture.v1` (the calibration page); an Issues scenario is refused
   instead of passing.
-- The runner starts a disposable real service with its own data directory, a stand-in forge and
-  synthetic pull requests built from the scenario's items (titles are display text only). It needs
+- For the real Reviews fixture, the runner starts a disposable real service with its own data
+  directory, a stand-in forge and synthetic pull requests built from the scenario's items (titles
+  are display text only); the calibration fixture serves the hand-authored page without a service
+  or forge. It needs
   Node 22+, installed `web/node_modules`, the Playwright headless shell, a built `web/dist` and the
   `orbynd` binary (`ORBYN_BIN` is passed through to the nested service). Configure it on `orbynd`:
   `ORBYN_COUNTEREXAMPLES_RUNNER='{"program":"/path/to/node","args":["/path/to/checkout/web/e2e/counterexamples/runner/runner.mjs"],"cwd":"/path/to/checkout/web"}'`.
