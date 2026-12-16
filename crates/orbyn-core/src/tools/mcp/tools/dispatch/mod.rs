@@ -128,6 +128,12 @@ impl Core {
             return Err(CoreError::NotFound(format!("tool {name}")));
         }
         self.refuse_for_crew_worker(binding, name, args)?;
+        let permit = self.crew_workspace_permit(
+            &binding.scope.project_id,
+            &binding.scope.thread_id,
+            &binding.scope.run_id,
+            name,
+        )?;
         let preview = self.project_tool_preview(binding, name, args).await?;
         let args = preview.as_ref().unwrap_or(args);
         if tool.effect {
@@ -149,7 +155,7 @@ impl Core {
         if is_device_tool(name) {
             return Box::pin(self.run_device_tool(binding, name, args)).await;
         }
-        self.run_orbyn_tool(binding, name, args).await
+        self.run_orbyn_tool(binding, name, args, permit.as_ref()).await
     }
 
     /// A new thread in the caller's project with a first message.
@@ -197,6 +203,7 @@ impl Core {
         binding: &McpBinding,
         name: &str,
         args: &Value,
+        permit: Option<&crate::crew::workspaces::WorkspacePermit>,
     ) -> Result<Value> {
         let actor = format!("engine:{}", binding.scope.engine);
         let own = self.store.thread(&binding.scope.thread_id)?;
@@ -208,7 +215,10 @@ impl Core {
                     "Agents can't use the browser here. It's turned off in Settings.".into(),
                 ));
             }
-            return self.run_preview_tool(&own, &actor, name, args).await;
+            return self.run_preview_tool(&own, &actor, name, args, permit).await;
+        }
+        if let Some(permit) = permit {
+            permit.recheck(self)?;
         }
         if name.starts_with("orbyn_pull_") {
             return self.run_pull_tool(&own, &actor, name, args).await;

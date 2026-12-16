@@ -63,6 +63,7 @@ impl RunManager {
         };
         let run_dir = self.runs_dir.join(&run_id);
         let mut token = None;
+        let mut workspace = None;
         let outcome = {
             let drive = async {
                 match self
@@ -73,6 +74,12 @@ impl RunManager {
                     Ok(true) => {}
                     Ok(false) => return EngineOutcome::Cancelled,
                     Err(error) => return EngineOutcome::Failed(error.public_message()),
+                }
+                if let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
+                    match core.bind_channel_workspace(&thread.project_id, &thread.id, &run_id) {
+                        Ok(bound) => workspace = bound,
+                        Err(error) => return EngineOutcome::Failed(error.public_message()),
+                    }
                 }
                 self.title_new_thread(&thread, &title_prompt);
                 self.drive(
@@ -100,6 +107,9 @@ impl RunManager {
             self.mcp.revoke(&token);
         }
         self.previews.finish_agent_thread(&thread.id);
+        if let Some(mut workspace) = workspace {
+            workspace.completed = matches!(&outcome, EngineOutcome::Completed);
+        }
         let end = self.checkpoint_end(&scope, &thread, &run_dir);
         tokio::select! {
             () = end => {}
