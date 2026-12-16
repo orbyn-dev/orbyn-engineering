@@ -548,12 +548,7 @@ async fn u6_parent_worker_inclusion_counts_once_and_unreconciled_stays_visible()
         })
     ));
 
-    let mut worker_id = identity(
-        "claude",
-        "claude-work",
-        "worker-u6",
-        &"2026-12-10T01:00:01Z",
-    );
+    let mut worker_id = identity("claude", "claude-work", "worker-u6", "2026-12-10T01:00:01Z");
     worker_id.model = Some("claude-sonnet-4-5".into());
     worker_id.parent_key = Some(parent_key.clone());
     worker_id.overlap = Some("included_in_parent".into());
@@ -598,7 +593,7 @@ async fn u6_parent_worker_inclusion_counts_once_and_unreconciled_stays_visible()
         "claude",
         "claude-work",
         "worker-u6b",
-        &"2026-12-10T01:00:02Z",
+        "2026-12-10T01:00:02Z",
     );
     unreconciled_id.model = Some("claude-sonnet-4-5".into());
     unreconciled_id.parent_key = Some(parent_key.clone());
