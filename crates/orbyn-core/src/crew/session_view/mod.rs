@@ -10,9 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
-    BotSessionState, CrewBotConfig, CrewGoalAttempt, EngineTier, LeaseMode, LeaseState,
-    ProjectCrewProfileState, QuestionState, RunState, SessionAttempt, SessionEnvironment,
-    SessionJob, SessionNotice, SessionTask, SessionWorker, ThreadEvent, ThreadSessionView,
+    CrewBotConfig, CrewGoalAttempt, RunState, SessionAttempt, SessionNotice, SessionTask,
+    SessionWorker, ThreadEvent, ThreadSessionView,
 };
 
 use crate::app::Core;
@@ -20,6 +19,7 @@ use crate::crew::profile::ProjectCrewStore;
 use crate::error::{CoreError, Result};
 use crate::util::{now, parse_time, unix_now};
 
+mod fields;
 mod jobs;
 mod monitor;
 mod motion;
@@ -29,12 +29,12 @@ mod tasks;
 mod workers;
 mod writes;
 
-use jobs::{JobTrack, fold_jobs};
+use fields::{annotate_workers, environment, goal_acceptance, task_facts};
+use jobs::session_jobs;
 #[allow(unused_imports)]
 pub(crate) use monitor::{
     PlanHealth, ProgressScan, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
 };
-use motion::{attempt_number, elapsed_secs, verified_candidates, worker_motion};
 use notices::f3_f4_f5_notices;
 #[allow(unused_imports)]
 pub(crate) use redistribute::{Redistribution, eligible_work, role_label};
@@ -229,60 +229,13 @@ impl Core {
         }
         // Motion/session extras: the worker's own plan, pending approval/question, failure marker,
         // verified result and attempt metadata. Read-only; never inferred from text.
-        let verified = goal.as_ref().map(verified_candidates).unwrap_or_default();
-        let now_secs_worker = unix_now();
-        for worker in &mut workers {
-            let thread_events = worker
-                .worker_thread_id
-                .as_deref()
-                .and_then(|worker| events_by_thread.get(worker))
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            if let Some(worker_id) = worker.worker_thread_id.as_deref() {
-                let motion = worker_motion(worker_id, thread_events);
-                worker.plan = motion.plan;
-                worker.plan_revision = motion.plan_revision;
-                worker.plan_updated_at = motion.plan_updated_at;
-                worker.failure_event_id = motion.failure_event_id;
-                worker.last_known_at = worker.last_activity_at.clone();
-                worker.approval_id = self
-                    .store
-                    .pending_for_thread(worker_id)
-                    .ok()
-                    .and_then(|rows| rows.into_iter().next().map(|row| row.id));
-                worker.question_id = self
-                    .store
-                    .list_questions(Some(worker_id), Some(QuestionState::Pending))
-                    .ok()
-                    .and_then(|rows| rows.into_iter().next().map(|row| row.id));
-            }
-            if let Some(goal) = &goal {
-                let attempt = goal.attempts.iter().find(|attempt| {
-                    worker.task_id.as_deref() == Some(attempt.task_id.as_str())
-                        || task_workers
-                            .get(&attempt.task_id)
-                            .is_some_and(|w| worker.worker_thread_id.as_deref() == Some(w.as_str()))
-                });
-                if let Some(attempt) = attempt {
-                    worker.attempt_id = Some(attempt.task_id.clone());
-                    worker
-                        .task_id
-                        .get_or_insert_with(|| attempt.task_id.clone());
-                    worker.attempt_number = attempt_number(goal, &attempt.task_id);
-                    worker.elapsed_secs = elapsed_secs(attempt, now_secs_worker);
-                    match verified.get(&attempt.task_id) {
-                        Some(candidate) => {
-                            worker.verified_result = Some(true);
-                            worker.candidate_revision = Some(candidate.clone());
-                        }
-                        None => worker.verified_result = Some(false),
-                    }
-                }
-            }
-            if worker.attempt_id.is_none() {
-                worker.attempt_id = worker.task_id.clone();
-            }
-        }
+        annotate_workers(
+            self,
+            &mut workers,
+            goal.as_ref(),
+            &task_workers,
+            &events_by_thread,
+        );
         workers.sort_by(|a, b| {
             group_rank(&a.group)
                 .cmp(&group_rank(&b.group))
@@ -347,64 +300,7 @@ impl Core {
                         .rev()
                         .find(|a| a.step_id == step.id && a.superseded_at.is_none());
                     // Brief, scope and revision facts come from the latest attempt's own task.
-                    let latest_attempt = goal.attempts.iter().rev().find(|a| a.step_id == step.id);
-                    let brief = latest_attempt
-                        .and_then(|a| self.store.crew_brief(&a.task_id).ok().flatten());
-                    let brief_outcome = brief.as_ref().map(|b| b.outcome.clone());
-                    let mut write_scope: Vec<String> = brief
-                        .as_ref()
-                        .map(|b| {
-                            b.files
-                                .iter()
-                                .filter(|f| f.mode == orbyn_contracts::LeaseMode::Write)
-                                .map(|f| f.path.as_str().to_owned())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if write_scope.is_empty()
-                        && let Some(attempt) = latest_attempt
-                    {
-                        write_scope = self
-                            .store
-                            .crew_leases(&attempt.task_id)
-                            .ok()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|lease| {
-                                lease.mode == orbyn_contracts::LeaseMode::Write
-                                    && matches!(
-                                        lease.state,
-                                        orbyn_contracts::LeaseState::Granted
-                                            | orbyn_contracts::LeaseState::Transferred
-                                    )
-                            })
-                            .flat_map(|lease| {
-                                lease.paths.into_iter().map(|path| path.as_str().to_owned())
-                            })
-                            .collect();
-                    }
-                    let candidate_revision = goal
-                        .attempts
-                        .iter()
-                        .rev()
-                        .find(|a| {
-                            a.step_id == step.id
-                                && a.superseded_at.is_none()
-                                && a.state == "succeeded"
-                                && a.writer_head.is_some()
-                        })
-                        .and_then(|a| a.writer_head.clone());
-                    let planned_role = match step.kind.as_str() {
-                        "work" => Some("Builder"),
-                        "check" => Some("Tester"),
-                        "review" => Some("Reviewer"),
-                        _ => None,
-                    };
-                    let acceptance_checks = if step.kind == "check" {
-                        profile_checks.clone()
-                    } else {
-                        Vec::new()
-                    };
+                    let facts = task_facts(self, goal, step, &profile_checks);
                     SessionTask {
                         id: step.id.clone(),
                         title: step.title.clone(),
@@ -416,13 +312,13 @@ impl Core {
                         owner_bot_name: owner.map(|a| a.bot_name.clone()),
                         verification: task_verification(&goal.plan, &goal.attempts, &step.id)
                             .to_owned(),
-                        brief: brief_outcome,
-                        write_scope,
-                        planned_role: planned_role.map(str::to_owned),
+                        brief: facts.brief,
+                        write_scope: facts.write_scope,
+                        planned_role: facts.planned_role.map(str::to_owned),
                         planned_owner: None,
                         task_revision: Some(goal.updated_at.clone()),
-                        candidate_revision,
-                        acceptance_checks,
+                        candidate_revision: facts.candidate_revision,
+                        acceptance_checks: facts.acceptance_checks,
                         attempts,
                     }
                 })
@@ -430,48 +326,7 @@ impl Core {
         };
 
         // 3. Background jobs: folded from the selected thread and its known worker threads.
-        let mut jobs: BTreeMap<(String, String), (JobTrack, Option<String>)> = BTreeMap::new();
-        for (id, events) in &events_by_thread {
-            fold_jobs(id, id != thread_id, events, &mut jobs);
-        }
-        let mut with_ids: Vec<SessionJob> = Vec::new();
-        for ((_source, task_id), (track, worker)) in jobs {
-            let elapsed_secs = track.elapsed_secs.or_else(|| {
-                let start = parse_time(&track.started_at)?;
-                let end = track
-                    .ended_at
-                    .as_deref()
-                    .and_then(parse_time)
-                    .unwrap_or_else(unix_now);
-                Some(end.saturating_sub(start).max(0) as u64)
-            });
-            with_ids.push(SessionJob {
-                task_id,
-                kind: track.kind,
-                title: track.title,
-                state: track.state,
-                started_at: track.started_at,
-                ended_at: track.ended_at,
-                elapsed_secs,
-                stoppable: track.stoppable,
-                worker_thread_id: worker,
-                exit_code: track.exit_code,
-                failure_reason: track.failure_reason,
-                output_available: Some(track.output_seen || track.output_tail.is_some()),
-                output_tail: track.output_tail,
-            });
-            if with_ids.len() >= JOB_ROWS_MAX {
-                break;
-            }
-        }
-        with_ids.sort_by(|a, b| {
-            let rank = |state: &str| if state == "running" { 0 } else { 1 };
-            rank(&a.state)
-                .cmp(&rank(&b.state))
-                .then_with(|| b.ended_at.cmp(&a.ended_at))
-                .then_with(|| b.started_at.cmp(&a.started_at))
-                .then_with(|| a.task_id.cmp(&b.task_id))
-        });
+        let with_ids = session_jobs(thread_id, &events_by_thread);
 
         // 4. Monitoring notices: verification states, repeated calls, quiet and possible stall.
         let now_secs = unix_now();
@@ -595,43 +450,8 @@ impl Core {
             thread_id: thread_id.to_owned(),
             project_id: thread.project_id.clone(),
             generated_at: now(),
-            goal_acceptance: goal
-                .as_ref()
-                .map(|g| g.plan.acceptance.clone())
-                .filter(|acceptance| !acceptance.trim().is_empty()),
-            environment: SessionEnvironment {
-                project_name: project.name,
-                trusted: project.trusted,
-                branch: thread.worktree.as_ref().map(|w| w.branch.clone()),
-                worktree: thread.worktree.as_ref().map(|w| w.path.clone()),
-                baseline_head: goal
-                    .as_ref()
-                    .map(|g| g.baseline_head.clone())
-                    .filter(|head| !head.trim().is_empty()),
-                goal_state: goal.as_ref().map(|g| g.state.clone()),
-                execution_host: Some("local_service".into()),
-                execution_host_os: Some(std::env::consts::OS.to_owned()),
-                runtime_engine: engine_status
-                    .as_ref()
-                    .map(|status| status.id.clone())
-                    .or_else(|| Some(thread.engine.clone())),
-                runtime_name: engine_status.as_ref().map(|status| status.name.clone()),
-                runtime_version: engine_status
-                    .as_ref()
-                    .and_then(|status| status.version.clone()),
-                runtime_tier: engine_status.as_ref().map(|status| {
-                    serde_json::to_value(status.tier)
-                        .ok()
-                        .and_then(|value| value.as_str().map(str::to_owned))
-                        .unwrap_or_default()
-                }),
-                runtime_installed: engine_status.as_ref().map(|status| status.installed),
-                profile_kind: engine_status.as_ref().and_then(|status| match status.tier {
-                    EngineTier::Native => Some("native".into()),
-                    EngineTier::Acp => Some("acp".into()),
-                    _ => None,
-                }),
-            },
+            goal_acceptance: goal_acceptance(goal.as_ref()),
+            environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,
             background_jobs: with_ids,
