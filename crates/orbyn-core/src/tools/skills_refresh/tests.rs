@@ -6,9 +6,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::Notify;
 
-use super::*;
 use super::types::{CURRENT_FILE, REVISIONS_DIR, STAGING_PREFIX};
 use super::validate::{self, MANIFEST_NAME};
+use super::*;
 use crate::error::CoreError;
 use crate::source_control::git::{git, text};
 use crate::testing::{TempDir, library};
