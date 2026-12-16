@@ -400,4 +400,25 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
   return (["repair", "sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
 }
 
+export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runtime_reachable", "authenticated"];
+export type SetupAction = "sign_in" | "locate_executable" | "repair";
+export const SETUP_ACTION_LABEL: Record<SetupAction, string> = { sign_in: "Sign in", locate_executable: "Locate executable", repair: "Repair Orbyn" };
+
+/** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
+export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
+  if (!record || !engine || limited) return null;
+  const step = record.first_failing_step;
+  if (!step || !SETUP_STEPS.includes(step)) return null;
+  const acts = displayedActions(record, engine, limited);
+  if (step === "authenticated") return { step, action: acts.includes("sign_in") ? "sign_in" : null };
+  return { step, action: acts.includes("repair") ? "repair" : acts.includes("locate_executable") ? "locate_executable" : null };
+}
+
+export interface ProviderOpenOptions {
+  tab?: ProviderTab;
+  signIn?: boolean;
+  /** Opens the existing Locate executable or Repair Orbyn dialog on the provider page. */
+  dialog?: "locate" | "repair";
+}
+
 export { useEngineCapabilities };

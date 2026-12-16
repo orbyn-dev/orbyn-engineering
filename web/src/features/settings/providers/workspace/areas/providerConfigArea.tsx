@@ -12,6 +12,7 @@ import { NativeButton } from "../../../../../ui/native";
 import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
+import { useDraftValue } from "../state/providerDrafts";
 import type { MatrixEntry } from "../providerWorkspaceData";
 import { ComparePanels, SOURCE_LABEL, changeText, editsFor, initialFor, sourceSummary, type ConfigConflict, type ConfigNotice } from "./providerConfigParts";
 
@@ -44,30 +45,26 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const isAntigravity = family === "antigravity";
   const connections = engines.filter((entry) => entry.instance_of === family);
   const targets = [{ id: engine.id, label: engine.name }, ...connections.map((entry) => ({ id: entry.id, label: entry.name }))];
-  const [target, setTarget] = useState(engine.id);
-  useEffect(() => { setTarget(engine.id); }, [engine.id]);
+  // Unsent Config state (edit mode, values, preview, conflict, notice) is kept per engine and target, so a readiness
+  // Recheck/Recheck all, model refresh, window refocus or tab/page switch never discards it. Saving, resetting, discarding
+  // or switching ownership to Orbyn clears it through the same setters.
+  const [storedTarget, setTarget] = useDraftValue<string>(`config-target:${engine.id}`, engine.id);
+  const target = targets.some((entry) => entry.id === storedTarget) ? storedTarget : engine.id;
+  useEffect(() => { if (storedTarget !== target) setTarget(target); }, [storedTarget, target, setTarget]);
   const config = useAsync<ProviderConfigView>(`provider-config:${target}`, (signal) => api.providerConfig(target, signal), { enabled: !isAntigravity, fresh: true });
   const view = isAntigravity ? ANTIGRAVITY_CONFIG : config.data;
-  const [ownership, setOwnership] = useState<"orbyn" | "edit">("orbyn");
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [preview, setPreview] = useState<ProviderConfigPreview | null>(null);
-  const [conflict, setConflict] = useState<ConfigConflict | null>(null);
-  const [notice, setConfigNotice] = useState<ConfigNotice | null>(null);
-  const [priorGeneration, setPriorGeneration] = useState<string | null>(null);
-  const [edits, setEdits] = useState<ConfigEdit[] | null>(null);
+  const slot = `config:${engine.id}:${target}`;
+  const [ownership, setOwnership] = useDraftValue<"orbyn" | "edit">(`${slot}:ownership`, "orbyn");
+  const [drafts, setDrafts] = useDraftValue<Record<string, string>>(`${slot}:drafts`, {});
+  const [preview, setPreview] = useDraftValue<ProviderConfigPreview | null>(`${slot}:preview`, null);
+  const [conflict, setConflict] = useDraftValue<ConfigConflict | null>(`${slot}:conflict`, null);
+  const [notice, setConfigNotice] = useDraftValue<ConfigNotice | null>(`${slot}:notice`, null);
+  const [priorGeneration, setPriorGeneration] = useDraftValue<string | null>(`${slot}:prior`, null);
+  const [edits, setEdits] = useDraftValue<ConfigEdit[] | null>(`${slot}:edits`, null);
   const [busy, setBusy] = useState<"preview" | "apply" | "reset" | "keep" | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  useEffect(() => {
-    setOwnership("orbyn");
-    setDrafts({});
-    setPreview(null);
-    setConflict(null);
-    setConfigNotice(null);
-    setPriorGeneration(null);
-    setEdits(null);
-    setConfirmReset(false);
-  }, [target]);
+  useEffect(() => { setConfirmReset(false); }, [target]);
 
   const supported = view?.supported === true;
   const editing = supported && ownership === "edit";

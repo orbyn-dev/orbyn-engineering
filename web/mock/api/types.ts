@@ -110,6 +110,7 @@ export type Scenario =
   | "providers-executable-missing"
   | "providers-executable-conflict"
   | "providers-role-defaults"
+  | "providers-setup-recovery"
   | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;

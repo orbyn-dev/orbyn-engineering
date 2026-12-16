@@ -30,7 +30,7 @@ function record(at: string) {
 describe("useEngineReadiness", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shares one in-flight read and discards an older answer that lands after a newer one", async () => {
+  it("shares one in-flight read, joins a shared refresh, and follows a newer read after an older answer is superseded", async () => {
     const pending: Array<(value: Response) => void> = [];
     const calls: string[] = [];
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
@@ -48,26 +48,37 @@ describe("useEngineReadiness", () => {
       pending.shift()?.(new Response(JSON.stringify(record("first")), { status: 200, headers: { "content-type": "application/json" } }));
     });
     expect((await screen.findAllByTestId("record")).every((node) => node.textContent === "first")).toBe(true);
-    // Two refreshes: the second answer lands first, the first refresh answers late and is dropped.
+    // Both consumers asking for a refresh together share one refresh probe and both settle on its answer.
+    fireEvent.click(screen.getAllByRole("button", { name: "refresh" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "refresh" })[1]!);
+    await act(async () => undefined);
+    expect(calls.slice(1)).toEqual(["/api/engines/codex/readiness?refresh=true"]);
+    const shared = pending.shift();
+    await act(async () => {
+      shared?.(new Response(JSON.stringify(record("latest")), { status: 200, headers: { "content-type": "application/json" } }));
+    });
+    await waitFor(() => expect(screen.getAllByTestId("record").every((node) => node.textContent === "latest")).toBe(true));
+
+    // A mount read already in flight when a refresh starts is superseded: its late answer cannot replace the fresh one,
+    // and the consumer that started it follows the refresh instead of staying on the older record.
+    render(<Probe engine="codex" />);
+    await act(async () => undefined);
+    expect(calls.at(-1)).toBe("/api/engines/codex/readiness");
     fireEvent.click(screen.getAllByRole("button", { name: "refresh" })[0]!);
     await act(async () => undefined);
-    fireEvent.click(screen.getAllByRole("button", { name: "refresh" })[0]!);
-    await act(async () => undefined);
-    expect(calls.slice(1)).toEqual([
-      "/api/engines/codex/readiness?refresh=true",
-      "/api/engines/codex/readiness?refresh=true",
-    ]);
-    const late = pending.shift();
-    const latest = pending.shift();
+    expect(calls.slice(-2)).toEqual(["/api/engines/codex/readiness", "/api/engines/codex/readiness?refresh=true"]);
+    const stale = pending.shift();
+    const fresh = pending.shift();
     await act(async () => {
-      latest?.(new Response(JSON.stringify(record("latest")), { status: 200, headers: { "content-type": "application/json" } }));
+      fresh?.(new Response(JSON.stringify(record("fresh")), { status: 200, headers: { "content-type": "application/json" } }));
     });
-    const refreshed = screen.getAllByTestId("record")[0];
-    await waitFor(() => expect(refreshed?.textContent).toBe("latest"));
-    // The older refresh answers late: it is discarded and cannot replace the newer record.
+    await waitFor(() => expect(screen.getAllByTestId("record")[0]?.textContent).toBe("fresh"));
+    // The third consumer's mount read answers late; it is dropped and the consumer follows the fresh refresh instead.
     await act(async () => {
-      late?.(new Response(JSON.stringify(record("stale")), { status: 200, headers: { "content-type": "application/json" } }));
+      stale?.(new Response(JSON.stringify(record("stale")), { status: 200, headers: { "content-type": "application/json" } }));
     });
-    expect(refreshed?.textContent).toBe("latest");
+    await waitFor(() => expect(screen.getAllByTestId("record")[2]?.textContent).toBe("fresh"));
+    expect(screen.getAllByTestId("record")[0]?.textContent).toBe("fresh");
+    expect(screen.getAllByTestId("record")[1]?.textContent).toBe("latest");
   });
 });

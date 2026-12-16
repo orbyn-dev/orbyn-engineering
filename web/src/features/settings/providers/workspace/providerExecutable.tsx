@@ -1,5 +1,5 @@
 /** Chosen executable: the Runtime warning/notice and the Locate executable dialog, backed by GET/PUT/DELETE /api/engines/{id}/executable. */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { EngineStatus } from "../../../../api/types";
 import type { ProviderExecutableView } from "../../../../generated/ProviderExecutableView";
 import { Dialog } from "../../../../ui/Dialog";
@@ -7,6 +7,7 @@ import { NativeButton } from "../../../../ui/native";
 import { ApiFailure, api } from "../../api";
 import { Callout, TonePill } from "./providerReadinessUi";
 import { familyOf, shortenHome } from "./providerWorkspaceData";
+import { useDraftValue } from "./state/providerDrafts";
 
 const VALIDATION: Record<ProviderExecutableView["validation"], { tone: "good" | "wait" | "bad"; label: string }> = {
   ok: { tone: "good", label: "Executable found" },
@@ -75,14 +76,15 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
   onChanged(): void;
   onRecheck(): void;
 }) {
-  const [path, setPath] = useState(view?.override_path ?? view?.runtime.path ?? "");
+  // An unsent path survives a readiness Recheck, Recheck all, model refresh or window refocus for this provider; closing the
+  // dialog (or saving/clearing) discards the draft.
+  const draftSlot = `executable-path:${engine.id}`;
+  const [draftPath, setDraftPath, clearDraft] = useDraftValue<string | null>(draftSlot, null);
+  const path = draftPath ?? view?.override_path ?? view?.runtime.path ?? "";
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [result, setResult] = useState<ProviderExecutableView | null>(null);
-  useEffect(() => {
-    if (result) return;
-    setPath(view?.override_path ?? view?.runtime.path ?? "");
-  }, [view?.override_path, view?.runtime.path, result]);
+  const close = () => { clearDraft(); onClose(); };
   const shown = result ?? view;
   const source = shown?.runtime.source ?? "unknown";
   const currentPath = shown?.runtime.path ?? null;
@@ -98,7 +100,7 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
         ...(view?.override_path ? { expected_current: view.override_path } : {}),
       });
       setResult(next);
-      setPath(next.override_path ?? next.runtime.path ?? path.trim());
+      setDraftPath(next.override_path ?? next.runtime.path ?? path.trim());
       onChanged();
     } catch (caught) {
       const apiFailure = caught instanceof ApiFailure ? caught : null;
@@ -117,7 +119,7 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
     try {
       const next = await api.clearProviderExecutable(engine.id);
       setResult(next);
-      setPath(next.runtime.path ?? "");
+      setDraftPath(next.runtime.path ?? "");
       onChanged();
     } catch (caught) {
       setFailure(caught instanceof ApiFailure ? caught.message : "The chosen executable could not be cleared.");
@@ -129,11 +131,12 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
   return (
     <Dialog
       title="Locate executable"
-      onClose={onClose}
+      onClose={close}
       busy={busy !== null}
       footer={<>
-        <NativeButton data-dialog-focus onClick={onClose} disabled={busy !== null}>Close</NativeButton>
-        <NativeButton onClick={() => { onRecheck(); onClose(); }} disabled={busy !== null}>Recheck</NativeButton>
+        <NativeButton data-dialog-focus onClick={close} disabled={busy !== null}>Close</NativeButton>
+        {/* Recheck refreshes readiness without closing: the typed path stays as the unsent draft until Save or Close. */}
+        <NativeButton onClick={() => onRecheck()} disabled={busy !== null}>Recheck</NativeButton>
         <NativeButton busy={busy === "clear"} disabled={!canClear} onClick={() => void clear()}>Use default</NativeButton>
         <NativeButton variant="primary" busy={busy === "save"} disabled={busy !== null || path.trim() === ""} onClick={() => void save()}>Save executable</NativeButton>
       </>}
@@ -178,7 +181,7 @@ export function LocateDialog({ engine, view, loading, onClose, onChanged, onRech
           spellCheck={false}
           placeholder="/opt/homebrew/bin/codex"
           disabled={busy !== null}
-          onChange={(event) => setPath(event.target.value)}
+          onChange={(event) => setDraftPath(event.target.value)}
         />
         <small className="hint">Use an absolute path. A missing or non-executable file is saved and explained; it is never replaced silently.</small>
       </div>

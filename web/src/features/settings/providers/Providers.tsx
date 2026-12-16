@@ -17,6 +17,7 @@ import { AddProviderView } from "./AddEngineView";
 import { HistoryImportView } from "./ProviderViews";
 import { ProviderListActions, useProviderList } from "./ProviderTable";
 import { ProviderWorkspace } from "./workspace/ProviderWorkspace";
+import { clearProviderDrafts } from "./workspace/state/providerDrafts";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
@@ -79,7 +80,7 @@ export function ProvidersSection() {
   const [creating, setCreating] = useState<{ instance: ProviderInstance; program: string; title: string } | null>(null);
   const { catalog, reload: reloadCatalog } = useProviderList(engines.data ?? []);
   const mounted = useRef(false);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearProviderDrafts(); }; }, []);
   const checkedAt = useRef<number | null>(null);
   if (engines.data && !offline) checkedAt.current = Date.now();
 
