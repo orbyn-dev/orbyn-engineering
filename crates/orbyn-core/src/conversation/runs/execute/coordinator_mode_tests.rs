@@ -169,7 +169,7 @@ async fn coordinator_driver_mode_caps_codex_and_fx_only_in_ready_team_mode_with_
             model: "default".into(),
             effort: BotEffort::High,
             worktree_isolated: true,
-            enabled: true,
+            ..Default::default()
         }],
         updated_at: None,
     };

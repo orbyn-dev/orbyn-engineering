@@ -23,6 +23,7 @@ pub(super) fn ready_profile() -> ProjectCrewProfile {
             effort: BotEffort::High,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         },
         CrewBotConfig {
             id: "reviewer".to_owned(),
@@ -35,6 +36,7 @@ pub(super) fn ready_profile() -> ProjectCrewProfile {
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         },
         CrewBotConfig {
             id: "designer".to_owned(),
@@ -47,6 +49,7 @@ pub(super) fn ready_profile() -> ProjectCrewProfile {
             effort: BotEffort::Medium,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         },
     ];
     p

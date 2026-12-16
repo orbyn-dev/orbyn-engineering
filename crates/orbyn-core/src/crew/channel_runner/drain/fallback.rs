@@ -8,7 +8,7 @@ use super::{Core, resolve_explicit_model};
 use crate::crew::continuity::{InterruptionContext, TargetCapabilities};
 
 impl Core {
-    pub(super) async fn apply_worker_hold(
+    pub(in crate::crew::channel_runner) async fn apply_worker_hold(
         &self,
         project: &str,
         bot: &CrewBotConfig,
@@ -77,7 +77,7 @@ impl Core {
             let Some(model) = catalog.models.iter().find(|m| m.id == target.model) else {
                 continue;
             };
-            if catalog.fallback.is_some()
+            if catalog.fallback
                 || target.effort.as_ref().is_some_and(|e| {
                     !model
                         .options

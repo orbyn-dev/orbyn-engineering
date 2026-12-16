@@ -175,7 +175,7 @@ mod crew_skill_proposals_tests;
 
 #[path = "planning/crew_added_lanes.rs"]
 mod crew_added_lanes;
-#[path = "planning/crew_decisions.rs"]
+#[path = "planning/crew_decisions/mod.rs"]
 pub mod crew_decisions;
 #[path = "planning/crew_futures.rs"]
 mod crew_futures;

@@ -169,6 +169,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "label-bot".to_owned(),
@@ -181,6 +182,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 effort: BotEffort::Low,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "custom-bot".to_owned(),
@@ -193,6 +195,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "stale-model-bot".to_owned(),
@@ -205,6 +208,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "moved-provider-bot".to_owned(),
@@ -217,6 +221,7 @@ fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels(
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
         ],
         ..CrewGlobalSettings::default()
@@ -281,6 +286,7 @@ fn evaluate_staleness_with_models_flags_unrecognized_model_without_silent_swap()
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "ambig".to_owned(),
@@ -293,6 +299,7 @@ fn evaluate_staleness_with_models_flags_unrecognized_model_without_silent_swap()
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
         ],
         max_parallel_bots: 4,
@@ -339,6 +346,7 @@ fn runtime_start_issue_and_problem_transition_ready_profile_to_stale_without_swa
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         }],
         max_parallel_bots: 4,
         turn_budget: 20,

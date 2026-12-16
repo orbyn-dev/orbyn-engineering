@@ -173,6 +173,7 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, builder.clone());
     profile.roster.push(reviewer.clone());

@@ -91,6 +91,7 @@ async fn team_mode_chief_of_staff_denies_internal_subagent_tools_even_in_full_ac
                 effort: BotEffort::High,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "build".into(),
@@ -103,6 +104,7 @@ async fn team_mode_chief_of_staff_denies_internal_subagent_tools_even_in_full_ac
                 effort: BotEffort::Medium,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "review".into(),
@@ -115,6 +117,7 @@ async fn team_mode_chief_of_staff_denies_internal_subagent_tools_even_in_full_ac
                 effort: BotEffort::High,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
         ],
         updated_at: None,

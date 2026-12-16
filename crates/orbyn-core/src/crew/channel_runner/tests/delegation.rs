@@ -201,6 +201,7 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         effort: BotEffort::High,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let mut profile = test_profile(&project.id, test_bot(BotEffort::Medium));
     profile.roster.insert(0, chief_bot);

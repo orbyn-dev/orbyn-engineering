@@ -3534,14 +3534,31 @@ atomically promotes into a binding project rule; `example`, `defer` and
 `dismiss` never do. During Team turn planning (`channel_runner/planning`),
 deterministic zero-LLM lookup (`resolve_for_task`) matches active rules by
 setting key, repo path, path glob, semantic symbol, design frame, dependency
-or explicit decision ID, deduplicates once per `(task, version)`, surfaces
+or explicit decision ID (enriching `sem_symbol` scopes from `sem_impact` when
+`sem` is available on the checkout, with graceful zero-LLM fallback to path/glob/setting
+keys when `sem` is unavailable), deduplicates once per `(task, version)`, surfaces
 both sides of any incompatible conflict without silent tie-breaking, treats
 evidence from a different revision as `unknown`, and wraps injected facts in
 `<crew-decision trust="data">` so stored prose never executes commands or
-grants permissions. Successful MCP `skill_load` calls record a `verified_mcp`
-entry with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`, surfaced in the
-guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of
-hardcoding `"unknown"`.
+grants permissions. Code-decided verification gates on unchanged, clean revisions (`crew/verification/verify/judge.rs`) and verified
+independent reviews (`crew/channel_runner/verification.rs`) link passing or failing
+results to matching decision versions for the exact tested commit SHA via
+`Core::record_verification_decision_evidence`. Successful MCP `skill_load` calls
+record a `verified_mcp` entry. The native observation API accepts confirmed `SKILL.md` reads under `.claude/skills/`,
+`.agents/skills/` or `skills-local/` record `verified_fs` (`Core::note_native_skill_read`)
+with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`. A native engine without a
+trusted read receipt stays unknown. File presence and permission prompts are insufficient.
+Checks keyed as `skill-<name>-<one-based obligation index>` on the reporting worker
+must cover all recorded obligations of a single skill revision before gates transition
+`satisfied_state` (`Unknown -> Verified | Failed | Waived`) via
+`Core::record_skill_obligation_verdict`, and both `read` and `satisfiedState` are
+projected in the guidance inventory (`dna.rs`) and `Core::run_skill_reads`.
+Live profile discovery with reviewed obligation metadata for 50 skills (`crew/skills`) lets a newly enabled skill be requested by exact name without a rebuild. Routing combines manifest-based
+stack auto-detection (`RepoStackProfile::detect`, zero LLM calls, cached), dynamic
+diff/owned-path expansion, tiered token-cost gating (`Simple <= 400`, `Standard <= 1,500`,
+`Complex <= 3,000` tokens), a 64 KiB cap (`MAX_SKILL_BYTES`) on library skill reads in
+`SkillService::load`, and optional per-bot `skill_profile` overrides on `CrewBotConfig`
+and `DelegateTask` (falling back to the parent thread's profile).
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving

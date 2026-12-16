@@ -211,6 +211,7 @@ impl SetupProber {
                         ),
                         worktree_isolated: true,
                         enabled: true,
+                        skill_profile: None,
                     },
                     CrewBotConfig {
                         id: "reviewer".to_owned(),
@@ -227,6 +228,7 @@ impl SetupProber {
                         ),
                         worktree_isolated: false,
                         enabled: true,
+                        skill_profile: None,
                     },
                     CrewBotConfig {
                         id: "designer".to_owned(),
@@ -243,6 +245,7 @@ impl SetupProber {
                         ),
                         worktree_isolated: true,
                         enabled: true,
+                        skill_profile: None,
                     },
                 ]
             }
