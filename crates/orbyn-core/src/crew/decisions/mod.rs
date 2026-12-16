@@ -284,14 +284,22 @@ impl Core {
         self.store.run_skill_reads(run_id)
     }
 
-    /// Records a verified MCP `skill_load` read in `crew_run_skill_ledger`.
+    /// Records a verified full MCP `skill_load` read in `crew_run_skill_ledger`.
+    /// A capped (partial) response is never recorded as `verified_mcp`: full delivery is
+    /// not established, so no ledger row gives it a full-delivery badge. The run's
+    /// `skill.loaded` event still carries the delivered and original digests, byte
+    /// counts and truncation flag for evidence.
     pub(crate) fn record_mcp_skill_read(
         &self,
         run_id: &str,
         project_id: &str,
         skill_name: &str,
         skill_revision: &str,
+        partial: bool,
     ) -> Result<()> {
+        if partial {
+            return Ok(());
+        }
         let entry = CrewRunSkillLedgerEntry {
             id: new_id(),
             run_id: run_id.to_owned(),

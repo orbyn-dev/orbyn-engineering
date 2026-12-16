@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use crate::{
     app::Core,
     tools::skills::{DEFAULT_PROFILE, SkillService},
-    util::sha256_hex,
 };
 
 /// Each obligation names the check that remains available without the skill.
@@ -204,10 +203,9 @@ fn inventory(
         let eligible = selected.contains(name);
         let reason = required.get(name.as_str());
         let revision = if eligible && reason.is_some() {
-            service
-                .load(name, None, selected)
-                .ok()
-                .map(|text| sha256_hex(text.as_bytes()))
+            // The revision is the skill's body identity from the index; the MCP ledger
+            // separately records the digest of the bytes actually delivered.
+            service.indexed_body_digest(name, selected)
         } else {
             None
         };

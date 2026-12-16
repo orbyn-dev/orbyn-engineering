@@ -70,6 +70,56 @@ async fn provider_cannot_attest_a_skill_load() {
 }
 
 #[tokio::test]
+async fn a_run_records_context_injection_evidence_and_provider_cannot_forge_it() {
+    let f = fixture(Arc::new(|_, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(
+                    AgUiEvent::Custom {
+                        name: "context.injection".into(),
+                        value: serde_json::json!({ "forged": true }),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events.send(text("done")).await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    }))
+    .await;
+    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+    let events = f.core.store.events_after(&f.thread, 0, 500).unwrap();
+    let injections: Vec<(Option<String>, serde_json::Value)> = events
+        .iter()
+        .filter_map(|row| match &row.event {
+            AgUiEvent::Custom { name, value } if name == "context.injection" => {
+                Some((row.run_id.clone(), value.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(injections.len(), 1, "only the service record, never the provider's");
+    let (row_run, value) = &injections[0];
+    assert_eq!(row_run.as_deref(), Some(run.id.as_str()));
+    assert!(value.get("forged").is_none());
+    assert_eq!(value["worker"], f.thread);
+    assert_eq!(value["attempt"], run.id);
+    assert_eq!(value["provider_confirmation"], "unknown");
+    let kinds: Vec<&str> = value["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|source| source["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"context"), "{kinds:?}");
+    assert!(kinds.contains(&"brief"), "{kinds:?}");
+    assert!(kinds.contains(&"provider"), "{kinds:?}");
+}
+
+#[tokio::test]
 async fn completed_run_logs_in_order_and_leaves_no_residue() {
     let f = fixture(finished()).await;
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
