@@ -12,8 +12,8 @@ export type CounterexampleFinding = { id: string, projectId: string, scenarioId:
  */
 scenarioDigest: string, runId: string, 
 /**
- * Stable identity digest of this finding (project, scenario version, scenario digest and run);
- * a person's decision or verification names it so a stale action is refused.
+ * Stable identity digest of this finding (project, scenario version and scenario digest, not a
+ * run); a person's decision or verification names it so a conflicting action is refused.
  */
 digest: string, title: string, state: FindingState, confidence: Confidence, violation: ViolationKind, summary: string, earliest?: CounterexampleSample, reduced?: ReducedFailure, assignment?: RepairAssignment, 
 /**

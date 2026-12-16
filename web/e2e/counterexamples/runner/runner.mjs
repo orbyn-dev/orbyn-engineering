@@ -9,18 +9,23 @@
 // The browser work runs inside the repository's verified Playwright harness (a single spec run),
 // so it uses the same real orbynd + stand-in forge + frame observer as the Phase 1 proof. It never
 // reads scenario text as a command: only the allowlisted fixture, items, steps and holds cross.
+//
+// Variant builds (base/A/B/combined) are person-configured with `--variants <path>`; see
+// docs/counterexamples.md. Without a valid variant map this runner observes only the current
+// tree and advertises supportsVariants:false, so the core refuses comparisons through it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(HERE, "../../..");
 const NAME = "orbyn-browser-runner";
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
+const SLOTS = ["base", "a", "b", "combined"];
 const FIXTURES = [
   { fixture: "reviewsSwitchIdentity", version: "1", digest: "18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6" },
 ];
@@ -34,10 +39,107 @@ const DIGEST_FILES = [
   "../../real/service.ts",
 ];
 
+function argValue(flag) {
+  const at = process.argv.indexOf(flag);
+  return at > 1 && at + 1 < process.argv.length ? process.argv[at + 1] : null;
+}
+
+function sha256(data) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function fileDigest(path) {
+  return sha256(readFileSync(path));
+}
+
+function directoryDigest(dir) {
+  const hash = createHash("sha256");
+  const walk = (current) => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        hash.update(relative(dir, full).split(sep).join("/"));
+        hash.update(readFileSync(full));
+      }
+    }
+  };
+  walk(dir);
+  return hash.digest("hex");
+}
+
+function git(root, args) {
+  const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  return run.status === 0 ? run.stdout.trim() : null;
+}
+
+function treeState(root) {
+  if (!existsSync(root)) return null;
+  const commit = git(root, ["rev-parse", "HEAD"]);
+  const tree = git(root, ["rev-parse", "HEAD^{tree}"]);
+  const status = git(root, ["status", "--porcelain"]);
+  if (!commit || !tree || status === null) return null;
+  return { commit, treeDigest: sha256(`tree:${tree}\nstatus:${status}`), clean: status === "" };
+}
+
+function buildStamp(ui) {
+  try {
+    return JSON.parse(readFileSync(join(ui, ".counterexample-build.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function loadVariants() {
+  const variantsPath = argValue("--variants");
+  if (!variantsPath) return { targets: null, digest: "no-variants", error: null };
+  let raw;
+  try {
+    raw = readFileSync(variantsPath, "utf8");
+  } catch {
+    return { targets: null, digest: "no-variants", error: "The variant configuration could not be read." };
+  }
+  const digest = sha256(raw);
+  try {
+    const config = JSON.parse(raw);
+    const targets = {};
+    for (const slot of SLOTS) {
+      const entry = config?.[slot];
+      if (!entry || typeof entry !== "object") throw new Error(`missing ${slot}`);
+      if (typeof entry.root !== "string" || typeof entry.orbynd !== "string" || typeof entry.ui !== "string") {
+        throw new Error(`incomplete ${slot}`);
+      }
+      const root = resolve(entry.root);
+      const binary = resolve(entry.orbynd);
+      const ui = resolve(entry.ui);
+      const state = treeState(root);
+      if (!state) throw new Error(`unreadable tree for ${slot}`);
+      if (!state.clean) throw new Error(`dirty tree for ${slot}`);
+      if (!existsSync(binary)) throw new Error(`missing binary for ${slot}`);
+      if (!existsSync(join(ui, "index.html"))) throw new Error(`missing built UI for ${slot}`);
+      const stamp = buildStamp(ui);
+      if (!stamp || stamp.treeDigest !== state.treeDigest) throw new Error(`build does not match tree for ${slot}`);
+      targets[slot] = { slot, root, binary, ui, commit: state.commit, treeDigest: state.treeDigest };
+    }
+    if (new Set(SLOTS.map((slot) => targets[slot].root)).size !== SLOTS.length) {
+      throw new Error("variant roots must be distinct");
+    }
+    if (new Set([targets.base.commit, targets.a.commit, targets.b.commit]).size !== 3) {
+      throw new Error("base, A and B must be distinct commits");
+    }
+    return { targets, digest, error: null };
+  } catch (error) {
+    return { targets: null, digest, error: String(error?.message ?? error) };
+  }
+}
+
+const variants = loadVariants();
+
 function runnerDigest() {
   const hash = createHash("sha256");
   for (const file of DIGEST_FILES) hash.update(readFileSync(resolve(HERE, file)));
   hash.update(NAME + "@" + VERSION);
+  hash.update(variants.digest);
   return hash.digest("hex");
 }
 
@@ -48,9 +150,7 @@ const capabilities = {
   fixtures: FIXTURES,
   maxSchedules: 8,
   budgetMs: 120000,
-  // Four-version comparisons (base/A/B/combined) need per-variant builds; this runner observes
-  // only the current tree, so the core refuses to start a comparison through it.
-  supportsVariants: false,
+  supportsVariants: variants.targets !== null,
 };
 
 if (process.argv.includes("--capabilities")) {
@@ -86,11 +186,65 @@ function answer(response) {
 if (!request || !FIXTURES.some((one) => one.fixture === request.fixture)) {
   answer(failure("The runner cannot observe this fixture."));
 }
+
+function inspectVariant(slot, variant) {
+  const target = variants.targets?.[slot];
+  if (!target) {
+    const why = variants.error ? ` (${variants.error})` : "";
+    return { error: `This runner has no valid variant builds configured${why}.` };
+  }
+  const state = treeState(target.root);
+  if (!state) return { error: "The candidate tree could not be inspected." };
+  if (!state.clean) return { error: "The runner observed a dirty candidate tree." };
+  if (state.commit !== target.commit || state.treeDigest !== target.treeDigest) {
+    return { error: "The candidate tree changed after it was configured." };
+  }
+  const stamp = buildStamp(target.ui);
+  if (!stamp || stamp.treeDigest !== state.treeDigest) {
+    return { error: "The candidate build does not match its current tree." };
+  }
+  let binaryDigest;
+  let uiDigest;
+  try {
+    binaryDigest = fileDigest(target.binary);
+    uiDigest = directoryDigest(target.ui);
+  } catch {
+    return { error: "The candidate build could not be read." };
+  }
+  const expected =
+    slot === "base" ? variant?.baseRevision : slot === "a" ? variant?.a?.revision : slot === "b" ? variant?.b?.revision : undefined;
+  if (typeof expected === "string" && expected.trim() && expected !== "runner" && expected !== "unknown") {
+    const wanted = expected.trim();
+    if (!(state.commit === wanted || (wanted.length >= 7 && state.commit.startsWith(wanted)))) {
+      return { error: "The observed candidate tree does not match the frozen revision." };
+    }
+  }
+  return {
+    tree: { commit: state.commit, treeDigest: state.treeDigest, clean: true, binaryDigest, uiDigest },
+    target,
+  };
+}
+
 const timeoutMs = Number.isFinite(request.timeoutMs) && request.timeoutMs > 0 ? request.timeoutMs : 20000;
+let variant = null;
+let variantTarget = null;
+if (request.variant) {
+  const slot = request.variant.slot;
+  if (!SLOTS.includes(slot)) answer(failure("The runner cannot observe this variant slot."));
+  const inspected = inspectVariant(slot, request.variant);
+  if (inspected.error) answer(failure(inspected.error));
+  variant = inspected.tree;
+  variantTarget = {
+    slot,
+    root: inspected.target.root,
+    binary: inspected.target.binary,
+    ui: inspected.target.ui,
+  };
+}
 const dir = mkdtempSync(join(tmpdir(), "orbyn-counterexample-runner-"));
 const requestFile = join(dir, "request.json");
 const responseFile = join(dir, "response.json");
-writeFileSync(requestFile, JSON.stringify({ request, runner }));
+writeFileSync(requestFile, JSON.stringify({ request, runner, ...(variantTarget ? { variantTarget } : {}) }));
 const cli = resolve(WEB, "node_modules/@playwright/test/cli.js");
 const config = resolve(HERE, "runner.config.ts");
 const spec = resolve(HERE, "runner.counterexamples.ts");
@@ -136,5 +290,23 @@ if (!response) {
   response = failure(`The browser runner did not answer (${why}). ${detail}`);
   response.durationMs = Date.now() - started;
 }
+if (variant) {
+  const after = inspectVariant(request.variant.slot, request.variant);
+  if (after.error) {
+    response = failure(`The candidate tree changed while the variant was observed: ${after.error}`);
+    response.durationMs = Date.now() - started;
+  } else if (
+    after.tree.commit !== variant.commit ||
+    after.tree.treeDigest !== variant.treeDigest ||
+    after.tree.binaryDigest !== variant.binaryDigest ||
+    after.tree.uiDigest !== variant.uiDigest
+  ) {
+    response = failure("The candidate build changed while the variant was observed.");
+    response.durationMs = Date.now() - started;
+  } else {
+    response = { ...response, observedTree: variant };
+  }
+}
 rmSync(dir, { recursive: true, force: true });
 answer(response);
+

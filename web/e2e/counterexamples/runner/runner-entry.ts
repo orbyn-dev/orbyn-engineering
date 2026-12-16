@@ -34,17 +34,41 @@ export interface RunnerSchedule {
   seed: number;
 }
 
+export interface RunnerVariant {
+  slot: "base" | "a" | "b" | "combined";
+  baseRevision: string;
+  a: { id: string; revision?: string };
+  b: { id: string; revision?: string };
+}
+
 export interface RunnerRequest {
   fixture: string;
   items: RunnerItem[];
   rule: string;
   schedule: RunnerSchedule;
   timeoutMs: number;
+  variant?: RunnerVariant;
+}
+
+export interface RunnerTree {
+  commit: string;
+  treeDigest: string;
+  clean: boolean;
+  binaryDigest: string;
+  uiDigest: string;
+}
+
+export interface RunnerVariantTarget {
+  slot: "base" | "a" | "b" | "combined";
+  root: string;
+  binary: string;
+  ui: string;
 }
 
 export interface RunnerPayload {
   request: RunnerRequest;
   runner: RunnerIdentity;
+  variantTarget?: RunnerVariantTarget;
 }
 
 export interface RunnerSample {
@@ -68,6 +92,7 @@ export interface RunnerResponse {
   completed: boolean;
   samples: RunnerSample[];
   durationMs: number;
+  observedTree?: RunnerTree;
 }
 
 const ISSUES_FIXTURE_DIGEST = "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6";
@@ -162,7 +187,13 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
     reviewers: ["me"],
   }));
 
-  const started = await startProject({ forge: pulls });
+  if (payload.variantTarget && request.variant?.slot !== payload.variantTarget.slot) {
+    return failure(payload, "The runner was asked for a different variant slot than it targeted.");
+  }
+  const started = await startProject({
+    forge: pulls,
+    ...(payload.variantTarget ? { bin: payload.variantTarget.binary, uiDir: payload.variantTarget.ui } : {}),
+  });
   try {
     await page.addInitScript(installFrameObserver, {
       keyMap,

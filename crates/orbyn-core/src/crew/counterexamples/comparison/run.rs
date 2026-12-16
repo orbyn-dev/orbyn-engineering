@@ -11,7 +11,8 @@ use std::time::Duration;
 use orbyn_contracts::{
     AgUiEvent, ComparisonCandidate, ComparisonClassification, ComparisonState, ComparisonVariant,
     ComparisonVersionResult, CounterexampleComparison, CounterexampleSample,
-    CounterexampleScenario, RunnerIdentity, RunnerRequest, RunnerVariant, ScenarioStatus,
+    CounterexampleScenario, RunnerIdentity, RunnerRequest, RunnerTree, RunnerVariant,
+    ScenarioStatus,
 };
 use orbyn_crew::counterexamples::{
     DecisionOutcome as EngineDecisionOutcome, DecisionReport as EngineDecisionReport, FixRun,
@@ -54,6 +55,7 @@ struct Observed {
     result: ScheduleResult,
     samples: Vec<CounterexampleSample>,
     observation: Observation,
+    tree: Option<RunnerTree>,
 }
 
 /// Runs one schedule for one variant through the runner and judges the recorded frames.
@@ -93,12 +95,32 @@ async fn observe_variant(
             timed_out: false,
         });
     }
+    // A variant-aware runner that refuses before observing (no valid variant map, build mismatch,
+    // dirty tree) reports its reason with no observed tree. Keep that reason instead of replacing
+    // it with the generic missing-tree message.
+    if request.variant.is_some()
+        && !response.ok
+        && response.observed_tree.is_none()
+        && let Some(error) = response.error.as_deref()
+    {
+        return Err(RunnerFailure {
+            reason: format!("The runner refused the variant: {error}"),
+            timed_out: false,
+        });
+    }
     if let Err(reason) = super::super::samples::validate_samples(scenario, &response.samples) {
         return Err(RunnerFailure {
             reason: reason.into(),
             timed_out: false,
         });
     }
+    let tree = match &request.variant {
+        Some(variant) => Some(validate_observed_tree(
+            variant,
+            response.observed_tree.as_ref(),
+        )?),
+        None => None,
+    };
     let samples = response.samples.iter().map(engine_sample).collect();
     let terminal = if response.ok {
         Terminal::Completed
@@ -111,7 +133,59 @@ async fn observe_variant(
         result,
         samples: response.samples,
         observation,
+        tree,
     })
+}
+
+/// A variant-aware runner must identify the clean tree it executed and prove it is the frozen
+/// base or candidate revision. A missing, dirty or mismatched tree is inconclusive, never a pass.
+fn validate_observed_tree(
+    variant: &RunnerVariant,
+    observed: Option<&RunnerTree>,
+) -> std::result::Result<RunnerTree, RunnerFailure> {
+    let Some(tree) = observed else {
+        return Err(RunnerFailure {
+            reason: "The runner did not identify the candidate tree it observed.".into(),
+            timed_out: false,
+        });
+    };
+    if !tree.clean {
+        return Err(RunnerFailure {
+            reason: "The runner observed a dirty candidate tree.".into(),
+            timed_out: false,
+        });
+    }
+    if tree.commit.trim().is_empty()
+        || tree.tree_digest.trim().is_empty()
+        || tree.binary_digest.trim().is_empty()
+        || tree.ui_digest.trim().is_empty()
+    {
+        return Err(RunnerFailure {
+            reason: "The runner returned an incomplete candidate tree identity.".into(),
+            timed_out: false,
+        });
+    }
+    if !support::revision_matches(&tree.commit, &variant.base_revision) {
+        return Err(RunnerFailure {
+            reason: "The observed base tree does not match the frozen base revision.".into(),
+            timed_out: false,
+        });
+    }
+    let candidate_revision = match variant.slot {
+        ComparisonVariant::A => variant.a.revision.as_deref(),
+        ComparisonVariant::B => variant.b.revision.as_deref(),
+        ComparisonVariant::Base | ComparisonVariant::Combined => None,
+    };
+    if let Some(expected) = candidate_revision
+        && !support::revision_matches(&tree.commit, expected)
+    {
+        return Err(RunnerFailure {
+            reason: "The observed candidate tree does not match the frozen candidate revision."
+                .into(),
+            timed_out: false,
+        });
+    }
+    Ok(tree.clone())
 }
 
 fn single_timeout(now: Instant, deadline: Instant) -> u64 {
@@ -199,6 +273,13 @@ impl Core {
                         break;
                     }
                     Ok(Ok(observed)) => {
+                        if let Some(first_observed) = &first
+                            && observed.tree != first_observed.tree
+                        {
+                            failure =
+                                Some("The candidate tree changed during the comparison.".into());
+                            break;
+                        }
                         if repeat == 0 {
                             first = Some(observed.clone());
                         }
@@ -245,6 +326,7 @@ impl Core {
                     .take(MAX_TIMELINE_FRAMES)
                     .cloned()
                     .collect(),
+                observed_tree: observed.tree.clone(),
             });
         }
 

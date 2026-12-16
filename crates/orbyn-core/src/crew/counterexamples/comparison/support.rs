@@ -403,6 +403,7 @@ pub(super) fn unobserved_version(
         failures: 0,
         earliest: None,
         timeline: Vec::new(),
+        observed_tree: None,
     }
 }
 
@@ -414,6 +415,17 @@ pub(super) fn version_labels(a: &ComparisonCandidate, b: &ComparisonCandidate) -
         b.label.clone(),
         format!("{} + {}", a.label, b.label),
     ]
+}
+
+/// Whether an observed commit matches a frozen revision. Non-Git projects record `runner`; an
+/// empty expectation also skips the check. Short hashes of at least seven characters match a
+/// full observed commit by prefix.
+pub(super) fn revision_matches(observed: &str, expected: &str) -> bool {
+    let expected = expected.trim();
+    if expected.is_empty() || expected == "runner" || expected == "unknown" {
+        return true;
+    }
+    observed == expected || (expected.len() >= 7 && observed.starts_with(expected))
 }
 
 pub(super) fn runner_identity_still(

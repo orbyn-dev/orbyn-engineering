@@ -36,6 +36,9 @@ pub(super) const MAX_SCHEDULES: u32 = 8;
 const REPEATS: u32 = 3;
 const MIN_BUDGET_MS: u64 = 10_000;
 const MAX_BUDGET_MS: u64 = 120_000;
+/// A comparison runs four frozen versions, each with the runner's per-version replay budget; the
+/// whole comparison is bounded to four times that budget so a real runner can finish all repeats.
+const MAX_COMPARISON_BUDGET_MS: u64 = 4 * MAX_BUDGET_MS;
 /// The known mismatch schedule: the target reply lands first and the earlier reply lands last.
 const REVERSED_REPLIES_LABEL: &str = "reversed replies";
 
@@ -251,6 +254,10 @@ impl Core {
             repeats: REPEATS,
             budget_ms: capabilities.budget_ms.clamp(MIN_BUDGET_MS, MAX_BUDGET_MS),
         };
+        let comparison_budget_ms = budget
+            .budget_ms
+            .min(MAX_COMPARISON_BUDGET_MS / 4)
+            .saturating_mul(4);
         let spec: EngineSpec = engine_spec(&scenario, budget);
         let plans = generate_schedules(&spec, &budget);
         if plans.is_empty() {
@@ -321,7 +328,7 @@ impl Core {
             b,
             runner,
             expected,
-            budget_ms: budget.budget_ms,
+            budget_ms: comparison_budget_ms,
             question,
         };
         let admitted = record.clone();

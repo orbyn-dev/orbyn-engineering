@@ -3,6 +3,7 @@ import type { ComparisonVariant } from "./ComparisonVariant";
 import type { ComparisonVersionStatus } from "./ComparisonVersionStatus";
 import type { Confidence } from "./Confidence";
 import type { CounterexampleSample } from "./CounterexampleSample";
+import type { RunnerTree } from "./RunnerTree";
 import type { ScheduleOutcome } from "./ScheduleOutcome";
 import type { ViolationKind } from "./ViolationKind";
 
@@ -18,4 +19,8 @@ label: string, candidateId?: string, outcome: ScheduleOutcome, status: Compariso
  * Observed frames of the first replay on the compared schedule, bounded. The paired replay
  * and every summary render these recorded states; no state is invented.
  */
-timeline: Array<CounterexampleSample>, };
+timeline: Array<CounterexampleSample>, 
+/**
+ * The frozen tree the runner observed for this version, when the runner identifies variants.
+ */
+observedTree?: RunnerTree, };

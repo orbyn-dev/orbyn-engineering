@@ -8,8 +8,9 @@ use orbyn_contracts::{
     ComparisonCandidate, ComparisonClassification, ComparisonDecisionOutcome, ComparisonStart,
     ComparisonState, ComparisonVariant, ComparisonVersionStatus, CounterexampleComparisonView,
     CounterexampleFixture, CounterexampleSample, CounterexampleScenario, RunnerCapabilities,
-    RunnerFixture, RunnerIdentity, RunnerRequest, RunnerResponse, ScenarioCache, ScenarioDraft,
-    ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep, ScheduleOutcome, ViolationKind,
+    RunnerFixture, RunnerIdentity, RunnerRequest, RunnerResponse, RunnerTree, ScenarioCache,
+    ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep, ScheduleOutcome,
+    ViolationKind,
 };
 use tokio::sync::watch;
 
@@ -274,6 +275,14 @@ pub(super) enum Mode {
     RawTextA,
     /// Every slot passes, after a short delay so a live comparison can be observed.
     Slow,
+    /// The runner omits the observed tree for variant requests.
+    MissingTree,
+    /// The runner reports a dirty candidate tree.
+    DirtyTree,
+    /// A reports a commit other than its frozen candidate revision.
+    MismatchedTree,
+    /// A reports a different tree on its second call than on its first.
+    ShiftingTree,
     MismatchPlain,
 }
 
@@ -328,6 +337,29 @@ impl VariantRunner {
         }
     }
 
+    fn observed_tree(&self, slot: &str, call: u32) -> Option<RunnerTree> {
+        let base_commit = match slot {
+            "base" => "base-commit",
+            "a" => "a-commit",
+            "b" => "b-commit",
+            _ => "combined-commit",
+        };
+        let (commit, clean) = match self.mode {
+            Mode::MissingTree => return None,
+            Mode::DirtyTree => (base_commit, false),
+            Mode::MismatchedTree if slot == "a" => ("unexpected-commit", true),
+            Mode::ShiftingTree if slot == "a" && call > 1 => ("a-commit-2", true),
+            _ => (base_commit, true),
+        };
+        Some(RunnerTree {
+            commit: commit.into(),
+            tree_digest: "t".repeat(64),
+            clean,
+            binary_digest: "b".repeat(64),
+            ui_digest: "u".repeat(64),
+        })
+    }
+
     fn frames(
         &self,
         slot: &str,
@@ -368,6 +400,9 @@ impl VariantRunner {
             },
             Mode::RawTextA => Frames::Pass,
             Mode::Slow => Frames::Pass,
+            Mode::MissingTree | Mode::DirtyTree | Mode::MismatchedTree | Mode::ShiftingTree => {
+                Frames::Pass
+            }
             Mode::ErrorCombined => Frames::Pass,
             Mode::MismatchPlain => match slot {
                 "plain" => Frames::Mismatch,
@@ -438,6 +473,7 @@ impl ScenarioRunner for VariantRunner {
                 self.frames(slot, first, target, call)
             },
             duration_ms: 12,
+            observed_tree: self.observed_tree(slot, call),
         })
     }
 }

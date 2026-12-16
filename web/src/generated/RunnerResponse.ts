@@ -2,5 +2,10 @@
 import type { CounterexampleFixture } from "./CounterexampleFixture";
 import type { CounterexampleSample } from "./CounterexampleSample";
 import type { RunnerIdentity } from "./RunnerIdentity";
+import type { RunnerTree } from "./RunnerTree";
 
-export type RunnerResponse = { ok: boolean, runner: RunnerIdentity, fixture: CounterexampleFixture, fixtureDigest: string, error?: string, completed: boolean, samples: Array<CounterexampleSample>, durationMs: number, };
+export type RunnerResponse = { ok: boolean, runner: RunnerIdentity, fixture: CounterexampleFixture, fixtureDigest: string, error?: string, completed: boolean, samples: Array<CounterexampleSample>, durationMs: number, 
+/**
+ * Present when the request named a variant; the runner identifies the tree it executed.
+ */
+observedTree?: RunnerTree, };
