@@ -59,7 +59,9 @@ impl Core {
             now: None,
         })?;
         let ResumeDecision::PauseForOwner { reason } = decision else {
-            return Err(CoreError::Invalid("Worker replay safety is unknown.".into()));
+            return Err(CoreError::Invalid(
+                "Worker replay safety is unknown.".into(),
+            ));
         };
         self.crew_save_worker_checkpoint(
             project,

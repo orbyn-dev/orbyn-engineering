@@ -48,7 +48,10 @@ impl Core {
             .map_err(|e| e.public_message())?
             .filter(|p| p.mode == FallbackPolicyMode::AuthorizedFallback)
             .ok_or_else(blocked)?;
-        let original = statuses.iter().find(|s| s.id == provider).ok_or_else(blocked)?;
+        let original = statuses
+            .iter()
+            .find(|s| s.id == provider)
+            .ok_or_else(blocked)?;
         let mut available = Vec::new();
         for target in &policy.ordered_targets {
             let Some(status) = statuses.iter().find(|s| s.id == target.provider) else {
@@ -62,7 +65,9 @@ impl Core {
                 || (from.sandbox && !to.sandbox)
                 || (from.approvals && !to.approvals)
                 || (from.mcp && !to.mcp)
-                || self.check_bot_provider_available(&bot.name, &target.provider, statuses).is_err()
+                || self
+                    .check_bot_provider_available(&bot.name, &target.provider, statuses)
+                    .is_err()
             {
                 continue;
             }
@@ -74,9 +79,11 @@ impl Core {
             };
             if catalog.fallback.is_some()
                 || target.effort.as_ref().is_some_and(|e| {
-                    !model.options.iter().chain(&catalog.options).any(|o| {
-                        o.id == "effort" && o.values.iter().any(|v| v.id == *e)
-                    })
+                    !model
+                        .options
+                        .iter()
+                        .chain(&catalog.options)
+                        .any(|o| o.id == "effort" && o.values.iter().any(|v| v.id == *e))
                 })
             {
                 continue;

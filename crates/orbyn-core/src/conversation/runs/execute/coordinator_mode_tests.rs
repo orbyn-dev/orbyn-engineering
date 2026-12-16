@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AuthState, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode,
-    CrewWorkMode, EngineCapabilities, EngineTier, PermissionMode, ProjectCrewProfile,
-    ProjectCrewProfileState,
+    AuthState, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
+    EngineCapabilities, EngineTier, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
 };
 use tokio::sync::mpsc;
 
@@ -61,11 +60,7 @@ impl EngineDriver for ModeStubDriver {
         Ok(Some(ModelCatalog::engine(Vec::new())))
     }
 
-    async fn start_run(
-        &self,
-        _: RunSpec,
-        _: mpsc::Sender<EngineEvent>,
-    ) -> CoreResult<RunHandle> {
+    async fn start_run(&self, _: RunSpec, _: mpsc::Sender<EngineEvent>) -> CoreResult<RunHandle> {
         Err(CoreError::Invalid("stub".into()))
     }
 }
