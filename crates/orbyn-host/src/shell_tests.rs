@@ -207,6 +207,20 @@ fn preview_intent_waits_when_only_auxiliary_windows_are_listening() {
 }
 
 #[test]
+fn an_internal_observer_does_not_count_as_a_main_window() {
+    let shell = ShellBridge::default();
+    let _observer = shell.watch_observer();
+    assert_eq!(shell.status().windows, 0);
+    let intent = ShellEvent::ShowPreview {
+        thread_id: "thread".into(),
+        tab_id: "tab".into(),
+    };
+    shell.publish(intent.clone());
+    let main = shell.watch();
+    assert_eq!(main.held, vec![intent]);
+}
+
+#[test]
 fn main_receives_live_preview_once_without_a_held_copy() {
     let shell = ShellBridge::default();
     let _auxiliary = shell.watch_auxiliary();

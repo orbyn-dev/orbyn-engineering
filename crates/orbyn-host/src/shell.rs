@@ -67,13 +67,15 @@ pub struct ShellWatch {
     pub events: broadcast::Receiver<ShellEvent>,
     /// What arrived while no window was there.
     pub held: Vec<ShellEvent>,
-    windows: Arc<AtomicUsize>,
+    windows: Option<Arc<AtomicUsize>>,
     main_windows: Option<Arc<AtomicUsize>>,
 }
 
 impl Drop for ShellWatch {
     fn drop(&mut self) {
-        self.windows.fetch_sub(1, Ordering::SeqCst);
+        if let Some(windows) = &self.windows {
+            windows.fetch_sub(1, Ordering::SeqCst);
+        }
         if let Some(main) = &self.main_windows {
             main.fetch_sub(1, Ordering::SeqCst);
         }
@@ -239,6 +241,16 @@ impl ShellBridge {
         self.watch_for(false)
     }
 
+    /// An internal follower reads shell events without counting as a window or consuming held events.
+    pub fn watch_observer(&self) -> ShellWatch {
+        ShellWatch {
+            events: self.events.subscribe(),
+            held: Vec::new(),
+            windows: None,
+            main_windows: None,
+        }
+    }
+
     fn watch_for(&self, main: bool) -> ShellWatch {
         // Under the same lock as `publish`, so an event is either held or received.
         let mut held = lock(&self.held);
@@ -260,7 +272,7 @@ impl ShellBridge {
         ShellWatch {
             events,
             held: delivered,
-            windows: self.windows.clone(),
+            windows: Some(self.windows.clone()),
             main_windows: main.then(|| self.main_windows.clone()),
         }
     }
