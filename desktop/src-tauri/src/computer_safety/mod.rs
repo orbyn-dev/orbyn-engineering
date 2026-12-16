@@ -1,0 +1,344 @@
+//! Computer Use physical input safety monitor, held-key release, panic-stop, and
+//! floating macOS System Settings permission guide.
+
+pub mod held_keys;
+#[cfg(target_os = "macos")]
+mod hooks_macos;
+#[cfg(windows)]
+mod hooks_windows;
+pub mod permissions_guide;
+pub mod state;
+
+use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+
+pub use self::held_keys::{HeldInputRelease, HeldKey, PlatformKeyReleaseDispatcher};
+pub use self::permissions_guide::{PermissionPane, PermissionsGuide, PermissionsGuideStatus};
+pub use self::state::{
+    ExecutionPhase, PhysicalInputMonitorState, PointerPos, SafetyEvent, SafetyStatus,
+};
+
+/// Tauri event emitted when physical human input pauses Computer Use.
+pub const EVENT_PAUSED_BY_HUMAN: &str = "computer:paused_by_human";
+
+/// Tauri event emitted on single `Esc` to interrupt the current active action.
+pub const EVENT_INTERRUPTED: &str = "computer:interrupted";
+
+/// Tauri event emitted on double `Esc` (within `1000ms`) or explicit panic-stop.
+pub const EVENT_ABORTED: &str = "computer:aborted";
+
+const FORBIDDEN: &str = "forbidden";
+
+#[cfg(target_os = "macos")]
+type PlatformHook = hooks_macos::MacInputHook;
+
+#[cfg(windows)]
+type PlatformHook = hooks_windows::WinInputHook;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+struct PlatformHook;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl PlatformHook {
+    fn start(
+        _state: Arc<Mutex<PhysicalInputMonitorState>>,
+        _clock: Arc<Instant>,
+        _on_event: Arc<dyn Fn(SafetyEvent) + Send + Sync>,
+    ) -> Result<Option<Self>, String> {
+        Ok(None)
+    }
+
+    fn stop(&self) {}
+}
+
+/// Managed Tauri state for Computer Use safety hooks, held-key tracking, and permission polling.
+pub struct ComputerSafety {
+    clock: Arc<Instant>,
+    generation: Arc<AtomicU64>,
+    state: Arc<Mutex<PhysicalInputMonitorState>>,
+    held: Arc<HeldInputRelease>,
+    hooks: Arc<Mutex<Option<PlatformHook>>>,
+    permissions: PermissionsGuide,
+}
+
+impl Default for ComputerSafety {
+    fn default() -> Self {
+        Self {
+            clock: Arc::new(Instant::now()),
+            generation: Arc::new(AtomicU64::new(0)),
+            state: Arc::new(Mutex::new(PhysicalInputMonitorState::new())),
+            held: Arc::new(HeldInputRelease::default()),
+            hooks: Arc::new(Mutex::new(None)),
+            permissions: PermissionsGuide::default(),
+        }
+    }
+}
+
+impl ComputerSafety {
+    /// Monotonic milliseconds since this safety monitor was created (shared with OS hooks).
+    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    pub fn elapsed_ms(&self) -> u64 {
+        self.clock.elapsed().as_millis() as u64
+    }
+
+    /// Records a synthetic pointer move using the same monotonic clock as the native OS hooks.
+    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    pub fn record_synthetic_pointer(&self, pos: PointerPos) {
+        let now_ms = self.elapsed_ms();
+        if let Ok(mut guard) = self.state.lock() {
+            guard.record_synthetic_pointer(pos, now_ms);
+        }
+    }
+
+    /// Records a synthetic key press using the same monotonic clock as the native OS hooks.
+    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    pub fn record_synthetic_key(&self, key_code: u16) {
+        let now_ms = self.elapsed_ms();
+        if let Ok(mut guard) = self.state.lock() {
+            guard.record_synthetic_key(key_code, now_ms);
+        }
+    }
+
+    /// Marks a modifier or key as currently held down by Computer Use.
+    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    pub fn mark_key_down(&self, key: HeldKey) {
+        self.held.mark_down(key);
+    }
+
+    /// Marks a previously held modifier or key as released normally.
+    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    pub fn mark_key_up(&self, key: HeldKey) {
+        self.held.mark_up(key);
+    }
+
+    /// Configures whether non-synthetic external key presses pause execution.
+    #[allow(dead_code)] // Integration API configured by the Computer Use driver.
+    pub fn set_pause_on_external_key(&self, enabled: bool) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.set_pause_on_external_key(enabled);
+        }
+    }
+
+    /// Starts monitoring physical input for an active Computer Use run.
+    pub fn start(&self, app: &AppHandle, initial_anchor: Option<PointerPos>) -> SafetyStatus {
+        let run_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.stop_hooks();
+        if let Ok(mut guard) = self.state.lock() {
+            guard.start(initial_anchor);
+        }
+
+        let app_handle = app.clone();
+        let held = Arc::clone(&self.held);
+        let hooks = Arc::clone(&self.hooks);
+        let generation = Arc::clone(&self.generation);
+        let on_event: Arc<dyn Fn(SafetyEvent) + Send + Sync> = Arc::new(move |event| {
+            handle_safety_event(&app_handle, &held, &hooks, &generation, run_gen, event);
+        });
+
+        if let Ok(Some(handle)) =
+            PlatformHook::start(Arc::clone(&self.state), Arc::clone(&self.clock), on_event)
+            && let Ok(mut slot) = self.hooks.lock()
+        {
+            *slot = Some(handle);
+        }
+
+        self.status()
+    }
+
+    /// Stops monitoring physical input, unhooks native OS hooks, and releases any held keys.
+    pub fn stop(&self) -> SafetyStatus {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.stop_hooks();
+        self.held.release_all(&PlatformKeyReleaseDispatcher);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.stop();
+        }
+        self.status()
+    }
+
+    /// Immediate panic-stop: aborts state, unhooks native hooks, releases all held keys,
+    /// clears & hides `DesktopDrawingOverlay`, and emits `"computer:aborted"`.
+    pub fn panic_stop(&self, app: &AppHandle) -> SafetyStatus {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.force_abort();
+        }
+        self.stop_hooks();
+        self.held.release_all(&PlatformKeyReleaseDispatcher);
+        crate::computer_overlay::clear_and_hide(app);
+        let _ = app.emit_to("main", EVENT_ABORTED, json!({}));
+        self.status()
+    }
+
+    /// Returns the current safety monitor status.
+    pub fn status(&self) -> SafetyStatus {
+        let (phase, last_message) = self
+            .state
+            .lock()
+            .map(|guard| (guard.phase(), guard.last_message().map(str::to_owned)))
+            .unwrap_or((ExecutionPhase::Idle, None));
+        let hooks_active = self
+            .hooks
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false);
+        SafetyStatus {
+            phase,
+            hooks_active,
+            held_key_count: self.held.count(),
+            last_message,
+        }
+    }
+
+    /// Accesses the managed `PermissionsGuide`.
+    pub fn permissions(&self) -> &PermissionsGuide {
+        &self.permissions
+    }
+
+    fn stop_hooks(&self) {
+        if let Ok(mut slot) = self.hooks.lock()
+            && let Some(hook) = slot.take()
+        {
+            hook.stop();
+        }
+    }
+}
+
+fn handle_safety_event(
+    app: &AppHandle,
+    held: &HeldInputRelease,
+    hooks: &Mutex<Option<PlatformHook>>,
+    generation: &AtomicU64,
+    run_gen: u64,
+    event: SafetyEvent,
+) {
+    // Ignore stale events from a stopped or superseded run.
+    if generation.load(Ordering::SeqCst) != run_gen {
+        return;
+    }
+    match event {
+        SafetyEvent::PausedByHuman { message } => {
+            held.release_all(&PlatformKeyReleaseDispatcher);
+            if generation.load(Ordering::SeqCst) == run_gen
+                && let Ok(mut slot) = hooks.lock()
+                && let Some(hook) = slot.take()
+            {
+                hook.stop();
+            }
+            let _ = app.emit_to("main", EVENT_PAUSED_BY_HUMAN, json!({ "message": message }));
+        }
+        SafetyEvent::Interrupted => {
+            let _ = app.emit_to("main", EVENT_INTERRUPTED, json!({}));
+        }
+        SafetyEvent::Aborted => {
+            held.release_all(&PlatformKeyReleaseDispatcher);
+            if generation.load(Ordering::SeqCst) == run_gen
+                && let Ok(mut slot) = hooks.lock()
+                && let Some(hook) = slot.take()
+            {
+                hook.stop();
+            }
+            crate::computer_overlay::clear_and_hide(app);
+            let _ = app.emit_to("main", EVENT_ABORTED, json!({}));
+        }
+    }
+}
+
+/// Clean shutdown called on `RunEvent::Exit` to unhook input monitors, release any held keys,
+/// stop permission polling, and destroy the drawing overlay window.
+pub fn shutdown(app: &AppHandle) {
+    if let Some(safety) = app.try_state::<ComputerSafety>() {
+        safety.permissions().stop_poll();
+        let _ = safety.stop();
+    }
+    crate::computer_overlay::shutdown(app);
+}
+
+fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
+    crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
+}
+
+#[tauri::command]
+pub fn computer_safety_start(
+    app: AppHandle,
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+    initial_anchor: Option<PointerPos>,
+) -> Result<SafetyStatus, &'static str> {
+    require_caller(&window)?;
+    Ok(safety.start(&app, initial_anchor))
+}
+
+#[tauri::command]
+pub fn computer_safety_stop(
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+) -> Result<SafetyStatus, &'static str> {
+    require_caller(&window)?;
+    Ok(safety.stop())
+}
+
+#[tauri::command]
+pub fn computer_safety_status(
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+) -> Result<SafetyStatus, &'static str> {
+    require_caller(&window)?;
+    Ok(safety.status())
+}
+
+#[tauri::command]
+pub fn computer_safety_panic_stop(
+    app: AppHandle,
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+) -> Result<SafetyStatus, &'static str> {
+    require_caller(&window)?;
+    Ok(safety.panic_stop(&app))
+}
+
+#[tauri::command]
+pub fn computer_permissions_status(
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+) -> Result<PermissionsGuideStatus, &'static str> {
+    require_caller(&window)?;
+    Ok(safety.permissions().status())
+}
+
+#[tauri::command]
+pub async fn computer_permissions_open_pane(
+    window: WebviewWindow,
+    pane: PermissionPane,
+) -> Result<(), String> {
+    require_caller(&window).map_err(str::to_owned)?;
+    tauri::async_runtime::spawn_blocking(move || PermissionsGuide::open_pane(pane))
+        .await
+        .map_err(|error| format!("Failed to open System Settings: {error}"))?
+}
+
+#[tauri::command]
+pub fn computer_permissions_start_poll(
+    app: AppHandle,
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+    panes: Option<Vec<PermissionPane>>,
+) -> Result<PermissionsGuideStatus, &'static str> {
+    require_caller(&window)?;
+    Ok(safety
+        .permissions()
+        .start_poll(app, panes.unwrap_or_else(|| PermissionPane::ALL.to_vec())))
+}
+
+#[tauri::command]
+pub fn computer_permissions_stop_poll(
+    window: WebviewWindow,
+    safety: State<'_, ComputerSafety>,
+) -> Result<PermissionsGuideStatus, &'static str> {
+    require_caller(&window)?;
+    safety.permissions().stop_poll();
+    Ok(safety.permissions().status())
+}
