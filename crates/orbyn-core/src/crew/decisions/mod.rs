@@ -24,7 +24,7 @@ mod format;
 mod telemetry;
 mod verify_link;
 
-pub use format::format_decision_context;
+pub use self::{format::format_decision_context, verify_link::skill_verification_checks};
 
 #[cfg(test)]
 mod phase1b_tests;

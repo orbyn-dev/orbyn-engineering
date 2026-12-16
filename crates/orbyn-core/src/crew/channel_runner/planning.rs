@@ -391,8 +391,12 @@ fn advice_with_stack(
 
     // 1. Prioritize changed-file obligations first (deduped by skill_name, bounded by tier).
     for (skill, check) in changed {
+        if seen_skills.contains(skill) {
+            checks.insert((skill, check));
+            continue;
+        }
         if used_skills >= max_skills {
-            break;
+            continue;
         }
         let cost = crate::crew::skills::lookup_skill(skill)
             .map(|spec| spec.token_cost_hint)
@@ -424,10 +428,11 @@ fn advice_with_stack(
 
     // 2. Fill remaining tier budget from select_skill_obligations without duplicating skill_name.
     for item in &skill_plan.skills {
-        if used_skills >= max_skills {
-            break;
-        }
         if seen_skills.contains(item.skill_name) {
+            checks.insert((item.skill_name, item.obligation));
+            continue;
+        }
+        if used_skills >= max_skills {
             continue;
         }
         if used_tokens.saturating_add(item.token_cost_hint) > token_budget {
@@ -437,6 +442,12 @@ fn advice_with_stack(
         used_skills += 1;
         used_tokens = used_tokens.saturating_add(item.token_cost_hint);
         checks.insert((item.skill_name, item.obligation));
+    }
+    // Charge each selected skill once, then retain every reviewed obligation.
+    for skill in seen_skills {
+        for (_, check) in crate::crew::decisions::skill_verification_checks(skill) {
+            checks.insert((skill, check));
+        }
     }
     if !checks.is_empty() {
         result.push_str("Use relevant available skills within the assignment. Verify these checks even if a skill is unavailable.\n");
@@ -564,6 +575,12 @@ mod tests {
         assert!(text.contains("orbyn-backend-design — Check API"));
         assert!(text.contains("orbyn-data-migration — Verify upgrade"));
         assert!(text.contains("orbyn-ui-design — Check visible"));
+        let checks = crate::crew::decisions::skill_verification_checks("orbyn-ui-design");
+        assert!(!checks.is_empty());
+        for (id, obligation) in checks {
+            assert!(orbyn_contracts::CrewId::new(id).is_ok());
+            assert_eq!(text.matches(obligation).count(), 1);
+        }
         assert!(!text.contains("Synthetic"));
     }
 }
