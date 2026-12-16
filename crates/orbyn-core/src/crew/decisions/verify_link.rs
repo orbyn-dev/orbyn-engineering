@@ -207,7 +207,11 @@ mod tests {
             outcome: CheckOutcome::Pass,
         };
         let bound = |r: &ResultCheck| {
-            bound_test(&check, std::slice::from_ref(&check), std::slice::from_ref(r))
+            bound_test(
+                &check,
+                std::slice::from_ref(&check),
+                std::slice::from_ref(r),
+            )
         };
         assert_eq!(bound(&result), Some(("v1", true)));
         result.outcome = CheckOutcome::Fail;
