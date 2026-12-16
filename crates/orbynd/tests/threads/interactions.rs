@@ -1,6 +1,8 @@
 //! Model lists, questions, goals and session recovery through the real service
 //! and the fake engine.
 
+mod session_recovery;
+
 use crate::support;
 
 use std::time::Duration;
@@ -1034,54 +1036,6 @@ async fn claude_refuses_goal_pause_before_anything_runs() {
         .await;
     assert_eq!((code, body["code"].as_str()), (422, Some("unsupported")));
     service.stop().await;
-}
-
-async fn recovers(claude: bool) {
-    let dir = TempDir::new();
-    let launch_file = dir.path().join("l");
-    let engine = if claude { "claude" } else { "codex" };
-    let mut options = engines(claude, &launch_file);
-    let (service, thread) = setup(&dir, options_clone(&options), engine).await;
-    service.admit(&thread, "remember the word heron").await;
-    assert_eq!(service.finished(&thread).await, "completed");
-    service.stop().await;
-    options
-        .env
-        .push(("ORBYN_FAKE_LOSE_SESSION".to_owned(), "1".to_owned()));
-    let service = Service::start(&dir.path().join("data"), options);
-    service.admit(&thread, "what was the word").await;
-    assert_eq!(service.finished(&thread).await, "completed");
-    let lost = service
-        .events_until(&thread, None, |event| {
-            event["event"]["name"] == "engine.session_lost"
-        })
-        .await;
-    assert!(!lost.is_empty());
-    service.stop().await;
-    let mode = if claude {
-        "claude-prompt"
-    } else {
-        "codex-thread"
-    };
-    let prompts = launches(&launch_file, mode);
-    assert!(prompts.last().unwrap().contains("heron"), "{prompts:?}");
-}
-
-fn options_clone(options: &Options) -> Options {
-    Options {
-        env: options.env.clone(),
-        args: options.args.clone(),
-    }
-}
-
-#[tokio::test]
-async fn a_lost_claude_session_restarts_fresh_with_the_handoff() {
-    recovers(true).await;
-}
-
-#[tokio::test]
-async fn a_lost_codex_session_restarts_fresh_with_the_handoff() {
-    recovers(false).await;
 }
 
 #[tokio::test]

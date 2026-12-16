@@ -249,7 +249,18 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   );
   if (thread.active_run || thread.last_run_state !== "failed" || thread.lifecycle?.limit || !items) return null;
   const failure = items.findLast((item) => item.kind === "notice" && item.tone === "error");
-  if (!failure || failure.kind !== "notice" || dismissed.has(failure.key)) return null;
+  if (!failure || failure.kind !== "notice") return null;
+  const sessionBusy = !isHistoricalRecord(thread) && (thread.engine === "codex" || engine?.instance_of === "codex") && failure.code === "engine_failed" && (
+    failure.text.startsWith("Codex session busy: ") ||
+    /^thread [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} already has an active writer$/i.test(failure.text)
+  );
+  if (sessionBusy && failure.runId) {
+    const key = `${thread.id}:${failure.runId}`;
+    if (dismissed.has(key)) return null;
+    return <SessionBusyBanner key={key} threadId={thread.id} runId={failure.runId} dismissKey={key} onDismiss={() => redraw((count) => count + 1)} />;
+  }
+  if (sessionBusy) return <div className="thread-error" role="alert"><CircleAlert size={14} aria-hidden /><span>This Codex session is in use. The failed run could not be identified for recovery.</span></div>;
+  if (dismissed.has(failure.key)) return null;
   // The Claude host failures keep their two actions on the failed run; a second Retry here would send the message.
   if (isClaudeEngine(thread.engine, engine?.instance_of)
     && (failure.code === "engine_unavailable" || failure.code === "engine_host_stopped")) return null;
@@ -305,6 +316,41 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       >
         <X size={14} aria-hidden />
       </IconButton>
+    </div>
+  );
+}
+
+function SessionBusyBanner({ threadId, runId, dismissKey, onDismiss }: {
+  threadId: string;
+  runId: string;
+  dismissKey: string;
+  onDismiss(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const recover = (fresh: boolean) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    void api.recoverSession(threadId, runId, fresh).then(
+      () => {
+        dismissed.add(dismissKey);
+        onDismiss();
+        void useWorkspace.getState().refreshThread(threadId);
+      },
+      (error: unknown) => useUi.getState().pushToast(`Couldn't recover. ${toFailure(error).message}`),
+    ).finally(() => {
+      pending.current = false;
+      setBusy(false);
+    });
+  };
+  return (
+    <div className="thread-error" role="alert">
+      <CircleAlert size={14} aria-hidden />
+      <span>This conversation is being used by another Codex session. Your message and completed Crew results have been preserved.</span>
+      <Button small tone="quiet" disabled={busy} onClick={() => recover(false)}>Retry connection</Button>
+      <Button small tone="quiet" disabled={busy} onClick={() => recover(true)}>Continue in new session</Button>
+      <Button small tone="quiet" disabled={busy} onClick={() => { dismissed.add(dismissKey); onDismiss(); }}>Cancel</Button>
     </div>
   );
 }

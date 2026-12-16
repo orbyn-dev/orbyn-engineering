@@ -95,7 +95,7 @@ pub use projects::setup::{NewSetup, SetupState};
 pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
 pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
-pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal};
+pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal, WriterRecoveryInput};
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;
 pub use threads::changes::{KeptChange, Snapshot};

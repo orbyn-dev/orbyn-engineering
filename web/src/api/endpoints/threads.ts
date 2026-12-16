@@ -90,6 +90,8 @@ export const threadEndpoints = {
     request<RetryPreparation | null>("GET", `/api/threads/${q(threadId)}/preparation`, undefined, signal),
   retryPreparation: (threadId: string, runId: string) =>
     request<Run>("POST", `/api/threads/${q(threadId)}/preparation/retry`, { run_id: runId } satisfies RetryPreparation),
+  recoverSession: (threadId: string, runId: string, fresh: boolean) =>
+    request<Run>("POST", `/api/threads/${q(threadId)}/runs/${q(runId)}/recover-session`, { fresh }),
   resumeQueue: (threadId: string) => request<void>("POST", `/api/threads/${q(threadId)}/queue/resume`),
   removeQueued: (id: string) => request<void>("DELETE", `/api/queue/${q(id)}`),
   sendQueuedNow: (id: string) => request<void>("POST", `/api/queue/${q(id)}/send-now`),
