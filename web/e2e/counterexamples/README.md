@@ -3,8 +3,9 @@
 A person-configured, out-of-process runner for the Counterexamples capability. The core never
 starts a browser or reads a scenario as a command: it validates a declarative scenario, generates
 a bounded set of schedules, and sends one `RunnerRequest` to this program over stdio. The runner
-drives the real Reviews page in Chromium through the repository's verified Playwright harness,
-returns the observed frames, and the core judges them.
+drives the real Reviews page in Chromium through the repository's verified Playwright harness (or
+the hand-authored broken Reviews calibration page), returns the observed frames, and the core
+judges them.
 
 ## Protocol
 
@@ -48,6 +49,12 @@ With no runner configured, the core reports the runner unavailable and never rec
   reply holds delay each item's detail GET so replies can land out of order, and warm cache visits
   the selected items first. The frame observer records `selected`, `detail`, `body`, enabled
   `actions`, `loading` and `completed` on every sampled frame.
+- `reviews.switch-identity-fixture.v1` — the code-owned calibration fixture. Exactly two synthetic
+  items map to the hand-authored page's `#41` and `#42`; no real service, stand-in forge or
+  network replies start for it. The page is always served in `broken` mode with a 500 ms
+  transient, so selecting `#42` briefly shows its heading over `#41`'s body and enabled actions,
+  then settles correctly. Reply holds and cache are ignored. It is test scaffolding, not a
+  production app; the clean real page above is the positive control.
 - `issues.switch-identity.v1` — reserved, not yet observed by this runner; the capability list does
   not advertise it, so an Issues scenario is refused instead of passing.
 
@@ -61,6 +68,17 @@ With no runner configured, the core reports the runner unavailable and never rec
 This starts a real service with `ORBYN_COUNTEREXAMPLES_RUNNER` pointing at this runner, creates a
 Reviews scenario, runs it through the core and checks that a clean page passes every bounded
 schedule with repeatable evidence and no finding.
+
+The paired discovery demonstration uses the calibration fixture:
+
+```sh
+# from repo/orbyn-engineering-wt/counterexamples
+../../../output/real-spec-remote.sh e2e/real/counterexamples/counterexamples-discovery.spec.ts
+```
+
+It creates a scenario over `reviews.switch-identity-fixture.v1` in a project thread, runs it
+through the same core and runner, and checks the failed run, repeatable reduction, one open
+finding, inline thread event and rendered finding card. The clean run above must keep passing.
 
 ## Frame observer and fixture proof
 

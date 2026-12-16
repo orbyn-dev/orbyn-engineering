@@ -44,16 +44,29 @@ pub enum FixtureKind {
         alias = "issues.switch-identity"
     )]
     IssuesSwitchIdentity,
+    /// Calibration fixture: the hand-authored broken Reviews page. It is code-owned test
+    /// scaffolding that reproduces one known transient mismatch; it is not a production app.
+    #[serde(
+        rename = "reviewsSwitchIdentityFixture",
+        alias = "reviews.switch-identity-fixture.v1",
+        alias = "reviews.switch-identity-fixture"
+    )]
+    ReviewsSwitchIdentityFixture,
 }
 
 impl FixtureKind {
-    pub const ALL: [Self; 2] = [Self::ReviewsSwitchIdentity, Self::IssuesSwitchIdentity];
+    pub const ALL: [Self; 3] = [
+        Self::ReviewsSwitchIdentity,
+        Self::IssuesSwitchIdentity,
+        Self::ReviewsSwitchIdentityFixture,
+    ];
 
     /// Evidence id, for example `reviews.switch-identity.v1`.
     pub fn id(self) -> &'static str {
         match self {
             Self::ReviewsSwitchIdentity => "reviews.switch-identity.v1",
             Self::IssuesSwitchIdentity => "issues.switch-identity.v1",
+            Self::ReviewsSwitchIdentityFixture => "reviews.switch-identity-fixture.v1",
         }
     }
 
@@ -62,10 +75,11 @@ impl FixtureKind {
         match self {
             Self::ReviewsSwitchIdentity => "reviews.switch-identity",
             Self::IssuesSwitchIdentity => "issues.switch-identity",
+            Self::ReviewsSwitchIdentityFixture => "reviews.switch-identity-fixture",
         }
     }
 
-    /// Fixture contract version, currently `1` for both fixtures.
+    /// Fixture contract version, currently `1` for every fixture.
     pub fn version(self) -> &'static str {
         "1"
     }
@@ -78,6 +92,7 @@ impl FixtureKind {
             .or(match id {
                 "reviewsSwitchIdentity" => Some(Self::ReviewsSwitchIdentity),
                 "issuesSwitchIdentity" => Some(Self::IssuesSwitchIdentity),
+                "reviewsSwitchIdentityFixture" => Some(Self::ReviewsSwitchIdentityFixture),
                 _ => None,
             })
     }

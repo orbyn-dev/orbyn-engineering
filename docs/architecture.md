@@ -3542,7 +3542,8 @@ exposed under `/api/crew/projects/{id}/counterexamples`. Reads are local; scenar
 revision, acceptance and retirement, run start and cancellation, and finding assignment,
 verification and dismissal are `Person` routes that check project trust and write an append-only
 audit row (`crew.counterexamples.*`). A scenario is a closed declarative record over a
-code-owned fixture (`reviews.switch-identity.v1`, `issues.switch-identity.v1`), 2 to 4 synthetic
+code-owned fixture (`reviews.switch-identity.v1`, `issues.switch-identity.v1`,
+`reviews.switch-identity-fixture.v1`), 2 to 4 synthetic
 items, allowlisted steps and an identity or completion rule; it never carries a program, path,
 URL, selector, script or command. Versions are append-only: a revision supersedes the previous
 version in the same transaction and stamps a new canonical digest, and evidence binds the exact
@@ -3560,7 +3561,10 @@ stale run, never a pass; runner samples may name only scenario items and known f
 raw observer or repository text is never persisted. A run that ends without the requested
 completion is inconclusive (`notCompleted`), never a pass or a finding, matching the Phase 1
 reference judge; there is no local build fallback and no simulated Futures replay
-substitutes for a browser observation. At most one live run exists per project, and a service
+substitutes for a browser observation. The repository browser runner serves the real Reviews page
+and, for the calibration fixture `reviews.switch-identity-fixture.v1`, the code-owned hand-authored
+broken Reviews page; that calibration is test scaffolding, not the production app, and the clean
+real page remains the positive control. At most one live run exists per project, and a service
 restart marks a lost running run inconclusive. A failing run shrinks to the smallest failing
 sequence found within budget and repeats it from fresh state; only a repeatable failure becomes a
 finding. One active finding covers a scenario version (rerunning it does not reset repair

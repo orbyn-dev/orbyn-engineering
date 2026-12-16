@@ -10,6 +10,11 @@
  *
  * Fixture ids/digests match `orbyn-core::crew::counterexamples::scenario`:
  * `fixture_digest = sha256("orbyn-counterexample-fixture:v1:<fixture id>")`.
+ *
+ * The third closed fixture, `reviews.switch-identity-fixture.v1`, is the code-owned calibration
+ * fixture: the hand-authored broken Reviews page kept in `fixtures/`, served through the browser
+ * runner. It is test scaffolding, not a production app; the clean real Reviews page stays the
+ * positive control.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -20,6 +25,11 @@ export const REVIEWS_FIXTURE_NAME = "reviews.switch-identity";
 export const REVIEWS_FIXTURE_VERSION = "1";
 export const REVIEWS_FIXTURE_ID = REVIEWS_FIXTURE_NAME + ".v" + REVIEWS_FIXTURE_VERSION;
 export const REVIEWS_FIXTURE_DIGEST = "18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6";
+/** Calibration fixture: the hand-authored broken Reviews page (not a production app). */
+export const REVIEWS_CALIBRATION_FIXTURE_NAME = "reviews.switch-identity-fixture";
+export const REVIEWS_CALIBRATION_FIXTURE_VERSION = "1";
+export const REVIEWS_CALIBRATION_FIXTURE_ID = REVIEWS_CALIBRATION_FIXTURE_NAME + ".v" + REVIEWS_CALIBRATION_FIXTURE_VERSION;
+export const REVIEWS_CALIBRATION_FIXTURE_DIGEST = "e09a5af287802e6207365cbae5e22db918de42a7ae9006ec3ae83d05dcae79ea";
 export const ISSUES_FIXTURE_NAME = "issues.switch-identity";
 export const ISSUES_FIXTURE_VERSION = "1";
 export const ISSUES_FIXTURE_ID = ISSUES_FIXTURE_NAME + ".v" + ISSUES_FIXTURE_VERSION;
