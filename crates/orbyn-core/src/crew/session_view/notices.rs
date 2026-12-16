@@ -8,13 +8,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{
     BotSessionState, CrewGoal, CrewGoalAttempt, DelegatedBotSummary, LeaseMode, LeaseState,
-    ProjectCrewProfile, ProjectCrewProfileState, SessionNotice, ThreadEvent,
+    ProjectCrewProfile, ProjectCrewProfileState, RunState, SessionCheckpoint, SessionNotice,
+    SessionTask, ThreadEvent,
 };
 
-use super::monitor::{PlanHealth, classify_worker_plan};
+use super::monitor::{
+    PlanHealth, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
+};
 use super::redistribute::{eligible_work, role_label};
 use super::writes::{WriteScope, observed_changes, overlapping_writes};
 use crate::app::Core;
+use crate::util::{parse_time, unix_now};
+
+/// How many monitoring notices one read returns.
+pub(super) const NOTICE_ROWS_MAX: usize = 100;
 
 /// Build the F3/F4/F5 notices for one session view read.
 pub(super) fn f3_f4_f5_notices(
@@ -207,5 +214,193 @@ pub(super) fn f3_f4_f5_notices(
             }
         }
     }
+    notices
+}
+
+/// Inputs for the shared monitoring notice collection used by the session view and the Chief
+/// monitoring route. The two reads must never diverge on notice rules.
+pub(super) struct NoticeInputs<'a> {
+    pub(super) core: &'a Core,
+    pub(super) goal: Option<&'a CrewGoal>,
+    pub(super) profile: Option<&'a ProjectCrewProfile>,
+    pub(super) bots: &'a [DelegatedBotSummary],
+    pub(super) shared_tasks: &'a [SessionTask],
+    pub(super) task_workers: &'a BTreeMap<String, String>,
+    pub(super) events_by_thread: &'a BTreeMap<String, Vec<ThreadEvent>>,
+    pub(super) checkpoints: &'a BTreeMap<String, SessionCheckpoint>,
+}
+
+/// Every currently active monitoring notice for one thread, coalesced by code/task/attempt/reason
+/// exactly as the session view renders them. Read-only: no cancellation, retry, claim or run.
+pub(super) fn collect_notices(input: NoticeInputs<'_>) -> Vec<SessionNotice> {
+    let NoticeInputs {
+        core,
+        goal,
+        profile,
+        bots,
+        shared_tasks,
+        task_workers,
+        events_by_thread,
+        checkpoints,
+    } = input;
+    // 4. Monitoring notices: verification states, repeated calls, quiet and possible stall.
+    let now_secs = unix_now();
+    let policy = QuietPolicy {
+        quiet_secs: core.config.crew_quiet_secs.max(1),
+        stall_secs: core
+            .config
+            .crew_stall_secs
+            .max(core.config.crew_quiet_secs.max(1)),
+    };
+    let mut notices: Vec<SessionNotice> = Vec::new();
+    for task in shared_tasks {
+        if task.state != "completed" {
+            continue;
+        }
+        let (code, reason) = match task.verification.as_str() {
+            "pending" => (
+                "verification_pending",
+                "Checklist complete · Verification pending.",
+            ),
+            "unknown" => ("verification_unknown", "Completed · Verification unknown."),
+            _ => continue,
+        };
+        let last = task
+            .attempts
+            .iter()
+            .rev()
+            .find(|a| a.state == "succeeded" && !a.superseded);
+        notices.push(SessionNotice {
+            code: code.into(),
+            tone: "warning".into(),
+            reason: reason.into(),
+            task_id: Some(task.id.clone()),
+            attempt_id: last.map(|a| a.task_id.clone()),
+            bot_id: last.map(|a| a.bot_id.clone()),
+            worker_thread_id: last.and_then(|a| a.worker_thread_id.clone()),
+            checkpoint: None,
+        });
+    }
+    if let Some(goal) = goal {
+        for attempt in &goal.attempts {
+            if attempt.state != "running" || attempt.superseded_at.is_some() {
+                continue;
+            }
+            if attempt.wait_reason.is_some() {
+                continue;
+            }
+            let task_state = core
+                .store
+                .crew_task(&attempt.task_id)
+                .ok()
+                .flatten()
+                .map(|task| task.state);
+            if task_state
+                .as_deref()
+                .is_some_and(|state| matches!(state, "verifying" | "needs_person"))
+            {
+                continue;
+            }
+            let worker = task_workers.get(&attempt.task_id).cloned();
+            if let Some(worker) = worker.as_deref()
+                && let Ok(thread) = core.store.thread(worker)
+                && thread
+                    .active_run
+                    .as_ref()
+                    .is_some_and(|run| run.state == RunState::AwaitingApproval)
+            {
+                continue;
+            }
+            let events = worker
+                .as_deref()
+                .and_then(|w| events_by_thread.get(w))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let scan = scan_progress(events);
+            if scan.running_jobs > 0 {
+                continue;
+            }
+            let last_progress = scan
+                .last_progress
+                .into_iter()
+                .chain(attempt.started_at.as_deref().and_then(parse_time))
+                .max();
+            let Some(last_progress) = last_progress else {
+                continue;
+            };
+            if let Some((code, reason)) = notice_of_progress(&scan, last_progress, now_secs, policy)
+            {
+                notices.push(SessionNotice {
+                    code: code.into(),
+                    tone: "warning".into(),
+                    reason,
+                    task_id: Some(attempt.step_id.clone()),
+                    attempt_id: Some(attempt.task_id.clone()),
+                    bot_id: Some(attempt.bot_id.clone()),
+                    worker_thread_id: worker,
+                    checkpoint: None,
+                });
+            }
+        }
+    }
+    // Chief checkpoint asks: one honest notice per running attempt's latest request. Pending
+    // stays pending (“No answer yet”); only a real worker report/progress acknowledges it.
+    if let Some(goal) = goal {
+        for attempt in &goal.attempts {
+            if attempt.state != "running" || attempt.superseded_at.is_some() {
+                continue;
+            }
+            let Some(checkpoint) = checkpoints.get(&attempt.task_id).cloned() else {
+                continue;
+            };
+            let pending = checkpoint.acknowledged_at.is_none();
+            let worker = task_workers.get(&attempt.task_id).cloned().or_else(|| {
+                bots.iter()
+                    .find(|bot| bot.active_task_id.as_deref() == Some(attempt.task_id.as_str()))
+                    .and_then(|bot| bot.worker_thread_id.clone())
+            });
+            notices.push(SessionNotice {
+                code: if pending {
+                    "checkpoint_requested"
+                } else {
+                    "checkpoint_acknowledged"
+                }
+                .into(),
+                tone: if pending { "warning" } else { "neutral" }.into(),
+                reason: if pending {
+                    "Checkpoint requested; no answer yet. Work continues and was not cancelled."
+                } else {
+                    "Checkpoint acknowledged. Work continues."
+                }
+                .into(),
+                task_id: Some(attempt.step_id.clone()),
+                attempt_id: Some(attempt.task_id.clone()),
+                bot_id: Some(attempt.bot_id.clone()),
+                worker_thread_id: worker,
+                checkpoint: Some(checkpoint),
+            });
+        }
+    }
+    notices.extend(f3_f4_f5_notices(
+        core,
+        goal,
+        profile,
+        bots,
+        task_workers,
+        events_by_thread,
+    ));
+    // Coalesce repeats by code, task, attempt and reason, matching the session view.
+    // Coalesce repeats by code, task, attempt and reason.
+    let mut seen_notices: BTreeSet<(String, Option<String>, Option<String>, String)> =
+        BTreeSet::new();
+    notices.retain(|notice| {
+        seen_notices.insert((
+            notice.code.clone(),
+            notice.task_id.clone(),
+            notice.attempt_id.clone(),
+            notice.reason.clone(),
+        ))
+    });
+    notices.truncate(NOTICE_ROWS_MAX);
     notices
 }

@@ -24,6 +24,7 @@ mod forge;
 mod issues;
 mod lessons;
 mod lifecycle;
+mod monitoring_route;
 mod needs_you;
 mod replay;
 mod review;

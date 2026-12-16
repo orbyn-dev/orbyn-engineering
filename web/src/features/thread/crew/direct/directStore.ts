@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { DirectBotAction } from "../../../../generated/DirectBotAction";
 import type { DirectRecipient } from "./directModel";
+import type { DirectAttachmentMeta } from "./attachments/directAttachments";
 
 export interface DirectFailure {
   key: string;
@@ -13,6 +14,10 @@ export interface DirectFailure {
   retry: "same-id" | "new-id";
   /** The typed draft of a quoted send, so a failed/retried quote restores text without duplicating the quote block. */
   typed?: string;
+  /** Attachment ids sent with a failed message, so Retry sends the same references under the same client id. */
+  attachmentIds?: string[];
+  /** Metadata for the failed message's attachments, for honest chips on the failure row. */
+  attachments?: DirectAttachmentMeta[];
 }
 
 /** One quoted bot reply attached to a bot's direct draft; the author is the replied-to bot, the key names the target. */
@@ -33,6 +38,8 @@ interface DirectStoreState {
   queueEdits: Record<string, string>;
   /** Quoted replies, keyed by project + parent thread + recipient + target bot (not a typed-text key). */
   quotes: Record<string, DirectQuote>;
+  /** Uploaded attachments kept beside one recipient draft, keyed by project + parent thread + recipient + bot. */
+  attachments: Record<string, DirectAttachmentMeta[]>;
 }
 
 /**
@@ -53,6 +60,10 @@ const MAX_FAILURES_PER_KEY = 20;
 const MAX_STORED_BYTES = 512_000;
 const MAX_QUOTE_TEXT = 4_000;
 const MAX_QUOTE_FIELD = 200;
+const MAX_ATTACHMENTS_PER_KEY = 100;
+const MAX_ATTACHMENT_NAME = 240;
+const MAX_ATTACHMENT_MIME = 160;
+const MAX_ATTACHMENT_ID = 200;
 
 const ACTIONS: readonly DirectBotAction[] = ["send", "queue", "steer", "continue"];
 const STATUSES: readonly DirectFailure["status"][] = ["declined", "uncertain", "error"];
@@ -60,7 +71,8 @@ const RETRIES: readonly DirectFailure["retry"][] = ["same-id", "new-id"];
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
-const state: DirectStoreState = { drafts: {}, failures: {}, queueEdits: {}, quotes: {} };
+const state: DirectStoreState = { drafts: {}, failures: {}, queueEdits: {}, quotes: {}, attachments: {} };
+const EMPTY_ATTACHMENTS: readonly DirectAttachmentMeta[] = [];
 const listeners = new Set<() => void>();
 const EMPTY_FAILURES: readonly DirectFailure[] = [];
 /** Transient focus requests for a bot's direct composer after a quote lands; never persisted. */
@@ -117,6 +129,10 @@ function readFailure(raw: unknown): DirectFailure | null {
   if (!(reason === null || (typeof reason === "string" && reason.length <= MAX_REASON))) return null;
   const typed = entry.typed;
   if (!(typed === undefined || textFits(typed))) return null;
+  const attachmentIds = entry.attachmentIds;
+  if (!(attachmentIds === undefined || (Array.isArray(attachmentIds) && attachmentIds.every((id) => fieldFits(id, MAX_ATTACHMENT_ID)) && attachmentIds.length <= MAX_ATTACHMENTS_PER_KEY))) return null;
+  const attachments = entry.attachments === undefined ? undefined : readAttachmentList(entry.attachments);
+  if (entry.attachments !== undefined && attachments!.length !== (Array.isArray(entry.attachments) ? entry.attachments.length : -1)) return null;
   return {
     key: entry.key,
     clientMessageId: entry.clientMessageId,
@@ -126,11 +142,29 @@ function readFailure(raw: unknown): DirectFailure | null {
     reason,
     retry: entry.retry,
     ...(typed === undefined ? {} : { typed }),
+    ...(attachmentIds === undefined ? {} : { attachmentIds }),
+    ...(attachments === undefined ? {} : { attachments }),
   };
 }
 
 const fieldFits = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max && !CONTROL.test(value);
+
+/** Reads one stored attachment reference; anything not in the expected shape is dropped, never repaired. */
+function readAttachmentMeta(raw: unknown): DirectAttachmentMeta | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  if (!fieldFits(entry.id, MAX_ATTACHMENT_ID) || !fieldFits(entry.name, MAX_ATTACHMENT_NAME)) return null;
+  if (typeof entry.mime !== "string" || entry.mime.length > MAX_ATTACHMENT_MIME || CONTROL.test(entry.mime)) return null;
+  if (typeof entry.size !== "number" || !Number.isFinite(entry.size) || entry.size < 0) return null;
+  if (!(entry.kind === undefined || entry.kind === "file" || entry.kind === "image")) return null;
+  return { id: entry.id, name: entry.name, mime: entry.mime, size: entry.size, ...(entry.kind ? { kind: entry.kind } : {}) };
+}
+
+function readAttachmentList(raw: unknown): DirectAttachmentMeta[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(readAttachmentMeta).filter((entry): entry is DirectAttachmentMeta => entry !== null).slice(0, MAX_ATTACHMENTS_PER_KEY);
+}
 
 /** Reads one stored quote; anything not in the expected shape is dropped, never repaired. */
 function readQuote(raw: unknown): DirectQuote | null {
@@ -203,6 +237,18 @@ function load(): void {
       }
       for (const key of keys.slice(0, Math.max(0, keys.length - MAX_KEYS))) delete state.quotes[key];
     }
+    const attachments = (data as { a?: unknown }).a;
+    if (typeof attachments === "object" && attachments !== null && !Array.isArray(attachments)) {
+      const keys: string[] = [];
+      for (const [key, value] of Object.entries(attachments)) {
+        if (!keyFits(key)) continue;
+        const metas = readAttachmentList(value);
+        if (metas.length === 0) continue;
+        state.attachments[key] = metas;
+        keys.push(key);
+      }
+      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_KEYS))) delete state.attachments[key];
+    }
   } catch {
     // Not JSON: discard.
   }
@@ -232,7 +278,14 @@ function save(): void {
     if (keyFits(key) && readQuote(quote)) quotes[key] = quote;
   }
   for (const key of Object.keys(quotes).slice(0, Math.max(0, Object.keys(quotes).length - MAX_KEYS))) delete quotes[key];
-  const encode = () => JSON.stringify({ v: STORE_VERSION, d: drafts, f: failures, e: edits, q: quotes });
+  const attachments: Record<string, DirectAttachmentMeta[]> = {};
+  for (const [key, list] of Object.entries(state.attachments)) {
+    if (!keyFits(key)) continue;
+    const kept = readAttachmentList(list);
+    if (kept.length > 0) attachments[key] = kept;
+  }
+  for (const key of Object.keys(attachments).slice(0, Math.max(0, Object.keys(attachments).length - MAX_KEYS))) delete attachments[key];
+  const encode = () => JSON.stringify({ v: STORE_VERSION, d: drafts, f: failures, e: edits, q: quotes, a: attachments });
   let text = encode();
   const draftKeys = Object.keys(drafts);
   while (text.length > MAX_STORED_BYTES && draftKeys.length > 0) {
@@ -254,7 +307,12 @@ function save(): void {
     delete quotes[quoteKeys.shift() as string];
     text = encode();
   }
-  const empty = Object.keys(drafts).length === 0 && Object.keys(failures).length === 0 && Object.keys(edits).length === 0 && Object.keys(quotes).length === 0;
+  const attachmentKeys = Object.keys(attachments);
+  while (text.length > MAX_STORED_BYTES && attachmentKeys.length > 0) {
+    delete attachments[attachmentKeys.shift() as string];
+    text = encode();
+  }
+  const empty = Object.keys(drafts).length === 0 && Object.keys(failures).length === 0 && Object.keys(edits).length === 0 && Object.keys(quotes).length === 0 && Object.keys(attachments).length === 0;
   storage.write(empty ? null : text);
 }
 
@@ -327,12 +385,39 @@ export function removeDirectFailure(key: string, failureKey: string): void {
   emit();
 }
 
+/** Uploaded attachments kept beside one recipient draft (metadata only; bytes stay on the service). */
+export function getDirectAttachments(key: string): readonly DirectAttachmentMeta[] {
+  load();
+  return state.attachments[key] ?? EMPTY_ATTACHMENTS;
+}
+
+/** Replaces the kept attachments for one recipient draft; an empty list clears only that key. */
+export function setDirectAttachments(key: string, metas: readonly DirectAttachmentMeta[]): void {
+  load();
+  if (!keyFits(key)) return;
+  const kept = metas.map(readAttachmentMeta).filter((entry): entry is DirectAttachmentMeta => entry !== null).slice(0, MAX_ATTACHMENTS_PER_KEY);
+  const current = state.attachments[key] ?? [];
+  if (current.length === kept.length && current.every((entry, index) => {
+    const next = kept[index];
+    return next !== undefined && entry.id === next.id && entry.name === next.name && entry.mime === next.mime && entry.size === next.size && entry.kind === next.kind;
+  })) return;
+  if (kept.length > 0) state.attachments[key] = kept;
+  else delete state.attachments[key];
+  save();
+  emit();
+}
+
+export function useDirectAttachments(key: string): readonly DirectAttachmentMeta[] {
+  return useSyncExternalStore(subscribe, () => getDirectAttachments(key), () => getDirectAttachments(key));
+}
+
 /** Test support: clears memory and the stored table so each test starts clean. */
 export function clearDirectStoreForTest(): void {
   for (const key of Object.keys(state.drafts)) delete state.drafts[key];
   for (const key of Object.keys(state.failures)) delete state.failures[key];
   for (const key of Object.keys(state.queueEdits)) delete state.queueEdits[key];
   for (const key of Object.keys(state.quotes)) delete state.quotes[key];
+  for (const key of Object.keys(state.attachments)) delete state.attachments[key];
   focusRequests.clear();
   storage.write(null);
   loaded = true;
@@ -345,6 +430,7 @@ export function reloadDirectStoreForTest(): void {
   for (const key of Object.keys(state.failures)) delete state.failures[key];
   for (const key of Object.keys(state.queueEdits)) delete state.queueEdits[key];
   for (const key of Object.keys(state.quotes)) delete state.quotes[key];
+  for (const key of Object.keys(state.attachments)) delete state.attachments[key];
   loaded = false;
   load();
   emit();

@@ -1,8 +1,15 @@
 //! Shared task verification readings and step helpers for the session view.
 
-use orbyn_contracts::{CrewGoalAttempt, CrewGoalPlan};
+use std::collections::BTreeMap;
 
+use orbyn_contracts::{
+    CrewGoal, CrewGoalAttempt, CrewGoalPlan, ProjectCrewProfile, SessionAttempt, SessionCheckpoint,
+    SessionTask,
+};
+
+use super::fields::task_facts;
 use super::workers::non_empty;
+use crate::app::Core;
 
 pub(super) fn step_passed(attempts: &[CrewGoalAttempt], step_id: &str) -> bool {
     attempts
@@ -101,4 +108,98 @@ pub(crate) fn task_verification(
         return "failed";
     }
     "pending"
+}
+
+/// Shared task rows for the session view and the Chief monitoring route: the goal's durable
+/// steps with blocked-by, owner, per-attempt history, verification reading and latest brief/scope
+/// facts. Read-only; the same builder serves both reads so notice inputs never diverge.
+pub(super) fn session_shared_tasks(
+    core: &Core,
+    goal: Option<&CrewGoal>,
+    profile: Option<&ProjectCrewProfile>,
+    task_workers: &BTreeMap<String, String>,
+    checkpoints: &BTreeMap<String, SessionCheckpoint>,
+) -> Vec<SessionTask> {
+    // 2. Shared tasks: the goal's durable steps. Chief plan and bot-local to-dos are separate.
+    let profile_checks: Vec<String> = profile
+        .as_ref()
+        .map(|profile| profile.checks.clone())
+        .unwrap_or_default();
+    let shared_tasks: Vec<SessionTask> = match goal {
+        None => Vec::new(),
+        Some(goal) => goal
+            .plan
+            .steps
+            .iter()
+            .map(|step| {
+                let passed = step_passed(&goal.attempts, &step.id);
+                let live = goal.attempts.iter().any(|a| {
+                    a.step_id == step.id
+                        && a.superseded_at.is_none()
+                        && matches!(a.state.as_str(), "queued" | "running")
+                });
+                let blocked_by: Vec<String> = step
+                    .depends_on
+                    .iter()
+                    .filter(|dep| !step_passed(&goal.attempts, dep))
+                    .cloned()
+                    .collect();
+                let state = if passed {
+                    "completed"
+                } else if live {
+                    "in_progress"
+                } else if !blocked_by.is_empty() {
+                    "blocked"
+                } else {
+                    "pending"
+                };
+                let attempts: Vec<SessionAttempt> = goal
+                    .attempts
+                    .iter()
+                    .filter(|a| a.step_id == step.id)
+                    .map(|a| SessionAttempt {
+                        task_id: a.task_id.clone(),
+                        bot_id: a.bot_id.clone(),
+                        bot_name: a.bot_name.clone(),
+                        state: a.state.clone(),
+                        worker_thread_id: task_workers.get(&a.task_id).cloned(),
+                        started_at: a.started_at.clone(),
+                        ended_at: a.ended_at.clone(),
+                        evidence: a.evidence.clone(),
+                        superseded: a.superseded_at.is_some(),
+                        writer_head: a.writer_head.clone(),
+                        checkpoint: checkpoints.get(&a.task_id).cloned(),
+                    })
+                    .collect();
+                let owner = goal
+                    .attempts
+                    .iter()
+                    .rev()
+                    .find(|a| a.step_id == step.id && a.superseded_at.is_none());
+                // Brief, scope and revision facts come from the latest attempt's own task.
+                let facts = task_facts(core, goal, step, &profile_checks);
+                SessionTask {
+                    id: step.id.clone(),
+                    title: step.title.clone(),
+                    kind: step.kind.clone(),
+                    state: state.to_owned(),
+                    depends_on: step.depends_on.clone(),
+                    blocked_by,
+                    owner_bot_id: owner.map(|a| a.bot_id.clone()),
+                    owner_bot_name: owner.map(|a| a.bot_name.clone()),
+                    verification: task_verification(&goal.plan, &goal.attempts, &step.id)
+                        .to_owned(),
+                    brief: facts.brief,
+                    write_scope: facts.write_scope,
+                    planned_role: facts.planned_role.map(str::to_owned),
+                    planned_owner: None,
+                    task_revision: Some(goal.updated_at.clone()),
+                    candidate_revision: facts.candidate_revision,
+                    acceptance_checks: facts.acceptance_checks,
+                    attempts,
+                }
+            })
+            .collect(),
+    };
+    shared_tasks
 }

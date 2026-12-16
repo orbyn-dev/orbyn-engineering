@@ -77,6 +77,49 @@ const quoteUnavailableEvents = [
 const quoteUnavailableEventsRoute = { route: "**/api/threads/t-approval/events*", events: quoteUnavailableEvents };
 const quoteParentRegion = "Add approval timeout handling to the run owner";
 
+
+// Round-16 direct-attachment frames: W2's capability read, upload failures and queued rows with metadata.
+const attachmentCapabilityRoute = {
+  route: "**/api/crew/threads/t-approval/bots/build/attachments",
+  json: { supported: true, kinds: ["file", "image"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080 },
+};
+const attachmentFileOnlyCapabilityRoute = {
+  route: "**/api/crew/threads/t-approval/bots/build/attachments",
+  json: {
+    supported: true, kinds: ["file"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800,
+    max_total_bytes: 83_886_080, reason: "This bot's engine can't take image attachments; it receives files as readable paths.",
+  },
+};
+const attachmentUploadErrorRoute = {
+  route: "**/api/threads/t-approval/attachments*",
+  status: 500,
+  json: { code: "storage_failed", message: "The service couldn’t store this file." },
+};
+const attachmentQueuedMessagesRoute = {
+  route: "**/api/crew/threads/t-approval/bots/build/messages",
+  json: {
+    thread_id: "t-approval", bot_id: "build",
+    messages: [{
+      id: "msg-queued-att", thread_id: "t-approval", project_id: "p-app", bot_id: "build",
+      client_message_id: "cmsg-qa-att", action: "queue", status: "queued", queued_text: "Review the attached spec",
+      task_id: "task-qa-att", worker_thread_id: null, reason: null,
+      attachments: [
+        { id: "att-qa-3", name: "keyboard-spec.png", mime: "image/png", size: 245_760, kind: "image" },
+        { id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" },
+      ],
+      created_at: after(10, 39, 0), updated_at: after(10, 39, 0),
+    }],
+  },
+};
+// 1×1 transparent PNG so the chip draws a real thumbnail; trailing zero bytes pad the reported size.
+const PNG_PIXEL = "iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAYAAAByDd+UAAAAQklEQVR4nGPw7/v+n56YYdRCmltIbTBqIV7FxGKKLCTHR0PLwtEgpbqFo0FKdQtHg5TqFg7vIKUGGLWQ5njUQqpjAOMBEL9SM9KFAAAAAElFTkSuQmCC";
+const attachFileStep = (name, mime, bytes) => ({
+  do: "file",
+  selector: '.crew-direct-composer input[aria-label="Attach files"]',
+  name,
+  mime,
+  ...(mime === "image/png" ? { base64: PNG_PIXEL, padTo: bytes } : { content: "x".repeat(bytes) }),
+});
 export const crewQuoteFrames = {
   // Quote to U2 puts U2's 10:41 reply into U2's own direct draft beside typed text.
   "crew-direct-quote-bot": {
@@ -112,5 +155,52 @@ export const crewQuoteFrames = {
       { ...click("button", "Quote to U4", { exact: true }), within: quoteParentRegion },
     ],
     wait: 1200,
+  },
+  // Round 16 — direct composer attachments: quote + image + file chips with preserved text, direct recipient.
+  "crew-direct-attachments": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [quoteSessionRoute, quoteBotsRoute, workerThreadRoute, quoteWorkerEventsRoute, directMessagesRoute, attachmentCapabilityRoute],
+    steps: [
+      ...openBotPane,
+      { do: "fill", label: "Continue U2", value: "Keep the Escape check in the same fixture." },
+      attachFileStep("keyboard-focus.png", "image/png", 245_760),
+      attachFileStep("focus-trace.log", "text/plain", 18_432),
+      { ...click("button", "Quote to U2", { exact: true }), within: "U2 bot session" },
+    ],
+    wait: 1600,
+  },
+  // File-only bot: a file attaches; choosing an image is refused with W2's server reason, no chip, text preserved.
+  "crew-direct-attachment-unsupported": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [quoteSessionRoute, quoteBotsRoute, workerThreadRoute, quoteWorkerEventsRoute, directMessagesRoute, attachmentFileOnlyCapabilityRoute],
+    steps: [
+      ...openBotPane,
+      { do: "fill", label: "Continue U2", value: "Keep the Escape check in the same fixture." },
+      attachFileStep("focus-trace.log", "text/plain", 18_432),
+      attachFileStep("keyboard-focus.png", "image/png", 245_760),
+    ],
+    wait: 1600,
+  },
+  // Service upload failure: failed chip with Retry/Remove, composer alert, primary disabled, text preserved.
+  "crew-direct-attachment-error": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [quoteSessionRoute, quoteBotsRoute, workerThreadRoute, quoteWorkerEventsRoute, directMessagesRoute, attachmentCapabilityRoute, attachmentUploadErrorRoute],
+    steps: [
+      ...openBotPane,
+      { do: "fill", label: "Continue U2", value: "Keep the Escape check in the same fixture." },
+      attachFileStep("focus-trace.log", "text/plain", 18_432),
+    ],
+    wait: 1400,
+  },
+  // Queued row with metadata-only attachment chips (name · size · kind), no bytes or remove controls.
+  "crew-direct-queued-attachments": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [quoteSessionRoute, quoteBotsRoute, workerThreadRoute, quoteWorkerEventsRoute, attachmentCapabilityRoute, attachmentQueuedMessagesRoute],
+    steps: [...openBotPane],
+    wait: 1400,
   },
 };

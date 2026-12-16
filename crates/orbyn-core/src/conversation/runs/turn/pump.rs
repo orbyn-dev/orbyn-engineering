@@ -311,9 +311,10 @@ impl RunManager {
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
         for event in events {
-            // Only the service may attest a skill read or a prepared/included plan.
+            // Only the service may attest a skill read, context, plan, attachment block or
+            // monitoring notice delivery/clearance record.
             if matches!(&event, AgUiEvent::Custom { name, .. } if matches!(name.as_str(),
-                "skill.loaded" | "skill.partial" | "skill.unavailable" | "skill.inventory" | "context.injection" | "session_plan.prepared" | "session_plan.included"))
+                "skill.loaded" | "skill.partial" | "skill.unavailable" | "skill.inventory" | "context.injection" | "session_plan.prepared" | "session_plan.included" | "crew.monitoring" | "crew_attachments"))
             {
                 continue;
             }
