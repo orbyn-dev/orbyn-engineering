@@ -24,6 +24,7 @@
 
 mod app;
 mod backend;
+mod bindings;
 mod env_sets;
 mod instance_secrets;
 
@@ -44,6 +45,11 @@ pub use backend::SystemKeychain;
 #[cfg(all(target_os = "macos", feature = "engine-client"))]
 pub(crate) use backend::with_macos_keychain_non_interactive;
 pub use backend::{Failure, SecretBackend};
+pub use bindings::{
+    BindingRecord, CONNECTION_BINDING_DEV_SERVICE, CONNECTION_BINDING_RELEASE_SERVICE,
+    ConnectionBindings, ROUTER_TOKEN_ALIAS, allows as binding_allows,
+    default_connection_binding_service, endpoint_matches, host_of, normalize_endpoint,
+};
 pub use env_sets::{
     ENV_DEV_SERVICE, ENV_RELEASE_SERVICE, EnvError, EnvSecret, EnvSets, KeyProblem, MAX_KEY_NAME,
     MAX_VALUE_BYTES, check_key_name, default_env_service,
@@ -345,6 +351,11 @@ impl Credentials {
 }
 
 impl Credentials {
+    /// Endpoint bindings for saved per-instance credentials, in their own keychain service.
+    pub fn connection_bindings(&self) -> ConnectionBindings {
+        ConnectionBindings::new(self.backend.clone(), default_connection_binding_service())
+    }
+
     /// Whether a Claude router auth token is saved for this instance. Never the token.
     pub fn claude_router_token_saved(&self, instance_id: &str) -> Result<bool, CredentialError> {
         let account = claude_router_account(instance_id)?;
@@ -382,12 +393,18 @@ impl Credentials {
             .map_err(Self::map)
     }
 
-    /// The Claude router auth token for a child's `ANTHROPIC_AUTH_TOKEN` environment variable.
-    pub fn claude_router_token_for_spawn(
+    /// The Claude router auth token for a child's `ANTHROPIC_AUTH_TOKEN` environment variable,
+    /// released only while the persisted binding matches `endpoint` and names the token.
+    pub fn claude_router_token_for_spawn_bound(
         &self,
         instance_id: &str,
+        endpoint: Option<&str>,
     ) -> Result<Option<SpawnSecret>, CredentialError> {
         let account = claude_router_account(instance_id)?;
+        let binding = self.connection_bindings().get(instance_id).map_err(Self::map)?;
+        if !binding_allows(binding.as_ref(), endpoint, ROUTER_TOKEN_ALIAS) {
+            return Ok(None);
+        }
         match self
             .backend
             .get(&self.service, &account)

@@ -211,6 +211,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/settings/engine-credentials/{engine}/key"],
   ["POST", "/api/settings/engine-credentials/{engine}/retry"],
   ["PUT", "/api/settings/provider-instances/{id}/secrets/{key}"],
+  ["PUT", "/api/settings/provider-instances/{id}/endpoint"],
+  ["POST", "/api/settings/provider-instances/{id}/rebind"],
   ["DELETE", "/api/settings/provider-instances/{id}/secrets/{key}"],
   ["PUT", "/api/settings/preferences"],
   ["POST", "/api/settings/reset-app"],

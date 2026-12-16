@@ -236,4 +236,14 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/engines/{id}/codex-auth/install-managed",
         "downloads and activates the pinned managed Codex runtime",
     ),
+    (
+        "PUT",
+        "/api/settings/provider-instances/{id}/endpoint",
+        "changes a provider connection's endpoint and binds its saved credentials to it",
+    ),
+    (
+        "POST",
+        "/api/settings/provider-instances/{id}/rebind",
+        "binds a provider connection's saved credentials to its current endpoint",
+    ),
 ];

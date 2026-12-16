@@ -540,6 +540,45 @@ with a hint so the UI offers to reopen it, and DeepSeek reports `reopen_native: 
 because its profile is Orbyn-owned by the bundled runtime. Writes and reset are Person,
 local-only routes; reads and preview are Local.
 
+### Connections and credential binding
+
+A provider's named connections are its `provider_instances` records; the provider's
+built-in account is the engine itself. Multiple accounts per provider, rename, disable and
+remove stay on the existing instance preferences and secret routes. On top of those, three
+routes make the endpoint binding explicit. `GET /api/settings/provider-instances/{id}/binding`
+is a Local read of the saved binding and
+credential aliases (env key names and `ANTHROPIC_AUTH_TOKEN` for a Claude router token;
+never values). `POST /api/settings/provider-instances/{id}/test` is a Local probe: one
+empty GET checks the connection's endpoint with no credential, then the shared readiness
+probe checks the runtime, sign-in and model list; it sends no prompt and no credential, so
+it spends no paid model traffic. `PUT /api/settings/provider-instances/{id}/endpoint`
+(Person, local-only) changes the endpoint
+(`base_url` for Claude, `server_url` otherwise; empty returns to the provider default) and
+`POST /api/settings/provider-instances/{id}/rebind` (Person, local-only) binds the saved
+credentials to the current endpoint. An endpoint change, or another credential save, with
+saved credentials is refused with `409 endpoint_binding_required` unless every saved
+credential alias is named explicitly; an unknown alias is `404 credential_not_found` and
+an invalid endpoint is `422 invalid_endpoint`.
+
+The binding (`endpoint`, `host`, `credential_aliases`, `bound_at`) is persisted in the OS
+keychain under its own service (`app.orbyn.engineering.connection-binding`, `.dev` in an
+unsigned build), beside the credentials. It is enforced where a credential is released to a
+spawn: the Claude router token (`ANTHROPIC_AUTH_TOKEN`) on both the plain and SDK-host paths,
+and per-instance keychain secret environment variables. A credential is released only while
+the stored binding matches the connection's current endpoint and names that credential. A
+credential saved before bindings existed has no binding: it is released at the provider's
+default endpoint only, and withheld at a custom endpoint until the person explicitly rebinds
+it. Moving `base_url` or `server_url` with a direct preferences write therefore cannot move a
+saved key to the new endpoint; the old binding stays and the credential is withheld until a
+rebind. Removing the last saved credential clears the binding; saving a credential binds all
+saved aliases to the current endpoint. A named ACP connection's non-secret `environment`
+and keychain secret variables are passed to its engine process. Native Claude and Codex
+instances keep their own login and instance-secret routes and do not receive instance
+environment variables at spawn yet. `server_url` is stored and bound as the declared endpoint
+of non-Claude connections, but OpenCode runs still start `opencode acp` and do not pass an
+external server URL; an endpoint written only inside environment variables is not detected
+as an endpoint change.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing

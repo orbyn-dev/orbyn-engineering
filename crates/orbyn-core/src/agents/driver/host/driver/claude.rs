@@ -28,9 +28,10 @@ impl HostHub {
             {
                 pool.mark_wrapped();
                 let core = self.core.clone();
-                let router_token: RouterTokenLookup = Arc::new(move |instance_id: &str| {
+                let router_token: RouterTokenLookup =
+                    Arc::new(move |instance_id: &str, endpoint: Option<&str>| {
                     let core = core.get()?.upgrade()?;
-                    core.claude_router_token_for_spawn(instance_id)
+                    core.claude_router_token_for_spawn_bound(instance_id, endpoint)
                         .ok()
                         .flatten()
                 });
@@ -165,7 +166,12 @@ impl HostDriver {
         {
             self.claude_router_token
                 .as_ref()
-                .and_then(|lookup| lookup(self.instance_id.as_deref().unwrap_or(engine)))
+                .and_then(|lookup| {
+                    lookup(
+                        self.instance_id.as_deref().unwrap_or(engine),
+                        self.claude_base_url.as_deref(),
+                    )
+                })
         } else {
             None
         };

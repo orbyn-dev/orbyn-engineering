@@ -84,6 +84,8 @@ mod ide;
 mod instance_secrets;
 #[path = "engines/provider_config.rs"]
 mod provider_config;
+#[path = "engines/provider_connections.rs"]
+mod provider_connections;
 #[path = "engines/interactions.rs"]
 mod interactions;
 #[path = "scm/issues.rs"]
@@ -324,6 +326,7 @@ pub fn router(state: AppState) -> Router {
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
         .merge(provider_config::routes(state.clone()))
+        .merge(provider_connections::routes(state.clone()))
         .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())

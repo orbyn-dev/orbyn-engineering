@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SpawnSecret;
 use super::backend::{self, Failure, SecretBackend};
+use super::{ConnectionBindings, binding_allows, default_connection_binding_service};
 use super::env_sets::{KeyProblem, MAX_VALUE_BYTES, check_key_name};
 use crate::agents::engines::instances::valid_instance_id;
 
@@ -235,6 +236,38 @@ impl InstanceSecrets {
     /// Each [`SpawnSecret`] zeroizes on drop and hides its value in `Debug`.
     /// Returns an empty list if the keychain is unavailable, blocked, or has no keys.
     pub fn take_for_spawn(&self, instance_id: &str) -> Vec<(String, SpawnSecret)> {
+        self.take_for_spawn_with(instance_id, |_| true)
+    }
+
+    /// Endpoint bindings for saved per-instance credentials, in their own keychain service.
+    pub fn connection_bindings(&self) -> ConnectionBindings {
+        ConnectionBindings::new(self.backend.clone(), default_connection_binding_service())
+    }
+
+    /// Returns saved `(key, SpawnSecret)` pairs whose persisted binding matches `endpoint` and
+    /// names the key. A legacy credential with no binding is released only at the provider's
+    /// default endpoint; at any other endpoint it is withheld until explicitly rebound.
+    pub fn take_for_spawn_bound(
+        &self,
+        instance_id: &str,
+        endpoint: Option<&str>,
+    ) -> Vec<(String, SpawnSecret)> {
+        if check_instance_id(instance_id).is_err() {
+            return Vec::new();
+        }
+        let Ok(binding) = self.connection_bindings().get(instance_id) else {
+            return Vec::new();
+        };
+        self.take_for_spawn_with(instance_id, |key| {
+            binding_allows(binding.as_ref(), endpoint, key)
+        })
+    }
+
+    fn take_for_spawn_with(
+        &self,
+        instance_id: &str,
+        allow: impl Fn(&str) -> bool,
+    ) -> Vec<(String, SpawnSecret)> {
         if check_instance_id(instance_id).is_err() {
             return Vec::new();
         }
@@ -243,6 +276,9 @@ impl InstanceSecrets {
         };
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
+            if !allow(&key) {
+                continue;
+            }
             let Ok(Some(bytes)) = self
                 .backend
                 .get(&self.service, &Self::value_account(instance_id, &key))

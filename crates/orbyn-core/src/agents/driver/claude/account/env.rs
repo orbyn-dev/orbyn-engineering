@@ -116,10 +116,10 @@ pub fn instance_env_for_spawn(
     let secret = if !confined && has_base_url {
         match credentials {
             Some(creds) => creds
-                .claude_router_token_for_spawn(instance_id)
+                .claude_router_token_for_spawn_bound(instance_id, base_url)
                 .ok()
                 .flatten(),
-            None => system_router_token_for_spawn(instance_id),
+            None => system_router_token_for_spawn(instance_id, base_url),
         }
     } else {
         None
@@ -145,16 +145,19 @@ pub fn instance_env_for_spawn(
     pairs
 }
 
-fn system_router_token_for_spawn(instance_id: &str) -> Option<crate::credentials::SpawnSecret> {
+fn system_router_token_for_spawn(
+    instance_id: &str,
+    endpoint: Option<&str>,
+) -> Option<crate::credentials::SpawnSecret> {
     #[cfg(test)]
     {
-        let _ = instance_id;
+        let _ = (instance_id, endpoint);
         None
     }
     #[cfg(not(test))]
     {
         crate::credentials::Credentials::system(crate::credentials::default_service())
-            .claude_router_token_for_spawn(instance_id)
+            .claude_router_token_for_spawn_bound(instance_id, endpoint)
             .ok()
             .flatten()
     }
@@ -419,6 +422,14 @@ mod tests {
         creds
             .claude_router_token_save("claude-work", "sk-router-secret")
             .unwrap();
+        creds
+            .connection_bindings()
+            .set(
+                "claude-work",
+                Some("https://openrouter.ai/api"),
+                &["ANTHROPIC_AUTH_TOKEN".to_owned()],
+            )
+            .unwrap();
 
         let unconfined: std::collections::HashMap<_, _> = instance_env_for_spawn(
             "claude-work",
@@ -466,6 +477,23 @@ mod tests {
             confined.get("ANTHROPIC_API_KEY").map(String::as_str),
             Some("")
         );
+
+        // A changed endpoint withholds the token until the person explicitly rebinds it.
+        let moved: std::collections::HashMap<_, _> = instance_env_for_spawn(
+            "claude-work",
+            Some(base.to_str().unwrap()),
+            Some("https://other.example.com"),
+            false,
+            Some(&creds),
+        )
+        .into_iter()
+        .map(|(k, v)| (k, (*v).clone()))
+        .collect();
+        assert_eq!(
+            moved.get("ANTHROPIC_BASE_URL").map(String::as_str),
+            Some("https://other.example.com")
+        );
+        assert!(!moved.contains_key("ANTHROPIC_AUTH_TOKEN"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

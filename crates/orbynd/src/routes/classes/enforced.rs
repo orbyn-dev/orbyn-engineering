@@ -230,6 +230,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/settings/engine-credentials/{engine}/retry"),
     ("DELETE", "/api/settings/engine-credentials/{engine}/key"),
     ("PUT", "/api/settings/provider-instances/{id}/secrets/{key}"),
+    ("PUT", "/api/settings/provider-instances/{id}/endpoint"),
+    ("POST", "/api/settings/provider-instances/{id}/rebind"),
     (
         "DELETE",
         "/api/settings/provider-instances/{id}/secrets/{key}",
