@@ -8,6 +8,7 @@ mod session_plan;
 mod snapshot;
 #[cfg(unix)]
 mod update;
+mod usage_ledger;
 
 mod channel_bot;
 mod isolation_and_masking;
