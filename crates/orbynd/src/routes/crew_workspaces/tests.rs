@@ -28,6 +28,9 @@ async fn serve() -> Served {
     let core = Arc::new(Core::open(config).unwrap());
     let app = router(AppState {
         core: core.clone(),
+        claude_auth: Arc::new(
+            orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+        ),
         access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("person-key"))),
         remote: false,
         ui_dir: None,
