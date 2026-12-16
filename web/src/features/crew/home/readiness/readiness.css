@@ -1,0 +1,25 @@
+/* Shared provider readiness rows above the Crew role table (designs 92818f75:
+   crew-setup-readiness, crew-setup-readiness-recheck, crew-setup-readiness-narrow). */
+.crew-setup-readiness-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+.crew-setup-readiness {
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+.crew-setup-readiness .eh-gap-text {
+  flex: 1 1 14rem;
+}
+.crew-setup-readiness .eh-gap-end {
+  max-width: 100%;
+}
+@media (max-width: 520px) {
+  .crew-setup-readiness .eh-gap-text {
+    flex-basis: 100%;
+  }
+  .crew-setup-readiness .eh-gap-end {
+    margin-left: auto;
+  }
+}
