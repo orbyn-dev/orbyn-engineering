@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbyn_contracts::{
-    AgUiEvent, ComparisonCandidate, ComparisonClassification, ComparisonState,
-    ComparisonVersionResult, ComparisonVariant, CounterexampleComparison, CounterexampleSample,
+    AgUiEvent, ComparisonCandidate, ComparisonClassification, ComparisonState, ComparisonVariant,
+    ComparisonVersionResult, CounterexampleComparison, CounterexampleSample,
     CounterexampleScenario, RunnerIdentity, RunnerRequest, RunnerVariant,
 };
 use orbyn_crew::counterexamples::{
@@ -312,7 +312,9 @@ impl Core {
                 None
             };
             let interaction_claim = comparison_report.interaction_claim();
-            next.classification = Some(support::wire_classification(comparison_report.classification));
+            next.classification = Some(support::wire_classification(
+                comparison_report.classification,
+            ));
             next.classification_reason = Some(comparison_report.reason);
             next.interaction_claim = interaction_claim;
             next.decision = Some(support::wire_decision_report(&decision_report));

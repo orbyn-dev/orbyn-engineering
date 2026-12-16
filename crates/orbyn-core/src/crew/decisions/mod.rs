@@ -86,7 +86,10 @@ pub(crate) fn validate_safe_text(
     Ok(trimmed.to_owned())
 }
 
-pub(crate) fn validate_list(items: Option<Vec<String>>, field: &str) -> Result<Option<Vec<String>>> {
+pub(crate) fn validate_list(
+    items: Option<Vec<String>>,
+    field: &str,
+) -> Result<Option<Vec<String>>> {
     let Some(items) = items else {
         return Ok(None);
     };

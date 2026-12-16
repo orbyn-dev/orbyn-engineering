@@ -158,7 +158,10 @@ fn a_comparison_is_trusted_audited_bounded_and_read_back() {
     store.counterexample_insert_comparison(&record).unwrap();
     let read = store.counterexample_comparison(&project, "cmp-1").unwrap();
     assert_eq!(read, record);
-    assert_eq!(store.counterexample_comparisons(&project).unwrap(), vec![record.clone()]);
+    assert_eq!(
+        store.counterexample_comparisons(&project).unwrap(),
+        vec![record.clone()]
+    );
     assert!(store.counterexample_comparisons(&other).unwrap().is_empty());
     // Another project cannot read it; an untrusted project cannot write.
     assert!(matches!(
@@ -188,7 +191,10 @@ fn a_comparison_is_trusted_audited_bounded_and_read_back() {
         .unwrap();
     assert_eq!(settled.state, ComparisonState::NoQuestion);
     assert_eq!(
-        store.counterexample_comparison(&project, "cmp-1").unwrap().state,
+        store
+            .counterexample_comparison(&project, "cmp-1")
+            .unwrap()
+            .state,
         ComparisonState::NoQuestion
     );
     let unchanged = store
@@ -220,7 +226,11 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     store.counterexample_insert_comparison(&record).unwrap();
 
     let request = rule_request(&record);
-    let (check_id, revision, digest) = ("counterexample:cmp-1", record.revision.as_str(), record.digest.clone());
+    let (check_id, revision, digest) = (
+        "counterexample:cmp-1",
+        record.revision.as_str(),
+        record.digest.clone(),
+    );
     let saved = store
         .counterexample_answer_comparison(
             &project,
@@ -232,12 +242,14 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
                 row.answer = Some(answer(ComparisonChoice::ChooseFix2));
                 Ok(())
             },
-            Some(crate::crew::crew_counterexample_comparisons::ComparisonRuleWrite {
-                request: &request,
-                check_id,
-                tested_revision: revision,
-                config_digest: &digest,
-            }),
+            Some(
+                crate::crew::crew_counterexample_comparisons::ComparisonRuleWrite {
+                    request: &request,
+                    check_id,
+                    tested_revision: revision,
+                    config_digest: &digest,
+                },
+            ),
         )
         .unwrap();
     assert_eq!(saved.state, ComparisonState::Decided);
@@ -253,23 +265,37 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
         decision.setting_key.as_deref(),
         Some("counterexample.reviews.switch-identity.v1")
     );
-    let version = decision.current_version.as_ref().expect("a current version");
+    let version = decision
+        .current_version
+        .as_ref()
+        .expect("a current version");
     assert_eq!(version.choice_kind, "custom");
     assert_eq!(version.source_kind, DecisionSourceKind::PersonDirect);
     assert_eq!(version.source_ref_id.as_deref(), Some("cmp-1"));
     assert_eq!(version.approved_by, "person");
-    assert_eq!(saved.answer.as_ref().unwrap().rule_decision_id.as_deref(), Some(decision.id.as_str()));
+    assert_eq!(
+        saved.answer.as_ref().unwrap().rule_decision_id.as_deref(),
+        Some(decision.id.as_str())
+    );
     assert_eq!(
         saved.answer.as_ref().unwrap().rule_summary.as_deref(),
         Some(version.rule_summary.as_str())
     );
     let evidence = &version.evidence;
     assert_eq!(evidence.len(), 1);
-    assert_eq!(evidence[0].check_kind, DecisionEvidenceCheckKind::ProjectTest);
+    assert_eq!(
+        evidence[0].check_kind,
+        DecisionEvidenceCheckKind::ProjectTest
+    );
     assert_eq!(evidence[0].result, DecisionEvidenceResult::Pass);
     assert_eq!(evidence[0].check_id, "counterexample:cmp-1");
     assert_eq!(evidence[0].tested_revision, record.revision);
-    assert!(version.scopes.iter().any(|scope| scope.scope_kind == DecisionScopeKind::RepoPath));
+    assert!(
+        version
+            .scopes
+            .iter()
+            .any(|scope| scope.scope_kind == DecisionScopeKind::RepoPath)
+    );
 
     // A second answer cannot overwrite the first, and a stale digest is refused.
     assert!(matches!(
@@ -304,9 +330,17 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     ));
 
     let audit = store.list_audit(None, 100).unwrap();
-    assert!(audit.iter().any(|row| row.action == "crew.counterexamples.comparison.choose"));
+    assert!(
+        audit
+            .iter()
+            .any(|row| row.action == "crew.counterexamples.comparison.choose")
+    );
     // The decision records its own crew.decisions row.
-    assert!(audit.iter().any(|row| row.action.starts_with("crew.decisions.")));
+    assert!(
+        audit
+            .iter()
+            .any(|row| row.action.starts_with("crew.decisions."))
+    );
 }
 
 #[test]
@@ -344,12 +378,14 @@ fn defer_and_dismiss_record_no_policy_and_the_question_can_be_answered_later() {
             row.answer = Some(answer(ComparisonChoice::DecideLater));
             Ok(())
         },
-        Some(crate::crew::crew_counterexample_comparisons::ComparisonRuleWrite {
-            request: &request,
-            check_id: "counterexample:cmp-1",
-            tested_revision: &record.revision,
-            config_digest: &record.digest,
-        }),
+        Some(
+            crate::crew::crew_counterexample_comparisons::ComparisonRuleWrite {
+                request: &request,
+                check_id: "counterexample:cmp-1",
+                tested_revision: &record.revision,
+                config_digest: &record.digest,
+            },
+        ),
     );
     assert!(matches!(refused, Err(CoreError::Invalid(_))));
     assert!(store.list_decisions(&project).unwrap().is_empty());
@@ -372,8 +408,16 @@ fn defer_and_dismiss_record_no_policy_and_the_question_can_be_answered_later() {
     assert_eq!(dismissed.state, ComparisonState::Dismissed);
     assert!(store.list_decisions(&project).unwrap().is_empty());
     let audit = store.list_audit(None, 100).unwrap();
-    assert!(audit.iter().any(|row| row.action == "crew.counterexamples.comparison.defer"));
-    assert!(audit.iter().any(|row| row.action == "crew.counterexamples.comparison.dismiss"));
+    assert!(
+        audit
+            .iter()
+            .any(|row| row.action == "crew.counterexamples.comparison.defer")
+    );
+    assert!(
+        audit
+            .iter()
+            .any(|row| row.action == "crew.counterexamples.comparison.dismiss")
+    );
 }
 
 #[test]

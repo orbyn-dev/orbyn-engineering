@@ -20,10 +20,10 @@ macro_rules! example {
         ))
     };
 }
+mod comparison_tests;
 mod forge_tests;
 mod lifecycle_tests;
 mod objects_and_migrations_tests;
-mod comparison_tests;
 
 pub(super) fn object(text: &str) -> CrewObject {
     CrewObject::parse(&serde_json::from_str::<Value>(text).unwrap()).unwrap()

@@ -119,9 +119,9 @@ impl Core {
         body: ComparisonStart,
     ) -> Result<CounterexampleComparisonView> {
         self.counterexample_access(project)?;
-        let scenario: CounterexampleScenario = self
-            .store
-            .counterexample_scenario(project, &body.scenario_id, None)?;
+        let scenario: CounterexampleScenario =
+            self.store
+                .counterexample_scenario(project, &body.scenario_id, None)?;
         if scenario.digest != body.digest {
             return Err(CoreError::Stale(
                 "The scenario changed. Reopen it before comparing fixes.".into(),
@@ -152,12 +152,16 @@ impl Core {
             .iter()
             .find(|candidate| candidate.id == executed.a)
             .cloned()
-            .ok_or_else(|| CoreError::Internal("selected pair names an unknown candidate".into()))?;
+            .ok_or_else(|| {
+                CoreError::Internal("selected pair names an unknown candidate".into())
+            })?;
         let b = candidates
             .iter()
             .find(|candidate| candidate.id == executed.b)
             .cloned()
-            .ok_or_else(|| CoreError::Internal("selected pair names an unknown candidate".into()))?;
+            .ok_or_else(|| {
+                CoreError::Internal("selected pair names an unknown candidate".into())
+            })?;
         let question = match body.question.as_deref() {
             Some(text) => Some(support::clean_text(self, text, 160, "the question", false)?),
             None => None,

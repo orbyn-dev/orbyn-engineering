@@ -11,7 +11,10 @@ async fn two_valid_fixes_that_differ_observably_ask_the_question_with_recorded_f
         .await
         .unwrap();
     assert_eq!(started.comparison.state, ComparisonState::Running);
-    assert!(!started.can_choose, "running comparisons cannot be answered");
+    assert!(
+        !started.can_choose,
+        "running comparisons cannot be answered"
+    );
     let view = wait_comparison(&core, &project, &started.comparison.id).await;
     let record = &view.comparison;
     assert_eq!(record.state, ComparisonState::AwaitingDecision);
@@ -23,10 +26,26 @@ async fn two_valid_fixes_that_differ_observably_ask_the_question_with_recorded_f
             .map(|version| (version.variant, version.outcome, version.status))
             .collect::<Vec<_>>(),
         vec![
-            (ComparisonVariant::Base, ScheduleOutcome::Pass, ComparisonVersionStatus::Pass),
-            (ComparisonVariant::A, ScheduleOutcome::Pass, ComparisonVersionStatus::Pass),
-            (ComparisonVariant::B, ScheduleOutcome::Pass, ComparisonVersionStatus::Pass),
-            (ComparisonVariant::Combined, ScheduleOutcome::Pass, ComparisonVersionStatus::Pass),
+            (
+                ComparisonVariant::Base,
+                ScheduleOutcome::Pass,
+                ComparisonVersionStatus::Pass
+            ),
+            (
+                ComparisonVariant::A,
+                ScheduleOutcome::Pass,
+                ComparisonVersionStatus::Pass
+            ),
+            (
+                ComparisonVariant::B,
+                ScheduleOutcome::Pass,
+                ComparisonVersionStatus::Pass
+            ),
+            (
+                ComparisonVariant::Combined,
+                ScheduleOutcome::Pass,
+                ComparisonVersionStatus::Pass
+            ),
         ]
     );
     assert_eq!(record.classification, Some(ComparisonClassification::Clean));
@@ -83,9 +102,14 @@ async fn a_person_question_is_used_and_the_pair_that_ran_is_the_highest_relevant
     let scenario = create(&core, &project);
     core.set_counterexample_runner_for_test(Some(VariantRunner::new(Mode::TwoValidFixes)));
     let mut body = start_body(&scenario);
-    body.question = Some("While #42 loads, should the previous review stay visible with its own label?".into());
+    body.question =
+        Some("While #42 loads, should the previous review stay visible with its own label?".into());
     body.candidates = vec![
-        candidate("bot-a", "Blank while loading", "web/src/features/reviews/List.tsx"),
+        candidate(
+            "bot-a",
+            "Blank while loading",
+            "web/src/features/reviews/List.tsx",
+        ),
         candidate(
             "bot-b",
             "Keep #41, labelled",
@@ -115,8 +139,15 @@ async fn a_person_question_is_used_and_the_pair_that_ran_is_the_highest_relevant
     assert_eq!(record.pair_selection.skipped_unrelated, 2);
     assert!(!record.pair_selection.truncated);
     assert!(!record.pair_selection.exhaustive);
-    let executed = record.pair_selection.executed.as_ref().expect("an executed pair");
-    assert_eq!((executed.a.as_str(), executed.b.as_str()), ("bot-a", "bot-b"));
+    let executed = record
+        .pair_selection
+        .executed
+        .as_ref()
+        .expect("an executed pair");
+    assert_eq!(
+        (executed.a.as_str(), executed.b.as_str()),
+        ("bot-a", "bot-b")
+    );
     assert_eq!(record.versions[1].candidate_id.as_deref(), Some("bot-a"));
 }
 
@@ -132,13 +163,22 @@ async fn interaction_needs_a_repeatable_combined_only_failure_and_asks_no_questi
         .unwrap();
     let view = wait_comparison(&core, &project, &started.comparison.id).await;
     let record = &view.comparison;
-    assert_eq!(record.classification, Some(ComparisonClassification::Interaction));
-    assert!(record.interaction_claim, "combined-only repeatable failure is an interaction");
+    assert_eq!(
+        record.classification,
+        Some(ComparisonClassification::Interaction)
+    );
+    assert!(
+        record.interaction_claim,
+        "combined-only repeatable failure is an interaction"
+    );
     assert_eq!(record.state, ComparisonState::NoQuestion);
     assert!(record.question.is_none());
     assert!(record.error.is_none());
     let decision = record.decision.as_ref().expect("a decision report");
-    assert_eq!(decision.outcome, ComparisonDecisionOutcome::NoObservableDifference);
+    assert_eq!(
+        decision.outcome,
+        ComparisonDecisionOutcome::NoObservableDifference
+    );
     assert!(decision.question.is_none());
     assert!(!view.can_choose && !view.can_accept_both && !view.can_defer && !view.can_dismiss);
     let combined = &record.versions[3];
@@ -164,9 +204,15 @@ async fn a_pre_existing_base_failure_is_labelled_not_attributed_and_policy_skips
     let record = wait_comparison(&core, &project, &started.comparison.id)
         .await
         .comparison;
-    assert_eq!(record.classification, Some(ComparisonClassification::PreExisting));
+    assert_eq!(
+        record.classification,
+        Some(ComparisonClassification::PreExisting)
+    );
     assert!(!record.interaction_claim);
-    assert_eq!(record.versions[0].status, ComparisonVersionStatus::ConfirmedFailure);
+    assert_eq!(
+        record.versions[0].status,
+        ComparisonVersionStatus::ConfirmedFailure
+    );
     // Both candidate fixes pass and differ while loading: the person is still asked which to keep.
     assert_eq!(
         record.decision.as_ref().map(|decision| decision.outcome),
@@ -184,14 +230,20 @@ async fn a_pre_existing_base_failure_is_labelled_not_attributed_and_policy_skips
     let record = wait_comparison(&core, &project, &started.comparison.id)
         .await
         .comparison;
-    assert_eq!(record.classification, Some(ComparisonClassification::InvestigateB));
+    assert_eq!(
+        record.classification,
+        Some(ComparisonClassification::InvestigateB)
+    );
     assert_eq!(record.state, ComparisonState::NoQuestion);
     assert!(record.question.is_none());
     assert_eq!(
         record.decision.as_ref().map(|decision| decision.outcome),
         Some(ComparisonDecisionOutcome::ResolvedByPolicy)
     );
-    assert_eq!(record.versions[2].status, ComparisonVersionStatus::ConfirmedFailure);
+    assert_eq!(
+        record.versions[2].status,
+        ComparisonVersionStatus::ConfirmedFailure
+    );
 }
 
 #[tokio::test]
@@ -206,11 +258,20 @@ async fn an_unstable_combined_failure_is_inconclusive_not_an_interaction_claim()
     let record = wait_comparison(&core, &project, &started.comparison.id)
         .await
         .comparison;
-    assert_eq!(record.versions[3].confidence, orbyn_contracts::Confidence::Unstable);
-    assert_eq!(record.versions[3].status, ComparisonVersionStatus::UnconfirmedFailure);
+    assert_eq!(
+        record.versions[3].confidence,
+        orbyn_contracts::Confidence::Unstable
+    );
+    assert_eq!(
+        record.versions[3].status,
+        ComparisonVersionStatus::UnconfirmedFailure
+    );
     assert_eq!(record.versions[3].failures, 1);
     assert_eq!(record.versions[3].repeats, 3);
-    assert_eq!(record.classification, Some(ComparisonClassification::Inconclusive));
+    assert_eq!(
+        record.classification,
+        Some(ComparisonClassification::Inconclusive)
+    );
     assert!(!record.interaction_claim);
     assert_eq!(record.state, ComparisonState::NoQuestion);
     assert!(record.error.is_none());
@@ -229,19 +290,37 @@ async fn a_runner_failure_is_inconclusive_and_never_a_pass() {
     let view = wait_comparison(&core, &project, &started.comparison.id).await;
     let record = &view.comparison;
     assert_eq!(record.state, ComparisonState::Inconclusive);
-    assert!(record.error.as_deref().unwrap_or_default().contains("combined build did not start"));
-    assert_eq!(record.classification, Some(ComparisonClassification::Inconclusive));
+    assert!(
+        record
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("combined build did not start")
+    );
+    assert_eq!(
+        record.classification,
+        Some(ComparisonClassification::Inconclusive)
+    );
     assert!(!record.interaction_claim);
     assert!(record.question.is_none());
     assert!(record.decision.is_none());
     assert_eq!(record.versions.len(), 4);
-    assert_eq!(record.versions[3].status, ComparisonVersionStatus::Inconclusive);
+    assert_eq!(
+        record.versions[3].status,
+        ComparisonVersionStatus::Inconclusive
+    );
     assert_eq!(record.versions[3].outcome, ScheduleOutcome::Inconclusive);
     assert!(record.versions[3].timeline.is_empty());
     assert_eq!(runner.calls("combined"), 1);
     assert!(!view.can_choose && !view.can_accept_both && !view.can_defer && !view.can_dismiss);
     // The inconclusive comparison is still recorded and readable.
-    assert_eq!(core.store.counterexample_comparisons(&project).unwrap().len(), 1);
+    assert_eq!(
+        core.store
+            .counterexample_comparisons(&project)
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -271,11 +350,22 @@ async fn only_relevant_overlapping_pairs_are_selected_and_at_most_four() {
     assert_eq!(record.pair_selection.candidates, 6);
     assert_eq!(record.pair_selection.overlapping_pairs, 15);
     assert_eq!(record.pair_selection.skipped_unrelated, 0);
-    assert_eq!(record.pair_selection.pairs.len(), 4, "never more than four pairs");
+    assert_eq!(
+        record.pair_selection.pairs.len(),
+        4,
+        "never more than four pairs"
+    );
     assert!(record.pair_selection.truncated);
     assert!(!record.pair_selection.exhaustive);
-    let executed = record.pair_selection.executed.as_ref().expect("an executed pair");
-    assert_eq!((executed.a.as_str(), executed.b.as_str()), ("bot-0", "bot-1"));
+    let executed = record
+        .pair_selection
+        .executed
+        .as_ref()
+        .expect("an executed pair");
+    assert_eq!(
+        (executed.a.as_str(), executed.b.as_str()),
+        ("bot-0", "bot-1")
+    );
 
     // Unrelated changes are skipped and start no comparison at all.
     let unrelated = vec![
@@ -302,7 +392,10 @@ async fn only_relevant_overlapping_pairs_are_selected_and_at_most_four() {
         .unwrap_err();
     assert!(matches!(error, CoreError::Invalid(_)), "{error:?}");
     assert_eq!(
-        core.store.counterexample_comparisons(&project).unwrap().len(),
+        core.store
+            .counterexample_comparisons(&project)
+            .unwrap()
+            .len(),
         1,
         "a skipped comparison is not recorded"
     );
@@ -335,7 +428,8 @@ async fn a_comparison_needs_a_variant_runner_a_current_scenario_and_safe_candida
     let mut stale = start_body(&scenario);
     stale.digest = "not-the-digest".into();
     assert!(matches!(
-        core.crew_counterexample_compare_start(&project, stale).await,
+        core.crew_counterexample_compare_start(&project, stale)
+            .await,
         Err(CoreError::Stale(_))
     ));
     let mut one = start_body(&scenario);
@@ -347,22 +441,30 @@ async fn a_comparison_needs_a_variant_runner_a_current_scenario_and_safe_candida
     let mut duplicate = start_body(&scenario);
     duplicate.candidates[1].id = duplicate.candidates[0].id.clone();
     assert!(matches!(
-        core.crew_counterexample_compare_start(&project, duplicate).await,
+        core.crew_counterexample_compare_start(&project, duplicate)
+            .await,
         Err(CoreError::Invalid(_))
     ));
     let mut escaping = start_body(&scenario);
     escaping.candidates[0].paths = vec!["../secret".into()];
     assert!(matches!(
-        core.crew_counterexample_compare_start(&project, escaping).await,
+        core.crew_counterexample_compare_start(&project, escaping)
+            .await,
         Err(CoreError::Invalid(_))
     ));
     let mut secret = start_body(&scenario);
     secret.candidates[0].label = "token sk-abcdefghijklmnopqrstuvwxyz1234567890".into();
     assert!(matches!(
-        core.crew_counterexample_compare_start(&project, secret).await,
+        core.crew_counterexample_compare_start(&project, secret)
+            .await,
         Err(CoreError::Invalid(_))
     ));
-    assert!(core.store.counterexample_comparisons(&project).unwrap().is_empty());
+    assert!(
+        core.store
+            .counterexample_comparisons(&project)
+            .unwrap()
+            .is_empty()
+    );
     // Retired scenarios cannot be compared.
     let retired = core
         .crew_counterexample_retire(
