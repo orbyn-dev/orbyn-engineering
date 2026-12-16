@@ -63,7 +63,11 @@ Each keeps its own login and license.
   the pin, built with `node scripts/deepseek/build-runtime.mjs` on each target platform
   (macOS arm64 and Windows x64; native packages are per-platform), verified with
   `node scripts/deepseek/verify-runtime.mjs --dir <stage> --smoke` against the staged folder, and
-  shipped in the app package. The runtime's own data lives in Orbyn's data folder under
+  shipped in the app package. Last upstream recheck (17 Dec 2026): the latest upstream tag is
+  `dsh-v0.3.0-rc.3` (`181d6850adc0aee018af2e4d66def7f42f23e3be`, 16 Dec 2026) and `master` is
+  `d87fa15ef2c744cab21b4684eb7bd3d882c36a39`; the shipped candidate pin remains
+  `dsh-v0.3.0-rc.2` until a reviewed upgrade changes the pin and its `upstreamCheck` block.
+  The runtime's own data lives in Orbyn's data folder under
   `deepseek/dsh-home`, isolated from any `~/.dsh`. Never pull a moving branch at app
   startup. The source archive and lockfile checksums are re-verified with
   `node scripts/deepseek/verify-pin.mjs --source <clone>`.
