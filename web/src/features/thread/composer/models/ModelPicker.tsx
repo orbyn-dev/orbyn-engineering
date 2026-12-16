@@ -1,3 +1,4 @@
+import { toolbarModel } from "../composerConstants";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -517,7 +518,9 @@ export function ModelPickerTrigger({
   const engine = engines.find((entry) => entry.id === selected.engine);
   const button = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setAnchor(null), []);
-  const name = triggerLabel ?? (model ? shortModelName(model.label) : (selected.model ?? engine?.name ?? "No engine"));
+  const raw = model?.label ?? selected.model;
+  const name = triggerLabel ?? (raw ? shortModelName(raw) : (engine?.name ?? "No engine"));
+  const display = triggerLabel ?? toolbarModel(name);
 
   useCommand("modelPicker.toggle", () => {
     if (button.current?.disabled || button.current?.closest("[data-side-chat]")) return false;
@@ -530,7 +533,8 @@ export function ModelPickerTrigger({
         ref={button}
         type="button"
         className="composer-control"
-        aria-label={triggerLabel ?? model?.label ?? name}
+        aria-label={triggerLabel ?? (display === "Default model" ? display : model?.label ?? name)}
+        title={display !== name ? display : undefined}
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
         disabled={disabled}
@@ -538,7 +542,7 @@ export function ModelPickerTrigger({
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())}
       >
         {engine ? <ProviderLogo engine={engine} size={14} decorative /> : null}
-        <span>{name}</span>
+        <span>{display}</span>
         {showUnmanaged ? <UnmanagedLabel engine={engine} /> : null}
         {/* The designs draw the model chip with its down chevron (`#i-down`), so a picker says it opens one. */}
         <ChevronDown size={12} aria-hidden />

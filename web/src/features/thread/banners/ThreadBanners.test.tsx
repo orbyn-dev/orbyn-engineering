@@ -127,13 +127,13 @@ it("x-chat-ratelimit: draws the countdown on the left of line 2 and the actions 
   const actions = row.querySelector<HTMLElement>(".limit-actions");
   if (!wait || !actions) throw new Error("the waiting banner is missing its countdown or actions");
   expect(banner.children).toHaveLength(2);
-  expect(within(head).getByRole("status")).toHaveTextContent("Rate limited");
+  expect(within(head).getByRole("status")).toHaveTextContent("Usage limit reached");
   expect(row.firstElementChild).toBe(wait);
   expect(row.lastElementChild).toBe(actions);
   expect(actionNames(actions)).toEqual(["Resume", "Resume at reset", "Snooze until reset"]);
 });
 
-it("keeps line 2 to the right-aligned Resume action once the wait is over", () => {
+it("keeps just the Resume action beside the reason once the wait is over", () => {
   render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit: { ...thread.lifecycle!.limit!, resets_at: "2020-01-01T00:00:00Z" } } }} />);
   const { head, row } = limitLines();
   const actions = row.querySelector<HTMLElement>(".limit-actions");
@@ -145,7 +145,7 @@ it("keeps line 2 to the right-aligned Resume action once the wait is over", () =
   expect(within(head).getByRole("status")).toHaveTextContent("The wait is over.");
 });
 
-it("keeps line 2 to the right-aligned Resume action without a reset time", () => {
+it("keeps just the Resume action beside the reason without a reset time", () => {
   render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit: { ...thread.lifecycle!.limit!, resets_at: null } } }} />);
   const { head, row } = limitLines();
   const actions = row.querySelector<HTMLElement>(".limit-actions");
@@ -514,4 +514,12 @@ describe("ContextFullBanner (frame banners)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Context 95% full.");
   });
+});
+
+it("shows one actionable quota reason without raw provider text", () => {
+  const limit = { ...thread.lifecycle!.limit!, resets_at: null, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." };
+  render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit } }} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Free usage limit reached. Switch models or connect a provider.");
+  expect(screen.queryByText(/Internal error|OpenCode Go/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
 });

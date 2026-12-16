@@ -39,7 +39,7 @@ export function MergeDialog({
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const [method, setMethod] = useState(initialMethod);
   // The merge menu offers the same two options: they are one state, for this pull request.
-  const { auto: savedAuto, setAuto, deleteBranch: savedDelete, setDeleteBranch } = useMergeOptions(projectId, number);
+  const { auto: savedAuto, setAuto, deleteBranch: savedDelete, setDeleteBranch } = useMergeOptions(projectId, number, repoId);
   const auto = allows(detail, "auto_merge") && savedAuto;
   const deleteBranch = allows(detail, "delete_after_merge") && savedDelete;
   const canMerge = allows(detail, "merge");

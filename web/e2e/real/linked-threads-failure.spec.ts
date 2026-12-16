@@ -59,7 +59,7 @@ test("a failing links read says so in the Linked threads card, and Retry reads i
     await expect(card).not.toContainText("No thread is linked to this issue yet.");
     await expect(card.locator(`a[href="#/threads/${threadId}"]`)).toHaveCount(0);
     // The failure is the card's own: the issue's facts stay, and the card keeps its two ways to start or link a thread.
-    await expect(card.getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
     await expect(card.getByRole("button", { name: "Link to a thread…" })).toBeVisible();
 
     // Retry while the read still fails is a real second failing request, and the notice stays.

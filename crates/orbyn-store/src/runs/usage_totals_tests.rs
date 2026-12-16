@@ -22,6 +22,7 @@ fn run_usage_totals_handles_codex_dedup_claude_camel_acp_instances_and_since() {
             program: None,
             args: vec![],
             auto_compact_window: None,
+            ..Default::default()
         },
         ProviderInstance {
             id: "claude-fast".into(),
@@ -32,6 +33,7 @@ fn run_usage_totals_handles_codex_dedup_claude_camel_acp_instances_and_since() {
             program: None,
             args: vec![],
             auto_compact_window: None,
+            ..Default::default()
         },
         ProviderInstance {
             id: "local-acp-inst".into(),
@@ -42,6 +44,7 @@ fn run_usage_totals_handles_codex_dedup_claude_camel_acp_instances_and_since() {
             program: Some("my-acp".into()),
             args: vec![],
             auto_compact_window: None,
+            ..Default::default()
         },
     ];
     store

@@ -4,10 +4,16 @@
 //! are served from memory. Claude and Codex write one log per conversation; Muse
 //! writes a `session.jsonl` per session, including its subagents.
 
+mod antigravity;
+pub(crate) mod fingerprint;
 mod limits;
 #[cfg(test)]
 #[path = "usage/limits_tests.rs"]
 pub(crate) mod limits_tests;
+#[cfg(test)]
+#[path = "usage/limits_unified_tests.rs"]
+mod limits_unified_tests;
+mod opencode_usage;
 mod profile;
 mod report;
 mod scan;
@@ -31,7 +37,7 @@ pub(crate) use profile::{history_root, pi_history_root};
 pub use scanners::{scan_claude, scan_codex, scan_muse, scan_pi};
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -68,6 +74,15 @@ impl Tokens {
 
 /// `(day, model, tier) -> tokens` for one file.
 type FileTotals = BTreeMap<(String, String, String), Tokens>;
+/// Provider-reported spend in one `(day, model, tier)` bucket: the tokens covered by
+/// `usage.cost.total` and the summed USD cost, kept separate from uncosted tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct ReportedBucket {
+    pub(super) tokens: Tokens,
+    pub(super) cost: f64,
+}
+/// `(day, model, tier) -> provider-reported tokens + USD cost` for entries with `usage.cost.total`.
+type FileCosts = BTreeMap<(String, String, String), ReportedBucket>;
 
 pub const STANDARD_TIER: &str = "standard";
 
@@ -106,15 +121,18 @@ pub(crate) enum Engine {
     Codex,
     Muse,
     Pi,
+    Opencode,
+    Antigravity,
 }
 
 pub struct UsageCenter {
     host_id: String,
+    data_dir: PathBuf,
     cache: Arc<Mutex<ScanCache>>,
     /// The scan in flight, if any. A read that finds one waits for it instead of starting a
     /// second; this lock is never held while scanning, so the progress read can take it.
     inflight: Arc<Mutex<Option<ScanFlight>>>,
-    progress: Arc<[EngineProgress; 4]>,
+    progress: Arc<[EngineProgress; 6]>,
     #[cfg(test)]
     scans_started: std::sync::atomic::AtomicU32,
     #[cfg(test)]
@@ -144,6 +162,7 @@ impl UsageCenter {
         };
         Ok(Self {
             host_id,
+            data_dir: data_dir.to_path_buf(),
             cache: Arc::default(),
             inflight: Arc::default(),
             progress: Arc::default(),
@@ -218,12 +237,7 @@ impl UsageCenter {
             return Ok(Arc::new(
                 SCANNED
                     .iter()
-                    .map(|(name, _)| {
-                        (
-                            *name,
-                            ("no_history".to_owned(), 0, 0, FileTotals::new(), None),
-                        )
-                    })
+                    .map(|(name, _)| (*name, scan::ScanOutcome::no_history()))
                     .collect(),
             ));
         }
@@ -247,6 +261,7 @@ impl UsageCenter {
                 #[cfg(test)]
                 self.scans_started.fetch_add(1, Ordering::Relaxed);
                 let cache = self.cache.clone();
+                let data_dir = self.data_dir.clone();
                 let progress = self.progress.clone();
                 let inflight = self.inflight.clone();
                 #[cfg(test)]
@@ -265,7 +280,16 @@ impl UsageCenter {
                                 .iter()
                                 .zip(progress.iter())
                                 .map(|((name, engine), progress)| {
-                                    (*name, scan_engine(*engine, &mut cache, None, progress))
+                                    (
+                                        *name,
+                                        scan_engine(
+                                            *engine,
+                                            Some(&data_dir),
+                                            &mut cache,
+                                            None,
+                                            progress,
+                                        ),
+                                    )
                                 })
                                 .collect::<Vec<_>>(),
                         )
@@ -306,6 +330,7 @@ impl UsageCenter {
     /// `stop` ends it between files when the service quits; what it read is kept.
     pub async fn warm(&self, stop: tokio_util::sync::CancellationToken) {
         let cache = self.cache.clone();
+        let data_dir = self.data_dir.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let mut local = cache
                 .lock()
@@ -314,13 +339,16 @@ impl UsageCenter {
             // A warm-up is not a read anyone waits on, so it keeps its own count.
             let progress = EngineProgress::default();
             for (_, engine) in SCANNED {
-                scan_engine(engine, &mut local, Some(&stop), &progress);
+                scan_engine(engine, Some(&data_dir), &mut local, Some(&stop), &progress);
             }
             let mut shared = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for (path, entry) in local.files {
                 shared.files.entry(path).or_insert(entry);
+            }
+            for (path, entry) in local.antigravity {
+                shared.antigravity.entry(path).or_insert(entry);
             }
         })
         .await;

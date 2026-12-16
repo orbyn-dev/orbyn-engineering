@@ -15,6 +15,7 @@ use crate::crew::tests::support::harness::{
     Turn, World, brief, key, report, world, world_refusing_steers, world_refusing_steers_after,
     world_with,
 };
+use crate::crew::tests::support::{legacy_steer, queue_worker};
 
 /// Every kind a lead can send a worker, in the same order as `MessageKind`.
 const KINDS: [&str; 5] = ["fact", "question", "handoff", "blocker", "answer"];
@@ -234,10 +235,7 @@ async fn every_kind_to_a_worker_that_is_not_running_is_held_and_never_queued() {
         let crew = d.w.task(&d.a).crew_id;
         if state == "between_turns" {
             // The thread is idle and the task live: the next prompt carries each kind once.
-            d.w.core
-                .runs
-                .enqueue(&worker, "Continue after the person's answer.", &[])
-                .unwrap();
+            queue_worker(&d.w.core, &worker, "Continue after the person's answer.");
             d.w.until("the next prompt starts", |w| w.sent_to(&worker).len() == 2)
                 .await;
             let prompt = d.w.sent_to(&worker).last().unwrap().clone();
@@ -509,7 +507,7 @@ async fn a_person_steer_with_the_same_text_never_consumes_a_crew_hand_over() {
         "the crew hand-over is not waiting"
     );
 
-    w.core.runs.steer(&worker, None, &text).unwrap();
+    legacy_steer(&w.core, &worker, &text);
     w.until("the person's refused steer is requeued", |w| {
         queue(w, &worker).iter().any(|prompt| prompt == &text)
     })
@@ -558,10 +556,7 @@ async fn a_refused_steer_the_bus_did_not_hand_over_writes_no_row() {
         .await;
 
     // The person's own steer, not a crew message: the engine refuses it and the core requeues it.
-    w.core
-        .runs
-        .steer(&worker, None, "also check the docs")
-        .unwrap();
+    legacy_steer(&w.core, &worker, "also check the docs");
     w.until("the person's refused steer is requeued", |w| {
         queue(w, &worker)
             .iter()

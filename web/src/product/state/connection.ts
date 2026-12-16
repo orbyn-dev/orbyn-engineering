@@ -1,3 +1,4 @@
+import { clearChatHints } from "../../api/endpoints/chatHints";
 import { create } from "zustand";
 
 /**
@@ -33,6 +34,10 @@ export const useConnection = create<ConnectionStore>((set) => ({
   setServiceDown: (serviceDown) => set((state) => (state.serviceDown === serviceDown ? state : { serviceDown, restarting: serviceDown && state.restarting })),
   setRestarting: (restarting) => set({ restarting }),
 }));
+
+useConnection.subscribe((next, prior) => {
+  if (next.offline !== prior.offline || next.serviceDown !== prior.serviceDown || next.restarting !== prior.restarting) clearChatHints();
+});
 
 /** A request or stream reached the service. */
 export const markReachable = () => useConnection.getState().setServiceDown(false);

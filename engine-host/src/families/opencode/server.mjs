@@ -11,6 +11,9 @@ export const EXECUTION_END = new Set(["session.execution.succeeded", "session.ex
 export const WAKE_GRACE_MS = 3000; // after the last subagent ends, wait this long for the parent's own wake turn
 export const MAX_HOLD_MS = 30 * 60_000; // a held run is released after this long whatever the subagents do
 export const MODELS_TIMEOUT_MS = 10_000;
+export const INVENTORY_TIMEOUT_MS = 10_000;
+export const LIMITS_TIMEOUT_MS = 5_000;
+export const ONE_SHOT_TIMEOUT_MS = 180_000;
 export const HISTORY_PAGE = 100;
 export const HISTORY_MAX_PAGES = 500;
 export const HISTORY_BUDGET_BYTES = 6 * 1024 * 1024; // under the 8 MiB frame cap, leaving room for the envelope
@@ -135,4 +138,58 @@ export function fieldAnswer(field, raw) {
     default:
       return text;
   }
+}
+
+/** Parses `major.minor.patch` (ignoring leading `v` or prerelease/build suffixes). */
+export function parseSemver(value) {
+  if (typeof value !== "string") return undefined;
+  const match = value.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/);
+  if (!match) return undefined;
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]) };
+}
+
+/** Compares two semver strings (`-1`, `0`, `1`), returning `undefined` if either is unparseable. */
+export function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return undefined;
+  if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1;
+  if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1;
+  if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1;
+  return 0;
+}
+
+/** Computes version-gated OpenCode capabilities from `server.info().version` and generation. */
+export function serverCapabilities(version, generation) {
+  const parsed = parseSemver(version);
+  const resolvedGen = generation ?? (parsed ? (parsed.major >= 2 ? "v2" : "v1") : undefined);
+  const supportsNativeGoals = resolvedGen === "v2" && (compareSemver(version, "2.2.5") ?? -1) >= 0;
+  const supportsDisableBackgroundCompaction = (compareSemver(version, "2.3.1") ?? -1) >= 0;
+  return { supportsNativeGoals, supportsDisableBackgroundCompaction };
+}
+
+/**
+ * Merges `{ compaction: { ...existing.compaction, background: false } }` into `OPENCODE_CONFIG_CONTENT`
+ * when the existing value is absent or a valid JSON object with an absent/object `compaction` field.
+ * Returns `true` if `env.OPENCODE_CONFIG_CONTENT` was written.
+ */
+export function mergeDisableBackgroundCompactionEnv(env) {
+  const raw = env.OPENCODE_CONFIG_CONTENT;
+  let config = {};
+  if (raw !== undefined && raw !== "") {
+    try {
+      config = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+  }
+  if (!config || typeof config !== "object" || Array.isArray(config)) return false;
+  if (config.compaction !== undefined && (!config.compaction || typeof config.compaction !== "object" || Array.isArray(config.compaction))) {
+    return false;
+  }
+  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+    ...config,
+    compaction: { ...(config.compaction ?? {}), background: false },
+  });
+  return true;
 }

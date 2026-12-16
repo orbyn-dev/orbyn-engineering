@@ -13,6 +13,7 @@ interface MenuAnchor {
 
 export interface CrewTeamSessionPickerProps {
   roleName: string;
+  chief: boolean;
   sessions: readonly LiveTeamSession[];
   onOpenSession(threadId?: string): void;
 }
@@ -23,6 +24,7 @@ export interface CrewTeamSessionPickerProps {
  */
 export function CrewTeamSessionPicker({
   roleName,
+  chief,
   sessions,
   onOpenSession,
 }: CrewTeamSessionPickerProps) {
@@ -119,6 +121,7 @@ export function CrewTeamSessionPicker({
   };
 
   if (sessions.length === 0) {
+    if (!chief) return null;
     return (
       <NativeButton
         variant="secondary"

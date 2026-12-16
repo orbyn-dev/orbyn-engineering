@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
@@ -76,21 +76,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("x-side-empty: starts a side chat from the empty panel and shows it", async () => {
-  const user = userEvent.setup();
+it("never starts a side fork from the empty panel", () => {
   show([], null);
   expect(screen.getByText("No side chat open")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Start a side chat" }));
-  expect(await screen.findByTestId("transcript")).toHaveTextContent(": idle");
-  expect(screen.getByRole("button", { name: "Close Side chat" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Bring back" })).toBeDisabled();
-  const created = Object.values(useWorkspace.getState().threads).find((entry) => entry.lifecycle?.relation === "side");
-  expect(created).toBeDefined();
-  expect(useUi.getState().sideChat).toBe(created?.id);
-  expect(screen.getByRole("button", { name: created!.title })).toHaveAttribute("aria-pressed", "true");
-  expect(wireWrites().map((call) => [call.method, call.path, call.body])).toEqual([
-    ["POST", "/api/threads/t-done/fork", { side: true }],
-  ]);
+  expect(screen.queryByRole("button", { name: "Start a side chat" })).toBeNull();
+  expect(wireWrites()).toEqual([]);
 });
 
 it("shows a chip for every side chat, in order, and switches between them", async () => {
@@ -110,12 +100,12 @@ it("shows a chip for every side chat, in order, and switches between them", asyn
   expect(screen.getByTestId("transcript")).toHaveTextContent("side-old: idle");
 });
 
-it("starts another side chat from the chips", async () => {
-  const user = userEvent.setup();
-  show([side("side-1")], null);
-  await user.click(screen.getByRole("button", { name: "New side chat" }));
-  await waitFor(() => expect(useUi.getState().sideChat).not.toBe("side-1"));
-  expect(await screen.findByTestId("composer")).toHaveTextContent(`Composer for ${useUi.getState().sideChat}`);
+it("keeps side history read-only and points questions to the parent", () => {
+  show([side("side-1")], "side-1");
+  expect(screen.queryByRole("button", { name: "New side chat" })).toBeNull();
+  expect(screen.queryByTestId("composer")).toBeNull();
+  expect(screen.getByRole("button", { name: "Ask Chief of Staff" })).toBeVisible();
+  expect(wireWrites()).toEqual([]);
 });
 
 it("does not show a side chat that belongs to another thread", () => {
@@ -188,7 +178,7 @@ it("keeps the side chat when the delete is cancelled", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Delete this side chat?" });
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog", { name: "Delete this side chat?" })).toBeNull();
-  expect(screen.getByTestId("composer")).toHaveTextContent("Composer for side-keep");
+  expect(screen.getByTestId("transcript")).toHaveTextContent("side-keep");
   expect(useWorkspace.getState().threads["side-keep"]).toBeDefined();
   expect(wireWrites()).toEqual([]);
 });

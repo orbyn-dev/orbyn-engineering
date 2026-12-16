@@ -1,4 +1,5 @@
 import "./ThreadBanners.css";
+import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useNow } from "../../../lib/useNow";
 import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -17,6 +18,7 @@ import { failureIsRefusal, failureWantsResend, isCrewWakePrompt } from "../promp
 import { isClaudeEngine } from "../../../product/engines/claudePath";
 import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { MessageItem, ThreadItem } from "../../../product/timeline/types";
+import { isHistoricalRecord } from "../crew/AskChief";
 import { useComposerCrew } from "../crew/useComposerCrew";
 
 const dismissed = new Set<string>();
@@ -38,7 +40,7 @@ export function LimitBanner({ thread }: { thread: Thread }) {
   const resetsAt = limit?.resets_at ? Date.parse(limit.resets_at) : Number.NaN;
   // The clock ticks only while a wait is still ahead, and stops once it is over.
   const now = useNow(!Number.isNaN(resetsAt) && Date.now() < resetsAt + 1000);
-  if (!limit || thread.active_run) return null;
+  if (!limit || thread.active_run || isHistoricalRecord(thread)) return null;
   const failed = (error: unknown) => pushToast(`Couldn't do that. ${toFailure(error).message}`);
   const once = (write: () => Promise<unknown>) => {
     if (pending.current) return;
@@ -54,12 +56,12 @@ export function LimitBanner({ thread }: { thread: Thread }) {
     Date.parse(thread.lifecycle.snoozed_until) === resetsAt;
   const minutes = Math.ceil((resetsAt - now) / 60_000);
   return (
-    <div className="thread-error thread-limit" role="group" aria-label="Limited">
+    <div className="thread-error thread-limit" data-waiting={future || undefined} role="group" aria-label="Limited">
       <div className="limit-head">
         <Gauge size={14} aria-hidden />
         {/* Only text that does not change each second is announced; the countdown itself is not. */}
         <span className="thread-limit-status" role="status">
-          <span className="limit-label">Rate limited</span> {limit.message}
+          {usageLimitCopy(limit.message) ?? <><span className="limit-label">Rate limited</span> {limit.message}</>}
           {limit.resets_at ? ` Resets ${resetLabel(limit.resets_at)}.` : ""}
           {over ? " The wait is over." : ""}
           {future ? <span className="sr-only">{` Try again in about ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`}</span> : null}
@@ -289,10 +291,6 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       .routeChannelPost(text.trim(), false)
       .then((outcome) => {
         if (outcome === "blocked") return;
-        if (outcome === "dispatched") {
-          void refreshThread(thread.id);
-          return;
-        }
         return startDirect();
       })
       .finally(() => {
@@ -303,8 +301,8 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   return (
     <div className="thread-error">
       <CircleAlert size={14} aria-hidden />
-      <span>{failure.text}</span>
-      {prompt && !resend && !refusal ? (
+      <span>{usageLimitCopy(failure.text) ?? failure.text}</span>
+      {!isHistoricalRecord(thread) && prompt && !resend && !refusal ? (
         <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>
           Retry
         </Button>
@@ -374,7 +372,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
     },
   );
   const prompt = items?.findLast((item) => item.seq < seq && isRetryableUserPrompt(item));
-  if (!prompt || prompt.kind !== "message") return null;
+  if (isHistoricalRecord(thread) || !prompt || prompt.kind !== "message") return null;
   const send = () => {
     if (pending.current) return;
     const text = prompt.text;
@@ -396,10 +394,6 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
       .routeChannelPost(text.trim(), false)
       .then((outcome) => {
         if (outcome === "blocked") return;
-        if (outcome === "dispatched") {
-          void refreshThread(threadId);
-          return;
-        }
         return startDirect();
       })
       .finally(() => {

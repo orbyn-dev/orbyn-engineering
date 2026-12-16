@@ -202,20 +202,22 @@ function followLog(threadId: string): () => void {
 export function useThreadStream(threadId: string, activeRunId?: string | null): void {
   useEffect(() => followLog(threadId), [threadId]);
   const stream = useThreadLogs((state) => state.streams[threadId]?.status);
-  const log = useThreadLogs((state) => state.logs[threadId]);
-  const nudged = useRef(new Set<string>());
+  const runs = useThreadLogs((state) => state.logs[threadId]?.runs);
+  const nudged = useRef<string | null>(null);
   useEffect(() => {
-    if (activeRunId !== null || stream !== "live" || !log) return;
-    const openRuns = Object.entries(log.runs)
+    // A failed subscribe or dropped connection starts a new replay window once live again.
+    if (activeRunId !== null || stream !== "live" || !runs) { nudged.current = null; return; }
+    const openRuns = Object.entries(runs)
       .filter(([, span]) => span.endedAt === null)
       .map(([runId]) => runId)
       .sort();
-    if (openRuns.length === 0) return;
-    const key = `${threadId}:${openRuns.join(",")}:${log.lastSeq}`;
-    if (nudged.current.has(key)) return;
-    nudged.current.add(key);
+    if (openRuns.length === 0) { nudged.current = null; return; }
+    // A chunk advances lastSeq but does not start another catch-up for the same open runs.
+    const key = JSON.stringify([threadId, openRuns]);
+    if (nudged.current === key) return;
+    nudged.current = key;
     resubscribeTopic(`thread:${threadId}`);
-  }, [threadId, activeRunId, stream, log]);
+  }, [threadId, activeRunId, stream, runs]);
 }
 
 /** How long a read started ahead of a click waits for the thread to open before it lets go. */

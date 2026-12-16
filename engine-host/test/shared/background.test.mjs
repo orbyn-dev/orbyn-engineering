@@ -34,9 +34,9 @@ test("6-family background capability matrix is declared honestly", async () => {
     {
       name: "cursor",
       family: cursorFamily({ loadSdk: async () => ({}) }),
-      report: false,
+      report: true,
       hold: false,
-      stop: false,
+      stop: true,
     },
     {
       name: "pi",

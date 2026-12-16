@@ -118,7 +118,7 @@ export interface HoldControl {
 
 type Outcome = "done" | "closed" | "failed";
 
-export function useHeldCommands(onAnswered: () => void) {
+export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false) {
   const read = useAsync<AutopilotHeldList>(
     "crew-held",
     (signal, context) => fetchHeld(signal, { force: context.force }),
@@ -221,6 +221,18 @@ export function useHeldCommands(onAnswered: () => void) {
         }
         setBusy(id);
         try {
+          if (verifyOnApprove) {
+            const seen = list?.items.find((item) => item.id === id);
+            const fresh = await fetchHeld(undefined, { force: true });
+            const current = fresh.items.find((item) => item.id === id);
+            if (!seen || !current || current.state !== "held" || current.expires_in_secs <= 0 ||
+                current.command !== seen.command || current.task_id !== seen.task_id ||
+                current.crew_id !== seen.crew_id || current.reason !== seen.reason || !current.readable) {
+              setError({ id, message: "This request changed. Review it again." });
+              await reload();
+              return;
+            }
+          }
           await crewApi.approveOnce(id, nonce);
           invalidateHeldCache();
           setDecidedAt((now) => ({ ...now, [id]: clock(Date.now()) }));
@@ -268,7 +280,7 @@ export function useHeldCommands(onAnswered: () => void) {
         setAsking(null);
       }
     },
-    [ended, refuse, reload],
+    [ended, refuse, reload, list, verifyOnApprove],
   );
 
   const control = useCallback(
@@ -291,5 +303,5 @@ export function useHeldCommands(onAnswered: () => void) {
   /** What a row without a hold (a denied command that "Approve it myself" can still ask about) needs to draw and ask. */
   const presence = { desktop, asking: asking !== null, refused };
 
-  return { rows, waiting, failure: list ? null : read.error, reload, approve, control, presence };
+  return { rows, waiting, failure: read.error, refreshing: read.refreshing, reload, approve, control, presence };
 }

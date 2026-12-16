@@ -267,10 +267,12 @@ impl Core {
         let detail = self.issue(&key).await?;
         self.store.project(&input.project_id)?;
         let engine = self
-            .preference("default_engine", Some(&input.project_id))?
-            .as_str()
-            .filter(|e| !e.is_empty())
-            .map(str::to_owned)
+            .configured_chief_provider(&input.project_id)?
+            .or(self
+                .preference("default_engine", Some(&input.project_id))?
+                .as_str()
+                .filter(|e| !e.is_empty())
+                .map(str::to_owned))
             .ok_or_else(|| CoreError::Invalid("Choose an engine in Settings first.".into()))?;
         let thread = self
             .create_thread(CreateThread {

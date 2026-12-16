@@ -13,6 +13,7 @@ pub const EFFORT: &str = "effort";
 pub const SERVICE_TIER: &str = "service_tier";
 pub const FAST_MODE: &str = "fast_mode";
 pub const MODE: &str = "mode";
+pub const CYBER_ACCESS: &str = "cyber_access";
 /// The service tier that means no tier was asked for.
 pub const STANDARD_TIER: &str = "default";
 
@@ -161,10 +162,12 @@ pub fn with_defaults(catalog: &EngineModels, selection: &ModelSelection) -> Mode
     if filled.effort.is_none() {
         filled.effort = default_of(EFFORT);
     }
-    if !filled.options.contains_key(SERVICE_TIER)
-        && let Some(tier) = default_of(SERVICE_TIER)
-    {
-        filled.options.insert(SERVICE_TIER.to_owned(), tier);
+    for key in [SERVICE_TIER, CYBER_ACCESS] {
+        if !filled.options.contains_key(key)
+            && let Some(value) = default_of(key)
+        {
+            filled.options.insert(key.to_owned(), value);
+        }
     }
     filled
 }
@@ -174,6 +177,7 @@ impl Core {
     /// first, so the check does not depend on someone having opened the picker.
     pub async fn check_turn(&self, thread_id: &str, changes: &ModelSelection) -> Result<()> {
         let thread = self.store.thread(thread_id)?;
+        crate::conversation::runs::check_person_thread(&thread)?;
         let wanted = merged(&of_thread(&thread), changes);
         if is_empty(&wanted) {
             return Ok(());
@@ -362,5 +366,37 @@ mod tests {
             assert_eq!(empty_filled.model, None);
         }
         assert!(!is_default_model_sentinel("gpt-5"));
+    }
+
+    #[test]
+    fn cyber_access_defaults_fill_when_unset_and_preserve_explicit_override() {
+        let mut catalog = catalog();
+        catalog.models[0].options.push(option(
+            CYBER_ACCESS,
+            &[("disabled", false), ("enabled", true)],
+        ));
+
+        let filled = with_defaults(&catalog, &ModelSelection::default());
+        assert_eq!(
+            filled.options.get(CYBER_ACCESS).map(String::as_str),
+            Some("enabled")
+        );
+
+        let overridden = with_defaults(
+            &catalog,
+            &pick(Some("big"), None, &[(CYBER_ACCESS, "disabled")]),
+        );
+        assert_eq!(
+            overridden.options.get(CYBER_ACCESS).map(String::as_str),
+            Some("disabled")
+        );
+
+        check(&catalog, &overridden).unwrap();
+        let invalid = check(
+            &catalog,
+            &pick(Some("big"), None, &[(CYBER_ACCESS, "bogus")]),
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code(), "unsupported_option");
     }
 }

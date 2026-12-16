@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as sse from "../../api/sse";
 import * as streamHub from "../../api/streamHub";
@@ -44,6 +44,30 @@ describe("useThreadStream catch-up reconciliation (#3222)", () => {
     // Re-rendering in the same state does not loop.
     view.rerender(<Probe threadId="t1" activeRunId={null} />);
     expect(resubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not re-subscribe on every streamed chunk during idle reconciliation", () => {
+    vi.spyOn(sse, "followThread").mockImplementation(() => () => undefined);
+    const retry = vi.spyOn(streamHub, "resubscribeTopic").mockImplementation(() => undefined);
+    const open = { startedAt: "2026-12-11T08:00:00Z", endedAt: null, outcome: null };
+    const tick = (lastSeq: number, runId = "r1") => useThreadLogs.setState({
+      streams: { t1: { status: "live", failure: null } },
+      logs: { t1: { ...emptyLog, lastSeq, runs: { [runId]: open } } },
+    });
+    tick(10);
+    render(<Probe threadId="t1" activeRunId={null} />);
+    act(() => tick(11));
+    act(() => tick(12));
+    expect(retry).toHaveBeenCalledTimes(1);
+    for (const status of ["reconnecting", "failed"] as const) {
+      const previous = retry.mock.calls.length;
+      act(() => useThreadLogs.getState().setStream("t1", status));
+      expect(retry).toHaveBeenCalledTimes(previous);
+      act(() => useThreadLogs.getState().setStream("t1", "live"));
+      expect(retry).toHaveBeenCalledTimes(previous + 1);
+    }
+    act(() => tick(13, "r2"));
+    expect(retry).toHaveBeenCalledTimes(4);
   });
 
   it("does not resubscribe when all runs in log.runs already have endedAt", () => {

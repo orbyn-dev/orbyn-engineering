@@ -20,6 +20,18 @@
 // checked, so a swap inside that gap is not caught here; the core's data folder is the boundary for that.
 
 export { resolveWindowsLaunch as piLaunch } from "./shared.mjs";
-export { SDK_VERSION, checkLaunchArgs, verifyLaunch, EXTENSION_ENDPOINT_FILE_ENV, parseCompactCommand } from "./pi/launch.mjs";
+export {
+  SDK_VERSION,
+  PI_ARGUMENTS_WITHOUT_VALUES,
+  checkLaunchArgs,
+  verifyLaunch,
+  EXTENSION_ENDPOINT_FILE_ENV,
+  RUNTIME_MODE_ENV,
+  T3_RUNTIME_MODE_ENV,
+  EXTENSION_PATH_ENV,
+  normalizeRuntimeMode,
+  parseCompactCommand,
+} from "./pi/launch.mjs";
 export { resolveModelSlug, piModels, recordFramer, defaultSpawn } from "./pi/protocol.mjs";
+export { runPiOneShot } from "./pi/oneShot.mjs";
 export { piFamily } from "./pi/family.mjs";

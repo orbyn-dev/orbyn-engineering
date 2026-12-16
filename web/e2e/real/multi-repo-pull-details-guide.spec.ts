@@ -207,7 +207,7 @@ test("batched /api/pulls/details carries repo_id for the second repository and p
   ]);
   expect(listDetailsBody.details[0]?.repo_id).toBeUndefined();
 
-  const primaryRow = page.getByRole("button", { name: new RegExp(PRIMARY_TITLE) });
+  const primaryRow = page.getByRole("option", { name: new RegExp(PRIMARY_TITLE) });
   await expect(primaryRow).toBeVisible({ timeout: 15_000 });
   await primaryRow.click();
   await expect(page).toHaveURL(new RegExp(`#/pulls/${projectId}/${SAME}$`));

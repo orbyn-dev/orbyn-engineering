@@ -16,6 +16,8 @@ pub fn target<'a>(id: &str, focused: Option<&'a str>) -> Target<'a> {
         "new-thread" => Target::MainCommand("chat.new"),
         "check-updates" => Target::MainCommand("updates.check"),
         "toggle-sidebar" => Target::MainCommand("sidebar.toggle"),
+        // A viewer has no chat panes. Never reveal and change a background chat.
+        "toggle-focus" if focused == Some("main") => Target::MainCommand("focus.toggle"),
         "palette" => Target::MainCommand("commandPalette.toggle"),
         "nav-back" => Target::MainCommand("navigation.back"),
         "nav-forward" => Target::MainCommand("navigation.forward"),
@@ -55,6 +57,16 @@ mod tests {
             assert_eq!(target(action, Some("main")), Target::Window("main"));
             assert_eq!(target(action, None), Target::None);
         }
+    }
+
+    #[test]
+    fn focus_view_only_changes_the_foreground_chat_window() {
+        assert_eq!(
+            target("toggle-focus", Some("main")),
+            Target::MainCommand("focus.toggle")
+        );
+        assert_eq!(target("toggle-focus", Some("preview-61-62")), Target::None);
+        assert_eq!(target("toggle-focus", None), Target::None);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { clearChatHints } from "../api/endpoints/chatHints";
 import { useEffect, useRef } from "react";
 import { ALL_DATA, onDataChanged } from "../api/shell";
 
@@ -43,6 +44,7 @@ function flush() {
 }
 
 function hear(what: string) {
+  clearChatHints();
   pending.add(what);
   timer ??= setTimeout(flush, COALESCE_MS);
 }

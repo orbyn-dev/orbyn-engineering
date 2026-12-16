@@ -20,6 +20,7 @@ export function DRow({
   onClick,
   disabled,
   loading,
+  reserveSub,
   waited,
   skeleton = 80,
   action,
@@ -42,6 +43,8 @@ export function DRow({
   disabled?: boolean;
   /** Still waiting for data; nothing shows for the first 400 ms, then a still bar. */
   loading?: boolean;
+  /** Keep controls below this row in place as its value and optional caption arrive. */
+  reserveSub?: boolean;
   waited?: boolean;
   skeleton?: number;
   /** The shortcut or hint on an action row, which reads in mono. */
@@ -59,7 +62,7 @@ export function DRow({
     <>
       {icon}
       <span className="dl">{label}</span>
-      <span className="dv">
+      <span className="dv" style={reserveSub ? { minHeight: "2lh", justifyContent: "center" } : undefined}>
         {loading ? (waited ? <ValueSkeleton width={skeleton} /> : null) : <span className="row1">{typeof value === "string" ? <span title={value}>{value}</span> : value}</span>}
         {!loading && sub ? subWrap ? <small className="wrap" title={typeof sub === "string" ? sub : undefined}>{sub}</small> : <small>{sub}</small> : null}
         {!loading && subLines ? subLines.map((line, at) => <small key={at}>{line}</small>) : null}

@@ -16,7 +16,7 @@ use crate::store::AuditRecord;
 use crate::util::new_id;
 
 impl Core {
-    async fn registry_agents(&self) -> Result<Vec<Agent>> {
+    pub(super) async fn registry_agents(&self) -> Result<Vec<Agent>> {
         let url = &self.config.acp_registry_url;
         if !fetchable(url) {
             return Err(CoreError::Invalid(
@@ -129,7 +129,17 @@ impl Core {
             Ok(command.to_string_lossy().into_owned())
         });
         match installed {
-            Ok(command) => Ok((command, target.args.clone())),
+            Ok(command) => {
+                let receipt = tool_dirs::InstallReceipt {
+                    agent_id: agent.id.clone(),
+                    version: agent.version.clone(),
+                    distribution: "binary".to_owned(),
+                    package: None,
+                    binary_path: command.clone(),
+                };
+                tool_dirs::write_receipt(&self.config.data_dir, &receipt)?;
+                Ok((command, target.args.clone()))
+            }
             Err(error) => {
                 let _ = std::fs::remove_dir_all(&staging);
                 Err(error)
@@ -273,14 +283,43 @@ impl Core {
                         "That agent's package name is not usable.".into(),
                     ));
                 }
-                let mut args = if tool == "npx" {
-                    vec!["-y".to_owned()]
+                let isolated = if tool == "npx" {
+                    tool_dirs::try_install_npm_pinned(
+                        &self.config.data_dir,
+                        &agent.id,
+                        &agent.version,
+                        package,
+                    )
+                    .await?
                 } else {
-                    Vec::new()
+                    tool_dirs::try_install_uv_pinned(
+                        &self.config.data_dir,
+                        &agent.id,
+                        &agent.version,
+                        package,
+                    )
+                    .await?
                 };
-                args.push(package.package.clone());
-                args.extend(package.args.iter().cloned());
-                (tool.to_owned(), args)
+                if let Some((bin_path, args, _receipt)) = isolated {
+                    (bin_path, args)
+                } else {
+                    let mut args = if tool == "npx" {
+                        vec!["-y".to_owned()]
+                    } else {
+                        Vec::new()
+                    };
+                    args.push(package.package.clone());
+                    args.extend(package.args.iter().cloned());
+                    let receipt = tool_dirs::InstallReceipt {
+                        agent_id: agent.id.clone(),
+                        version: agent.version.clone(),
+                        distribution: tool.to_owned(),
+                        package: Some(package.package.clone()),
+                        binary_path: tool.to_owned(),
+                    };
+                    tool_dirs::write_receipt(&self.config.data_dir, &receipt)?;
+                    (tool.to_owned(), args)
+                }
             }
         };
         if args.len() > MAX_ARGS {
@@ -296,6 +335,7 @@ impl Core {
             args,
         };
         self.store.save_custom_engine(&engine, actor)?;
+        updates::clear_cached_update(&engine.id);
         self.engines.invalidate().await;
         self.engines.status(&engine.id).await
     }
@@ -316,6 +356,7 @@ impl Core {
             return Err(CoreError::NotFound("agent".into()));
         }
         self.remove_engine(&engine, actor, || {
+            updates::clear_cached_update(&engine);
             let files = self.config.data_dir.join(AGENTS_DIR).join(id);
             match std::fs::remove_dir_all(files) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),

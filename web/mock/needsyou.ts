@@ -1,15 +1,6 @@
 /**
- * The mock's Needs you reads and its writes: the after-merge Review queue, the background crews with their runs, the
- * watch rows of the shared Needs you read (KC6) and its could-not-stop row (KC2), which `mock/crew.ts` does not serve.
- * They answer in the Crew scenarios (`crew`, `crew-<state>`) and nowhere else, so the default scenario keeps every Crew
- * route at 404 as the service does with Crew Preview off. `crew-empty` has nothing waiting. Reads, plus the notify route
- * (which marks what it answers as told for this mock's lifetime so a later window is given nothing) and the dismiss route
- * (which removes its item from every later shared read, as the service does).
- *
- * The KC10 scenarios carry the items a notification test needs: `crew-notify-one` (one question), `crew-notify-two`
- * (two different kinds), `crew-notify-five` (five mixed kinds, one of them a watch), `crew-notify-claimed` (two questions
- * but the service says another window already has the second) and `crew-notify-missing` (Crew is on, the notify routes
- * answer 404).
+ * Crew's Inbox, review queue, dismissals and notifications. Outside crew-* scenarios
+ * the service answers 404. Notification fixtures use their own claimed items.
  *
  * `crew-inbox-question` is the Inbox's two question rows: one task with its lead thread and one without; every other
  * inbox source is empty. `crew-merge-waiting` is the Inbox's row for a merge that landed and waits for the person's review
@@ -611,6 +602,12 @@ export function createNeedsYouMock() {
     if (path === "/api/crew/needs-you") {
       if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
       const items = itemsOf(scenario).filter((one) => !dismissed.has(keyOf(one)) && !(one.question_id && answeredQuestions.has(one.question_id)));
+      // Mirror the device-wide index for the review exposed by the background routes below.
+      if (scenario.startsWith("crew-background-watch-needsyou")) {
+        items.push(notifyItem({ id: "r-docs-1", kind: "background_review", crew_id: "bg-docs", project_id: "p-app", since: "2026-11-07T14:00:00Z" }));
+      } else if (!emptyScenario(scenario) && !scenario.startsWith("crew-notify-")) {
+        items.push(notifyItem({ id: run().id, kind: "background_review", crew_id: crew().id, project_id: crew().project_id, since: run().updated_at }));
+      }
       return { status: 200, body: { items, count: items.length } };
     }
     const empty = emptyScenario(scenario);

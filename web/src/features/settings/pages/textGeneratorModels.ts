@@ -2,8 +2,55 @@ import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import type { ScopedPreferenceRow } from "../../../generated/ScopedPreferenceRow";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
 import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
+import type { TextGeneratorEngine } from "../../../generated/TextGeneratorEngine";
 
 export const TEXT_GENERATOR_MODELS = "text_generation_models";
+
+export type TextGeneratorEngineWithCapabilities = TextGeneratorEngine & {
+  supports_one_shot?: boolean;
+  supports_writing?: boolean;
+};
+
+export type TextGeneratorCapability = "titles_and_writing" | "titles_only" | "unsupported";
+
+export function textGeneratorCapability(engine: TextGeneratorEngineWithCapabilities): TextGeneratorCapability {
+  const supportsOneShot = engine.supports_one_shot !== false;
+  const supportsWriting = engine.supports_writing !== false;
+  if (!supportsOneShot && !supportsWriting) return "unsupported";
+  if (supportsOneShot && !supportsWriting) return "titles_only";
+  return "titles_and_writing";
+}
+
+export function capabilityLabel(capability: TextGeneratorCapability): string {
+  if (capability === "unsupported") return "Not supported";
+  if (capability === "titles_only") return "Titles only";
+  return "Titles & writing";
+}
+
+export function isCapableTextGenerator(engine: TextGeneratorEngineWithCapabilities): boolean {
+  return textGeneratorCapability(engine) !== "unsupported";
+}
+
+export function scopedTextGeneratorChoice(engine: TextGeneratorEngine, project: string | null) {
+  const scoped = project !== null ? engine.project : undefined;
+  return {
+    chosen: scoped ? scoped.chosen : engine.chosen,
+    resolved: scoped ? scoped.resolved : engine.resolved,
+    reason: scoped ? scoped.reason : engine.reason,
+  };
+}
+
+export function defaultTextGeneratorEngine(
+  capableEngines: TextGeneratorEngineWithCapabilities[],
+  project: string | null,
+): TextGeneratorEngineWithCapabilities | null {
+  return (
+    capableEngines.find((engine) => scopedTextGeneratorChoice(engine, project).chosen !== null)
+    ?? capableEngines.find((engine) => engine.models.length > 0)
+    ?? capableEngines[0]
+    ?? null
+  );
+}
 
 /**
  * The map this scope itself names, which is what a write replaces. At project scope the

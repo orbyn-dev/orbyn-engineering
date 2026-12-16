@@ -349,8 +349,8 @@ describe("CrewProjectSetup", () => {
 
     const builderTrigger = screen.getByRole("button", { name: "Builder model" });
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "codex");
-    await pickModel(user, "Builder model", "Gemini CLI");
-    expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
+    await pickModel(user, "Builder model", "Antigravity");
+    expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "antigravity");
     await pickModel(user, "Builder model", "Claude SDK", "Opus");
     expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "claude");
     expect(builderTrigger).toHaveAttribute("data-model", "opus");

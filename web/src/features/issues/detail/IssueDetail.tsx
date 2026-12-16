@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Plus } from "lucide-react";
+import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 import { useRef, useState } from "react";
 import { relativeTime, compactAge } from "../../../lib/format";
 import { safeHref } from "../../../lib/links";
@@ -25,7 +25,7 @@ import { LinkThreadDialog } from "../linking/LinkThreadDialog";
 import { reloadIssueLinks, useIssueThreads } from "../model/links";
 import { StartThreadDialog } from "../linking/StartThreadDialog";
 
-function LinkedThreads({ issue, onStart, link, onLinked }: { issue: Detail; onStart(): void; link(threadId: string): Promise<boolean>; onLinked(): void }) {
+function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId: string): Promise<boolean>; onLinked(): void }) {
   const { threadIds, loaded, failed, retry } = useIssueThreads(issue);
   const threads = useWorkspace((state) => state.threads);
   const [linking, setLinking] = useState(false);
@@ -62,7 +62,6 @@ function LinkedThreads({ issue, onStart, link, onLinked }: { issue: Detail; onSt
         </div>
       ) : null}
       <div className="iss-thread-acts">
-        <Button icon={<Plus size={14} aria-hidden />} onClick={onStart}>Start a thread from this issue</Button>
         <Button onClick={() => setLinking(true)}>Link to a thread…</Button>
       </div>
       {linking ? <LinkThreadDialog issue={issue} link={link} onClose={() => setLinking(false)} onLinked={onLinked} /> : null}
@@ -193,12 +192,14 @@ function Facts({ issue, edit, host }: { issue: Detail; edit: EditProps; host?: s
 }
 
 /** One issue as a page. Start a thread is a click; the state, description, labels and assignees are written only when the service offers them, one write at a time. */
-export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: string; scope: string; issueKey: string; host?: string | null }) {
+export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { cacheScope?: string; tracker: string; scope: string; issueKey: string; host?: string | null }) {
   const version = useApiVersion();
   const phone = useLayoutWidth() === "phone";
   const [starting, setStarting] = useState(false);
   const offered = useEditOffered();
-  const detailKey = `issues:detail:${version}:${tracker}:${scope}:${issueKey}`;
+  const embedded = !!cacheScope;
+  const detailKey = "issues:detail:" + JSON.stringify([cacheScope, version, host, tracker, scope, issueKey]);
+  const matches = (issue: Detail) => issue.tracker === tracker && issue.scope === scope && issue.key === issueKey;
   const activeKey = useRef(detailKey);
   activeKey.current = detailKey;
   const metadata = useRef<{ key: string; states: Detail["states"]; reactions: Detail["reactions"] } | null>(null);
@@ -207,6 +208,7 @@ export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: strin
     if (!isTracker(tracker) || !isIssueKey(issueKey)) throw new ApiFailure("not_found", "No such tracker.", 404);
     const generation = ++metadataRead.current;
     const next = await issuesApi().get({ tracker, scope, key: issueKey }, signal);
+    if (!matches(next)) throw new ApiFailure("wrong_issue", "This answer belongs to another issue.", 409);
     const held = metadata.current?.key === detailKey ? metadata.current : null;
     const merged = { ...next, states: next.states ?? held?.states, reactions: next.reactions ?? held?.reactions };
     // A stale read or a previous connection must not replace current issue metadata.
@@ -214,7 +216,7 @@ export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: strin
       metadata.current = { key: detailKey, states: merged.states, reactions: merged.reactions };
     }
     return merged;
-  });
+  }, { keep: embedded });
   const waited = useWaited(read.status === "loading");
   // One write at a time on this page, whichever control makes it: a second click, or another control, while one is in flight is
   // refused and calls nothing. The answer is the updated issue and replaces what is shown; the fields a write leaves out are kept.
@@ -228,6 +230,7 @@ export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: strin
     setWriting(true);
     try {
       const next = await call();
+      if (!matches(next)) throw new ApiFailure("wrong_issue", "Couldn’t confirm the updated issue.", 409);
       // States and the reaction counts come from some answers only (a plain detail read carries no reactions), so a write must not
       // empty what the page already showed: the bar would blink off after an unrelated edit.
       const previous = activeKey.current === detailKey ? shown.current : null;
@@ -268,13 +271,13 @@ export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: strin
     }
   };
   const back = <a className="iss-back" href={routeHref({ name: "issues" })}><ArrowLeft size={14} aria-hidden />Back to Issues</a>;
-  const issue = read.data;
+  const issue = read.status === "ready" && matches(read.data) ? read.data : null;
   const href = issue ? safeHref(issue.url) : null;
   const display = issue?.display_key ?? (/^\d+$/.test(issueKey) ? `#${issueKey}` : issueKey);
   return (
     <>
-      <PageBar back={{ name: "issues" }} actions={issue && issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined}>
-        {issue ? <IssueTitle issue={issue} offered={offered} write={write} writing={writing} /> : <h1 tabIndex={-1} data-page-title>Issue</h1>}
+      <PageBar back={embedded ? undefined : { name: "issues" }} actions={issue && issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined}>
+        {issue ? <IssueTitle issue={issue} offered={offered} write={write} writing={writing} /> : <h1 tabIndex={-1} data-page-title>{embedded ? `Issue ${display}` : "Issue"}</h1>}
         {issue ? (
           <span className="page-sub iss-page-sub">
             <span className="page-sub-item iss-sub-meta" title={`${issue.display_key} · ${trackerName(issue.tracker)} · ${issue.scope}`}>
@@ -289,7 +292,7 @@ export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: strin
         ) : null}
       </PageBar>
       <div className="iss-detail">
-        {phone ? null : back}
+        {phone || embedded ? null : back}
         {read.status === "loading" ? (
           waited ? <div className="iss-detail-skel" aria-hidden><span className="iss-bar" style={{ width: "50%", height: 16 }} /><span className="iss-bar" style={{ width: "90%", height: 12 }} /><span className="iss-bar" style={{ width: "80%", height: 12 }} /></div> : null
         ) : read.status === "error" ? (
@@ -308,7 +311,7 @@ export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: strin
             </div>
             <aside className="iss-right">
               <Facts issue={read.data} edit={{ issue: read.data, offered, write, writing }} host={host} />
-              <LinkedThreads issue={read.data} onStart={() => setStarting(true)} link={linkThread} onLinked={() => { void read.refreshQuietly(); }} />
+              <LinkedThreads issue={read.data} link={linkThread} onLinked={() => { void read.refreshQuietly(); }} />
             </aside>
           </div>
         )}

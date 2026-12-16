@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, PanelLeft, Scan } from "lucide-react";
+import { ChevronLeft, ChevronRight, PanelLeft } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
@@ -13,7 +13,7 @@ import { useUi } from "../product/state/ui";
 import { Logo } from "../product/ui/Logo";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
 import { useWorkspace } from "../product/state/workspace";
-import { useFocusView } from "./focusView";
+import { useFocusView } from "../product/shell/focusView";
 import { goBack, goForward, useNavHistory } from "./navHistory";
 import { attachBarDrag } from "./barDrag";
 import { WindowControls } from "./WindowControls";
@@ -200,11 +200,6 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
             onClick={toggleNavigation}>
             <PanelLeft size={16} aria-hidden />
           </button>
-          {!phone && !useDrawer ? (
-            <button type="button" className="tbi" aria-label="Focus view" aria-pressed={focusView.active}
-              title={titled(focusView.active ? "Exit Focus view" : "Focus view", "focus.toggle", "mod+alt+f")}
-              onClick={focusView.toggle}><Scan size={16} aria-hidden /></button>
-          ) : null}
         </>
       ) : null}
       {!code ? <>

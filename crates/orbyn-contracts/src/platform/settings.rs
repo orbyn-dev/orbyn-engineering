@@ -322,3 +322,80 @@ pub struct ResetAppResult {
     pub preserved_repos: bool,
 }
 }
+
+wire! {
+/// `GET /api/settings/cursor-auth`: Option B per-instance browser sign-in status. Never returns API keys or tokens.
+pub struct CursorAuthStatus {
+    /// `"logged_in"`, `"logged_out"`, `"api_key"`, or `"pending"`.
+    pub status: String,
+    /// `"browser"`, `"env"`, or `"none"`.
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backend_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub api_key_expires_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login_url: Option<String>,
+}
+}
+
+wire! {
+/// `POST /api/settings/cursor-auth/login`: starts a per-instance browser sign-in flow.
+#[derive(Default)]
+pub struct CursorAuthLoginRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub instance_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub open_browser: Option<bool>,
+}
+}
+
+wire! {
+/// `POST /api/settings/cursor-auth/login`: returns the browser login URL or immediate login result.
+pub struct CursorAuthLoginStart {
+    /// `"pending"` while waiting for browser confirmation, or `"logged_in"`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub email: Option<String>,
+}
+}
+
+wire! {
+/// `POST /api/settings/cursor-auth/logout`: stops running Cursor threads for the instance and clears saved credentials.
+pub struct CursorAuthLogoutResponse {
+    pub status: String,
+    pub cleared: bool,
+    pub stopped: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instance_id: Option<String>,
+}
+}
+
+wire! {
+/// `POST /api/settings/cursor-auth/cancel`: cancels an in-progress browser sign-in flow.
+pub struct CursorAuthCancelResponse {
+    pub cancelled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instance_id: Option<String>,
+}
+}

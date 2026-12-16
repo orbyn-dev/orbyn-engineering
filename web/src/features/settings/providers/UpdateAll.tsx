@@ -13,9 +13,16 @@ import { useEngineUpdates } from "./engineUpdates";
 /** What an update of every engine with a newer version leaves in each engine's row. */
 type Result = { version: string | null; error: string | null };
 
-/** The engines the confirmation lists as skipped: newer, but no installer Orbyn recognises. */
+/** The engines the confirmation lists as skipped: newer, but manual-only or blocked by compatibility. */
 export const skippedNoInstaller = (engines: EngineStatus[]) =>
-  engines.filter((engine) => !engine.instance_of && !engine.update_command && !engine.compatibility && engine.latest !== null && engine.latest !== engine.version);
+  engines.filter((engine) => !engine.instance_of && (!engine.update_command || Boolean(engine.compatibility)) && engine.latest !== null && engine.latest !== engine.version);
+
+function skippedReason(engine: EngineStatus): string {
+  const range = engine.version && engine.latest ? ` (${engine.version} → ${engine.latest})` : "";
+  if (engine.compatibility) return `${engine.name}${range}: skipped due to a compatibility warning.`;
+  if (engine.manual_hint) return `${engine.name}${range}: ${engine.manual_hint}`;
+  return `${engine.name} has no installer Orbyn recognises.`;
+}
 
 /** The dialog's body: each engine with its versions and the command it runs, then what is skipped. */
 export function UpdateAllFacts({ engines, skipped }: { engines: EngineStatus[]; skipped: EngineStatus[] }) {
@@ -24,12 +31,12 @@ export function UpdateAllFacts({ engines, skipped }: { engines: EngineStatus[]; 
       <div className="set-update-cmds">
         {engines.map((engine) => (
           <div key={engine.id}>
-            <b>{engine.name}</b> {engine.version} → {engine.latest}
+            <b>{engine.name}</b> {engine.version ?? "installed"} → {engine.latest}
             <code>{engine.update_command}</code>
           </div>
         ))}
       </div>
-      {skipped.length > 0 ? <p className="t3">Skipped: {skipped.map((engine) => `${engine.name} has no installer Orbyn recognises.`).join(" ")}</p> : null}
+      {skipped.length > 0 ? <p className="t3">Skipped: {skipped.map(skippedReason).join(" ")}</p> : null}
     </>
   );
 }
@@ -97,7 +104,9 @@ export function UpdateAllView({ engines, onBack }: { engines: EngineStatus[]; on
         <h2 className="set-back-title">Updating engines</h2>
       </div>
       {failure ? <SettingsBanner tone="err">{failure}</SettingsBanner>
-        : finished && failedCount > 0 ? <SettingsBanner tone="err">{failedCount} of {engines.length} engines couldn’t be updated.</SettingsBanner> : null}
+        : finished && failedCount > 0 ? <SettingsBanner tone="err">{failedCount} of {engines.length} engines couldn’t be updated.</SettingsBanner>
+        : finished ? <SettingsBanner tone="info">Updated {engines.length} {engines.length === 1 ? "provider" : "providers"}.</SettingsBanner>
+        : null}
       <div className="set-tbl" role="list" aria-label="Engines">
         {engines.map((engine) => (
           <Row key={engine.id} engine={engine} result={result(engine.id)} line={said[engine.id]}

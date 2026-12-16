@@ -804,54 +804,6 @@
   flex-wrap: wrap;
 }
 
-.crew-reply-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  margin-bottom: 6px;
-  border-radius: 8px;
-  background: var(--color-sunken);
-  border: 1px solid var(--color-borderStrong);
-  font-size: 12px;
-  color: var(--color-textSoft);
-}
-
-.crew-reply-bar-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.crew-reply-bar-dismiss {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-muted);
-  cursor: pointer;
-}
-
-.crew-reply-bar-dismiss:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-}
-
-.crew-mention-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  flex: none;
-  color: var(--color-muted);
-}
 
 /* Pass 605: structured crew.bot_result timeline cards (#crew-thread-bot-results) */
 

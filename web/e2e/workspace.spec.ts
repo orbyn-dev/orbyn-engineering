@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FIVE, openPanel, openTabs, resize, slots } from "./support/workspacePanel";
+import { FIVE, openHero, send, openPanel, openTabs, resize, slots } from "./support/workspacePanel";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/__mock/scenario/default");
@@ -151,21 +151,6 @@ test("the Skills page opens from a project, filters by the library's categories 
   await page.goBack();
   await expect(page.getByRole("button", { name: /architect/ })).toBeFocused();
 });
-
-const openHero = async (page: Page, animationMs: number) => {
-  await page.addInitScript(
-    (ms) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelAnimationMs: ms })),
-    animationMs,
-  );
-  await page.goto("/__mock/scenario/default?to=/%23/threads/t-empty");
-  await expect(page.getByRole("heading", { name: /What should we build/ })).toBeVisible();
-};
-
-const send = async (page: Page, text: string) => {
-  const box = page.getByRole("textbox", { name: /^Message/ });
-  await box.fill(text);
-  await box.press("Enter");
-};
 
 test("the composer caps travel at 200 ms and holds the send until it lands", async ({ page }) => {
   await openHero(page, 240);
@@ -384,7 +369,7 @@ test("New chat in opens a draft in the chosen project", async ({ page }) => {
   await page.goto("/#/new");
   await expect(page.locator(".hero-project")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Search chats" });
   await palette.getByRole("button", { name: "New chat in..." }).click();
   await palette.getByRole("button", { name: "marketing-site" }).click();
   await expect(page.locator(".hero-project")).toHaveAccessibleName("marketing-site");
@@ -423,6 +408,9 @@ test("the pull requests page lists and filters", async ({ page }) => {
   await page.goto("/#/threads/t-done");
   await page.getByRole("button", { name: "Work", exact: true }).click();
   await page.getByRole("link", { name: /^Reviews/ }).click();
+  await expect(page.getByRole("option", { name: /Add approval timeouts/ })).toBeVisible();
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Add approval timeouts/ })).toBeVisible();
   await page.getByLabel("Search pull requests").fill("label:nothing ");
@@ -442,14 +430,21 @@ test("Focus view restores the chat rail and a narrow drawer returns focus on Esc
   await page.setViewportSize({ width: 1280, height: 760 });
   await page.goto("/#/threads/t-done");
   const nav = page.getByRole("navigation", { name: "Workspace" });
-  const focus = page.getByRole("button", { name: "Focus view" });
+  const panel = page.getByRole("complementary", { name: "Thread context" });
   await expect(nav).toBeVisible();
-  await focus.click();
-  await expect(focus).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Focus view" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Show side panel" }).click();
+  await expect(panel).toBeVisible();
+  await nav.getByRole("button", { name: "Search chats" }).click();
+  await page.getByRole("button", { name: /^Focus view/ }).click();
   await expect(nav).toHaveCount(0);
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeFocused();
   await page.keyboard.press("ControlOrMeta+Alt+f");
-  await expect(focus).toHaveAttribute("aria-pressed", "false");
   await expect(nav).toBeVisible();
+  await expect(panel).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeFocused();
+  await page.getByRole("button", { name: "Show side panel" }).click();
   await page.setViewportSize({ width: 375, height: 812 });
   const toggle = page.getByRole("button", { name: "Show sidebar" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");

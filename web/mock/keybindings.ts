@@ -35,6 +35,7 @@ const frameBuiltIns = (): KeybindingViewRule[] => [
   builtIn("mod+shift+j", "preview.toggle"),
   builtIn("mod+r", "preview.refresh", "previewFocus"),
   builtIn("mod+k", "commandPalette.toggle", "!terminalFocus"),
+  builtIn("mod+alt+f", "focus.toggle", "!previewFocus"),
   builtIn("mod+p", "filePicker.toggle", "!terminalFocus"),
   builtIn("mod+shift+f", "projectSearch.toggle", "!terminalFocus"),
 ];

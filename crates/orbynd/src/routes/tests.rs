@@ -95,6 +95,9 @@ fn test_app(dir: &std::path::Path) -> Router {
     let access = Arc::new(Access::new("token", vec![], None));
     router(AppState {
         core,
+        claude_auth: Arc::new(
+            orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+        ),
         access,
         remote: false,
         ui_dir: None,

@@ -141,7 +141,7 @@ test("a 257 character title is refused on the page, and exactly 256 characters i
   expect(answer.status()).toBe(200);
   expect(answer.request().postDataJSON()).toEqual({ tracker: "github", scope: "o/r", key: "7", title: limit });
   expect(updates()).toBe(1);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(limit);
+  await expect(page.getByRole("region", { name: "Issue details" }).getByRole("heading", { level: 1 })).toHaveText(limit);
   expect(stored(7)?.title).toBe(limit);
   expect(patches()).toBe(1);
 });

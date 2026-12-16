@@ -1,3 +1,5 @@
+import "./styles/activityReports.css";
+import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
@@ -145,23 +147,29 @@ function OwnActivityDataWrapper(
   return <CrewActivityContent {...props} activityData={activityData} />;
 }
 
+function EvidenceButton({ bot }: { bot: ActivityBot }) {
+  return (
+    <Button small tone="quiet" aria-label={`Open evidence for ${bot.name}`} onClick={() => {
+      useBotSessionFocus.getState().focus({
+        id: bot.id, role: bot.botRole, name: bot.name, label: bot.name, threadId: bot.threadId,
+        parentThreadId: bot.threadId, workerThreadId: bot.workerThreadId,
+      });
+      navigate({ name: "thread", id: bot.threadId });
+    }}>Open evidence</Button>
+  );
+}
+
 function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null }) {
   return (
     <div className="ch-assignment-bots">
       {bots.map((bot) => (
         <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
           <BotFace role={bot.botRole} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
-          <span>
+          <span className="ch-report-copy">
             <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
-            {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{bot.summary}</span> : null}
+            {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{usageLimitCopy(bot.summary) ?? bot.summary}</span> : null}
           </span>
-          <Button small tone="quiet" aria-label={`Open evidence for ${bot.name}`} onClick={() => {
-            useBotSessionFocus.getState().focus({
-              id: bot.id, role: bot.botRole, name: bot.name, label: bot.name, threadId: bot.threadId,
-              parentThreadId: bot.threadId, workerThreadId: bot.workerThreadId,
-            });
-            navigate({ name: "thread", id: bot.threadId });
-          }}>Open evidence</Button>
+          <EvidenceButton bot={bot} />
         </div>
       ))}
     </div>
@@ -330,6 +338,9 @@ function CrewActivityContent({
           {visibleItems.map((item) => {
             const op = item.taskId ? ops[item.taskId] : undefined;
             const busy = op?.phase === "busy";
+            const single = item.bots?.length === 1 ? item.bots[0] : undefined;
+            const summary = single?.summary;
+            const quota = item.errorMessage && usageLimitCopy(item.errorMessage);
             const canOpen = Boolean(item.threadId || item.taskId);
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
@@ -354,22 +365,25 @@ function CrewActivityContent({
                     <span className="ch-status-pill" data-tone={item.plainStatus}>{item.statusLabel}</span>
                   </div>
                   <span className="ch-pv-meta">{item.meta}</span>
-                  {item.bots?.length ? <BotReports bots={item.bots} error={item.errorMessage} /> : null}
+                  {!single && item.bots?.length ? <BotReports bots={item.bots} error={item.errorMessage} /> : null}
+                  {summary && summary !== item.errorMessage && summary !== item.statusLabel && summary !== item.meta
+                    ? <span className="ch-bot-result">{usageLimitCopy(summary) ?? summary}</span> : null}
                   {item.errorMessage ? (
                     <div className="ch-pv-error" role="alert">
-                      <span>{item.errorMessage}</span>
+                      <span>{quota ?? item.errorMessage}</span>
                       <a className="ch-fix-link" href={setupHref}>
-                        {item.role === "review" && /Reviewer model/i.test(item.errorMessage) ? "Fix Reviewer model" : "Team setup"}
+                        {quota ? "Change model" : item.role === "review" && /Reviewer model/i.test(item.errorMessage) ? "Fix Reviewer model" : "Team setup"}
                       </a>
                     </div>
                   ) : null}
                   {op?.phase === "failed" ? <p className="ch-error" role="alert">{op.message}</p> : null}
                 </div>
                 <div className="ch-pv-actions">
+                  {single && <EvidenceButton bot={single} />}
                   <RunDiagramAction item={item} projectId={project?.trusted && !remote && flowCrews.status === "ready"
                     && flowCrews.data.some((crew) => crew.id === item.flowCrewId)
                     ? project.id : undefined} />
-                  {item.threadId ? (
+                  {item.threadId && !single ? (
                     <Button tone="quiet" small onClick={() => navigate({ name: "thread", id: item.threadId! })}>Open thread</Button>
                   ) : null}
                   {item.taskId ? (

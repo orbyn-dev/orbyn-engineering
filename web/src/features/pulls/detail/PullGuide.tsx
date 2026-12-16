@@ -10,6 +10,7 @@ import { Button } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Markdown } from "../../content";
 import { pullsIn } from "../api";
+import { reviewChatChoice } from "./sections/reviewChatChoice";
 import { repoPart, usePullRepo } from "./pullRepo";
 
 /** The guide names a commit, and the pull request has moved past it. */
@@ -50,12 +51,10 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
     }
   };
   const ask = async (stop: number) => {
-    if (!engine) {
-      pushToast("Install an engine first.");
-      return;
-    }
     try {
-      const asked = await api.askAboutStop(projectId, number, engine, stop);
+      const choice = await reviewChatChoice(projectId, engines, pushToast);
+      if (!choice) return;
+      const asked = await api.askAboutStop(projectId, number, choice.engine, stop);
       setDraft(asked.thread.id, asked.draft);
       await refreshAll();
       navigate({ name: "thread", id: asked.thread.id });

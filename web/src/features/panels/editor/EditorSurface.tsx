@@ -21,6 +21,7 @@ export function EditorSurface({
   text: raw,
   eolLabel,
   standing,
+  onOpenInCode,
   banner,
   reveal = null,
   comments,
@@ -34,6 +35,8 @@ export function EditorSurface({
   /** The file's line ending, when `text` has already had its breaks made line feeds. */
   eolLabel?: string;
   standing: Standing;
+  /** A standalone preview gets its file title from the tab and its lock reason from the banner. */
+  onOpenInCode?(line: number, column: number): void;
   banner?: ReactNode;
   /** A line a link named: the cursor goes there once, when the file opens. */
   reveal?: number | null;
@@ -154,7 +157,9 @@ export function EditorSurface({
             <ChevronRight size={12} aria-hidden />
           </span>
         ))}
-        <b title={path}>{name}</b>
+        {onOpenInCode ? (
+          <Button small onClick={() => onOpenInCode(position.line, position.col)}>Open in Code</Button>
+        ) : <b title={path}>{name}</b>}
         <span className="ed-sp" />
         <IconButton label={`Find ${formatShortcut("mod+f")}`} pressed={bar === "find"} onClick={() => (bar === "find" ? closeBar() : open("find"))}>
           <Search size={14} aria-hidden />
@@ -267,10 +272,10 @@ export function EditorSurface({
         <span className="ed-meta">
           {language.label} · UTF-8 · {eolLabel ?? rawEnding} · {indentOf(text)}
         </span>
-        <span className="ed-end" data-standing={standing}>
+        {onOpenInCode ? null : <span className="ed-end" data-standing={standing}>
           {standing === "read-only" ? <Lock size={12} aria-hidden /> : null}
           {standing === "saved" ? "Saved" : standing === "unsaved" ? "Unsaved" : "Read-only"}
-        </span>
+        </span>}
       </div>
     </div>
   );

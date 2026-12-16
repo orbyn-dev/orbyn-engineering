@@ -4,7 +4,11 @@ import type { Thread } from "../../../api/types";
 import { useExplorer } from "./store";
 
 /** The part of a thread that says which worktree it runs in. */
-type ThreadRef = Pick<Thread, "id" | "project_id">;
+type ThreadRef = Pick<Thread, "id" | "project_id" | "lifecycle">;
+
+// The explorer only lists active threads. Keep the saved branch while archived
+// and resume the scoped lookup as soon as this conversation is restored.
+const activeThreadId = (thread?: ThreadRef) => thread?.lifecycle?.archived_at ? "" : thread?.id ?? "";
 
 /** The most worktrees one branch stream follows, as many as the explorer's own lease. */
 const MOST = 32;
@@ -37,7 +41,7 @@ export function useBranchWatch(): void {
  */
 export function useThreadBranch(thread: ThreadRef | undefined): string | null {
   const projectId = thread?.project_id ?? "";
-  const threadId = thread?.id ?? "";
+  const threadId = activeThreadId(thread);
   const loaded = useExplorer((state) => state.worktrees[projectId] !== undefined);
   useEffect(() => {
     if (!loaded && threadId) void useExplorer.getState().loadWorktrees(projectId, { thread: threadId, quiet: true });
@@ -55,7 +59,7 @@ export function useThreadBranch(thread: ThreadRef | undefined): string | null {
  */
 function useCheckoutPrint(thread: ThreadRef | undefined): string | null {
   const projectId = thread?.project_id ?? "";
-  const threadId = thread?.id ?? "";
+  const threadId = activeThreadId(thread);
   return useExplorer((state) => {
     const found = state.worktrees[projectId]?.data?.worktrees.find((worktree) => worktree.threads.some((one) => one.id === threadId));
     return found ? JSON.stringify([found.branch, found.detached, found.head]) : null;
