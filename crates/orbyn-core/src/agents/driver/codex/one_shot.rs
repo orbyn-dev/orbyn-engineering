@@ -56,7 +56,9 @@ async fn run(
         }
         None => Vec::new(),
     };
-    let args = exec_args(&sh_args, model, disable_mcp);
+    let endpoint_args = codex_endpoint_args(driver.base_url.as_deref());
+    let mut args = exec_args(&sh_args, model, disable_mcp);
+    args.extend(endpoint_args.iter().map(String::as_str));
     let dir = ProbeDir::new()?;
     let env_home = driver
         .shadow_home
@@ -202,19 +204,28 @@ impl super::CodexDriver {
         }
     }
 
-    /// The connection's spawn environment for a Codex process: plain settings always, bound
-    /// keychain secrets only while unconfined, and the declared server URL as the only
-    /// endpoint when the connection sets one. Never logged.
+    /// The connection's spawn environment for a Codex process: plain settings always and bound
+    /// keychain secrets only while unconfined. The declared server URL is never an environment
+    /// variable here (Codex does not honor `OPENAI_BASE_URL`); it reaches the process as the
+    /// `-c openai_base_url=...` launch configuration instead. Never logged.
     pub(super) fn instance_spawn_env(&self, confined: bool) -> Vec<(String, String)> {
         let mut env = self.launch_env.clone();
         if !confined {
             env.extend(self.launch_secrets.iter().cloned());
         }
-        if let Some(url) = self.base_url.as_deref() {
-            env.push(("OPENAI_BASE_URL".into(), url.to_owned()));
-        }
         env
     }
+}
+
+/// Codex's own endpoint override for the built-in OpenAI provider: `-c openai_base_url="<url>"`.
+/// Codex ignores `OPENAI_BASE_URL` in the environment, so the declared connection endpoint is
+/// handed over as launch configuration and never as a plain environment variable.
+pub(super) fn codex_endpoint_args(base_url: Option<&str>) -> Vec<String> {
+    let Some(url) = base_url.map(str::trim).filter(|url| !url.is_empty()) else {
+        return Vec::new();
+    };
+    let quoted = serde_json::to_string(url).unwrap_or_else(|_| format!("\"{url}\""));
+    vec!["-c".to_owned(), format!("openai_base_url={quoted}")]
 }
 
 #[cfg(test)]
@@ -251,5 +262,18 @@ mod tests {
         let driver = CodexDriver::new("codex".into(), "workspace-write".into());
         assert!(driver.supports_one_shot());
         assert!(driver.supports_writing());
+    }
+
+    #[test]
+    fn the_declared_endpoint_is_a_codex_config_override_not_an_environment_variable() {
+        assert!(codex_endpoint_args(None).is_empty());
+        assert!(codex_endpoint_args(Some("   ")).is_empty());
+        assert_eq!(
+            codex_endpoint_args(Some("https://codex.example/v1")),
+            vec![
+                "-c".to_owned(),
+                "openai_base_url=\"https://codex.example/v1\"".to_owned(),
+            ]
+        );
     }
 }

@@ -25,6 +25,7 @@ import { connectServerStream, probeExternalServer } from "./external.mjs";
 import { readUsageLimits } from "./limits.mjs";
 import { buildSessionPermissions, listCommands, listSkills, registerSessionMcp, removeSessionMcp } from "./mcpSkills.mjs";
 import { runOneShot } from "./textGen.mjs";
+import { resolveModelRef } from "./variants.mjs";
 
 export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WAKE_GRACE_MS, maxHoldMs = MAX_HOLD_MS, fetchImpl = globalThis.fetch }) {
   return {
@@ -239,6 +240,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
               const server = await serverFor(confinement, options, cwd);
               server.busy++;
               let engineSessionId;
+              let model;
               let mcpRegistered = [];
               try {
                 const mcpInput = options.mcpServers ?? (typeof options.mcpUrl === "string" && options.mcpUrl.trim().length > 0
@@ -259,17 +261,23 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
                 if (request.operation === "resume") {
                   engineSessionId = request.engineSessionId;
                   await server.client.session.get({ sessionID: engineSessionId });
+                  model = await resolveModelRef(server, options, cwd);
                 } else if (request.operation === "fork") {
                   engineSessionId = await forkEngineSession(server, request.engineSessionId, options.before, permissions);
+                  model = await resolveModelRef(server, options, cwd);
                 } else {
+                  model = await resolveModelRef(server, options, cwd);
                   const info = await server.client.session.create({
                     location: { directory: cwd },
                     permissions,
-                    ...(options.model ? { model: options.model } : {}),
+                    ...(model ? { model } : {}),
                     ...(options.agent ? { agent: options.agent } : {}),
                     ...(options.title ? { title: options.title } : {}),
                   });
                   engineSessionId = info.id;
+                }
+                if (request.operation !== "create" && model && typeof server.client.session.switchModel === "function") {
+                  await server.client.session.switchModel({ sessionID: engineSessionId, model });
                 }
               } catch (cause) {
                 if (mcpRegistered.length > 0) await removeSessionMcp(server.client, mcpRegistered, ctx);
