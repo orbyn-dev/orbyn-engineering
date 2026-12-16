@@ -22,6 +22,9 @@ pub async fn verify_gates(
 ) -> Result<Vec<GateReceipt>> {
     core.counterexample_access(project)?;
     profile.validate()?;
+    // One independent verification pass per comparison at a time; a concurrent caller waits and
+    // then observes either the stored receipts or a clean failure, never a half-written batch.
+    let _guard = core.crew.counterexamples.lock_gate_verify().await;
     let binding = core
         .store
         .counterexample_reality_binding(project, comparison)?;
@@ -31,6 +34,28 @@ pub async fn verify_gates(
     if run.status != orbyn_contracts::RealityRunStatus::Proposed {
         return Err(CoreError::Stale(
             "The Reality run is no longer proposed; gates cannot be attached.".into(),
+        ));
+    }
+    // Refuse a profile that cannot satisfy the run's declared required criteria before running
+    // anything, so a missing optional gate does not leave a bound comparison half-verified.
+    let criteria = &run.criteria;
+    if criteria.require_offline_compatible && profile.offline.is_none() {
+        return Err(CoreError::Invalid(
+            "The Reality criteria require an offline gate command in the profile.".into(),
+        ));
+    }
+    if criteria.require_accessibility_passed && profile.accessibility.is_none() {
+        return Err(CoreError::Invalid(
+            "The Reality criteria require an accessibility gate command in the profile.".into(),
+        ));
+    }
+    if (criteria.max_latency_p95_ms.is_some()
+        || criteria.max_memory_peak_mb.is_some()
+        || criteria.primary_metric.is_some())
+        && profile.metrics.is_none()
+    {
+        return Err(CoreError::Invalid(
+            "The Reality criteria require measured numeric metrics; configure a metrics gate command.".into(),
         ));
     }
     let existing = core
@@ -148,7 +173,6 @@ pub async fn verify_gates(
                 created_at: now(),
             };
             receipt.digest = gate_receipt_digest(&receipt);
-            core.store.counterexample_record_gate_receipt(&receipt)?;
             receipts.push(receipt);
         }
         Ok::<(), CoreError>(())
@@ -156,6 +180,8 @@ pub async fn verify_gates(
     .await;
     let _ = std::fs::remove_dir_all(&temp_root);
     outcome?;
+    // One transaction for the whole batch: a failure or interruption stores no partial evidence.
+    core.store.counterexample_record_gate_receipts(&receipts)?;
     Ok(receipts)
 }
 

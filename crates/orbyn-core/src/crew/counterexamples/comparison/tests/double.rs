@@ -193,8 +193,7 @@ impl VariantRunner {
                 tree = fake_object_id(&format!("tree:{commit}"));
             }
             Mode::ShiftingTree if slot == "a" && call > 1 => {
-                commit = SHIFTED_A_COMMIT.to_owned();
-                tree = fake_object_id(&format!("tree:{commit}"));
+                tree = fake_object_id("tree:shifted-a");
             }
             Mode::DuplicateTree if slot == "combined" => {
                 commit = A_COMMIT.to_owned();

@@ -68,7 +68,7 @@ pub(crate) async fn is_ancestor(root: &Path, ancestor: &str, descendant: &str) -
 
 /// Verifies the physical workspace is a clean checkout at exactly `commit`/`tree`.
 pub(crate) async fn workspace_state(root: &Path) -> Result<(String, String, bool)> {
-    let canonical = std::fs::canonicalize(root)
+    let canonical = crate::util::canonicalize(root)
         .map_err(|_| stale("A bound candidate workspace no longer exists."))?;
     if !canonical.is_dir() {
         return Err(stale("A bound candidate workspace is not a directory."));
@@ -91,7 +91,7 @@ pub(crate) fn canonical_workspace(raw: &str) -> Result<String> {
     {
         return Err(stale("A candidate workspace identity is malformed."));
     }
-    let canonical = std::fs::canonicalize(trimmed)
+    let canonical = crate::util::canonicalize(Path::new(trimmed))
         .map_err(|_| stale("A candidate workspace does not resolve to a physical directory."))?;
     if !canonical.is_dir() {
         return Err(stale("A candidate workspace is not a directory."));
@@ -160,16 +160,20 @@ pub(crate) fn version_attempts(
     repeats: u32,
     failures: u32,
 ) -> Result<(u32, u32, u32)> {
-    if repeats != 3 {
+    // A comparison version performs one initial observation plus fresh repeats. `repeats` is the
+    // total observation count; Reality's contract calls the fresh repeats `repeats` and the
+    // total `attempts`, requiring at least three fresh repeats and attempts = repeats + 1.
+    if repeats < 4 {
         return Err(stale(
-            "A comparison version did not run exactly three fresh repeats.",
+            "A comparison version needs one initial observation and at least three fresh repeats.",
         ));
     }
-    let attempts = repeats + 1;
+    let attempts = repeats;
+    let fresh = repeats - 1;
     match status {
-        ComparisonVersionStatus::Pass if failures == 0 => Ok((attempts, repeats, 0)),
+        ComparisonVersionStatus::Pass if failures == 0 => Ok((attempts, fresh, 0)),
         ComparisonVersionStatus::ConfirmedFailure if failures == repeats => {
-            Ok((attempts, repeats, attempts))
+            Ok((attempts, fresh, attempts))
         }
         _ => Err(stale(
             "A comparison version is unconfirmed, unstable or incomplete and cannot be imported.",

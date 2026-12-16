@@ -58,11 +58,13 @@ fn legacy_counterexample_128_ledger_moves_to_132_and_tables_survive() {
             "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
         )
         .unwrap();
-        // Build a pre-30 database, then apply the Counterexamples schema exactly as the old
-        // branch did under ledger version 128 — no foreign stack is present.
+        // Build a valid 1..127 database, then apply the Counterexamples schema exactly as the
+        // old branch did under ledger version 128 — no foreign stack is present. Applying all
+        // 1..127 keeps the plan-preview window (119–126) recorded and aligned on an integrated
+        // base; 128–131 are then applied by the reopen, as they would be after a merge.
         for (version, sql) in migrations::MIGRATIONS
             .iter()
-            .filter(|(version, _)| *version <= 29)
+            .filter(|(version, _)| *version <= 127)
         {
             conn.execute_batch(sql).unwrap();
             conn.execute(
@@ -216,6 +218,55 @@ fn foreign_usage_128_without_132_is_not_stolen_and_132_133_apply() {
     );
     assert!(versions.contains(&132), "Counterexamples records 132");
     assert!(versions.contains(&133), "Counterexamples records 133");
+    assert!(has_table(&reopened.reader(), "usage_requests"));
+    for table in COUNTEREXAMPLE_TABLES {
+        assert!(has_table(&reopened.reader(), table));
+    }
+}
+
+#[test]
+fn usage_128_without_next_gen_markers_is_not_stolen_on_an_integrated_base() {
+    // A valid 1..127 database carrying the PR #3501 usage table at 128 (no Next-Gen marker)
+    // plus Counterexamples tables. Reconcile must leave 128 alone because usage_requests owns it,
+    // then apply Counterexamples 132–133 and any Next-Gen migrations the base provides.
+    let dir = TempDir::new();
+    let path = dir.path().join("usage-no-nextgen.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+        )
+        .unwrap();
+        for (version, sql) in migrations::MIGRATIONS
+            .iter()
+            .filter(|(version, _)| *version <= 127)
+        {
+            conn.execute_batch(sql).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'legacy')",
+                [version],
+            )
+            .unwrap();
+        }
+        let counterexample_sql = migrations::MIGRATIONS
+            .iter()
+            .find(|(version, _)| *version == 132)
+            .expect("the Counterexamples schema")
+            .1;
+        conn.execute_batch(counterexample_sql).unwrap();
+        conn.execute("CREATE TABLE usage_requests (id TEXT PRIMARY KEY)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (128, 'usage-stack')",
+            [],
+        )
+        .unwrap();
+        assert!(!has_table(&conn, "crew_worker_checkpoints"));
+    }
+    let reopened = Store::open(&path, "epoch-a").unwrap();
+    let versions = recorded_versions(&reopened);
+    assert!(versions.contains(&128), "the usage 128 row stays");
+    assert!(versions.contains(&132) && versions.contains(&133));
     assert!(has_table(&reopened.reader(), "usage_requests"));
     for table in COUNTEREXAMPLE_TABLES {
         assert!(has_table(&reopened.reader(), table));

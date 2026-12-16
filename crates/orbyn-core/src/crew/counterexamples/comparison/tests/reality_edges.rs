@@ -297,3 +297,139 @@ async fn concurrent_imports_are_atomic_and_evaluate_candidates_once() {
         2
     );
 }
+
+#[tokio::test]
+async fn a_measured_candidate_failure_imports_as_failed_and_the_other_candidate_wins() {
+    let fixture = build_fixture(RealityEvaluationCriteria::default(), 900, true);
+    let view = run_comparison(&fixture, Mode::Policy).await;
+    assert!(matches!(
+        view.comparison.classification,
+        Some(
+            ComparisonClassification::InvestigateA
+                | ComparisonClassification::InvestigateB
+                | ComparisonClassification::InvestigateBoth
+        )
+    ));
+    let binding = import_ready(&fixture, &view).await;
+    assert_eq!(binding.state, orbyn_store::RealityBindingState::Ready);
+    let run = fixture
+        .core
+        .import_counterexample_measurements(&fixture.project, &fixture.run.id, &view.comparison.id)
+        .await
+        .unwrap();
+    assert_eq!(run.status, RealityRunStatus::Compared);
+    let a = reality_candidate(&fixture.run, "reality/candidate-a");
+    let b = reality_candidate(&fixture.run, "reality/candidate-b");
+    let imported_a = run.candidates.iter().find(|c| c.id == a.id).unwrap();
+    let imported_b = run.candidates.iter().find(|c| c.id == b.id).unwrap();
+    assert_eq!(
+        imported_a.status,
+        orbyn_contracts::RealityCandidateStatus::Passed
+    );
+    assert!(imported_a.functional_passed);
+    assert_eq!(
+        imported_b.status,
+        orbyn_contracts::RealityCandidateStatus::Failed
+    );
+    assert!(!imported_b.functional_passed);
+    assert_eq!(run.winning_candidate_id.as_deref(), Some(a.id.as_str()));
+    assert!(!run.trade_off_summary.is_empty());
+}
+
+#[tokio::test]
+async fn criteria_requiring_an_unconfigured_gate_are_refused_before_any_receipt() {
+    let criteria = RealityEvaluationCriteria {
+        require_offline_compatible: true,
+        ..RealityEvaluationCriteria::default()
+    };
+    let fixture = build_fixture(criteria, 900, true);
+    let view = run_comparison(&fixture, Mode::TwoValidFixes).await;
+    let _ = bind(&fixture, &view).await;
+    let refused = fixture
+        .core
+        .crew_counterexample_verify_gates(&fixture.project, &view.comparison.id, &passing_profile())
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, CoreError::Invalid(_)), "{refused:?}");
+    assert!(
+        fixture
+            .core
+            .store
+            .counterexample_gate_receipts(&fixture.project, &view.comparison.id)
+            .unwrap()
+            .is_empty()
+    );
+    let refused = fixture
+        .core
+        .crew_counterexample_prepare_reality_import(&fixture.project, &view.comparison.id)
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, CoreError::Stale(_)), "{refused:?}");
+    assert_no_candidate_evaluations(&fixture);
+}
+
+#[tokio::test]
+async fn a_reverse_merge_is_refused_as_the_wrong_frozen_merge_order() {
+    let fixture = build_fixture(RealityEvaluationCriteria::default(), 900, true);
+    git(
+        &fixture.repo,
+        &[
+            "checkout",
+            "-q",
+            "-b",
+            "reverse-combined",
+            "reality/candidate-b",
+        ],
+    );
+    git(
+        &fixture.repo,
+        &[
+            "merge",
+            "--no-ff",
+            "-m",
+            "reverse merge B then A",
+            "reality/candidate-a",
+        ],
+    );
+    let reverse = git(&fixture.repo, &["rev-parse", "HEAD"]);
+    let reverse_tree = git(
+        &fixture.repo,
+        &["rev-parse", &format!("{reverse}^{{tree}}")],
+    );
+    let reverse_wt = fixture._dir.path().join("wt-reverse");
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &reverse_wt.to_string_lossy(),
+            &reverse,
+        ],
+    );
+    git(&fixture.repo, &["checkout", "-q", "main"]);
+    let mut trees = real_trees(&fixture);
+    trees.combined = RealTree {
+        commit: reverse,
+        tree: reverse_tree,
+        workspace: canonical(&reverse_wt),
+    };
+    let view = run_comparison_with_trees(&fixture, Mode::TwoValidFixes, trees).await;
+    assert_eq!(view.comparison.state, ComparisonState::AwaitingDecision);
+    let refused = fixture
+        .core
+        .crew_counterexample_bind_reality(
+            &fixture.project,
+            &fixture.run.id,
+            &view.comparison.id,
+            candidate_map(&fixture),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&refused, CoreError::Stale(reason) if reason.contains("merge of A then B")),
+        "{refused:?}"
+    );
+    assert_no_candidate_evaluations(&fixture);
+}

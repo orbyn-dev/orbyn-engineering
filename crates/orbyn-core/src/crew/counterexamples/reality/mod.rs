@@ -10,7 +10,7 @@
 //! by a person, keyed to the same commit and tree. A missing mandatory receipt blocks import; a
 //! recorded failing gate remains a failing candidate.
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use orbyn_contracts::{ComparisonVariant, CrewRealityRun, RealityRunStatus, ScenarioStatus};
 use orbyn_store::{
@@ -170,6 +170,12 @@ impl Core {
                 "The observed base tree does not match the Reality run's frozen base.",
             ));
         }
+        let base_state = workspace_state(Path::new(&base_workspace)).await?;
+        if base_state.0 != base_commit || base_state.1 != base_tree || !base_state.2 {
+            return Err(stale(
+                "The base workspace is not the clean frozen base tree.",
+            ));
+        }
         let mut workspaces = HashSet::from([base_workspace.clone()]);
         let mut mapping = Vec::with_capacity(2);
         let mut commits = HashSet::new();
@@ -235,6 +241,16 @@ impl Core {
                     reality_candidate.id
                 )));
             }
+            let workspace_now = workspace_state(Path::new(&workspace)).await?;
+            if workspace_now.0 != branch_commit
+                || workspace_now.1 != candidate_tree
+                || !workspace_now.2
+            {
+                return Err(stale(format!(
+                    "Candidate {} is not clean at its frozen tree in the bound workspace.",
+                    reality_candidate.id
+                )));
+            }
             let declared_worktree_path = match reality_candidate.worktree_path.as_deref() {
                 Some(declared) => {
                     let canonical = canonical_workspace(declared)?;
@@ -285,6 +301,12 @@ impl Core {
         {
             return Err(stale(
                 "The observed combined tree or workspace is not distinct and clean.",
+            ));
+        }
+        let combined_now = workspace_state(Path::new(&combined_workspace)).await?;
+        if combined_now.0 != combined_commit || combined_now.1 != combined_tree || !combined_now.2 {
+            return Err(stale(
+                "The combined workspace is not the clean observed combined tree.",
             ));
         }
         if resolve_commit(&root, &combined_commit).await? != combined_commit

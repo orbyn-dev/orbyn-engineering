@@ -261,6 +261,30 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
         .unwrap();
     assert_eq!(binding.identity.merge_order, "a_then_b");
     assert_eq!(binding.identity.base_commit, base_commit);
+    // The recorded merge commit is the real A-then-B merge; the combined commit is the
+    // resolution commit on top of it, so the two identities differ and the order is asserted.
+    assert_ne!(
+        binding.identity.merge_commit,
+        binding.identity.combined_commit
+    );
+    let merge_row = git(
+        &project_path,
+        &[
+            "rev-list",
+            "--parents",
+            "-n",
+            "1",
+            &binding.identity.merge_commit,
+        ],
+    );
+    let mut parts = merge_row.split_whitespace();
+    assert_eq!(parts.next(), Some(binding.identity.merge_commit.as_str()));
+    assert_eq!(parts.next(), Some(a_commit.as_str()));
+    assert_eq!(parts.next(), Some(b_commit.as_str()));
+    assert_eq!(
+        git(&project_path, &["rev-parse", "refs/heads/main"]),
+        base_commit
+    );
     // Independent gates: real tests in each candidate worktree, real migration-path diff, real
     // security diff scan. These are separate commands, not browser observations.
     let gate_command =
@@ -359,6 +383,7 @@ async fn real_four_tree_comparison_imports_through_the_trusted_source() {
     let evidence_path = evidence_dir.join("e2e.json");
     let evidence = serde_json::json!({
         "capturedAt": crate::util::now(),
+        "testedCommit": std::env::var("ORBYN_COUNTEREXAMPLES_REAL_HEAD").ok(),
         "variants": variants,
         "comparisonId": comparison.id,
         "comparisonDigest": comparison.digest,

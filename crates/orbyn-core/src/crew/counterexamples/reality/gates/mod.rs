@@ -8,6 +8,7 @@
 //! SHA-256/size. The pass is independent of the runner and of the repair owner's claims.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use orbyn_store::{GateCommandReceipt, RealityCandidateBinding};
@@ -21,7 +22,7 @@ use crate::util::sha256_hex;
 pub const GATE_VERIFIER: &str = "core:counterexamples-gates-v1";
 const MAX_ARG_CHARS: usize = 1_024;
 const MAX_ARGS: usize = 64;
-const MAX_OUTPUT_CAP: usize = 16 * 1024 * 1024;
+const MAX_GATE_STREAM: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -136,6 +137,30 @@ fn validate_common(
             "{field}.program is not executable."
         )));
     }
+    // The verifier never uses a shell. Reject interpreters that would turn arguments back into
+    // shell words; call the real program directly instead.
+    let base = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    if matches!(
+        base.as_str(),
+        "sh" | "bash"
+            | "zsh"
+            | "dash"
+            | "fish"
+            | "cmd"
+            | "cmd.exe"
+            | "powershell"
+            | "pwsh"
+            | "powershell.exe"
+            | "pwsh.exe"
+    ) {
+        return Err(CoreError::Invalid(format!(
+            "{field}.program must be a direct program, not a shell interpreter."
+        )));
+    }
     if args.len() > MAX_ARGS {
         return Err(CoreError::Invalid(format!(
             "{field} accepts at most {MAX_ARGS} arguments."
@@ -224,15 +249,40 @@ impl GateProfile {
     }
 }
 
-fn render(value: &str, values: &Placeholders<'_>) -> String {
-    value
-        .replace("{base}", values.base)
-        .replace("{commit}", values.commit)
-        .replace("{tree}", values.tree)
-        .replace("{workspace}", values.workspace)
-        .replace("{candidate_id}", values.candidate_id)
-        .replace("{comparison_id}", values.comparison_id)
-        .replace("{reality_run_id}", values.reality_run_id)
+fn render(template: &str, values: &Placeholders<'_>) -> String {
+    // Single pass: a value that itself contains braces is inserted literally and never expanded
+    // again (a workspace path or identifier is data, not a template).
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let name = &after[..end];
+        let value = match name {
+            "base" => values.base,
+            "commit" => values.commit,
+            "tree" => values.tree,
+            "workspace" => values.workspace,
+            "candidate_id" => values.candidate_id,
+            "comparison_id" => values.comparison_id,
+            "reality_run_id" => values.reality_run_id,
+            _ => {
+                out.push('{');
+                out.push_str(name);
+                out.push('}');
+                rest = &after[end + 1..];
+                continue;
+            }
+        };
+        out.push_str(value);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn relative_cwd(workspace: &Path, cwd: Option<&str>) -> Result<PathBuf> {
@@ -240,7 +290,7 @@ fn relative_cwd(workspace: &Path, cwd: Option<&str>) -> Result<PathBuf> {
         return Ok(workspace.to_path_buf());
     };
     let joined = workspace.join(relative);
-    let canonical = std::fs::canonicalize(&joined).map_err(|_| {
+    let canonical = crate::util::canonicalize(&joined).map_err(|_| {
         CoreError::Invalid(format!(
             "The gate cwd '{relative}' does not exist in the candidate workspace."
         ))
@@ -272,18 +322,31 @@ async fn run_command(
         .env("HOME", temp_dir)
         .env("TMPDIR", temp_dir)
         .env("CI", "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    let output =
-        tokio::time::timeout(Duration::from_secs(command.timeout_secs), process.output()).await;
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // A ManagedChild owns the whole process tree (process group on Unix, job object on
+    // Windows). Dropping it on timeout or over-cap output stops descendants as well as the
+    // leader, so a test runner cannot keep running or dirty the workspace after the gate ends.
+    let child = crate::host::process::ManagedChild::spawn(process).map_err(|error| {
+        CoreError::Invalid(format!("The {gate} gate command could not start: {error}."))
+    })?;
+    let output = tokio::time::timeout(
+        Duration::from_secs(command.timeout_secs),
+        child.output_capped(MAX_GATE_STREAM, MAX_GATE_STREAM),
+    )
+    .await;
     let duration_ms = started.elapsed().as_millis() as u64;
     let (exit_code, timed_out, stdout, stderr) = match output {
-        Ok(Ok(output)) => (output.status.code(), false, output.stdout, output.stderr),
-        Ok(Err(error)) => {
+        Ok(Ok(capped)) => (capped.status.code(), false, capped.stdout, capped.stderr),
+        Ok(Err(crate::host::process::CappedOutputError::TooLarge)) => {
             return Err(CoreError::Invalid(format!(
-                "The {gate} gate command could not start: {error}."
+                "The {gate} gate produced more output than the verifier allows; its process tree was stopped."
+            )));
+        }
+        Ok(Err(crate::host::process::CappedOutputError::Io(error))) => {
+            return Err(CoreError::Invalid(format!(
+                "The {gate} gate output could not be read: {error}."
             )));
         }
         Err(_) => (None, true, Vec::new(), Vec::new()),
@@ -292,11 +355,6 @@ async fn run_command(
     let mut digest_input = stdout;
     digest_input.extend_from_slice(b"\n---stderr---\n");
     digest_input.extend_from_slice(&stderr);
-    if digest_input.len() > MAX_OUTPUT_CAP {
-        return Err(CoreError::Invalid(format!(
-            "The {gate} gate produced more output than the verifier keeps."
-        )));
-    }
     Ok((
         GateCommandReceipt {
             gate: gate.to_owned(),

@@ -57,6 +57,8 @@ pub(crate) struct CounterexamplesRuntime {
     capabilities: tokio::sync::Mutex<Option<(Instant, Result<RunnerCapabilities, String>)>>,
     /// Serialises one repair dispatch per core so two calls cannot both pass the unlinked check.
     repair_dispatch: tokio::sync::Mutex<()>,
+    /// Serialises independent gate verification for one comparison at a time.
+    gate_verify: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for CounterexamplesRuntime {
@@ -87,6 +89,10 @@ impl CounterexamplesRuntime {
     /// Holds the repair dispatch gate through the finding check, task queueing and task recording.
     pub(crate) async fn lock_repair_dispatch(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.repair_dispatch.lock().await
+    }
+
+    pub(crate) async fn lock_gate_verify(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.gate_verify.lock().await
     }
 
     pub(crate) fn runner(&self) -> Option<Arc<dyn ScenarioRunner>> {

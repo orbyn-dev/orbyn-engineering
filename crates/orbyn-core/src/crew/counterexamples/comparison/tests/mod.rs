@@ -105,7 +105,6 @@ pub(super) const BASE_COMMIT: &str = "1111111111111111111111111111111111111111";
 pub(super) const A_COMMIT: &str = "2222222222222222222222222222222222222222";
 pub(super) const B_COMMIT: &str = "3333333333333333333333333333333333333333";
 pub(super) const COMBINED_COMMIT: &str = "4444444444444444444444444444444444444444";
-pub(super) const SHIFTED_A_COMMIT: &str = "5555555555555555555555555555555555555555";
 pub(super) const UNEXPECTED_COMMIT: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
 pub(super) fn candidate(id: &str, label: &str, path: &str) -> ComparisonCandidate {

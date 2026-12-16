@@ -72,7 +72,7 @@ async fn two_valid_fixes_that_differ_observably_ask_the_question_with_recorded_f
     let a = &record.versions[1];
     assert_eq!(a.label, "Blank while loading");
     assert_eq!(a.candidate_id.as_deref(), Some("bot-a"));
-    assert_eq!(a.repeats, 3);
+    assert_eq!(a.repeats, 4);
     assert_eq!(a.failures, 0);
     assert_eq!(a.timeline.len(), 3);
     assert!(a.timeline[1].loading && a.timeline[1].detail.is_none());
@@ -86,10 +86,10 @@ async fn two_valid_fixes_that_differ_observably_ask_the_question_with_recorded_f
     assert_eq!(record.revision, "runner");
     assert_eq!(record.digest.len(), 64);
     // Every variant was observed with three fresh repeats through variant-aware requests.
-    assert_eq!(runner.calls("base"), 3);
-    assert_eq!(runner.calls("a"), 3);
-    assert_eq!(runner.calls("b"), 3);
-    assert_eq!(runner.calls("combined"), 3);
+    assert_eq!(runner.calls("base"), 4);
+    assert_eq!(runner.calls("a"), 4);
+    assert_eq!(runner.calls("b"), 4);
+    assert_eq!(runner.calls("combined"), 4);
     assert_eq!(runner.calls("plain"), 0);
     assert!(!view.stale);
     assert!(view.can_choose && view.can_accept_both && view.can_defer && view.can_dismiss);
@@ -120,7 +120,7 @@ async fn a_person_question_is_used_and_the_pair_that_ran_is_the_highest_relevant
             label: "Unrelated work".into(),
             paths: vec!["web/src/features/issues/List.tsx".into()],
             behaviors: vec!["issues.identity".into()],
-            revision: None,
+            revision: Some("bot-c-unused".into()),
         },
     ];
     // bot-c shares no behavior or path with the others: only the relevant pair is selected.
@@ -185,11 +185,11 @@ async fn interaction_needs_a_repeatable_combined_only_failure_and_asks_no_questi
     assert_eq!(combined.outcome, ScheduleOutcome::Fail);
     assert_eq!(combined.status, ComparisonVersionStatus::ConfirmedFailure);
     assert_eq!(combined.violation, Some(ViolationKind::BodyMismatch));
-    assert_eq!(combined.failures, 3);
+    assert_eq!(combined.failures, 4);
     assert!(combined.timeline.iter().any(|frame| {
         frame.detail.as_deref() == Some("new") && frame.body.as_deref() == Some("old")
     }));
-    assert_eq!(runner.calls("combined"), 3);
+    assert_eq!(runner.calls("combined"), 4);
 }
 
 #[tokio::test]
@@ -270,7 +270,7 @@ async fn an_unstable_combined_failure_is_inconclusive_not_an_interaction_claim()
         ComparisonVersionStatus::UnconfirmedFailure
     );
     assert_eq!(record.versions[3].failures, 1);
-    assert_eq!(record.versions[3].repeats, 3);
+    assert_eq!(record.versions[3].repeats, 4);
     assert_eq!(
         record.classification,
         Some(ComparisonClassification::Inconclusive)

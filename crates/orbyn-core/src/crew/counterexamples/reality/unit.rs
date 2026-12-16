@@ -4,16 +4,16 @@ use orbyn_contracts::{ComparisonClassification, ComparisonVersionStatus};
 #[test]
 fn version_attempts_maps_only_repeat_consistent_results() {
     assert_eq!(
-        version_attempts(ComparisonVersionStatus::Pass, 3, 0).unwrap(),
+        version_attempts(ComparisonVersionStatus::Pass, 4, 0).unwrap(),
         (4, 3, 0)
     );
     assert_eq!(
-        version_attempts(ComparisonVersionStatus::ConfirmedFailure, 3, 3).unwrap(),
+        version_attempts(ComparisonVersionStatus::ConfirmedFailure, 4, 4).unwrap(),
         (4, 3, 4)
     );
-    assert!(version_attempts(ComparisonVersionStatus::UnconfirmedFailure, 3, 1).is_err());
-    assert!(version_attempts(ComparisonVersionStatus::Inconclusive, 3, 0).is_err());
-    assert!(version_attempts(ComparisonVersionStatus::Pass, 2, 0).is_err());
+    assert!(version_attempts(ComparisonVersionStatus::UnconfirmedFailure, 4, 1).is_err());
+    assert!(version_attempts(ComparisonVersionStatus::Inconclusive, 4, 0).is_err());
+    assert!(version_attempts(ComparisonVersionStatus::Pass, 3, 0).is_err());
 }
 
 #[test]
@@ -95,6 +95,15 @@ fn gate_profile_validates_placeholders_and_cwd() {
     let mut bad = good.clone();
     bad.security.args = vec!["sk-abcdefghijklmnopqrstuvwxyz1234567890".into()];
     assert!(bad.validate().is_err());
+    let mut bad = good.clone();
+    bad.tests.program = "bash".into();
+    assert!(bad.validate().is_err());
+    let mut bad = good.clone();
+    bad.tests.program = "/bin/sh".into();
+    assert!(bad.validate().is_err());
+    let mut json = good.clone();
+    json.tests.args = vec!["run".into(), "{commit}".into(), "{commit}".into()];
+    assert!(json.validate().is_ok());
     let mut bad = good;
     bad.migration.timeout_secs = 0;
     assert!(bad.validate().is_err());
@@ -166,7 +175,7 @@ fn canonical_workspace_requires_a_real_canonical_directory() {
     let dir = crate::testing::TempDir::new();
     let workspace = dir.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
-    let canonical = std::fs::canonicalize(&workspace).unwrap();
+    let canonical = crate::util::canonicalize(&workspace).unwrap();
     assert_eq!(
         canonical_workspace(&canonical.to_string_lossy()).unwrap(),
         canonical.to_string_lossy()

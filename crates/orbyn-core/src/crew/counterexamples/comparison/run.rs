@@ -194,7 +194,9 @@ impl Core {
             let mut repeat_results: Vec<ScheduleResult> = Vec::new();
             let mut first: Option<Observed> = None;
             let mut failure: Option<String> = None;
-            for repeat in 0..super::REPEATS {
+            // One initial observation plus three fresh repeats. `Stability` counts all four
+            // observations; Reality maps them to 4 attempts with 3 fresh repeats.
+            for repeat in 0..=super::REPEATS {
                 let now = Instant::now();
                 if now >= deadline {
                     failure = Some("The comparison exceeded its time limit.".into());
@@ -273,7 +275,8 @@ impl Core {
                 {
                     Some(format!(
                         "The first replay passed, but {} of {} fresh repeats failed.",
-                        stability.failures, stability.repeats
+                        stability.failures,
+                        stability.repeats.saturating_sub(1)
                     ))
                 } else {
                     observed.result.reason.clone()

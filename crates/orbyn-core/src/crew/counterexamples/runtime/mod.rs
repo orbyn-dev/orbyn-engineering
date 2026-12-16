@@ -54,10 +54,13 @@ impl Core {
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         let one_line = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The fixed secret detectors always run; the project's display redactor adds configured
+        // terms. Neither the raw stderr nor an unredacted secret may reach a report or event.
+        let locked = crate::redaction::Redactor::locked().dotted(&one_line);
         let redacted = self
             .display_redactor()
-            .map(|redactor| redactor.dotted(&one_line))
-            .unwrap_or_else(|_| crate::redaction::Redactor::locked().dotted(&one_line));
+            .map(|redactor| redactor.dotted(&locked))
+            .unwrap_or(locked);
         redacted.chars().take(max).collect()
     }
 

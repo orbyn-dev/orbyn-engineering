@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 
 SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 SECRETS = [
@@ -35,6 +36,51 @@ SINKS = [
 URL = re.compile(r"https?://[^\s\"'<>)]+")
 
 
+MAX_DIFF_BYTES = 4 * 1024 * 1024
+DIFF_TIMEOUT_SECS = 30
+
+
+def bounded_diff(base: str, commit: str):
+    """Runs git diff with a hard time and output bound; kills it at either limit."""
+    process = subprocess.Popen(
+        ["git", "diff", "--unified=0", base, commit, "--", "."],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    chunks = []
+    state = {"total": 0, "too_large": False}
+
+    def reader() -> None:
+        while True:
+            chunk = process.stdout.read(65536)
+            if not chunk:
+                return
+            state["total"] += len(chunk)
+            if state["total"] > MAX_DIFF_BYTES:
+                state["too_large"] = True
+                process.kill()
+                return
+            chunks.append(chunk)
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    timed_out = False
+    try:
+        process.wait(timeout=DIFF_TIMEOUT_SECS)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        process.kill()
+        process.wait()
+    thread.join(timeout=5)
+    if state["too_large"]:
+        return None, "the candidate diff exceeds the gate's 4 MiB bound; the diff process was stopped"
+    if timed_out:
+        return None, "the candidate diff exceeded the gate's 30 s time bound; the diff process was stopped"
+    if process.returncode != 0:
+        return None, f"git diff failed (exit {process.returncode})"
+    return b"".join(chunks).decode("utf-8", "replace"), None
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print(json.dumps({"gate": "security", "error": "usage: security_gate.py <base> <commit>"}))
@@ -43,19 +89,15 @@ def main() -> int:
     if not SHA.match(base) or not SHA.match(commit):
         print(json.dumps({"gate": "security", "error": "base and commit must be full object ids"}))
         return 2
-    run = subprocess.run(
-        ["git", "diff", "--unified=0", base, commit, "--", "."],
-        capture_output=True,
-        text=True,
-    )
-    if run.returncode != 0:
-        print(json.dumps({"gate": "security", "error": "git diff failed", "exit": run.returncode}))
+    diff, error = bounded_diff(base, commit)
+    if error is not None:
+        print(json.dumps({"gate": "security", "error": error}))
         return 2
     findings = []
     files = set()
     added = 0
     current = ""
-    for line in run.stdout.splitlines():
+    for line in diff.splitlines():
         if line.startswith("+++ b/"):
             current = line[6:]
             continue

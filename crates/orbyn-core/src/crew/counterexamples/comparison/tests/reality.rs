@@ -49,7 +49,7 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn canonical(path: &Path) -> String {
-    std::fs::canonicalize(path)
+    crate::util::canonicalize(path)
         .unwrap()
         .to_string_lossy()
         .into_owned()
@@ -276,7 +276,15 @@ pub(super) fn passing_profile() -> GateProfile {
 }
 
 pub(super) async fn run_comparison(fixture: &Fixture, mode: Mode) -> CounterexampleComparisonView {
-    let runner = VariantRunner::new(mode).with_real_trees(real_trees(fixture));
+    run_comparison_with_trees(fixture, mode, real_trees(fixture)).await
+}
+
+pub(super) async fn run_comparison_with_trees(
+    fixture: &Fixture,
+    mode: Mode,
+    trees: RealTrees,
+) -> CounterexampleComparisonView {
+    let runner = VariantRunner::new(mode).with_real_trees(trees);
     fixture
         .core
         .set_counterexample_runner_for_test(Some(runner));

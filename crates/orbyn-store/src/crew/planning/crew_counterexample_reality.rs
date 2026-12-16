@@ -273,6 +273,74 @@ fn receipt_record(conn: &Connection, project: &str, comparison: &str) -> Result<
     Ok(out)
 }
 
+/// Validates and inserts one immutable gate receipt inside the caller's transaction.
+fn insert_gate_receipt(tx: &rusqlite::Transaction<'_>, receipt: &GateReceipt) -> Result<()> {
+    let digest = gate_receipt_digest(receipt);
+    if receipt.digest != digest {
+        return Err(CoreError::Invalid(
+            "The gate receipt digest does not match its content.".into(),
+        ));
+    }
+    let record = encode(receipt)?;
+    let project = receipt.project_id.clone();
+    let comparison = receipt.comparison_id.clone();
+    let candidate = receipt.candidate_id.clone();
+    check(tx, &project)?;
+    let binding = binding_record(tx, &project, &comparison)?;
+    if binding.identity.reality_run_id != receipt.reality_run_id {
+        return Err(CoreError::Stale(
+            "The gate receipt names another Reality run.".into(),
+        ));
+    }
+    let entry = binding
+        .identity
+        .mapping
+        .iter()
+        .find(|entry| entry.reality_candidate_id == candidate)
+        .ok_or_else(|| {
+            CoreError::Invalid("The receipt names a candidate outside the binding.".into())
+        })?;
+    if entry.commit != receipt.commit
+        || entry.tree != receipt.tree
+        || entry.workspace != receipt.workspace
+        || entry.comparison_candidate_id != receipt.comparison_candidate_id
+    {
+        return Err(CoreError::Stale(
+            "The gate receipt does not match the bound candidate commit, tree or workspace.".into(),
+        ));
+    }
+    let existing: Option<(String, String)> = tx
+        .query_row(
+            "SELECT digest, record FROM crew_counterexample_gate_receipts
+             WHERE project_id=?1 AND comparison_id=?2 AND candidate_id=?3",
+            params![project, comparison, candidate],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((old_digest, old_record)) = existing {
+        if old_digest == digest && old_record == record {
+            return Ok(());
+        }
+        return Err(CoreError::Stale(
+            "A different gate receipt already exists for this candidate; bind a fresh comparison to re-verify.".into(),
+        ));
+    }
+    tx.execute(
+        "INSERT INTO crew_counterexample_gate_receipts
+         (project_id, comparison_id, candidate_id, digest, record, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            project,
+            comparison,
+            candidate,
+            digest,
+            record,
+            receipt.created_at
+        ],
+    )?;
+    audit(tx, &project, "reality.gates", &comparison)
+}
+
 impl Store {
     /// Reads and authenticates one binding (identity digest, state and evidence digest).
     pub fn counterexample_reality_binding(
@@ -425,64 +493,29 @@ impl Store {
     /// Stores one independent verifier receipt at the exact candidate commit/tree/workspace.
     /// Re-recording the identical receipt is harmless; a conflicting one is refused.
     pub fn counterexample_record_gate_receipt(&self, receipt: &GateReceipt) -> Result<()> {
-        let digest = gate_receipt_digest(receipt);
-        if receipt.digest != digest {
+        self.commit(|tx, _| insert_gate_receipt(tx, receipt))
+    }
+
+    /// Records a complete verifier batch in one transaction: either every mapped candidate's
+    /// receipt is stored or none is. A failed or interrupted gate pass leaves no partial evidence.
+    pub fn counterexample_record_gate_receipts(&self, receipts: &[GateReceipt]) -> Result<()> {
+        let Some(first) = receipts.first() else {
+            return Ok(());
+        };
+        if receipts.iter().any(|receipt| {
+            receipt.project_id != first.project_id || receipt.comparison_id != first.comparison_id
+        }) {
             return Err(CoreError::Invalid(
-                "The gate receipt digest does not match its content.".into(),
+                "A gate receipt batch must belong to one project and comparison.".into(),
             ));
         }
-        let record = encode(receipt)?;
-        let project = receipt.project_id.clone();
-        let comparison = receipt.comparison_id.clone();
-        let candidate = receipt.candidate_id.clone();
+        let project = first.project_id.clone();
         self.commit(|tx, _| {
             check(tx, &project)?;
-            let binding = binding_record(tx, &project, &comparison)?;
-            if binding.identity.reality_run_id != receipt.reality_run_id {
-                return Err(CoreError::Stale(
-                    "The gate receipt names another Reality run.".into(),
-                ));
+            for receipt in receipts {
+                insert_gate_receipt(tx, receipt)?;
             }
-            let entry = binding
-                .identity
-                .mapping
-                .iter()
-                .find(|entry| entry.reality_candidate_id == candidate)
-                .ok_or_else(|| {
-                    CoreError::Invalid("The receipt names a candidate outside the binding.".into())
-                })?;
-            if entry.commit != receipt.commit
-                || entry.tree != receipt.tree
-                || entry.workspace != receipt.workspace
-                || entry.comparison_candidate_id != receipt.comparison_candidate_id
-            {
-                return Err(CoreError::Stale(
-                    "The gate receipt does not match the bound candidate commit, tree or workspace.".into(),
-                ));
-            }
-            let existing: Option<(String, String)> = tx
-                .query_row(
-                    "SELECT digest, record FROM crew_counterexample_gate_receipts
-                     WHERE project_id=?1 AND comparison_id=?2 AND candidate_id=?3",
-                    params![project, comparison, candidate],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            if let Some((old_digest, old_record)) = existing {
-                if old_digest == digest && old_record == record {
-                    return Ok(());
-                }
-                return Err(CoreError::Stale(
-                    "A different gate receipt already exists for this candidate; bind a fresh comparison to re-verify.".into(),
-                ));
-            }
-            tx.execute(
-                "INSERT INTO crew_counterexample_gate_receipts
-                 (project_id, comparison_id, candidate_id, digest, record, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![project, comparison, candidate, digest, record, receipt.created_at],
-            )?;
-            audit(tx, &project, "reality.gates", &comparison)
+            Ok(())
         })
     }
 
