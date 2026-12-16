@@ -4207,6 +4207,32 @@ selected (Chief) thread — `at`, `delivered`, `cleared`, `active_count`, `no_si
 honest note, oldest first and capped at 20 — so the Chief's Session panel shows what reached the
 Chief's run context and what resolved without needing a worker Explain panel or a new board.
 
+**Worker plan restore-once (F5).** A Crew worker whose own local plan was lost after completion
+compaction can call the allowlisted worker tool `crew_restore_plan` (no arguments; listed for
+channel-bot and formal workers, refused for the Chief, person, non-current worker and non-worker).
+State is event-based on the worker thread (no migration): service-attested `crew.plan_restore`
+events with `state` `requested` | `applied` | `unavailable` | `cancelled` and `episode` = the latest
+completed `context.compacted` event seq. The tool restores only that worker's own last recorded
+`plan` activity snapshot before the latest completed compaction, bounded to 24 redacted items /
+1,400 item characters; it never invents a plan, never copies another worker's plan or worker output,
+never substitutes the Chief's checklist and never writes code, claims, stops or reassigns work. It
+refuses without a completed compaction, without a usable pre-compaction snapshot (recording the
+honest `unavailable` state), when a plan already reappeared after compaction, and after this
+episode was already restored; a repeat while awaiting dedupes. A pending request queues a bounded
+`<crew-plan-restore-note/>` Crew note when the worker is running (or is held for its next run) so the
+next run applies it. At that run start the context builder appends a bounded, escaped, redacted
+`<crew_restored_plan trust="data" items="N" at="...">` block once, marks `applied` with the block
+digest, and a later run never repeats it; a new compaction starts a new episode. The session view
+adds `SessionWorker.plan_recovery` (`state` `awaiting` | `restored` | `unavailable`, `episode`,
+`requested_at`, `restored_at`, `item_count`, `unfinished`, `plan_digest`, honest `note`) and the
+notices `worker_plan_restore_requested`, `worker_plan_restored` and `worker_plan_unavailable`, while
+`worker_plan_lost` remains for a lost plan with no request and now points at `crew_restore_plan` once.
+When a restored block was delivered, the existing `context.injection` event gains the matching
+`restore.plan_restored` / `plan_items` / `plan_unfinished` / `plan_digest` fields, `worker_plan` in
+`required_restored`, and a `kind: "restored_plan"` (`worker_plan`) source row, authenticated by the
+matching service-written applied event/block digest so a spoofed block creates nothing. `crew.plan_restore`
+is service-attested in the pump; no new board, page action or migration is added.
+
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
 and `verdict`. A verdict of `request_changes` sends the findings back.

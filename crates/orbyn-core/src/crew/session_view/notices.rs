@@ -18,6 +18,7 @@ use super::monitor::{
 use super::redistribute::{eligible_work, role_label};
 use super::writes::{WriteScope, observed_changes, overlapping_writes};
 use crate::app::Core;
+use crate::crew::plan_restore::plan_recovery;
 use crate::util::{parse_time, unix_now};
 
 /// How many monitoring notices one read returns.
@@ -193,24 +194,72 @@ pub(super) fn f3_f4_f5_notices(
                 .and_then(|w| events_by_thread.get(w))
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
+            let base = |code: &str, tone: &str, reason: String| SessionNotice {
+                code: code.into(),
+                tone: tone.into(),
+                reason,
+                task_id: Some(attempt.step_id.clone()),
+                attempt_id: Some(attempt.task_id.clone()),
+                bot_id: Some(attempt.bot_id.clone()),
+                worker_thread_id: worker.clone(),
+                checkpoint: None,
+            };
+            if let Some(recovery) = plan_recovery(events) {
+                match recovery.state.as_str() {
+                    "restored" => {
+                        let items = recovery.item_count.unwrap_or(0);
+                        let progress = match recovery.unfinished {
+                            Some(unfinished) => format!("{items} item(s), {unfinished} unfinished"),
+                            None => format!("{items} item(s)"),
+                        };
+                        notices.push(base(
+                            "worker_plan_restored",
+                            "neutral",
+                            format!(
+                                "{}'s own pre-compaction plan was restored once at the start of its run ({progress}). Nothing was invented.",
+                                attempt.bot_name
+                            ),
+                        ));
+                        continue;
+                    }
+                    "awaiting" => {
+                        notices.push(base(
+                            "worker_plan_restore_requested",
+                            "neutral",
+                            format!(
+                                "{}'s own pre-compaction plan restore was requested; it is applied once at the start of the next run. No other worker's plan or the Chief's checklist is used.",
+                                attempt.bot_name
+                            ),
+                        ));
+                        continue;
+                    }
+                    "unavailable" => {
+                        notices.push(base(
+                            "worker_plan_unavailable",
+                            "warning",
+                            format!(
+                                "{}'s plan cannot be restored: no pre-compaction plan snapshot is recorded. Nothing is invented and the Chief's checklist is not substituted.",
+                                attempt.bot_name
+                            ),
+                        ));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             if let PlanHealth::Lost { unfinished } = classify_worker_plan(events) {
                 let count = match unfinished {
                     Some(n) => format!(" ({n} unfinished)"),
                     None => String::new(),
                 };
-                notices.push(SessionNotice {
-                        code: "worker_plan_lost".into(),
-                        tone: "warning".into(),
-                        reason: format!(
-                            "{}'s local to-dos{} did not reappear after compaction; restore its own plan once before dependent writes.",
-                            attempt.bot_name, count
-                        ),
-                        task_id: Some(attempt.step_id.clone()),
-                        attempt_id: Some(attempt.task_id.clone()),
-                        bot_id: Some(attempt.bot_id.clone()),
-                        worker_thread_id: worker,
-                        checkpoint: None,
-                    });
+                notices.push(base(
+                    "worker_plan_lost",
+                    "warning",
+                    format!(
+                        "{}'s local to-dos{} did not reappear after compaction; ask the worker to call crew_restore_plan once before dependent writes; only its own recorded pre-compaction plan can be restored.",
+                        attempt.bot_name, count
+                    ),
+                ));
             }
         }
     }
