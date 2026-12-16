@@ -187,6 +187,32 @@ test("models: gpt-6-astra keeps the default effort its upstream model/list repor
   ]);
 });
 
+test("acceptance: requested model and effort reach turn/start unchanged", async () => {
+  const fake = fakeServer(engine());
+  const h = boot({ spawn: fake.spawn });
+  await handshake(h);
+  await open(h, { options: { model: "gpt-6-luna", effort: "high" } });
+  h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+  await h.next((frame) => frame.id === 3);
+  await h.next((frame) => frame.type === "runDone" && frame.sendId === 3);
+  const turn = fake.state.frames.find((frame) => frame.method === "turn/start");
+  assert.equal(turn.params.model, "gpt-6-luna", "the requested model reaches turn/start unchanged");
+  assert.equal(turn.params.effort, "high", "the requested effort reaches turn/start unchanged");
+});
+
+test("acceptance: no requested effort means no effort on turn/start, never an invented default", async () => {
+  const fake = fakeServer(engine());
+  const h = boot({ spawn: fake.spawn });
+  await handshake(h);
+  await open(h, { options: { model: "gpt-6-luna" } });
+  h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+  await h.next((frame) => frame.id === 3);
+  await h.next((frame) => frame.type === "runDone" && frame.sendId === 3);
+  const turn = fake.state.frames.find((frame) => frame.method === "turn/start");
+  assert.equal(turn.params.model, "gpt-6-luna");
+  assert.equal("effort" in turn.params, false, "no effort was requested, so none is sent or defaulted");
+});
+
 test("usage maps account/rateLimits/read to windows and a plan label", async () => {
   const fake = fakeServer(engine({
     "account/rateLimits/read": (message, reply) => reply({ id: message.id, result: {
