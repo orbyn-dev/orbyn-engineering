@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
+use orbyn_contracts::SkillSelectionBasis;
+
 use crate::tools::skills_index::{DiscoverySkill, IndexedSkill, SkillFileDigest, SkillOrigin};
 
 /// A skill resolved to source, path and content at assignment time.
@@ -85,6 +87,8 @@ pub struct RunSkills {
     /// The skill library revision generation this attempt resolved; 0 is the workspace
     /// library before any validated revision was published.
     library_generation: u64,
+    /// Why each pinned skill was selected for this attempt (pin-time basis).
+    selection_bases: BTreeMap<String, SkillSelectionBasis>,
 }
 
 impl RunSkills {
@@ -95,6 +99,7 @@ impl RunSkills {
         inventory_digest: String,
         complete: bool,
     ) -> Self {
+        let selection_bases = skills_default_bases(&skills);
         Self {
             run_id: run_id.into(),
             skills,
@@ -102,7 +107,19 @@ impl RunSkills {
             inventory_digest,
             complete,
             library_generation: 0,
+            selection_bases,
         }
+    }
+
+    /// Record why each pinned skill was selected. Pin-time bases are explicit profile,
+    /// default allowance or approved device; optional discovery is decided at load time.
+    pub fn with_selection_bases(mut self, bases: BTreeMap<String, SkillSelectionBasis>) -> Self {
+        self.selection_bases = bases;
+        self
+    }
+
+    pub fn selection_basis(&self, name: &str) -> Option<SkillSelectionBasis> {
+        self.selection_bases.get(name).copied()
     }
 
     /// Pin this attempt to the library revision generation it resolved against.
@@ -139,6 +156,15 @@ impl RunSkills {
     pub fn complete(&self) -> bool {
         self.complete
     }
+}
+
+fn skills_default_bases(
+    skills: &BTreeMap<String, PinnedSkill>,
+) -> BTreeMap<String, SkillSelectionBasis> {
+    skills
+        .keys()
+        .map(|name| (name.clone(), SkillSelectionBasis::DefaultAllowed))
+        .collect()
 }
 
 /// In-memory pins by run id. A pin lives for its attempt; a closed run is forgotten and
@@ -321,6 +347,9 @@ pub fn normalize_skill_file(file: Option<&str>) -> Option<String> {
     }
     Some(parts.join("/"))
 }
+
+#[cfg(test)]
+mod selection_tests;
 
 #[cfg(test)]
 mod tests;

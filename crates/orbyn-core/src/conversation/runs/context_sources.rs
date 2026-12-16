@@ -34,8 +34,7 @@ const MAX_MONITORING_BLOCK_CHARS: usize = 2_400;
 /// The service-attested run event name. Provider events with this name are refused by
 /// the run event writer.
 pub const EVENT: &str = "context.injection";
-/// Most explicitly requested skill names listed in one event; the rest are counted.
-const MAX_EXPLICIT_SKILLS: usize = 50;
+mod skills;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceLevel {
@@ -141,20 +140,6 @@ fn previous_complete_state(previous: Option<&Value>) -> Option<BTreeMap<String, 
     } else {
         None
     }
-}
-
-fn previous_skill_version(previous: Option<&Value>) -> Option<String> {
-    let sources = previous?.get("sources")?.as_array()?;
-    sources.iter().find_map(|source| {
-        (source.get("kind").and_then(Value::as_str) == Some("skills"))
-            .then(|| {
-                source
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .flatten()
-    })
 }
 
 /// The delivered Chief monitoring block in run context: exact block text, declared count and time.
@@ -419,28 +404,9 @@ pub fn build(store: &Store, input: &Injection<'_>) -> Result<Value> {
             "evidence": EvidenceLevel::IncludedByOrbyn.as_str(),
         }));
     }
-    if let Some(pin) = input.skills {
-        let mut source = json!({
-            "kind": "skills",
-            "name": "selected_skills",
-            "origin": "skills_inventory",
-            "version": pin.inventory_digest(),
-            "count": pin.entries().count(),
-            "inventory_complete": pin.complete(),
-            "evidence": EvidenceLevel::Selected.as_str(),
-        });
-        if let Some(previous) = previous_skill_version(previous_value.as_ref()) {
-            source["unchanged"] = json!(previous == pin.inventory_digest());
-        }
-        if let Some(explicit) = input.explicit_skills {
-            let listed: Vec<&str> = explicit
-                .iter()
-                .take(MAX_EXPLICIT_SKILLS)
-                .map(String::as_str)
-                .collect();
-            source["required"] = json!(listed);
-            source["required_count"] = json!(explicit.len());
-        }
+    if let Some(source) =
+        skills::source(input.skills, input.explicit_skills, previous_value.as_ref())
+    {
         sources.push(source);
     }
     // A delivered Chief monitoring block is recorded as an Orbyn context source in the existing
