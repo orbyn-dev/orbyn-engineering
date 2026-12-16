@@ -29,10 +29,10 @@ in the engineering workspace. This document is the product contract once impleme
 
 | Layer | Owns |
 | --- | --- |
-| `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, runner protocol and the project view. Generated TS lives in `web/src/generated/`. |
-| `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking and four-version classification. No subprocess, no browser, no store. |
-| `orbyn-store` (migration 128) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`; one checked transition per transaction; startup marks lost running runs inconclusive. |
-| `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing. |
+| `orbyn-contracts::crew::counterexamples` | Closed wire types for scenarios, runs, findings, comparisons, runner protocol (including the variant request) and the project view. Generated TS lives in `web/src/generated/`. |
+| `orbyn-crew::counterexamples` | Pure, IO-free validation, bounded schedule generation, frame-rule judging, shrinking, four-version classification, relevant pair selection and decision-needed detection. No subprocess, no browser, no store. |
+| `orbyn-store` (migration 128) | `crew_counterexample_scenarios`, `crew_counterexample_runs`, `crew_counterexample_findings`, `crew_counterexample_comparisons`; one checked transition per transaction; startup marks lost running runs and comparisons inconclusive. |
+| `orbyn-core::crew::counterexamples` | Scenario validation and digests, runner boundary and capability verification, run lifecycle, judging, shrink orchestration, findings, repair routing, four-version comparison orchestration and person answers. |
 | `orbynd` routes | Transport only: `/api/crew/projects/{id}/counterexamples...`. Reads are Local; mutations are Person routes behind Crew Preview and the local-device gate. |
 | Web | Native inline finding, replay and decision controls in the Crew/Chief conversation; no new dashboard. |
 
@@ -126,7 +126,59 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
 - Routes: `GET /api/crew/projects/{id}/counterexamples` (project view), `GET .../scenarios/{scenario}`,
   `GET .../runs/{run}`, `GET .../findings/{finding}`; Person writes `POST .../scenarios`,
   `POST .../scenarios/{scenario}/revise|accept|retire|run`, `POST .../runs/{run}/cancel`,
-  `POST .../findings/{finding}/assign|verify|dismiss`.
+  `POST .../findings/{finding}/assign|verify|dismiss`. Comparisons add `GET
+  .../comparisons/{comparison}` and Person writes `POST .../comparisons` and `POST
+  .../comparisons/{comparison}/decide`.
+
+## Four-version comparison
+
+A comparison replays one generated scenario schedule against four frozen variants: the shared
+base, candidate A alone, candidate B alone and A + B combined. A Person starts it with the
+scenario version and 2 to 8 candidate changes (id, display label, repository paths and behavior
+scopes, and an optional tree/ref). Relevance selection keeps only overlapping pairs (shared
+behavior scope or behavior-bearing shared path; lockfiles and generated bindings do not count)
+and never selects more than four. The highest-ranked relevant pair is the one replayed; when no
+pair is relevant, no comparison is created.
+
+- **Variant runner seam.** The runner must advertise `supportsVariants`. Each comparison
+  `RunnerRequest` carries a `variant` (`base`, `a`, `b`, `combined`) naming the slot and the
+  two candidate ids/revisions. A runner that cannot build the variants is refused before a
+  comparison starts; there is no fallback to comparing the current tree. The repository browser
+  runner reports `supportsVariants: false`, so comparisons stay unavailable through it until a
+  real frontend-variant runner exists; tests use a controlled variant-aware runner.
+- **Schedules and evidence.** The compared schedule is the scenario's `reversed replies`
+  schedule by default (the known mismatch schedule) or an explicit `scheduleId`. Every variant
+  is repeated three times from fresh state inside the two-minute budget. Per version the record
+  holds the outcome, repeat confidence, effective status, violation, earliest frame and the
+  recorded frames of the first replay (bounded); no state is invented for display. A runner
+  failure, timeout, incomplete observation or scenario change during the run is `inconclusive`,
+  never a clean pass.
+- **Classification.** `clean`, `preExisting` (the shared base fails repeatably; label it, do not
+  attribute it), `investigateA`, `investigateB`, `investigateBoth`, `interaction` (only a
+  repeatable combined-only failure supports this claim on the compared schedule) or
+  `inconclusive`.
+- **When the person is asked.** Only when both candidate fixes pass the rule on the same
+  schedule and their recorded visible states differ observably. One fix failing is resolved by
+  policy; both failing is `neitherValid`; identical traces are `noObservableDifference`. The
+  question carries both recorded traces and the first observable difference; the card renders
+  those frames and the description derived from them.
+- **Answers and policy.** The answers are choose fix 1, choose fix 2, accept both, decide later
+  and dismiss. Only choosing fix 1 or fix 2 records a binding `crew_decisions` row, written in
+  the same transaction as the answer with `source_kind = counterexample_comparison`,
+  `source_ref_id = comparison id`, a `counterexample_comparison` evidence check bound to the
+  compared revision and comparison digest, and `RepoPath` scopes for the pair's
+  behavior-bearing paths. Accept both, decide later and dismiss record no policy.
+- **Stale eligibility.** A comparison binds the scenario version/digest, the checkout revision
+  and the comparison digest. When the scenario or checkout revision changes, the old replay
+  stays readable but is marked stale: choosing fix 1, fix 2 or accept both is refused and the
+  card shows `needs replay`; decide later and dismiss remain available and still record no
+  rule. Repeating an identical answer is harmless; a conflicting or second final answer is
+  refused. A service restart marks an interrupted running comparison `inconclusive`.
+- **Inline experience.** In a Chief thread the question is a persisted
+  `crew.counterexample_comparison` event with a plain fallback message, hydrated from the Local
+  comparison read. The paired card plays both recorded fixes on one timeline with a text
+  equivalent and "the difference in words"; when no question is asked it shows the four version
+  results and the recorded failing frame instead. Only the Person can answer.
 
 ## Scope and limits
 
@@ -134,10 +186,25 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   `artifacts/counterexamples-designs.html` (v1, 18 frames: `cx-finding`, `cx-replay`, `cx-cause`,
   `cx-pair`, `cx-decided`, `cx-outcomes`, `cx-repair`, `cx-loop-stopped`, `cx-probing`, `cx-empty`,
   `cx-error`, `cx-cancelled`, `cx-stale`, `cx-inconclusive`, `cx-narrow`, `cx-narrow-pair`,
-  `cx-keyboard`, `cx-motion`). Implemented so far: the inline finding, the recorded replay with a
-  text equivalent and keyboard-accessible frame stepping, the test/evidence panel, dismissal, and
-  the composer dialog's scenario/run/finding states. Paired comparison and the choose/accept-both/
-  defer controls belong to the four-version phase and are not wired yet.
+  `cx-keyboard`, `cx-motion`). Implemented: the inline finding, the recorded replay with a text
+  equivalent and keyboard-accessible frame stepping, the test/evidence panel, dismissal, the
+  composer dialog's scenario/run/finding states, and the paired comparison card (`cx-pair`,
+  `cx-decided`, `cx-outcomes`: synchronized two-fix replay, text explanation, choose fix 1 or
+  fix 2, accept both, decide later, dismiss, and stale eligibility).
+- **Comparison execution is a controlled seam.** The four-version path runs through a
+  variant-aware `RunnerRequest`; the repository browser runner observes only the current tree
+  and reports `supportsVariants: false`. Building real base/A/B/combined frontend variants in a
+  disposable runner is the remaining follow-up; until then a real device refuses comparisons
+  rather than simulating them.
+- **One known schedule per comparison.** The comparison replays the selected schedule (the
+  known/reduced check) for all four versions and repeats it for confidence; it does not shrink
+  each version separately. The question's frames are the recorded visible states of A and B on
+  that schedule.
+- **Rule scope.** A chosen behavior saves one project rule scoped to the fixture setting key and
+  the pair's behavior-bearing paths. Deriving broader directory or behavior glob scopes, and
+  superseding an earlier chosen rule from a later comparison, are follow-ups. Accept both records
+  the answer on the comparison only; an explicit "either is valid" project rule would be a
+  separate decision.
 - Early fixtures cover Reviews and Issues identity while switching, driven by a real browser
   against a real local service and a stand-in forge. No generic screen recording is used.
 - The local environment cannot certify macOS WebView rendering; browser results certify the

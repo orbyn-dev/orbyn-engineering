@@ -1,5 +1,5 @@
 import type { JsonValue } from "../../api/types";
-import type { BotResultItem, BotResultStatus, CounterexampleFindingItem } from "./types";
+import type { BotResultItem, BotResultStatus, CounterexampleComparisonItem, CounterexampleFindingItem } from "./types";
 
 function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
   if (value === undefined) return null;
@@ -134,6 +134,45 @@ export function readCounterexampleFinding(
     reducedSteps: num("reducedSteps"),
     ownerBotId: str("ownerBotId"),
     verifierBotId: str("verifierBotId"),
+    fallbackMessageId: str("messageId"),
+  };
+}
+
+/**
+ * Defensively parses a persisted `crew.counterexample_comparison` custom event into a timeline
+ * item. Only ids and redacted synthetic text are read; malformed payloads are ignored so the
+ * plain fallback message stands instead.
+ */
+export function readCounterexampleComparison(
+  value: JsonValue | undefined,
+  base: { seq: number; ts: string; runId: string | null },
+): CounterexampleComparisonItem | null {
+  const body = record(value);
+  if (!body) return null;
+  const str = (key: string): string | null => {
+    const v = body[key];
+    return typeof v === "string" && v.trim().length > 0 ? v : null;
+  };
+  const num = (key: string): number | null => {
+    const v = body[key];
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+  };
+  const comparisonId = str("comparisonId");
+  const projectId = str("projectId");
+  if (!comparisonId || !projectId) return null;
+  return {
+    ...base,
+    key: `counterexample-comparison:${comparisonId}:${base.seq}`,
+    kind: "counterexample_comparison",
+    comparisonId,
+    digest: str("digest") ?? "",
+    projectId,
+    scenarioId: str("scenarioId"),
+    scenarioVersion: num("scenarioVersion"),
+    findingId: str("findingId"),
+    state: str("state"),
+    title: str("title"),
+    question: str("question"),
     fallbackMessageId: str("messageId"),
   };
 }

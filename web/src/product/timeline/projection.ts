@@ -1,5 +1,5 @@
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
-import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult, readCounterexampleFinding } from "./botResult";
+import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult, readCounterexampleComparison, readCounterexampleFinding } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
@@ -319,6 +319,16 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
             removeItemByKey(fold, scoped("msg", finding.fallbackMessageId));
           }
           log(`Counterexample: ${finding.title}`, finding.summary, "attention");
+        }
+      } else if (event.name === "crew.counterexample_comparison") {
+        const comparison = readCounterexampleComparison(event.value, base);
+        if (comparison) {
+          put(fold, comparison);
+          if (comparison.fallbackMessageId) {
+            fold.suppressedMessages.add(comparison.fallbackMessageId);
+            removeItemByKey(fold, scoped("msg", comparison.fallbackMessageId));
+          }
+          log(`Counterexample comparison: ${comparison.question ?? comparison.title ?? "four versions"}`, null, "attention");
         }
       } else if (event.name === "pi.notify") {
         const notice = readPiNotify(event.value);

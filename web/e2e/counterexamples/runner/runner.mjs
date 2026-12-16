@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -47,6 +48,9 @@ const capabilities = {
   fixtures: FIXTURES,
   maxSchedules: 8,
   budgetMs: 120000,
+  // Four-version comparisons (base/A/B/combined) need per-variant builds; this runner observes
+  // only the current tree, so the core refuses to start a comparison through it.
+  supportsVariants: false,
 };
 
 if (process.argv.includes("--capabilities")) {
@@ -54,7 +58,7 @@ if (process.argv.includes("--capabilities")) {
   process.exit(0);
 }
 
-let payload = null;
+let payload;
 try {
   payload = JSON.parse(readFileSync(0, "utf8"));
 } catch {

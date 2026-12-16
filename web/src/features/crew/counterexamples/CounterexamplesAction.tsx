@@ -131,7 +131,7 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
         <>
           {project.runner.available && project.runner.capabilities ? (
             <p className="ce-note">
-              {`Runner ${project.runner.capabilities.name} ${project.runner.capabilities.version} · up to ${project.runner.capabilities.maxSchedules} schedules · ${Math.round(project.runner.capabilities.budgetMs / 1000)} s replay budget`}
+              {`Runner ${project.runner.capabilities.name} ${project.runner.capabilities.version} · up to ${project.runner.capabilities.maxSchedules} schedules · ${Math.round(Number(project.runner.capabilities.budgetMs) / 1000)} s replay budget`}
             </p>
           ) : (
             <div role="alert" className="ce-banner">

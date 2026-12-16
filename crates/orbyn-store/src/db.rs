@@ -45,6 +45,15 @@ impl Store {
              WHERE json_extract(record, '$.status') = 'running'",
             [now()],
         )?;
+        // A comparison mid-replay has no complete four-version evidence. Never leave it open
+        // or treat lost work as a clean result.
+        write.execute(
+            "UPDATE crew_counterexample_comparisons
+             SET record = json_set(record, '$.state', 'inconclusive', '$.error',
+                 'Service restarted during the comparison.', '$.updatedAt', ?1)
+             WHERE json_extract(record, '$.state') = 'running'",
+            [now()],
+        )?;
         Ok(Self {
             write: Mutex::new(write),
             read: Mutex::new(connect(path)?),

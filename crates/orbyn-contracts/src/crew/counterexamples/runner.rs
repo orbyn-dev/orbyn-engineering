@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::comparison::ComparisonVariant;
 use super::run::CounterexampleSample;
 use super::scenario::{
     CounterexampleFixture, ScenarioCache, ScenarioItem, ScenarioRule, ScenarioStep,
@@ -35,6 +36,34 @@ pub struct RunnerCapabilities {
     pub fixtures: Vec<RunnerFixture>,
     pub max_schedules: u32,
     pub budget_ms: u64,
+    /// True only when the runner can observe each variant of a four-version comparison
+    /// (base, A, B and A + B) separately. A runner that omits this never starts a comparison.
+    #[serde(default)]
+    pub supports_variants: bool,
+}
+}
+
+wire! {
+/// One candidate change's identity in a variant-aware comparison request. Data only; the runner
+/// never executes these values, it uses them to pick a disposable build variant.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunnerCandidate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision: Option<String>,
+}
+}
+
+wire! {
+/// Which tree a variant-aware runner must observe for one four-version comparison request.
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunnerVariant {
+    pub slot: ComparisonVariant,
+    /// The frozen shared base revision the comparison was admitted for.
+    pub base_revision: String,
+    pub a: RunnerCandidate,
+    pub b: RunnerCandidate,
 }
 }
 
@@ -68,6 +97,12 @@ pub struct RunnerRequest {
     pub rule: ScenarioRule,
     pub schedule: RunnerSchedule,
     pub timeout_ms: u64,
+    /// Present only for a variant-aware four-version comparison request. A runner that did not
+    /// advertise `supportsVariants` is never sent one, and the core never starts such a
+    /// comparison without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub variant: Option<RunnerVariant>,
 }
 }
 

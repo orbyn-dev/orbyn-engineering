@@ -1,4 +1,4 @@
-//! Thin HTTP transport for Counterexamples scenarios, runs and findings.
+//! Thin HTTP transport for Counterexamples scenarios, runs, findings and four-version comparisons.
 //! Registered behind Crew Preview and the local-device gate. The service-wide Person middleware
 //! protects every mutation; reads are local. No product behaviour lives here.
 
@@ -59,6 +59,18 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
             post(dismiss),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/comparisons",
+            post(compare_start),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
+            get(comparison_inspect),
+        )
+        .route(
+            "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+            post(decide),
         )
 }
 
@@ -194,4 +206,42 @@ async fn dismiss(
     Ok(Json(state.core.crew_counterexample_dismiss_finding(
         &project, &finding, input,
     )?))
+}
+
+async fn compare_start(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    ApiJson(input): ApiJson<wire::ComparisonStart>,
+) -> ApiResult<Json<wire::CounterexampleComparisonView>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_compare_start(&project, input)
+            .await?,
+    ))
+}
+
+async fn comparison_inspect(
+    State(state): State<AppState>,
+    Path((project, comparison)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CounterexampleComparisonView>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_comparison(&project, &comparison)
+            .await?,
+    ))
+}
+
+async fn decide(
+    State(state): State<AppState>,
+    Path((project, comparison)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ComparisonDecideRequest>,
+) -> ApiResult<Json<wire::CounterexampleComparisonView>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_decide(&project, &comparison, input)
+            .await?,
+    ))
 }

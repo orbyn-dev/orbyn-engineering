@@ -135,6 +135,11 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
     ),
+    ("POST", "/api/crew/projects/{id}/counterexamples/comparisons"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
@@ -242,6 +247,10 @@ pub const READS: &[(&str, &str)] = &[
     (
         "GET",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+    ),
+    (
+        "GET",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
     ),
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/profile"),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgUiEvent, WireThreadEvent } from "../../../api/types";
-import { readCounterexampleFinding } from "../../../product/timeline/botResult";
+import { readCounterexampleComparison, readCounterexampleFinding } from "../../../product/timeline/botResult";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 
 const event = (seq: number, payload: AgUiEvent): WireThreadEvent => ({
@@ -67,5 +67,49 @@ describe("crew.counterexample_finding projection", () => {
       event(4, { type: "TEXT_MESSAGE_END", messageId: "m" }),
     ]);
     expect(after.items.some((one) => one.kind === "message" && one.text.includes("Fallback text"))).toBe(true);
+  });
+
+  it("reads a valid comparison card and suppresses its fallback message", () => {
+    const comparisonPayload = {
+      comparisonId: "c1",
+      digest: "a".repeat(64),
+      projectId: "p1",
+      scenarioId: "s1",
+      scenarioVersion: 1,
+      findingId: "f1",
+      state: "awaitingDecision",
+      title: "Switching reviews keeps the detail",
+      question: "While #42 loads, should the previous review stay visible with its own label?",
+      messageId: "crew-counterexample-comparison-c1",
+    };
+    const after = applyEvents("t1", emptyLog, [
+      event(1, { type: "CUSTOM", name: "crew.counterexample_comparison", value: comparisonPayload }),
+    ]);
+    expect(after.items).toHaveLength(1);
+    const item = after.items[0];
+    if (item?.kind !== "counterexample_comparison") throw new Error("missing comparison item");
+    expect(item.comparisonId).toBe("c1");
+    expect(item.projectId).toBe("p1");
+    expect(item.findingId).toBe("f1");
+    expect(item.state).toBe("awaitingDecision");
+    expect(item.question).toBe(comparisonPayload.question);
+    expect(item.fallbackMessageId).toBe("crew-counterexample-comparison-c1");
+    expect(after.timeline[0]?.tone).toBe("attention");
+    const withFallback = applyEvents("t1", after, [
+      event(2, { type: "TEXT_MESSAGE_START", messageId: "crew-counterexample-comparison-c1", role: "assistant" }),
+      event(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "crew-counterexample-comparison-c1", delta: "Fallback text" }),
+      event(4, { type: "TEXT_MESSAGE_END", messageId: "crew-counterexample-comparison-c1" }),
+    ]);
+    expect(withFallback.items).toHaveLength(1);
+    expect(withFallback.items.some((one) => one.kind === "message" && one.text.includes("Fallback text"))).toBe(false);
+    // A malformed payload is ignored so the plain fallback message stands.
+    expect(readCounterexampleComparison({ comparisonId: "c1" }, { seq: 0, ts: "t", runId: null })).toBeNull();
+    const malformed = applyEvents("t1", emptyLog, [
+      event(1, { type: "CUSTOM", name: "crew.counterexample_comparison", value: { comparisonId: "c1" } }),
+      event(2, { type: "TEXT_MESSAGE_START", messageId: "m", role: "assistant" }),
+      event(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "Fallback text" }),
+      event(4, { type: "TEXT_MESSAGE_END", messageId: "m" }),
+    ]);
+    expect(malformed.items.some((one) => one.kind === "message" && one.text.includes("Fallback text"))).toBe(true);
   });
 });

@@ -28,6 +28,7 @@ const unavailable: CounterexampleProject = {
   scenarios: [scenario],
   runs: [],
   findings: [],
+  comparisons: [],
 };
 
 const ready: CounterexampleProject = {
@@ -40,12 +41,14 @@ const ready: CounterexampleProject = {
       digest: "r".repeat(64),
       fixtures: [{ fixture: "reviewsSwitchIdentity", version: "1", digest: "f".repeat(64) }],
       maxSchedules: 8,
-      budgetMs: 120000,
+      budgetMs: BigInt(120000),
+      supportsVariants: false,
     },
   },
   scenarios: [scenario],
   runs: [],
   findings: [],
+  comparisons: [],
 };
 
 const api = { list: vi.fn(), startRun: vi.fn(), cancelRun: vi.fn() };

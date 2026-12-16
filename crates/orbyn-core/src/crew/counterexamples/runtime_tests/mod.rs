@@ -219,6 +219,7 @@ impl FakeRunner {
             }],
             max_schedules: 8,
             budget_ms: 120_000,
+            supports_variants: false,
         }
     }
 }

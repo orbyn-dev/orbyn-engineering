@@ -144,6 +144,21 @@ export interface CounterexampleFindingItem extends ItemBase {
   fallbackMessageId: string | null;
 }
 
+/** One Counterexamples paired comparison, from `crew.counterexample_comparison`. */
+export interface CounterexampleComparisonItem extends ItemBase {
+  kind: "counterexample_comparison";
+  comparisonId: string;
+  digest: string;
+  projectId: string;
+  scenarioId: string | null;
+  scenarioVersion: number | null;
+  findingId: string | null;
+  state: string | null;
+  title: string | null;
+  question: string | null;
+  fallbackMessageId: string | null;
+}
+
 export type ThreadItem =
   | MessageItem
   | ReasoningItem
@@ -155,7 +170,8 @@ export type ThreadItem =
   | NoticeItem
   | StoppedItem
   | BotResultItem
-  | CounterexampleFindingItem;
+  | CounterexampleFindingItem
+  | CounterexampleComparisonItem;
 
 export interface TimelineEntry {
   seq: number;

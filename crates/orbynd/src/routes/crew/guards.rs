@@ -468,6 +468,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "core crew_counterexample_dismiss_finding: Preview, person transport, digest-bound dismissal that records no policy; local only",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+        "core crew_counterexample_compare_start: Preview, person transport, trusted project, scenario digest, relevant overlapping pairs only (at most four), capability-verified variant runner required, bounded repeats; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
+        "core crew_counterexample_decide: Preview, person transport, trusted project, current digest only, one answer, stale evidence blocks choosing, only choosing fix 1 or fix 2 records a project decision atomically; local only",
+    ),
+    (
         "PUT",
         "/api/crew/projects/{id}/profile",
         "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",
