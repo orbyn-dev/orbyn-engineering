@@ -245,8 +245,15 @@ impl Core {
                         "A selected message also names its thread.".into(),
                     ));
                 };
-                if self.store.thread_message(thread_id, &id)?.is_none() {
+                let Some(message) = self.store.thread_message(thread_id, &id)? else {
                     return Err(CoreError::NotFound("message".into()));
+                };
+                // A correction-derived source must be an explicit person message in its thread:
+                // never an assistant/bot message, a Crew note or an injected tag prompt.
+                if !self.is_person_correction_message(&message) {
+                    return Err(CoreError::Invalid(
+                        "A correction-derived scenario's source must be an explicit person message in its thread.".into(),
+                    ));
                 }
                 Some(id)
             }

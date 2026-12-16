@@ -157,6 +157,45 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   `POST .../scenarios/{scenario}/revise|accept|retire|run`, `POST .../runs/{run}/cancel`,
   `POST .../findings/{finding}/assign|verify|dismiss`.
 
+## Crew integration
+
+- **Planning context.** When a Chief or Crew planning prompt is built for a trusted project,
+  `crew_turn_context` adds a bounded `<crew-counterexample trust="data">` section: the project's
+  latest active scenario versions (id, version, title, fixture, rule) and its open, assigned,
+  verifying or escalated findings (finding id, title, scenario id/version, state, confidence,
+  one-line summary, owner and verifier when assigned), or a short "No counterexamples recorded"
+  note. Ordering and de-duplication are deterministic (by id; latest version wins), at most 8
+  scenarios and 8 findings within 8000 characters, and stored text is folded to one line and
+  escaped so it cannot close the section. Draft, superseded and retired scenarios never enter a
+  prompt, an untrusted project gets nothing, and the turn is read-only: no runner starts, no
+  repository text is read and the stored fields are data, not authority. Binding policy still
+  comes only from `<crew-decision trust="data">`.
+- **Correction → draft scenario (`crew_counterexample_draft`).** A lead/Chief Crew tool; channel
+  bot and worker threads never see it. Given a short title and a closed allowlisted spec, it
+  validates the spec through the contracts types and stores a `draft` scenario bound to an
+  explicit person message in the current thread (`messageId` optional, defaulting to this turn's
+  person prompt). An assistant/bot message, a Crew note, an injected `<crew-...>` prompt, another
+  thread's message, an untrusted project or extra/unknown fields are refused. It never accepts
+  the scenario, starts a run, records a finding or writes policy; the person's correction text is
+  never copied into the scenario. Core validation rejects a correction source that is not a
+  person message on every creation path.
+- **Repair dispatch (`crew_counterexample_dispatch`).** A lead/Chief Crew tool that routes the
+  Person-assigned repair owner through the existing `crew_delegate` path as exactly one Crew bot
+  task and records that task id in `assignment.taskId`. It refuses an unassigned finding, a
+  missing or non-enabled owner/verifier, an owner equal to the verifier, an escalated or already
+  dispatched assignment, a finding bound to another conversation and any worker call. It never
+  assigns an owner, verifies, decides, merges or changes policy: the Person `assign`/`verify`
+  routes remain authoritative. A second owner cannot be assigned while a dispatched task is
+  linked.
+- **Escalation.** After two failed verifications the finding becomes `escalated` and stops
+  dispatching; a third verification is refused. If `assignment.taskId` names a Crew task row,
+  the core calls `crew_needs_person` on it, so the existing Needs you inbox lists the repair as
+  `task_needs_person` (not dismissible; answered by re-assigning or deciding). A
+  channel-delegated bot task is not a Crew task row: for it, or when no task is linked, the core
+  wakes the finding's Chief thread with a bounded `<crew-counterexample-escalated trust="data">`
+  note and relies on the escalated card. Nothing is re-dispatched automatically; a person
+  re-assigns (which resets attempts and clears the old task link) or decides.
+
 ## Scope and limits
 
 - **Design traceability.** The native experience is designed in `orbyn-designs`
@@ -175,9 +214,12 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   repository prose and never promotes an inferred preference into binding policy.
 - An unavailable runner reports blocked; it is never replaced by a local build or a simulated pass.
 - **Not wired yet.** Four-version comparison execution and the paired comparison/decision controls
-  (`cx-pair`, `cx-decided`, `cx-outcomes`); a Chief tool that proposes a draft scenario from a
-  correction; automatic owner/verifier dispatch and planning-time scenario context; decision
-  promotion into project policy; an Issues fixture in the browser runner; mutation-only evidence
-  labelling; and the assign/verify UI. Finding creation, run settlement and the four thread-event
-  writes are separate transactions (a crash between them can leave a failed run without its card);
-  scenario-run, finding and comparison lists are bounded with no cleanup route yet.
+  (`cx-pair`, `cx-decided`, `cx-outcomes`); a tool that dispatches the independent verifier bot or
+  records its verdict (the Person `verify` route is the only verdict path); an Inbox needs-you row
+  for a channel-delegated repair task (it is not a Crew task row, so its escalation is the
+  escalated finding card plus the Chief thread note); automatic owner dispatch on finding creation
+  or on the second failed verification; decision promotion into project policy; an Issues fixture
+  in the browser runner; mutation-only evidence labelling; and the assign/verify/draft/dispatch UI.
+  Finding creation, run settlement and the four thread-event writes are separate transactions (a
+  crash between them can leave a failed run without its card); scenario-run, finding and
+  comparison lists are bounded with no cleanup route yet.

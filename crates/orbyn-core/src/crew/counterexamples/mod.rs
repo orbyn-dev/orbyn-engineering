@@ -7,20 +7,32 @@
 //! simulation as a passing browser test, and never lets a stale, cancelled or interrupted run
 //! become a pass. Futures stays synthetic and separate.
 
+mod context;
+#[cfg(test)]
+mod context_tests;
+#[cfg(test)]
+mod draft_tool_tests;
 mod finding;
+#[cfg(test)]
+mod repair_tests;
 pub mod runner;
 mod runtime;
 #[cfg(test)]
 mod runtime_tests;
 mod scenario;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
+mod tools;
 
 pub use finding::{MAX_FAILED_REPAIRS, finding_digest, finding_from_run, finding_summary};
 pub use runner::{CounterexampleRunnerConfig, ProcessRunner, RunnerFailure, ScenarioRunner};
 pub use scenario::{
     fixture_digest, fixture_name, fixture_version, normalize_spec, scenario_digest,
 };
+pub use tools::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_DRAFT_TOOL};
+pub(crate) use tools::{is_tool, tool_specs};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -40,6 +52,8 @@ pub(crate) struct CounterexamplesRuntime {
     runner: Mutex<Option<Arc<dyn ScenarioRunner>>>,
     cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     capabilities: tokio::sync::Mutex<Option<(Instant, Result<RunnerCapabilities, String>)>>,
+    /// Serialises one repair dispatch per core so two calls cannot both pass the unlinked check.
+    repair_dispatch: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for CounterexamplesRuntime {
@@ -65,6 +79,11 @@ impl CounterexamplesRuntime {
         if let Ok(mut cache) = self.capabilities.try_lock() {
             *cache = None;
         }
+    }
+
+    /// Holds the repair dispatch gate through the finding check, task queueing and task recording.
+    pub(crate) async fn lock_repair_dispatch(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.repair_dispatch.lock().await
     }
 
     pub(crate) fn runner(&self) -> Option<Arc<dyn ScenarioRunner>> {
