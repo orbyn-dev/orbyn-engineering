@@ -43,6 +43,8 @@ export interface ProviderPageProps {
   tab: ProviderTab;
   /** Incremented by the workspace when another page (such as the shared record) asks to land on the sign-in controls. */
   signInToken: number;
+  /** A recoverable setup card can open the existing Locate executable or Repair Orbyn dialog directly. */
+  initialDialog?: "locate" | "repair" | null;
   onTab(tab: ProviderTab): void;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onAddProvider(): void;
@@ -126,7 +128,7 @@ function RepairDialog({ onClose, onDone, onRecheck }: { onClose(): void; onDone(
 
 export function ProviderPage(props: ProviderPageProps) {
   const {
-    engines, engine, instances, store, offline, tab, signInToken, onTab, headingRef, onAddProvider, onEditInstance, onAddAccount,
+    engines, engine, instances, store, offline, tab, signInToken, initialDialog, onTab, headingRef, onAddProvider, onEditInstance, onAddAccount,
     onOpenStates, onOpenShared, onGone,
   } = props;
   const { record, checking, error: readinessError, refresh } = useReadiness(engine);
@@ -147,13 +149,22 @@ export function ProviderPage(props: ProviderPageProps) {
   const title = `${displayName}${repair ? " · Repair" : tab === "Runtime" ? "" : ` · ${AREA_TITLE[tab]}`}`;
   const tabs = limited ? LIMITED_TABS : PROVIDER_TABS;
   const usage = useProviderUsage(engine, tab === "Usage");
-  const [dialog, setDialog] = useState<"repair" | "locate" | "remove" | null>(null);
+  const [dialog, setDialog] = useState<"repair" | "locate" | "remove" | null>(initialDialog ?? null);
   const [localSignIn, setLocalSignIn] = useState(0);
   const signInFocus = signInToken + localSignIn;
   useEffect(() => { if (tab !== "Connections") setLocalSignIn(0); }, [tab]);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const pushToast = useUi((state) => state.pushToast);
+  const lastEngineSync = useRef("");
+  // Recheck can observe an installation or sign-in finished elsewhere; read the engine list again so the header and actions match.
+  useEffect(() => {
+    if (!record) return;
+    const key = `${record.first_failing_step ?? "ready"}:${record.runtime.path ?? ""}:${record.runtime.version ?? ""}:${record.account ?? ""}`;
+    if (lastEngineSync.current === key) return;
+    lastEngineSync.current = key;
+    void refreshEngines();
+  }, [record, refreshEngines]);
   const modelLoading = useModelStore((state) => state.loading[engine.id] ?? false);
   const acts = displayedActions(record, engine, limited);
   const canModels = engine.installed && engine.auth !== "logged_out" && engine.start_issue?.kind !== "signed_out";

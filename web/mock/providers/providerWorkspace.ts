@@ -72,6 +72,7 @@ const repairMessage = "Orbyn’s bundled DeepSeek runtime is missing. Repair Orb
 export function workspaceEngines(scenario: string): EngineStatus[] {
   const repair = scenario === "providers-repair";
   const antigravityReady = scenario === "providers-antigravity-behavior";
+  const setupRecovery = scenario === "providers-setup-recovery";
   const executableMissing = scenario === "providers-executable-missing";
   const deepseek = engine({
     id: "deepseek",
@@ -85,19 +86,34 @@ export function workspaceEngines(scenario: string): EngineStatus[] {
     support: "untested",
     capabilities: caps({ steer: false, skill_delivery: ["prompt_bootstrap"] }),
   });
-  const antigravity = engine({
-    id: "antigravity",
-    name: "Antigravity",
-    tier: "acp",
-    version: "2.4.0",
-    path: "/Users/dev/.local/bin/agy",
-    auth: antigravityReady ? "logged_in" : "logged_out",
-    account: antigravityReady ? "p•••@example.com" : undefined,
-    installer: "self_managed",
-    support: "tested",
-    ...(antigravityReady ? {} : { start_issue: { kind: "signed_out" as const, message: "Session expired at 10:42. Sign in again in your browser.", at: iso(-900) } }),
-    capabilities: caps({ resume: false, steer: false, skill_delivery: [] }),
-  });
+  const antigravity = setupRecovery
+    // Pass 620 P0 setup recovery: the first probe finds no installation; a later Recheck sees it installed and signed in.
+    ? engine({
+        id: "antigravity",
+        name: "Antigravity",
+        tier: "acp",
+        version: null,
+        path: null,
+        installed: false,
+        problem: "Antigravity was not found. Another window may be installing it.",
+        auth: "logged_out",
+        installer: "self_managed",
+        support: "tested",
+        capabilities: caps({ resume: false, steer: false, skill_delivery: [] }),
+      })
+    : engine({
+        id: "antigravity",
+        name: "Antigravity",
+        tier: "acp",
+        version: "2.4.0",
+        path: "/Users/dev/.local/bin/agy",
+        auth: antigravityReady ? "logged_in" : "logged_out",
+        account: antigravityReady ? "p•••@example.com" : undefined,
+        installer: "self_managed",
+        support: "tested",
+        ...(antigravityReady ? {} : { start_issue: { kind: "signed_out" as const, message: "Session expired at 10:42. Sign in again in your browser.", at: iso(-900) } }),
+        capabilities: caps({ resume: false, steer: false, skill_delivery: [] }),
+      });
   return [
     engine({
       id: "codex",

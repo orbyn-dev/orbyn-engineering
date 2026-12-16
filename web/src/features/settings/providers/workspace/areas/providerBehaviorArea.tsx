@@ -11,6 +11,7 @@ import { NativeButton } from "../../../../../ui/native";
 import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys, type MatrixEntry, type ReadinessRecord } from "../providerWorkspaceData";
+import { useDraftValue } from "../state/providerDrafts";
 import { RoleDefaults } from "./providerRoleDefaults";
 import {
   buildRows, labelOf, offeredLabels, optionsForModel, otherRowsOf, reasoningRowOf,
@@ -30,6 +31,8 @@ export interface BehaviorAreaProps {
 
 type ProviderInstanceRecord = { id: string; name?: string; server_url?: string; base_url?: string; endpoint_origin?: string };
 
+interface BehaviorDraft { modelChoice: string; effortChoice: string; optionChoices: Record<string, string> }
+
 const NO_PROJECTS: readonly { id: string; name: string }[] = [];
 
 const LAYER_LABEL: Record<string, string> = {
@@ -45,7 +48,10 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
   const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accounts = [...(showBase ? [engine] : []), ...instanceEngines];
-  const [selectedId, setSelectedId] = useState(accounts[0]?.id ?? engine.id);
+  // The chosen account, project, layer preview and unsent editor/role drafts survive Recheck, Recheck all, model refresh,
+  // window refocus and tab or page switches inside Settings → Providers.
+  const [storedAccount, setSelectedId] = useDraftValue<string>(`behavior-account:${engine.id}`, accounts[0]?.id ?? engine.id);
+  const selectedId = accounts.some((entry) => entry.id === storedAccount) ? storedAccount : accounts[0]?.id ?? engine.id;
   const account = accounts.find((entry) => entry.id === selectedId) ?? accounts[0] ?? engine;
   const instance = instances.find((entry) => entry.id === account.id) ?? null;
   const accountName = instance?.name ?? account.name;
@@ -57,9 +63,10 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const list = models?.models ?? [];
   const workspaceProjects = useWorkspace((state) => state.projects.data);
   const projects = workspaceProjects ?? NO_PROJECTS;
-  const [projectId, setProjectId] = useState("");
-  const [roleFocus, setRoleFocus] = useState("");
-  useEffect(() => { if (projectId === "" && projects.length > 0) setProjectId(projects[0]!.id); }, [projects, projectId]);
+  const [storedProject, setProjectId] = useDraftValue<string>(`behavior-project:${engine.id}`, "");
+  const projectId = storedProject !== "" && projects.some((project) => project.id === storedProject) ? storedProject : "";
+  const [roleFocus, setRoleFocus] = useDraftValue<string>(`behavior-role:${engine.id}`, "");
+  useEffect(() => { if (projectId === "" && projects.length > 0) setProjectId(projects[0]!.id); }, [projects, projectId, setProjectId]);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -67,6 +74,13 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const [modelChoice, setModelChoice] = useState("");
   const [effortChoice, setEffortChoice] = useState("default");
   const [optionChoices, setOptionChoices] = useState<Record<string, string>>({});
+  const [storedDraft, setStoredDraft] = useDraftValue<BehaviorDraft | null>(`behavior-editor:${engine.id}:${account.id}`, null);
+  const persistDraft = (next: BehaviorDraft) => {
+    setModelChoice(next.modelChoice);
+    setEffortChoice(next.effortChoice);
+    setOptionChoices(next.optionChoices);
+    setStoredDraft(next);
+  };
 
   const query = {
     ...(account.id !== engine.id ? { account: account.id } : {}),
@@ -114,6 +128,12 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   // Start the account-default editor from the saved default when it is offered; otherwise from the effective model and Default.
   useEffect(() => {
     if (!view || rows.length === 0) return;
+    if (storedDraft) {
+      setModelChoice(storedDraft.modelChoice);
+      setEffortChoice(storedDraft.effortChoice);
+      setOptionChoices(storedDraft.optionChoices);
+      return;
+    }
     const offeredModels = rows.find((row) => row.key === "model")?.offeredIds ?? [];
     const requestedModel = view.options.find((option) => option.id === "model")?.requested;
     const initialModel = requestedModel && offeredModels.includes(requestedModel) ? requestedModel : (view.model && offeredModels.includes(view.model) ? view.model : offeredModels[0] ?? "");
@@ -129,9 +149,9 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
       next[row.key] = requested && offered.includes(requested) && !row.invalidSaved ? requested : "default";
     }
     setOptionChoices(next);
-    // Re-seed only when the saved default or the layer changes, never while the person edits the draft.
+    // Re-seed only when there is no unsent draft and the saved default or the layer changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view?.generation, view?.selection.model, view?.selection.effort?.id, selectedId, roleFocus]);
+  }, [view?.generation, view?.selection.model, view?.selection.effort?.id, selectedId, roleFocus, storedDraft]);
 
   useEffect(() => { setError(null); setNotice(null); }, [selectedId, roleFocus, projectId]);
 
@@ -159,6 +179,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     try {
       await api.setProviderBehavior(engine.id, body);
       await reloadView();
+      setStoredDraft(null);
       const modelText = list.find((model) => model.id === modelChoice)?.label ?? modelChoice;
       setNotice(`Account default saved for ${accountName}: ${modelText}${effortChoice !== "default" ? ` · ${labelOf(effortChoice, offers.effortLabels)}` : " · effort Default"}.`);
     } catch (failure) {
@@ -179,6 +200,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     try {
       await api.clearProviderBehavior(engine.id, account.id !== engine.id ? account.id : undefined);
       await reloadView();
+      setStoredDraft(null);
       setNotice("Account default cleared; the harness default applies again.");
     } catch (failure) {
       setError(failure instanceof ApiFailure ? failure.message : "The account default could not be cleared.");
@@ -188,9 +210,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   };
 
   const chooseModel = (next: string) => {
-    setModelChoice(next);
-    setEffortChoice("default");
-    setOptionChoices(Object.fromEntries(otherRows.map((row) => [row.key, "default"])));
+    persistDraft({ modelChoice: next, effortChoice: "default", optionChoices: Object.fromEntries(otherRows.map((row) => [row.key, "default"])) });
   };
 
   const focusEditor = () => {
@@ -360,7 +380,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
               {reasoningRow ? (
                 <label className="pw-field" htmlFor="pw-behavior-effort">
                   Account default {reasoningRow.label.toLowerCase()}
-                  <select id="pw-behavior-effort" value={effortChoice} disabled={busy !== null} onChange={(event) => setEffortChoice(event.target.value)}>
+                  <select id="pw-behavior-effort" value={effortChoice} disabled={busy !== null} onChange={(event) => persistDraft({ modelChoice, effortChoice: event.target.value, optionChoices })}>
                     <option value="default">Default</option>
                     {offers.effortIds.map((id) => <option key={id} value={id}>{labelOf(id, offers.effortLabels)}</option>)}
                   </select>
@@ -375,7 +395,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
                       id={`pw-behavior-${row.key.replace(/[^a-z0-9]/gi, "-")}`}
                       value={optionChoices[row.key] ?? "default"}
                       disabled={busy !== null}
-                      onChange={(event) => setOptionChoices({ ...optionChoices, [row.key]: event.target.value })}
+                      onChange={(event) => persistDraft({ modelChoice, effortChoice, optionChoices: { ...optionChoices, [row.key]: event.target.value } })}
                     >
                       <option value="default">Default</option>
                       {offered.ids.map((id) => <option key={id} value={id}>{labelOf(id, offered.labels)}</option>)}
@@ -536,6 +556,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           </Callout>
           <RoleDefaults
             family={family}
+            engineId={engine.id}
             providerLabel={engine.name}
             models={baseModels}
             projects={projects}

@@ -9,7 +9,7 @@ import { ProviderPage } from "./ProviderPage";
 import { Callout, Facts, Mark, SummaryStrip, TonePill } from "./providerReadinessUi";
 import {
   PRIORITY_PROVIDERS, STEP_LABELS, baseEngineFor, displayedActions, formatProbeTime, isCustomAdapter, readinessStagePlan,
-  readinessStatus, shortenHome, stageOf, useEngineCapabilities, useReadiness, type ProviderTab, type ReadinessRecord,
+  readinessStatus, shortenHome, stageOf, useEngineCapabilities, useReadiness, type ProviderOpenOptions, type ProviderTab, type ReadinessRecord,
 } from "./providerWorkspaceData";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 import type { InstanceStore } from "../ProviderInstances";
@@ -307,6 +307,7 @@ export function ProviderWorkspace({
   const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<ProviderTab>("Runtime");
   const [signInToken, setSignInToken] = useState(0);
+  const [openDialog, setOpenDialog] = useState<"locate" | "repair" | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const opener = useRef<Opener | null>(null);
@@ -354,11 +355,12 @@ export function ProviderWorkspace({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [page]);
 
-  const openProvider = (id: string, options: { tab?: ProviderTab; signIn?: boolean; opener?: Opener | null } = {}) => {
+  const openProvider = (id: string, options: ProviderOpenOptions & { opener?: Opener | null } = {}) => {
     previous.current = null;
     restoreFocus.current = false;
     setTab(options.tab ?? "Runtime");
     setSignInToken(options.signIn ? 1 : 0);
+    setOpenDialog(options.dialog ?? null);
     setPage({ kind: "provider", id });
     if (options.opener !== undefined) opener.current = options.opener;
   };
@@ -377,15 +379,21 @@ export function ProviderWorkspace({
     setPage({ kind: "index" });
   };
 
-  const navProvider = (id: string, label: string) => {
+  const navProvider = (id: string, label: string, options: ProviderOpenOptions = {}) => {
     const navHas = PRIORITY_PROVIDERS.some((provider) => provider.id === id) || customEngines.some((engine) => engine.id === id);
-    openProvider(id, { opener: { nav: navHas ? id : undefined, row: id, label } });
+    openProvider(id, { ...options, opener: { nav: navHas ? id : undefined, row: id, label } });
   };
 
   const recheckAll = async () => {
     await useWorkspace.getState().refreshEngines();
     setEpoch((value) => value + 1);
     await onReloadCatalog();
+  };
+
+  // One provider's Recheck: read engines again, then refresh the shared readiness records (no catalog or preference writes).
+  const recheckProvider = async () => {
+    await useWorkspace.getState().refreshEngines();
+    setEpoch((value) => value + 1);
   };
 
   const currentTab = (next: ProviderTab) => {
@@ -409,9 +417,10 @@ export function ProviderWorkspace({
         offline={offline}
         checking={checking}
         epoch={epoch}
-        onOpen={(id) => navProvider(id, id)}
+        onOpen={(id, options) => navProvider(id, id, options)}
         onAddProvider={onAddProvider}
         onRecheckAll={recheckAll}
+        onRecheckProvider={recheckProvider}
         onOpenStates={() => openReference("states")}
         onOpenShared={() => openReference("shared")}
         note={note}
@@ -450,6 +459,7 @@ export function ProviderWorkspace({
         offline={offline}
         tab={tab}
         signInToken={signInToken}
+        initialDialog={openDialog}
         onTab={currentTab}
         headingRef={headingRef}
         onAddProvider={onAddProvider}

@@ -3,6 +3,8 @@ const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
 
 export const providerFrames = {
   "providers-index": { route: "#/settings/providers", scenario: "providers" },
+  "provider-setup-card": { route: "#/settings/providers", scenario: "providers-setup-recovery", steps: [{ do: "wait", ms: 900 }] },
+  "provider-setup-card-rechecked": { route: "#/settings/providers", scenario: "providers-setup-recovery", steps: [{ do: "wait", ms: 900 }, click("button", "Recheck", { exact: true }), { do: "wait", ms: 1400 }] },
   "provider-deepseek": { route: "#/settings/providers", scenario: "providers", steps: [click("button", "DeepSeek Harness")] },
   "provider-deepseek-repair": { route: "#/settings/providers", scenario: "providers-repair", steps: [click("button", "DeepSeek Harness")] },
   "provider-antigravity": { route: "#/settings/providers", scenario: "providers", steps: [click("button", "Antigravity")] },

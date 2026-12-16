@@ -3,6 +3,12 @@
 //! A direct message goes to a bot's own conversation without a Chief inference turn. Text is not
 //! stored here: the queued prompt and the worker transcript own it. This record holds identity,
 //! target and the last state acknowledged by a real step (queue, dispatch, run admission, refusal).
+//!
+//! While a message's queue item is still waiting (not active), its current prompt is exposed as
+//! [`DirectBotMessage::queued_text`] from the bot FIFO queue; the prompt can be edited or the queued
+//! item removed over the person routes. Once the item starts (accepted), parking or editing a
+//! running turn is out of scope: parking a queued message is deferred (it needs a queue-held pause
+//! state the scheduler does not have) and a started turn is steered instead.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -65,6 +71,12 @@ pub struct DirectBotMessage {
     pub client_message_id: String,
     pub action: DirectBotAction,
     pub status: DirectBotMessageStatus,
+    /// The current prompt while this message's item still waits in the bot queue; absent once the
+    /// item is active or the message is accepted, delivered, declined or uncertain. Read from the
+    /// queue, never stored in this record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub queued_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub task_id: Option<String>,
@@ -80,10 +92,21 @@ pub struct DirectBotMessage {
 }
 
 wire! {
-/// Answer to a direct send: the durable record after this request's acknowledgment.
+/// `PATCH /api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}`.
+/// Edits the prompt of one queued direct message; nothing else about the message can change.
+#[serde(deny_unknown_fields)]
+pub struct DirectBotMessageEditRequest {
+    pub text: String,
+}
+}
+
+wire! {
+/// Answer to a direct send, queued-message edit or queued-message removal: the durable record after
+/// this request's acknowledgment.
 pub struct DirectBotMessageResponse {
     pub message: DirectBotMessage,
-    /// The client id already had a queued or later record; nothing was dispatched again.
+    /// The client id already had a queued or later record; nothing was dispatched again. Always
+    /// `false` for a queued edit or removal, which name the durable message by id.
     pub replayed: bool,
     #[serde(default)]
     pub delegated_bots: Vec<DelegatedBotSummary>,

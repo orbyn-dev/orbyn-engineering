@@ -83,6 +83,7 @@ fn row(row: &Row<'_>) -> rusqlite::Result<DirectBotMessage> {
         client_message_id: row.get("client_message_id")?,
         action: parse_action(&action)?,
         status: parse_status(&status)?,
+        queued_text: None,
         task_id: row.get("task_id")?,
         worker_thread_id: row.get("worker_thread_id")?,
         reason: row.get("reason")?,

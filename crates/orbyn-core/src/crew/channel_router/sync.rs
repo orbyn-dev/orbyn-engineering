@@ -4,7 +4,9 @@ use orbyn_contracts::{
 };
 
 use super::ThreadChannelService;
-use super::state::{MAX_ACTIVE_TOOL_CALLS, classify_tool_kind, running_tool_status_label};
+use super::state::{
+    MAX_ACTIVE_TOOL_CALLS, classify_tool_kind, running_tool_status_label, status_label_for,
+};
 
 impl ThreadChannelService {
     fn update_bot_and_emit(
@@ -44,6 +46,50 @@ impl ThreadChannelService {
             bot.last_summary = summary;
             true
         });
+    }
+
+    /// Syncs a bot summary after one queued task that never started was removed: the task is no
+    /// longer tracked, the queue depth and state follow the scheduler, and the thread returns to
+    /// `Idle` when nothing is live. An active paused/executing item keeps its status label.
+    pub fn sync_bot_queue_removed(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        task_id: &str,
+        snap: &BotDrainSnapshot,
+    ) {
+        let payload = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let Some(rec) = threads.get_mut(thread_id) else {
+                return;
+            };
+            rec.tasks.retain(|task| task.task_id != task_id);
+            let Some(bot) = rec.bots.get_mut(bot_id) else {
+                return;
+            };
+            bot.state = snap.state;
+            bot.active_task_id = snap.active_task_id.clone();
+            bot.queue_depth = snap.queue_depth;
+            if snap.active_task_id.is_none() {
+                bot.status_label = status_label_for(snap.state);
+                bot.owned_paths = snap.owned_paths.clone();
+            }
+            // A queued builder task that never started left no builder diff behind: rebuild the
+            // flag from the tasks and reports that remain before deciding whether the channel is idle.
+            rec.has_substantial_builder_diff = rec
+                .tasks
+                .iter()
+                .any(|task| task.is_builder_root && !task.failed)
+                || !rec.builder_reports.is_empty();
+            if rec.state == ThreadChannelState::Dispatched
+                && !rec.has_substantial_builder_diff
+                && !rec.any_live_bots()
+            {
+                rec.state = ThreadChannelState::Idle;
+            }
+            (rec.state, rec.sorted_bots())
+        };
+        self.emit(thread_id, payload.0, payload.1);
     }
 
     /// Syncs a bot summary when its session enters `Acquiring` and emits a live SSE event.

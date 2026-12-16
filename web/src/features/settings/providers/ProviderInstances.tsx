@@ -7,6 +7,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
+import { clearProviderDraft, useDraftValue } from "./workspace/state/providerDrafts";
 import {
   accentColor,
   formatArgs,
@@ -159,12 +160,18 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     envRows: recordToEnvRows(instance.environment),
     projects: instance.projects ?? [],
   };
-  const [draft, setDraft] = useState(first);
+  // An unsent edit to an account's binding or endpoint survives readiness Recheck, Recheck all, model refresh and window
+  // refocus; Cancel/Close (or a successful save) discards the draft.
+  const draftSlot = create ? `instance-draft:new:${instance.driver}:${create.title}` : `instance-draft:${instance.id}`;
+  const [draft, setDraft] = useDraftValue<typeof first>(draftSlot, first);
+  const close = () => { clearProviderDraft(draftSlot); onClose(); };
   const [reason, setReason] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [secretKeys, setSecretKeys] = useState<string[]>([]);
   const [savedAliases, setSavedAliases] = useState<string[] | null>(null);
   const [binding, setBinding] = useState<{ oldEndpoint: string; newEndpoint: string; oldHost: string; newHost: string; aliases: string[] } | null>(null);
+  // Saving an endpoint edit waits for the binding read: a credential must never move before Orbyn knows its aliases.
+  const [bindingLoaded, setBindingLoaded] = useState(false);
   useEffect(() => {
     if (create) return;
     const controller = new AbortController();
@@ -174,8 +181,8 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     );
     // The binding lists every saved credential alias, including a Claude router token; it is authoritative.
     api.providerInstanceBinding(instance.id, controller.signal).then(
-      (answer) => { if (!controller.signal.aborted) setSavedAliases(answer.saved_credential_aliases); },
-      () => { if (!controller.signal.aborted) setSavedAliases(null); },
+      (answer) => { if (!controller.signal.aborted) { setSavedAliases(answer.saved_credential_aliases); setBindingLoaded(true); } },
+      () => { if (!controller.signal.aborted) { setSavedAliases(null); setBindingLoaded(true); } },
     );
     return () => controller.abort();
   }, [create, instance.id]);
@@ -206,8 +213,9 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const check = useProgramCheck(draft.program);
   const ids = new Set([...engines.map((engine) => engine.id), ...store.instances.map((entry) => entry.id)]);
   const newId = create ? newInstanceId(local ? "acp" : instance.driver, draft.name, ids) : instance.id;
+  const aliasesReady = create !== undefined || bindingLoaded;
   const ready = changed && compactOk && baseUrlOk && envOk && providerFieldsOk && !check.blocks && !store.disabled && !saving && validInstanceId(newId)
-    && (!requiredProgram(instance.driver) || draft.program.trim() !== "") && (!create || draft.name.trim() !== "");
+    && aliasesReady && (!requiredProgram(instance.driver) || draft.program.trim() !== "") && (!create || draft.name.trim() !== "");
   const fields = (): Record<string, JsonValue | undefined> => {
     const parsedLaunchArgs = parseArgs(draft.launchArgs);
     return {
@@ -235,7 +243,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     setSaving(false);
     if (failure) { setReason(failure); return; }
     onSaved?.(next);
-    onClose();
+    close();
   };
   const parseHost = (url: string) => {
     try { return new URL(url).hostname; } catch { return url; }
@@ -280,7 +288,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
       onSaved?.(result.instance as unknown as ProviderInstanceRecord);
       setBinding(null);
       setSaving(false);
-      onClose();
+      close();
     } catch (failure) {
       const apiFailure = failure instanceof ApiFailure ? failure : toFailure(failure);
       setBinding(null);
@@ -296,8 +304,8 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const colors = draft.accent && !(INSTANCE_COLORS as readonly string[]).includes(draft.accent) ? [...INSTANCE_COLORS, draft.accent] : INSTANCE_COLORS;
   return (
     <>
-    <Dialog title={create?.title ?? `Edit ${driver?.name ?? instance.driver}${instance.name ? ` · ${instance.name}` : ""}`} onClose={onClose} busy={saving} className="provider-dialog"
-      footer={<><NativeButton data-dialog-focus onClick={onClose} disabled={saving}>Cancel</NativeButton><NativeButton variant="primary" disabled={!ready} onClick={() => void submit()}>Save</NativeButton></>}>
+    <Dialog title={create?.title ?? `Edit ${driver?.name ?? instance.driver}${instance.name ? ` · ${instance.name}` : ""}`} onClose={close} busy={saving} className="provider-dialog"
+      footer={<><NativeButton data-dialog-focus onClick={close} disabled={saving}>Cancel</NativeButton><NativeButton variant="primary" disabled={!ready} onClick={() => void submit()}>Save</NativeButton></>}>
       <div className="fld">
         <label htmlFor="instance-name">Display name</label>
         <input id="instance-name" value={draft.name} spellCheck={false} onChange={(event) => set({ name: event.target.value })} />
@@ -380,7 +388,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
         onClose={() => setBinding(null)}
         busy={saving}
         footer={<>
-          <NativeButton data-dialog-focus disabled={saving} onClick={() => { setBinding(null); setDraft({ ...draft, serverUrl: first.serverUrl, baseUrl: first.baseUrl }); onClose(); }}>
+          <NativeButton data-dialog-focus disabled={saving} onClick={() => { setBinding(null); close(); }}>
             Cancel · keep {binding.oldHost}
           </NativeButton>
           <NativeButton variant="danger" busy={saving} onClick={() => void bindAndSave()}>

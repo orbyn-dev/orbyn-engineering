@@ -1,3 +1,5 @@
+mod queue;
+
 use std::sync::Arc;
 
 use orbyn_contracts::{
@@ -29,6 +31,19 @@ impl Core {
     /// The text is not stored in the message record; retries with one `client_message_id` share one
     /// durable id, and only a `declined` record may be retried.
     pub async fn crew_send_direct_bot_message(
+        self: &Arc<Self>,
+        thread_id: &str,
+        bot_id: &str,
+        request: &DirectBotMessageRequest,
+    ) -> Result<DirectBotMessageResponse> {
+        let mut response = self
+            .send_direct_bot_message_inner(thread_id, bot_id, request)
+            .await?;
+        response.message = self.decorate_direct_message(response.message);
+        Ok(response)
+    }
+
+    async fn send_direct_bot_message_inner(
         self: &Arc<Self>,
         thread_id: &str,
         bot_id: &str,
@@ -316,12 +331,35 @@ impl Core {
         let _thread = self.store.thread(thread_id)?;
         let messages = self
             .store
-            .direct_bot_messages(thread_id, bot_id, DIRECT_MESSAGES_LIMIT)?;
+            .direct_bot_messages(thread_id, bot_id, DIRECT_MESSAGES_LIMIT)?
+            .into_iter()
+            .map(|message| self.decorate_direct_message(message))
+            .collect();
         Ok(DirectBotMessagesResponse {
             thread_id: thread_id.to_owned(),
             bot_id: bot_id.to_owned(),
             messages,
         })
+    }
+
+    /// Adds the current queued prompt for a row whose item still waits in the bot queue. Only a
+    /// person's own `queued` row can carry it; once the item starts or the message settles, the
+    /// prompt is no longer read here (the worker transcript owns it).
+    pub(super) fn decorate_direct_message(
+        &self,
+        mut message: DirectBotMessage,
+    ) -> DirectBotMessage {
+        message.queued_text = None;
+        if message.status == DirectBotMessageStatus::Queued
+            && let Some(task_id) = message.task_id.as_deref()
+        {
+            message.queued_text = self
+                .crew
+                .bot_drain
+                .peek_queued_item(&message.thread_id, &message.bot_id, task_id)
+                .map(|item| item.prompt);
+        }
+        message
     }
 
     fn dispatch_direct_message(

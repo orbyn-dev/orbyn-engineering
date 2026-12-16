@@ -448,6 +448,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "core crew_send_direct_bot_message: Preview, person transport, fresh parent/project/roster/Ready checks, one durable message id per client id, explicit action only, no Chief turn or wake, no permission/model/lease override; local only",
     ),
     (
+        "PATCH",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+        "core crew_edit_direct_bot_message: Preview, person transport, parent conversation only, own bot's queued message only, prompt validated like a direct send, edits only the waiting scheduler/persisted queue prompt and never an active or started item; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+        "core crew_remove_direct_bot_message: Preview, person transport, parent conversation only, own bot's queued message only, removes the waiting scheduler/persisted queue item and marks the message declined with the removed-before-start reason, idempotent only on that removed record, never touches a started task or claims delivery; local only",
+    ),
+    (
         "POST",
         "/api/crew/threads/{id}/bots/{bot_id}/stop",
         "core crew_stop_thread_bot: Preview, person transport, stops only the targeted bot's worker run and pauses/settles its drain slot; local only",

@@ -272,6 +272,20 @@ impl Store {
         })
     }
 
+    /// Replaces one queued Region D channel bot task's persisted item while it is still waiting
+    /// (for example after its prompt was edited). Returns `false` when no queued row names
+    /// `item.task_id`, because the item already started or was removed.
+    pub fn update_crew_bot_queue_item(&self, item: &BotQueueItem) -> Result<bool> {
+        let encoded = serde_json::to_string(item)?;
+        self.commit(|tx, _| {
+            let changed = tx.execute(
+                "UPDATE crew_bot_queue SET item_json = ?2 WHERE task_id = ?1",
+                params![item.task_id, encoded],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     /// Removes a single queued Region D channel bot task once execution starts or is cancelled.
     pub fn remove_crew_bot_queue_item(&self, task_id: &str) -> Result<()> {
         self.commit(|tx, _| {

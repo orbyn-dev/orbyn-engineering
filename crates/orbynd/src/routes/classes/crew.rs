@@ -342,6 +342,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew write behind local_only: the person messages one Crew bot directly in its own conversation without a Chief of Staff turn",
     ),
     (
+        "PATCH",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+        "Crew write behind local_only: the person edits the prompt of a direct bot message still waiting in the queue",
+    ),
+    (
+        "DELETE",
+        "/api/crew/threads/{id}/bots/{bot_id}/messages/{message_id}",
+        "Crew write behind local_only: the person removes a queued direct bot message before it starts, marking it declined",
+    ),
+    (
         "POST",
         "/api/crew/threads/{id}/bots/{bot_id}/stop",
         "Crew write behind local_only: the person stops one delegated Crew bot on a thread without cancelling Chief of Staff",

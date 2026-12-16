@@ -5,6 +5,7 @@ import * as fixtures from "../fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiRepo.ts";
 import { providerList } from "../providers.ts";
 import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
+import { noteSetupProbe } from "../providers/workspaceSetup.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
@@ -339,6 +340,7 @@ export function handleWorkspaceRoutes(
           const id = seg[2] ?? "";
           const entry = ctx.engines.find((engine) => engine.id === id);
           if (!entry) return err(404, "not_found", "Engine not found.");
+          noteSetupProbe(ctx, query.get("refresh") === "true");
           const models = ctx.modelLists[id] ?? fixtures.engineModels(id);
           return { status: 200, body: providerReadiness(entry, models, ctx.now()) };
         }

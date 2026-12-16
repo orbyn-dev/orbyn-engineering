@@ -69,6 +69,13 @@
 .pw-row-open:hover {
   background: var(--color-hover);
 }
+.pw-row-open:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+.pw-row-open:disabled:hover {
+  background: transparent;
+}
 .pw-row-open:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
@@ -150,6 +157,39 @@
   margin: 6px 0;
   font-size: var(--text-small);
   line-height: 1.5;
+}
+.pw-setup-cards {
+  display: grid;
+  gap: 10px;
+}
+.pw-setup-cards:empty {
+  display: none;
+}
+.pw-setup-card {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-warnBorder);
+  border-left-width: 3px;
+  border-radius: var(--radius-lg);
+  background: var(--color-warnSoft);
+  overflow-wrap: anywhere;
+}
+.pw-setup-card[data-pw-setup-done="true"] {
+  border-color: var(--color-border);
+  background: var(--color-sidebar);
+}
+.pw-setup-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pw-setup-card p {
+  margin: 6px 0;
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+.pw-setup-card .pw-controls {
+  margin-top: 8px;
 }
 .pw-account-head {
   display: flex;
