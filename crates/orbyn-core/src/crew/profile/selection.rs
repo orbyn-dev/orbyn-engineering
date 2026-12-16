@@ -3,9 +3,12 @@
 //! effort value for it. Otherwise the original label is retained, never remapped.
 
 use orbyn_contracts::{
-    BotEffort, EngineModels, ModelInfo, ModelOption, ModelSelectionIdentity,
+    BotEffort, CrewBotConfig, EngineModels, ModelInfo, ModelOption, ModelSelectionIdentity,
     SELECTION_RECORD_VERSION, SelectionRecord, SelectionValue,
 };
+
+use crate::app::Core;
+use crate::error::Result;
 
 /// The legacy six-label display value for a Crew effort.
 pub fn legacy_label(effort: BotEffort) -> &'static str {
@@ -19,21 +22,22 @@ pub fn legacy_label(effort: BotEffort) -> &'static str {
     }
 }
 
+/// The wire engine id for a legacy provider label or alias (for example `Claude SDK` -> `claude`).
+pub fn provider_wire_id(provider: &str) -> String {
+    let lower = provider.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "claude sdk" => "claude",
+        "deepseek harness" | "dsh" => "deepseek",
+        "agy" => "antigravity",
+        "gemini cli" => "gemini",
+        other => other,
+    }
+    .to_owned()
+}
+
 /// Unambiguous legacy provider labels (and ids) for an engine.
 fn provider_matches(provider: &str, engine: &str) -> bool {
-    let provider = provider.trim().to_ascii_lowercase();
-    let engine = engine.trim().to_ascii_lowercase();
-    if provider == engine {
-        return true;
-    }
-    matches!(
-        (provider.as_str(), engine.as_str()),
-        ("claude sdk", "claude")
-            | ("deepseek harness", "deepseek")
-            | ("dsh", "deepseek")
-            | ("agy", "antigravity")
-            | ("gemini cli", "gemini")
-    )
+    provider_wire_id(provider) == provider_wire_id(engine)
 }
 
 fn is_default_sentinel(model: &str) -> bool {
@@ -159,6 +163,141 @@ pub fn migrate_legacy_selection(
             config_generation: 0,
         }),
         legacy_original,
+    }
+}
+
+/// A bot's effective selection: the versioned record resolved from its stored record and its
+/// legacy fields against the engine's live catalog. `model` and `effort` are what a run should
+/// send; `ambiguous` means the saved legacy effort had no unique match and no effort may be sent
+/// until the person replaces it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedBotSelection {
+    pub record: SelectionRecord,
+    /// Explicit model id to send; `None` means the engine default (omit or sentinel).
+    pub model: Option<String>,
+    /// Effort id to send; `None` means omit or the advertised default sentinel.
+    pub effort: Option<String>,
+    /// The legacy label could not be matched uniquely: ask for a replacement before sending.
+    pub ambiguous: bool,
+}
+
+fn no_catalog(engine: &str) -> EngineModels {
+    EngineModels {
+        engine: engine.to_owned(),
+        source: "none".to_owned(),
+        models: Vec::new(),
+        error: None,
+        checked_at: String::new(),
+        fallback: false,
+        options: Vec::new(),
+        agents: Vec::new(),
+        output_styles: Vec::new(),
+        output_style: None,
+        remembered: None,
+    }
+}
+
+/// True when the legacy fields still describe the same choice as the stored record. A rollback or
+/// an older writer that edits only the legacy fields makes this false, so the legacy fields win.
+fn legacy_agrees(
+    bot: &CrewBotConfig,
+    record: &SelectionRecord,
+    migrated: &SelectionRecord,
+) -> bool {
+    record.version >= SELECTION_RECORD_VERSION
+        && provider_wire_id(&record.provider) == provider_wire_id(&bot.provider)
+        && record.model.trim() == bot.model.trim()
+        && record.effort.as_ref().map(|value| value.id.as_str())
+            == migrated.effort.as_ref().map(|value| value.id.as_str())
+        && record.legacy_original == migrated.legacy_original
+}
+
+/// Resolve one Crew bot's selection. A stored version 2 record is used when the legacy
+/// provider/model/effort fields still agree with it, so its opaque ids, options and identity
+/// survive; if a rollback or older writer changed the legacy fields, they win and are migrated
+/// again. A bot without a unique legacy effort match carries `ambiguous: true`.
+pub fn resolve_bot_selection(
+    bot: &CrewBotConfig,
+    stored: Option<&SelectionRecord>,
+    catalog: Option<&EngineModels>,
+) -> ResolvedBotSelection {
+    let fallback = no_catalog(&provider_wire_id(&bot.provider));
+    let migrated = migrate_legacy_selection(
+        &bot.provider,
+        &bot.model,
+        bot.effort,
+        catalog.unwrap_or(&fallback),
+    );
+    let record = match stored {
+        Some(record) if legacy_agrees(bot, record, &migrated) => record.clone(),
+        _ => migrated,
+    };
+    let model =
+        crate::agents::selection::explicit_model(Some(record.model.as_str())).map(str::to_owned);
+    let effort = record.effort.as_ref().map(|value| value.id.clone());
+    let ambiguous = record.legacy_original.is_some();
+    ResolvedBotSelection {
+        record,
+        model,
+        effort,
+        ambiguous,
+    }
+}
+
+/// The selection a new Chief conversation inherits: the Chief's saved record (or migrated legacy
+/// selection). Bot overrides never touch it.
+pub fn new_chat_selection(
+    chief: &CrewBotConfig,
+    stored: Option<&SelectionRecord>,
+    catalog: Option<&EngineModels>,
+) -> ResolvedBotSelection {
+    resolve_bot_selection(chief, stored, catalog)
+}
+
+/// The settings subject a Crew selection belongs to: `global` for the default roster, or the
+/// project's own profile.
+pub fn crew_selection_subject(project_id: Option<&str>) -> String {
+    project_id.map_or_else(|| "global".to_owned(), |id| format!("project:{id}"))
+}
+
+impl Core {
+    /// The stored version 2 selection for one Crew bot, when it has one.
+    pub fn crew_bot_selection(
+        &self,
+        project_id: Option<&str>,
+        bot_id: &str,
+    ) -> Result<Option<SelectionRecord>> {
+        self.store
+            .crew_bot_selection(&crew_selection_subject(project_id), bot_id)
+    }
+
+    /// Save (or clear with `None`) one Crew bot's version 2 selection record.
+    pub fn save_crew_bot_selection(
+        &self,
+        project_id: Option<&str>,
+        bot_id: &str,
+        selection: Option<&SelectionRecord>,
+    ) -> Result<()> {
+        self.store
+            .set_crew_bot_selection(&crew_selection_subject(project_id), bot_id, selection)
+    }
+
+    /// Resolve the selection a bot runs with against the engine's live catalog. Use `model` and
+    /// `effort` for the run, and hold the run when `ambiguous` is true: ask for a replacement
+    /// before sending rather than dropping or remapping the saved effort.
+    pub async fn resolve_crew_bot_selection(
+        &self,
+        project_id: Option<&str>,
+        bot: &CrewBotConfig,
+    ) -> Result<ResolvedBotSelection> {
+        let stored = self.crew_bot_selection(project_id, &bot.id)?;
+        let engine = provider_wire_id(&bot.provider);
+        let catalog = self.engines.models(&engine, false).await.ok();
+        Ok(resolve_bot_selection(
+            bot,
+            stored.as_ref(),
+            catalog.as_ref(),
+        ))
     }
 }
 
@@ -306,5 +445,152 @@ mod tests {
         let medium = migrate_legacy_selection("Pi", "p/m", BotEffort::Medium, &pi);
         assert_eq!(medium.effort, None);
         assert_eq!(medium.legacy_original.as_deref(), Some("Medium"));
+    }
+
+    fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
+        CrewBotConfig {
+            id: id.into(),
+            name: id.into(),
+            role: Default::default(),
+            face_shape: Default::default(),
+            face_color: String::new(),
+            provider: provider.into(),
+            model: model.into(),
+            effort,
+            worktree_isolated: false,
+            enabled: true,
+        }
+    }
+
+    fn stored_record(
+        provider: &str,
+        model: &str,
+        effort: (&str, &str),
+        runtime: &str,
+    ) -> SelectionRecord {
+        let mut record =
+            migrate_legacy_selection(provider, model, BotEffort::Default, &no_catalog(provider));
+        record.effort = Some(SelectionValue {
+            id: effort.0.into(),
+            label: Some(effort.1.into()),
+        });
+        record.identity = Some(ModelSelectionIdentity {
+            model: model.into(),
+            runtime_version: Some(runtime.into()),
+            host: Some("local".into()),
+            profile: None,
+            connection: None,
+            backend: None,
+            config_generation: 3,
+        });
+        record
+    }
+
+    #[test]
+    fn a_stored_record_wins_when_the_legacy_fields_agree() {
+        let engine = catalog("codex", "m", &[("low", "Low"), ("high", "High")]);
+        let chief = bot("chief", "Codex", "m", BotEffort::High);
+        let stored = stored_record("codex", "m", ("high", "High"), "0.166.0");
+        let resolved = resolve_bot_selection(&chief, Some(&stored), Some(&engine));
+        assert_eq!(
+            resolved.record, stored,
+            "opaque ids, options and identity survive when legacy agrees"
+        );
+        assert_eq!(resolved.model.as_deref(), Some("m"));
+        assert_eq!(resolved.effort.as_deref(), Some("high"));
+        assert!(!resolved.ambiguous);
+    }
+
+    #[test]
+    fn a_rollback_edit_to_the_legacy_fields_wins_over_a_stale_record() {
+        let engine = catalog("codex", "m", &[("low", "Low"), ("high", "High")]);
+        let stored = stored_record("codex", "m", ("high", "High"), "0.166.0");
+        // An older writer changed the effort only: the legacy field wins and is migrated again.
+        let edited_effort = bot("build", "Codex", "m", BotEffort::Low);
+        let resolved = resolve_bot_selection(&edited_effort, Some(&stored), Some(&engine));
+        assert_eq!(resolved.effort.as_deref(), Some("low"));
+        assert!(resolved.record.identity.unwrap().runtime_version.is_none());
+        // A changed model is the same: the stored record no longer describes the bot.
+        let edited_model = bot("build", "Codex", "m2", BotEffort::High);
+        let m2 = catalog("codex", "m2", &[("high", "High")]);
+        let resolved = resolve_bot_selection(&edited_model, Some(&stored), Some(&m2));
+        assert_eq!(resolved.model.as_deref(), Some("m2"));
+    }
+
+    #[test]
+    fn an_ambiguous_saved_choice_keeps_the_original_and_blocks_a_silent_send() {
+        let deepseek = catalog(
+            "deepseek",
+            "deepseek-reasoner",
+            &[("low", "Low"), ("max", "Max")],
+        );
+        let build = bot(
+            "build",
+            "DeepSeek",
+            "deepseek-reasoner",
+            BotEffort::ExtraHigh,
+        );
+        let resolved = resolve_bot_selection(&build, None, Some(&deepseek));
+        assert_eq!(resolved.effort, None);
+        assert!(resolved.ambiguous);
+        assert_eq!(
+            resolved.record.legacy_original.as_deref(),
+            Some("Extra high")
+        );
+    }
+
+    #[test]
+    fn chief_defaults_and_bot_overrides_resolve_independently() {
+        let engine = catalog("codex", "m", &[("low", "Low"), ("high", "High")]);
+        let chief = bot("chief", "Codex", "m", BotEffort::High);
+        let build = bot("build", "Codex", "m", BotEffort::Low);
+        let chief_stored = stored_record("codex", "m", ("high", "High"), "0.166.0");
+        let build_stored = stored_record("codex", "m", ("low", "Low"), "0.166.0");
+        let chief_resolved = new_chat_selection(&chief, Some(&chief_stored), Some(&engine));
+        assert_eq!(chief_resolved.effort.as_deref(), Some("high"));
+        let build_resolved = resolve_bot_selection(&build, Some(&build_stored), Some(&engine));
+        assert_eq!(build_resolved.effort.as_deref(), Some("low"));
+        assert_eq!(
+            new_chat_selection(&chief, Some(&chief_stored), Some(&engine)),
+            chief_resolved,
+            "a bot override never changes the Chief default a new chat inherits"
+        );
+    }
+
+    #[test]
+    fn a_default_model_bot_sends_no_explicit_model_or_effort() {
+        let engine = catalog("codex", "m", &[("high", "High")]);
+        let chief = bot("chief", "Codex", "default", BotEffort::Default);
+        let resolved = resolve_bot_selection(&chief, None, Some(&engine));
+        assert_eq!(resolved.model, None);
+        assert_eq!(resolved.effort, None);
+        assert!(!resolved.ambiguous);
+    }
+
+    #[test]
+    fn a_selection_record_round_trips_through_the_store_and_clears_for_rollback() {
+        let dir = crate::testing::TempDir::new();
+        let store =
+            crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "selection").unwrap();
+        let record = stored_record("codex", "m", ("high", "High"), "0.166.0");
+        assert_eq!(crew_selection_subject(None), "global");
+        assert_eq!(crew_selection_subject(Some("p1")), "project:p1");
+        assert_eq!(store.crew_bot_selection("global", "chief").unwrap(), None);
+        store
+            .set_crew_bot_selection("global", "chief", Some(&record))
+            .unwrap();
+        assert_eq!(
+            store.crew_bot_selection("global", "chief").unwrap(),
+            Some(record.clone())
+        );
+        assert_eq!(
+            store.crew_bot_selection("project:p1", "chief").unwrap(),
+            None,
+            "a project scope is separate from the global roster"
+        );
+        store
+            .set_crew_bot_selection("global", "chief", None)
+            .unwrap();
+        assert_eq!(store.crew_bot_selection("global", "chief").unwrap(), None);
     }
 }
