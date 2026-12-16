@@ -184,6 +184,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ),
     ("POST", "/api/crew/projects/{id}/routines"),
     ("DELETE", "/api/crew/projects/{id}/routines/{routine_id}"),
+    ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
     ("POST", "/api/crew/projects/{id}/maintenance/features"),
     (
         "POST",
