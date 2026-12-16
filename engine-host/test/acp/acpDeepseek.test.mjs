@@ -255,7 +255,7 @@ test("deepseek: models catalog reads configOptions with and without thought_leve
   assert.equal(agent.state.closed, 1);
 });
 
-test("deepseek: sets model and reasoning_effort with alias mapping, skips default sentinel, and rejects unknown effort", async () => {
+test("deepseek: sets model and reasoning_effort only with advertised values, skips default sentinel, and refuses unadvertised effort", async () => {
   const baseOptions = [
     {
       id: "model",
@@ -302,25 +302,25 @@ test("deepseek: sets model and reasoning_effort with alias mapping, skips defaul
     options: {
       agent: { id: "deepseek", command: "dsh", args: [], env: {} },
       model: "default",
-      effort: "xhigh",
+      effort: "max",
     },
   });
   assert.equal((await h.next((f) => f.id === 2)).ok, true);
   assert.deepEqual(
     agent.state.written.filter((f) => f.method === "session/set_config_option").map((f) => [f.params.configId, f.params.value]),
     [["reasoning_effort", "max"]],
-    "default model sentinel skipped; xhigh mapped to max",
+    "default model sentinel skipped; the advertised max value is sent as-is",
   );
 
-  // Explicit model + none -> off alias on send
-  h.send({ id: 3, type: "send", sessionId: "s1", message: "hello", options: { model: "deepseek-reasoner", effort: "none" } });
+  // Explicit model + advertised effort on send.
+  h.send({ id: 3, type: "send", sessionId: "s1", message: "hello", options: { model: "deepseek-reasoner", effort: "high" } });
   assert.equal((await h.next((f) => f.id === 3)).ok, true);
   await h.next((f) => f.type === "runDone" && f.sendId === 3);
   assert.deepEqual(
     agent.state.written.filter((f) => f.method === "session/set_config_option").slice(1).map((f) => [f.params.configId, f.params.value]),
     [
       ["model", "deepseek-reasoner"],
-      ["reasoning_effort", "off"],
+      ["reasoning_effort", "high"],
     ],
   );
 
@@ -329,6 +329,23 @@ test("deepseek: sets model and reasoning_effort with alias mapping, skips defaul
   const bad = await h.next((f) => f.id === 4);
   assert.equal(bad.ok, false);
   assert.equal(bad.error.cause.kind, "invalid_request");
+
+  // An effort the agent does not advertise is never silently substituted: xhigh is not mapped to max.
+  const writesBefore = agent.state.written.length;
+  h.send({ id: 5, type: "send", sessionId: "s1", message: "bad", options: { effort: "xhigh" } });
+  const unlisted = await h.next((f) => f.id === 5);
+  assert.equal(unlisted.ok, false);
+  assert.equal(unlisted.error.cause.kind, "invalid_request");
+  // "none" is not advertised either (the agent offers "off"); it is not aliased.
+  h.send({ id: 6, type: "send", sessionId: "s1", message: "bad", options: { effort: "none" } });
+  const aliasedNone = await h.next((f) => f.id === 6);
+  assert.equal(aliasedNone.ok, false);
+  assert.equal(aliasedNone.error.cause.kind, "invalid_request");
+  assert.equal(
+    agent.state.written.length,
+    writesBefore,
+    "a refused effort sends no config write and no prompt",
+  );
 });
 
 test("deepseek: listSessions calls session/list on open session and throwaway agent, and refuses when unsupported", async () => {

@@ -183,6 +183,10 @@ impl EngineDriver for HostDriver {
             .with_cwd(&spec.cwd);
         // Refused here, before any process: a restriction that cannot be built is no run.
         let confinement = confinement::build(&spec, &family)?;
+        // Claude prompt modifiers are prompt text, not native effort settings.
+        if family == "claude" {
+            crate::agents::driver::claude::args::check_effort(spec.effort.as_deref())?;
+        }
         let claude_path = self.engine_path()?;
         let connection = self
             .pool

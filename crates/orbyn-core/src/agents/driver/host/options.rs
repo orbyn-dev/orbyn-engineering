@@ -422,7 +422,7 @@ mod claude_parity_tests {
     }
 
     #[test]
-    fn claude_with_normalizes_ultracode_and_omits_ultrathink_effort() {
+    fn claude_with_keeps_ultracode_native_and_omits_ultrathink_effort() {
         let dir = crate::testing::TempDir::new();
         let mut spec = run_spec();
         spec.cwd = dir.path().to_path_buf();
@@ -438,7 +438,10 @@ mod claude_parity_tests {
                 ..Default::default()
             },
         );
-        assert_eq!(opts["sdk"]["effort"], "xhigh");
+        assert_eq!(
+            opts["sdk"]["effort"], "ultracode",
+            "ultracode stays a native effort value; it is never silently mapped to xhigh"
+        );
 
         spec.effort = Some("ultrathink".into());
         let opts = claude_with(

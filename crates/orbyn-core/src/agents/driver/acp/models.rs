@@ -106,29 +106,15 @@ fn effort_config(session: &Value) -> Option<&Value> {
         })
 }
 
-fn resolve_effort_value(option: &Value, family: &str, effort: &str) -> Result<String> {
+/// Only the value the agent currently advertises is sent. An effort it does not offer is
+/// refused, never mapped onto another level (for example "xhigh" becoming "max").
+fn resolve_effort_value(option: &Value, effort: &str) -> Result<String> {
     let offered: Vec<&str> = config_values(option)
         .into_iter()
         .filter_map(|entry| entry.get("value").and_then(Value::as_str))
         .collect();
     if offered.is_empty() || offered.contains(&effort) {
         return Ok(effort.to_owned());
-    }
-    if family == "deepseek" {
-        let aliases: &[&str] = match effort {
-            "none" => &["off", "none"],
-            "minimal" => &["low", "minimal"],
-            "xhigh" => &["xhigh", "max", "high"],
-            "max" => &["max", "xhigh", "high"],
-            _ => &[],
-        };
-        if let Some(alias) = aliases
-            .iter()
-            .copied()
-            .find(|alias| offered.contains(alias))
-        {
-            return Ok(alias.to_owned());
-        }
     }
     Err(CoreError::UnsupportedOption(format!(
         "This agent no longer offers {effort} for {EFFORT}."
@@ -139,7 +125,6 @@ pub(super) async fn select_effort(
     rpc: &RpcClient,
     id: &str,
     session: &Value,
-    family: &str,
     effort: &str,
     explicit_options: &std::collections::BTreeMap<String, String>,
 ) -> Result<Value> {
@@ -152,7 +137,7 @@ pub(super) async fn select_effort(
     if explicit_options.contains_key(&format!("{CONFIG_PREFIX}{config_id}")) {
         return Ok(session.clone());
     }
-    let resolved = resolve_effort_value(option, family, effort)?;
+    let resolved = resolve_effort_value(option, effort)?;
     let params = json!({ "sessionId": id, "configId": config_id, "value": resolved });
     let reply = rpc
         .call("session/set_config_option", params, CALL_TIMEOUT)
@@ -599,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn effort_option_lookup_alias_resolution_and_unlisted_rejection() {
+    fn effort_option_lookup_accepts_advertised_values_and_refuses_others() {
         let deepseek_session = json!({
             "configOptions": [
                 {
@@ -620,30 +605,17 @@ mod tests {
             option.get("id").and_then(Value::as_str),
             Some("reasoning_effort")
         );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "medium").unwrap(),
-            "medium"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "none").unwrap(),
-            "off"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "minimal").unwrap(),
-            "low"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "xhigh").unwrap(),
-            "max"
-        );
-        assert_eq!(
-            resolve_effort_value(option, "deepseek", "max").unwrap(),
-            "max"
-        );
-        assert!(matches!(
-            resolve_effort_value(option, "deepseek", "turbo"),
-            Err(CoreError::UnsupportedOption(_))
-        ));
+        assert_eq!(resolve_effort_value(option, "medium").unwrap(), "medium");
+        assert_eq!(resolve_effort_value(option, "max").unwrap(), "max");
+        for unadvertised in ["none", "minimal", "xhigh", "turbo"] {
+            assert!(
+                matches!(
+                    resolve_effort_value(option, unadvertised),
+                    Err(CoreError::UnsupportedOption(_))
+                ),
+                "{unadvertised} must be refused, not silently substituted"
+            );
+        }
 
         let category_session = json!({
             "configOptions": [
@@ -659,12 +631,9 @@ mod tests {
             cat_option.get("id").and_then(Value::as_str),
             Some("thinking")
         );
-        assert_eq!(
-            resolve_effort_value(cat_option, "other", "high").unwrap(),
-            "high"
-        );
+        assert_eq!(resolve_effort_value(cat_option, "high").unwrap(), "high");
         assert!(matches!(
-            resolve_effort_value(cat_option, "other", "xhigh"),
+            resolve_effort_value(cat_option, "xhigh"),
             Err(CoreError::UnsupportedOption(_))
         ));
     }

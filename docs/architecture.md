@@ -428,14 +428,21 @@ no longer has the thread's model, the model is not a custom one and the list has
 fallback, that turn runs on it with no effort or options and logs `engine.warning`. The
 thread keeps its choice, so the model is used again when it returns.
 
-`effort` reaches Claude as `--effort`, an ACP config option is applied once acknowledged
-in the order mode, model, options before the prompt, and a mode or option the session
-no longer lists fails the turn. Fast mode reaches Claude as `fastMode` through
-`--settings`, the settings key its schema names, only on a model reporting
-`supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
+`effort` reaches Claude as `--effort`; native levels the model reports, including
+`ultracode` (xhigh plus the ultracode toggle on current builds), are sent as reported and
+never silently downgraded. Prompt-only modifiers such as `ultrathink` are prompt text:
+they are not offered as effort settings, are never injected into a prompt from a saved
+setting, and a legacy saved value is refused rather than remapped or turned into prompt
+text. An ACP config option is applied once acknowledged in the order mode, model, options
+before the prompt; only values the session advertises are sent, and an unadvertised
+value fails the turn rather than being mapped to another level. Fast mode reaches Claude
+as `fastMode` through `--settings`, the settings key its schema names, only on a model
+reporting `supportsFastMode`. A logged-out 2.1.150 lists it for `default` once the child
 environment is clean, but no live turn has run with it.
 Codex keeps a turn's values for later turns, so every `turn/start` states model, effort
-and tier, filled from the catalog when unset, and Standard is a `null` tier. A new model
+and tier, filled from the catalog when unset, and Standard is a `null` tier. A model's
+default effort is the `defaultReasoningEffort` that `model/list` reports for it; Orbyn
+never overrides a model's default. A new model
 on a Codex thread goes through `thread/resume` and `turn/start`, keeping the same
 thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its

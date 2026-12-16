@@ -160,17 +160,6 @@ export function createSessionConfigOps({
     return modeId;
   };
 
-  const resolveEffortValue = (session, effort, availableValues) => {
-    if (availableValues.length === 0 || availableValues.includes(effort)) return effort;
-    const aliases = session.hooks.effortAliases?.[effort];
-    if (Array.isArray(aliases)) {
-      for (const alias of aliases) {
-        if (typeof alias === "string" && availableValues.includes(alias)) return alias;
-      }
-    }
-    return effort;
-  };
-
   const setModel = async (session, modelId) => {
     if (isSentinelModel(session, modelId)) return;
     if (isKiro(session)) {
@@ -266,8 +255,9 @@ export function createSessionConfigOps({
     }
     const option = findThoughtLevelConfigOption(session.configOptions, session.hooks);
     if (option === undefined) return;
-    const resolved = resolveEffortValue(session, effort, collectConfigOptionValues(option));
-    await setConfigOption(session, option.id, resolved);
+    // Only the value the agent advertised is sent; an unadvertised effort is refused by
+    // setConfigOption rather than silently mapped onto a different level.
+    await setConfigOption(session, option.id, effort);
   };
 
   const setMode = async (session, modeId) => {
