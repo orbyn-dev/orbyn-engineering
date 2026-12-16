@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbyn_contracts::{
     ComparisonCandidate, ComparisonClassification, ComparisonDecisionOutcome, ComparisonStart,
-    ComparisonState, ComparisonVersionStatus, ComparisonVariant, CounterexampleComparisonView,
+    ComparisonState, ComparisonVariant, ComparisonVersionStatus, CounterexampleComparisonView,
     CounterexampleFixture, CounterexampleSample, CounterexampleScenario, RunnerCapabilities,
     RunnerFixture, RunnerIdentity, RunnerRequest, RunnerResponse, ScenarioCache, ScenarioDraft,
     ScenarioItem, ScenarioRule, ScenarioSpec, ScenarioStep, ScheduleOutcome, ViolationKind,
@@ -82,7 +82,12 @@ pub(super) fn create(core: &Arc<Core>, project: &str) -> CounterexampleScenario 
 pub(super) fn thread(core: &Arc<Core>, dir: &TempDir, project: &str) -> orbyn_contracts::Thread {
     fixtures::thread(
         core,
-        fixtures::ThreadSeed::new(project, "Chief reviews", "codex", &dir.path().to_string_lossy()),
+        fixtures::ThreadSeed::new(
+            project,
+            "Chief reviews",
+            "codex",
+            &dir.path().to_string_lossy(),
+        ),
     )
 }
 
@@ -98,7 +103,11 @@ pub(super) fn candidate(id: &str, label: &str, path: &str) -> ComparisonCandidat
 
 pub(super) fn candidates() -> Vec<ComparisonCandidate> {
     vec![
-        candidate("bot-a", "Blank while loading", "web/src/features/reviews/List.tsx"),
+        candidate(
+            "bot-a",
+            "Blank while loading",
+            "web/src/features/reviews/List.tsx",
+        ),
         candidate(
             "bot-b",
             "Keep #41, labelled",
@@ -159,7 +168,7 @@ pub(super) fn initial(first: &str) -> CounterexampleSample {
     CounterexampleSample {
         seq: 0,
         t_ms: 0,
-        phase: "initial".into(),
+        phase: "idle".into(),
         selected: Some(first.into()),
         detail: Some(first.into()),
         body: Some(first.into()),
@@ -237,8 +246,16 @@ fn build(kind: Frames, first: &str, target: &str) -> Vec<CounterexampleSample> {
     match kind {
         Frames::Pass => vec![initial(first), settled(target, 2)],
         Frames::Blank => vec![initial(first), blank(target, 1), settled(target, 2)],
-        Frames::Labelled => vec![initial(first), labelled(target, first, 1), settled(target, 2)],
-        Frames::Mismatch => vec![initial(first), mismatch(target, first, 1), settled(target, 2)],
+        Frames::Labelled => vec![
+            initial(first),
+            labelled(target, first, 1),
+            settled(target, 2),
+        ],
+        Frames::Mismatch => vec![
+            initial(first),
+            mismatch(target, first, 1),
+            settled(target, 2),
+        ],
     }
 }
 
@@ -304,7 +321,13 @@ impl VariantRunner {
         }
     }
 
-    fn frames(&self, slot: &str, first: &str, target: &str, call: u32) -> Vec<CounterexampleSample> {
+    fn frames(
+        &self,
+        slot: &str,
+        first: &str,
+        target: &str,
+        call: u32,
+    ) -> Vec<CounterexampleSample> {
         let kind = match self.mode {
             Mode::TwoValidFixes => match slot {
                 "a" => Frames::Blank,

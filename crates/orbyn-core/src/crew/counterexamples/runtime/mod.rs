@@ -45,7 +45,11 @@ struct ReplayOutcome {
 }
 
 impl Core {
-    pub(crate) async fn scenario_revision(&self, project: &str, thread: Option<&str>) -> Result<String> {
+    pub(crate) async fn scenario_revision(
+        &self,
+        project: &str,
+        thread: Option<&str>,
+    ) -> Result<String> {
         let owner = self.store.project(project)?;
         if !owner.is_git {
             return Ok("runner".into());

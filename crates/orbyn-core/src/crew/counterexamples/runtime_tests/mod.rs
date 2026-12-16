@@ -170,6 +170,8 @@ enum Mode {
     Mismatch,
     Alternate,
     Error,
+    /// A malformed runner observation: unknown item keys and raw prose where keys belong.
+    RawText,
     Blocked {
         started: Arc<Notify>,
         release: Arc<Notify>,
@@ -264,6 +266,11 @@ impl ScenarioRunner for FakeRunner {
             Mode::Mismatch => true,
             Mode::Alternate => call % 2 == 1,
             Mode::Error => false,
+            Mode::RawText => false,
+        };
+        let frames = match &self.mode {
+            Mode::RawText => hostile_samples(),
+            _ => samples(request, mismatch),
         };
         Ok(RunnerResponse {
             ok: true,
@@ -272,10 +279,26 @@ impl ScenarioRunner for FakeRunner {
             fixture_digest: self.fixture_digest.clone(),
             error: None,
             completed: true,
-            samples: samples(request, mismatch),
+            samples: frames,
             duration_ms: 20,
         })
     }
+}
+
+/// What a buggy or modified runner might send: raw repository prose where only a scenario item
+/// key is allowed. The core must reject it before judging or persisting anything.
+fn hostile_samples() -> Vec<CounterexampleSample> {
+    vec![CounterexampleSample {
+        seq: 0,
+        t_ms: 0,
+        phase: "settled".into(),
+        selected: Some("old".into()),
+        detail: Some("old".into()),
+        body: Some("raw repository prose that must never be stored".into()),
+        actions: vec!["raw repository prose".into()],
+        loading: false,
+        completed: true,
+    }]
 }
 
 fn start_body(

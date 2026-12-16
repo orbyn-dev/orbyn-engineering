@@ -57,7 +57,9 @@ pub(super) fn clean_text(
         )));
     }
     if crate::crew::guard::find_secret(&serde_json::json!(trimmed)).is_some()
-        || !crate::redaction::Redactor::locked().spans(trimmed).is_empty()
+        || !crate::redaction::Redactor::locked()
+            .spans(trimmed)
+            .is_empty()
     {
         return Err(CoreError::Invalid(format!(
             "{field} cannot contain secrets or credentials."
@@ -70,7 +72,9 @@ pub(super) fn clean_text(
 pub(super) fn clean_candidate_id(id: &str) -> Result<String> {
     let id = id.trim();
     if id.is_empty() {
-        return Err(CoreError::Invalid("A candidate needs an identifier.".into()));
+        return Err(CoreError::Invalid(
+            "A candidate needs an identifier.".into(),
+        ));
     }
     if id.chars().count() > 64 {
         return Err(CoreError::Invalid(
@@ -398,10 +402,7 @@ pub(super) fn unobserved_version(
 }
 
 /// The version labels for the selected pair: base, A, B and combined.
-pub(super) fn version_labels(
-    a: &ComparisonCandidate,
-    b: &ComparisonCandidate,
-) -> [String; 4] {
+pub(super) fn version_labels(a: &ComparisonCandidate, b: &ComparisonCandidate) -> [String; 4] {
     [
         "Shared base".to_owned(),
         a.label.clone(),

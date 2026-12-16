@@ -2,13 +2,13 @@
 //! A person's answer is recorded with the comparison in one commit; only choosing fix 1 or
 //! fix 2 records a project decision, atomically. Deferral and dismissal record no policy.
 use orbyn_contracts::{
-    ComparisonChoice, ComparisonState, CounterexampleComparison, RecordDecisionRequest,
-    DecisionEvidenceResult,
+    ComparisonChoice, ComparisonState, CounterexampleComparison, DecisionEvidenceResult,
+    RecordDecisionRequest,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::crew_counterexamples::{audit, check, parse};
 use super::Store;
+use super::crew_counterexamples::{audit, check, parse};
 use crate::crew_decisions::{InitialEvidence, record_decision_in_tx};
 use crate::error::{CoreError, Result};
 use crate::util::now;

@@ -73,8 +73,7 @@ fn describe_behavior(frame: &ComparisonFrame, items: &[ScenarioItem]) -> String 
         }
         return format!("{shown} is shown with its actions enabled");
     }
-    let selected =
-        label_of(items, &frame.selected).unwrap_or_else(|| "nothing".to_owned());
+    let selected = label_of(items, &frame.selected).unwrap_or_else(|| "nothing".to_owned());
     let shown = detail.unwrap_or_else(|| "nothing".to_owned());
     let body = body.unwrap_or_else(|| "nothing".to_owned());
     format!(
@@ -199,20 +198,14 @@ impl Core {
         let mut scopes: Vec<CrewDecisionScopeInput> = Vec::new();
         if let Some(executed) = record.pair_selection.executed.as_ref() {
             for candidate_id in [&executed.a, &executed.b] {
-                let Some(candidate) = record
-                    .candidates
-                    .iter()
-                    .find(|one| &one.id == candidate_id)
+                let Some(candidate) = record.candidates.iter().find(|one| &one.id == candidate_id)
                 else {
                     continue;
                 };
                 for path in &candidate.paths {
                     let behavior_bearing = !matches!(
                         path.as_str(),
-                        "Cargo.lock"
-                            | "package-lock.json"
-                            | "pnpm-lock.yaml"
-                            | "yarn.lock"
+                        "Cargo.lock" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock"
                     ) && !path.starts_with("web/src/generated/");
                     if behavior_bearing
                         && scopes.len() < 32

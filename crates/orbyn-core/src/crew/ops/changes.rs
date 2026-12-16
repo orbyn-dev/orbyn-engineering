@@ -135,7 +135,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/counterexamples/findings/{finding}/dismiss",
     ),
-    ("POST", "/api/crew/projects/{id}/counterexamples/comparisons"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons",
+    ),
     (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",

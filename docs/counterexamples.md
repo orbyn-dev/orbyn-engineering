@@ -319,13 +319,16 @@ pair is relevant, no comparison is created.
 - Counterexamples never authorizes a merge, never expands permissions, never executes scenario or
   repository prose and never promotes an inferred preference into binding policy.
 - An unavailable runner reports blocked; it is never replaced by a local build or a simulated pass.
-- **Not wired yet.** Four-version comparison execution and the paired comparison/decision controls
-  (`cx-pair`, `cx-decided`, `cx-outcomes`); a tool that dispatches the independent verifier bot or
-  records its verdict (the Person `verify` route is the only verdict path); an Inbox needs-you row
-  for a channel-delegated repair task (it is not a Crew task row, so its escalation is the
-  escalated finding card plus the Chief thread note); automatic owner dispatch on finding creation
-  or on the second failed verification; decision promotion into project policy; an Issues fixture
-  in the browser runner; mutation-only evidence labelling; and the assign/verify/draft/dispatch UI.
+- **Not wired yet.** A real base/A/B/combined runner (the comparison path is a controlled seam and
+  the browser runner refuses it); starting a comparison from the conversation (start is a Person
+  route); post-decision re-evaluation of the losing fix; a tool that dispatches the independent
+  verifier bot, runs the unseen variation, or records its verdict (the Person `verify` route is
+  the only verdict path); an Inbox needs-you row for a channel-delegated repair task (it is not a
+  Crew task row, so its escalation is the escalated finding card plus the Chief thread note);
+  automatic owner dispatch on finding creation or on the second failed verification; an Issues
+  fixture in the browser runner; mutation-only evidence labelling; and UI for
+  assign/verify/draft/dispatch. A standalone decision route from a finding does not exist: a rule
+  is saved only by choosing a fix in an accepted comparison, and accept-both records no rule.
   Finding creation, run settlement and the four thread-event writes are separate transactions (a
   crash between them can leave a failed run without its card); scenario-run, finding and
   comparison lists are bounded with no cleanup route yet.

@@ -41,7 +41,7 @@ const ready: CounterexampleProject = {
       digest: "r".repeat(64),
       fixtures: [{ fixture: "reviewsSwitchIdentity", version: "1", digest: "f".repeat(64) }],
       maxSchedules: 8,
-      budgetMs: BigInt(120000),
+      budgetMs: 120000,
       supportsVariants: false,
     },
   },

@@ -355,3 +355,163 @@ async fn a_draft_scenario_runs_only_after_acceptance_and_a_retired_one_never_run
         Err(CoreError::Invalid(_))
     ));
 }
+
+#[tokio::test]
+async fn a_malformed_runner_observation_is_inconclusive_and_never_persists_raw_prose() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::RawText)));
+    let run = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    let run = wait_run(&core, &project, &run.id).await;
+    assert_eq!(run.status, RunStatus::Inconclusive);
+    let report = run.report.as_ref().expect("a report");
+    assert_eq!(report.confidence, orbyn_contracts::Confidence::Inconclusive);
+    assert!(report.reduced.is_none());
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|result| result.outcome == ScheduleOutcome::Inconclusive),
+        "every schedule is refused before judging"
+    );
+    assert!(
+        report.results.iter().any(|result| result
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("not part of the scenario"))),
+        "{:?}",
+        report.results.first().map(|result| &result.reason)
+    );
+    assert!(report.results.iter().all(|result| result.samples == 0));
+    // A rejected observation never becomes a finding or a thread event, and the raw prose never
+    // reaches the Local project view.
+    let view = core.crew_counterexample_project(&project).await.unwrap();
+    assert!(view.findings.is_empty());
+    let serialized = serde_json::to_string(&view).unwrap();
+    assert!(!serialized.contains("raw repository prose"), "{serialized}");
+    assert!(!serialized.contains("must never be stored"), "{serialized}");
+}
+
+#[tokio::test]
+async fn a_verified_finding_allows_a_new_record_and_an_active_recurrence_keeps_its_attempts() {
+    let (_dir, core, project) = setup();
+    let scenario = create(&core, &project);
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Mismatch)));
+    let first_run = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_run(&core, &project, &first_run.id).await.status,
+        RunStatus::Failed
+    );
+    let first = core
+        .crew_counterexample_project(&project)
+        .await
+        .unwrap()
+        .findings
+        .remove(0);
+    core.crew_counterexample_assign_repair(
+        &project,
+        &first.id,
+        AssignRepairRequest {
+            owner_bot_id: "builder".into(),
+            verifier_bot_id: Some("reviewer".into()),
+            note: None,
+        },
+    )
+    .unwrap();
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Pass)));
+    let passing = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    let passing = wait_run(&core, &project, &passing.id).await;
+    assert_eq!(passing.status, RunStatus::Passed);
+    let verified = core
+        .crew_counterexample_verify_finding(
+            &project,
+            &first.id,
+            FindingVerdict {
+                digest: first.digest.clone(),
+                passed: true,
+                run_id: Some(passing.id.clone()),
+                note: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(verified.state, FindingState::Verified);
+
+    // The defect recurs after the finding was verified: a new open record is created for the
+    // same scenario version and digest.
+    core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Mismatch)));
+    let again = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_run(&core, &project, &again.id).await.status,
+        RunStatus::Failed
+    );
+    let findings = core
+        .crew_counterexample_project(&project)
+        .await
+        .unwrap()
+        .findings;
+    assert_eq!(findings.len(), 2);
+    let recurrence = findings
+        .iter()
+        .find(|finding| finding.state == FindingState::Open)
+        .expect("a new open finding");
+    assert_eq!(recurrence.digest, first.digest);
+    assert_eq!(recurrence.attempts, 0);
+
+    // While the recurrence is active, another failing run does not add a third record or reset
+    // its attempts (the newest finding for the digest is the active one).
+    core.crew_counterexample_assign_repair(
+        &project,
+        &recurrence.id,
+        AssignRepairRequest {
+            owner_bot_id: "builder".into(),
+            verifier_bot_id: Some("reviewer".into()),
+            note: None,
+        },
+    )
+    .unwrap();
+    let failed_once = core
+        .crew_counterexample_verify_finding(
+            &project,
+            &recurrence.id,
+            FindingVerdict {
+                digest: recurrence.digest.clone(),
+                passed: false,
+                run_id: None,
+                note: Some("Still fails.".into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(failed_once.attempts, 1);
+    let third = core
+        .crew_counterexample_start(&project, &scenario.id, start_body(&scenario, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_run(&core, &project, &third.id).await.status,
+        RunStatus::Failed
+    );
+    let findings = core
+        .crew_counterexample_project(&project)
+        .await
+        .unwrap()
+        .findings;
+    assert_eq!(findings.len(), 2, "an active recurrence keeps its record");
+    let still = findings
+        .iter()
+        .find(|finding| finding.id == recurrence.id)
+        .expect("the same active finding");
+    assert_eq!(still.attempts, 1);
+    assert_eq!(still.state, FindingState::Assigned);
+}
