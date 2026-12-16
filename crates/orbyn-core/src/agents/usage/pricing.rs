@@ -109,7 +109,12 @@ fn effective_on(price: &ModelPrice, day: &str) -> bool {
 
 /// The latest effective rate for `name` and `tier` on `day` (or the latest overall when
 /// `day` is empty). An undated rate applies to every day and loses to a dated rate.
-fn latest_rate<'a>(settings: &'a ServerSettings, name: &str, tier: &str, day: &str) -> Option<&'a ModelPrice> {
+fn latest_rate<'a>(
+    settings: &'a ServerSettings,
+    name: &str,
+    tier: &str,
+    day: &str,
+) -> Option<&'a ModelPrice> {
     settings
         .model_prices
         .iter()
@@ -156,7 +161,11 @@ pub(super) fn select_rate(
     }
     if tier == "standard" {
         if let Some(price) = built_in_antigravity_price(&normalized) {
-            return Some(AppliedRate::from_price(&price, "built_in", "built-in".to_owned()));
+            return Some(AppliedRate::from_price(
+                &price,
+                "built_in",
+                "built-in".to_owned(),
+            ));
         }
     }
     None
@@ -200,9 +209,7 @@ pub(super) fn estimate_tokens(rate: &AppliedRate, tokens: &CanonicalTokens) -> O
     let output = tokens.output?;
     let cache_read = tokens.cache_read.unwrap_or(0);
     let cache_write = tokens.cache_write.unwrap_or(0);
-    let effective_input = input
-        .saturating_add(cache_read)
-        .saturating_add(cache_write);
+    let effective_input = input.saturating_add(cache_read).saturating_add(cache_write);
     let long_context = rate
         .long_context_threshold
         .is_some_and(|threshold| effective_input > threshold)
@@ -223,10 +230,7 @@ pub(super) fn estimate_tokens(rate: &AppliedRate, tokens: &CanonicalTokens) -> O
 
 /// Rate-card cost for an aggregate history bucket. Long-context rules need one request's
 /// input, so a bucket is priced at the standard rates and the caller records the caveat.
-pub(super) fn estimate_aggregate(
-    rate: &AppliedRate,
-    tokens: Tokens,
-) -> Option<TokenCosts> {
+pub(super) fn estimate_aggregate(rate: &AppliedRate, tokens: Tokens) -> Option<TokenCosts> {
     if tokens.total() == 0 {
         return None;
     }

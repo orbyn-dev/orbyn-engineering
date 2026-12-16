@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import "./usage.css";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { tabKeys } from "../../ui/tabKeys";
 import { api } from "./api";
 import { useCommand } from "../../product/shell/shortcuts";
@@ -18,7 +18,11 @@ import { useUsageReport } from "./useUsageReport";
 import { useUsageScan } from "./useUsageScan";
 import { USAGE_PERIODS, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
 import { UsageView } from "./UsageView";
+import { UsageBilling } from "./UsageBilling";
+import { UsageCostDetails } from "./UsageCostDetails";
+import { UsageTokensOverview } from "./UsageTokensOverview";
 import { Segment } from "./UsageParts";
+import { useUsageRequests } from "./useUsageRequests";
 import { ScanLine, foundEngines, isStale } from "./UsageEnv";
 import { LIMITS_WAIT_MS, LimitsAsking, LimitsView, isAskingMeteredEngine } from "./UsageLimits";
 import { engineLimitsKey, forgetLimits, limitsRefreshOn, readLimits } from "../../lib/limitsStore";
@@ -30,9 +34,11 @@ const PREFS_KEY = "orbyn.usage.v1";
 /** Set once a usage report has loaded, so only the first visit says the history is being read. */
 const SEEN_KEY = "orbyn.usage.seen.v1";
 
-const METRICS: { id: "cost" | "tokens"; label: string }[] = [
-  { id: "cost", label: "Cost" },
-  { id: "tokens", label: "Tokens" },
+const TABS: { id: UsageMetric; label: string; title: string }[] = [
+  { id: "tokens", label: "Tokens", title: "Usage" },
+  { id: "cost", label: "Cost", title: "Usage · Cost" },
+  { id: "limits", label: "Limits", title: "Usage · Limits" },
+  { id: "billing", label: "Account billing", title: "Usage · Account billing" },
 ];
 
 /** What agents used, by day, provider and model, and the limits that matter most. */
@@ -43,7 +49,6 @@ export function UsagePage() {
   const [device, setDevice] = useState<string>(saved?.device ?? "all");
   const [only, setOnly] = useState<string | null>(null);
   const tabsId = useId();
-  const lastMetric = useRef<"cost" | "tokens">(saved?.metric && saved.metric !== "limits" ? saved.metric : "tokens");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -77,7 +82,6 @@ export function UsagePage() {
   const limitsSlow = useWaited(metric === "limits" && limits.status === "loading", LIMITS_WAIT_MS);
 
   useEffect(() => {
-    if (metric !== "limits") lastMetric.current = metric;
     writeJson(PREFS_KEY, { days, metric, device });
   }, [days, metric, device]);
 
@@ -85,7 +89,7 @@ export function UsagePage() {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true'], [role='menu'], [role='dialog']")) return;
-      const next = { c: "cost", t: "tokens", l: "limits" }[event.key.toLowerCase()] as UsageMetric | undefined;
+      const next = { c: "cost", t: "tokens", l: "limits", a: "billing" }[event.key.toLowerCase()] as UsageMetric | undefined;
       if (next) setMetric(next);
     };
     document.addEventListener("keydown", onKey);
@@ -96,6 +100,9 @@ export function UsagePage() {
   useCommand("usage.period.week", () => setDays(7));
   useCommand("usage.period.month", () => setDays(30));
   useCommand("usage.period.quarter", () => setDays(90));
+  useCommand("usage.tokens", () => setMetric("tokens"));
+  useCommand("usage.cost", () => setMetric("cost"));
+  useCommand("usage.limits", () => setMetric("limits"));
 
   const refresh = async () => {
     if (metric !== "limits") {
@@ -139,6 +146,8 @@ export function UsagePage() {
       : "All computers";
   const activeIds = new Set(foundEngines(usage.data).map((entry) => entry.engine));
   const providerIds = orderedProviderIds(usage.data?.engines ?? []);
+  const localScope = device === "all" || device === "local" || (selfDevice !== undefined && device === selfDevice.device_id);
+  const requests = useUsageRequests(localScope, days, usage.pending);
 
   return (
     <section className="usage-page" aria-label="Usage">
@@ -153,27 +162,27 @@ export function UsagePage() {
         }
       >
         <h1 tabIndex={-1} data-page-title>
-          Usage
+          {TABS.find((tab) => tab.id === metric)?.title ?? "Usage"}
         </h1>
       </PageBar>
       <div
         className="usage-tabs"
         role="tablist"
-        aria-label="Usage view"
-        onKeyDown={(event) => tabKeys(event, (at) => setMetric(at === 1 ? "limits" : lastMetric.current))}
+        aria-label="Usage readings"
+        onKeyDown={(event) => tabKeys(event, (at) => { const tab = TABS[at]; if (tab) setMetric(tab.id); })}
       >
-        {(["usage", "limits"] as const).map((tab) => (
+        {TABS.map((tab) => (
           <button
-            key={tab}
+            key={tab.id}
             type="button"
             role="tab"
-            id={`${tabsId}-${tab}`}
+            id={`${tabsId}-${tab.id}`}
             aria-controls={`${tabsId}-panel`}
-            aria-selected={(metric === "limits") === (tab === "limits")}
-            tabIndex={(metric === "limits") === (tab === "limits") ? 0 : -1}
-            onClick={() => setMetric(tab === "limits" ? "limits" : lastMetric.current)}
+            aria-selected={metric === tab.id}
+            tabIndex={metric === tab.id ? 0 : -1}
+            onClick={() => setMetric(tab.id)}
           >
-            {tab === "limits" ? "Limits" : "Usage"}
+            {tab.label}
           </button>
         ))}
       </div>
@@ -213,15 +222,9 @@ export function UsagePage() {
             {only ? nameOf(only) : "All providers"}
             <ChevronDown size={14} strokeWidth={1.5} aria-hidden />
           </button>
-          <Segment
-            label="Usage metric"
-            value={metric}
-            options={METRICS.map((entry) => ({ value: entry.id, label: entry.label }))}
-            onChange={setMetric}
-          />
         </div>
       )}
-      <div className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${metric === "limits" ? "limits" : "usage"}`}>
+      <div className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${metric}`}>
         {metric === "limits" ? (
           limits.status === "error" && !limits.data ? (
             <ErrorState title="Couldn't load limits" failure={limits.error} onRetry={limits.reload} />
@@ -288,18 +291,46 @@ export function UsagePage() {
             <div aria-busy={usage.pending}>
               {usage.data ? (
                 <div className="usage-data" data-reveal={revealed || undefined}>
-                  <UsageView
-                    report={usage.data}
-                    metric={metric}
-                    days={days}
-                    only={only}
-                    selectedDevice={device}
-                    now={now}
-                    nameOf={nameOf}
-                    onSaved={() => void usage.reload()}
-                    onSelectDevice={setDevice}
-                    onSelectProvider={setOnly}
-                  />
+                  {metric === "billing" ? (
+                    <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} onTab={setMetric} />
+                  ) : (
+                    <>
+                      {metric === "cost" ? (
+                        <UsageCostDetails
+                          report={usage.data}
+                          requests={requests.data}
+                          days={days}
+                          only={only}
+                          now={now}
+                          nameOf={nameOf}
+                          onTab={setMetric}
+                          loadMore={() => void requests.loadMore()}
+                        />
+                      ) : (
+                        <UsageTokensOverview
+                          report={usage.data}
+                          requests={requests.data}
+                          days={days}
+                          only={only}
+                          now={now}
+                          nameOf={nameOf}
+                          onTab={setMetric}
+                        />
+                      )}
+                      <UsageView
+                        report={usage.data}
+                        metric={metric}
+                        days={days}
+                        only={only}
+                        selectedDevice={device}
+                        now={now}
+                        nameOf={nameOf}
+                        onSaved={() => void usage.reload()}
+                        onSelectDevice={setDevice}
+                        onSelectProvider={setOnly}
+                      />
+                    </>
+                  )}
                 </div>
               ) : usage.pending && firstVisit && skeletonShown ? (
                 // The first scan reads the whole history, which takes a while and happens once (usage-first-load).

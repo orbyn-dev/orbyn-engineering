@@ -1,12 +1,12 @@
 use orbyn_contracts::ThreadUsage;
 use serde_json::json;
 
-use super::tests::{open, thread, insert_run_at};
+use super::tests::{insert_run_at, open, thread};
 use super::usage_ledger::resolve_effective;
 use super::{NewUsageRequest, RunUsageContext, StoredUsageRequest};
+use crate::Store;
 use crate::migrations;
 use crate::testing::TempDir;
-use crate::Store;
 
 fn request(key: &str, account: &str, tokens: u64) -> NewUsageRequest {
     NewUsageRequest {
@@ -33,8 +33,16 @@ fn sum_total(rows: &[StoredUsageRequest]) -> u64 {
 #[test]
 fn duplicate_requests_dedupe_and_accounts_stay_apart() {
     let (_dir, store, _) = open();
-    assert!(store.record_usage_request(&request("k1", "claude-work", 600)).unwrap());
-    assert!(store.record_usage_request(&request("k2", "claude-personal", 400)).unwrap());
+    assert!(
+        store
+            .record_usage_request(&request("k1", "claude-work", 600))
+            .unwrap()
+    );
+    assert!(
+        store
+            .record_usage_request(&request("k2", "claude-personal", 400))
+            .unwrap()
+    );
     // The first call seen again in imported history is the same request.
     let mut imported = request("k1", "claude-work", 600);
     imported.evidence = "history_scan".into();
@@ -66,7 +74,11 @@ fn cumulative_snapshots_collapse_to_the_latest_and_replacements_supersede_origin
         ..NewUsageRequest::default()
     };
     for (key, sequence, total) in [("s0", 0, 100), ("s1", 1, 140), ("s2", 2, 140)] {
-        assert!(store.record_usage_request(&snapshot(key, sequence, total, "codex")).unwrap());
+        assert!(
+            store
+                .record_usage_request(&snapshot(key, sequence, total, "codex"))
+                .unwrap()
+        );
     }
     // A new attempt is its own request, billed on top of the first attempt's snapshot.
     let mut next_attempt = request("attempt-1", "codex", 20);
@@ -84,7 +96,11 @@ fn cumulative_snapshots_collapse_to_the_latest_and_replacements_supersede_origin
     assert!(store.record_usage_request(&context).unwrap());
 
     let rows = store.effective_usage_requests(None).unwrap();
-    assert_eq!(sum_total(&rows), 160, "140 + 20; the repeated 140 and context add nothing");
+    assert_eq!(
+        sum_total(&rows),
+        160,
+        "140 + 20; the repeated 140 and context add nothing"
+    );
     let billable: Vec<&StoredUsageRequest> = rows
         .iter()
         .filter(|row| row.operation == "billable")
@@ -108,7 +124,10 @@ fn cumulative_snapshots_collapse_to_the_latest_and_replacements_supersede_origin
     let rows = store.effective_usage_requests(None).unwrap();
     let keys: Vec<&str> = rows.iter().map(|row| row.request_key.as_str()).collect();
     assert!(!keys.contains(&"orig"));
-    let fix = rows.iter().find(|row| row.request_key == "orig-fix").unwrap();
+    let fix = rows
+        .iter()
+        .find(|row| row.request_key == "orig-fix")
+        .unwrap();
     assert_eq!(fix.reported_cost, Some(0.002));
     assert_eq!(sum_total(&rows), 1360);
     // The original row is preserved in the table, not rewritten.
@@ -253,50 +272,56 @@ fn migration_128_is_additive_and_preserves_existing_history() {
     // The new tables exist and are empty rather than backfilled with invented attribution.
     assert!(store.effective_usage_requests(None).unwrap().is_empty());
     // New writes work on the migrated store.
-    assert!(store.record_usage_request(&request("new:1", "claude", 10)).unwrap());
+    assert!(
+        store
+            .record_usage_request(&request("new:1", "claude", 10))
+            .unwrap()
+    );
     assert_eq!(store.effective_usage_requests(None).unwrap().len(), 1);
 }
 
 #[test]
 fn resolve_effective_handles_replaced_and_cumulative_rows_without_mutating_input() {
-    let rows = |semantics: &str, key: &str, replaces: Option<&str>, total: u64, sequence: u32| StoredUsageRequest {
-        id: 0,
-        request_key: key.into(),
-        workspace: None,
-        account: "codex".into(),
-        harness: "codex".into(),
-        backend: None,
-        endpoint: None,
-        runtime_version: None,
-        session: Some("s1".into()),
-        run: None,
-        bot: None,
-        attempt: 0,
-        request_id: None,
-        sequence,
-        at: "2026-12-10T01:00:00Z".into(),
-        day: "2026-12-10".into(),
-        evidence: "stream_final".into(),
-        activity: "user".into(),
-        model: None,
-        tier: "standard".into(),
-        input_tokens: None,
-        output_tokens: None,
-        cache_read_tokens: None,
-        cache_write_tokens: None,
-        prompt_tokens: None,
-        reasoning_tokens: None,
-        reasoning_in_output: true,
-        total_tokens: Some(total),
-        semantics: semantics.into(),
-        operation: "billable".into(),
-        replaces_key: replaces.map(str::to_owned),
-        reported_cost: None,
-        reported_currency: None,
-        parent_key: None,
-        overlap: "none".into(),
-        raw_usage: None,
-        created_at: "now".into(),
+    let rows = |semantics: &str, key: &str, replaces: Option<&str>, total: u64, sequence: u32| {
+        StoredUsageRequest {
+            id: 0,
+            request_key: key.into(),
+            workspace: None,
+            account: "codex".into(),
+            harness: "codex".into(),
+            backend: None,
+            endpoint: None,
+            runtime_version: None,
+            session: Some("s1".into()),
+            run: None,
+            bot: None,
+            attempt: 0,
+            request_id: None,
+            sequence,
+            at: "2026-12-10T01:00:00Z".into(),
+            day: "2026-12-10".into(),
+            evidence: "stream_final".into(),
+            activity: "user".into(),
+            model: None,
+            tier: "standard".into(),
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            prompt_tokens: None,
+            reasoning_tokens: None,
+            reasoning_in_output: true,
+            total_tokens: Some(total),
+            semantics: semantics.into(),
+            operation: "billable".into(),
+            replaces_key: replaces.map(str::to_owned),
+            reported_cost: None,
+            reported_currency: None,
+            parent_key: None,
+            overlap: "none".into(),
+            raw_usage: None,
+            created_at: "now".into(),
+        }
     };
     let mut a = rows("increment", "a", None, 10, 0);
     a.id = 1;

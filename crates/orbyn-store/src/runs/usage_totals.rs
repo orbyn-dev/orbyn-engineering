@@ -121,12 +121,7 @@ fn extract_usage_counters(
             .or_else(|| obj.get("cache_write_input_tokens"))
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        (
-            raw_in.saturating_sub(cached),
-            output,
-            cached,
-            cache_write,
-        )
+        (raw_in.saturating_sub(cached), output, cached, cache_write)
     } else if raw.get("input_tokens").is_some()
         || raw.get("output_tokens").is_some()
         || raw.get("cache_read_input_tokens").is_some()

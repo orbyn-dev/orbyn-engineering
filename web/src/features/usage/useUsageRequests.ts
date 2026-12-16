@@ -1,0 +1,92 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { UsageRequestPage } from "../../api/types";
+import { toFailure } from "../../lib/useAsync";
+import { api, type ApiFailure } from "./api";
+import type { UsageDays } from "./usageModel";
+
+interface RequestsState {
+  days: UsageDays | null;
+  data: UsageRequestPage | null;
+  pending: boolean;
+  loadingMore: boolean;
+  error: ApiFailure | null;
+}
+
+/**
+ * Request-level usage rows for the Tokens and Cost readings. Local only: a peer's requests are
+ * not synced, so the page shows the aggregate for a peer and says request detail is local.
+ * A refresh of the usage report (pending goes false) reads the current rows again.
+ */
+export function useUsageRequests(active: boolean, days: UsageDays, usagePending: boolean) {
+  const [state, setState] = useState<RequestsState>({ days: null, data: null, pending: false, loadingMore: false, error: null });
+  const generation = useRef(0);
+
+  useEffect(() => {
+    if (!active || usagePending) return;
+    const id = ++generation.current;
+    const controller = new AbortController();
+    setState((previous) => ({
+      days,
+      data: previous.days === days ? previous.data : null,
+      pending: true,
+      loadingMore: false,
+      error: null,
+    }));
+    api
+      .usageRequests(days, undefined, controller.signal)
+      .then((data) => {
+        if (generation.current === id) setState({ days, data, pending: false, loadingMore: false, error: null });
+      })
+      .catch((failure: unknown) => {
+        if (generation.current !== id || controller.signal.aborted) return;
+        setState((previous) => ({
+          days,
+          data: previous.days === days ? previous.data : null,
+          pending: false,
+          loadingMore: false,
+          error: toFailure(failure),
+        }));
+      });
+    return () => {
+      generation.current += 1;
+      controller.abort();
+    };
+  }, [active, days, usagePending]);
+
+  const loadMore = useCallback(async () => {
+    if (!active || state.loadingMore || state.data === null || state.data.next_before === null) return;
+    const id = generation.current;
+    const before = state.data.next_before;
+    setState((previous) => ({ ...previous, loadingMore: true }));
+    try {
+      const page = await api.usageRequests(days, before);
+      if (generation.current !== id) return;
+      setState((previous) => {
+        if (previous.data === null || previous.days !== days) return previous;
+        const seen = new Set(previous.data.requests.map((row) => row.id));
+        const fresh = page.requests.filter((row) => !seen.has(row.id));
+        return {
+          ...previous,
+          loadingMore: false,
+          data: {
+            ...page,
+            requests: [...previous.data.requests, ...fresh],
+            total: Math.max(previous.data.total, page.total),
+          },
+        };
+      });
+    } catch (failure) {
+      if (generation.current !== id) return;
+      setState((previous) => ({ ...previous, loadingMore: false, error: toFailure(failure) }));
+    }
+  }, [active, days, state.data, state.loadingMore]);
+
+  const current = active && state.days === days ? state : { ...state, days, data: null, pending: active && usagePending === false && state.days !== days };
+  return {
+    data: active ? current.data : null,
+    pending: active && (current.pending || (usagePending === false && current.days !== days)),
+    loadingMore: current.loadingMore,
+    error: active && current.days === days ? current.error : null,
+    loadMore,
+  };
+}

@@ -1,0 +1,108 @@
+import type { UsageReport } from "../../api/types";
+import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
+import { costByCurrency, formatClock, formatCost, formatWindow, formatCount } from "./usageReadings";
+import { ReadingTag } from "./UsageParts";
+
+function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
+  return (
+    <div className="usage-reading-card">
+      <small>{label}</small>
+      <b>{value}</b>
+      <span>{note}</span>
+    </div>
+  );
+}
+
+/**
+ * Account billing reading (usage-billing): the provider's own reported charges over its own
+ * window, kept separate from local estimates. Organization reconciliation is optional and
+ * separately authorized; when it is not connected this page says so and claims no statement.
+ */
+export function UsageBilling({
+  report,
+  days,
+  only,
+  now,
+  nameOf,
+  onTab,
+}: {
+  report: UsageReport;
+  days: UsageDays;
+  only: string | null;
+  now: number;
+  nameOf(engine: string): string;
+  onTab(tab: UsageMetric): void;
+}) {
+  const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
+  const models = engines.flatMap((engine) => engine.models);
+  const totals = usageTotals(engines, days, new Date(now));
+  const currencies = costByCurrency(models);
+  const primary = currencies.find((entry) => entry.estimated !== null || entry.reported !== null) ?? currencies[0];
+  const currency = primary?.currency ?? "USD";
+  const billed = engines.filter((engine) => typeof engine.billed_cents === "number" && engine.billed_cents >= 0);
+  const billedCents = billed.reduce((sum, engine) => sum + (engine.billed_cents ?? 0), 0);
+  const localCost = primary?.reported ?? primary?.estimated ?? null;
+  const localKind = primary?.reported !== null && primary?.reported !== undefined ? "reported" : "estimated";
+
+  return (
+    <div className="usage-reading">
+      <div className="usage-summary-strip">
+        <span>Provider window <b>{billed.length > 0 ? "Provider’s own window" : "Not connected"}</b></span>
+        <span>Local window <b>{formatWindow(days, now)}</b></span>
+        <span>Last refresh <b>{formatClock(report.scanned_at)}</b></span>
+      </div>
+      <p className="usage-reading-sub">Account billing is the provider’s own reported charges over its own window. It is separate from local estimates and is never added to them.</p>
+      <div className="usage-reading-grid">
+        <ReadingCard
+          label="Local measured"
+          value={formatCount(totals.tokens)}
+          note={`${localKind} cost ${formatCost(localCost, currency)} · from request-level evidence, history and imports`}
+        />
+        <ReadingCard
+          label="Account billing"
+          value={billed.length > 0 ? formatCost(billedCents / 100, "USD") : "Not connected"}
+          note={billed.length > 0 ? "Provider-reported charges; never added to local estimates" : "Organization reporting is optional and separately authorized"}
+        />
+      </div>
+      <table className="usage-table usage-data-table">
+        <thead>
+          <tr><th scope="col">Row</th><th scope="col">Amount</th><th scope="col">Handling</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>Local measured requests</b></td>
+            <td>{formatCost(localCost, currency)} <small>{formatCount(totals.tokens)} tokens</small></td>
+            <td>From this device, local history and imported devices. {localKind === "reported" ? "Provider-reported charges replace the estimate for those requests." : "Estimated from the rate card; no reported charge in this window."}</td>
+          </tr>
+          {billed.length > 0 ? (
+            billed.map((engine) => (
+              <tr key={engine.engine}>
+                <td><b>{nameOf(engine.engine)} account statement</b></td>
+                <td><b>{formatCost((engine.billed_cents ?? 0) / 100, "USD")}</b></td>
+                <td><ReadingTag tone="reported">Reported</ReadingTag> Provider-reported charges over its own window; shown separately and never added to local estimates.</td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td><b>Provider statement</b></td>
+              <td>Not reported</td>
+              <td><ReadingTag tone="unavailable">Not connected</ReadingTag> Organization reporting is optional and separately authorized. Ordinary chat never needs admin credentials, and local token and cost readings continue without it.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      <div className="usage-callout usage-callout-warn">
+        <b>Never add a provider statement to local estimates</b>
+        <p>A reported charge replaces the estimate for that request only. A separate organization total is never added. Where aggregation prevents exact reconciliation, both sources are shown with a coverage warning instead of one made-up number.</p>
+      </div>
+      <div className="usage-callout">
+        <b>What is authorized</b>
+        <p>Reporting is optional and read-only and can be revoked without affecting chat. Orbyn never stores admin credentials for ordinary use and never allocates team-wide spend to a single bot. Unmatched external use and delayed data stay in their own rows.</p>
+      </div>
+      <div className="usage-reading-controls">
+        <button type="button" className="usage-tab-link" onClick={() => onTab("cost")}>Cost</button>
+        <button type="button" className="usage-tab-link" onClick={() => onTab("tokens")}>Usage overview</button>
+      </div>
+    </div>
+  );
+}
