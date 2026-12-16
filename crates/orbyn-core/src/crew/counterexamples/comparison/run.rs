@@ -15,7 +15,7 @@ use orbyn_contracts::{
 };
 use orbyn_crew::counterexamples::{
     DecisionOutcome as EngineDecisionOutcome, FixRun, FourVersion, Observation,
-    ScenarioSpec as EngineSpec, Schedule, ScheduleResult, Stability, Terminal, Verdict,
+    ScenarioSpec as EngineSpec, Schedule, ScheduleResult, Stability, Terminal,
     Version as EngineVersion, VersionResult as EngineVersionResult, compare_versions,
     decision_needed, judge,
 };
@@ -309,9 +309,10 @@ impl Core {
             } else {
                 None
             };
+            let interaction_claim = comparison_report.interaction_claim();
             next.classification = Some(support::wire_classification(comparison_report.classification));
             next.classification_reason = Some(comparison_report.reason);
-            next.interaction_claim = comparison_report.interaction_claim();
+            next.interaction_claim = interaction_claim;
             next.decision = Some(support::wire_decision_report(&decision_report));
             next.question = question;
             next.state = if needed {

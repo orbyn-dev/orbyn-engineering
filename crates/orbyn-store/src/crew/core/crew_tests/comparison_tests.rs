@@ -17,7 +17,7 @@ fn open() -> (TempDir, Store) {
     (dir, store)
 }
 
-fn project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> String {
+fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> String {
     let project = store
         .add_project(NewProject {
             path: &dir.path().join(format!("repo-{name}")).to_string_lossy(),
@@ -150,9 +150,9 @@ fn action(record: &orbyn_contracts::AuditEvent) -> &str {
 #[test]
 fn a_comparison_is_trusted_audited_bounded_and_read_back() {
     let (dir, store) = open();
-    let project = project(&store, &dir, "Trusted", true);
-    let other = project(&store, &dir, "Other", true);
-    let untrusted = project(&store, &dir, "Untrusted", false);
+    let project = add_project(&store, &dir, "Trusted", true);
+    let other = add_project(&store, &dir, "Other", true);
+    let untrusted = add_project(&store, &dir, "Untrusted", false);
 
     let record = comparison(&project, "cmp-1");
     store.counterexample_insert_comparison(&record).unwrap();
@@ -214,8 +214,8 @@ fn a_comparison_is_trusted_audited_bounded_and_read_back() {
 #[test]
 fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
     let (dir, store) = open();
-    let project = project(&store, &dir, "Trusted", true);
-    let untrusted = project(&store, &dir, "Untrusted", false);
+    let project = add_project(&store, &dir, "Trusted", true);
+    let untrusted = add_project(&store, &dir, "Untrusted", false);
     let record = comparison(&project, "cmp-1");
     store.counterexample_insert_comparison(&record).unwrap();
 
@@ -312,7 +312,7 @@ fn choosing_a_behavior_records_one_project_decision_in_the_same_commit() {
 #[test]
 fn defer_and_dismiss_record_no_policy_and_the_question_can_be_answered_later() {
     let (dir, store) = open();
-    let project = project(&store, &dir, "Trusted", true);
+    let project = add_project(&store, &dir, "Trusted", true);
     let record = comparison(&project, "cmp-1");
     store.counterexample_insert_comparison(&record).unwrap();
 
@@ -381,7 +381,7 @@ fn a_comparison_left_running_is_inconclusive_after_restart() {
     let dir = TempDir::new();
     let path = dir.path().join("orbyn.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
-    let project = project(&store, &dir, "Trusted", true);
+    let project = add_project(&store, &dir, "Trusted", true);
     let mut record = comparison(&project, "cmp-running");
     record.state = ComparisonState::Running;
     store.counterexample_insert_comparison(&record).unwrap();

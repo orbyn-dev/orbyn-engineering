@@ -5,7 +5,7 @@ use orbyn_contracts::{
     ComparisonChoice, ComparisonState, CounterexampleComparison, RecordDecisionRequest,
     DecisionEvidenceResult,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::crew_counterexamples::{audit, check, parse};
 use super::Store;

@@ -36,8 +36,7 @@ pub(super) fn clean_text(
     field: &str,
     allow_empty: bool,
 ) -> Result<String> {
-    let redacted = core.display_redactor()?.dotted(text.trim());
-    let trimmed = redacted.trim();
+    let trimmed = text.trim();
     if trimmed.is_empty() {
         if allow_empty {
             return Ok(String::new());
@@ -64,7 +63,7 @@ pub(super) fn clean_text(
             "{field} cannot contain secrets or credentials."
         )));
     }
-    Ok(trimmed.to_owned())
+    Ok(core.display_redactor()?.dotted(trimmed))
 }
 
 /// A candidate identifier: a short stable handle, never free text.
@@ -78,13 +77,13 @@ pub(super) fn clean_candidate_id(id: &str) -> Result<String> {
             "Use at most 64 characters for a candidate identifier.".into(),
         ));
     }
-    let valid = id
-        .chars()
-        .enumerate()
-        .all(|(index, c)| {
-            (c.is_ascii_alphanumeric() && index == 0)
-                || (c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
-        });
+    let valid = id.chars().enumerate().all(|(index, c)| {
+        if index == 0 {
+            c.is_ascii_alphanumeric()
+        } else {
+            c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'
+        }
+    });
     if !valid {
         return Err(CoreError::Invalid(
             "A candidate identifier uses letters, digits, '.', '-' or '_' and starts with a letter or digit.".into(),

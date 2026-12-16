@@ -163,12 +163,12 @@ impl Core {
             }
         };
         let at = question.difference.index as usize;
-        let frame = if first {
+        let difference_frame = if first {
             question.difference.first.as_ref()
         } else {
             question.difference.second.as_ref()
-        }
-        .or_else(|| {
+        };
+        let frame = difference_frame.or_else(|| {
             let trace = if first {
                 &question.first
             } else {
