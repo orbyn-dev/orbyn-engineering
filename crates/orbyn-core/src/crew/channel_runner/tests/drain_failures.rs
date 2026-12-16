@@ -190,6 +190,7 @@ async fn drain_project_queues_refuses_stale_profile_without_running_healthy_bot(
         name: "Reviewer".into(),
         role: CrewBotRole::Reviewer,
         face_shape: BotFaceShape::Hex,
+        face_style: Default::default(),
         face_color: "#22C55E".into(),
         provider: "removed-cli".into(),
         model: "default".into(),

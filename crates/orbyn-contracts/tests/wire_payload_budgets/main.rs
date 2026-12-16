@@ -10,13 +10,13 @@
 //! `MAX_FIELDS` check so wire growth requires deliberate budget review.
 
 use orbyn_contracts::{
-    BotFaceShape, BotSessionState, BotToolCallKind, BotToolCallSummary, CrewBotRole, CrewChecks,
-    CrewDashboard, CrewDashboardArea, CrewDashboardCost, CrewDashboardCycle, CrewDashboardEngine,
-    CrewDashboardLive, CrewDashboardRecent, CrewDashboardRevert, CrewDashboardWaiting,
-    CrewDashboardWeek, CrewDashboardWorking, CrewNeeded, CrewRevertBy, DelegatedBotSummary,
-    FlowDeliveryMode, FlowEdge, FlowEngineRow, FlowEngineStatus, FlowMap, FlowNode, FlowNodeTokens,
-    FlowQuiet, FlowRole, FlowSubagentRow, FlowSubagentScope, FlowSubagentSource, FlowSubagents,
-    FlowWorking, NeedsYouKind,
+    BotFaceShape, BotFaceStyle, BotSessionState, BotToolCallKind, BotToolCallSummary, CrewBotRole,
+    CrewChecks, CrewDashboard, CrewDashboardArea, CrewDashboardCost, CrewDashboardCycle,
+    CrewDashboardEngine, CrewDashboardLive, CrewDashboardRecent, CrewDashboardRevert,
+    CrewDashboardWaiting, CrewDashboardWeek, CrewDashboardWorking, CrewNeeded, CrewRevertBy,
+    DelegatedBotSummary, FlowDeliveryMode, FlowEdge, FlowEngineRow, FlowEngineStatus, FlowMap,
+    FlowNode, FlowNodeTokens, FlowQuiet, FlowRole, FlowSubagentRow, FlowSubagentScope,
+    FlowSubagentSource, FlowSubagents, FlowWorking, NeedsYouKind,
 };
 use serde::Serialize;
 
@@ -48,9 +48,9 @@ pub(crate) fn assert_budget<T: Serialize>(
 
 #[test]
 fn delegated_bot_summary_stays_within_wire_budget() {
-    // Pinned to the current 19 top-level fields on `DelegatedBotSummary`.
+    // Pinned to 20 top-level fields on `DelegatedBotSummary` (including `face_style`).
     // 2 KiB per bot summary keeps thread channel polls & SSE snapshots lean.
-    const MAX_FIELDS: usize = 19;
+    const MAX_FIELDS: usize = 20;
     const MAX_BYTES: usize = 2048;
 
     let representative = DelegatedBotSummary {
@@ -59,6 +59,7 @@ fn delegated_bot_summary_stays_within_wire_budget() {
         bot_name: "Builder".to_owned(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Hex,
+        face_style: BotFaceStyle::Mochi,
         face_color: "#3b82f6".to_owned(),
         state: BotSessionState::Executing,
         status_label: "Working · running tests".to_owned(),
@@ -103,6 +104,11 @@ fn delegated_bot_summary_stays_within_wire_budget() {
             scope: Some(FlowSubagentScope::Attempt),
         }],
     };
+    let representative_val = serde_json::to_value(&representative).unwrap();
+    assert_eq!(
+        representative_val.get("face_style"),
+        Some(&serde_json::json!("mochi"))
+    );
     assert_budget(
         "DelegatedBotSummary (representative)",
         &representative,
@@ -116,6 +122,7 @@ fn delegated_bot_summary_stays_within_wire_budget() {
         bot_name: "Builder".to_owned(),
         role: CrewBotRole::Builder,
         face_shape: BotFaceShape::Circle,
+        face_style: BotFaceStyle::Mochi,
         face_color: "#2563eb".to_owned(),
         state: BotSessionState::Dormant,
         status_label: "Idle".to_owned(),
@@ -146,6 +153,22 @@ fn delegated_bot_summary_stays_within_wire_budget() {
         &minimal,
         MAX_FIELDS - 2,
         1024,
+    );
+
+    let styled = DelegatedBotSummary {
+        face_style: BotFaceStyle::BabyBoss,
+        ..representative
+    };
+    let styled_val = serde_json::to_value(&styled).unwrap();
+    assert_eq!(
+        styled_val.get("face_style"),
+        Some(&serde_json::json!("baby_boss"))
+    );
+    assert_budget(
+        "DelegatedBotSummary (non-default face_style)",
+        &styled,
+        MAX_FIELDS,
+        MAX_BYTES,
     );
 }
 

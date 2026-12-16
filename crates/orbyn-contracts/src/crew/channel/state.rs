@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::bot_drain::BotSessionState;
-use crate::crew::profile::{BotFaceShape, CrewBotRole, CrewThreadMode};
+use crate::crew::profile::{BotFaceShape, BotFaceStyle, CrewBotRole, CrewThreadMode};
 use crate::crew::{FlowSubagentRow, FlowSubagents};
 
 wire_enum! {
@@ -99,6 +99,9 @@ pub struct DelegatedBotSummary {
     pub bot_name: String,
     pub role: CrewBotRole,
     pub face_shape: BotFaceShape,
+    #[serde(default)]
+    #[ts(optional, as = "Option<BotFaceStyle>")]
+    pub face_style: BotFaceStyle,
     pub face_color: String,
     pub state: BotSessionState,
     pub status_label: String,

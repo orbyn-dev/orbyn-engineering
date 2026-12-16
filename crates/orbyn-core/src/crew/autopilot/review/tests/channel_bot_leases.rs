@@ -73,6 +73,7 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
             name: "Builder".into(),
             role: CrewBotRole::Builder,
             face_shape: BotFaceShape::Squircle,
+            face_style: Default::default(),
             face_color: "#4F8EF7".into(),
             provider: "opencode".into(),
             model: "default".into(),

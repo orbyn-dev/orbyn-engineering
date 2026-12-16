@@ -3,7 +3,7 @@ import { useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
-import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
+import { BotFace, resolveConfiguredFaceStyle, useCrewFlag, useCrewProfiles } from "../../crew";
 import { gateApi, useThreadGate } from "./gateClient";
 import { checkLabels } from "./runEvidence";
 import "./gate.css";
@@ -18,6 +18,9 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
   const crewPreview = useCrewFlag();
   const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  const reviewerFaceStyle = useCrewProfiles((state) =>
+    resolveConfiguredFaceStyle(state.global, projectId ? state.projects[projectId] : undefined, "reviewer"),
+  );
   const [logOpen, setLogOpen] = useState(false);
   const client = gateApi();
 
@@ -45,7 +48,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="running" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
-            <BotFace role="reviewer" phaseSeed="reviewer" state="working" size={16} animated={animated} />
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="working" size={16} animated={animated} />
             <Loader2 size={14} className="spin" aria-hidden />
             {gate.title}
           </span>
@@ -75,7 +78,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="passed" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
-            <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={16} animated={animated} />
+            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="idle" size={16} animated={animated} />
             <Check size={14} aria-hidden />
             {gate.title}
           </span>
@@ -106,7 +109,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     return (
       <section className="gate-bar" data-state="selected" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
-          <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={16} animated={animated} />
+          <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="idle" size={16} animated={animated} />
           <span className="pill">{gate.statusLabel}</span>
           <span className="gate-bar-detail">{gate.countLabel}</span>
           {selected ? <span className="gate-bar-main">{selected.title}</span> : null}
@@ -141,7 +144,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     <section className="gate-bar" data-state="error" aria-label="Task gate">
       <div className="gate-bar-row" role="alert">
         <span className="gate-bar-main">
-          <BotFace role="reviewer" phaseSeed="reviewer" state="failed" size={16} animated={animated} />
+          <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state="failed" size={16} animated={animated} />
           <X size={14} aria-hidden />
           {gate.title}
         </span>

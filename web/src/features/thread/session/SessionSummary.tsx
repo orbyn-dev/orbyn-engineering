@@ -11,6 +11,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import {
   BotFace,
+  DEFAULT_BOT_FACE_STYLE,
   formatCrewModelLabel,
   isBotFailed,
   isBotWaitingApproval,
@@ -199,6 +200,7 @@ export function SessionSummary({
                 >
                   <BotFace
                     role={botFaceRoleOf(bot.role, bot.bot_id)}
+                    faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE}
                     state={botFaceStateOf(bot)}
                     size={24}
                     halo={false}

@@ -222,6 +222,7 @@ export function CrewHubPlanPeek({
           <div className="cr-peek-identity">
             <BotFace
               role={selectedCard.canonical}
+              faceStyle={selectedCard.role.faceStyle}
               state={peekState}
               size={28}
               halo
