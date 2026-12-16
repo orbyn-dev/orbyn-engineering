@@ -37,6 +37,9 @@ impl Core {
             return;
         };
 
+        // A checkpoint asked during this run is acknowledged only from real worker events after it.
+        let _ = self.reconcile_checkpoint_acks_for_worker(child_thread_id);
+
         let ended = self
             .store
             .run(run_id)

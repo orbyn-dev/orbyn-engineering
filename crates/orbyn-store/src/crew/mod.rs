@@ -177,6 +177,8 @@ mod crew_skill_proposals_tests;
 
 #[path = "planning/crew_added_lanes.rs"]
 mod crew_added_lanes;
+#[path = "planning/crew_checkpoint_requests.rs"]
+mod crew_checkpoint_requests;
 #[path = "planning/crew_counterexample_comparisons.rs"]
 mod crew_counterexample_comparisons;
 #[path = "planning/crew_counterexample_reality.rs"]
@@ -230,6 +232,10 @@ pub use crew_backtest::{
 pub use crew_bus::{CrewBusEvent, CrewDelivery, FactWrite};
 pub use crew_cancel::CancelStart;
 pub use crew_capacity::{SampleBatch, SampledTask};
+pub use crew_checkpoint_requests::{
+    CHECKPOINT_NOTE_CHARS, CHECKPOINT_REQUESTS_LIMIT, CrewCheckpointRequest,
+    NewCrewCheckpointRequest,
+};
 pub use crew_deliverables::{
     CrewDeliverable, DELIVERABLE_PATH_CHARS, DELIVERABLES_LIMIT, NewCrewDeliverable,
 };
