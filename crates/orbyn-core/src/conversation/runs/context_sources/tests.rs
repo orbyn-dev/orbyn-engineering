@@ -4,7 +4,6 @@ use serde_json::Value;
 
 use super::*;
 use crate::conversation::checkpoints::checkpoint_ref;
-use crate::project::instructions;
 
 mod delivery;
 use crate::store::{Admission, NewProject, NewThread, Store};
