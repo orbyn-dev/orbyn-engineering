@@ -59,6 +59,7 @@ import type {
   UsageReport,
   UsageRequestPage,
   UsageScanProgress,
+  UsageSessionPage,
 } from "../types";
 
 const q = encodeURIComponent;
@@ -111,6 +112,14 @@ export const engineEndpoints = {
       undefined,
       signal,
     ),
+  /** Per-session cumulative usage, context occupancy and timing. `thread` narrows to one session. */
+  usageSessions: (days?: number, thread?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (days !== undefined) params.set("days", String(days));
+    if (thread) params.set("thread", thread);
+    const query = params.toString();
+    return request<UsageSessionPage>("GET", `/api/usage/sessions${query ? `?${query}` : ""}`, undefined, signal);
+  },
   engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
     request<EngineLimits>("GET", `/api/engines/${q(engine)}/limits${force ? "?force=true" : ""}`, undefined, signal),
   limits: (force: boolean, signal?: AbortSignal) =>

@@ -350,6 +350,7 @@
     ["GET","/api/usage","local"],
     ["GET","/api/usage/requests","local"],
     ["GET","/api/usage/scan","local"],
+    ["GET","/api/usage/sessions","local"],
     ["GET","/api/workspace","local"],
     ["GET","/ws/preview/{id}/{tab}","local"],
     ["GET","/ws/preview/{id}/{tab}/pointer","local"],

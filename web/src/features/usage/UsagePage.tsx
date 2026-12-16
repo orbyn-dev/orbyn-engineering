@@ -16,20 +16,23 @@ import { PageBar } from "../../product/ui/PageBar";
 import { ErrorState, Loading } from "../../product/ui/states";
 import { useUsageReport } from "./useUsageReport";
 import { useUsageScan } from "./useUsageScan";
-import { USAGE_PERIODS, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
+import { USAGE_PERIODS, USAGE_PREFS_KEY, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
 import { UsageView } from "./UsageView";
 import { UsageBilling } from "./UsageBilling";
 import { UsageCostDetails } from "./UsageCostDetails";
+import { UsageSessions } from "./UsageSessions";
 import { UsageTokensOverview } from "./UsageTokensOverview";
 import { Segment } from "./UsageParts";
 import { useUsageRequests } from "./useUsageRequests";
+import { useUsageSessions } from "./useUsageSessions";
+import { formatClock } from "./usageReadings";
 import { ScanLine, foundEngines, isStale } from "./UsageEnv";
 import { LIMITS_WAIT_MS, LimitsAsking, LimitsView, isAskingMeteredEngine } from "./UsageLimits";
 import { engineLimitsKey, forgetLimits, limitsRefreshOn, readLimits } from "../../lib/limitsStore";
 import { useLimitsChecked } from "../../lib/limitsChecked";
 import { LimitsAge, LimitsFailure, LimitsRefresh } from "../../product/ui/LimitsChecked";
 
-const PREFS_KEY = "orbyn.usage.v1";
+const PREFS_KEY = USAGE_PREFS_KEY;
 
 /** Set once a usage report has loaded, so only the first visit says the history is being read. */
 const SEEN_KEY = "orbyn.usage.seen.v1";
@@ -40,6 +43,14 @@ const TABS: { id: UsageMetric; label: string; title: string }[] = [
   { id: "limits", label: "Limits", title: "Usage · Limits" },
   { id: "billing", label: "Account billing", title: "Usage · Account billing" },
 ];
+
+const TITLES: Record<UsageMetric, string> = {
+  tokens: "Usage",
+  cost: "Usage · Cost",
+  limits: "Usage · Limits",
+  billing: "Usage · Account billing",
+  session: "Usage · Session",
+};
 
 /** What agents used, by day, provider and model, and the limits that matter most. */
 export function UsagePage() {
@@ -90,7 +101,8 @@ export function UsagePage() {
       if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true'], [role='menu'], [role='dialog']")) return;
       const next = { c: "cost", t: "tokens", l: "limits", a: "billing" }[event.key.toLowerCase()] as UsageMetric | undefined;
-      if (next) setMetric(next);
+      const chosen = event.key.toLowerCase() === "s" ? "session" : next;
+      if (chosen) setMetric(chosen);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -148,6 +160,7 @@ export function UsagePage() {
   const providerIds = orderedProviderIds(usage.data?.engines ?? []);
   const localScope = device === "all" || device === "local" || (selfDevice !== undefined && device === selfDevice.device_id);
   const requests = useUsageRequests(localScope, days, usage.pending);
+  const sessions = useUsageSessions(localScope && metric === "session", days, usage.pending);
 
   return (
     <section className="usage-page" aria-label="Usage">
@@ -162,7 +175,7 @@ export function UsagePage() {
         }
       >
         <h1 tabIndex={-1} data-page-title>
-          {TABS.find((tab) => tab.id === metric)?.title ?? "Usage"}
+          {TITLES[metric] ?? "Usage"}
         </h1>
       </PageBar>
       <div
@@ -179,14 +192,14 @@ export function UsagePage() {
             id={`${tabsId}-${tab.id}`}
             aria-controls={`${tabsId}-panel`}
             aria-selected={metric === tab.id}
-            tabIndex={metric === tab.id ? 0 : -1}
+            tabIndex={metric === tab.id || (metric === "session" && tab.id === "tokens") ? 0 : -1}
             onClick={() => setMetric(tab.id)}
           >
             {tab.label}
           </button>
         ))}
       </div>
-      {metric === "limits" ? null : (
+      {metric === "limits" || metric === "session" ? null : (
         <div className="usage-filters">
           <button
             type="button"
@@ -224,7 +237,7 @@ export function UsagePage() {
           </button>
         </div>
       )}
-      <div className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${metric}`}>
+      <div className="usage-scroll" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={metric === "session" ? `${tabsId}-tokens` : `${tabsId}-${metric}`}>
         {metric === "limits" ? (
           limits.status === "error" && !limits.data ? (
             <ErrorState title="Couldn't load limits" failure={limits.error} onRetry={limits.reload} />
@@ -255,7 +268,14 @@ export function UsagePage() {
           )
         ) : (
           <div className="usage-history" data-refreshing={dimmed || undefined} data-stale={stale || undefined}>
-            {usage.pending && usage.data ? <p className="usage-refresh-status" role="status">Refreshing usage…</p> : null}
+            {usage.pending && usage.data ? (
+              <div className="usage-callout usage-callout-info" role="status">
+                <b>Refreshing usage…</b>
+                <p>
+                  One request is in flight per source. Last good values stay visible with their timestamp; nothing is replaced by zeros. A source that has not answered keeps its last read.
+                </p>
+              </div>
+            ) : null}
             {usage.data ? (
               <ScanLine
                 report={usage.data}
@@ -271,11 +291,20 @@ export function UsagePage() {
             ) : null}
             {usage.error ? (
               <>
-                <ErrorState
-                  title={usage.data ? "Couldn't refresh usage" : "Couldn't load usage"}
-                  failure={usage.error}
-                  onRetry={usage.data ? usage.refresh : usage.reload}
-                />
+                {usage.data ? (
+                  <div className="usage-callout usage-callout-alert" role="alert">
+                    <b>Some sources didn’t answer</b>
+                    <p>
+                      Measured tokens below are from the last good read at {formatClock(usage.data.scanned_at)}.{" "}
+                      {usage.error.message} No value is replaced by zero.{" "}
+                      <button type="button" className="usage-tab-link" onClick={() => void usage.refresh()}>
+                        Retry
+                      </button>
+                    </p>
+                  </div>
+                ) : (
+                  <ErrorState title="Couldn't load usage" failure={usage.error} onRetry={usage.reload} />
+                )}
                 {usage.error.status === 404 && device !== "all" ? (
                   <div className="usage-body">
                     <p className="usage-note" role="status">
@@ -293,6 +322,19 @@ export function UsagePage() {
                 <div className="usage-data" data-reveal={revealed || undefined}>
                   {metric === "billing" ? (
                     <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} onTab={setMetric} />
+                  ) : metric === "session" ? (
+                    <UsageSessions
+                      page={sessions.data}
+                      pending={sessions.pending}
+                      error={sessions.error}
+                      days={days}
+                      only={only}
+                      now={now}
+                      nameOf={nameOf}
+                      local={localScope}
+                      onTab={setMetric}
+                      onRetry={() => void sessions.reload()}
+                    />
                   ) : (
                     <>
                       {metric === "cost" ? (

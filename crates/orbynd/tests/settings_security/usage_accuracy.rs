@@ -1117,3 +1117,4 @@ async fn older_history_is_kept_and_visibly_incomplete() {
 }
 
 mod included_history;
+mod session_aggregate;

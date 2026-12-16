@@ -7,6 +7,7 @@ mod workspace;
 
 use orbyn_contracts::{
     CustomEngine, DatabaseUpgrade, ServerSettings, SkillProfile, UsageReport, UsageRequestPage,
+    UsageSessionPage,
 };
 
 use crate::Core;
@@ -70,5 +71,14 @@ impl Core {
     ) -> Result<UsageRequestPage> {
         self.usage
             .request_page(&self.store, settings, days, before, limit)
+    }
+
+    /// Per-session cumulative usage, context occupancy and timing over effective request rows.
+    pub fn usage_session_page(
+        &self,
+        days: Option<u32>,
+        thread: Option<&str>,
+    ) -> Result<UsageSessionPage> {
+        self.usage.session_page(&self.store, days, thread)
     }
 }
