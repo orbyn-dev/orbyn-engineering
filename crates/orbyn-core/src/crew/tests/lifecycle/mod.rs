@@ -5,6 +5,7 @@ mod core;
 pub(in crate::crew::tests) mod could_not_start;
 mod lead_stop;
 mod reassign;
+mod restart_recovery;
 mod resume;
 mod resume_held;
 mod runs;
