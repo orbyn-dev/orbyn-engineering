@@ -185,7 +185,13 @@ test.describe("Counterexamples real variant runner", () => {
     }
     const elapsedMs = Date.now() - startedAt;
     const comparison = view.comparison;
-    expect(comparison.state, JSON.stringify(comparison).slice(0, 2400)).toBe("awaitingDecision");
+    // Record the raw comparison before asserting, so a failure is diagnosable from evidence.
+    mkdirSync(EVIDENCE, { recursive: true });
+    writeFileSync(
+      resolve(EVIDENCE, "observation.json"),
+      JSON.stringify({ capturedAt: new Date().toISOString(), elapsedMs, runner: project.runner, variants, view }, null, 2),
+    );
+    expect(comparison.state, JSON.stringify({ error: comparison.error, versions: comparison.versions.map((v) => ({ variant: v.variant, outcome: v.outcome, status: v.status, reason: v.reason, tree: v.observedTree?.commit })) })).toBe("awaitingDecision");
     expect(comparison.schedule.label).toContain("slow target");
     expect(comparison.classification).toBe("clean");
     expect(comparison.interactionClaim).toBe(false);

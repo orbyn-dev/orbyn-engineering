@@ -165,7 +165,12 @@ fn validate_observed_tree(
             timed_out: false,
         });
     }
-    if !support::revision_matches(&tree.commit, &variant.base_revision) {
+    // Only the base slot is expected to match the frozen base revision: A, B and combined are
+    // their own candidate trees and match their candidate revision (A/B) or are recorded as
+    // observed (combined, an A+B merge with no single frozen candidate revision).
+    if variant.slot == ComparisonVariant::Base
+        && !support::revision_matches(&tree.commit, &variant.base_revision)
+    {
         return Err(RunnerFailure {
             reason: "The observed base tree does not match the frozen base revision.".into(),
             timed_out: false,
