@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgUiEvent, WireThreadEvent } from "../../../api/types";
 import { readCounterexampleComparison, readCounterexampleFinding } from "../../../product/timeline/botResult";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
+import { arrangeTimeline } from "../../../product/timeline/timeline";
 
 const event = (seq: number, payload: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -40,6 +41,9 @@ describe("crew.counterexample_finding projection", () => {
     expect(item.projectId).toBe("p1");
     expect(item.scenarioId).toBe("s1");
     expect(item.scenarioVersion).toBe(2);
+    // The finding's own run id is kept apart from the thread run: ItemBase.runId stays the thread's.
+    expect(item.runId).toBeNull();
+    expect(item.counterexampleRunId).toBe("r1");
     expect(item.confidence).toBe("repeatable");
     expect(item.fallbackMessageId).toBe("crew-counterexample-f1");
     expect(afterFinding.timeline[0]?.tone).toBe("attention");
@@ -50,6 +54,9 @@ describe("crew.counterexample_finding projection", () => {
     ]);
     expect(withFallback.items).toHaveLength(1);
     expect(withFallback.items.some((one) => one.kind === "message" && one.text.includes("Fallback text"))).toBe(false);
+    // In a finished thread the card stays visible as its own row, never folded into a "Worked for" turn.
+    const rows = arrangeTimeline(withFallback.items, withFallback.runs, null);
+    expect(rows.map((row) => row.kind)).toEqual(["counterexample_finding"]);
   });
 
   it("ignores a malformed payload so the fallback message stands", () => {

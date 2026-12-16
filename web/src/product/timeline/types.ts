@@ -133,7 +133,8 @@ export interface CounterexampleFindingItem extends ItemBase {
   projectId: string;
   scenarioId: string | null;
   scenarioVersion: number | null;
-  runId: string;
+  /** The Counterexamples run behind the finding; ItemBase.runId stays the thread run. */
+  counterexampleRunId: string;
   title: string;
   summary: string;
   violation: string | null;

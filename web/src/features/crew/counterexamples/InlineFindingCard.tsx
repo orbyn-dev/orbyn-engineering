@@ -137,7 +137,7 @@ function violationWords(violation: string): string {
 export function InlineFindingCard({ item }: { item: CounterexampleFindingItem }) {
   const api = useMemo(() => counterexamplesApi(item.projectId), [item.projectId]);
   const read = useAsync(`counterexample:finding:${item.projectId}:${item.findingId}`, async (signal) => {
-    const [finding, run] = await Promise.all([api.finding(item.findingId, signal), api.run(item.runId, signal)]);
+    const [finding, run] = await Promise.all([api.finding(item.findingId, signal), api.run(item.counterexampleRunId, signal)]);
     return { finding, run };
   }, { keep: true });
   // Read the scenario version the finding recorded, not the latest: a later revision must not
