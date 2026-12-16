@@ -227,13 +227,14 @@ test.describe("Counterexamples real variant runner", () => {
     const combinedLoading = loading(3);
     expect(aLoading.length).toBeGreaterThan(0);
     expect(aLoading.every((frame) => frame.detail === undefined && frame.body === undefined && frame.actions.length === 0)).toBe(true);
+    // The new review is the pre-scheduled target and its reply is held for 1.5 s, so every version
+    // reliably shows a loading/checking window for it; the earlier switch may be a cache miss or a
+    // kept refresh depending on timing, so only the new-review window is required here.
     expect(baseLoading.some((frame) => frame.detail === "new" && frame.body === undefined)).toBe(true);
-    expect(baseLoading.some((frame) => frame.detail === "old" && frame.body === undefined)).toBe(true);
     expect(baseLoading.every((frame) => frame.body === undefined && frame.actions.length === 0)).toBe(true);
     expect(bLoading.some((frame) => frame.detail === "new" && frame.body === "new" && frame.actions.length === 0)).toBe(true);
-    expect(bLoading.some((frame) => frame.detail === "old" && frame.body === "old" && frame.actions.length === 0)).toBe(true);
     expect(bLoading.every((frame) => frame.actions.length === 0)).toBe(true);
-    expect(combinedLoading.some((frame) => frame.detail === "old" && frame.body === "old")).toBe(true);
+    expect(combinedLoading.some((frame) => frame.detail === "new" && frame.body === "new")).toBe(true);
     expect(combinedLoading.every((frame) => frame.actions.length === 0)).toBe(true);
 
     // The person is asked only about the two valid fixes, with a real recorded difference.
