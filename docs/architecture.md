@@ -3774,7 +3774,23 @@ and old-claim release before a new claim. `worker_plan_lost` fires only when a w
 its own local plan before its latest completed compaction, made progress after it and never
 reported the plan again; missing plan telemetry is unavailable, a changed plan is an intentional
 edit, and the Chief's checklist is never substituted. Reading the view writes nothing and starts
-no run.
+no run. Additive session and motion fields: Environment reports `execution_host` (`local_service`
+and the host OS family), the thread engine's cached `runtime_engine`/`runtime_name`/
+`runtime_version`/`runtime_tier`/`runtime_installed` and `profile_kind` (`native`/`acp`); the
+view carries the goal's plan-level `goal_acceptance`. Workers carry `attempt_id` (the same id as
+`task_id`), `attempt_number`, `elapsed_secs`, `last_known_at`, their own last reported plan as
+`plan` items with `plan_revision`/`plan_updated_at`, a pending `approval_id` or `question_id` on
+their thread, a `failure_event_id` (`{thread}:{seq}` of the latest `RunError` or failed
+`crew.bot_result`), and `verified_result`/`candidate_revision` computed only from a passing
+check/review for the current candidate revision. Shared tasks carry the latest attempt's brief
+outcome, declared `write_scope`, `planned_role` (from the step kind), `planned_owner` (absent
+today: goal steps do not persist one, never guessed), `task_revision` (the board's last change
+time for concurrent-edit checks, not a Git revision), `candidate_revision` (a recorded writer
+head) and `acceptance_checks` (configured project checks for a check step). Jobs carry the
+reported `exit_code`, a redacted `failure_reason`, `output_available` and a redacted `output_tail`
+preview; a recorded log path makes output available without keeping raw output. A handoff
+carries `attempt_id`. Explicit selected deliverables are not modelled yet: no store records a
+person's final-file selection, so the view does not invent one.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`

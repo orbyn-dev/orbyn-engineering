@@ -5,7 +5,8 @@
  */
 export type SessionNotice = { 
 /**
- * `repeat_calls` | `stuck_quiet` | `possible_stall` | `verification_pending` | `verification_unknown`.
+ * `repeat_calls` | `stuck_quiet` | `possible_stall` | `verification_pending` |
+ * `verification_unknown` | `write_overlap` | `redistributable_work` | `worker_plan_lost`.
  */
 code: string, 
 /**

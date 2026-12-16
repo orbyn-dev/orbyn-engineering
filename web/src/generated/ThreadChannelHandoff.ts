@@ -3,4 +3,8 @@
 /**
  * A direct helper request entered the recipient's queue. No engine start or acceptance is implied.
  */
-export type ThreadChannelHandoff = { task_id: string, sender_bot_id: string, recipient_bot_id: string, };
+export type ThreadChannelHandoff = { task_id: string, sender_bot_id: string, recipient_bot_id: string, 
+/**
+ * The attempt/task id the handoff belongs to; passed explicitly for motion triggers.
+ */
+attempt_id?: string | null, };
