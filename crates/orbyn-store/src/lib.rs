@@ -25,7 +25,7 @@ mod account;
 mod audit;
 mod billing;
 pub mod code_runs;
-mod crew;
+pub(crate) mod crew;
 pub mod crew_always_on;
 mod crew_continuity;
 pub mod crew_maintenance;
