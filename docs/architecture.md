@@ -84,6 +84,12 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    show manual instructions. Never update during an active run. When no compatible CLI is
    on `PATH`, an optional SHA-512 verified managed runtime fallback may be used; it is
    verified by checksum and handshake before use and never replaces a person's own binary.
+   The one built-in exception is DeepSeek: Orbyn ships its DeepSeek Harness runtime inside
+   its own package, resolves it only from that package's `deepseek/` folder, verifies every
+   file against the pinned sha256 manifest before use, and never searches `PATH`, runs an
+   npm installer, honours a path override or falls back to a global CLI. A missing, altered
+   or incompatible runtime is reported for **Repair Orbyn**; external installations and
+   their data are left untouched.
 10. A read that costs a process, a forge call or an engine answers from its last known
     value once it has one, and refreshes in the background ([Instant reads](#instant-reads)).
     A request never waits on a slow source it has already heard from.
@@ -3028,17 +3034,38 @@ and its `EngineDriver` impl and keeps the public paths: `claude/` (`args`, `sett
 
 `engines/known.rs` lists known engine CLIs with what each needs to start (ACP CLIs plus host-run Muse and Pi):
 Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, Gemini, GLM,
-Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found, and
-a custom engine of the same id wins. A program that resolves into a package known to put a
+Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found (except DeepSeek, which Orbyn ships itself and never looks for on `PATH`), and
+a custom engine of the same id wins (never for a bundled engine: a stored custom row or an instance's program override cannot replace DeepSeek's runtime). A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
 with no ACP mode. Grok is started with `--permission-mode default`,
-OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (`dsh --profile acp`) with
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (the bundled runtime with `--profile acp`) with
 `DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
 (`--ask` for Supervised), since each can otherwise act without asking.
 Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
 `fx` JSON viewer from npm or Homebrew is not fx. Each keeps its
 own login, and only the launch has been tested, with the fake agent under those names, except
 OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
+
+**Bundled DeepSeek runtime.** DeepSeek is the one engine Orbyn ships inside its own
+package. `agents/deepseek` resolves the package's `deepseek/` folder, verifies
+`runtime.json` and every file against `runtime.files.sha256` and the compiled pin (kept in
+agreement with `scripts/deepseek-pin.json`), and launches the staged
+`app/node_modules/@deepseek-ai/dsh/lib/bin.js` through the staged Node executable with
+`--profile acp` in the project folder. `DSH_HOME` is `<data-dir>/deepseek/dsh-home` and
+`DSH_AGENTS_HOME` is its `agents` folder, so the person's own `~/.dsh` and `~/.agents` are
+not read or written. The launch never consults `PATH`, an installer, a path override or a
+global CLI; a missing or altered runtime reports installed=false with the first failing
+repair step, and `/api/engines/deepseek/installs` offers no install command or vendor page.
+Normal startup never passes `--from-default-profile`: the runtime initializes or migrates
+its shipped `acp` profile itself, preserving user overlays and disabled plugins. When the
+runtime revision changes, Orbyn snapshots the profile's `package.json`,
+`cordis.patch.yml` and `pnpm-workspace.yaml`, runs the new runtime's version check and a
+`--dump-config` preflight before recording it active, and on an Orbyn rollback restores the
+pre-upgrade profile files (after backing up the newer ones) without touching sessions.
+The pin, build and verification scripts, notices and source manifest live in
+`scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
+`LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
+`SOURCE_MANIFEST.json`.
 
 `GET /api/providers` is the Providers list: every registered engine (a missing program stays listed, so an
 instance can still be edited or removed), an installed app such as Antigravity that holds no ACP server, a

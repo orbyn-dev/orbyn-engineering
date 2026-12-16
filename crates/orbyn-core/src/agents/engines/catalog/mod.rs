@@ -1,3 +1,4 @@
+mod bundled;
 pub mod catalog_cache;
 pub mod instances;
 pub mod known;

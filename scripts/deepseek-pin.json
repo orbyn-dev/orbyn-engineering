@@ -44,7 +44,8 @@
         "node": {
           "engines": "^24.22.3 || >=26.13.1",
           "build": "26.13.1",
-          "licenseSource": "https://nodejs.org/dist/v26.13.1/LICENSE"
+          "licenseSource": "https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE",
+          "licenseSha256": "8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c"
         },
         "pnpm": {
           "packageManager": "pnpm@11.28.5",

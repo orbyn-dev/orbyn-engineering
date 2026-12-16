@@ -42,6 +42,10 @@ pub(crate) fn record_launch(mode: &str, args: &[String]) {
 
             "dsh_permission_mode": std::env::var("DSH_PERMISSION_MODE").ok(),
 
+            "dsh_home": std::env::var("DSH_HOME").ok(),
+
+            "dsh_agents_home": std::env::var("DSH_AGENTS_HOME").ok(),
+
             "agent_token_file": std::env::var("ORBYN_AGENT_TOKEN_FILE").ok(),
 
             "service_url": std::env::var("ORBYN_SERVICE_URL").ok(),

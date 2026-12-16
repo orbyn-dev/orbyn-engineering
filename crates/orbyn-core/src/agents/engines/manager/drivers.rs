@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use orbyn_contracts::{CustomEngine, EngineTier, ProviderInstance};
 
-use super::super::known::{KNOWN_ENGINES, KnownEngine, known_engine};
+use super::super::known::{KNOWN_ENGINES, KnownEngine, is_bundled, known_engine};
 use super::super::{EngineManager, instances, lock, pi_args};
 use crate::agents::driver::EngineDriver;
 use crate::agents::driver::acp::AcpDriver;
@@ -38,10 +38,32 @@ impl EngineManager {
         } else {
             None
         };
-        let (launch_env, secret_auth_method) = match antigravity_launch {
+        let (mut launch_env, secret_auth_method) = match antigravity_launch {
             Some(launch) => (launch.env, launch.secret_auth_method),
             None => (Vec::new(), None),
         };
+        // DeepSeek runs only from Orbyn's bundled runtime. Any stored program,
+        // argument list or path override is ignored, and PATH is never consulted;
+        // a missing or altered runtime becomes the repair message the driver reports.
+        let mut bundled: Option<crate::agents::deepseek::runtime::Bundled> = None;
+        if known.is_some_and(|known| known.id == "deepseek") {
+            let state = self.deepseek_bundled();
+            if let crate::agents::deepseek::runtime::Bundled::Ready(launch) = &state {
+                // An instance keeps its own id and name; only the launch is the bundled one.
+                let mut bundled_engine = crate::agents::deepseek::runtime::engine(launch);
+                bundled_engine.id.clone_from(&engine.id);
+                bundled_engine.name.clone_from(&engine.name);
+                engine = bundled_engine;
+                launch_env.clone_from(&launch.env);
+            }
+            bundled = Some(state);
+        }
+        let bundled_unavailable = bundled.as_ref().is_some_and(|state| {
+            matches!(
+                state,
+                crate::agents::deepseek::runtime::Bundled::Unavailable { .. }
+            )
+        });
         let creds = self.credentials();
         let secret_method = match secret_auth_method {
             Some(method)
@@ -63,6 +85,9 @@ impl EngineManager {
                     Some(known) => AcpDriver::known(engine.clone(), known),
                     None => AcpDriver::new(engine.clone()),
                 };
+                if let Some(state) = bundled.clone() {
+                    acp = acp.with_bundled(state);
+                }
                 if !launch_env.is_empty() {
                     acp = acp.with_launch_env(launch_env.clone());
                 }
@@ -89,7 +114,26 @@ impl EngineManager {
                 ));
             }
         };
+        if bundled_unavailable {
+            // Never wrap an unavailable bundled runtime in the engine host: the host
+            // resolves its program, and could find a dsh on PATH for a missing runtime.
+            return Ok(rust);
+        }
         Ok(self.hosted_with_env(rust, &engine, known, launch_env))
+    }
+
+    /// The bundled DeepSeek runtime as this manager can launch it. The manager's
+    /// cache folder sits inside the data folder, so its parent is Orbyn's data folder.
+    fn deepseek_bundled(&self) -> crate::agents::deepseek::runtime::Bundled {
+        let data_dir = self
+            .config
+            .cache_dir
+            .as_deref()
+            .and_then(std::path::Path::parent);
+        crate::agents::deepseek::runtime::resolve(self.config.deepseek_runtime.as_deref(), data_dir)
+            .unwrap_or_else(|| crate::agents::deepseek::runtime::Bundled::Unavailable {
+                problem: "This Orbyn build does not include the DeepSeek runtime. Install a release build of Orbyn to use DeepSeek.".to_owned(),
+            })
     }
 
     /// Every engine the native ACP driver serves goes through the ACP host when its flag
@@ -188,7 +232,7 @@ impl EngineManager {
             .store
             .list_custom_engines()?
             .into_iter()
-            .find(|engine| engine.id == id);
+            .find(|engine| engine.id == id && !is_bundled(&engine.id));
         match custom.or_else(|| self.known_engine_for(id).map(KnownEngine::as_custom)) {
             Some(engine) => self.custom_driver(engine).map(Some),
             None => Ok(None),
@@ -199,6 +243,18 @@ impl EngineManager {
         &self,
         instance: &ProviderInstance,
     ) -> Result<Arc<dyn EngineDriver>> {
+        // A DeepSeek instance keeps its name and id, but runs Orbyn's bundled
+        // runtime: an obsolete program or argument override is ignored.
+        if instance.driver == "deepseek" {
+            let engine = CustomEngine {
+                id: instance.id.clone(),
+                name: instance.name.clone().unwrap_or_else(|| instance.id.clone()),
+                tier: EngineTier::Acp,
+                target: "dsh".to_owned(),
+                args: Vec::new(),
+            };
+            return self.custom_driver_for(engine, "deepseek");
+        }
         let base = self.base_driver(&instance.driver)?;
         if instance.driver == instances::LOCAL_ACP_DRIVER && base.is_none() {
             let target = instance
@@ -350,7 +406,9 @@ impl EngineManager {
                     .is_some()
             });
         self.all_drivers_with(|engine| {
-            engine.is_installed() || (engine.id == "antigravity" && has_managed_agy)
+            engine.is_installed()
+                || (engine.id == "deepseek" && self.config.deepseek_runtime.is_some())
+                || (engine.id == "antigravity" && has_managed_agy)
         })
     }
 
@@ -378,6 +436,10 @@ impl EngineManager {
         }
         let custom_ids: HashSet<String> = custom.iter().map(|own| own.id.clone()).collect();
         for engine in custom {
+            // A bundled engine is never overridden by a stored custom engine row.
+            if is_bundled(&engine.id) {
+                continue;
+            }
             if let Some(registry_id) = engine.id.strip_prefix("acp-")
                 && let Some(known_id) =
                     crate::agents::acp_registry::built_in_engine_for_registry_agent(registry_id)
