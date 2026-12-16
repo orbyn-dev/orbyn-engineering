@@ -147,12 +147,13 @@ const panel = (props: { threadId?: string; goal?: CrewGoal | null } = {}) =>
   render(<SessionPanel thread={thread(props.threadId ?? "lead")} goal={props.goal === undefined ? goal : props.goal} />);
 
 describe("SessionPanel", () => {
-  it("renders Environment, Workers, Shared tasks, Deliverables and Background jobs in order, folding 23 rows to ten", async () => {
+  it("renders Environment, Workers, Shared tasks, Background jobs, Monitoring notices and Deliverables in order, folding 23 rows to ten", async () => {
     panel();
     expect(await screen.findByText("Shared controls")).toBeInTheDocument();
     const sections = screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
-    // Environment, Workers, Shared tasks, Deliverables, Background jobs, Monitoring notices (in that order).
-    expect(sections.slice(0, 6)).toEqual(["Environment", "Workers", "Shared tasks", "Deliverables", "Background jobs", "Monitoring notices"]);
+    // Environment, Workers, Shared tasks, Background jobs, Monitoring notices, Deliverables last (Pass 620 order).
+    expect(sections.slice(0, 6)).toEqual(["Environment", "Workers", "Shared tasks", "Background jobs", "Monitoring notices", "Deliverables"]);
+    expect(sections[sections.length - 1]).toBe("Deliverables");
     // A pre-R4 payload carries no questions field: no Questions section is drawn, and none is claimed.
     expect(sections).not.toContain("Questions");
     // A pre-R9 payload carries no deliverables field: the section says Unavailable and claims no files.

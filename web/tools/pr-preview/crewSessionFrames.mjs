@@ -334,7 +334,7 @@ const deliverablesSessionRoute = {
   json: {
     ...sessionFixture,
     context: null,
-    questions: [],
+    questions: undefined,
     workers: [],
     shared_tasks: [],
     background_jobs: [],
@@ -350,7 +350,7 @@ const taskDeliverablesSessionRoute = {
     ...sessionFixture,
     environment: sessionFixture.environment,
     context: null,
-    questions: [],
+    questions: undefined,
     workers: [],
     shared_tasks: sessionFixture.shared_tasks
       .filter((task) => task.id === "T-controls")
@@ -366,7 +366,7 @@ const deliverablesGuaranteeRoute = {
   json: {
     ...sessionFixture,
     context: null,
-    questions: [],
+    questions: undefined,
     workers: [],
     shared_tasks: [],
     background_jobs: [],
