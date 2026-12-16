@@ -1,12 +1,12 @@
-import type { CrewGoal } from "../../../generated/CrewGoal";
-import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import type { CrewGoal } from "../../../../generated/CrewGoal";
+import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import {
   botFailureReason,
   botRunningActivity,
   resolveBotFaceState,
   type BotReaction,
   type BotRole,
-} from "../bot-faces";
+} from "../../bot-faces";
 import { mapWireBotRole } from "./crewWireRoles";
 
 export type BotRead = Record<string, DelegatedBotSummary[]>;

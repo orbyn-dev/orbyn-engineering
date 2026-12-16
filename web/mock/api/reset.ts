@@ -1,6 +1,8 @@
 import * as fixtures from "../fixtures.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
+import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providers/providerWorkspace.ts";
+import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan } from "../sessionPlans.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
@@ -196,5 +198,17 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       // The project scope's own Codex choice, as the textgen-list frame draws it.
       const firstProject = ctx.projects[0]?.id;
       if (firstProject) ctx.preferenceOverrides[firstProject] = { text_generation_models: { codex: "gpt-5.2-codex" } };
+    }
+    if (next.startsWith("providers")) {
+      ctx.engines = structuredClone(workspaceEngines(next));
+      ctx.modelLists = structuredClone(workspaceModelLists(next));
+      ctx.preferenceValues = {
+        ...ctx.preferenceValues,
+        provider_instances: structuredClone(workspaceProviderInstances),
+        custom_models: structuredClone(workspaceCustomModels),
+      };
+      if (next === "providers-binding") {
+        for (const seed of WORKSPACE_BINDING_SECRETS) for (const key of seed.keys) seedInstanceSecret(ctx, seed.instance, key);
+      }
     }
 }

@@ -1,0 +1,81 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ModelReadiness } from "./ModelReadiness";
+
+function record(engine: string, state: "signed_out" | "ready") {
+  const stages = [
+    { step: "runtime_installed", status: "ready" },
+    { step: "runtime_reachable", status: "ready" },
+    state === "signed_out"
+      ? { step: "authenticated", status: "failed", detail: "The engine is signed out." }
+      : { step: "authenticated", status: "ready" },
+    { step: "model_available", status: state === "ready" ? "ready" : "not_checked" },
+    { step: "session_startable", status: state === "ready" ? "ready" : "not_checked" },
+  ];
+  return {
+    engine,
+    key: `${engine}@local:external:-::-:g0`,
+    runtime: { source: "external" },
+    host: "local",
+    generation: 0,
+    probed_at: "2026-12-16T00:00:00Z",
+    stages,
+    ...(state === "signed_out" ? { first_failing_step: "authenticated" } : {}),
+    role_capabilities: { follow_up: true, steer: true, stop: true, resume: true, skills: true },
+    actions: state === "signed_out" ? ["sign_in", "recheck"] : [],
+    evidence: "live",
+  };
+}
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+
+describe("ModelReadiness", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the first failing stage, the fix and a recheck that requests a fresh probe", async () => {
+    const calls: string[] = [];
+    let ready = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return json(ready ? record("codex", "ready") : record("codex", "signed_out"));
+    }));
+    const user = userEvent.setup();
+    render(<ModelReadiness engine="codex" />);
+    expect(await screen.findByText("Not ready · signed in")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveClass("model-readiness");
+    expect(screen.getByText(/The engine is signed out/)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in with the engine's own app/)).toBeInTheDocument();
+    expect(calls[0]).toBe("/api/engines/codex/readiness");
+    ready = true;
+    await user.click(screen.getByRole("button", { name: "Recheck" }));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(calls[1]).toBe("/api/engines/codex/readiness?refresh=true");
+  });
+
+  it("keeps the last record with a visible busy cue and failed-Recheck line", async () => {
+    let rejectSecond: ((reason?: unknown) => void) | null = null;
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return json(record("codex", "signed_out"));
+      return new Promise<Response>((_, reject) => { rejectSecond = reject; });
+    }));
+    const user = userEvent.setup();
+    render(<ModelReadiness engine="codex" />);
+    expect(await screen.findByText("Not ready · signed in")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Recheck" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Recheck" })).toHaveAttribute("aria-busy", "true"));
+    expect(screen.getByRole("button", { name: "Recheck" })).toBeDisabled();
+    expect(document.querySelector(".model-readiness .readiness-spin")).not.toBeNull();
+    expect(screen.getByText("Rechecking…")).toBeInTheDocument();
+    expect(screen.getByText("Not ready · signed in")).toBeInTheDocument();
+    await act(async () => { rejectSecond?.(new Error("offline")); });
+    const failedLine = await screen.findByText(/Couldn’t recheck\. Showing the last record from \d{2}:\d{2}\./);
+    expect(failedLine).toHaveClass("readiness-error");
+    expect(screen.getByText("Not ready · signed in")).toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Recheck" });
+    await waitFor(() => expect(retry).not.toBeDisabled());
+    expect(retry).not.toHaveAttribute("aria-busy");
+  });
+});

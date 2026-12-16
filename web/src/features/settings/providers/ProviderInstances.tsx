@@ -159,6 +159,17 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const [draft, setDraft] = useState(first);
   const [reason, setReason] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [secretKeys, setSecretKeys] = useState<string[]>([]);
+  const [binding, setBinding] = useState<{ oldEndpoint: string; newEndpoint: string; oldHost: string; newHost: string } | null>(null);
+  useEffect(() => {
+    if (create) return;
+    const controller = new AbortController();
+    api.instanceSecretKeys(instance.id, controller.signal).then(
+      (answer) => { if (!controller.signal.aborted) setSecretKeys(answer.keys); },
+      () => { if (!controller.signal.aborted) setSecretKeys([]); },
+    );
+    return () => controller.abort();
+  }, [create, instance.id]);
   const set = (patch: Partial<typeof first>) => { setDraft({ ...draft, ...patch }); setReason(null); };
   const changed = create
     ? true
@@ -206,7 +217,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
       gcp_location: draft.gcpLocation.trim() || undefined,
     };
   };
-  const submit = async () => {
+  const persist = async () => {
     setSaving(true);
     const next: ProviderInstanceRecord = { ...instance, id: newId, enabled: true };
     const failure = create
@@ -217,9 +228,24 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     onSaved?.(next);
     onClose();
   };
+  const parseHost = (url: string) => {
+    try { return new URL(url).hostname; } catch { return url; }
+  };
+  const oldEndpoint = (claudeDriver ? first.baseUrl : first.serverUrl).trim();
+  const newEndpoint = (claudeDriver ? draft.baseUrl : draft.serverUrl).trim();
+  const endpointChanged = !create && oldEndpoint !== newEndpoint;
+  /** A stored credential never moves to a changed endpoint silently: bind it explicitly or keep the saved endpoint. */
+  const submit = async () => {
+    if (endpointChanged && secretKeys.length > 0) {
+      setBinding({ oldEndpoint, newEndpoint, oldHost: parseHost(oldEndpoint), newHost: parseHost(newEndpoint) });
+      return;
+    }
+    await persist();
+  };
   const pathLabel = local || driver?.tier === "acp" ? "Executable" : "Binary path";
   const colors = draft.accent && !(INSTANCE_COLORS as readonly string[]).includes(draft.accent) ? [...INSTANCE_COLORS, draft.accent] : INSTANCE_COLORS;
   return (
+    <>
     <Dialog title={create?.title ?? `Edit ${driver?.name ?? instance.driver}${instance.name ? ` · ${instance.name}` : ""}`} onClose={onClose} busy={saving} className="provider-dialog"
       footer={<><NativeButton data-dialog-focus onClick={onClose} disabled={saving}>Cancel</NativeButton><NativeButton variant="primary" disabled={!ready} onClick={() => void submit()}>Save</NativeButton></>}>
       <div className="fld">
@@ -298,5 +324,37 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
         disabled={saving}
       />
     </Dialog>
+    {binding ? (
+      <Dialog
+        title={`Send ${secretKeys.join(", ")} to a new endpoint?`}
+        onClose={() => setBinding(null)}
+        busy={saving}
+        footer={<>
+          <NativeButton data-dialog-focus disabled={saving} onClick={() => { setBinding(null); setDraft({ ...draft, serverUrl: first.serverUrl, baseUrl: first.baseUrl }); onClose(); }}>
+            Cancel · keep {binding.oldHost}
+          </NativeButton>
+          <NativeButton variant="danger" busy={saving} onClick={() => { setBinding(null); void persist(); }}>
+            Bind {secretKeys.join(", ")} to {binding.newHost}
+          </NativeButton>
+        </>}
+      >
+        <p>
+          The credential <b>{secretKeys.join(", ")}</b> is bound to {binding.oldHost}. The new endpoint is {binding.newHost}. Orbyn
+          will not send the credential to the new address until you bind it explicitly.
+        </p>
+        <div className="pw-facts">
+          <div className="pw-fact"><small>Saved binding</small><b>{binding.oldEndpoint} · {binding.oldHost}</b></div>
+          <div className="pw-fact"><small>Entered endpoint</small><b>{binding.newEndpoint} · {binding.newHost}</b></div>
+          <div className="pw-fact"><small>Credential alias</small><b>{secretKeys.join(", ")} · Orbyn secret store</b></div>
+          <div className="pw-fact"><small>Scope</small><b>This account only; other accounts keep their bindings</b></div>
+          <div className="pw-fact"><small>Money spent</small><b>None: binding sends no paid model traffic</b></div>
+        </div>
+        <p>
+          Cancel keeps the saved endpoint {binding.oldHost} and leaves {secretKeys.join(", ")} untouched. Binding moves the binding
+          explicitly; the next request may then use it. A failed request never falls back to another credential or endpoint.
+        </p>
+      </Dialog>
+    ) : null}
+    </>
   );
 }

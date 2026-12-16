@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EngineModels } from "../../../api/types";
+import type { EngineModels } from "../../../../api/types";
 import { SELECTION_RECORD_VERSION, migrateLegacySelection } from "./crewSelectionMigration";
 
 describe("versioned Crew selection record migration", () => {

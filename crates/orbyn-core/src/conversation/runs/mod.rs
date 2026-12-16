@@ -2,8 +2,8 @@
 //! before any process exists. The event loop is the single writer of a run's
 //! progress, and cleanup runs on every path out of it.
 
-pub(crate) mod link_scan;
 pub(crate) mod context_sources;
+pub(crate) mod link_scan;
 mod shape;
 
 use std::collections::{HashMap, HashSet};

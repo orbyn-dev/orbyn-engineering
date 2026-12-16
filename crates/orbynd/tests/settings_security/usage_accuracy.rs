@@ -14,7 +14,6 @@ use support::{Options, TempDir};
 use crate::support;
 
 const AT: &str = "2026-12-10T01:00:00Z";
-const DAY: &str = "2026-12-10";
 
 fn isolated_env(dir: &TempDir) -> Options {
     let claude = dir.path().join("claude-home");

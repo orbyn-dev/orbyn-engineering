@@ -241,7 +241,8 @@ impl RunManager {
             mode,
         };
         let tool_skills = self.skills.tool_selection(&route)?;
-        self.skills.pin_run(&scope.run_id, &tool_skills, route.limited)?;
+        self.skills
+            .pin_run(&scope.run_id, &tool_skills, route.limited)?;
         let token = self.mcp.register(McpBinding {
             scope,
             permission_prompt: driver.family() == "claude",

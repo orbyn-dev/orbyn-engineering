@@ -195,7 +195,14 @@ fn relative_file_names_stay_inside_the_skill_folder() {
         normalize_skill_file(Some("references/guide.md")).as_deref(),
         Some("references/guide.md")
     );
-    for refused in ["", "..", "../AGENTS.md", "/etc/hosts", "a/../../b", "./SKILL.md"] {
+    for refused in [
+        "",
+        "..",
+        "../AGENTS.md",
+        "/etc/hosts",
+        "a/../../b",
+        "./SKILL.md",
+    ] {
         assert_eq!(normalize_skill_file(Some(refused)), None, "{refused}");
     }
 }
@@ -229,7 +236,10 @@ async fn an_oversized_multibyte_skill_records_delivered_and_original_bytes_separ
         .find(|&index| body.is_char_boundary(index))
         .unwrap();
     assert!(expected_end < MAX_RESULT_BYTES);
-    let expected = format!("{}\n[cut off at {MAX_RESULT_BYTES} bytes]", &body[..expected_end]);
+    let expected = format!(
+        "{}\n[cut off at {MAX_RESULT_BYTES} bytes]",
+        &body[..expected_end]
+    );
     assert_eq!(text, expected);
     assert!(text.contains('é'));
 
@@ -288,7 +298,10 @@ async fn a_referenced_file_load_is_pinned_identified_and_not_part_of_a_newer_rev
     let reads = f.core.run_skill_reads(&run.id).unwrap();
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].skill_name, "how");
-    assert_digest(&json!(reads[0].skill_revision), &sha256_hex(guide.as_bytes()));
+    assert_digest(
+        &json!(reads[0].skill_revision),
+        &sha256_hex(guide.as_bytes()),
+    );
     assert_eq!(reads[0].observed_read_state, SkillReadState::VerifiedMcp);
 
     // A file that was not part of the pinned revision is refused, not read live.
@@ -323,7 +336,10 @@ async fn a_pinned_library_skill_never_switches_to_a_same_named_device_skill() {
     add_device_skill(&f.core, "shared", device_body);
 
     let (text, failed) = load(&f.core, &token_a, "shared", None).await;
-    assert!(failed, "a pinned library skill must not switch source: {text}");
+    assert!(
+        failed,
+        "a pinned library skill must not switch source: {text}"
+    );
     assert!(text.contains("no longer available"), "{text}");
     let unavailable = custom_events(&f.core, &thread_a.id, "skill.unavailable");
     assert_eq!(unavailable.len(), 1);
@@ -459,7 +475,11 @@ async fn a_relevant_inventory_change_is_noticed_once_and_never_carries_content()
         "Engineering practice",
         "---\nname: added-skill\ndescription: \"Added\"\n---\n\nprivate body text\n",
     );
-    let added = f.core.skills.note_inventory_change("chief").expect("change");
+    let added = f
+        .core
+        .skills
+        .note_inventory_change("chief")
+        .expect("change");
     assert_eq!(added["added"], json!(["library:added-skill"]));
     assert_eq!(added["removed"], json!([]));
     assert_eq!(added["changed"], json!([]));
@@ -471,7 +491,11 @@ async fn a_relevant_inventory_change_is_noticed_once_and_never_carries_content()
     let path = f.lib_root.join("skills/added-skill/SKILL.md");
     let body = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, format!("{body}\nmore text\n")).unwrap();
-    let changed = f.core.skills.note_inventory_change("chief").expect("change");
+    let changed = f
+        .core
+        .skills
+        .note_inventory_change("chief")
+        .expect("change");
     assert_eq!(changed["changed"], json!(["library:added-skill"]));
     assert_eq!(changed["added"], json!([]));
     assert!(f.core.skills.note_inventory_change("chief").is_none());
@@ -479,7 +503,11 @@ async fn a_relevant_inventory_change_is_noticed_once_and_never_carries_content()
     // Each thread keeps its own baseline.
     assert!(f.core.skills.note_inventory_change("other").is_none());
     remove_library_skill(&f.lib_root, "added-skill");
-    let removed = f.core.skills.note_inventory_change("chief").expect("change");
+    let removed = f
+        .core
+        .skills
+        .note_inventory_change("chief")
+        .expect("change");
     assert_eq!(removed["removed"], json!(["library:added-skill"]));
 }
 

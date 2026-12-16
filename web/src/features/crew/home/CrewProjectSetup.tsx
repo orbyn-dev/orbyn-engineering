@@ -27,6 +27,7 @@ import {
   type ProjectCrewProfile,
 } from "./crewProfileStore";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
+import { CrewSetupReadiness } from "./readiness/CrewSetupReadiness";
 import "./crewHome.css";
 import "../redesign/crewRedesign.css";
 import "../redesign/crewSetup.css";
@@ -470,6 +471,7 @@ function CrewProjectSetupForm({
               onAdd={handleMissingRoles}
               announcement={announcement}
             />
+            <CrewSetupReadiness providers={draft.roles.filter((role) => role.enabled).map((role) => role.provider)} />
             <div className="ch-setup-table" ref={table}>
               <CrewSetupRoleTable
                 roles={draft.roles}

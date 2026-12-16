@@ -8,7 +8,7 @@ import {
   reactionFitsState,
   resetBotReactionHistory,
   resolveBotReaction,
-} from "./reactions";
+} from "../reactions";
 
 describe("bot reaction specifications", () => {
   it("matches the Pass 618 motion.botReactions timings, easing names and guards", () => {

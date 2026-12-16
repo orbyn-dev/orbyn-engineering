@@ -12,18 +12,16 @@ import { SettingRow } from "../rows/SettingRow";
 import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
-import { ProviderDetail } from "./ProviderDetail";
 import { AcpRegistryView } from "./AcpRegistry";
 import { AddProviderView } from "./AddEngineView";
 import { HistoryImportView } from "./ProviderViews";
-import { ProviderListActions, ProviderTable, useProviderList } from "./ProviderTable";
+import { ProviderListActions, useProviderList } from "./ProviderTable";
+import { ProviderWorkspace } from "./workspace/ProviderWorkspace";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
-import { hasProviderDetail, hasProviderDetailForDriver } from "./providerDetailFamily";
 import { EngineHostGroup } from "../engineHost/HostGroup";
 import { KeyStorageGroup } from "../engineHost/KeyStorage";
-import { NeedsAttentionGroup } from "../engineHost/NeedsAttention";
 
 const POLL_WHILE_UPDATING_MS = 1500;
 
@@ -33,7 +31,7 @@ function wantsUpdate(engine: EngineStatus) {
     && engine.latest !== null && engine.latest !== engine.version;
 }
 
-type View = { page: "list" } | { page: "detail"; id: string } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
+type View = { page: "list" } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
 
 /** How many conversations Claude and Codex keep on this computer, as the service counts them. Hidden until it answers, and when there are none. */
 function NativeSessionsRow({ engines, onReview }: { engines: EngineStatus[]; onReview(): void }) {
@@ -187,7 +185,7 @@ export function ProvidersSection() {
       instance={creating.instance}
       create={{ program: creating.program, title: creating.title }}
       onClose={() => setCreating(null)}
-      onSaved={(saved) => setView(hasProviderDetailForDriver(saved.driver) ? { page: "detail", id: saved.id } : { page: "list" })}
+      onSaved={() => { setCreating(null); setView({ page: "list" }); }}
     />
   ) : null;
 
@@ -199,7 +197,7 @@ export function ProvidersSection() {
       <div ref={viewRoot} className="providers-view">
         <AddProviderView
           onBack={list}
-          onOpen={(id) => openView({ page: "detail", id })}
+          onOpen={() => { setView({ page: "list" }); }}
           onAddInstance={(choice) =>
             setCreating({
               instance: { id: "", driver: choice.id, enabled: true },
@@ -214,15 +212,6 @@ export function ProvidersSection() {
             })}
         />
         {createModal}
-      </div>
-    );
-  }
-  const detail = view.page === "detail" ? engines.data?.find((engine) => engine.id === view.id) : undefined;
-  if (detail && hasProviderDetail(detail)) {
-    return (
-      <div ref={viewRoot} className="providers-view">
-        <ProviderDetail engine={detail} store={store} onBack={list} onEdit={() => setEditing(detail.id)} />
-        {editInstance ? <InstanceEditor store={store} engines={base} instance={editInstance} onClose={() => setEditing(null)} /> : null}
       </div>
     );
   }
@@ -268,25 +257,47 @@ export function ProvidersSection() {
             <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>ACP registry</NativeButton>
           </span>
         </div>
-      ) : (<>
-        <SettingsBanner role="note" tone="info" icon={<Info size={16} aria-hidden />}>
-          Installed providers appear below. Badges show verified features; “Not verified” isn’t confirmed yet.
-        </SettingsBanner>
-        <NeedsAttentionGroup engines={base} onOpen={(id) => openView({ page: "detail", id })} />
-        <ProviderTable engines={engines.data} catalog={catalog} store={store} onOpen={(id) => openView({ page: "detail", id })} onEdit={setEditing} />
-        <ProviderListActions onAdd={() => openView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
-        <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
-          <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
-            <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
-          </SettingRow>
-          <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
-          <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
-            <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
-          </SettingRow>
-          <EngineHostGroup />
-          <KeyStorageGroup />
-        </AdvancedGroup>
-      </>)}
+      ) : (
+        <ProviderWorkspace
+          engines={engines.data}
+          catalog={catalog}
+          store={store}
+          offline={offline}
+          checking={refreshing}
+          onAddProvider={() => openView({ page: "add-provider" })}
+          onReloadCatalog={async () => { await reloadCatalog(); }}
+          onEditInstance={setEditing}
+          onAddAccount={(driver) => {
+            const chosen = base.find((engine) => engine.id === driver);
+            setCreating({
+              instance: { id: "", driver, enabled: true },
+              program: "",
+              title: `Add ${chosen?.name ?? driver} account`,
+            });
+          }}
+          note={(
+            <SettingsBanner role="note" tone="info" icon={<Info size={16} aria-hidden />}>
+              Installed providers appear below. Badges show verified features; “Not verified” isn’t confirmed yet.
+            </SettingsBanner>
+          )}
+          footer={(
+            <>
+              <ProviderListActions onAdd={() => openView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
+              <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
+                <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
+                  <NativeButton size="sm" onClick={() => openView({ page: "history" })}>Import…</NativeButton>
+                </SettingRow>
+                <NativeSessionsRow engines={engines.data} onReview={() => openView({ page: "history" })} />
+                <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
+                  <NativeButton size="sm" onClick={() => openView({ page: "registry" })}>Browse</NativeButton>
+                </SettingRow>
+                <EngineHostGroup />
+                <KeyStorageGroup />
+              </AdvancedGroup>
+            </>
+          )}
+        />
+      )}
       {editInstance ? <InstanceEditor store={store} engines={base} instance={editInstance} onClose={() => setEditing(null)} /> : null}
       {createModal}
     </div>

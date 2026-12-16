@@ -154,7 +154,7 @@ fn unknown(engine: &str) -> EngineControlMatrixEntry {
             tested_version: None,
             reasoning: ReasoningControl::none(),
             service_tier: None,
-            readback: ReadbackSupport::Unconfirmed,
+            readback: ReadbackSupport::None,
             billing: BillingMode::Unknown,
             missing: vec![
                 "reasoning".to_owned(),
@@ -167,7 +167,7 @@ fn unknown(engine: &str) -> EngineControlMatrixEntry {
 }
 
 /// The truthful declaration for one engine family. Unknown families claim nothing.
-pub fn declaration(engine: &str, tier: Option<EngineTier>) -> EngineControlMatrixEntry {
+pub fn declaration(engine: &str, _tier: Option<EngineTier>) -> EngineControlMatrixEntry {
     match engine {
         "codex" => entry(
             engine,
@@ -342,8 +342,8 @@ pub fn declaration(engine: &str, tier: Option<EngineTier>) -> EngineControlMatri
         // ACP agents that only advertise their options at session start.
         "gemini" | "copilot" | "grok" | "glm" | "devin" | "kimi" | "kilo" | "hermes" | "omp"
         | "mistral-vibe" | "commandcode" | "droid" => generic_acp(engine),
-        // A custom ACP engine or instance with no confirmed declaration.
-        _ if tier == Some(EngineTier::Acp) => generic_acp(engine),
+        // A custom or unknown ACP engine has no confirmed adapter evidence: it gets the limited
+        // row rather than inferred controls, so the UI shows only what the agent itself advertises.
         _ => unknown(engine),
     }
 }
@@ -458,24 +458,25 @@ mod tests {
             status("mystery-acp", "acp", None),
             status("mystery-native", "native", None),
         ]);
-        let acp = entry(&matrix, "mystery-acp");
-        assert!(acp.unverified);
-        assert_eq!(acp.tested_version, None);
-        assert_eq!(acp.billing, BillingMode::Unknown);
-        assert_eq!(acp.reasoning.kind, ReasoningControlKind::Enumeration);
-        assert!(
-            acp.reasoning.values.is_empty(),
-            "no hard-coded values for an unknown agent"
-        );
-        assert!(acp.missing.contains(&"numeric_budget".to_owned()));
-
-        let native = entry(&matrix, "mystery-native");
-        assert!(native.unverified);
-        assert_eq!(native.reasoning.kind, ReasoningControlKind::None);
-        assert_eq!(native.service_tier, None);
-        assert_eq!(native.readback, ReadbackSupport::Unconfirmed);
-        assert!(native.missing.contains(&"reasoning".to_owned()));
-        assert!(native.missing.contains(&"model_readback".to_owned()));
+        // Both an unknown ACP adapter and an unknown native engine claim no controls: no
+        // reasoning shape, no service tier, no readback and no billing mode.
+        for id in ["mystery-acp", "mystery-native"] {
+            let row = entry(&matrix, id);
+            assert!(row.unverified, "{id}");
+            assert_eq!(row.tested_version, None, "{id}");
+            assert_eq!(row.billing, BillingMode::Unknown, "{id}");
+            assert_eq!(
+                row.reasoning.kind,
+                ReasoningControlKind::None,
+                "{id} must claim no reasoning control"
+            );
+            assert!(row.reasoning.values.is_empty(), "{id} hard-codes no values");
+            assert_eq!(row.service_tier, None, "{id}");
+            assert_eq!(row.readback, ReadbackSupport::None, "{id}");
+            assert!(row.missing.contains(&"reasoning".to_owned()), "{id}");
+            assert!(row.missing.contains(&"service_tier".to_owned()), "{id}");
+            assert!(row.missing.contains(&"model_readback".to_owned()), "{id}");
+        }
     }
 
     #[test]

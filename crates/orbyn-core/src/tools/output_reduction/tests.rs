@@ -3,7 +3,9 @@ use super::*;
 fn failed_build() -> String {
     let mut text = String::from("Compiling orbyn-core v0.1.0\n");
     for i in 0..500 {
-        text.push_str(&format!("   Compiling module-{i:04} v0.1.0 (filler line {i})\n"));
+        text.push_str(&format!(
+            "   Compiling module-{i:04} v0.1.0 (filler line {i})\n"
+        ));
         if i == 250 {
             text.push_str("error[E0425]: cannot find value 	x	 in this scope\n");
             text.push_str("error: aborting due to 1 previous error\n");
@@ -35,8 +37,16 @@ fn a_long_failed_build_keeps_beginning_end_error_markers_and_exit_status() {
     assert_eq!(reduced.original_bytes, text.len());
     assert_eq!(reduced.delivered_bytes, reduced.text.len());
     assert!(reduced.text.len() <= max, "{} > {max}", reduced.text.len());
-    assert!(reduced.text.starts_with(REDUCED_PREFIX), "{}", &reduced.text[..80.min(reduced.text.len())]);
-    assert!(reduced.text.contains(&format!("original {} bytes", text.len())));
+    assert!(
+        reduced.text.starts_with(REDUCED_PREFIX),
+        "{}",
+        &reduced.text[..80.min(reduced.text.len())]
+    );
+    assert!(
+        reduced
+            .text
+            .contains(&format!("original {} bytes", text.len()))
+    );
     assert!(reduced.text.contains(&reduced.original_digest));
     assert!(reduced.text.contains("original unavailable (not retained)"));
     assert!(!reduced.original_retained);
@@ -44,10 +54,18 @@ fn a_long_failed_build_keeps_beginning_end_error_markers_and_exit_status() {
     assert!(reduced.text.contains("Compiling orbyn-core v0.1.0"));
     assert!(reduced.text.contains("exit status 1"));
     assert!(reduced.text.contains("error[E0425]"), "{}", reduced.text);
-    assert!(reduced.text.contains("error: aborting due to 1 previous error"));
+    assert!(
+        reduced
+            .text
+            .contains("error: aborting due to 1 previous error")
+    );
     assert!(reduced.text.contains("test result: FAILED"));
     assert!(reduced.text.ends_with("same reduction]\n"));
-    assert!(reduced.error_markers_kept >= 2, "{}", reduced.error_markers_kept);
+    assert!(
+        reduced.error_markers_kept >= 2,
+        "{}",
+        reduced.error_markers_kept
+    );
     // A filler line from the omitted middle is not kept.
     assert!(!reduced.text.contains("filler line 100"));
     assert!(!reduced.text.contains("filler line 400"));
@@ -60,7 +78,11 @@ fn an_authorized_original_link_is_kept_and_an_unsafe_link_is_not() {
     let text = failed_build();
     let linked = reduce(&text, 4000, Some("orbyn://runs/run-1/tool-output/3"));
     assert!(linked.original_retained);
-    assert!(linked.text.contains("original retained at orbyn://runs/run-1/tool-output/3"));
+    assert!(
+        linked
+            .text
+            .contains("original retained at orbyn://runs/run-1/tool-output/3")
+    );
     assert!(!linked.text.contains("original unavailable"));
     for unsafe_link in ["orbyn://x\nforged", "bad link", "orbyn://x\"quote", ""] {
         let reduced = reduce(&text, 4000, Some(unsafe_link));

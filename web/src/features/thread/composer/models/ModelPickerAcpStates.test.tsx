@@ -201,3 +201,11 @@ it("renders Gemini cleanly when installed and shows its not-installed gap row wh
   expect(within(missingGroup).getByText("Not found")).toBeVisible();
   expect(within(missingGroup).queryByRole("option")).toBeNull();
 });
+
+it("places engine readiness rows outside the model listbox (picker-readiness frames)", async () => {
+  const view = await open([claude]);
+  const listbox = view.getByRole("listbox", { name: "Models" });
+  const row = await view.findByText("Ready · session unverified");
+  expect(listbox.contains(row)).toBe(false);
+  expect(row.closest(".model-readiness-list")).not.toBeNull();
+});

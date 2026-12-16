@@ -11,6 +11,11 @@ use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 use crate::{AuditRecord, Store, insert_audit, parse_json, parse_wire, wire_name};
 
+/// The settings key of one Crew bot's versioned selection record.
+fn crew_selection_key(subject: &str, bot_id: &str) -> String {
+    format!("crew_selection:{subject}:{bot_id}")
+}
+
 fn rule_row(row: &Row<'_>) -> rusqlite::Result<PolicyRule> {
     Ok(PolicyRule {
         id: row.get("id")?,
@@ -325,6 +330,37 @@ impl Store {
             &format!("engine_agents:{engine}"),
             &serde_json::to_string(agents)?,
         )
+    }
+
+    /// A Crew bot's versioned selection record, keyed by its subject (`global` or
+    /// `project:<id>`) and bot id. Its legacy provider/model/effort fields stay the fallback
+    /// when no record is stored, and the record is ignored if a rollback changed them.
+    pub fn crew_bot_selection(
+        &self,
+        subject: &str,
+        bot_id: &str,
+    ) -> Result<Option<orbyn_contracts::SelectionRecord>> {
+        Ok(self
+            .setting(&crew_selection_key(subject, bot_id))?
+            .and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    /// Writes a Crew bot's versioned selection record, or clears it with `None` so a rollback
+    /// to the legacy fields reads cleanly.
+    pub fn set_crew_bot_selection(
+        &self,
+        subject: &str,
+        bot_id: &str,
+        selection: Option<&orbyn_contracts::SelectionRecord>,
+    ) -> Result<()> {
+        let key = crew_selection_key(subject, bot_id);
+        match selection {
+            Some(record) => self.set_setting(&key, &serde_json::to_string(record)?),
+            None => self.commit(|tx, _| {
+                tx.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+                Ok(())
+            }),
+        }
     }
 
     /// What was last chosen on an engine.

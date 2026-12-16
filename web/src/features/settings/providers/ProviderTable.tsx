@@ -22,7 +22,7 @@ import { ClaudeCollapsibleRow } from "./ClaudePathRows";
 const KEY = "disabled_engines";
 
 /** Which providers new threads may use here: the list holds the ones turned off. */
-function useProvidersInUse() {
+export function useProvidersInUse() {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
   const list = useAsync(JSON.stringify(["in-use", query]), (signal) =>
