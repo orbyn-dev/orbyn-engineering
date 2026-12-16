@@ -113,6 +113,7 @@ async fn choosing_fix_2_saves_one_project_rule_and_blocks_other_answers() {
         &decisions,
         "Update the review detail loading state",
         &["web/src/features/reviews/Detail.tsx".to_owned()],
+        &[],
         Some("runner"),
         &mut std::collections::HashSet::new(),
     );

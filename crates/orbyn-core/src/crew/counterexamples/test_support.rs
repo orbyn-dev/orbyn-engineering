@@ -139,6 +139,7 @@ pub(super) fn bot(id: &str, role: CrewBotRole) -> CrewBotConfig {
         effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     }
 }
 
