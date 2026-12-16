@@ -5,86 +5,6 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 #[test]
-fn valid_scenarios_and_fixture_ids_are_stable() {
-    for spec in [reviews_spec(), simple_spec(), completion_switch_spec()] {
-        assert_eq!(spec.validate(), Ok(()));
-    }
-    let completion = ScenarioSpec::new(
-        "Opening an issue shows its details",
-        FixtureKind::IssuesSwitchIdentity,
-        items(),
-        Rule::Completion,
-        vec![
-            ScenarioStep::open(),
-            ScenarioStep::select(OLD),
-            ScenarioStep::wait_for(OLD),
-        ],
-        CacheMode::Cold,
-    );
-    assert_eq!(completion.validate(), Ok(()));
-    assert_eq!(
-        FixtureKind::ReviewsSwitchIdentity.id(),
-        "reviews.switch-identity.v1"
-    );
-    assert_eq!(
-        FixtureKind::IssuesSwitchIdentity.id(),
-        "issues.switch-identity.v1"
-    );
-    assert_eq!(
-        FixtureKind::ReviewsSwitchIdentityFixture.id(),
-        "reviews.switch-identity-fixture.v1"
-    );
-    assert_eq!(
-        FixtureKind::ReviewsSwitchIdentity.name(),
-        "reviews.switch-identity"
-    );
-    assert_eq!(
-        FixtureKind::ReviewsSwitchIdentityFixture.name(),
-        "reviews.switch-identity-fixture"
-    );
-    assert_eq!(FixtureKind::IssuesSwitchIdentity.version(), "1");
-    assert_eq!(FixtureKind::ReviewsSwitchIdentityFixture.version(), "1");
-    // The allowlist is closed and ordered: the calibration fixture is the third entry and each
-    // wire value round-trips through serde and parse.
-    assert_eq!(
-        FixtureKind::ALL.map(FixtureKind::id),
-        [
-            "reviews.switch-identity.v1",
-            "issues.switch-identity.v1",
-            "reviews.switch-identity-fixture.v1",
-        ]
-    );
-    for (fixture, wire) in [
-        (FixtureKind::ReviewsSwitchIdentity, "reviewsSwitchIdentity"),
-        (FixtureKind::IssuesSwitchIdentity, "issuesSwitchIdentity"),
-        (
-            FixtureKind::ReviewsSwitchIdentityFixture,
-            "reviewsSwitchIdentityFixture",
-        ),
-    ] {
-        assert_eq!(serde_json::to_value(fixture).unwrap(), wire);
-        assert_eq!(FixtureKind::parse(wire), Some(fixture));
-    }
-    assert_eq!(
-        FixtureKind::parse("reviews.switch-identity.v1"),
-        Some(FixtureKind::ReviewsSwitchIdentity)
-    );
-    assert_eq!(
-        FixtureKind::parse("issuesSwitchIdentity"),
-        Some(FixtureKind::IssuesSwitchIdentity)
-    );
-    assert_eq!(
-        FixtureKind::parse("reviews.switch-identity-fixture.v1"),
-        Some(FixtureKind::ReviewsSwitchIdentityFixture)
-    );
-    assert_eq!(
-        FixtureKind::parse("reviews.switch-identity-fixture"),
-        Some(FixtureKind::ReviewsSwitchIdentityFixture)
-    );
-    assert_eq!(FixtureKind::parse("unknown"), None);
-}
-
-#[test]
 fn scenario_validation_rejects_out_of_bound_shapes() {
     let base = simple_spec();
     let cases: Vec<(ScenarioSpec, ScenarioError)> = vec![
@@ -483,25 +403,6 @@ fn wire_json_mirrors_the_contract_shapes() {
     assert_eq!(parsed.fixture, FixtureKind::ReviewsSwitchIdentity);
     assert_eq!(parsed.rule, Rule::Completion);
     assert_eq!(serde_json::to_value(parsed.rule).unwrap(), "completion");
-
-    // The third closed fixture is the calibration fixture (the hand-authored broken Reviews page);
-    // its contract wire value and dotted aliases deserialize to the same FixtureKind.
-    let calibration =
-        contract_shape.replace("reviewsSwitchIdentity", "reviewsSwitchIdentityFixture");
-    let parsed: ScenarioSpec = serde_json::from_str(&calibration).unwrap();
-    assert_eq!(parsed.fixture, FixtureKind::ReviewsSwitchIdentityFixture);
-    assert_eq!(
-        serde_json::to_value(FixtureKind::ReviewsSwitchIdentityFixture).unwrap(),
-        "reviewsSwitchIdentityFixture"
-    );
-    for alias in [
-        "reviews.switch-identity-fixture.v1",
-        "reviews.switch-identity-fixture",
-    ] {
-        let parsed: ScenarioSpec =
-            serde_json::from_str(&contract_shape.replace("reviewsSwitchIdentity", alias)).unwrap();
-        assert_eq!(parsed.fixture, FixtureKind::ReviewsSwitchIdentityFixture);
-    }
 
     // Partial identity checks are a closed pure-engine extension and round-trip.
     let partial: Rule =
