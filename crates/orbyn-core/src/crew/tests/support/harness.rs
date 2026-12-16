@@ -114,6 +114,8 @@ pub struct Fake {
     handed: HandedTurns,
     /// Every prompt any thread was sent: `(thread, text)`.
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
+    /// Every run's native attachment paths: `(thread, paths)`.
+    pub attachments: Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>,
     /// What `crew_report` answered each time.
     pub answers: Arc<Mutex<Vec<String>>>,
     /// The restriction each worker run was started under: `(thread, rules)`.
@@ -298,6 +300,10 @@ impl EngineDriver for Fake {
             .lock()
             .unwrap()
             .push((spec.thread_id.clone(), spec.prompt.clone()));
+        self.attachments
+            .lock()
+            .unwrap()
+            .push((spec.thread_id.clone(), spec.attachments.clone()));
         self.confines
             .lock()
             .unwrap()
@@ -559,6 +565,8 @@ pub struct World {
     pub lead: String,
     pub lead_token: String,
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
+    /// Every run's native attachment paths: `(thread, paths)`.
+    pub attachments: Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>,
     /// Read only by the Unix-only leak test, so it is dead code on Windows.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub answers: Arc<Mutex<Vec<String>>>,
@@ -867,6 +875,7 @@ async fn world_full(
     core.mcp.bind_host(&core);
     let cell = Arc::new(OnceLock::new());
     let prompts = Arc::new(Mutex::new(Vec::new()));
+    let attachments = Arc::new(Mutex::new(Vec::new()));
     let answers = Arc::new(Mutex::new(Vec::new()));
     let steered = Arc::new(Mutex::new(Vec::new()));
     let confines = Arc::new(Mutex::new(Vec::new()));
@@ -895,6 +904,7 @@ async fn world_full(
             own_turns,
             handed: handed.clone(),
             prompts: prompts.clone(),
+            attachments: attachments.clone(),
             answers: answers.clone(),
             confines: confines.clone(),
             crew_tasks: crew_tasks.clone(),
@@ -955,6 +965,7 @@ async fn world_full(
         lead: lead.id,
         lead_token,
         prompts,
+        attachments,
         answers,
         steered,
         confines,
@@ -1102,6 +1113,7 @@ impl World {
             lead,
             repo,
             prompts,
+            attachments,
             answers,
             steered,
             confines,
@@ -1140,6 +1152,7 @@ impl World {
             lead,
             lead_token,
             prompts,
+            attachments,
             answers,
             steered,
             confines,

@@ -2,7 +2,7 @@
 //! ThreadChannelService routing, and per-thread delegated bot summaries / SSE subscriptions.
 
 mod control;
-mod direct;
+pub(crate) mod direct;
 mod roster;
 
 pub(crate) use direct::settle_after_restart;

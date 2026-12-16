@@ -60,9 +60,59 @@ pub struct DirectBotMessageRequest {
 }
 }
 
+wire_enum! {
+/// What an attachment of a direct message is, for capability gating and display.
+#[derive(Default)]
+pub enum DirectAttachmentKind {
+    /// A readable file: masked text copy or the preserved binary path.
+    #[default]
+    File,
+    /// An image, accepted only where the target engine truly takes image input.
+    Image,
+}
+}
+
+wire! {
+/// The safe metadata the composer and transcript show for one direct-message attachment. Never a
+/// path or bytes; the attachment store owns those.
+pub struct DirectBotAttachment {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    #[ts(type = "number")]
+    pub size: u64,
+    pub kind: DirectAttachmentKind,
+}
+}
+
+wire! {
+/// `GET /api/crew/threads/{id}/bots/{bot_id}/attachments`: what this bot's target engine can take.
+/// Kinds are the real accepted ones; files are always readable paths, images only where the engine
+/// truly reads image input. Bounds are per direct message.
+pub struct DirectAttachmentCapabilities {
+    pub supported: bool,
+    pub kinds: Vec<DirectAttachmentKind>,
+    pub max_count: u32,
+    #[ts(type = "number")]
+    pub max_image_bytes: u64,
+    #[ts(type = "number")]
+    pub max_file_bytes: u64,
+    #[ts(type = "number")]
+    pub max_total_bytes: u64,
+    /// Why a kind is not offered; absent when every advertised kind is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+}
+}
+
 wire! {
 /// One durable human-to-bot message and the last state a real acknowledgment put it in.
 pub struct DirectBotMessage {
+    /// The attachments named by this message, snapshot at send time (ids, names, kinds, sizes only).
+    /// Kept on queued, edited, removed, declined and delivered rows; never bytes or paths.
+    #[serde(default)]
+    pub attachments: Vec<DirectBotAttachment>,
     pub id: String,
     /// The parent conversation the message was addressed from.
     pub thread_id: String,

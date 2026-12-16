@@ -18,6 +18,9 @@ use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::flow::helpers::NativeSubagentTracker;
 use crate::crew::flow::map::reports_subagents;
 use crate::crew::guard::redact;
+use crate::crew::ops::channel_api::direct::attachments::{
+    stage_worker_attachments, unavailable_block,
+};
 use crate::error::Result as CoreResult;
 
 pub(super) struct AcquiredBotLaunch<'a> {
@@ -111,6 +114,50 @@ impl Core {
             && let Some((id, _)) = self.crew.channels.review_scope(thread_id)
         {
             worker_prompt.push_str(&verification::instructions(&id));
+        }
+        // A direct human message's attachments ride with its worker launch: text becomes a masked
+        // copy under this task's worker folder, binary/image paths stay as stored, and a bounded
+        // escaped block tells the worker what it has. Native images are also handed to the run.
+        let mut worker_native_files = Vec::new();
+        let direct_attachments = self
+            .store
+            .direct_bot_message_for_task(&item.task_id)
+            .ok()
+            .flatten()
+            .filter(|message| {
+                message.thread_id == thread_id
+                    && message.bot_id.eq_ignore_ascii_case(bot_id)
+                    && message.status != DirectBotMessageStatus::Declined
+                    && !message.attachments.is_empty()
+            })
+            .map(|message| message.attachments)
+            .unwrap_or_default();
+        if !direct_attachments.is_empty() {
+            let images_supported = self
+                .direct_target_takes_images(provider, resolved_model.as_deref())
+                .await;
+            match stage_worker_attachments(
+                &self.store,
+                &self.config.data_dir,
+                project_id,
+                thread_id,
+                &item.task_id,
+                &direct_attachments,
+                images_supported,
+            ) {
+                Ok(staged) => {
+                    worker_native_files = staged.native_files;
+                    if let Some(block) = staged.block {
+                        worker_prompt.push_str("\n\n");
+                        worker_prompt.push_str(&block);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not prepare direct-message attachments for the worker");
+                    worker_prompt.push_str("\n\n");
+                    worker_prompt.push_str(&unavailable_block(&direct_attachments));
+                }
+            }
         }
         let desired_mode = inherited_bot_permission_mode(
             parent_thread,
@@ -242,12 +289,15 @@ impl Core {
                     let mut queued = wanted.clone();
                     queued.options =
                         selection_options_with_clears(&options, child_thread.options.keys());
+                    self.runs
+                        .register_worker_files(&child_id, worker_native_files.clone());
                     match self
                         .runs
                         .enqueue_delegated(&child_id, &worker_prompt, &queued)
                     {
                         Ok(_) => Ok(child_id),
                         Err(err) => {
+                            self.runs.clear_worker_files(&child_id);
                             let mut reg = self
                                 .crew
                                 .channel_runs
@@ -278,6 +328,10 @@ impl Core {
                 skill_profile: bot_cfg.skill_profile.clone(),
             };
             let before_start = |child: &Thread| -> CoreResult<()> {
+                if !worker_native_files.is_empty() {
+                    self.runs
+                        .register_worker_files(&child.id, worker_native_files.clone());
+                }
                 let needs_mode = child
                     .lifecycle
                     .as_ref()
