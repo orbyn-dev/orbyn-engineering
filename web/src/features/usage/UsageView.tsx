@@ -476,7 +476,7 @@ export function UsageAccounts({
       ) : (
         <>
           <div className="usage-summary-strip">
-            <span>Families <b>{withAccounts.length}</b></span>
+            <span>Families <b>{engines.length}</b></span>
             <span>Accounts <b>{allAccounts.length}</b></span>
             <span>Currencies <b>{currencies.length === 0 ? "None reported" : currencies.join(", ")}</b></span>
             <span>Coverage notes <b>{notes.length}</b></span>

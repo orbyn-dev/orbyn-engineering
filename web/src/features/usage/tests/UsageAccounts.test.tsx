@@ -154,6 +154,9 @@ it("shows an engine with no account breakdown beside engines that have one", () 
   render(<UsageAccounts report={report} only={null} nameOf={nameOf} />);
   expect(screen.getByText("No account breakdown is reported for this engine.")).toBeVisible();
   expect(screen.getByRole("table", { name: "Accounts for Codex" })).toBeVisible();
+  const strip = document.querySelector(".usage-summary-strip");
+  expect(strip).toHaveTextContent("Families 2");
+  expect(strip).toHaveTextContent("Accounts 1");
 });
 
 let server: FakeUsageServer;
