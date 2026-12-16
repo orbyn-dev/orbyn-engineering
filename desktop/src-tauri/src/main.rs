@@ -26,6 +26,7 @@ mod snapshot;
 mod system;
 #[cfg(test)]
 mod testing;
+mod voice;
 mod window_actions;
 mod window_frame;
 
@@ -579,9 +580,10 @@ fn main() {
         .manage(window_actions::quit::Guard::default())
         .manage(computer_overlay::DesktopDrawingOverlay::default())
         .manage(computer_safety::ComputerSafety::default())
+        .manage(voice::DesktopVoiceState::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme, computer_overlay::computer_overlay_dispatch, computer_overlay::computer_overlay_clear, computer_overlay::computer_overlay_set_mode, computer_overlay::computer_overlay_state, computer_safety::computer_safety_start, computer_safety::computer_safety_stop, computer_safety::computer_safety_status, computer_safety::computer_safety_panic_stop, computer_safety::computer_permissions_status, computer_safety::computer_permissions_open_pane, computer_safety::computer_permissions_start_poll, computer_safety::computer_permissions_stop_poll])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme, computer_overlay::computer_overlay_dispatch, computer_overlay::computer_overlay_clear, computer_overlay::computer_overlay_set_mode, computer_overlay::computer_overlay_state, computer_safety::computer_safety_start, computer_safety::computer_safety_stop, computer_safety::computer_safety_status, computer_safety::computer_safety_panic_stop, computer_safety::computer_permissions_status, computer_safety::computer_permissions_open_pane, computer_safety::computer_permissions_start_poll, computer_safety::computer_permissions_stop_poll, voice::voice_status, voice::voice_start, voice::voice_stop, voice::voice_list_models])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -596,8 +598,7 @@ fn main() {
                     open_link(&links, url.to_string());
                 }
             });
-            // The installer registers the configured schemes; a portable copy does it here.
-            // A check build with no configured schemes must not replace the person's handler.
+            // Register configured schemes on portable copies without overriding user handlers.
             #[cfg(windows)]
             let _ = app.deep_link().register_all();
             if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -605,10 +606,8 @@ fn main() {
                     open_link(&handle, url.to_string());
                 }
             }
-            // Report lock, battery and low-power state before the service starts.
+            // Report power state, then launch Core (which owns update-check scheduling).
             power::start(&handle);
-            // Core schedules the app update check (startup, every six hours) and asks the
-            // shell for it, so the setting and ORBYN_OFFLINE are honoured in one place.
             std::thread::spawn(move || launch_core(&handle));
             Ok(())
         })
@@ -657,6 +656,7 @@ fn main() {
             ..
         } => window_actions::quit::intercept(app, api),
         RunEvent::Exit => {
+            voice::shutdown(app);
             computer_safety::shutdown(app);
             app_update::shutdown(app);
             browser::shutdown();

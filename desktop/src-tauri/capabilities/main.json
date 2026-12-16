@@ -43,6 +43,10 @@
     "allow-computer-permissions-open-pane",
     "allow-computer-permissions-start-poll",
     "allow-computer-permissions-stop-poll",
+    "allow-voice-status",
+    "allow-voice-start",
+    "allow-voice-stop",
+    "allow-voice-list-models",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

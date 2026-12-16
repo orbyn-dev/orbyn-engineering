@@ -2538,6 +2538,7 @@ dependencies = [
  "orbyn-scm",
  "orbyn-store",
  "orbyn-util",
+ "orbyn-voice",
  "portable-pty",
  "regex",
  "regex-syntax",
