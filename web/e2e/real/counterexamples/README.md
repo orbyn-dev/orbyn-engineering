@@ -1,0 +1,121 @@
+# Counterexamples Phase 1: frame-aware Reviews identity proof
+
+This folder is the mechanism proof for the `reviews.switch-identity.v1` counterexample fixture.
+It is importable by the future browser runner (`web/e2e/counterexamples/`) as well as by the
+Phase 1 real-service spec.
+
+| File | Role |
+| --- | --- |
+| `observer.ts` | Injected frame-level observer + types + Playwright `reset`/`mark`/`snapshot`/`stop` helpers |
+| `identityRule.ts` | Reference `identity` rule judge (the Rust engine owns the authoritative judgement) |
+| `fixtures.ts` | Real-service fixture data, synthetic item map, fixture digests, hand-authored fixture serving |
+| `fixtures/reviews.html` | Hand-authored Reviews-style page: `broken`, `blank`, `labeled` modes |
+| `fixtures/empty.html` | Empty-page negative control |
+| `reviews-identity.spec.ts` | Real Reviews + hand-authored fixture Playwright tests and evidence output |
+
+## Observer contract (`orbyn.counterexamples.frame-observer.v1`)
+
+Inject before the app's scripts, with a key map from raw DOM identifiers to the scenario's
+synthetic item keys:
+
+```ts
+await page.addInitScript(installFrameObserver, {
+  keyMap: { "41": "old", "#41": "old", "First review": "old", "42": "new", "#42": "new", "Second review": "new" },
+  scenario: "reviews.switch-identity.v1 / cold out-of-order",
+});
+```
+
+The observer starts at document start. It samples at every animation-frame boundary, at every
+DOM-mutation batch, and once more on `stop()`. `window.__orbynFrameObserver` exposes `start()`,
+`reset()` (clears samples/violations/marks and restarts the clock), `mark(name)`, `sample()`,
+`stop()` and `result()`.
+
+### Sample JSON (exactly `CounterexampleSample` in `orbyn-contracts`)
+
+`samples` are camelCase, closed (`deny_unknown_fields` in Rust) and optional keys are omitted
+when the frame shows no such item:
+
+```json
+{ "seq": 14, "tMs": 431, "phase": "switching", "selected": "new", "detail": "new", "body": "old", "actions": ["old"], "loading": false, "completed": false }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `seq` | 0-based sample index; every recorded sample increments by one |
+| `tMs` | Integer milliseconds since install or last `reset()` (u64) |
+| `phase` | Semantic frame state: `idle`, `loading`, `settling`, `switching`, `settled` (see below) |
+| `selected` | Selected row's synthetic item key; omitted when no row is selected |
+| `detail` | Item key the visible detail title/header names; omitted for a blank/skeleton panel or no detail |
+| `body` | Item key the visible body belongs to; omitted when no body is visible |
+| `actions` | Sorted unique item keys targeted by ENABLED actions; `[]` when none |
+| `loading` | `true` while a loading/checking state is shown (skeleton, `Checking for updates…`, rail loading) |
+| `completed` | `true` when not loading, selected = detail = body, and every enabled action targets that same item |
+
+`phase`: `settled` when `completed`; `loading` when loading and no body/actions; `settling` when
+loading with content still visible (e.g. a kept review labelled with its own item); `switching`
+when non-loading content is shown without completion; `idle` when nothing is shown.
+
+### DOM adapter
+
+The observer reads the orbyn Reviews DOM contract (mirrored by the hand-authored fixture):
+
+- selected row: visible `[role=listbox][aria-label=Pull requests] [role=option][aria-selected=true]`;
+  key from `data-pr-id`, `.pulls-rail-num` (`#41`), aria-label or text, mapped through `keyMap`;
+- detail root: visible `article.pull-page`; a skeleton (`.pull-title-skel`, `.pull-page-skel` or
+  `[aria-label=Loading pull request]`) yields no `detail`; otherwise key from `data-pr-id`,
+  `.pull-sub-meta` (`#41 · repo`), `[data-page-title]` or the article's aria-label;
+- body: visible `.pull-summary`; owner from `data-pr-owner`/`data-pr-id` or a `PR-<number>` marker
+  in its text (the fixture bodies are `Synthetic review body PR-41.` / `PR-42.`);
+- actions: visible, enabled `a[href]`, `button`, `[role=button]` inside the detail root, excluding
+  tabs/options/menu items and `#/` in-app links; target from `data-pr-target`, a `pull` URL
+  (`/pull/41`, `/pulls/41`, `/pullrequest/41`), nearest `[data-pr-owner]`, else the detail key;
+- loading: a skeleton, a visible `[role=status]` starting `Checking for updates`/`Loading`, or a
+  `.pulls-rail-empty` starting `Loading`.
+
+`result()` also returns evidence-only fields: `contract`, `rule`, `violations`, `marks`,
+`meta.mutationBoundaries` (seqs sampled at a DOM-mutation boundary; every other seq is a frame
+boundary), `meta.durationMs`, `meta.keyMap`, `meta.url` (path + hash, no query token).
+
+## Identity rule
+
+Lead clarification, 16 Dec 2026: the rule is the visible DETAIL heading vs visible BODY vs
+ENABLED action targets. It is not a blind selected-vs-detail check during loading.
+
+- `bodyMismatch`: a body is visible while the detail names no item, or names another item.
+- `actionMismatch`: an enabled action target is not the detail's item (or the detail names none).
+- `detailMismatch`: the frame is NOT loading and the selected row names a different item than the detail.
+- `notCompleted`: a run outcome, not a frame; no completed frame for the requested item was observed.
+
+Legitimate loading frames pass: a blank/skeleton panel (`loading=true`, no detail/body/actions) or
+the previous item clearly labelled (`loading=true`, detail = body = previous, actions empty) even
+while another row is selected. The broken fixture instead switches the header to the new item
+while the old body and enabled old actions remain: bodyMismatch + actionMismatch, and it fails the
+frame-aware check even though its final state is correct.
+
+Verdicts: `fail` if any frame violates the rule; else `pass` if completion was observed for the
+requested item; else `inconclusive` (`notCompleted`) - an empty page or a reply that never landed
+cannot pass. A mismatch seen at a frame boundary (`evidenceClass: frame-boundary`) is visible; a
+mismatch seen only in mutation samples is labelled `mutation-only`.
+
+## Fixtures and digests
+
+- `reviews.switch-identity.v1`: items `old` = `#41` `First review`, `new` = `#42` `Second review`.
+- `fixture_digest = sha256("orbyn-counterexample-fixture:v1:<fixture name>")`:
+  `reviews.switch-identity.v1` -> `18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6`,
+  `issues.switch-identity.v1` -> `20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6`.
+- Real service: `startProject({ forge: realReviewsFixtures })`; hold `GET .../pulls/41` and
+  `GET .../pulls/42` with `page.route`, release out of order.
+- Hand-authored: `serveReviewsFixture(page, { mode, transientMs, hold })` serves
+  `fixtures/reviews.html` on `http://counterexample.orbyn.test`; `releaseHandAuthoredFixture(page)`
+  ends a held transient; `readHandAuthoredFixtureState(page)` reads the fixture's own state.
+
+## Running
+
+```sh
+# from repo/orbyn-engineering-wt/counterexamples-web
+../../../output/real-spec-remote.sh e2e/real/counterexamples/reviews-identity.spec.ts
+```
+
+Evidence JSON, per-scenario `.samples.json` arrays and screenshots are written to
+`web/test-results/phase1/` (rsynced back from the box) and copied to
+`output/crew-counterexamples/evidence/phase1/`.
