@@ -22,6 +22,10 @@ use crate::app::Core;
 use crate::crew::tests::support::fake::{caps, model, with_image, with_service_tier};
 use crate::error::Result;
 use crate::governance::approvals::RunScope;
+
+/// Every run's native attachment paths: `(thread, paths)` (shared by the harness records).
+type AttachmentPaths = Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>;
+
 use crate::store::Store;
 use crate::testing::{TempDir, run_git};
 use crate::tools::mcp::McpBinding;
@@ -115,7 +119,7 @@ pub struct Fake {
     /// Every prompt any thread was sent: `(thread, text)`.
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
     /// Every run's native attachment paths: `(thread, paths)`.
-    pub attachments: Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>,
+    pub attachments: AttachmentPaths,
     /// What `crew_report` answered each time.
     pub answers: Arc<Mutex<Vec<String>>>,
     /// The restriction each worker run was started under: `(thread, rules)`.
@@ -566,7 +570,7 @@ pub struct World {
     pub lead_token: String,
     pub prompts: Arc<Mutex<Vec<(String, String)>>>,
     /// Every run's native attachment paths: `(thread, paths)`.
-    pub attachments: Arc<Mutex<Vec<(String, Vec<std::path::PathBuf>)>>>,
+    pub attachments: AttachmentPaths,
     /// Read only by the Unix-only leak test, so it is dead code on Windows.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub answers: Arc<Mutex<Vec<String>>>,
