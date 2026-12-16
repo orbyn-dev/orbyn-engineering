@@ -1,5 +1,7 @@
 import type { CrewGoal } from "../../../../generated/CrewGoal";
+import type { SessionDeliverable } from "../../../../generated/SessionDeliverable";
 import type { SessionTask } from "../../../../generated/SessionTask";
+import { TaskDeliverables } from "../deliverables/TaskDeliverables";
 import { taskDetailModel } from "./sessionNotices";
 import type { TaskRow } from "./sessionRows";
 
@@ -20,6 +22,9 @@ export function TaskSection({
   expandedTaskId,
   onToggleTask,
   onOpenBot,
+  threadId,
+  deliverables,
+  onRefresh,
 }: {
   rows: readonly TaskRow[];
   tasks: readonly SessionTask[];
@@ -28,6 +33,9 @@ export function TaskSection({
   expandedTaskId: string | null;
   onToggleTask: (taskId: string | null) => void;
   onOpenBot: (botId: string) => void;
+  threadId: string;
+  deliverables?: readonly SessionDeliverable[] | null;
+  onRefresh: () => void;
 }) {
   return (
     <div className="crew-sp-rows" role="list" aria-label="Shared tasks">
@@ -52,7 +60,16 @@ export function TaskSection({
               </span>
             </button>
             {open ? (
-              <TaskDetail task={row.task} tasks={tasks} goal={goal} goalAcceptance={goalAcceptance} onOpenBot={onOpenBot} />
+              <TaskDetail
+                task={row.task}
+                tasks={tasks}
+                goal={goal}
+                goalAcceptance={goalAcceptance}
+                onOpenBot={onOpenBot}
+                threadId={threadId}
+                deliverables={deliverables}
+                onRefresh={onRefresh}
+              />
             ) : null}
           </div>
         );
@@ -67,12 +84,18 @@ function TaskDetail({
   goal,
   goalAcceptance,
   onOpenBot,
+  threadId,
+  deliverables,
+  onRefresh,
 }: {
   task: SessionTask;
   tasks: readonly SessionTask[];
   goal: CrewGoal | null;
   goalAcceptance?: string | null;
   onOpenBot: (botId: string) => void;
+  threadId: string;
+  deliverables?: readonly SessionDeliverable[] | null;
+  onRefresh: () => void;
 }) {
   const detail = taskDetailModel(task, tasks, goal, goalAcceptance);
   const reading = detail.verification;
@@ -86,6 +109,7 @@ function TaskDetail({
       {task.verification !== "verified" && task.verification !== "not_required" ? (
         <p className="crew-sp-note" role="note">{reading.detail}</p>
       ) : null}
+      <TaskDeliverables threadId={threadId} task={task} deliverables={deliverables} onRefresh={onRefresh} />
       <dl className="crew-sp-task-grid">
         <div>
           <dt>Planned owner</dt>

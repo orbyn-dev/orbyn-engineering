@@ -111,6 +111,38 @@ const sessionFixture = {
       }],
     },
   ],
+  deliverables: [
+    {
+      path: "src/features/settings/controls/keyboard.ts", task_id: "T-controls", attempt_id: "T-controls",
+      producing_bot_id: "build", producing_bot_name: "U2 · Builder", revision: "e421c7abcdef0123456789",
+      digest: "a".repeat(64), size: 1840, state: "verified", evidence: "keyboard check",
+      selected_by: "person", selected_at: minutesAgo(12), last_seen_at: null,
+    },
+    {
+      path: "docs/shared-controls.md", task_id: "T-controls", attempt_id: "T-controls",
+      producing_bot_id: "design", producing_bot_name: "U1 · Designer", revision: "e421c7abcdef0123456789",
+      digest: "b".repeat(64), size: 920, state: "changed", current_digest: "c".repeat(64), current_size: 1010,
+      selected_by: "person", selected_at: minutesAgo(11), last_seen_at: null,
+    },
+    {
+      path: "fixtures/keyboard/missing.json", task_id: "T-keyboard", attempt_id: "T-keyboard",
+      producing_bot_id: "review", producing_bot_name: "U3 · Reviewer", revision: "e421c7abcdef0123456789",
+      digest: "d".repeat(64), size: 320, state: "missing",
+      selected_by: "person", selected_at: minutesAgo(10), last_seen_at: minutesAgo(5),
+    },
+    {
+      path: "docs/moved-guide.md", task_id: "T-controls", attempt_id: "T-controls",
+      producing_bot_id: "build", producing_bot_name: "U2 · Builder", revision: "e421c7abcdef0123456789",
+      digest: "e".repeat(64), size: 640, state: "moved", moved_to: "docs/guides/keyboard.md",
+      selected_by: "person", selected_at: minutesAgo(9), last_seen_at: minutesAgo(4),
+    },
+    {
+      path: "src/features/settings/controls/narrow.ts", task_id: "T-controls", attempt_id: "T-controls",
+      producing_bot_id: "chief", producing_bot_name: "Chief of Staff", revision: "e421c7abcdef0123456789",
+      digest: "f".repeat(64), size: 420, state: "presented", evidence: null,
+      selected_by: "chief", selected_at: minutesAgo(3), last_seen_at: null,
+    },
+  ],
   environment: {
     project_name: "Atlas", trusted: true, branch: "main", baseline_head: "e421c7abcdef0123456789",
     goal_state: "active", execution_host: "local_service", execution_host_os: "macos",
@@ -144,7 +176,7 @@ const sessionFixture = {
       id: "T-controls", title: "Shared controls", kind: "work", state: "in_progress", depends_on: [], blocked_by: [],
       owner_bot_id: "build", owner_bot_name: "U2", verification: "pending",
       brief: "Make the notification controls shared with the team, with keyboard access.",
-      write_scope: ["src/features/settings/**", "src/features/notifications/**"], planned_role: "builder", planned_owner: "U2",
+      write_scope: ["src/features/settings/**", "src/features/notifications/**", "src/features/settings/controls/narrow.ts"], planned_role: "builder", planned_owner: "U2",
       task_revision: "rev-12", candidate_revision: "e421c7abcdef0123456789",
       acceptance_checks: ["npm test -- keyboard", "npm run lint"],
       attempts: [
@@ -296,6 +328,60 @@ const botsRoute = { route: "**/api/crew/threads/t-approval/bots", json: botsFixt
 const workerThreadRoute = { route: "**/api/threads/w-build", json: workerThreadFixture };
 const workerEventsRoute = { route: "**/api/threads/w-build/events*", events: workerEvents };
 
+// The deliverables frame uses a lighter session view so the Deliverables section sits above the fold.
+const deliverablesSessionRoute = {
+  route: "**/api/crew/threads/t-approval/session",
+  json: {
+    ...sessionFixture,
+    context: null,
+    questions: [],
+    workers: [],
+    shared_tasks: [],
+    background_jobs: [],
+    notices: [],
+    // Three selected files as in the design frame: verified, changed and missing; moved/presented are covered by tests.
+    deliverables: sessionFixture.deliverables.filter((deliverable) => ["verified", "changed", "missing"].includes(deliverable.state)),
+  },
+};
+// The task-detail frame keeps one worker, one task and one presented deliverable, and lists the task's observed changes.
+const taskDeliverablesSessionRoute = {
+  route: "**/api/crew/threads/t-approval/session",
+  json: {
+    ...sessionFixture,
+    environment: sessionFixture.environment,
+    context: null,
+    questions: [],
+    workers: [],
+    shared_tasks: sessionFixture.shared_tasks
+      .filter((task) => task.id === "T-controls")
+      .map((task) => ({ ...task, planned_role: undefined, planned_owner: undefined, brief: undefined, verification: "verified" })),
+    background_jobs: [],
+    notices: [],
+    deliverables: sessionFixture.deliverables.filter((deliverable) => deliverable.path.endsWith("keyboard.ts")),
+  },
+};
+// The guarantee frame uses two rows so the guarantee callout fits in the 760 px window.
+const deliverablesGuaranteeRoute = {
+  route: "**/api/crew/threads/t-approval/session",
+  json: {
+    ...sessionFixture,
+    context: null,
+    questions: [],
+    workers: [],
+    shared_tasks: [],
+    background_jobs: [],
+    notices: [],
+    deliverables: sessionFixture.deliverables.filter((deliverable) => ["verified"].includes(deliverable.state)),
+  },
+};
+const workerDiffRoute = {
+  route: "**/api/threads/w-build/diff*",
+  json: [
+    { path: "src/features/settings/controls/keyboard.ts", status: "modified", additions: 18, deletions: 4, patch: "" },
+    { path: "docs/shared-controls.md", status: "added", additions: 22, deletions: 0, patch: "" },
+  ],
+};
+
 const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
 
 const openBotPane = [
@@ -354,5 +440,32 @@ export const crewSessionFrames = {
     pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
     steps: [...openBotPane, click("button", "Explain execution", { prefix: true }), click("tab", "Questions")],
     wait: 1400,
+  },
+  // crew-deliverables: the session panel Deliverables section with verified, changed, missing, moved and presented files.
+  "crew-deliverables": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [deliverablesSessionRoute],
+    steps: [click("button", "Session panel")],
+    wait: 1200,
+  },
+  // crew-deliverables-guarantee: two files plus the "What a deliverable guarantees" callout.
+  "crew-deliverables-guarantee": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [deliverablesGuaranteeRoute],
+    steps: [click("button", "Session panel")],
+    wait: 1200,
+  },
+  // crew-task-deliverables: task detail lists observed changed files, presents one and removes a presented file.
+  "crew-task-deliverables": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [taskDeliverablesSessionRoute, botsRoute, workerThreadRoute, workerEventsRoute, workerDiffRoute],
+    steps: [
+      click("button", "Session panel"),
+      click("button", "Shared controls · In progress", { prefix: true }),
+    ],
+    wait: 1600,
   },
 };
