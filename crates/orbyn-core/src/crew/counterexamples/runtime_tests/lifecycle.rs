@@ -308,14 +308,30 @@ async fn cancellation_and_a_changed_scenario_never_yield_a_pass() {
 }
 
 #[tokio::test]
-async fn a_draft_scenario_can_be_run_but_a_retired_one_cannot() {
+async fn a_draft_scenario_runs_only_after_acceptance_and_a_retired_one_never_runs() {
     let (_dir, core, project) = setup();
     let draft = core
         .crew_counterexample_create(&project, draft("Draft check"), false)
         .unwrap();
     core.set_counterexample_runner_for_test(Some(FakeRunner::new(Mode::Pass)));
+    // A draft is provisional: it needs a person's acceptance before it can run.
+    assert!(matches!(
+        core.crew_counterexample_start(&project, &draft.id, start_body(&draft, None))
+            .await,
+        Err(CoreError::Invalid(_))
+    ));
+    let accepted = core
+        .crew_counterexample_accept(
+            &project,
+            &draft.id,
+            ScenarioDecision {
+                digest: draft.digest.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(accepted.status, orbyn_contracts::ScenarioStatus::Active);
     let run = core
-        .crew_counterexample_start(&project, &draft.id, start_body(&draft, None))
+        .crew_counterexample_start(&project, &draft.id, start_body(&accepted, None))
         .await
         .unwrap();
     assert_eq!(

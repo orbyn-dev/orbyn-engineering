@@ -88,6 +88,11 @@ impl Core {
                 "A retired scenario cannot run. Revise it or create another.".into(),
             ));
         }
+        if scenario.status != ScenarioStatus::Active {
+            return Err(CoreError::Invalid(
+                "Accept the draft before running it.".into(),
+            ));
+        }
         if let Some(thread_id) = &body.thread_id {
             let thread = self.store.thread(thread_id)?;
             if thread.project_id != project {

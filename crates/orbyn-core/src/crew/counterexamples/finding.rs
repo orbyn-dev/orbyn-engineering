@@ -155,6 +155,18 @@ pub fn finding_from_run(
     })
 }
 
+/// True when a run's finish time is unreadable or earlier than the repair assignment. RFC 3339
+/// strings are parsed (their fractional seconds do not sort lexicographically).
+fn run_finished_before(finished: &str, assigned: &str) -> bool {
+    let parse = |text: &str| {
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
+    };
+    match (parse(finished), parse(assigned)) {
+        (Ok(finished), Ok(assigned)) => finished < assigned,
+        _ => true,
+    }
+}
+
 fn bot_id(value: &str, field: &str) -> Result<String> {
     let value = value.trim();
     let valid = !value.is_empty()
@@ -311,7 +323,7 @@ impl Core {
                         || run.scenario_version != finding.scenario_version
                         || run.digest != finding.scenario_digest
                         || run.id == finding.run_id
-                        || finished_at < assignment_at
+                        || run_finished_before(finished_at, assignment_at)
                     {
                         return Err(CoreError::Invalid(
                             "A passing verification needs a passing run of the same scenario version, finished after the repair was assigned.".into(),

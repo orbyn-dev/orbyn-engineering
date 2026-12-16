@@ -168,7 +168,8 @@ function CounterexamplesDialog({ projectId, threadId, onClose }: { projectId: st
                       <Button
                         small
                         tone="secondary"
-                        disabled={!project.runner.available || scenario.status === "retired" || !!liveRun || busy !== null}
+                        title={scenario.status === "draft" ? "A person accepts a draft before it can run." : undefined}
+                        disabled={!project.runner.available || scenario.status !== "active" || !!liveRun || busy !== null}
                         onClick={() => void runScenario(scenario)}
                       >
                         {busy === scenario.id ? "Starting…" : liveRun ? "Running" : "Run"}

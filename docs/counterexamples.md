@@ -108,6 +108,7 @@ a scrubbed environment and bounded time and output. No local Rust build fallback
   identity, budget and the generated schedules.
 - At most one live (proposed or running) run per project. Starting admits the run synchronously
   and persists its completion even if the client disconnects.
+- Only an accepted (`active`) scenario version can run; a draft needs a person's acceptance first.
 - A cancel transitions the run to cancelled and signals the runner process to stop; a late result
   cannot overwrite the cancellation or become a pass. A changed scenario version or digest, a
   scenario retired during the run, or revoked project trust marks the run stale, never a pass or a
