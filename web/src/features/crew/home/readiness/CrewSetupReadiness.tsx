@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { NativeButton } from "../../../ui/native";
+import { NativeButton } from "../../../../ui/native";
 import {
   readinessActionHint,
   readinessSentence,
@@ -7,8 +7,8 @@ import {
   recheckFailedLine,
   sessionUnverified,
   useEngineReadiness,
-} from "../../../product/engines/readiness";
-import { toWireProvider } from "./crewProfileCodec";
+} from "../../../../product/engines/readiness";
+import { toWireProvider } from "../crewProfileCodec";
 
 /** One provider's readiness for the bots that run on it: installed, reachable, signed in, models, session. */
 function ProviderReadiness({ provider }: { provider: string }): JSX.Element | null {
