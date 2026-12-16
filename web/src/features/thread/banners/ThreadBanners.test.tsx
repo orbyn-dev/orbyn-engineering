@@ -218,6 +218,16 @@ describe("ThreadErrorBanner", () => {
     expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
   });
 
+  it("keeps recovery actions off a historical record", () => {
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: "busy-side" },
+    ]) } });
+    render(<ThreadErrorBanner thread={{ ...failed, lifecycle: { ...failed.lifecycle!, relation: "side" } }} />);
+    expect(screen.getByText("Codex session busy: wait")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue in new session" })).toBeNull();
+  });
+
   it("drops Retry from a no-reply failure; Resend on the failed run replaces it", () => {
     failedLog("No reply: the engine finished without answering. Send your message again.");
     render(<ThreadErrorBanner thread={failed} />);

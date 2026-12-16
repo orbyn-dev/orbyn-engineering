@@ -250,7 +250,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   if (thread.active_run || thread.last_run_state !== "failed" || thread.lifecycle?.limit || !items) return null;
   const failure = items.findLast((item) => item.kind === "notice" && item.tone === "error");
   if (!failure || failure.kind !== "notice") return null;
-  const sessionBusy = (thread.engine === "codex" || engine?.instance_of === "codex") && failure.code === "engine_failed" && (
+  const sessionBusy = !isHistoricalRecord(thread) && (thread.engine === "codex" || engine?.instance_of === "codex") && failure.code === "engine_failed" && (
     failure.text.startsWith("Codex session busy: ") ||
     /^thread [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} already has an active writer$/i.test(failure.text)
   );

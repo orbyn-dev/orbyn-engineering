@@ -145,7 +145,8 @@ impl Store {
                 params![thread, failed, input.session, input.latest_seq, input.engine], |row| row.get(0))?;
             if !unchanged { return Err(CoreError::StaleOwner); }
             let run = admit_in(tx, appended, &self.epoch, &Admission { thread_id: thread, prompt: &input.prompt, actor })?;
-            tx.execute("UPDATE runs SET crew_note = (SELECT crew_note FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed])?;
+            tx.execute("UPDATE runs SET crew_note = (SELECT crew_note FROM runs WHERE id = ?2),
+                queued_message_id = (SELECT queued_message_id FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed])?;
             Ok(run)
         }))
     }
@@ -187,6 +188,13 @@ mod tests {
             .execute("UPDATE runs SET crew_note = 1 WHERE id = ?1", [&failed.id])
             .unwrap();
         store
+            .writer()
+            .execute(
+                "UPDATE runs SET queued_message_id = 'fixture-queued' WHERE id = ?1",
+                [&failed.id],
+            )
+            .unwrap();
+        store
             .append_run_event(
                 &failed.id,
                 &AgUiEvent::Custom {
@@ -216,6 +224,15 @@ mod tests {
             .admit_writer_recovery(&thread, &failed.id, &input, "tester")
             .unwrap();
         assert!(store.run_is_crew_note(&retried.id).unwrap());
+        let queued: Option<String> = store
+            .reader()
+            .query_row(
+                "SELECT queued_message_id FROM runs WHERE id = ?1",
+                [&retried.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(queued.as_deref(), Some("fixture-queued"));
         assert!(matches!(
             store.admit_writer_recovery(&thread, &failed.id, &input, "tester"),
             Err(CoreError::StaleOwner)

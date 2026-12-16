@@ -455,8 +455,8 @@ local recovery route checks the latest failed run, saved session and event
 sequence again at admission. It uses that run's stored prompt, attachments
 and Crew flag, bypassing message routing. Retrying keeps the saved session.
 Continuing fresh uses the same Orbyn thread with a bounded history handoff
-that omits repeated, rejected copies of the pending message. The original
-Codex session is left alone. Cancel dismisses the offer without starting a run.
+that omits the rejected pending message and any trailing repeated copies of it.
+The original Codex session is left alone. Cancel dismisses the offer without starting a run.
 
 ## Timeline rendering
 
