@@ -260,12 +260,6 @@ export function ProviderPage(props: ProviderPageProps) {
   if (tab === "Usage") {
     headerActions.push(<NativeButton key="refresh-usage" size="sm" busy={usage.refreshing} onClick={usage.refresh}>Refresh usage</NativeButton>);
   }
-  if (tab === "Connections" && family === "opencode") {
-    headerActions.push(<NativeButton key="test" size="sm" disabled title="Test connection isn’t available from this service yet">Test connection</NativeButton>);
-  }
-  if (tab === "Config") {
-    headerActions.push(<NativeButton key="reset" size="sm" disabled title="Profile editing isn’t available from this service yet">Reset to Orbyn defaults</NativeButton>);
-  }
   headerActions.push(<NativeButton key="recheck" size="sm" busy={checking} onClick={() => void recheck()}>Recheck</NativeButton>);
   if (acts.includes("repair") || repair) {
     headerActions.push(<NativeButton key="repair" size="sm" variant="primary" onClick={() => setDialog("repair")}>Repair Orbyn</NativeButton>);
@@ -375,7 +369,7 @@ export function ProviderPage(props: ProviderPageProps) {
           />
         ) : null}
         {tab === "Config" ? (
-          <ConfigArea engine={engine} matrix={entry} onOpenStates={onOpenStates} onOpenShared={() => onOpenShared(engine.id)} />
+          <ConfigArea engine={engine} engines={engines} matrix={entry} onOpenStates={onOpenStates} onOpenShared={() => onOpenShared(engine.id)} />
         ) : null}
         {tab === "Usage" ? (
           <UsageArea engine={engine} matrix={entry} record={record} usage={usage} />

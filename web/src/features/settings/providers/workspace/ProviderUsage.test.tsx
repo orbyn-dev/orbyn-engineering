@@ -67,4 +67,24 @@ describe("provider usage", () => {
     // No cost or usage claims are made for an adapter whose billing mode is unknown with no evidence.
     expect(screen.getAllByText("No cost or usage claims").length).toBeGreaterThan(0);
   });
+
+  it("provider-usage: a provider-reported charge replaces the rate-card estimate; billing source stays separate and unknown when the matrix does not declare it", async () => {
+    mock.reset("providers-usage-reported");
+    await useWorkspace.getState().refreshEngines();
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await screen.findByRole("table", { name: "Providers" });
+    await user.click(await screen.findByRole("button", { name: "Codex" }));
+    await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    const table = await screen.findByRole("table", { name: "Usage readings" });
+    const row = (label: string) => within(table).getByText(label, { selector: "b" }).closest("tr") as HTMLElement;
+    // The service reported a charge: it replaces the estimate in the figure and keeps both evidences named.
+    await waitFor(() => expect(within(row("Account cost")).getAllByText("Reported").length).toBeGreaterThan(0));
+    expect(within(row("Account cost")).getAllByText("$2.1000 reported · $2.1000 estimated").length).toBeGreaterThan(0);
+    expect(within(row("Account cost")).getAllByText("Estimated").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Reported charge · replaces the \$2\.1000 estimate/)).toBeVisible();
+    // Billing mode is still whatever the matrix declares: Codex is Unknown, so no API-key claim is made.
+    expect(within(row("Billing source")).getByText("Unknown · provider-reported charges")).toBeVisible();
+    expect(within(row("Billing source")).getAllByText("Unknown").length).toBeGreaterThan(0);
+  });
 });
