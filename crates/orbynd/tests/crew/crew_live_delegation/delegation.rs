@@ -79,7 +79,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
             face_color: "#4F8EF7".into(),
             provider: "codex".into(),
             model: "default".into(),
-            effort: BotEffort::Medium,
+            effort: BotEffort::Default,
             worktree_isolated: false,
             enabled: true,
         }],

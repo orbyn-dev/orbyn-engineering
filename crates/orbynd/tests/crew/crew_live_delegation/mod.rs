@@ -81,11 +81,9 @@ pub(super) fn ready_profile_json(
 }
 
 pub(super) fn bot_json(id: &str, name: &str, role: &str, provider: &str, isolated: bool) -> Value {
-    let effort = if provider == "codex" {
-        "medium"
-    } else {
-        "high"
-    };
+    // Non-effort fixtures use the engine default: a legacy six-label effort with no exact
+    // model+options match is held by the selection resolver rather than silently defaulted.
+    let effort = "default";
     json!({
         "id": id,
         "name": name,
