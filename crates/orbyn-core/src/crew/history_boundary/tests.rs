@@ -233,7 +233,7 @@ fn capture_truncates_long_messages_and_marks_the_bound() {
     let f = Fixture::new();
     let long = "x".repeat(MAX_MESSAGE_CHARS + 500);
     let run = f.completed_turn(&long, "ok");
-    let history = capture(&f.store, &f.thread, &[run.id.clone()]).unwrap();
+    let history = capture(&f.store, &f.thread, std::slice::from_ref(&run.id)).unwrap();
     assert!(history.truncated);
     assert!(
         history
@@ -291,7 +291,7 @@ fn tool_calls_and_reasoning_never_enter_the_history_block() {
     f.store
         .finish_run(&run.id, RunState::Completed, None)
         .unwrap();
-    let history = capture(&f.store, &f.thread, &[run.id.clone()]).unwrap();
+    let history = capture(&f.store, &f.thread, std::slice::from_ref(&run.id)).unwrap();
     assert!(history.block.contains("Please check the deploy"));
     assert!(history.block.contains("Checking now."));
     assert!(!history.block.contains("PRIVATE REASONING STEP"));
