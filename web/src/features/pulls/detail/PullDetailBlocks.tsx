@@ -159,10 +159,10 @@ export function PullStateBanner({
 }
 
 /** One key and value of a card. */
-export const Row = ({ name, children, tone }: { name: ReactNode; children: ReactNode; tone?: "warn" | "danger" | "blue" }) => (
+export const Row = ({ name, children, tone, pill }: { name: ReactNode; children: ReactNode; tone?: "warn" | "danger" | "blue"; pill?: "done" | "failed" | "working" | "idle" }) => (
   <div className="pull-kv">
     <span>{name}</span>
-    <b data-tone={tone}>{children}</b>
+    <b data-tone={tone} data-pill={pill}>{children}</b>
   </div>
 );
 
@@ -177,6 +177,9 @@ export function checksHead(pull: PullRequest): { text: string; tone?: "danger" |
 
 const checkWord = (check: PullCheck) =>
   check.state === "pass" ? "Passed" : check.state === "fail" ? "Failed" : check.state === "pending" ? "running" : check.state === "skipped" ? "skipped" : check.state === "neutral" ? "neutral" : "";
+
+const checkPill = (check: PullCheck): "done" | "failed" | "working" | "idle" | undefined =>
+  check.state === "pass" ? "done" : check.state === "fail" ? "failed" : check.state === "pending" ? "working" : check.state === "skipped" || check.state === "neutral" ? "idle" : undefined;
 
 export function ChecksCard({ pull, checks, collapsed }: { pull: PullRequest; checks: PullCheck[] | null; collapsed?: boolean }) {
   const head = checksHead(pull);
@@ -201,6 +204,7 @@ export function ChecksCard({ pull, checks, collapsed }: { pull: PullRequest; che
         <Row
           key={`${check.workflow ?? ""}:${check.name}`}
           tone={check.state === "fail" ? "danger" : check.state === "pending" ? "blue" : undefined}
+          pill={checkPill(check)}
           name={
             <span className="pull-check-name" data-state={check.state}>
               {check.state === "pass" ? (

@@ -522,3 +522,10 @@ it("renders reasoning_effort tag when config:reasoning_effort is exposed at the 
   const chatOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Chat/ });
   expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
 });
+
+it("puts the model first on a narrow toolbar without changing its provider-qualified identifier", () => {
+  const id = "opencode/deepseek-v4";
+  lists({ codex: { ...catalog, models: [{ ...catalog.models[0]!, id, label: id }] } });
+  render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: id }} onPick={vi.fn()} />);
+  expect(screen.getByRole("button", { name: id })).toHaveTextContent("deepseek-v4 · opencode");
+});

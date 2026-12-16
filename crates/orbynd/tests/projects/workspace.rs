@@ -166,7 +166,13 @@ async fn codex_thread_and_turns_run_in_the_checkout() {
         When opening pull requests or creating issues, include:\n\
         Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)\n";
     assert_eq!(text.matches(ATTRIBUTION).count(), 1, "{text}");
-    let checkout_context = text.replacen(ATTRIBUTION, "", 1);
+    // Count each fixture path at its /tmp length, including its unique directory name.
+    // The host's temporary directory can be much longer on macOS and remote runners.
+    let fixture = dir.path();
+    let stable_path = std::path::Path::new("/tmp").join(fixture.file_name().unwrap());
+    let checkout_context = text
+        .replacen(ATTRIBUTION, "", 1)
+        .replace(fixture.to_str().unwrap(), stable_path.to_str().unwrap());
     assert!(
         checkout_context.len() < 1_200,
         "the context stays short: {text}"

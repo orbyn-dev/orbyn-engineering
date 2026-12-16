@@ -44,7 +44,12 @@ test("a committed icon survives an older in-flight project refresh", async ({ pa
     const responseFinished = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/projects" && response.request().method() === "GET");
     await picker.getByRole("button", { name: "Save icon", exact: true }).click();
     await expect(picker).toHaveCount(0);
-    const identity = page.getByRole("link", { name: `Open ${before.name}`, exact: true }).locator(".project-icon-visual");
+    await expect(page.locator(".project-icon-control .project-icon-visual")).toHaveText("🤖");
+    // Settings now replaces the sidebar. Return without a reload so the held workspace read stays in flight.
+    await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+    const identity = page.locator(".folder-head").filter({
+      has: page.getByRole("link", { name: `New chat in ${before.name}`, exact: true }),
+    }).locator(".project-icon-visual");
     await expect(identity).toHaveText("🤖");
     const committed = (await service.api<Project[]>("GET", "/api/projects")).find((project) => project.id === projectId)!;
     expect(committed.project_icon).toEqual({ kind: "emoji", emoji: "🤖" });

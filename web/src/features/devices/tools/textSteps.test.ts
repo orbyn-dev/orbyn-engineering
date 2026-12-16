@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { textStepDefault, textStepLabel, textStepName, TEXT_STEP_NAMES } from "./textSteps";
 

@@ -139,10 +139,21 @@ fn fast_option() -> ModelOption {
     }
 }
 
-/// The aliases the CLI's docs name, for when it cannot be asked. An alias tracks the
-/// vendor's latest, and any full model name also works as a custom model.
+/// Extended effort levels for the Claude 5.5 / 5.2 stand-in models.
+const EXTENDED_EFFORTS: &[&str] = &[
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultracode",
+    "ultrathink",
+];
+
+/// The aliases and current models the CLI's docs name, for when it cannot be asked.
+/// An alias tracks the vendor's latest, and any full model name also works as a custom model.
 pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
-    let model = |id: &str, label: &str, description: &str, is_default: bool| ModelInfo {
+    let alias = |id: &str, label: &str, description: &str, is_default: bool| ModelInfo {
         id: id.to_owned(),
         label: label.to_owned(),
         description: Some(description.to_owned()),
@@ -152,32 +163,73 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
         input_modalities: Vec::new(),
         upgrade: None,
     };
+    let current = |id: &str, label: &str, description: &str, supports_fast: bool| {
+        let mut options = vec![effort_option(EXTENDED_EFFORTS.iter().copied(), None)];
+        if supports_fast {
+            options.push(fast_option());
+        }
+        ModelInfo {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            description: Some(description.to_owned()),
+            is_default: false,
+            custom: false,
+            options,
+            input_modalities: Vec::new(),
+            upgrade: None,
+        }
+    };
     ModelCatalog {
         source: "documented",
         fallback: Some(reason),
         models: vec![
-            model(
+            alias(
                 "default",
                 "Default",
                 "What Claude Code picks for your plan",
                 true,
             ),
-            model("sonnet", "Sonnet", "The latest Sonnet", false),
-            model("opus", "Opus", "The latest Opus", false),
-            model("haiku", "Haiku", "The latest Haiku", false),
-            model(
+            current(
+                "claude-opus-5-5",
+                "Claude Opus 5.5",
+                "Claude Opus 5.5 with a 1M context window",
+                true,
+            ),
+            current(
+                "claude-sonnet-5-5",
+                "Claude Sonnet 5.5",
+                "Claude Sonnet 5.5 with a 1M context window",
+                false,
+            ),
+            current(
+                "claude-fable-5-2",
+                "Claude Fable 5.2",
+                "Claude Fable 5.2 with a 1M context window",
+                true,
+            ),
+            current(
+                "claude-haiku-5-5",
+                "Claude Haiku 5.5",
+                "Claude Haiku 5.5 with a 1M context window",
+                false,
+            ),
+            alias("sonnet", "Sonnet", "The latest Sonnet", false),
+            alias("opus", "Opus", "The latest Opus", false),
+            alias("fable", "Fable", "The latest Fable", false),
+            alias("haiku", "Haiku", "The latest Haiku", false),
+            alias(
                 "sonnet[1m]",
                 "Sonnet (1M context)",
                 "Sonnet with a 1M context window",
                 false,
             ),
-            model(
+            alias(
                 "opus[1m]",
                 "Opus (1M context)",
                 "Opus with a 1M context window",
                 false,
             ),
-            model(
+            alias(
                 "opusplan",
                 "Opus for planning",
                 "Opus in plan mode, Sonnet otherwise",
@@ -185,5 +237,87 @@ pub(super) fn documented_catalog(reason: String) -> ModelCatalog {
             ),
         ],
         ..ModelCatalog::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn documented_catalog_includes_claude_5_5_and_5_2_models_and_fable_alias() {
+        let catalog = documented_catalog("offline".into());
+        let ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+        for expected in [
+            "default",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-fable-5-2",
+            "claude-haiku-5-5",
+            "opus",
+            "sonnet",
+            "fable",
+            "haiku",
+            "sonnet[1m]",
+            "opus[1m]",
+            "opusplan",
+        ] {
+            assert!(ids.contains(&expected), "missing {expected} in {ids:?}");
+        }
+
+        let find = |id: &str| catalog.models.iter().find(|m| m.id == id).unwrap();
+        for id in [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-fable-5-2",
+            "claude-haiku-5-5",
+        ] {
+            let model = find(id);
+            assert!(
+                model
+                    .description
+                    .as_deref()
+                    .is_some_and(|d| d.contains("1M")),
+                "{id} should mention 1M context"
+            );
+            let effort = model.options.iter().find(|o| o.id == "effort").unwrap();
+            let levels: Vec<&str> = effort.values.iter().map(|v| v.id.as_str()).collect();
+            for level in [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultracode",
+                "ultrathink",
+            ] {
+                assert!(levels.contains(&level), "{id} missing effort {level}");
+            }
+        }
+
+        assert!(
+            find("claude-opus-5-5")
+                .options
+                .iter()
+                .any(|o| o.id == FAST_MODE)
+        );
+        assert!(
+            find("claude-fable-5-2")
+                .options
+                .iter()
+                .any(|o| o.id == FAST_MODE)
+        );
+        assert!(
+            !find("claude-sonnet-5-5")
+                .options
+                .iter()
+                .any(|o| o.id == FAST_MODE)
+        );
+        assert!(
+            !find("claude-haiku-5-5")
+                .options
+                .iter()
+                .any(|o| o.id == FAST_MODE)
+        );
     }
 }

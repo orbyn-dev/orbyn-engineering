@@ -15,7 +15,7 @@ test("eng2-step-search: at 375px Enter rechecks and focuses the saved step witho
     else if (/\/(runs|session-plan|continue|crew\/tasks|channel\/post)$/.test(url.pathname)) writes.push(url.pathname);
   });
   await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Search chats" });
   const enter = palette.getByRole("button", { name: "Search plan steps" });
   await enter.click();
   const field = palette.getByRole("combobox", { name: "Search plan steps" });
@@ -31,7 +31,7 @@ test("eng2-step-search: at 375px Enter rechecks and focuses the saved step witho
   await field.press("ArrowDown");
   await field.press("Enter");
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
-  const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+  const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   const step = session.locator(".sp-step").filter({ hasText: "Resolve two failed date edits" });
   await expect(step).toBeFocused();
   await expect(step).toBeInViewport();

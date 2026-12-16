@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReviewLineComment } from "../../../api/types";
+import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { toFailure } from "../../../lib/useAsync";
 
 /** A background refresh must never retarget an open review or its notes. */
@@ -9,24 +10,50 @@ export interface ReviewRevision {
   reject(failure: unknown): boolean;
 }
 
-// Keep notes through tab switches while a reviewer checks the new files and checks.
-export function useSubmissionState() {
-  const head = useState<string>();
-  const incomplete = useState(false);
+interface SavedReview {
+  lines: ReviewLineComment[];
+  summary: string;
+  conversation: string;
+  codeHead?: string;
+  conversationHead?: string;
+  codeIncomplete: boolean;
+  conversationIncomplete: boolean;
+}
+const savedReviews = () => new Map<string, SavedReview>();
+
+// Keep the original review heads with their drafts, including unknown submission outcomes.
+export function useSubmissionState(savedHead?: string, uncertain = false) {
+  const head = useState<string | undefined>(savedHead);
+  const incomplete = useState(uncertain);
   const busy = useState(false);
   return { head, incomplete, busy };
 }
 
-export function useReviewDrafts() {
-  const lines = useState<ReviewLineComment[]>([]);
-  const summary = useState("");
-  const conversation = useState("");
-  const codeState = useSubmissionState();
-  const conversationState = useSubmissionState();
+export function useReviewDrafts(key?: string) {
+  const cache = useQueuePlace(savedReviews);
+  const saved = key ? cache.get(key) : undefined;
+  const lines = useState<ReviewLineComment[]>(saved?.lines ?? []);
+  const summary = useState(saved?.summary ?? "");
+  const conversation = useState(saved?.conversation ?? "");
+  const codeState = useSubmissionState(saved?.codeHead, saved?.codeIncomplete);
+  const conversationState = useSubmissionState(saved?.conversationHead, saved?.conversationIncomplete);
+  useEffect(() => {
+    if (!key) return;
+    if (!lines[0].length && !summary[0] && !conversation[0]) {
+      cache.delete(key);
+      return;
+    }
+    cache.set(key, {
+      lines: lines[0], summary: summary[0], conversation: conversation[0],
+      codeHead: codeState.head[0], conversationHead: conversationState.head[0],
+      codeIncomplete: codeState.incomplete[0] || codeState.busy[0],
+      conversationIncomplete: conversationState.incomplete[0] || conversationState.busy[0],
+    });
+  });
   return { lines, summary, conversation, codeState, conversationState };
 }
 
-export function useReviewRevision(current: string | null | undefined, reload: () => void) {
+export function useReviewRevision(current: string | null | undefined, reload: () => void, key?: string) {
   const [seen, setSeen] = useState(current);
   const [rejected, setRejected] = useState<string>();
   useEffect(() => {
@@ -34,7 +61,7 @@ export function useReviewRevision(current: string | null | undefined, reload: ()
   }, [seen, current]);
   const changed = Boolean(rejected || (seen && current !== seen));
   const head = !changed && current && current === seen ? current : undefined;
-  const drafts = useReviewDrafts();
+  const drafts = useReviewDrafts(key);
   const review: ReviewRevision = {
     drafts,
     head,

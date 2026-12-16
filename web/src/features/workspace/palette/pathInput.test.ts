@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { buildBreadcrumbs, dropTrailingSlash, expandHome, pathName, replaceHomePrefix, samePath, shortParentPath, shortenHome, splitPath, withSlash } from "./pathInput";
 

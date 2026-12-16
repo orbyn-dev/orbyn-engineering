@@ -1,6 +1,7 @@
 // The one door this feature uses to reach the service. The password goes to the service once,
 // on loopback, and nowhere else; it is never kept here.
 import { request } from "../../api/client";
+import type { AccountCompute } from "../../generated/AccountCompute";
 import type { AccountConfirmAction } from "../../generated/AccountConfirmAction";
 import type { AccountApproved } from "../../generated/AccountApproved";
 import type { AccountApprovalRequest } from "../../generated/AccountApprovalRequest";
@@ -23,6 +24,7 @@ const confirmed = (nonce: string): { headers: Record<string, string> } => ({ hea
 export const accountApi = {
   view: (signal?: AbortSignal, fresh = false) =>
     request<AccountView>("GET", "/api/account", undefined, signal, { share: true, fresh }),
+  compute: (signal: AbortSignal) => request<AccountCompute>("GET", "/api/account/compute", undefined, signal),
   checkInvite: (invite: string) => post("/sign-up/invite", { invite }),
   /**
    * The password step: it creates the account and emails the code, and sends the invite and the email with it because

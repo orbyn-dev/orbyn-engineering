@@ -84,9 +84,9 @@ it("provider-opencode: draws the older OpenCode with its limited-support pill, 1
   expect(screen.getByText("OpenCode", { selector: "h2" })).toBeVisible();
   const banner = screen.getByText(message);
   expect(banner.compareDocumentPosition(screen.getByText("Version")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const pill = screen.getByText("Limited support");
+  const pill = screen.getByText("Limited support").closest(".native-status-pill");
   expect(pill).toBeVisible();
-  expect(pill).toHaveClass("set-pill", "warn");
+  expect(pill).toHaveClass("native-status-pill", "native-status-pill-waiting");
   expect(screen.getByText("OpenCode 1.x has limited support; upgrade to 2.0+ for full tool support")).toBeVisible();
   expect(screen.getByText("1.13.2")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check for update" })).toBeVisible();
@@ -109,9 +109,9 @@ it("probes OpenCode 1.x against the 2.0.0 minimum even without a manifest warnin
   const oneX = { ...engine, id: "opencode", name: "OpenCode", tier: "acp", version: "1.13.2", support: "unknown" } as EngineStatus;
   const first = render(<ProviderDetail engine={oneX} store={store} onBack={() => undefined} onEdit={() => undefined} />);
   expect(screen.getByText("1.13.2")).toBeVisible();
-  const pill = screen.getByText("Limited support");
+  const pill = screen.getByText("Limited support").closest(".native-status-pill");
   expect(pill).toBeVisible();
-  expect(pill).toHaveClass("set-pill", "warn");
+  expect(pill).toHaveClass("native-status-pill", "native-status-pill-waiting");
   expect(screen.getByText("OpenCode 1.x has limited support; upgrade to 2.0+ for full tool support")).toBeVisible();
   expect(screen.queryByText(/runs with limited support/)).toBeNull();
   first.unmount();
@@ -119,7 +119,7 @@ it("probes OpenCode 1.x against the 2.0.0 minimum even without a manifest warnin
   installMockFetch();
   const vPrefixed = { ...engine, id: "opencode", name: "OpenCode", tier: "acp", version: "v1.13.2", support: "unknown" } as EngineStatus;
   const second = render(<ProviderDetail engine={vPrefixed} store={store} onBack={() => undefined} onEdit={() => undefined} />);
-  expect(screen.getByText("Limited support")).toHaveClass("set-pill", "warn");
+  expect(screen.getByText("Limited support").closest(".native-status-pill")).toHaveClass("native-status-pill", "native-status-pill-waiting");
   expect(screen.getByText("OpenCode 1.x has limited support; upgrade to 2.0+ for full tool support")).toBeVisible();
   second.unmount();
 
@@ -153,7 +153,10 @@ it("gives only custom models arrows, disabled at the ends, and a Remove that is 
   expect(screen.getByRole("button", { name: "Move sonnet-wide down" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Move haiku-fast down" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Remove sonnet-wide" })).toBeVisible();
-  const rows = () => screen.getAllByRole("switch").map((item) => item.getAttribute("aria-label"));
+  const rows = () => screen.getAllByRole("switch").map((item) =>
+    item.getAttribute("aria-label")
+    ?? item.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim()
+    ?? "");
   expect(rows().slice(-2)).toEqual(["Show sonnet-wide", "Show haiku-fast"]);
   await user.click(screen.getByRole("button", { name: "Move sonnet-wide down" }));
   await waitFor(() => expect(rows().slice(-2)).toEqual(["Show haiku-fast", "Show sonnet-wide"]));

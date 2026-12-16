@@ -1,7 +1,8 @@
-import { ApiFailure, request } from "../../../api/client";
+import { ApiFailure } from "../../../api/client";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import { useConnection } from "../../../product/state/connection";
+import { getThreadBots } from "../home/crewChannelApi";
 import { flowApi } from "../flow/live/api";
 
 /**
@@ -32,12 +33,7 @@ export async function readCrewThreadBotsSafe(
 ): Promise<ThreadBotsReadResult> {
   if (!useConnection.getState().crewPreview) return { status: "unavailable" };
   try {
-    const data = await request<ThreadBotsResponse>(
-      "GET",
-      `/api/crew/threads/${encodeURIComponent(threadId)}/bots`,
-      undefined,
-      signal,
-    );
+    const data = await getThreadBots(threadId, signal, false);
     return { status: "ok", data };
   } catch (error) {
     if (error instanceof ApiFailure && error.status === 404) {

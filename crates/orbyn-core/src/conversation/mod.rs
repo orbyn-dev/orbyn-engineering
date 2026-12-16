@@ -10,7 +10,7 @@ pub mod questions;
 pub mod renders;
 pub mod runs;
 pub mod scratch;
-pub mod search;
+pub use crate::store::search;
 mod session_plan;
 pub mod threads;
 pub mod transcripts;

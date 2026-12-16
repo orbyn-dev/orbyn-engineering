@@ -33,7 +33,7 @@ test("the Summary draws the change breakdown and the threads that linked the pul
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1500, height: 1000 });
   await page.goto(`${service.page}#/pulls`);
-  await page.getByRole("button", { name: /Cards pull/ }).click();
+  await page.getByRole("option", { name: /Cards pull/ }).click();
   const article = detail(page);
   await expect(article).toBeVisible({ timeout: 30_000 });
 

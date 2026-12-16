@@ -68,7 +68,6 @@ function trackFallback() {
 
 const settle = async () => {
   for (let at = 0; at < 20; at++) await Promise.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 describe("the window's single event stream", () => {

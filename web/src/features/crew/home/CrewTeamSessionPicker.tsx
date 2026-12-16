@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { friendlyTaskTitle } from "./crewFormat";
 import type { LiveTeamSession } from "./useCrewTeamPresence";
 
@@ -13,6 +13,7 @@ interface MenuAnchor {
 
 export interface CrewTeamSessionPickerProps {
   roleName: string;
+  chief: boolean;
   sessions: readonly LiveTeamSession[];
   onOpenSession(threadId?: string): void;
 }
@@ -23,6 +24,7 @@ export interface CrewTeamSessionPickerProps {
  */
 export function CrewTeamSessionPicker({
   roleName,
+  chief,
   sessions,
   onOpenSession,
 }: CrewTeamSessionPickerProps) {
@@ -30,8 +32,19 @@ export function CrewTeamSessionPicker({
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const focusTimerRef = useRef<number | null>(null);
   const menuId = useId();
   const triggerId = `${menuId}-trigger`;
+
+  useEffect(
+    () => () => {
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     if (!open) {
@@ -74,7 +87,13 @@ export function CrewTeamSessionPicker({
       event.preventDefault();
       setOpen(false);
       // Wait for the menu to unmount, then return focus to the trigger.
-      window.setTimeout(() => document.getElementById(triggerId)?.focus(), 0);
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+      }
+      focusTimerRef.current = window.setTimeout(() => {
+        focusTimerRef.current = null;
+        document.getElementById(triggerId)?.focus();
+      }, 0);
     };
     document.addEventListener("pointerdown", closeOnOutside);
     document.addEventListener("keydown", closeOnEscape);
@@ -102,18 +121,29 @@ export function CrewTeamSessionPicker({
   };
 
   if (sessions.length === 0) {
+    if (!chief) return null;
     return (
-      <Button tone="quiet" small onClick={() => onOpenSession()}>
-        New thread
-      </Button>
+      <NativeButton
+        variant="secondary"
+        size="sm"
+        className="cr-pill-btn"
+        onClick={() => onOpenSession()}
+      >
+        New chat
+      </NativeButton>
     );
   }
 
   if (sessions.length === 1) {
     return (
-      <Button tone="quiet" small onClick={() => pick(sessions[0]!.threadId)}>
+      <NativeButton
+        variant="secondary"
+        size="sm"
+        className="cr-pill-btn"
+        onClick={() => pick(sessions[0]!.threadId)}
+      >
         Open in thread
-      </Button>
+      </NativeButton>
     );
   }
 
@@ -128,17 +158,18 @@ export function CrewTeamSessionPicker({
 
   return (
     <div className="ch-session-wrap" ref={wrapRef}>
-      <Button
+      <NativeButton
         id={triggerId}
-        tone="quiet"
-        small
+        variant="secondary"
+        size="sm"
+        className="cr-pill-btn"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((value) => !value)}
       >
         Sessions ({sessions.length})
-      </Button>
+      </NativeButton>
       {open ? (
         <div
           id={menuId}

@@ -100,6 +100,7 @@ export interface SnapShotDraft {
 
 /** What a mounted composer hands the runtime: where a capture lands, and how its chip shows. */
 export interface SnapShotTarget {
+  scopeKey?: string | null;
   kind: "thread" | "draft";
   /** The thread's title, or "new-thread composer". */
   label: string;

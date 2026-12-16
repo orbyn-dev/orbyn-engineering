@@ -13,7 +13,7 @@ test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm 
 
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
-  await expect(page.locator(".terminal-panel .pill")).toHaveText("Connected");
+  await expect(page.locator(".term-conn-text")).toHaveText("Connected");
   await expect(page.locator(".xterm-rows")).toContainText("resized to");
   const xterm = page.locator(".terminal-drawer-body .xterm");
   await expect(xterm).toBeVisible();
@@ -26,9 +26,9 @@ test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm 
   const layoutHeightBefore = await page.locator(".thread-layout").evaluate((el) => el.getBoundingClientRect().height);
   expect(layoutHeightBefore).toBeCloseTo(mainHeight, 0);
 
-  await page.getByRole("navigation", { name: "Workspace" }).locator('a[href="#/settings"]').click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Appearance" }).click();
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Appearance" }).click();
   await page.getByRole("button", { name: "Edit…" }).click();
   await expect(page.getByRole("button", { name: "Inspect" })).toBeVisible();
 
@@ -43,6 +43,8 @@ test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm 
   await expect.poll(() => mainView.evaluate((el) => getComputedStyle(el).display)).toBe("contents");
   await expect(xterm).toBeVisible();
 
+  // Inspection restores the workspace title bar and its reserved space above the docked terminal.
+  await expect.poll(async () => (await xterm.boundingBox())?.y).toBeCloseTo(beforeBox!.y, 0);
   const inspectingBox = await xterm.boundingBox();
   expect(inspectingBox).not.toBeNull();
   expect(inspectingBox!.width).toBeCloseTo(beforeBox!.width, 0);
@@ -71,6 +73,6 @@ test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm 
   await composerBox.click();
   await expect(page.locator("html")).not.toHaveAttribute("data-inspecting", "true");
   await expect(page.locator(".settings-page")).toBeVisible();
-  await expect(page.getByRole("status", { name: "Picked colour" })).toContainText("--color-background");
+  await expect(page.getByRole("status", { name: "Picked colour" })).toContainText("--color-sidebar");
   await expect.poll(() => mainView.evaluate((el) => getComputedStyle(el).display)).toBe("none");
 });

@@ -269,7 +269,7 @@ export function acpMcpServers(session, servers, log) {
     if (!isRecord(server) || typeof server.name !== "string" || server.name.length === 0) continue;
     const kind = server.type ?? (typeof server.url === "string" ? "http" : typeof server.serverId === "string" ? "acp" : typeof server.command === "string" ? "stdio" : undefined);
     if (kind === "http") {
-      if (capabilities.http !== true || typeof server.url !== "string") {
+      if ((capabilities.http !== true && session.hooks?.acceptsUnadvertisedHttpMcp !== true) || typeof server.url !== "string") {
         log({ type: "mcpServerSkipped", name: server.name, transport: "http" });
         continue;
       }
@@ -308,7 +308,17 @@ export const modeStateOf = (setup) => {
   const modeOption = Array.isArray(setup?.configOptions) ? setup.configOptions.find((option) => option?.category === "mode" && option.type === "select" && Array.isArray(option.options)) : undefined;
   if (modeOption !== undefined) {
     const currentModeId = text(modeOption.currentValue);
-    return currentModeId === undefined ? undefined : { currentModeId };
+    if (currentModeId === undefined) return undefined;
+    const availableModes = modeOption.options.flatMap((entry) => {
+      if (isRecord(entry) && typeof entry.value === "string") return [{ id: entry.value, ...(text(entry.name) ? { name: text(entry.name) } : {}) }];
+      if (isRecord(entry) && Array.isArray(entry.options)) {
+        return entry.options
+          .filter((nested) => isRecord(nested) && typeof nested.value === "string")
+          .map((nested) => ({ id: nested.value, ...(text(nested.name) ? { name: text(nested.name) } : {}) }));
+      }
+      return [];
+    });
+    return { currentModeId, ...(availableModes.length > 0 ? { availableModes } : {}) };
   }
   const modes = setup?.modes;
   return isRecord(modes) && text(modes.currentModeId) !== undefined ? modes : undefined;
@@ -316,6 +326,7 @@ export const modeStateOf = (setup) => {
 
 export const isKiro = (session) => session.agent?.id === "kiro";
 export const isFx = (session) => session.agent?.id === "fx";
+export const isAntigravity = (session) => session.agent?.id === "antigravity";
 export const kiroExtensionMethods = (session) =>
   Array.isArray(session.init?.agentCapabilities?._meta?.kiro?.extensionMethods)
     ? session.init.agentCapabilities._meta.kiro.extensionMethods.filter((method) => typeof method === "string")

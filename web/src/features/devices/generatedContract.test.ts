@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expectTypeOf, it } from "vitest";
 import type { Device as WireDevice } from "../../generated/Device";
 import type { DeviceActionInput } from "../../generated/DeviceActionInput";

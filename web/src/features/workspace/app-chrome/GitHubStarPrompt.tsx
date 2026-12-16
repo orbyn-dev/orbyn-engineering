@@ -1,7 +1,7 @@
 import { Star, X } from "lucide-react";
 import { create } from "zustand";
 import { api } from "../api";
-import { Button, IconButton } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { StarPromptSession } from "./starPrompt";
 import { useToastSwipe } from "./useToastSwipe";
 
@@ -29,10 +29,18 @@ function StarNotice({ close }: { close(): void }) {
       <strong>Enjoying Orbyn Engineering?</strong>
       <p>Give us a star on GitHub to let us know!</p>
       <div className="star-prompt-actions">
-        <Button small tone="quiet" onClick={dismiss}>Dismiss</Button>
+        <NativeButton size="sm" variant="ghost" onClick={dismiss}>Dismiss</NativeButton>
         <a className="btn btn-primary btn-small" href="https://github.com/orbyn-dev/orbyn-engineering" target="_blank" rel="noopener noreferrer" onClick={dismiss}>Star on GitHub</a>
       </div>
     </div>
-    <IconButton label="Dismiss notification" onClick={dismiss}><X size={14} aria-hidden /></IconButton>
+    <NativeButton
+      variant="ghost"
+      size="sm"
+      className="icon-btn"
+      aria-label="Dismiss notification"
+      title="Dismiss notification"
+      onClick={dismiss}
+      icon={<X size={14} aria-hidden />}
+    />
   </div>;
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { refreshNeedsYou } from "../needsyou/useNeedsYou";
 import { stepWatchApi, type WatchTarget } from "./api";
 import { refreshStepWatches } from "./useStepWatches";
@@ -36,10 +37,16 @@ export function StepWatchSetup({ target, close }: { target: WatchTarget; close()
     {read.status === "loading" && <span role="status">Reading session plan…</span>}
     {read.status === "ready" && <>
       <label>Plan step
-        <select value={choice} onChange={(event) => setChoice(event.target.value)} disabled={busy || read.refreshing}>
-          <option value="">Checks only</option>
-          {open.map((step) => <option key={step.id} value={step.id}>{step.title}</option>)}
-        </select>
+        <NativeSelect
+          ariaLabel="Plan step"
+          options={[
+            { value: "", label: "Checks only" },
+            ...open.map((step) => ({ value: step.id, label: step.title })),
+          ]}
+          value={choice}
+          onChange={setChoice}
+          disabled={busy || read.refreshing}
+        />
       </label>
       {plan && <span>{plan.title} · Revision {read.data.revision}</span>}
     </>}

@@ -49,6 +49,7 @@ pub(super) struct ZoneWorker {
     pub status: Arc<StatusHub>,
     pub keybindings: KeybindingFile,
     pub timing: SyncTiming,
+    pub environment_theme_tx: Option<watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>>,
 }
 
 /// Stops its worker when dropped, or when `stop` is awaited.
@@ -515,7 +516,7 @@ impl ZoneWorker {
     /// since (a value over its limit, a keybindings file edited by hand, a change that
     /// failed to queue) is put back. Returns whether the keybindings file took its rules.
     fn apply(&self) -> Result<bool, CoreError> {
-        let (rules, names) = self.store.change_settings_synced(|snapshot| {
+        let (rules, names, theme_changed) = self.store.change_settings_synced(|snapshot| {
             let stored = |key: &str| {
                 snapshot
                     .globals
@@ -524,8 +525,10 @@ impl ZoneWorker {
             };
             let plan = apply::plan(&snapshot.account);
             let mut writes = Vec::new();
+            let mut theme_changed = false;
             for (key, value) in &plan.values {
                 if stored(key) != *value {
+                    theme_changed |= key == "default_theme";
                     crate::settings::preferences::prepare_synced_write(
                         &mut writes,
                         key,
@@ -553,8 +556,11 @@ impl ZoneWorker {
                 .filter(|name| names::is_keybinding_name(name))
                 .cloned()
                 .collect();
-            Ok(((plan.keybindings, names), writes))
+            Ok(((plan.keybindings, names, theme_changed), writes))
         })?;
+        if theme_changed && let Some(tx) = &self.environment_theme_tx {
+            crate::settings::environment::notify_environment_theme_with(&self.store, tx);
+        }
         if names.is_empty() {
             return Ok(true);
         }
@@ -709,14 +715,13 @@ mod usage_sync_tests {
             usage_record::to_record(&peer_valid, sample_stamp("peer-linux")),
         );
 
-        let mut invalid_record = Record::new();
-        invalid_record.insert(
+        let invalid_record = Record::from([(
             "api_key".to_owned(),
             Field {
                 value: json!("secret"),
                 stamp: sample_stamp("bad"),
             },
-        );
+        )]);
         fake.peer_write_record(usage_record::ZONE, "peer-invalid", invalid_record);
 
         let self_copy = sample_snapshot("self-pc", "My Mac Copy", "macos");
@@ -763,16 +768,10 @@ mod usage_sync_tests {
         let fake_initial = FakeDeviceApi::new();
         let peer_a = sample_snapshot("peer-a", "Alpha", "linux");
         let peer_b = sample_snapshot("peer-b", "Beta", "windows");
-        fake_initial.peer_write_record(
-            usage_record::ZONE,
-            "peer-a",
-            usage_record::to_record(&peer_a, sample_stamp("peer-a")),
-        );
-        fake_initial.peer_write_record(
-            usage_record::ZONE,
-            "peer-b",
-            usage_record::to_record(&peer_b, sample_stamp("peer-b")),
-        );
+        let rec_a = usage_record::to_record(&peer_a, sample_stamp("peer-a"));
+        let rec_b = usage_record::to_record(&peer_b, sample_stamp("peer-b"));
+        fake_initial.peer_write_record(usage_record::ZONE, "peer-a", rec_a);
+        fake_initial.peer_write_record(usage_record::ZONE, "peer-b", rec_b.clone());
 
         let count = sync_usage_with_api(&store, &fake_initial, None, "self-pc")
             .await
@@ -781,11 +780,7 @@ mod usage_sync_tests {
         assert_eq!(store.list_peer_usage_snapshots().unwrap().len(), 2);
 
         let fake_after_removal = FakeDeviceApi::new();
-        fake_after_removal.peer_write_record(
-            usage_record::ZONE,
-            "peer-b",
-            usage_record::to_record(&peer_b, sample_stamp("peer-b")),
-        );
+        fake_after_removal.peer_write_record(usage_record::ZONE, "peer-b", rec_b);
 
         let count = sync_usage_with_api(&store, &fake_after_removal, None, "self-pc")
             .await

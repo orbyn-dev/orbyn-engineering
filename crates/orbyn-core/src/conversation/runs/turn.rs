@@ -9,7 +9,6 @@ mod trackers;
 use super::*;
 use crate::store::SoloPlanStamp;
 
-
 struct StartedRun {
     handle: RunHandle,
     events: mpsc::Receiver<EngineEvent>,

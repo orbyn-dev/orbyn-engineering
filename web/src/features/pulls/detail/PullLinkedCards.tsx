@@ -22,11 +22,16 @@ const KINDS: { kind: Kind; label: string }[] = [
   { kind: "renamed", label: "Renamed" },
 ];
 
+const finiteCount = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
 /** The bar's segments: each kind that has files, sized by its share of the four kinds. None when no file has a kind. */
 export function breakdownBars(counts: PullChangeBreakdown): { kind: Kind; share: number }[] {
-  const total = KINDS.reduce((sum, { kind }) => sum + Number(counts[kind]), 0);
+  const total = KINDS.reduce((sum, { kind }) => sum + finiteCount(counts[kind]), 0);
   if (total === 0) return [];
-  return KINDS.filter(({ kind }) => Number(counts[kind]) > 0).map(({ kind }) => ({ kind, share: (Number(counts[kind]) / total) * 100 }));
+  return KINDS.filter(({ kind }) => finiteCount(counts[kind]) > 0).map(({ kind }) => ({ kind, share: (finiteCount(counts[kind]) / total) * 100 }));
 }
 
 function Skeleton({ label }: { label: string }) {
@@ -71,20 +76,26 @@ export function ChangeBreakdownCard({ projectId, number }: { projectId: string; 
           <div className="pull-breakdown-kinds">
             {KINDS.map(({ kind, label }) => (
               <div key={kind}>
-                <b>{Number(data[kind])}</b>
+                <b>{finiteCount(data[kind])}</b>
                 <span data-kind={kind}>{label}</span>
               </div>
             ))}
           </div>
-          <div className="pull-kv">
-            <span>{Number(data.files)} {Number(data.files) === 1 ? "file" : "files"}</span>
-            <b>
-              <span className="pull-num">
-                +{Number(data.additions)} <span className="pull-num-del">−{Number(data.deletions)}</span>
-              </span>{" "}
-              lines
-            </b>
-          </div>
+          {(() => {
+            const rawFiles = Number(data.files);
+            const totalFiles = Number.isFinite(rawFiles) ? rawFiles : KINDS.reduce((sum, { kind }) => sum + finiteCount(data[kind]), 0);
+            return (
+              <div className="pull-kv">
+                <span>{totalFiles} {totalFiles === 1 ? "file" : "files"}</span>
+                <b>
+                  <span className="pull-num">
+                    +{finiteCount(data.additions)} <span className="pull-num-del">−{finiteCount(data.deletions)}</span>
+                  </span>{" "}
+                  lines
+                </b>
+              </div>
+            );
+          })()}
         </>
       )}
     </div>

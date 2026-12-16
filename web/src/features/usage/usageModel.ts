@@ -41,6 +41,8 @@ export interface EngineTotals {
   tokens: number;
   /** Null when no model of this engine has a price. */
   cost: number | null;
+  /** Billed amount in cents reported by the engine's account API, when available. */
+  billedCents: number | null;
   unpriced: boolean;
   models: ModelRow[];
   daily: Map<string, number>;
@@ -94,6 +96,8 @@ export interface UsageTotals {
   engines: EngineTotals[];
   tokens: number;
   cost: number | null;
+  /** Total billed amount in cents reported by engines that provide account billing, or null when none report it. */
+  billedCents: number | null;
   unpriced: boolean;
   input: number;
   output: number;
@@ -123,10 +127,15 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
         .map((model) => ({ ...model, engine: report.engine, tokens: modelTokens(model) }))
         .sort((a, b) => b.tokens - a.tokens);
       const priced = models.filter((model) => model.estimated_cost !== null);
+      const billedCents =
+        typeof report.billed_cents === "number" && Number.isFinite(report.billed_cents) && report.billed_cents >= 0
+          ? report.billed_cents
+          : null;
       return {
         engine: report.engine,
         tokens: models.reduce((sum, model) => sum + model.tokens, 0),
         cost: priced.length > 0 ? priced.reduce((sum, model) => sum + (model.estimated_cost ?? 0), 0) : null,
+        billedCents,
         unpriced: priced.length < models.length || models.some((model) => model.unpriced_tokens > 0),
         models,
         daily: new Map(report.days.map((day) => [day.date, day.tokens])),
@@ -135,15 +144,17 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
         ),
       };
     })
-    .filter((engine) => engine.tokens > 0)
+    .filter((engine) => engine.tokens > 0 || engine.billedCents !== null)
     .sort((a, b) => b.tokens - a.tokens);
   const models = engines.flatMap((engine) => engine.models);
   const costs = engines.flatMap((engine) => (engine.cost === null ? [] : [engine.cost]));
+  const billed = engines.flatMap((engine) => (engine.billedCents === null ? [] : [engine.billedCents]));
   const breakdown = costBreakdown(models);
   return {
     engines,
     tokens: engines.reduce((sum, engine) => sum + engine.tokens, 0),
     cost: costs.length > 0 ? costs.reduce((sum, cost) => sum + cost, 0) : null,
+    billedCents: billed.length > 0 ? billed.reduce((sum, cents) => sum + cents, 0) : null,
     unpriced: engines.some((engine) => engine.unpriced),
     input: models.reduce((sum, model) => sum + model.input_tokens, 0),
     output: models.reduce((sum, model) => sum + model.output_tokens, 0),
@@ -157,6 +168,12 @@ export function usageTotals(reports: readonly EngineUsage[], days: number, today
 
 export const formatUsd = (value: number) =>
   value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+/** Formats account-reported billed cents as "$12.40 billed", or null when absent/invalid. */
+export function formatBilledCents(cents: number | null | undefined): string | null {
+  if (typeof cents !== "number" || !Number.isFinite(cents) || cents < 0) return null;
+  return `${formatUsd(cents / 100)} billed`;
+}
 
 export const formatPercent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
@@ -183,7 +200,7 @@ export const CANONICAL_USAGE_PROVIDERS = [
   { id: "muse", label: "Muse" },
   { id: "pi", label: "Pi" },
   { id: "opencode", label: "OpenCode" },
-  { id: "cursor", label: "Cursor" },
+  { id: "cursor", label: "Grok Build (Cursor)" },
   { id: "kiro", label: "Kiro" },
   { id: "fx", label: "FX" },
   { id: "acp", label: "ACP" },

@@ -248,7 +248,8 @@ describe("Review and comments tab", () => {
     ]);
     render(<ReviewPanel threadId="t1" />);
     expect(await screen.findByText("On the pull request · 2")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter by file" }), { target: { value: "b.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filter by file" }));
+    fireEvent.click(screen.getByRole("option", { name: "b.ts" }));
     expect(screen.queryByText("Comment on a")).toBeNull();
     expect(screen.getByText("Comment on b")).toBeInTheDocument();
   });
@@ -257,7 +258,8 @@ describe("Review and comments tab", () => {
     put([draft("d1", "a.ts", 1, "Fix a"), draft("d2", "b.ts", 2, "Fix b"), draft("d3", "a.ts", 9, "Fix a again")]);
     render(<ReviewPanel threadId="t1" />);
     expect(screen.getByRole("button", { name: "Send all to engine" })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter by file" }), { target: { value: "a.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filter by file" }));
+    fireEvent.click(screen.getByRole("option", { name: "a.ts" }));
     fireEvent.click(screen.getByRole("button", { name: "Send 2 to engine" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("2 comments in 1 file")).toBeInTheDocument();
@@ -268,7 +270,8 @@ describe("Review and comments tab", () => {
   it("offers no send when the filter shows no draft", () => {
     put([draft("d1", "a.ts", 1, "Fix a")], [draft("o1", "b.ts", 3, "Sent b")]);
     render(<ReviewPanel threadId="t1" />);
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter by file" }), { target: { value: "b.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filter by file" }));
+    fireEvent.click(screen.getByRole("option", { name: "b.ts" }));
     expect(screen.queryByRole("button", { name: /to engine/ })).toBeNull();
   });
 

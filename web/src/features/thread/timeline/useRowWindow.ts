@@ -10,6 +10,7 @@ export interface Anchor {
 
 /** The padding above the first row, until a mounted row tells us the real number. */
 const FIRST_CONTENT_TOP = 24;
+export const NEAR_BOTTOM = 80;
 /** Scrolling less than this does not change which rows are mounted (the overscan is far larger). */
 const QUANTUM = 100;
 /** The longest a scroll target waits for its row to mount before giving up. */
@@ -104,11 +105,6 @@ export function useRowWindow({
   /** A height change is waiting for its commit; the anchor must not be re-read before it lands. */
   const relayout = useRef(false);
 
-  const stickToEnd = useCallback(() => {
-    const element = scroller.current;
-    if (element && element.clientHeight > 0) element.scrollTop = element.scrollHeight;
-  }, [scroller]);
-
   const capture = useCallback(() => {
     const element = scroller.current;
     const { offsets: now, entries: rows } = latest.current;
@@ -140,6 +136,22 @@ export function useRowWindow({
     const height = element.clientHeight;
     setView((prev) => (Math.abs(prev.top - rel) < QUANTUM && prev.height === height ? prev : { top: rel, height }));
   }, [capture, scroller]);
+
+  const lastEnd = useRef(0);
+  const stickToEnd = useCallback((explicit = false) => {
+    const element = scroller.current;
+    if (!element || !element.clientHeight) return;
+    const end = Math.max(0, element.scrollHeight - element.clientHeight);
+    // A live update can commit after a scroll but before the browser delivers its event.
+    // A resize alone leaves scrollTop unchanged or clamps it to the new end.
+    if (!explicit && element.scrollTop < lastEnd.current - 1 && end - element.scrollTop >= NEAR_BOTTOM) {
+      onUnpin();
+      onScroll();
+      return;
+    }
+    lastEnd.current = end;
+    element.scrollTop = end;
+  }, [onScroll, onUnpin, scroller]);
 
   // Rows can change height after they mount: images, code, streaming text, a card opening. A row
   // above the reading place moves it, so the view is shifted by the same amount at once, before
@@ -206,6 +218,7 @@ export function useRowWindow({
       // and restore the saved row before a zero scroll position can replace it.
       if (!element.clientHeight) {
         hidden = true;
+        lastEnd.current = 0;
         relayout.current = true;
         return;
       }

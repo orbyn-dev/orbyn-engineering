@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DRAFT_LAYOUT, RIGHT_TAB_IDS, botTabId, fileTabId, isBotTab, parseBotTab, parseFileTab, useUi, type BuiltinTab } from "./ui";
+import { DRAFT_LAYOUT, RIGHT_TAB_IDS, botTabId, cleanTabs, fileTabId, isBotTab, parseBotTab, parseFileTab, useUi, type BuiltinTab } from "./ui";
 
 const ui = () => useUi.getState();
-const DEFAULT_CLOSED: BuiltinTab[] = ["memory", "details", "terminal", "review", "crew", "tools", "linked", "devices", "library", "gate"];
+const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "review", "crew", "tools", "devices"];
 
 beforeEach(() => {
   ui().setLayoutKey(DRAFT_LAYOUT);
@@ -161,31 +161,49 @@ describe("saved preferences", () => {
 });
 
 describe("panel tab row", () => {
+  it("exposes the 8 built-in right sidebar tabs and cleanTabs drops legacy removed tab IDs", () => {
+    expect(RIGHT_TAB_IDS).toEqual(["diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices"]);
+    const cleaned = cleanTabs(
+      ["diff", "memory", "details", "side", "browser", "linked", "library", "gate", "activity"],
+      ["memory", "details", "side", "linked", "library", "gate", "tools"],
+    );
+    expect(cleaned.order).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
+    expect(cleaned.closed).toEqual(["tools", "terminal", "review", "crew", "devices"]);
+    for (const removed of ["memory", "details", "side", "linked", "library", "gate"]) {
+      expect(cleaned.order).not.toContain(removed);
+      expect(cleaned.closed).not.toContain(removed);
+    }
+  });
+
   it("remembers each thread's order and closed set", () => {
     ui().setLayoutKey("a");
     ui().reopenPanelTab("activity");
-    ui().reopenPanelTab("side");
-    ui().movePanelTab("side", 0);
+    ui().reopenPanelTab("tools");
+    ui().movePanelTab("tools", 0);
     ui().closePanelTab("activity");
     ui().setLayoutKey("b");
     expect(ui().panelTabOrder).toEqual([...RIGHT_TAB_IDS]);
     expect(ui().panelTabsClosed).toEqual([...RIGHT_TAB_IDS]);
     ui().setLayoutKey("a");
-    expect(ui().panelTabOrder).toEqual(["side", ...RIGHT_TAB_IDS.filter((id) => id !== "side")]);
-    expect(ui().panelTabsClosed).toEqual([...RIGHT_TAB_IDS.filter((id) => id !== "activity" && id !== "side"), "activity"]);
-    expect(ui().panelTab).toBe("side");
+    expect(ui().panelTabOrder).toEqual(["tools", ...RIGHT_TAB_IDS.filter((id) => id !== "tools")]);
+    expect(ui().panelTabsClosed).toEqual([...RIGHT_TAB_IDS.filter((id) => id !== "activity" && id !== "tools"), "activity"]);
+    expect(ui().panelTab).toBe("tools");
   });
 
-  it("drops stale ids from a saved row and keeps every tab closed when all were", async () => {
+  it("drops stale and removed ids from a saved row and keeps every tab closed when all were", async () => {
     localStorage.setItem(
       "orbyn.prefs.v1",
-      JSON.stringify({ panelTab: "pulls", panelTabOrder: ["pulls", "side", "side", "diff"], panelTabsClosed: ["diff", "files", "browser", "activity", "side"] }),
+      JSON.stringify({
+        panelTab: "pulls",
+        panelTabOrder: ["pulls", "tools", "tools", "diff", "memory", "details", "side", "linked", "library", "gate"],
+        panelTabsClosed: ["diff", "files", "browser", "activity", "tools", "memory", "details", "side", "linked", "library", "gate"],
+      }),
     );
     vi.resetModules();
     const fresh = (await import("./ui")).useUi.getState();
     expect(fresh.panelTab).toBeNull();
-    expect(fresh.panelTabOrder).toEqual(["side", "crew", "diff", "memory", "details", "terminal", "browser", "review", "activity", "tools", "linked", "devices", "library", "gate"]);
-    expect(fresh.panelTabsClosed).toEqual(["diff", "browser", "activity", "side", "memory", "details", "terminal", "review", "crew", "tools", "linked", "devices", "library", "gate"]);
+    expect(fresh.panelTabOrder).toEqual(["tools", "diff", "terminal", "browser", "review", "activity", "crew", "devices"]);
+    expect(fresh.panelTabsClosed).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "crew", "devices"]);
   });
 
   it("starts every thread's side panel with no tab open, and the order and closed set are per thread", () => {
@@ -203,11 +221,11 @@ describe("panel tab row", () => {
     ui().setLayoutKey("c");
     ui().reopenPanelTab("diff");
     ui().reopenPanelTab("browser");
-    ui().reopenPanelTab("side");
-    ui().movePanelTab("side", 0);
+    ui().reopenPanelTab("tools");
+    ui().movePanelTab("tools", 0);
     ui().resetPanelTabs();
     expect(ui().panelTabOrder).toEqual([...RIGHT_TAB_IDS]);
-    expect(ui().panelTabsClosed).toEqual(RIGHT_TAB_IDS.filter((id) => id !== "diff" && id !== "browser" && id !== "side"));
+    expect(ui().panelTabsClosed).toEqual(RIGHT_TAB_IDS.filter((id) => id !== "diff" && id !== "browser" && id !== "tools"));
     ui().closeOtherPanelTabs("browser");
     expect(ui().panelTabsClosed).toEqual(RIGHT_TAB_IDS.filter((id) => id !== "browser"));
     expect(ui().panelTab).toBe("browser");
@@ -315,7 +333,7 @@ describe("panel tab row", () => {
     expect(fresh.panelTabsClosed).toEqual(RIGHT_TAB_IDS.filter((tab) => tab !== "diff"));
   });
 
-  it("gives a saved row from before the Tools and Pass 582 tabs existed those tabs, closed, whatever its closed list was", async () => {
+  it("gives a saved row from before newer tabs existed those tabs, closed, and drops removed tabs", async () => {
     localStorage.setItem(
       "orbyn.prefs.v1",
       JSON.stringify({
@@ -325,12 +343,12 @@ describe("panel tab row", () => {
     );
     vi.resetModules();
     const fresh = (await import("./ui")).useUi.getState();
-    expect(fresh.panelTabsClosed).toEqual(["memory", "details", "terminal", "review", "crew", "tools", "linked", "devices", "library", "gate"]);
-    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "side", "crew", "memory", "details", "terminal", "review", "tools", "linked", "devices", "library", "gate"]);
-    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["memory", "details", "terminal", "review", "crew", "tools", "linked", "devices", "library", "gate"]);
+    expect(fresh.panelTabsClosed).toEqual(["terminal", "review", "tools", "crew", "devices"]);
+    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["terminal", "review", "tools", "crew", "devices"]);
   });
 
-  it("keeps a saved row's order while appending new Pass 582 tabs closed, and migrates legacy terminalOpen: true", async () => {
+  it("keeps a saved row's order while dropping removed tabs, appending missing tabs closed, and migrating legacy terminalOpen: true", async () => {
     localStorage.setItem(
       "orbyn.prefs.v1",
       JSON.stringify({
@@ -348,13 +366,13 @@ describe("panel tab row", () => {
     expect(fresh.panelOpen).toBe(true);
     expect(fresh.panelTab).toBe("terminal");
     expect(fresh.terminalOpen).toBe(false);
-    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", "memory", "details", "terminal"]);
-    expect(fresh.panelTabsClosed).toEqual(["tools", "memory", "details"]);
+    expect(fresh.panelTabOrder).toEqual(["diff", "browser", "activity", "crew", "tools", "review", "devices", "terminal"]);
+    expect(fresh.panelTabsClosed).toEqual(["tools"]);
     expect(fresh.layouts["a"]?.panelTab).toBe("terminal");
     expect(fresh.layouts["a"]?.terminalOpen).toBe(false);
-    expect(fresh.layouts["a"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "side", "crew", "memory", "details", "terminal", "review", "tools", "linked", "devices", "library", "gate"]);
-    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["memory", "details", "review", "crew", "tools", "linked", "devices", "library", "gate"]);
-    expect(fresh.layouts["b"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "side", "crew", "tools", "memory", "details", "terminal", "review", "linked", "devices", "library", "gate"]);
+    expect(fresh.layouts["a"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "terminal", "review", "tools", "crew", "devices"]);
+    expect(fresh.layouts["a"]?.panelTabsClosed).toEqual(["review", "tools", "crew", "devices"]);
+    expect(fresh.layouts["b"]?.panelTabOrder).toEqual(["diff", "browser", "activity", "tools", "terminal", "review", "crew", "devices"]);
   });
 
   it("skips a saved layout that is not an object instead of failing to load", async () => {
@@ -394,4 +412,31 @@ describe("panel tab row", () => {
     expect(ui().panelTabsClosed).not.toContain(id);
     expect(ui().panelTab).not.toBe(id);
   });
+
+  it("round-trips attachment file tabs and rejects malformed attachment tab ids", () => {
+    const target = { kind: "attachment", id: "att-1", name: "report.md", mime: "text/markdown" } as const;
+    const id = fileTabId(target);
+    expect(parseFileTab(id)).toEqual(target);
+    expect(parseFileTab(fileTabId({ kind: "attachment", id: "att-2", name: "raw", mime: "" }))).toEqual({
+      kind: "attachment",
+      id: "att-2",
+      name: "raw",
+      mime: "",
+    });
+    expect(parseFileTab(`file:${encodeURIComponent(JSON.stringify(["a", "", "name", "text/plain"]))}`)).toBeNull();
+    expect(parseFileTab(`file:${encodeURIComponent(JSON.stringify(["a", "att-1", "", "text/plain"]))}`)).toBeNull();
+    expect(parseFileTab(`file:${encodeURIComponent(JSON.stringify(["a", "att-1", "name"]))}`)).toBeNull();
+  });
+});
+
+it("leaves draft previews and ownerless file paths behind when starting a thread", () => {
+  const old = fileTabId({ kind: "thread", path: "index.ts" });
+  const preview = fileTabId({ kind: "explorer", projectId: "a", worktreeId: "w", path: "index.ts" });
+  useUi.setState({ panelTabOrder: ["diff", old, preview], panelTab: preview });
+  ui().adoptDraftLayout("b-thread");
+  expect(ui().panelTabOrder).toEqual(["diff"]);
+  expect(ui().panelTab).toBeNull();
+  ui().setLayoutKey(DRAFT_LAYOUT);
+  expect(ui().panelTabOrder).toEqual(["diff", old, preview]);
+  expect(ui().panelTab).toBe(preview);
 });

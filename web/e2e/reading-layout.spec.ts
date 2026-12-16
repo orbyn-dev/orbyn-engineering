@@ -37,7 +37,7 @@ for (const [name, theme] of THEMES) {
 }
 
 for (const [width, route, reading] of [
-  [768, "archive", false],
+  [768, "appearance", false],
   [1024, "general", true],
 ] as const) {
   test(`settings title aligns with content when navigation is hidden at ${width}px`, async ({ page }) => {
@@ -57,5 +57,26 @@ for (const [width, route, reading] of [
       const contentX = await body.evaluate((element) => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
       return Math.abs(titleX - contentX);
     }).toBeLessThanOrEqual(1);
+  });
+}
+
+for (const workspaceLayout of ["console", "reading"]) {
+  test(`zoomed ${workspaceLayout} keeps transcript links and the composer reachable`, async ({ page }) => {
+    await page.addInitScript(layout => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ workspaceLayout: layout })), workspaceLayout);
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    const transcript = page.locator(".transcript");
+    const spec = transcript.getByRole("link", { name: "the AG-UI event spec" });
+    const file = transcript.getByRole("button", { name: /compare_and_set_previous_state_transition\.rs/ });
+    const composer = page.getByRole("textbox", { name: /^Message/ });
+    for (const [width, height] of [[213, 440], [195, 425], [160, 330], [320, 660], [390, 850]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(spec).toBeAttached();
+      await expect.poll(() => transcript.evaluate(el => el.clientHeight)).toBeGreaterThan(0);
+      for (const control of [spec, file, composer]) {
+        await control.focus();
+        await expect(control).toBeFocused();
+        await control.click({ trial: true, timeout: 4000 });
+      }
+    }
   });
 }

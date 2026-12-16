@@ -26,13 +26,11 @@ async fn workflow_state(service: &Service, thread: &str) -> Option<String> {
 }
 
 async fn until_workflow(service: &Service, thread: &str, wanted: &str) {
-    for _ in 0..1000 {
-        if workflow_state(service, thread).await.as_deref() == Some(wanted) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the workflow never reached {wanted}");
+    support::poll_until(Duration::from_secs(10), || async {
+        (workflow_state(service, thread).await.as_deref() == Some(wanted)).then_some(())
+    })
+    .await
+    .unwrap_or_else(|| panic!("the workflow never reached {wanted}"));
 }
 
 fn workflow_states(events: &[Value]) -> Vec<String> {
@@ -51,7 +49,9 @@ async fn a_running_workflow_shows_its_script_and_stops() {
     until_workflow(&service, &thread, "running").await;
 
     // The turn's result has arrived, but the workflow it launched still runs.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    service
+        .events_until(&thread, None, |e| e["event"]["type"] == "TEXT_MESSAGE_END")
+        .await;
     let body = service.json(&format!("/api/threads/{thread}")).await;
     assert!(
         !body["active_run"].is_null(),

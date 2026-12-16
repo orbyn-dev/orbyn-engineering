@@ -17,6 +17,13 @@
   margin: 0 auto;
 }
 
+.psr-finding-detail,
+.psr-report,
+.psr-start {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .psr-main,
 .psr-history {
   min-width: 0;

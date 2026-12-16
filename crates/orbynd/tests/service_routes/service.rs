@@ -23,19 +23,23 @@ async fn token_is_required_on_api_agui_and_ws() {
         "/ws/terminal/x",
         "/api/threads/x/events",
     ] {
-        let response = client
-            .get(format!("{}{path}", service.url))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 401, "{path}");
-        let wrong = client
-            .get(format!("{}{path}", service.url))
-            .bearer_auth("wrong")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(wrong.status(), 401, "{path}");
+        let url = format!("{}{path}", service.url);
+        assert_eq!(
+            client.get(&url).send().await.unwrap().status(),
+            401,
+            "{path}"
+        );
+        assert_eq!(
+            client
+                .get(&url)
+                .bearer_auth("wrong")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401,
+            "{path}"
+        );
     }
     let response = client
         .post(format!("{}/agui/threads/x", service.url))
@@ -67,28 +71,29 @@ async fn hostile_host_and_origin_are_rejected_everywhere() {
     let dir = TempDir::new();
     let service = Service::start(&dir.path().join("data"), Options::default());
     for path in ["/api/info", "/", "/mcp/abc"] {
-        let response = service
+        let r = service
             .get(path)
             .header("Host", "evil.test")
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), 403, "{path}");
-        let body: Value = response.json().await.unwrap();
-        assert_eq!(body["code"], "host_not_allowed");
+        assert_eq!(r.status(), 403, "{path}");
+        assert_eq!(r.json::<Value>().await.unwrap()["code"], "host_not_allowed");
     }
-    let response = service
+    let r = service
         .get("/api/info")
         .header("Origin", "http://evil.test")
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 403);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["code"], "origin_not_allowed");
+    assert_eq!(r.status(), 403);
+    assert_eq!(
+        r.json::<Value>().await.unwrap()["code"],
+        "origin_not_allowed"
+    );
     let same = service
         .get("/api/info")
-        .header("Origin", service.url.clone())
+        .header("Origin", &service.url)
         .send()
         .await
         .unwrap();
@@ -123,22 +128,23 @@ async fn desktop_assets_can_call_only_the_owned_local_service_with_its_token() {
             .unwrap();
         assert_eq!(preflight.status(), 204);
         assert_eq!(preflight.headers()["access-control-allow-origin"], origin);
-        let response = service
+        let r = service
             .get("/api/info")
             .header("Origin", origin)
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.headers()["access-control-allow-origin"], origin);
-        let unauthenticated = service
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["access-control-allow-origin"], origin);
+        let url = format!("{}/api/info", service.url);
+        let unauth = service
             .client
-            .get(format!("{}/api/info", service.url))
+            .get(url)
             .header("Origin", origin)
             .send()
             .await
             .unwrap();
-        assert_eq!(unauthenticated.status(), 401);
+        assert_eq!(unauth.status(), 401);
     }
     for origin in [
         "null",
@@ -147,28 +153,22 @@ async fn desktop_assets_can_call_only_the_owned_local_service_with_its_token() {
         "tauri://evil",
         "http://evil.test",
     ] {
-        assert_eq!(
-            service
-                .get("/api/info")
-                .header("Origin", origin)
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            403
-        );
-    }
-    let plain = Service::start(&dir.path().join("web"), Options::default());
-    assert_eq!(
-        plain
+        let r = service
             .get("/api/info")
-            .header("Origin", "tauri://localhost")
+            .header("Origin", origin)
             .send()
             .await
-            .unwrap()
-            .status(),
-        403
-    );
+            .unwrap();
+        assert_eq!(r.status(), 403);
+    }
+    let plain = Service::start(&dir.path().join("web"), Options::default());
+    let r = plain
+        .get("/api/info")
+        .header("Origin", "tauri://localhost")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
     let wrong_header = service
         .client
         .request(
@@ -420,7 +420,7 @@ async fn second_run_on_a_thread_is_409_and_cancel_is_final() {
         .await;
     assert_eq!(status, 409);
     assert_eq!(body["code"], "thread_busy");
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_running(&service, &thread).await;
     let (status, _) = service
         .send(&format!("/api/runs/{run}/cancel"), json!({}))
         .await;
@@ -452,37 +452,30 @@ async fn replay_then_live_has_no_gap_or_duplicate() {
     let seen = first.last().unwrap()["seq"].as_i64().unwrap();
 
     // Second client resumes mid-log and stays connected across the live edge.
-    let follower = {
-        let client = reqwest::Client::new();
-        let url = format!("{}/api/threads/{thread}/events", service.url);
-        let token = service.token.clone();
-        tokio::spawn(async move {
-            let response = client
-                .get(url)
-                .bearer_auth(token)
-                .header("Last-Event-ID", seen.to_string())
-                .send()
-                .await
-                .unwrap();
-            let mut body = response.bytes_stream();
-            let mut parser = orbyn_core::agents::sse::SseParser::default();
-            let mut events: Vec<Value> = Vec::new();
-            use futures_util::StreamExt;
-            while let Some(Ok(chunk)) = body.next().await {
-                for frame in parser.push(&chunk).expect("test SSE frames fit the cap") {
-                    events.push(serde_json::from_str(&frame).unwrap());
-                }
-                if events
-                    .iter()
-                    .any(|event| event["event"]["type"] == "RUN_FINISHED")
-                {
-                    break;
-                }
+    let resp = reqwest::Client::new()
+        .get(format!("{}/api/threads/{thread}/events", service.url))
+        .bearer_auth(&service.token)
+        .header("Last-Event-ID", seen.to_string())
+        .send()
+        .await
+        .unwrap();
+    let follower = tokio::spawn(async move {
+        let (mut body, mut parser, mut events) = (
+            resp.bytes_stream(),
+            orbyn_core::agents::sse::SseParser::default(),
+            Vec::<Value>::new(),
+        );
+        use futures_util::StreamExt;
+        while let Some(Ok(chunk)) = body.next().await {
+            for frame in parser.push(&chunk).expect("test SSE frames fit the cap") {
+                events.push(serde_json::from_str(&frame).unwrap());
             }
-            events
-        })
-    };
-    tokio::time::sleep(Duration::from_millis(100)).await;
+            if events.iter().any(|e| e["event"]["type"] == "RUN_FINISHED") {
+                break;
+            }
+        }
+        events
+    });
     service.decide(approval["id"].as_str().unwrap(), true).await;
     let second = tokio::time::timeout(Duration::from_secs(15), follower)
         .await
@@ -754,16 +747,16 @@ async fn parent_stdin_close_stops_the_service_and_its_engines() {
     )
     .await;
     service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let poll = || {
+        let ok = std::fs::read_to_string(&pid_file).is_ok_and(|s| !s.trim().is_empty());
+        std::future::ready(ok.then_some(()))
+    };
+    support::poll_until(Duration::from_secs(10), poll)
+        .await
+        .expect("fake engine recorded pid");
     drop(service.child.stdin.take());
-    let mut status = None;
-    for _ in 0..1500 {
-        status = service.child.try_wait().unwrap();
-        if status.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    let wait_exit = || std::future::ready(service.child.try_wait().unwrap());
+    let status = support::poll_until(Duration::from_secs(15), wait_exit).await;
     assert!(status.expect("service exited").success());
 }
 
@@ -771,16 +764,15 @@ async fn parent_stdin_close_stops_the_service_and_its_engines() {
 async fn malformed_bodies_are_api_errors() {
     let dir = TempDir::new();
     let service = Service::start(&dir.path().join("data"), Options::default());
-    let response = service
+    let res = service
         .post("/api/workspace/setup")
         .header("Content-Type", "application/json")
         .body("{not json")
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["code"], "invalid_input");
+    assert_eq!(res.status(), 400);
+    assert_eq!(res.json::<Value>().await.unwrap()["code"], "invalid_input");
 }
 
 #[tokio::test]
@@ -797,7 +789,7 @@ async fn delete_refuses_an_active_thread_then_removes_it() {
         .await
         .unwrap();
     assert_eq!(busy.status(), 409);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_running(&service, &thread).await;
     service
         .send(&format!("/api/runs/{run}/cancel"), json!({}))
         .await;
@@ -818,6 +810,13 @@ async fn delete_refuses_an_active_thread_then_removes_it() {
             .status(),
         404
     );
+}
+
+async fn wait_running(service: &Service, thread: &str) {
+    let path = format!("/api/threads/{thread}");
+    let check =
+        || async { (service.json(&path).await["active_run"]["state"] == "running").then_some(()) };
+    support::poll_until(Duration::from_secs(5), check).await;
 }
 
 fn write(path: &std::path::Path, text: &str) {

@@ -364,3 +364,234 @@ fn pi_scanner_reads_token_variants_skips_non_assistant_and_deduplicates_forks() 
         })
     );
 }
+
+#[test]
+fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite_dedupe() {
+    use orbyn_contracts::ModelPrice;
+
+    use super::scan::scan_root_with_costs;
+    use super::scanners::scan_pi_records_with_stem;
+    use super::summarize::{Entry, Source, summarize_entries};
+
+    let dir = crate::testing::TempDir::new();
+    let file_a = dir.path().join("session_a.jsonl");
+    let file_b = dir.path().join("session_b.jsonl");
+    std::fs::write(
+        &file_a,
+        [
+            r#"{"type":"session","id":"sess-1","cwd":"/work"}"#,
+            // Assistant with responseModel + provider + usage.cost.total
+            r#"{"type":"message","id":"e1","timestamp":"2026-12-10T10:00:00Z","message":{"role":"assistant","provider":"anthropic","model":"claude-sonnet-4","responseModel":"claude-sonnet-4-20260514","usage":{"input":100,"output":50,"cacheRead":20,"cacheWrite":10,"cost":{"total":0.042}}}}"#,
+            // toolResult without model -> "Tools/summaries"
+            r#"{"type":"message","id":"e2","timestamp":"2026-12-10T10:01:00Z","message":{"role":"toolResult","usage":{"input":15,"output":5,"cost":{"total":0.005}}}}"#,
+            // standalone type == "usage" record (already provider-prefixed model)
+            r#"{"type":"usage","id":"e3","timestamp":"2026-12-10T10:02:00Z","provider":"openai","model":"openai/gpt-5","usage":{"input":200,"output":40}}"#,
+            // compaction record
+            r#"{"type":"compaction","id":"e4","timestamp":"2026-12-10T10:03:00Z","usage":{"input":30,"output":10,"cost":{"total":0.002}}}"#,
+            // branch_summary record
+            r#"{"type":"branch_summary","id":"e5","timestamp":"2026-12-10T10:04:00Z","usage":{"input":25,"output":5}}"#,
+            // Same short id `e1` with a DIFFERENT timestamp must NOT collide
+            r#"{"type":"message","id":"e1","timestamp":"2026-12-10T11:00:00Z","message":{"role":"assistant","provider":"anthropic","model":"claude-sonnet-4","responseModel":"claude-sonnet-4-20260514","usage":{"input":10,"output":5,"cost":{"total":0.008}}}}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    // Forked file repeats exact (id, timestamp, model) for e1 -> must deduplicate
+    std::fs::write(
+        &file_b,
+        r#"{"type":"message","id":"e1","timestamp":"2026-12-10T10:00:00Z","message":{"role":"assistant","provider":"anthropic","model":"claude-sonnet-4","responseModel":"claude-sonnet-4-20260514","usage":{"input":100,"output":50,"cacheRead":20,"cacheWrite":10,"cost":{"total":0.042}}}}"#,
+    )
+    .unwrap();
+
+    // Verify exact composite dedupe key format: ["pi", id, timestamp, model]
+    let records = scan_pi_records_with_stem(
+        std::io::BufReader::new(std::fs::File::open(&file_a).unwrap()),
+        "session_a",
+    );
+    assert_eq!(
+        records[0].key,
+        r#"["pi","e1","2026-12-10T10:00:00Z","anthropic/claude-sonnet-4-20260514"]"#
+    );
+    assert_eq!(records[0].reported_cost, Some(0.042));
+
+    let progress = EngineProgress::default();
+    let mut cache = ScanCache::default();
+    let outcome = scan_root_with_costs(
+        Engine::Pi,
+        dir.path(),
+        &mut cache,
+        None,
+        &progress,
+        &mut || {},
+    );
+    assert_eq!((outcome.scanned, outcome.skipped), (2, 0));
+
+    let sonnet_key = (
+        "2026-12-10".to_owned(),
+        "anthropic/claude-sonnet-4-20260514".to_owned(),
+        "standard".to_owned(),
+    );
+    assert_eq!(
+        outcome.totals.get(&sonnet_key),
+        Some(&Tokens {
+            input: 110,
+            output: 55,
+            cache_read: 20,
+            cache_write: 10,
+        }),
+        "forked e1 deduplicated, distinct timestamp e1 preserved"
+    );
+    let sonnet_cost = outcome.reported_costs.get(&sonnet_key).unwrap().cost;
+    assert!((sonnet_cost - 0.050).abs() < 1e-9, "got {sonnet_cost}");
+
+    // toolResult + compaction + branch_summary all land under "Tools/summaries"
+    // (e2 + e4 have reported cost; e5 is uncosted -> mixed bucket!).
+    let tools_key = (
+        "2026-12-10".to_owned(),
+        "Tools/summaries".to_owned(),
+        "standard".to_owned(),
+    );
+    assert_eq!(
+        outcome.totals.get(&tools_key),
+        Some(&Tokens {
+            input: 70,
+            output: 20,
+            cache_read: 0,
+            cache_write: 0,
+        })
+    );
+    let tools_reported = outcome.reported_costs.get(&tools_key).unwrap();
+    assert!((tools_reported.cost - 0.007).abs() < 1e-9);
+    assert_eq!(
+        tools_reported.tokens.total(),
+        60,
+        "e2(20) + e4(40) costed; e5(30) uncosted"
+    );
+
+    // type == "usage" with already-prefixed provider/model is not double-prefixed
+    let gpt_key = (
+        "2026-12-10".to_owned(),
+        "openai/gpt-5".to_owned(),
+        "standard".to_owned(),
+    );
+    assert_eq!(
+        outcome.totals.get(&gpt_key),
+        Some(&Tokens {
+            input: 200,
+            output: 40,
+            cache_read: 0,
+            cache_write: 0,
+        })
+    );
+
+    // Summarize prefers reported usage.cost.total over price table, and falls back to <rateModel> pricing.
+    let mut settings = crate::store::default_settings();
+    settings.model_prices = vec![
+        ModelPrice {
+            model: "claude-sonnet-4-20260514".into(),
+            tier: None,
+            input: 999.0,
+            output: 999.0,
+            cache_read: 0.0,
+            cache_write: 0.0,
+        },
+        ModelPrice {
+            model: "gpt-5".into(),
+            tier: None,
+            input: 10.0,
+            output: 20.0,
+            cache_read: 0.0,
+            cache_write: 0.0,
+        },
+    ];
+    let mut entries: Vec<Entry> = Vec::new();
+    for (k @ (day, model, tier), tokens) in &outcome.totals {
+        if let Some(reported) = outcome.reported_costs.get(k) {
+            entries.push(Entry {
+                day: day.clone(),
+                model: model.clone(),
+                tier: tier.clone(),
+                tokens: reported.tokens,
+                reported_cost: Some(reported.cost),
+            });
+            let uncosted = Tokens {
+                input: tokens.input.saturating_sub(reported.tokens.input),
+                output: tokens.output.saturating_sub(reported.tokens.output),
+                cache_read: tokens.cache_read.saturating_sub(reported.tokens.cache_read),
+                cache_write: tokens
+                    .cache_write
+                    .saturating_sub(reported.tokens.cache_write),
+            };
+            if uncosted.total() > 0 {
+                entries.push(Entry {
+                    day: day.clone(),
+                    model: model.clone(),
+                    tier: tier.clone(),
+                    tokens: uncosted,
+                    reported_cost: None,
+                });
+            }
+        } else {
+            entries.push(Entry {
+                day: day.clone(),
+                model: model.clone(),
+                tier: tier.clone(),
+                tokens: *tokens,
+                reported_cost: None,
+            });
+        }
+    }
+    // Also add an uncosted sonnet entry in the same (day, model, tier) bucket to verify mixed pricing.
+    entries.push(Entry {
+        day: "2026-12-10".into(),
+        model: "anthropic/claude-sonnet-4-20260514".into(),
+        tier: "standard".into(),
+        tokens: Tokens {
+            input: 1_000,
+            output: 0,
+            cache_read: 0,
+            cache_write: 0,
+        },
+        reported_cost: None,
+    });
+    let usage = summarize_entries(
+        "pi",
+        Source {
+            status: outcome.status,
+            scanned: outcome.scanned,
+            skipped: outcome.skipped,
+            history_path: outcome.history_path,
+        },
+        entries.into_iter(),
+        &settings,
+        None,
+    );
+    let sonnet = usage
+        .models
+        .iter()
+        .find(|m| m.model == "anthropic/claude-sonnet-4-20260514")
+        .unwrap();
+    let expected_sonnet = 0.050 + 1_000.0 / 1_000_000.0 * 999.0;
+    assert!(
+        (sonnet.estimated_cost.unwrap() - expected_sonnet).abs() < 1e-9,
+        "mixed bucket must sum reported cost + table-priced uncosted tokens: got {:?}",
+        sonnet.estimated_cost
+    );
+    assert_eq!(sonnet.unpriced_tokens, 0);
+
+    let tools = usage
+        .models
+        .iter()
+        .find(|m| m.model == "Tools/summaries")
+        .unwrap();
+    assert!((tools.estimated_cost.unwrap() - 0.007).abs() < 1e-9);
+    assert_eq!(tools.unpriced_tokens, 30);
+
+    let gpt = usage
+        .models
+        .iter()
+        .find(|m| m.model == "openai/gpt-5")
+        .unwrap();
+    let expected_gpt_cost = 200.0 / 1_000_000.0 * 10.0 + 40.0 / 1_000_000.0 * 20.0;
+    assert!((gpt.estimated_cost.unwrap() - expected_gpt_cost).abs() < 1e-9);
+}

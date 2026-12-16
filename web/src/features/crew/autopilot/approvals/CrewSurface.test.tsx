@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../generated/Project";
+import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { useBoardFocus } from "../../board/focus";
@@ -11,19 +12,34 @@ import { useRunFocus } from "./runFocus";
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
+  useConnection.setState({ crewPreview: false });
   window.location.hash = "";
   useRunFocus.getState().clear();
   useBoardFocus.getState().clear();
 });
 
 type Scenario = "crew" | `crew-${string}`;
-const on = (scenario: Scenario) => mock.reset(scenario);
+const on = (scenario: Scenario) => {
+  mock.reset(scenario);
+  useConnection.setState({ crewPreview: true });
+};
 
 describe("CrewSurface", () => {
   it("renders no Crew screen while the service has no Crew routes", async () => {
     const { container } = render(<CrewSurface tab="approvals" />);
     await waitFor(() => expect(mock.scenario).toBe("default"));
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("follows the shell flag on reconnect without a second preview lookup", async () => {
+    on("crew-empty");
+    const { container } = render(<CrewSurface tab="inbox" />);
+    await screen.findByRole("tab", { name: /^Inbox/ });
+    act(() => useConnection.setState({ crewPreview: false }));
+    expect(container).toBeEmptyDOMElement();
+    act(() => useConnection.setState({ crewPreview: true }));
+    await screen.findByRole("tab", { name: /^Inbox/ });
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/preview"))).toBe(false);
   });
 
   it("clears useRunFocus and useBoardFocus while mounted and lands on Activity", async () => {

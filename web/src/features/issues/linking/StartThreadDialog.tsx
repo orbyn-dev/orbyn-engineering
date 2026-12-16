@@ -5,6 +5,7 @@ import { navigate, routeHref } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 import { issuesApi, useApiVersion } from "../api";
 import type { IssueDetail } from "../contract";
 import { reloadIssueLinks } from "../model/links";
@@ -84,11 +85,13 @@ How to verify the fix
           <p className="iss-quiet">{investigating ? "Only the title and link are included. Edit the brief before you start." : "The issue’s text sits between the markers, as data for the engine to read. Change anything before you start."}</p>
         )}
         <label htmlFor={projectId}>Project</label>
-        <select id={projectId} value={project} onChange={(event) => setProject(event.target.value)}>
-          {projects.length === 0 ? <option value="">No project</option> : null}
-          {projects.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
-        </select>
-        <p className="iss-quiet">The engine, model, permission and branch are the project’s defaults, as for a new thread.</p>
+        <NativeSelect
+          id={projectId}
+          value={project}
+          options={projects.length === 0 ? [{ value: "", label: "No project" }] : projects.map((one) => ({ value: one.id, label: one.name }))}
+          onChange={setProject}
+        />
+        <p className="iss-quiet">Your message goes to the Chief of Staff. If this project has a configured Chief, the chat uses that provider, model and effort.</p>
       </div>
     </ConfirmDialog>
   );

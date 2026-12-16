@@ -6,7 +6,7 @@ use serde_json::json;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::{InvokeBody, Request};
-use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Rect, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -337,6 +337,13 @@ pub fn destroy_overlay_windows(app: &AppHandle) -> Result<(), String> {
         .map_err(|_| "Cannot close old overlay windows: the main thread stopped.".to_owned())?
 }
 
+fn overlay_background_color(theme: Option<tauri::Theme>) -> tauri::window::Color {
+    match theme {
+        Some(tauri::Theme::Light) => tauri::window::Color(255, 255, 255, 255),
+        _ => tauri::window::Color(10, 10, 10, 255),
+    }
+}
+
 fn build_overlay_window(
     app: &AppHandle,
     label: &str,
@@ -345,22 +352,19 @@ fn build_overlay_window(
     width: f64,
     height: f64,
 ) -> tauri::Result<WebviewWindow> {
-    let navigating = app.clone();
-    let opening = app.clone();
-    WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(target))
+    let theme = crate::main_window(app).and_then(|window| window.theme().ok());
+    let bg = overlay_background_color(theme);
+    let builder = WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(target))
         .title(title)
         .inner_size(width, height)
         .resizable(false)
         .decorations(false)
+        .shadow(true)
+        .background_color(bg)
         .always_on_top(true)
         .skip_taskbar(true)
-        .visible(false)
-        .on_navigation(move |url| crate::links::on_navigation(&navigating, url))
-        .on_new_window(move |url, _| {
-            crate::links::open_outside(&opening, &url);
-            NewWindowResponse::Deny
-        })
-        .build()
+        .visible(false);
+    crate::links::route_links(builder, app, label).build()
 }
 
 /// Logical-pixel bounding rectangle used for tray/monitor placement calculations.
@@ -387,10 +391,41 @@ pub fn popover_position_in_bounds(
     let max_y = (monitor.y + monitor.height - MENUBAR_HEIGHT - margin).max(min_y);
     let y = if is_macos {
         (tray.y + tray.height + 6.0).clamp(min_y, max_y)
+    } else if tray.y - monitor.y < monitor.height / 2.0 {
+        (tray.y + tray.height + 8.0).clamp(min_y, max_y)
     } else {
         (tray.y - MENUBAR_HEIGHT - 8.0).clamp(min_y, max_y)
     };
     (x, y)
+}
+
+/// Computes the top-left logical position for the quick launcher within a monitor's logical bounds.
+pub fn launcher_position_in_bounds(monitor: LogicalBounds) -> (f64, f64) {
+    let x = monitor.x + ((monitor.width - LAUNCHER_WIDTH) / 2.0).max(16.0);
+    let y = monitor.y
+        + (monitor.height * 0.16).clamp(48.0, (monitor.height - LAUNCHER_HEIGHT - 24.0).max(48.0));
+    (x, y)
+}
+
+fn monitor_logical_bounds(monitor: Option<&tauri::Monitor>) -> LogicalBounds {
+    monitor
+        .map(|m| {
+            let scale = m.scale_factor();
+            let pos = m.position();
+            let size = m.size();
+            LogicalBounds {
+                x: f64::from(pos.x) / scale,
+                y: f64::from(pos.y) / scale,
+                width: f64::from(size.width) / scale,
+                height: f64::from(size.height) / scale,
+            }
+        })
+        .unwrap_or(LogicalBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+        })
 }
 
 pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
@@ -454,24 +489,7 @@ fn monitor_for_rect(app: &AppHandle, rect: Option<&Rect>) -> Option<tauri::Monit
 fn position_menubar_window(app: &AppHandle, window: &WebviewWindow, rect: Option<Rect>) {
     let monitor = monitor_for_rect(app, rect.as_ref());
     let scale = monitor.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let mon = monitor
-        .as_ref()
-        .map(|m| {
-            let pos = m.position();
-            let size = m.size();
-            LogicalBounds {
-                x: f64::from(pos.x) / scale,
-                y: f64::from(pos.y) / scale,
-                width: f64::from(size.width) / scale,
-                height: f64::from(size.height) / scale,
-            }
-        })
-        .unwrap_or(LogicalBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 1440.0,
-            height: 900.0,
-        });
+    let mon = monitor_logical_bounds(monitor.as_ref());
     let (x, y) = if let Some(rect) = rect {
         let pos = rect.position.to_logical::<f64>(scale);
         let size = rect.size.to_logical::<f64>(scale);
@@ -532,13 +550,8 @@ pub fn toggle_quick_launcher(app: &AppHandle) {
 
 fn position_launcher_window(app: &AppHandle, window: &WebviewWindow) {
     let monitor = app.primary_monitor().ok().flatten();
-    let scale = monitor.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let screen = monitor
-        .as_ref()
-        .map(|m| m.size().to_logical::<f64>(scale))
-        .unwrap_or_else(|| tauri::LogicalSize::new(1440.0, 900.0));
-    let x = ((screen.width - LAUNCHER_WIDTH) / 2.0).max(16.0);
-    let y = (screen.height * 0.16).clamp(48.0, (screen.height - LAUNCHER_HEIGHT - 24.0).max(48.0));
+    let mon = monitor_logical_bounds(monitor.as_ref());
+    let (x, y) = launcher_position_in_bounds(mon);
     let _ = window.set_position(LogicalPosition::new(x, y));
 }
 
@@ -573,6 +586,21 @@ pub fn quick_launcher_state(
     Ok(launcher.state())
 }
 
+async fn run_on_main<T: Send + 'static>(
+    app: AppHandle,
+    task: impl FnOnce(&AppHandle) -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(task(&handle));
+    })
+    .map_err(|_| UNAVAILABLE)?;
+    tauri::async_runtime::spawn_blocking(move || receiver.recv().map_err(|_| UNAVAILABLE))
+        .await
+        .map_err(|_| UNAVAILABLE)??
+}
+
 #[tauri::command]
 pub async fn quick_launcher_configure(
     app: AppHandle,
@@ -581,12 +609,11 @@ pub async fn quick_launcher_configure(
 ) -> Result<QuickLauncherState, &'static str> {
     require_product_caller(&window)?;
     let settings = settings_from_body(request.body())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    run_on_main(app, move |app| {
         let launcher = app.state::<QuickLauncher>();
-        launcher.configure(&app, settings)
+        launcher.configure(app, settings)
     })
     .await
-    .map_err(|_| UNAVAILABLE)?
 }
 
 #[tauri::command]
@@ -596,18 +623,17 @@ pub async fn quick_launcher_setup(
     action: QuickLauncherSetupAction,
 ) -> Result<QuickLauncherState, &'static str> {
     require_product_caller(&window)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    run_on_main(app, move |app| {
         let launcher = app.state::<QuickLauncher>();
         match action {
             QuickLauncherSetupAction::RetryShortcut => {
-                launcher.apply_shortcut(&app);
-                emit_state_changed(&app);
+                launcher.apply_shortcut(app);
+                emit_state_changed(app);
                 Ok(launcher.state())
             }
         }
     })
     .await
-    .map_err(|_| UNAVAILABLE)?
 }
 
 #[tauri::command]
@@ -699,172 +725,4 @@ pub fn menubar_action(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_shortcut_is_option_space_on_mac_and_alt_space_on_windows() {
-        let chord = default_shortcut();
-        assert_eq!(chord.key, " ");
-        assert!(chord.alt);
-        assert!(!chord.mod_key);
-        assert!(!chord.shift);
-        assert!(!chord.ctrl);
-        assert_eq!(format_shortcut_label(&chord, "macos"), "⌥ Space");
-        assert_eq!(format_shortcut_label(&chord, "windows"), "Alt+Space");
-        assert!(chord_helpers::parse_chord(&chord).is_ok());
-    }
-
-    #[test]
-    fn conflict_message_names_shortcut_and_settings() {
-        let chord = default_shortcut();
-        assert_eq!(
-            shortcut_conflict_message(&chord, "macos"),
-            "Global shortcut ⌥ Space is held by another app — choose a new key in Settings."
-        );
-        assert_eq!(
-            shortcut_conflict_message(&chord, "windows"),
-            "Global shortcut Alt+Space is held by another app — choose a new key in Settings."
-        );
-    }
-
-    #[test]
-    fn settings_validation_requires_modifier_and_valid_key() {
-        let mut settings = QuickLauncherSettings::default();
-        assert!(settings.validate().is_ok());
-
-        settings.quick_launcher_shortcut.alt = false;
-        assert_eq!(settings.validate(), Err(NEEDS_MODIFIER));
-
-        settings.quick_launcher_shortcut.mod_key = true;
-        settings.quick_launcher_shortcut.key = "nope".to_owned();
-        assert_eq!(settings.validate(), Err(BAD_KEY));
-    }
-
-    #[test]
-    fn popover_position_clamps_within_monitor_bounds_for_macos_and_windows() {
-        let primary = LogicalBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 1440.0,
-            height: 900.0,
-        };
-        let (mx, my) = popover_position_in_bounds(
-            LogicalBounds {
-                x: 1200.0,
-                y: 0.0,
-                width: 32.0,
-                height: 24.0,
-            },
-            primary,
-            true,
-        );
-        assert!(mx >= 8.0 && mx + MENUBAR_WIDTH <= 1432.0);
-        assert_eq!(my, 30.0);
-
-        let (wx, wy) = popover_position_in_bounds(
-            LogicalBounds {
-                x: 1380.0,
-                y: 860.0,
-                width: 24.0,
-                height: 40.0,
-            },
-            primary,
-            false,
-        );
-        assert_eq!(wx, 1440.0 - MENUBAR_WIDTH - 8.0);
-        assert_eq!(wy, 860.0 - MENUBAR_HEIGHT - 8.0);
-
-        // Secondary monitor with negative X origin.
-        let (sx, sy) = popover_position_in_bounds(
-            LogicalBounds {
-                x: -120.0,
-                y: 0.0,
-                width: 28.0,
-                height: 24.0,
-            },
-            LogicalBounds {
-                x: -1920.0,
-                y: 0.0,
-                width: 1920.0,
-                height: 1080.0,
-            },
-            true,
-        );
-        assert_eq!(sx, -MENUBAR_WIDTH - 8.0);
-        assert_eq!(sy, 30.0);
-    }
-
-    #[test]
-    fn blur_debounce_only_suppresses_clicks_within_window() {
-        let launcher = QuickLauncher::default();
-        let now = Instant::now();
-        assert!(!launcher.recently_blurred(BLUR_DEBOUNCE, now));
-        launcher.note_menubar_blur();
-        let recorded = launcher
-            .last_menubar_blur
-            .lock()
-            .unwrap()
-            .expect("blur instant");
-        assert!(launcher.recently_blurred(BLUR_DEBOUNCE, recorded + Duration::from_millis(50)));
-        assert!(!launcher.recently_blurred(BLUR_DEBOUNCE, recorded + Duration::from_millis(250)));
-    }
-
-    #[test]
-    fn valid_id_accepts_alphanumeric_and_rejects_traversal() {
-        assert!(valid_id("thread-1_abc"));
-        assert!(!valid_id(""));
-        assert!(!valid_id("../etc/passwd"));
-        assert!(!valid_id("a/b"));
-        assert!(!valid_id(&"x".repeat(129)));
-    }
-
-    #[test]
-    fn validate_action_rejects_oversized_draft_and_bad_ids() {
-        assert!(
-            validate_action(&MenubarAction::NewThread {
-                project_id: Some("p1".to_owned()),
-                draft: Some("x".repeat(MAX_DRAFT_CHARS)),
-            })
-            .is_ok()
-        );
-        assert_eq!(
-            validate_action(&MenubarAction::NewThread {
-                project_id: Some("p1".to_owned()),
-                draft: Some("x".repeat(MAX_DRAFT_CHARS + 1)),
-            }),
-            Err(INVALID_ACTION)
-        );
-        assert_eq!(
-            validate_action(&MenubarAction::FocusThread {
-                thread_id: "../bad".to_owned(),
-            }),
-            Err(INVALID_ACTION)
-        );
-    }
-
-    #[test]
-    fn state_serializes_expected_fields() {
-        let settings = QuickLauncherSettings::default();
-        let state = compute_state(
-            &settings,
-            false,
-            Some(shortcut_conflict_message(
-                &settings.quick_launcher_shortcut,
-                "macos",
-            )),
-            true,
-            "macos",
-        );
-        let value = serde_json::to_value(&state).unwrap();
-        assert_eq!(value["supported"], true);
-        assert_eq!(value["platform"], "macos");
-        assert_eq!(value["shortcut_registered"], false);
-        assert_eq!(
-            value["shortcut_message"],
-            "Global shortcut ⌥ Space is held by another app — choose a new key in Settings."
-        );
-        assert_eq!(value["shortcut"]["key"], " ");
-        assert_eq!(value["shortcut"]["alt"], true);
-    }
-}
+mod tests;

@@ -5,6 +5,7 @@ use super::{
     Core, CrewGoal, McpBinding, Result, Thread, Value, current_goal, invalid, json, proof,
     public_error,
 };
+use crate::crew::goal::CrewGoalStore;
 use crate::source_control::{
     forge::crew::is_commit,
     git::{git_hardened_capped, git_hardened_output_capped, text},
@@ -64,7 +65,7 @@ pub(super) async fn apply(
     core.store
         .invalidate_crew_goal_revision(&thread.id, id, &head)
         .map_err(public_error)?;
-    core.crew_channels.notify_goal(&thread.id);
+    core.crew.channels.notify_goal(&thread.id);
     Ok(json!({"goal":current_goal(core,&thread.id,id)?, "head":head}))
 }
 

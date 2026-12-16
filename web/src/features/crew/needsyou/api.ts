@@ -24,7 +24,7 @@ import type { NeedsYouDismissBody } from "../../../generated/NeedsYouDismissBody
 import type { NeedsYouDismissed } from "../../../generated/NeedsYouDismissed";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import type { NeedsYouKind } from "../../../generated/NeedsYouKind";
-import type { NeedsYouList } from "../../../generated/NeedsYouList";
+import { fetchNeedsYouList, invalidateNeedsYouSnapshot } from "./poll/coordinator";
 
 const PAGE = 200;
 /** The most pages one read follows, so a very long queue cannot hold the inbox open. */
@@ -68,9 +68,23 @@ async function watchNames(items: NeedsYouItem[], signal?: AbortSignal): Promise<
   return Object.fromEntries(crews.map((crew) => [crew.id, crew.name]));
 }
 
+// The device-wide list already reports every waiting kind, up to its 200-item cap.
+// Join the in-flight Inbox read only. A capped, missing or failed index cannot
+// rule out a decision, so keep the independent detail reads in those cases.
+async function needsDetails(kind: "could_not_start" | "background_review", signal?: AbortSignal): Promise<boolean> {
+  try {
+    const { items, count } = await fetchNeedsYouList(signal, { maxAgeMs: 0 });
+    return count !== items.length || count >= 200 || items.some((item) => item.kind === kind);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return true;
+  }
+}
+
 export const needsApi = {
   /** The tasks refused at their start: the Needs you column of every crew's board, the cards that say so. */
   async couldNotStart(signal?: AbortSignal): Promise<FlowCard[]> {
+    if (!await needsDetails("could_not_start", signal)) return [];
     const crews = await pages<FlowCrewList, string>((offset) => `/api/crew/flow/crews?limit=${PAGE}&offset=${offset}`, (page) => page.crews.map((crew) => crew.id), signal);
     const boards = await Promise.all(crews.map((crew) => get<FlowBoard>(`/api/crew/flow/board?crew=${encodeURIComponent(crew)}&column=needs_you&limit=50&offset=0`, signal)));
     return boards.flatMap((board) => board.columns.flatMap((column) => column.cards)).filter((card) => card.could_not_start);
@@ -122,7 +136,7 @@ export const needsApi = {
   async sharedWaiting(signal?: AbortSignal): Promise<SharedWaiting> {
     let all: NeedsYouItem[];
     try {
-      all = (await get<NeedsYouList>("/api/crew/needs-you", signal)).items;
+      all = (await fetchNeedsYouList(signal, { maxAgeMs: 0 })).items;
     } catch (failure) {
       if (failure instanceof ApiFailure && failure.status === 404) return { watch: { items: [], names: {} }, stopped: { items: [] }, twice: { items: [] }, stops: { items: [] }, gate: { items: [] }, review: { items: [] }, questions: { items: [] }, manual: { items: [] }, couldNotStart: { items: [] } };
       throw failure;
@@ -150,16 +164,25 @@ export const needsApi = {
    * reads as "keep hiding it here".
    */
   dismissNeedsYou(kind: NeedsYouKind, id: string): Promise<NeedsYouDismissed> {
+    invalidateNeedsYouSnapshot();
     const body: NeedsYouDismissBody = { kind, id };
-    return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body);
+    return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body).then((result) => {
+      invalidateNeedsYouSnapshot();
+      return result;
+    });
   },
   /** Submits a person's direct reply to an open worker `crew_ask` question from the Needs you inbox. */
   answerNeedsYou(questionId: string, answer: string): Promise<NeedsYouAnswered> {
+    invalidateNeedsYouSnapshot();
     const body: NeedsYouAnswerBody = { question_id: questionId, answer };
-    return request<NeedsYouAnswered>("POST", "/api/crew/needs-you/answer", body);
+    return request<NeedsYouAnswered>("POST", "/api/crew/needs-you/answer", body).then((result) => {
+      invalidateNeedsYouSnapshot();
+      return result;
+    });
   },
   /** The background crews that have a run waiting for review, each with its runs. */
   async backgroundWaiting(signal?: AbortSignal): Promise<{ crew: BackgroundCrew; runs: BackgroundRun[] }[]> {
+    if (!await needsDetails("background_review", signal)) return [];
     const crews = await pages<BackgroundCrewList, BackgroundCrew>((offset) => `/api/crew/background?limit=${PAGE}&offset=${offset}`, (page) => page.crews, signal);
     return Promise.all(
       crews

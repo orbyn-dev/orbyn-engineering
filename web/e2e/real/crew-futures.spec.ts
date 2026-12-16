@@ -48,7 +48,7 @@ function watchThread(page: Page, servicePage: string, threadId: string) {
 // Each look gets a new project with no previous settings or experiments.
 // Creating a thread through the API does not send a prompt or start a provider run.
 for (const [look, prefs] of looks) {
-  test(`Crew Futures remembers a Team decision after reload (${look})`, async ({ page }, info) => {
+  test(`Crew Futures remembers a project decision after reload (${look})`, async ({ page }, info) => {
     test.setTimeout(90_000);
     const { service, projectId } = await startProject({ crewPreview: true, fakeEngines: true });
     try {
@@ -63,6 +63,12 @@ for (const [look, prefs] of looks) {
       const { ordinaryThread, errors } = watchThread(page, service.page, thread.id);
       await page.addInitScript((stored) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify(stored)), prefs);
       await page.setViewportSize(wide);
+      // Futures belongs to a project conversation, independent of delegation mode.
+      const explore = page.getByRole("button", { name: "Explore consequences" });
+      await page.goto(`${service.page}#/new/scratch`);
+      await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+      await expect(explore).toHaveCount(0);
+      await service.api("PATCH", `/api/threads/${thread.id}`, { archived: true });
       const opening = ordinaryThread();
       await page.goto(`${service.page}#/threads/${thread.id}`);
       expect((await opening).status()).toBe(404);
@@ -70,18 +76,24 @@ for (const [look, prefs] of looks) {
       await expect(root).toHaveAttribute("data-theme", prefs.theme);
       await expect.poll(() => root.getAttribute("data-preset")).toBe(prefs.darkPreset);
 
-      const scope = page.getByRole("tablist", { name: "Reply scope" });
-      const explore = page.getByRole("button", { name: "Explore consequences" });
       const dialog = page.getByRole("dialog", { name: "Explore consequences" });
       const button = (name: string) => dialog.getByRole("button", { name, exact: true });
-      await scope.getByRole("tab", { name: "Solo", exact: true }).click();
+      await expect(page.getByText("This thread is archived and read-only.")).toBeVisible();
       await expect(explore).toHaveCount(0);
-      await scope.getByRole("tab", { name: "Team", exact: true }).click();
+      // The explorer excludes archived conversations. Restoring one must
+      // resume its own scoped checkout lookup, never an unscoped fallback.
+      const checkout = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === `/api/projects/${projectId}/worktrees` && url.searchParams.get("thread") === thread.id;
+      });
+      await page.getByRole("button", { name: "Unarchive", exact: true }).click();
+      expect((await checkout).status()).toBe(200);
       await expect(explore).toHaveAttribute("aria-haspopup", "dialog");
+      await expect(page.getByRole("tablist", { name: "Reply scope" })).toHaveCount(0);
       await expect(explore).toHaveAttribute("title", "Explore consequences");
       await explore.press("Enter");
-      await expect(dialog.getByRole("combobox", { name: "Example" })).toHaveValue("theme");
-      await expect(dialog.getByRole("combobox", { name: "Experiment" })).toHaveValue("paradox");
+      await expect(dialog.getByRole("button", { name: "Example" })).toHaveText("Workspace theme");
+      await expect(dialog.getByRole("button", { name: "Experiment", exact: true })).toHaveText("Find a missing decision");
       await expect(button("Preview experiment")).toBeEnabled();
       await expect(dialog.getByRole("button", { name: /enable|disable/i })).toHaveCount(0);
       await expect(dialog.getByText("Replays and decisions stay on this device.")).toBeVisible();
@@ -105,19 +117,20 @@ for (const [look, prefs] of looks) {
       await button("Reset default").click();
       await expect(pair.getByRole("cell")).toHaveText(["Dark", "Dark", "Dark", "Dark"]);
       await button("Change default to Light").click();
-      await expect(dialog.getByRole("combobox", { name: "Your decision" })).toHaveValue("");
+      await expect(dialog.getByRole("button", { name: "Your decision" })).toHaveText("Choose a rule or defer");
       await expect(button("Save decision")).toBeDisabled();
       if (look === "light") await capture(page, dialog, info, "crew-futures-paradox");
       await capture(page, dialog, info, look + "-decision-wide");
       await page.setViewportSize(narrow);
       if (look === "light") await capture(page, dialog, info, "crew-futures-narrow");
       await capture(page, dialog, info, look + "-decision-narrow");
-      await dialog.getByRole("combobox", { name: "Your decision" }).selectOption("preserve");
+      await dialog.getByRole("button", { name: "Your decision" }).click();
+      await page.getByRole("option", { name: "Keep personal choices", exact: true }).click();
       await button("Save and replay").click();
       await expect(dialog.getByRole("status").filter({ hasText: "Decision recorded" })).toBeVisible();
       const replay = dialog.getByRole("table", { name: "Replayed rule" });
       await expect(replay.getByRole("cell")).toHaveText(["Light", "Dark"]);
-      await expect(dialog.getByRole("combobox", { name: "Your decision" })).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Your decision" })).toHaveCount(0);
       await replay.scrollIntoViewIfNeeded();
       await capture(page, dialog, info, look + "-recorded-narrow");
 
@@ -164,11 +177,14 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     const opening = ordinaryThread();
     await page.goto(`${service.page}#/threads/${thread.id}`);
     expect((await opening).status()).toBe(404);
-    await page.getByRole("tablist", { name: "Reply scope" }).getByRole("tab", { name: "Team", exact: true }).click();
     await page.getByRole("button", { name: "Explore consequences" }).click();
     const dialog = page.getByRole("dialog", { name: "Explore consequences" });
     const button = (name: string) => dialog.getByRole("button", { name, exact: true });
-    const field = (name: string) => dialog.getByRole("combobox", { name, exact: true });
+    const field = (name: string) => dialog.getByRole("button", { name, exact: true });
+    const choose = async (name: string, option: string) => {
+      await field(name).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
     const table = (name: string) => dialog.getByRole("table", { name, exact: true });
     const run = async () => {
       await button("Preview experiment").click();
@@ -180,8 +196,8 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     await expect(button("Preview experiment")).toBeDisabled();
     await dialog.getByRole("textbox", { name: "Setting name" }).fill("Project appearance");
     await frame("setup");
-    await field("Saved state").selectOption("resolvedAndOverride");
-    await field("After restart").selectOption("useOverride");
+    await choose("Saved state", "Value and personal override");
+    await choose("After restart", "Read the personal override");
     await run();
     await expect(dialog.getByText("The stored state retains the distinction", { exact: true })).toBeVisible();
     await expect(field("Your decision")).toHaveCount(0);
@@ -198,9 +214,9 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     await missing.scrollIntoViewIfNeeded();
     await frame("skills");
     await button("Experiments").click();
-    await expect(field("Saved state")).toHaveValue("resolvedAndOverride");
-    await field("After restart").selectOption("followDefault");
-    await field("Agreed rule").selectOption("explicitWins");
+    await expect(field("Saved state")).toHaveText("Value and personal override");
+    await choose("After restart", "Follow the new default");
+    await choose("Agreed rule", "Keep personal choices");
     await run();
     await expect(dialog.getByText("The model breaks the agreed rule", { exact: true })).toBeVisible();
     await expect(field("Your decision")).toHaveCount(0);
@@ -208,14 +224,14 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     await frame("custom-regression");
 
     await button("Experiments").click();
-    await field("Experiment").selectOption("rehearse");
+    await choose("Experiment", "Rehearse a policy change");
     await run();
     await expect(table("Storage designs").getByRole("rowheader")).toHaveText(["Separate override", "Source flag"]);
     await expect(table("Storage designs").getByRole("cell")).toHaveText(["Dark", "Dark", "Yes", "Light", "Light", "No"]);
     await frame("rehearse");
 
     await button("Experiments").click();
-    await field("Experiment").selectOption("combine");
+    await choose("Experiment", "Combine behaviors");
     const immediate = dialog.getByRole("checkbox", { name: "Enforce policy immediately" });
     const personal = dialog.getByRole("checkbox", { name: "Keep personal choices" });
     await immediate.check();
@@ -235,7 +251,7 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     await frame("combine");
 
     await button("Experiments").click();
-    await field("Experiment").selectOption("stress");
+    await choose("Experiment", "Test an offline restart");
     await run();
     await expect(table("Offline restarts").getByRole("rowheader")).toHaveText(["0", "1"]);
     await expect(table("Offline restarts").getByRole("cell")).toHaveText(["Light", "Light", "Light", "Dark", "Dark", "Light"]);

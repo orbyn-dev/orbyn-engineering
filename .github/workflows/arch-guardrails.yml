@@ -31,8 +31,11 @@ jobs:
         run: python3 scripts/test_structure_audit.py && python3 scripts/structure_audit.py --check scripts/structure-baseline.json
       - name: Web and engine-host architecture guardrails
         run: node web/scripts/arch-check.mjs
-      - name: CI required check names
-        run: python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py
+      - name: CI scope and required check names
+        run: |
+          python3 scripts/ci/test_ci_scope.py
+          python3 scripts/test_check_ci_required_names.py
+          python3 scripts/check_ci_required_names.py
       - name: CI security and test hygiene
         run: python3 scripts/hygiene/test_check_ci_and_test_hygiene.py && python3 scripts/hygiene/check_ci_and_test_hygiene.py
       - name: Advisory PR size check

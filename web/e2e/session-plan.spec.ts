@@ -6,6 +6,7 @@ test("eng2-plan-active: a saved checklist survives reopening across narrow and d
   await page.goto("/#/threads/t-done");
   const dialog = page.getByRole("dialog");
   await page.getByRole("button", { name: "Session", exact: true }).click();
+  await expect(dialog).toHaveAccessibleName("Explain how the event log resumes");
   await dialog.getByRole("button", { name: "Attach plan" }).click();
   await dialog.getByLabel("Title", { exact: true }).fill("Improve invoice exports");
   await dialog.getByLabel("Constraints").fill("Keep the current CSV column order.");
@@ -19,6 +20,7 @@ test("eng2-plan-active: a saved checklist survives reopening across narrow and d
   await page.setViewportSize({ width: 375, height: 780 });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await expect(dialog).toHaveAccessibleName("Explain how the event log resumes");
   await expect(dialog).toContainText("Improve invoice exports");
   await dialog.getByRole("button", { name: "Revise plan" }).click();
   await dialog.getByRole("checkbox", { name: "Complete step 1" }).check();
@@ -43,6 +45,7 @@ test("eng2-session-narrow: long unbroken Markdown and steps wrap at 375px", asyn
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Session", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Explain how the event log resumes");
   await dialog.getByRole("button", { name: "Attach plan" }).click();
   await dialog.getByLabel("Local Markdown file").setInputFiles({
     name: "invoices.md", mimeType: "text/markdown", buffer: Buffer.from("# Export\n" + "x".repeat(4000)),

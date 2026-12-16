@@ -58,7 +58,7 @@ export function PlanRevisionImpact({ previous, steps, onReopen }: {
       </ul>
     </div>;
   }
-  return <section ref={region} tabIndex={-1} className="sp-stack sp-summary sp-impact" aria-label="Affected steps">
+  return <section ref={region} tabIndex={-1} className="sp-stack sp-impact" aria-label="Affected steps">
     <strong>Affected steps · {rows.length}</strong>
     {group("Changed requirements", true)}
     {group("Dependent steps", false)}

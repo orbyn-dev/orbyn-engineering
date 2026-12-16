@@ -1,4 +1,4 @@
-import { request } from "./transport";
+import { request } from "./transport.ts";
 import type { AppUpdateRequest } from "../../generated/AppUpdateRequest";
 import type { BinaryProbe } from "../../generated/BinaryProbe";
 import type { DependencyHealth } from "../../generated/DependencyHealth";
@@ -13,6 +13,11 @@ import type { WebhookEndpoint } from "../../generated/WebhookEndpoint";
 import type {
   ApplyAllResult,
   CleanupPreview,
+  CursorAuthCancelResponse,
+  CursorAuthLoginRequest,
+  CursorAuthLoginStart,
+  CursorAuthLogoutResponse,
+  CursorAuthStatus,
   CustomEngine,
   EditorInfo,
   EngineFeedbackReceipt,
@@ -21,6 +26,7 @@ import type {
   EngineModels,
   EngineStatus,
   EngineTools,
+  InstanceSecretStatus,
   KeybindingsView,
   LimitsOverview,
   NativeSessionCount,
@@ -119,6 +125,38 @@ export const engineEndpoints = {
     request<EngineStatus>("POST", "/api/engines/custom", body),
   removeCustomEngine: (id: string) => request<void>("DELETE", `/api/engines/custom/${q(id)}`),
 
+  /** Stored secret key names for one provider instance (never returns values). */
+  instanceSecretKeys: (id: string, signal?: AbortSignal) =>
+    request<InstanceSecretStatus>("GET", `/api/settings/provider-instances/${q(id)}/secrets`, undefined, signal),
+  /** Stores or updates one write-only secret in the OS keychain for a provider instance. */
+  saveInstanceSecret: (id: string, key: string, value: string) =>
+    request<InstanceSecretStatus>("PUT", `/api/settings/provider-instances/${q(id)}/secrets/${q(key)}`, { value }),
+  /** Removes one secret from the OS keychain for a provider instance. */
+  removeInstanceSecret: (id: string, key: string) =>
+    request<InstanceSecretStatus>("DELETE", `/api/settings/provider-instances/${q(id)}/secrets/${q(key)}`),
+
   gateHistory: (signal?: AbortSignal) =>
     request<GateHistorySummary>("GET", "/api/gate/history", undefined, signal),
+
+  /** Option B per-instance browser sign-in status for Grok Build (Cursor). */
+  getCursorAuthStatus: (instanceId?: string, signal?: AbortSignal) => {
+    const trimmed = instanceId?.trim();
+    const qs = trimmed ? `?instance_id=${q(trimmed)}` : "";
+    return request<CursorAuthStatus>("GET", `/api/settings/cursor-auth${qs}`, undefined, signal);
+  },
+  /** Starts an Option B per-instance browser sign-in flow for Grok Build (Cursor). */
+  startCursorBrowserLogin: (body: CursorAuthLoginRequest = {}) =>
+    request<CursorAuthLoginStart>("POST", "/api/settings/cursor-auth/login", body),
+  /** Signs out a Grok Build (Cursor) instance and stops any active threads on it. */
+  logoutCursorAuth: (instanceId?: string) => {
+    const trimmed = instanceId?.trim();
+    const qs = trimmed ? `?instance_id=${q(trimmed)}` : "";
+    return request<CursorAuthLogoutResponse>("POST", `/api/settings/cursor-auth/logout${qs}`);
+  },
+  /** Cancels an in-progress Grok Build (Cursor) browser sign-in flow. */
+  cancelCursorAuth: (instanceId?: string) => {
+    const trimmed = instanceId?.trim();
+    const qs = trimmed ? `?instance_id=${q(trimmed)}` : "";
+    return request<CursorAuthCancelResponse>("POST", `/api/settings/cursor-auth/cancel${qs}`);
+  },
 };

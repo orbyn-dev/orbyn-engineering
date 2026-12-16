@@ -37,10 +37,12 @@ const watch = () => {
     if (seen.started[path] === undefined) seen.started[path] = performance.now();
     return original(input, init);
   };
+  // The queue and detail now load independently. Measure only the requested pane.
+  const detail = location.hash.startsWith("#/issues/");
   new MutationObserver(() => {
     const now = performance.now();
-    if (seen.firstSkeleton === null && document.querySelector(".iss-skel, .iss-detail-skel")) seen.firstSkeleton = now;
-    if (seen.firstContent === null && document.querySelector(".iss-rows > li, .iss-detail .iss-body")) seen.firstContent = now;
+    if (seen.firstSkeleton === null && document.querySelector(detail ? ".iss-detail-skel" : ".iss-skel")) seen.firstSkeleton = now;
+    if (seen.firstContent === null && document.querySelector(detail ? ".iss-detail .iss-body" : ".iss-rows > li")) seen.firstContent = now;
   }).observe(document, { subtree: true, childList: true });
 };
 

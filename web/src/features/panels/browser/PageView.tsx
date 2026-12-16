@@ -33,6 +33,8 @@ export function PageView({
   picking = false,
   resize = null,
   onPicked,
+  unavailable = false,
+  onLost,
 }: {
   threadId: string;
   tab: PreviewTab;
@@ -42,6 +44,8 @@ export function PageView({
   /** Set by the device toolbar while it shows a page at a size of its own. */
   resize?: PageResize | null;
   onPicked?(picked: PickedElement): void;
+  unavailable?: boolean;
+  onLost?(lost: boolean): void;
 }) {
   const [frame, setFrame] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
@@ -49,23 +53,41 @@ export function PageView({
   const stage = useRef<HTMLImageElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const pushToast = useUi((state) => state.pushToast);
-  const human = tab.control === "human";
+  const [attempt, setAttempt] = useState(0);
+  const ready = !lost && !unavailable && !tab.crashed;
+  const human = ready && tab.control === "human";
+  const report = useRef(onLost);
+  report.current = onLost;
+  const pickOwner = useRef({ revision: 0 });
+  useEffect(() => {
+    const owner = pickOwner.current;
+    return () => { owner.revision++; };
+  }, [threadId, tab.id, tab.url, picking, ready]);
   const agentActive = tab.agent_control === "active" && !human;
   const boxed = resize !== null;
   const page = resize?.live ?? { width: tab.width, height: tab.height };
   const box = pageBox(page, stageSize);
   useEffect(() => {
+    setFrame(null);
+    setLost(false);
+    if (unavailable) return;
     const socket = frameSocket(threadId, tab.id);
     socket.onmessage = (event) => {
       setLost(false);
+      report.current?.(false);
       setFrame(String(event.data));
     };
-    socket.onclose = () => setLost(true);
+    socket.onclose = () => {
+      setFrame(null);
+      setLost(true);
+      report.current?.(true);
+    };
     return () => {
+      socket.onmessage = null;
       socket.onclose = null;
       socket.close();
     };
-  }, [threadId, tab.id]);
+  }, [threadId, tab.id, attempt, unavailable]);
   const send = (body: { kind: string; x?: number; y?: number; delta_y?: number; text?: string }) => {
     if (!human) return;
     sendPreviewInput(threadId, tab.id, body).catch((failure: unknown) =>
@@ -87,7 +109,7 @@ export function PageView({
     };
   };
   const onKey = (event: KeyboardEvent) => {
-    if (!human) return;
+    if (!human || event.nativeEvent.isComposing) return;
     const shortcut = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
     const letter = event.key.toLowerCase();
     // Pasting arrives as its own event, with the text the person chose to paste.
@@ -112,7 +134,7 @@ export function PageView({
   const fitted = useRef({ width: tab.width, height: tab.height });
   useEffect(() => {
     const element = area.current;
-    if (!element || !follow) return;
+    if (!element || !follow || !ready) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
@@ -135,7 +157,7 @@ export function PageView({
       clearTimeout(timer);
       observer.disconnect();
     };
-  }, [threadId, tab.id, pushToast, follow]);
+  }, [threadId, tab.id, pushToast, follow, ready]);
   // The box is sized from the stage's pixels, which no CSS rule can hand it.
   useEffect(() => {
     const element = area.current;
@@ -158,12 +180,14 @@ export function PageView({
       send({ kind: "click", ...point(event) });
       return;
     }
+    if (!ready) return;
+    const owner = ++pickOwner.current.revision;
     pickPreviewElement(threadId, tab.id, point(event)).then(
-      (picked) => onPicked?.(picked),
+      (picked) => { if (owner === pickOwner.current.revision) onPicked?.(picked); },
       (failure: unknown) => pushToast(`Couldn't read that element. ${toFailure(failure).message}`),
     );
   };
-  const picture = frame ? (
+  const picture = frame && !unavailable ? (
     <img
       ref={stage}
       className="browser-frame"
@@ -200,7 +224,10 @@ export function PageView({
       ) : picture ? (
         <>{picture}<AgentCursor key={`${threadId}:${tab.id}`} threadId={threadId} tabId={tab.id} image={stage} /></>
       ) : (
-        <p className="browser-note">{lost ? "Browser connection was refused." : "Connecting..."}</p>
+        <div className="browser-note">
+          <p>{unavailable ? "Preview paused" : lost ? "Browser connection was refused." : "Connecting..."}</p>
+          {lost && !unavailable ? <button type="button" className="btn" onClick={() => setAttempt(value => value + 1)}>Reconnect preview</button> : null}
+        </div>
       )}
       {tab.crashed ? (
         <p className="browser-note" role="alert">

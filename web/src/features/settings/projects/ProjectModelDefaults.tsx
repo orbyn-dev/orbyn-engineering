@@ -7,7 +7,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { askBeforeFollowOn, isUnmanaged } from "../../../product/engines/unmanaged";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect, StatusPill } from "../../../ui/native";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { ModelPickerTrigger } from "../../thread";
 import { useEngineModels, useModelStore } from "../../../product/state/modelStore";
@@ -112,9 +112,9 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : "Overrides General"} actions={
       <div className="setting-inheritance-actions">
         {inheritance(primaryModelInheritance, "Default model")}
-        {!all && hasOverride ? <Button small tone="quiet" disabled={blocked} onClick={() => setReview("inherit")}>Inherit</Button> : null}
-        {all && overrides.length > 0 ? <Button small tone="quiet" disabled={blocked}
-          onClick={() => setReview({ reset: overrides })}>Reset all</Button> : null}
+        {!all && hasOverride ? <NativeButton size="sm" variant="ghost" disabled={blocked} onClick={() => setReview("inherit")}>Inherit</NativeButton> : null}
+        {all && overrides.length > 0 ? <NativeButton size="sm" variant="ghost" disabled={blocked}
+          onClick={() => setReview({ reset: overrides })}>Reset all</NativeButton> : null}
       </div>
     }>
       <fieldset className="preference-control" disabled={blocked} aria-busy={saving || undefined}>
@@ -124,10 +124,10 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
           : <span>No providers available</span>}
         {unmanagedDefault ? <>
           <UnmanagedLabel engine={unmanagedDefault} variant="status" />
-          <span className="set-pill dot">{LABEL_TEXT.not_verified}</span>
+          <StatusPill tone="idle" label={LABEL_TEXT.not_verified} />
         </> : null}
-        {(selected.engine || selected.model || mixed) ? <Button small tone="quiet" disabled={blocked}
-          onClick={() => { void commit({ engine: "", model: null, effort: null, options: {} }); }}>Automatic</Button> : null}
+        {(selected.engine || selected.model || mixed) ? <NativeButton size="sm" variant="ghost" disabled={blocked}
+          onClick={() => { void commit({ engine: "", model: null, effort: null, options: {} }); }}>Automatic</NativeButton> : null}
       </fieldset>
     </SettingRow>
     {unmanagedSentence ? <p className="setting-line-desc">{unmanagedSentence}</p> : null}
@@ -136,13 +136,13 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
       onChange={(next) => { void commit(next); }} />
     {error || result.error ? <div className="field-error" role="alert">
       {error ?? result.error?.message}
-      <Button small disabled={saving || result.refreshing} onClick={() => {
+      <NativeButton size="sm" disabled={saving || result.refreshing} onClick={() => {
         void result.reload().then(() => { if (mounted.current) setConflict(false); });
-      }}>Reload</Button>
-      {draft ? <Button small disabled={blocked} onClick={() => {
+      }}>Reload</NativeButton>
+      {draft ? <NativeButton size="sm" disabled={blocked} onClick={() => {
         if (draft === "inherit" || "reset" in draft) setReview(draft);
         else void commit(draft);
-      }}>Retry</Button> : null}
+      }}>Retry</NativeButton> : null}
     </div> : null}
   </SettingGroup>;
 }
@@ -172,17 +172,18 @@ function ModelTuning({ engine, selected, mixed, disabled, inheritance, onChange 
       {choices.map((option) => {
         const effort = option.id === "effort";
         const value = effort ? selected.effort ?? "" : selected.options[option.id] ?? "";
-        return <select key={option.id} aria-label={`Default ${option.label}`} value={mixed ? "__mixed__" : value}
-          onChange={(event) => {
-            const next = event.target.value;
+        return <NativeSelect key={option.id} ariaLabel={`Default ${option.label}`} disabled={disabled}
+          value={mixed ? "__mixed__" : value}
+          options={[
+            ...(mixed ? [{ value: "__mixed__", label: "Mixed", disabled: true }] : []),
+            { value: "", label: `${option.label}: automatic` },
+            ...option.values.map((entry) => ({ value: entry.id, label: `${option.label}: ${entry.label}` })),
+          ]}
+          onChange={(next) => {
             const options = { ...selected.options };
             if (!effort) { if (next) options[option.id] = next; else delete options[option.id]; }
             onChange({ ...selected, effort: effort ? next || null : selected.effort, options });
-          }}>
-          {mixed ? <option value="__mixed__" disabled>Mixed</option> : null}
-          <option value="">{`${option.label}: automatic`}</option>
-          {option.values.map((entry) => <option key={entry.id} value={entry.id}>{`${option.label}: ${entry.label}`}</option>)}
-        </select>;
+          }} />;
       })}
     </fieldset>
   </SettingRow>;
@@ -200,17 +201,17 @@ export function FallbackControl({ value, save, disabled }: { value: string; save
   useEffect(() => { setDraft(value); }, [value]);
   const showOther = other || !known;
   return <div className="set-fallback">
-    <select aria-label="Fallback model" disabled={disabled} value={showOther ? "__other" : value}
-      onChange={(event) => {
-        const next = event.target.value;
+    <NativeSelect ariaLabel="Fallback model" disabled={disabled} value={showOther ? "__other" : value}
+      options={[
+        ...(value === "" && !showOther ? [{ value: "", label: "Choose a model", disabled: true }] : []),
+        ...models.map((model) => ({ value: model.id, label: model.label })),
+        { value: "__other", label: "Other…" },
+      ]}
+      onChange={(next) => {
         if (next === "__other") { setOther(true); setTouched(false); if (known) setDraft(""); return; }
         setOther(false);
         save(next);
-      }}>
-      {value === "" && !showOther ? <option value="" disabled>Choose a model</option> : null}
-      {models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
-      <option value="__other">Other…</option>
-    </select>
+      }} />
     {showOther ? <label className="set-fallback-id"><span>Model id</span>
       <input aria-label="Model id" className="mono" spellCheck={false} disabled={disabled} value={draft}
         onChange={(event) => { setTouched(true); setDraft(event.target.value); }}

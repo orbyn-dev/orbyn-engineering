@@ -86,6 +86,7 @@ pub enum SignInOutcome {
 /// This device's request to sign in, waiting for a trusted device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingApproval {
+    pub elapsed: Duration,
     pub request_id: String,
 }
 
@@ -94,6 +95,8 @@ pub struct PendingApproval {
 /// ([`AccountApi::finish_approval`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApprovalStatus {
+    /// Engine already trusts this exact session, independently of the comparison flow.
+    Trusted(SessionInfo),
     Waiting,
     /// A trusted device allowed it and shows six digits; this device has to type them.
     Allowed,
@@ -123,6 +126,15 @@ pub struct IncomingApproval {
 pub trait AccountApi: Send + Sync {
     /// Whether creating an account needs an invite; the server decides.
     fn invite_required(&self) -> bool;
+    /// Restore only after checking the saved session with Engine.
+    async fn restore_session(&self) -> Result<Option<SignInOutcome>, DeviceError> {
+        Ok(None)
+    }
+    async fn validate_session(&self, _expected: &SessionInfo) -> Result<(), DeviceError> {
+        Ok(())
+    }
+    /// A terminal pending login must not be restored on the next launch.
+    async fn discard_pending(&self) {}
     async fn check_invite(&self, invite: &str) -> Result<(), DeviceError>;
     /// The password step: creates the account and emails the code. Answers the same whether or
     /// not the email has an account.
@@ -170,6 +182,14 @@ pub trait AccountApi: Send + Sync {
     ) -> Result<SessionInfo, DeviceError>;
     /// Checks the password again for "Confirm it's you".
     async fn verify_password(&self, password: &Password) -> Result<(), DeviceError>;
+    /// Only the real Engine adapter can exchange an approved session for Compute access.
+    async fn compute(
+        &self,
+        _session: &SessionInfo,
+    ) -> Result<orbyn_contracts::AccountCompute, DeviceError> {
+        Err(DeviceError::Server { retryable: false })
+    }
+
     async fn devices(&self) -> Result<Vec<AccountDevice>, DeviceError>;
     async fn remove_device(&self, id: &str) -> Result<(), DeviceError>;
     async fn sign_out_everywhere(&self) -> Result<(), DeviceError>;

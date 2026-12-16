@@ -4,11 +4,14 @@ import { canSendPersonKey } from "../../api/personKey";
 import { toFailure } from "../../lib/useAsync";
 import { navigate, routeHref, type Route } from "../../product/state/route";
 import { useDraftStore } from "../../product/state/draftStore";
+import { useConnectionKind } from "../../product/state/connection";
+import { Logo } from "../../product/ui/Logo";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button, LinkButton } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { TRUST_CONFIRM, TRUST_DECLINE, TRUST_DESKTOP_ONLY, TRUST_TITLE, TrustBody } from "../../product/ui/TrustPrompt";
 import "./onboarding.css";
+import "./styles/start.css";
 
 export function TrustFolder({ projectId, threadId }: { projectId: string; threadId: string | null }) {
   const project = useWorkspace((state) => state.projects.data?.find((p) => p.id === projectId));
@@ -29,6 +32,7 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
   const leave: Route = threadId ? { name: "thread", id: threadId } : { name: "home" };
   // Trusting is a `Person` route: only a page that holds the person key may ask. A browser tab says why instead of
   // offering a button the service would refuse.
+  const disconnected = useConnectionKind() !== null;
   const canTrust = canSendPersonKey();
 
   useEffect(() => {
@@ -44,14 +48,15 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
       <div className="page page-narrow">
         {failure ? <ErrorState title="Couldn’t load this project" failure={failure}
           onRetry={() => void useWorkspace.getState().refreshProjects()} /> : loaded ? <Empty title="Project not found">
-          <Button onClick={() => void useWorkspace.getState().refreshProjects()}>Retry</Button>
+          <NativeButton onClick={() => void useWorkspace.getState().refreshProjects()}>Retry</NativeButton>
         </Empty> : <Loading label="Loading project" />}
-        {(failure || loaded) && <LinkButton href={routeHref(leave)}>Back to workspace</LinkButton>}
+        {(failure || loaded) && <a className="native-btn native-btn-secondary native-btn-md" href={routeHref(leave)}>Back to workspace</a>}
       </div>
     );
   }
 
   const trust = async () => {
+    if (busy || disconnected || !canTrust) return;
     setBusy(true);
     setError(null);
     try {
@@ -63,12 +68,14 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
   };
 
   return (
-    <div className="trust">
+    <div className="trust project-trust">
       <div className="trust-card" role="group" aria-labelledby="trust-title">
+        <Logo size={48} />
         <h1 id="trust-title" tabIndex={-1} data-page-title>
           {TRUST_TITLE(project.name)}
         </h1>
         <TrustBody path={project.path} />
+        {canTrust && disconnected && <p role="status">Reconnect before trusting this folder.</p>}
         {canTrust ? null : <p>{TRUST_DESKTOP_ONLY}</p>}
         {error ? (
           <p className="field-error" role="alert">
@@ -76,11 +83,11 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
           </p>
         ) : null}
         <div className="trust-actions">
-          <LinkButton href={routeHref(leave)}>{TRUST_DECLINE}</LinkButton>
+          <a className="native-btn native-btn-secondary native-btn-md" href={routeHref(leave)}>{TRUST_DECLINE}</a>
           {canTrust ? (
-            <Button tone="primary" busy={busy} onClick={() => void trust()}>
+            <NativeButton variant="primary" busy={busy} disabled={busy || disconnected} onClick={() => void trust()}>
               {TRUST_CONFIRM}
-            </Button>
+            </NativeButton>
           ) : null}
         </div>
       </div>

@@ -76,7 +76,7 @@ export function DevicesAgentRequest({ deviceName }: { deviceName(id: string): st
       ))}
       {lead ? (
         <p className="ag-lead">
-          <Shield size={13} aria-hidden />
+          <Shield size={13} strokeWidth={1.5} aria-hidden />
           <span>
             Lead allowed <b>{plain(deviceName(lead.device), 60)}</b> <span className="ag-t3">for this thread{lead.mode ? ` · ${modeWords(lead.mode)}` : ""} · Agent access is on</span>
           </span>

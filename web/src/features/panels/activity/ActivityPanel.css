@@ -1,3 +1,4 @@
+.activity-sections { margin: 8px; max-width: calc(100% - 16px); flex-wrap: wrap; }
 .activity-view {
   container-type: inline-size;
   font-size: var(--text-small);

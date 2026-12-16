@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createIssuesMock } from "../../../../mock/issues";
 import type { Project, Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
+import { QueueScope } from "../../../lib/useQueueReturn";
 import { IssuesPage } from "../list/IssuesPage";
 import { setIssuesApi } from "../api";
 import { resetIssueLinks } from "../model/links";
@@ -139,4 +140,16 @@ it("a first write that meets 'no such route' disables the comment box with calm 
   expect(mock.writes).toEqual(["comment:412:Trying anyway"]);
   await user.click(commentButton());
   expect(mock.writes).toEqual(["comment:412:Trying anyway"]);
+});
+
+it("restores an unposted comment when returning to the issue in this queue", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  window.location.hash = ISSUE;
+  const view = render(<QueueScope><IssuesPage /></QueueScope>);
+  fireEvent.change(await box(), { target: { value: "Keep this note" } });
+  view.rerender(<QueueScope>{null}</QueueScope>);
+  view.rerender(<QueueScope><IssuesPage /></QueueScope>);
+  expect(await box()).toHaveValue("Keep this note");
+  expect(mock.writes).toEqual([]);
 });

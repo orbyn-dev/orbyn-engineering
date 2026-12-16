@@ -7,6 +7,7 @@ import "./styles/design-sections.css";
 import "./styles/design-pages.css";
 import "./settingsTables.css";
 
+export { ArchiveSection } from "./sections/ArchiveSection";
 export { SettingsPage } from "./SettingsPage";
 export { ScheduledTasksPage } from "./scheduled-tasks/ScheduledTasks";
 export { ConnectionsPreview, connectionsPreviewRoute, type ConnectionPreviewFrame } from "./connections/previews";

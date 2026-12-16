@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ideApi } from "./api";
 import type { IdeStatus } from "../../api/types";
 import { useComposerChips } from "../../product/state/composerChipStore";
-import { useIdeMode } from "./ideModeStore";
+import { effectiveDock, effectiveMode, useIdeMode } from "./ideModeStore";
 import { IdeModeSwitch } from "./IdeModeSwitch";
 
 const UNAVAILABLE_STATUS: IdeStatus = {
@@ -36,7 +36,7 @@ const AVAILABLE_IDE: IdeStatus = {
 describe("IdeModeSwitch", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useIdeMode.setState({ status: null, fallbackOpen: false, busy: false });
+    useIdeMode.setState({ status: null, localMode: "ade", localDock: "docked", busy: false });
     useComposerChips.setState({ chips: {}, sent: {}, reviewDrafts: {} });
     window.location.hash = "";
   });
@@ -45,40 +45,62 @@ describe("IdeModeSwitch", () => {
     cleanup();
   });
 
-  it("renders a clean ADE | IDE segmented toggle without any keyboard shortcut badges", () => {
+  it("renders a clean Chat | Code segmented toggle without any keyboard shortcut badges", () => {
     useIdeMode.setState({ status: UNAVAILABLE_STATUS });
     const { container } = render(<IdeModeSwitch />);
 
     const group = screen.getByRole("group", { name: "Workspace mode" });
-    const ade = screen.getByRole("button", { name: "ADE" });
-    const ide = screen.getByRole("button", { name: "IDE" });
+    const ade = screen.getByRole("button", { name: "Chat" });
+    const ide = screen.getByRole("button", { name: "Code" });
 
     expect(group).toContainElement(ade);
     expect(group).toContainElement(ide);
     expect(ade).toHaveAttribute("aria-pressed", "true");
     expect(ide).toHaveAttribute("aria-pressed", "false");
     expect(container.textContent).not.toContain("⌘");
+    expect(container.textContent).not.toContain("Ctrl");
     expect(container.querySelector("kbd")).toBeNull();
   });
 
-  it("shows the unavailable fallback notice and dismisses it with Return to ADE", () => {
+  it("switches immediately into local integrated IDE mode when available is false without any unavailable notice", () => {
     const setModeSpy = vi.spyOn(ideApi, "setMode");
     useIdeMode.setState({ status: UNAVAILABLE_STATUS });
     render(<IdeModeSwitch />);
 
-    fireEvent.click(screen.getByRole("button", { name: "IDE" }));
+    fireEvent.click(screen.getByRole("button", { name: "Code" }));
 
     expect(setModeSpy).not.toHaveBeenCalled();
-    const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent(
-      "IDE mode needs the Orbyn desktop IDE shell. Your ADE workspace stays ready here.",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Return to ADE" }));
     expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: "Code" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "false");
+    expect(effectiveMode(useIdeMode.getState())).toBe("ide");
+
+    expect(useIdeMode.getState().toggleDock()).toBe(false);
+    expect(effectiveDock(useIdeMode.getState())).toBe("docked");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
+    expect(effectiveMode(useIdeMode.getState())).toBe("ade");
   });
 
-  it("switches to IDE mode when available and returns via Expand to ADE", async () => {
+  it("switches to local integrated IDE mode on openInIde when available is false", async () => {
+    const openFileSpy = vi.spyOn(ideApi, "openFile");
+    useIdeMode.setState({ status: UNAVAILABLE_STATUS });
+
+    await useIdeMode.getState().openInIde({
+      project_id: "p1",
+      path: "src/lib.rs",
+      line: 10,
+      column: null,
+      switch_to_ide: true,
+    });
+
+    expect(openFileSpy).not.toHaveBeenCalled();
+    expect(useIdeMode.getState().location).toMatchObject({ path: "src/lib.rs", line: 10, project_id: "p1" });
+    expect(effectiveMode(useIdeMode.getState())).toBe("ide");
+  });
+
+  it("switches to native IDE mode when available and returns via Chat", async () => {
     const setModeSpy = vi
       .spyOn(ideApi, "setMode")
       .mockResolvedValueOnce(AVAILABLE_IDE)
@@ -86,19 +108,20 @@ describe("IdeModeSwitch", () => {
     useIdeMode.setState({ status: AVAILABLE_ADE });
     render(<IdeModeSwitch />);
 
-    fireEvent.click(screen.getByRole("button", { name: "IDE" }));
+    fireEvent.click(screen.getByRole("button", { name: "Code" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "IDE" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Code" })).toHaveAttribute("aria-pressed", "true");
     });
-    expect(setModeSpy).toHaveBeenCalledWith({ mode: "ide", dock: null });
+    expect(setModeSpy).toHaveBeenCalledWith({ mode: "ide", dock: "hidden" });
 
-    const expand = screen.getByRole("button", { name: "Expand to ADE" });
+    const expand = screen.getByRole("button", { name: "Chat" });
     expect(expand.textContent).not.toContain("⌘");
+    expect(expand.textContent).not.toContain("Ctrl");
 
     fireEvent.click(expand);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "ADE" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
     });
     expect(setModeSpy).toHaveBeenLastCalledWith({ mode: "ade", dock: null });
   });

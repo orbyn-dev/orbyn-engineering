@@ -6,62 +6,57 @@ import { PERSON_HEADER } from "../../src/api/personKey";
 import { desktopPerson } from "./desktop-person";
 import { openExplorer, startProject, startService, type Service } from "./service";
 
-/**
- * The explorer's file operations against a real orbynd and a real Git checkout. The desktop
- * bridge supplies this launch's person key, so the sidebar offers New, F2 and Delete.
- * Covers: New file, New folder, a file rename and the occupied-name refusal, a file's delete
- * confirm, and a non-empty folder refused without a mutate request before an empty folder is
- * deleted. Each mutate is asserted through page.waitForResponse on
- * POST /api/threads/{id}/files/mutate (the route answers 204 on success and 400 on the refusal)
- * and on disk. Tests run serially and share the checkout: the first test's file is the occupied
- * name in the rename refusal. Not covered by the UI tests: other refusals and the tab a created
- * file opens as.
- *
- * The explorer draws no file controls on another worktree or on an untrusted repository, so
- * those cases and the missing person key are sent straight to the service's routes and asserted
- * on the service's answer and on disk: `POST /api/threads/{id}/files/mutate` for a thread that
- * runs in a second worktree, `POST /api/threads/{id}/files/mutate` (no `repo_id` for the primary
- * repository and `?repo_id=<id>` for a secondary repository) through the Explorer UI on a
- * multi-repository thread, `POST /api/projects/{id}/worktrees/{worktree}/file-actions` for a
- * worktree addressed by id, and the same write without the person key on a service that enforces it.
- */
+/** Code mutations must carry the selected checkout revision and person key. The direct service tests
+ * below separately verify thread-relative operations and refusal without the person key. */
 let service: Service;
 let threadId = "";
 let personKey = "";
+let primary: Checkout;
 
-const treeOf = (page: Page) => page.getByRole("tree", { name: "Projects, worktrees and files" });
-const quoted = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const named = (name: string) => new RegExp(`^${quoted(name)}`);
+const treeOf = (page: Page) => page.getByRole("complementary", { name: "Explorer", exact: true });
+const entry = (tree: Locator, path: string) => tree.locator(`.code-row[title="${path}"]`);
 const projectPath = (...parts: string[]) => join(service.repo, ...parts);
-const mutatePath = () => `/api/threads/${threadId}/files/mutate`;
+interface Checkout { route: string; revision: string; branch: string | null; path: string; repoId: string | null }
 
-function waitForMutate(page: Page): Promise<Response> {
-  return page.waitForResponse(
-    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === mutatePath(),
+async function checkout(target: Service, projectId: string, path: string, repoId: string | null = null): Promise<Checkout> {
+  const base = `/api/projects/${projectId}/worktrees`;
+  const query = repoId ? `&repo_id=${encodeURIComponent(repoId)}` : "";
+  const { worktrees } = await target.api<{ worktrees: { id: string; path: string; branch: string | null; checkout_revision?: string }[] }>(
+    "GET", `${base}?refresh=1${query}`,
   );
+  const row = worktrees.find(item => item.path === path);
+  if (!row?.checkout_revision) throw new Error(`Missing checkout revision for ${path}`);
+  return { route: `${base}/${encodeURIComponent(row.id)}/file-actions`, revision: row.checkout_revision, branch: row.branch, path, repoId };
 }
 
-/** Sends one action from the UI and reads back its body, person key and response. */
-async function sendMutate(page: Page, action: unknown, trigger: () => Promise<void>): Promise<Response> {
-  const answer = waitForMutate(page);
+async function sendMutate(page: Page, action: unknown, trigger: () => Promise<void>, root = primary, key = personKey): Promise<Response> {
+  const answer = page.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/file-actions"));
   await trigger();
   const response = await answer;
+  const url = new URL(response.url());
+  expect(url.pathname).toBe(root.route);
+  expect(url.searchParams.get("checkout_revision")).toBe(root.revision);
+  expect(url.searchParams.get("repo_id")).toBe(root.repoId);
   expect(response.request().postDataJSON()).toEqual(action);
-  expect((await response.request().allHeaders())["x-orbyn-person"]).toBe(personKey);
+  expect((await response.request().allHeaders())[PERSON_HEADER]).toBe(key);
   return response;
 }
 
-/** Opens the sidebar's New menu and returns the name field of the chosen create row. */
-async function beginCreate(page: Page, item: "New file" | "New folder"): Promise<Locator> {
-  const sidebar = page.getByRole("navigation", { name: "Workspace" });
-  await sidebar.getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("menu", { name: "New", exact: true }).getByRole("menuitem", { name: item, exact: true }).click();
-  const field = treeOf(page).getByRole("textbox", {
-    name: item === "New file" ? "New file name" : "New folder name",
-    exact: true,
-  });
+async function beginPathAction(page: Page, item: "New file" | "New folder" | "Rename or move"): Promise<Locator> {
+  await treeOf(page).getByRole("button", { name: item, exact: true }).click();
+  const field = page.getByRole("dialog", { name: item, exact: true }).getByRole("textbox", { name: "Path from checkout root" });
   await expect(field).toBeVisible();
   return field;
+}
+
+async function beginDelete(page: Page, path: string) {
+  const tree = treeOf(page);
+  await entry(tree, path).click();
+  await tree.getByRole("button", { name: "Delete", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete", exact: true });
+  await expect(dialog).toContainText(`Delete ${path} from disk? This cannot be undone.`);
+  return dialog.getByRole("button", { name: "Delete", exact: true });
 }
 
 test.describe("in the thread's own checkout", () => {
@@ -89,6 +84,7 @@ test.describe("in the thread's own checkout", () => {
       skill_profile: null,
     });
     threadId = made.id;
+    primary = await checkout(service, started.projectId, service.repo);
   });
   test.afterAll(() => service.stop());
 
@@ -97,42 +93,42 @@ test.describe("in the thread's own checkout", () => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await desktopPerson(page, personKey);
     await page.goto(`${service.page}#/threads/${threadId}`);
-    const tree = await openExplorer(page);
-    await expect(tree.getByRole("treeitem", { name: "docs", exact: true })).toBeVisible();
+    const tree = await openExplorer(page, service.repo);
+    await expect(entry(tree, "docs")).toBeVisible();
   });
 
   test("New file creates the file on disk and shows its row", async ({ page }) => {
     const tree = treeOf(page);
-    const field = await beginCreate(page, "New file");
+    const field = await beginPathAction(page, "New file");
     await field.fill("notes.txt");
     const response = await sendMutate(page, { action: "create_file", path: "notes.txt" }, () => field.press("Enter"));
 
     expect(response.status()).toBe(204);
     expect(existsSync(projectPath("notes.txt"))).toBe(true);
     expect(readFileSync(projectPath("notes.txt"), "utf8")).toBe("");
-    await expect(tree.getByRole("treeitem", { name: named("notes.txt") })).toBeVisible();
+    await expect(entry(tree, "notes.txt")).toBeVisible();
   });
 
   test("New folder creates the folder on disk and shows it empty", async ({ page }) => {
     const tree = treeOf(page);
-    const field = await beginCreate(page, "New folder");
+    const field = await beginPathAction(page, "New folder");
     await field.fill("new-folder");
     const response = await sendMutate(page, { action: "create_directory", path: "new-folder" }, () => field.press("Enter"));
 
     expect(response.status()).toBe(204);
     expect(existsSync(projectPath("new-folder"))).toBe(true);
-    const created = tree.getByRole("treeitem", { name: "new-folder", exact: true });
+    const created = entry(tree, "new-folder");
     await expect(created).toBeVisible();
+    if (await created.getAttribute("aria-expanded") !== "true") await created.click();
     await expect(created).toHaveAttribute("aria-expanded", "true");
-    await expect(tree.getByText("This folder is empty.", { exact: true })).toBeVisible();
+    await expect(tree.getByText("No files here", { exact: true })).toBeVisible();
   });
 
-  test("F2 renames a file and refuses a name already on disk", async ({ page }) => {
+  test("Rename or move renames a file and refuses a name already on disk", async ({ page }) => {
     const tree = treeOf(page);
-    const readme = tree.getByRole("treeitem", { name: named("README.md") });
-    await readme.focus();
-    await page.keyboard.press("F2");
-    const field = tree.getByRole("textbox", { name: "Rename README.md", exact: true });
+    const readme = entry(tree, "README.md");
+    await readme.click();
+    const field = await beginPathAction(page, "Rename or move");
     await expect(field).toBeVisible();
     await field.fill("guide.md");
     const renamed = await sendMutate(
@@ -145,13 +141,12 @@ test.describe("in the thread's own checkout", () => {
     expect(existsSync(projectPath("README.md"))).toBe(false);
     expect(existsSync(projectPath("guide.md"))).toBe(true);
     expect(readFileSync(projectPath("guide.md"), "utf8")).toBe("# Explorer file operations\n");
-    await expect(tree.getByRole("treeitem", { name: named("guide.md") })).toBeVisible();
+    await expect(entry(tree, "guide.md")).toBeVisible();
 
     // The created file from the first test is the occupied name this rename must be refused.
-    const guide = tree.getByRole("treeitem", { name: named("guide.md") });
-    await guide.focus();
-    await page.keyboard.press("F2");
-    const occupied = tree.getByRole("textbox", { name: "Rename guide.md", exact: true });
+    const guide = entry(tree, "guide.md");
+    await guide.click();
+    const occupied = await beginPathAction(page, "Rename or move");
     await expect(occupied).toBeVisible();
     await occupied.fill("notes.txt");
     const refused = await sendMutate(
@@ -162,7 +157,7 @@ test.describe("in the thread's own checkout", () => {
 
     expect(refused.status()).toBe(400);
     expect(await refused.json()).toMatchObject({ code: "invalid_input", message: "The destination already exists." });
-    const fieldBox = occupied.locator("xpath=..");
+    const fieldBox = page.getByRole("dialog", { name: "Rename or move" });
     await expect(fieldBox.getByRole("alert")).toHaveText("The destination already exists.");
     await expect(occupied).toBeVisible();
     await expect(occupied).toHaveAttribute("aria-invalid", "true");
@@ -174,37 +169,29 @@ test.describe("in the thread's own checkout", () => {
 
   test("Delete confirms with its sentence and removes the file from disk", async ({ page }) => {
     const tree = treeOf(page);
-    const guide = tree.getByRole("treeitem", { name: named("guide.md") });
-    await guide.click({ button: "right" });
-    await page.getByRole("menu", { name: "File actions", exact: true }).getByRole("menuitem", { name: "Delete…", exact: true }).click();
-
-    const dialog = page.getByRole("dialog", { name: "Delete guide.md?", exact: true });
-    await expect(dialog).toBeVisible();
-    await expect(
-      dialog.getByText("It is removed from disk, not moved to the Trash. This can’t be undone.", { exact: true }),
-    ).toBeVisible();
+    const confirm = await beginDelete(page, "guide.md");
     const response = await sendMutate(
       page,
       { action: "delete", path: "guide.md" },
-      () => dialog.getByRole("button", { name: "Delete guide.md", exact: true }).click(),
+      () => confirm.click(),
     );
 
     expect(response.status()).toBe(204);
     expect(existsSync(projectPath("guide.md"))).toBe(false);
-    await expect(tree.getByRole("treeitem", { name: named("guide.md") })).toHaveCount(0);
+    await expect(entry(tree, "guide.md")).toHaveCount(0);
   });
 
   test("a non-empty folder sends no mutate, and an empty folder deletes", async ({ page }) => {
     const tree = treeOf(page);
     const sent: string[] = [];
     const record = (request: Request) => {
-      if (request.method() === "POST" && new URL(request.url()).pathname === mutatePath()) sent.push(request.url());
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/file-actions")) sent.push(request.url());
     };
     page.on("request", record);
     try {
-      const docs = tree.getByRole("treeitem", { name: "docs", exact: true });
-      await docs.click({ button: "right" });
-      await page.getByRole("menu", { name: "Folder actions", exact: true }).getByRole("menuitem", { name: "Delete…", exact: true }).click();
+      const docs = entry(tree, "docs");
+      await docs.click();
+      await tree.getByRole("button", { name: "Delete", exact: true }).click();
       const refused = page.getByRole("dialog", { name: "docs can’t be deleted", exact: true });
       await expect(refused).toBeVisible();
       await expect(
@@ -217,23 +204,16 @@ test.describe("in the thread's own checkout", () => {
       expect(readFileSync(projectPath("docs", "two.md"), "utf8")).toBe("second\n");
       await refused.getByRole("button", { name: "OK", exact: true }).click();
 
-      const empty = tree.getByRole("treeitem", { name: "empty-dir", exact: true });
-      await empty.click({ button: "right" });
-      await page.getByRole("menu", { name: "Folder actions", exact: true }).getByRole("menuitem", { name: "Delete…", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "Delete empty-dir?", exact: true });
-      await expect(dialog).toBeVisible();
-      await expect(
-        dialog.getByText("It is removed from disk, not moved to the Trash. This can’t be undone.", { exact: true }),
-      ).toBeVisible();
+      const confirm = await beginDelete(page, "empty-dir");
       const response = await sendMutate(
         page,
         { action: "delete", path: "empty-dir" },
-        () => dialog.getByRole("button", { name: "Delete empty-dir", exact: true }).click(),
+        () => confirm.click(),
       );
 
       expect(response.status()).toBe(204);
       expect(existsSync(projectPath("empty-dir"))).toBe(false);
-      await expect(tree.getByRole("treeitem", { name: "empty-dir", exact: true })).toHaveCount(0);
+      await expect(entry(tree, "empty-dir")).toHaveCount(0);
       expect(sent).toHaveLength(1);
     } finally {
       page.off("request", record);
@@ -345,6 +325,8 @@ test.describe("on a multi-repository thread", () => {
   let secondWorktree = "";
   let primaryName = "";
   let secondName = "";
+  let firstRoot: Checkout;
+  let secondRoot: Checkout;
 
   test.beforeAll(async () => {
     const started = await startProject({ multiRepo: true, fakeEngines: true, parentStdin: true });
@@ -381,6 +363,8 @@ test.describe("on a multi-repository thread", () => {
     secondName = second.name;
     primaryWorktree = join(folder.root, primary.name);
     secondWorktree = join(folder.root, second.name);
+    firstRoot = await checkout(multi, projectId, primaryWorktree);
+    secondRoot = await checkout(multi, projectId, secondWorktree, secondRepoId);
     expect(readFileSync(join(primaryWorktree, "notes.txt"), "utf8")).toBe("primary notes\n");
     expect(readFileSync(join(secondWorktree, "notes.txt"), "utf8")).toBe("second notes\n");
   });
@@ -392,31 +376,29 @@ test.describe("on a multi-repository thread", () => {
     action: unknown,
     trigger: () => Promise<void>,
   ): Promise<Response> {
-    const answer = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === `/api/threads/${threadOf}/files/mutate`,
-    );
-    await trigger();
-    const response = await answer;
-    expect(new URL(response.url()).searchParams.get("repo_id")).toBe(repoId);
-    expect(response.request().postDataJSON()).toEqual(action);
-    expect((await response.request().allHeaders())[PERSON_HEADER]).toBe(multiKey);
-    return response;
+    return sendMutate(page, action, trigger, repoId ? secondRoot : firstRoot, multiKey);
+  }
+
+  async function selectCheckout(page: Page, root: Checkout) {
+    await page.getByRole("button", { name: "Checkout", exact: true }).click();
+    const option = page.getByRole("listbox", { name: "Checkout" }).getByRole("option")
+      .filter({ has: page.getByText(root.branch ?? root.path, { exact: true }) });
+    await option.click();
+    await expect(page.locator(".code-status")).toContainText(root.branch!);
   }
 
   test("creates, renames, and deletes in both the primary repository (no repo_id) and a secondary repository (?repo_id=)", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await desktopPerson(page, multiKey);
     await page.goto(`${multi.page}#/threads/${threadOf}`);
-    const tree = await openExplorer(page);
-    const sidebar = page.getByRole("navigation", { name: "Workspace" });
-    const repoChip = sidebar.getByRole("button", { name: /^Repository:/ });
-    await expect(repoChip).toHaveAccessibleName(`Repository: ${primaryName}`);
-    await expect(tree.getByRole("treeitem", { name: named("notes.txt") })).toBeVisible();
+    const tree = await openExplorer(page, multi.repo);
+    const repoChip = page.getByRole("button", { name: "Repository", exact: true });
+    await expect(repoChip).toHaveText(primaryName);
+    await selectCheckout(page, firstRoot);
+    await expect(entry(tree, "notes.txt")).toBeVisible();
 
     // Primary repository: create, rename, and delete send repo-relative paths with no repo_id.
-    const primaryField = await beginCreate(page, "New file");
+    const primaryField = await beginPathAction(page, "New file");
     await primaryField.fill("primary-created.txt");
     const primaryCreated = await sendRepoMutate(
       page,
@@ -428,10 +410,9 @@ test.describe("on a multi-repository thread", () => {
     expect(existsSync(join(primaryWorktree, "primary-created.txt"))).toBe(true);
     expect(existsSync(join(secondWorktree, "primary-created.txt"))).toBe(false);
 
-    const primaryNotes = tree.getByRole("treeitem", { name: named("notes.txt") });
-    await primaryNotes.focus();
-    await page.keyboard.press("F2");
-    const primaryRename = tree.getByRole("textbox", { name: "Rename notes.txt", exact: true });
+    const primaryNotes = entry(tree, "notes.txt");
+    await primaryNotes.click();
+    const primaryRename = await beginPathAction(page, "Rename or move");
     await primaryRename.fill("primary-renamed.txt");
     const primaryRenamed = await sendRepoMutate(
       page,
@@ -444,26 +425,24 @@ test.describe("on a multi-repository thread", () => {
     expect(readFileSync(join(primaryWorktree, "primary-renamed.txt"), "utf8")).toBe("primary notes\n");
     expect(readFileSync(join(secondWorktree, "notes.txt"), "utf8")).toBe("second notes\n");
 
-    const primaryCreatedRow = tree.getByRole("treeitem", { name: named("primary-created.txt") });
-    await primaryCreatedRow.focus();
-    await page.keyboard.press("Delete");
-    const primaryDeleteDialog = page.getByRole("dialog", { name: "Delete primary-created.txt?", exact: true });
+    const primaryDelete = await beginDelete(page, "primary-created.txt");
     const primaryDeleted = await sendRepoMutate(
       page,
       null,
       { action: "delete", path: "primary-created.txt" },
-      () => primaryDeleteDialog.getByRole("button", { name: "Delete primary-created.txt", exact: true }).click(),
+      () => primaryDelete.click(),
     );
     expect(primaryDeleted.status()).toBe(204);
     expect(existsSync(join(primaryWorktree, "primary-created.txt"))).toBe(false);
 
     // Switch to the secondary repository: create, rename, and delete send ?repo_id=secondRepoId and repo-relative paths.
     await repoChip.click();
-    await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName }).click();
-    await expect(repoChip).toHaveAccessibleName(`Repository: ${secondName}`);
-    await expect(tree.getByRole("treeitem", { name: named("notes.txt") })).toBeVisible();
+    await page.getByRole("listbox", { name: "Repository" }).getByRole("option", { name: secondName, exact: true }).click();
+    await expect(repoChip).toHaveText(secondName);
+    await selectCheckout(page, secondRoot);
+    await expect(entry(tree, "notes.txt")).toBeVisible();
 
-    const secondField = await beginCreate(page, "New file");
+    const secondField = await beginPathAction(page, "New file");
     await secondField.fill("second-created.txt");
     const secondCreated = await sendRepoMutate(
       page,
@@ -475,10 +454,9 @@ test.describe("on a multi-repository thread", () => {
     expect(existsSync(join(secondWorktree, "second-created.txt"))).toBe(true);
     expect(existsSync(join(primaryWorktree, "second-created.txt"))).toBe(false);
 
-    const secondNotes = tree.getByRole("treeitem", { name: named("notes.txt") });
-    await secondNotes.focus();
-    await page.keyboard.press("F2");
-    const secondRename = tree.getByRole("textbox", { name: "Rename notes.txt", exact: true });
+    const secondNotes = entry(tree, "notes.txt");
+    await secondNotes.click();
+    const secondRename = await beginPathAction(page, "Rename or move");
     await secondRename.fill("second-renamed.txt");
     const secondRenamed = await sendRepoMutate(
       page,
@@ -491,15 +469,12 @@ test.describe("on a multi-repository thread", () => {
     expect(readFileSync(join(secondWorktree, "second-renamed.txt"), "utf8")).toBe("second notes\n");
     expect(readFileSync(join(primaryWorktree, "primary-renamed.txt"), "utf8")).toBe("primary notes\n");
 
-    const secondCreatedRow = tree.getByRole("treeitem", { name: named("second-created.txt") });
-    await secondCreatedRow.focus();
-    await page.keyboard.press("Delete");
-    const secondDeleteDialog = page.getByRole("dialog", { name: "Delete second-created.txt?", exact: true });
+    const secondDelete = await beginDelete(page, "second-created.txt");
     const secondDeleted = await sendRepoMutate(
       page,
       secondRepoId,
       { action: "delete", path: "second-created.txt" },
-      () => secondDeleteDialog.getByRole("button", { name: "Delete second-created.txt", exact: true }).click(),
+      () => secondDelete.click(),
     );
     expect(secondDeleted.status()).toBe(204);
     expect(existsSync(join(secondWorktree, "second-created.txt"))).toBe(false);

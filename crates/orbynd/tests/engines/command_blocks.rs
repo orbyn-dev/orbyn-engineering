@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir, setup};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
 
 /// The two blocks `blocks` writes: `first\n` (6 bytes) and `second\n` (7 bytes).
 const FINISHED_BYTES: usize = 13;
@@ -33,17 +35,19 @@ fn desktop() -> Options {
 /// writes a one-line batch file beside `orbyn.json` and runs it by its bare name: `cmd`
 /// reads the quotes of the batch text itself, and the folder holding the engine may
 /// contain spaces.
-async fn emitter(service: &Service, thread: &str, mode: &str) -> String {
+async fn emitter(service: &Service, thread: &str, mode: &str) -> (String, TcpListener) {
+    let gate = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = gate.local_addr().unwrap().port();
     if cfg!(windows) {
-        let name = format!("emit-{mode}.cmd");
+        let name = format!("emit-{mode}-{port}.cmd");
         std::fs::write(
             thread_cwd(service, thread).await.join(&name),
-            format!("@echo off\r\n\"%ORBYN_FAKE_BLOCKS%\" {mode}\r\n"),
+            format!("@echo off\r\n\"%ORBYN_FAKE_BLOCKS%\" {mode} {port}\r\n"),
         )
         .unwrap();
-        name
+        (name, gate)
     } else {
-        format!("\"$ORBYN_FAKE_BLOCKS\" {mode}")
+        (format!("\"$ORBYN_FAKE_BLOCKS\" {mode} {port}"), gate)
     }
 }
 
@@ -112,16 +116,38 @@ async fn wait_ended(service: &Service, thread: &str, terminal: &str) {
         .await;
 }
 
-/// Waits until the running block's output has gone out; the finished block before it
-/// was recorded first.
-async fn wait_running(service: &Service, thread: &str, terminal: &str) {
-    service
-        .sse_until(&events_path(thread, terminal), |event| {
-            event["text"]
-                .as_str()
-                .is_some_and(|text| text.contains("still-running"))
-        })
-        .await;
+/// ConPTY forwards OSC marks immediately but batches screen updates. Do not let
+/// the fake send the next mark until the recorder has seen the complete line.
+async fn acknowledge_lines(
+    service: &Service,
+    thread: &str,
+    terminal: &str,
+    gate: TcpListener,
+    lines: [&str; 2],
+) {
+    let mut events = service.sse(&events_path(thread, terminal)).await;
+    let (mut stream, _) = tokio::time::timeout(std::time::Duration::from_secs(30), gate.accept())
+        .await
+        .expect("block emitter did not connect")
+        .unwrap();
+    for (index, line) in lines.into_iter().enumerate() {
+        let mut seen = String::new();
+        loop {
+            let event = events.next().await.expect("missing block output");
+            assert_ne!(event["type"], "ended", "{event}");
+            seen.push_str(event["text"].as_str().unwrap_or_default());
+            if !seen.contains(line) {
+                continue;
+            }
+            let list = blocks(service, thread, terminal).await;
+            let bytes = &list["blocks"][index]["output_bytes"];
+            if bytes.as_u64().unwrap_or(0) > 0 {
+                assert_eq!(bytes, &(line.len() + 1), "{list}");
+                stream.write_all(b"+").await.unwrap();
+                break;
+            }
+        }
+    }
 }
 
 async fn blocks(service: &Service, thread: &str, terminal: &str) -> Value {
@@ -201,8 +227,8 @@ async fn blocks_answer_not_found_or_an_empty_list() {
 async fn a_clear_needs_the_person_and_drops_only_that_terminals_finished_blocks() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, desktop(), "codex").await;
-    let finished = emitter(&service, &thread, "blocks").await;
-    let other_script = emitter(&service, &thread, "blocks").await;
+    let (finished, gate) = emitter(&service, &thread, "blocks").await;
+    let (other_script, other_gate) = emitter(&service, &thread, "blocks").await;
     write_scripts(
         &service,
         &thread,
@@ -211,6 +237,11 @@ async fn a_clear_needs_the_person_and_drops_only_that_terminals_finished_blocks(
     .await;
     let terminal = run_script(&service, &thread, "finished").await;
     let other = run_script(&service, &thread, "other").await;
+    let lines = ["first", "second"];
+    tokio::join!(
+        acknowledge_lines(&service, &thread, &terminal, gate, lines),
+        acknowledge_lines(&service, &thread, &other, other_gate, lines),
+    );
     wait_ended(&service, &thread, &terminal).await;
     wait_ended(&service, &thread, &other).await;
     let before = blocks(&service, &thread, &terminal).await;
@@ -261,10 +292,17 @@ async fn a_clear_needs_the_person_and_drops_only_that_terminals_finished_blocks(
 async fn a_running_block_survives_a_clear_and_its_output_goes_on() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, desktop(), "codex").await;
-    let running = emitter(&service, &thread, "blocks-running").await;
+    let (running, gate) = emitter(&service, &thread, "blocks-running").await;
     write_scripts(&service, &thread, &[("running", &running)]).await;
     let terminal = run_script(&service, &thread, "running").await;
-    wait_running(&service, &thread, &terminal).await;
+    acknowledge_lines(
+        &service,
+        &thread,
+        &terminal,
+        gate,
+        ["done", "still-running"],
+    )
+    .await;
 
     let before = blocks(&service, &thread, &terminal).await;
     assert_eq!(before["blocks"].as_array().unwrap().len(), 2);

@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
 import type { Approval } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
+import { useConnection } from "../../../product/state/connection";
+import { ApprovalQueue } from "./ApprovalQueue";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ApprovalCard } from "./ApprovalCard";
@@ -23,6 +25,36 @@ const approval: Approval = {
 };
 
 describe("ApprovalCard", () => {
+  it("allows one decision at a time and moves between requests without deciding them", async () => {
+    const requests: Approval[] = [approval, { ...approval, id: "a2", summary: "Review second command" }];
+    const decide = vi.spyOn(api, "decideApproval");
+    render(
+      <ApprovalQueue threadId="t" items={requests.map((request, seq) => ({
+        kind: "approval", approval: request, key: request.id, runId: request.run_id, ts: request.created_at, seq,
+      }))}>
+        {requests.map((request) => <ApprovalCard key={request.id} approval={request} />)}
+      </ApprovalQueue>,
+    );
+    expect(screen.getAllByRole("button", { name: "Deny" })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Next request · 2 pending" }));
+    expect(screen.getByRole("article", { name: "Review second command" })).toBeVisible();
+    expect(decide).not.toHaveBeenCalled();
+    decide.mockRestore();
+  });
+
+  it("keeps scope visible and decisions unavailable while disconnected", () => {
+    useConnection.setState({ offline: true });
+    try {
+      render(<ApprovalCard approval={approval} />);
+      expect(screen.getByText("cargo test")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Always allow this command" })).toBeDisabled();
+    } finally {
+      useConnection.setState({ offline: false });
+    }
+  });
+
   it("shows what it would run", () => {
     render(<ApprovalCard approval={approval} />);
     expect(screen.getByText("cargo test")).toBeInTheDocument();
@@ -107,5 +139,18 @@ describe("ApprovalCard", () => {
     render(<ApprovalCard approval={{ ...approval, state: "expired" }} />);
     expect(screen.getByText("Expired")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+  });
+
+  it("renders security_warning from detail as escaped text and omits blank warnings", () => {
+    const rawWarning = '<img src=x onerror=alert(1)> Command modifies system files outside workspace.';
+    const { container, rerender } = render(
+      <ApprovalCard approval={{ ...approval, detail: { command: "rm -rf /tmp/x", security_warning: rawWarning } }} />,
+    );
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent(rawWarning);
+    expect(container.querySelector("img")).toBeNull();
+
+    rerender(<ApprovalCard approval={{ ...approval, detail: { command: "cargo test", security_warning: "   " } }} />);
+    expect(screen.queryByRole("note")).toBeNull();
   });
 });

@@ -52,10 +52,10 @@ export function useComposerControls({
   useLayoutEffect(() => {
     const element = bar.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setNarrowBar((entry?.contentRect.width ?? WIDE) < NARROW_BAR));
+    const observer = new ResizeObserver(([entry]) => setNarrowBar((entry?.contentRect.width ?? WIDE) < NARROW_BAR + (busy ? 38 : 0)));
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [busy]);
 
   const { putThread, setAccess, setEffort, pickModel } = useThreadSettings(thread, setError);
   const unmanaged = isUnmanaged(engine);

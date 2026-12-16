@@ -6,9 +6,10 @@ import { authLabels } from "../../../product/runs/stateLabels";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { isPreviewProvider } from "../../../product/ui/ProviderLogo";
-import { Button, CopyCommand } from "../../../ui/controls";
+import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { CopyCommand } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { useCrewFlag } from "../../crew";
 import { CodeModeSetting } from "../../codemode";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
@@ -21,9 +22,14 @@ import type { InstanceStore } from "./ProviderInstances";
 import { patchInstance } from "./providerInstanceData";
 import { EngineHostBanner, EngineHostCard } from "../engineHost/HostCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
+import { ClaudeRouterTokenRow } from "./claude/ClaudeRouterTokenRow";
+import { ClaudeSignInPanel } from "./claude/ClaudeSignInPanel";
 import { GEMINI_ACP_DETAIL_NOTICE } from "./providerDetailFamily";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
+import { AntigravityCard } from "./antigravity/AntigravityCard";
+import { CursorCard } from "./cursor/CursorCard";
+import { CodexCard } from "./codex/CodexCard";
 import "./providersUnified.css";
 
 /** True when an OpenCode version string reports a major version below the 2.0.0 minimum. */
@@ -75,12 +81,14 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>Providers</Button>
+        <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
+        <ProviderLogo engine={engine} size={16} decorative />
         <h2 className="set-back-title">{engine.name}</h2>
-        {preview ? <span className="prov-preview-pill">Preview</span> : null}
-        {instance && !opencode ? <Button small className="set-back-end" onClick={onEdit}>Edit</Button> : null}
+        {zeroKey ? <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span> : null}
+        {preview ? <StatusPill tone="preview" label="Preview" /> : null}
+        {instance && !opencode ? <NativeButton size="sm" className="set-back-end" onClick={onEdit}>Edit</NativeButton> : null}
       </div>
-      {issue || engine.problem ? <SettingsBanner tone="err" actions={<Button small busy={checking} onClick={() => void recheck()}>Check again</Button>}>
+      {issue || engine.problem ? <SettingsBanner tone="err" actions={<NativeButton size="sm" busy={checking} onClick={() => void recheck()}>Check again</NativeButton>}>
         {issue ?? `${engine.path ? `Couldn’t run ${engine.path}. ` : ""}${engine.problem}`}
       </SettingsBanner> : null}
       {claudePath ? <ClaudePathBanner /> : <EngineHostBanner engineId={family} />}
@@ -97,7 +105,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       <SettingGroup>
         <SettingRow
           title="Version"
-          tag={openCodeLimited ? <span className="set-pill warn">Limited support</span> : undefined}
+          tag={openCodeLimited ? <StatusPill tone="waiting" label="Limited support" /> : undefined}
           description={
             engine.version === null
               ? (opencode ? <span className="t3">Version not reported</span> : "Unknown")
@@ -109,15 +117,26 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
           }
           note={openCodeLimited ? "OpenCode 1.x has limited support; upgrade to 2.0+ for full tool support" : undefined}
         >
-          {opencode ? <Button small busy={checking} onClick={() => void recheck()}>Check for update</Button> : <>
+          {opencode ? <NativeButton size="sm" busy={checking} onClick={() => void recheck()}>Check for update</NativeButton> : <>
             <UpdateAction engine={engine} />
-            {hasNewer || install.running ? null : <Button small busy={checking} onClick={() => void recheck()}>Check for update</Button>}
+            {hasNewer || install.running ? null : <NativeButton size="sm" busy={checking} onClick={() => void recheck()}>Check for update</NativeButton>}
           </>}
         </SettingRow>
         {failed ? null : <InstallBody view={install} />}
-        <SettingRow title="Login" description={engine.auth === "logged_out" ? "Not signed in" : engine.auth === "logged_in" && engine.account ? `Signed in as ${engine.account}` : authLabels[engine.auth]}>
+        <SettingRow
+          title="Login"
+          stacked={family === "claude"}
+          description={engine.auth === "logged_out" ? "Not signed in" : engine.auth === "logged_in" && engine.account ? `Signed in as ${engine.account}` : authLabels[engine.auth]}
+        >
+          {family === "claude" ? (
+            <ClaudeSignInPanel
+              engineId={engine.id}
+              signedIn={engine.auth === "logged_in"}
+              onChanged={() => void recheck()}
+            />
+          ) : null}
           {signIn && engine.sign_in_command ? <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" /> : null}
-          {engine.auth === "logged_out" ? <Button small busy={checking} onClick={() => void recheck()}>Check again</Button> : null}
+          {engine.auth === "logged_out" ? <NativeButton size="sm" busy={checking} onClick={() => void recheck()}>Check again</NativeButton> : null}
         </SettingRow>
         {zeroKey ? (
           <SettingRow
@@ -131,10 +150,14 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         ) : (
           <KeyStorageRow engineId={engine.id} />
         )}
+        {family === "claude" ? <ClaudeRouterTokenRow engineId={engine.id} /> : null}
         <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
+      {family === "cursor" ? <CursorCard engine={engine} store={store} /> : null}
+      {family === "codex" ? <CodexCard engine={engine} onChanged={recheck} /> : null}
       {family === "gemini" ? <p className="setting-line-desc">{GEMINI_ACP_DETAIL_NOTICE}</p> : null}
+      {family === "antigravity" ? <AntigravityCard instanceId={engine.id} onRefresh={() => void recheck()} /> : null}
       {claudePath ? null : <EngineHostCard engineId={family} />}
       <EngineGapCard engine={engine} />
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}
@@ -144,7 +167,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         : <Models engine={engine} />) : null}
       {showCrewTiers ? <SettingGroup>
         <SettingRow title="Crew tiers" description="Crew tier mapping in Settings › Crew.">
-          <Button small onClick={() => navigate({ name: "settings", section: "crew" })}>Open Settings › Crew</Button>
+          <NativeButton size="sm" onClick={() => navigate({ name: "settings", section: "crew" })}>Open Settings › Crew</NativeButton>
         </SettingRow>
       </SettingGroup> : null}
       {engine.installed && !opencode ? <NativeSessions engine={engine} /> : null}
@@ -152,8 +175,8 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         {!opencode && hasFeedback(engine) ? <FeedbackAction engine={engine} /> : null}
         {removable ? (
           <SettingRow title="Remove" description={running ? `A thread is running on ${engine.name}: “${running.title}”. Stop it, then remove it.` : "Removes this engine from Orbyn. Its sign-in and sessions stay with the engine."}>
-            <Button small tone="quiet" className="set-remove" aria-label={`Remove ${engine.name}`} disabled={running !== undefined} onClick={() => setRemoving(true)}>Remove…</Button>
-            {running ? <Button small onClick={() => navigate({ name: "thread", id: running.id })}>Open thread</Button> : null}
+            <NativeButton size="sm" variant="ghost" className="set-remove" aria-label={`Remove ${engine.name}`} disabled={running !== undefined} onClick={() => setRemoving(true)}>Remove…</NativeButton>
+            {running ? <NativeButton size="sm" onClick={() => navigate({ name: "thread", id: running.id })}>Open thread</NativeButton> : null}
           </SettingRow>
         ) : null}
       </SettingGroup> : null}

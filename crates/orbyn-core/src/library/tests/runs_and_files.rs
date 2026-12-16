@@ -64,20 +64,6 @@ async fn a_run_with_sets_needs_the_env_values_ack_and_opens_no_terminal_without_
 }
 
 #[cfg(unix)]
-async fn finished_output(f: &Fixture, terminal: &str) -> String {
-    let session = f.core.terminals.named(&f.thread, terminal).unwrap();
-    let mut state = session.output_state();
-    tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        while *state.borrow() == crate::host::terminal::PtyOutputState::Reading {
-            state.changed().await.unwrap();
-        }
-    })
-    .await
-    .unwrap();
-    String::from_utf8_lossy(&session.scrollback()).into_owned()
-}
-
-#[cfg(unix)]
 #[tokio::test]
 async fn a_run_gets_the_value_in_its_environment_and_its_output_is_masked() {
     let f = fixture();
@@ -840,4 +826,5 @@ async fn applying_an_env_set_requires_values_and_trusted_folder_and_never_leaks_
         code(&f.core.apply_env_set(&set.id, &body).await.unwrap_err()),
         (403, "folder_untrusted")
     );
+    close_environment_shell(&f, &applied.terminal_id).await;
 }

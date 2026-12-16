@@ -141,7 +141,7 @@ it("pb-h16-agent-active and pb-h16-handed-back: transitions through agent-active
   expect(state.posts).toEqual([{ human: true }]);
   expect(await screen.findByText("You have control")).toBeVisible();
   expect(screen.getByRole("status")).toHaveAttribute("data-agent-state", "paused");
-  expect(screen.getByRole("button", { name: "Give control back" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: "Give control back" })).toBeNull();
   expect(frame).toHaveAttribute("data-human", "true");
   expect(frame).not.toHaveAttribute("data-agent-active");
 
@@ -187,7 +187,7 @@ it("guards double-clicks with busy state during Take over and Hand back", async 
   expect(posts).toEqual([{ human: true }]);
   expect(takeOver).toBeDisabled();
   expect(takeOver).toHaveAttribute("aria-busy", "true");
-  expect(screen.getByRole("button", { name: "Take control" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
 
   current = { ...current, control: "human", agent_control: "paused" };
   act(() => resolveRequest?.(new Response(JSON.stringify(current), { status: 200 })));
@@ -198,7 +198,7 @@ it("guards double-clicks with busy state during Take over and Hand back", async 
   expect(posts).toEqual([{ human: true }, { human: false }]);
   expect(handBack).toBeDisabled();
   expect(handBack).toHaveAttribute("aria-busy", "true");
-  expect(screen.getByRole("button", { name: "Give control back" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Give control back" })).toBeNull();
 
   current = { ...current, control: "none", agent_control: "handed_back" };
   act(() => resolveRequest?.(new Response(JSON.stringify(current), { status: 200 })));

@@ -12,27 +12,39 @@ credentials.
 | Owner | Path | Owns |
 | --- | --- | --- |
 | Wire contract | `crates/orbyn-contracts` | Serialized types shared with the UI; generated TS in `web/src/generated` |
-| Core | `crates/orbyn-core` | Store, run lifecycle, policy, audit, skills, engines, git, terminal, computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists |
+| Shared utilities | `crates/orbyn-util` | `CoreError`, shared helpers, `util::swr` cache and test helpers |
+| Host | `crates/orbyn-host` | Child processes, child-env scrubbing, confinement, blocks store, terminals, shell and IDE bridge |
+| Store | `crates/orbyn-store` | SQLite durable state, migrations, runs, threads, crew, session plans and scoped settings |
+| Code Mode sandbox | `crates/orbyn-code-sandbox` | QuickJS script executor and TypeScript type-stripper for Code Mode |
+| Core | `crates/orbyn-core` | Run lifecycle, policy, audit, skills, engines, git, crew and computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists; re-exports `store`, `host`, `util` |
 | Service | `crates/orbynd` | HTTP/SSE/WebSocket transport, static UI, access control, CLI entry point |
 | Workspace | `crates/orbyn-core` `project::workspace`, `project::projects` | Library checkout, target boundaries, library updates, project intake |
 | UI | `web` | Task flows only; it holds no authority and no lifecycle rules |
-| Desktop shell | `desktop/src-tauri` | Spawns `orbynd`, loads stable bundled UI assets, tray, app updates and what only the OS can do |
+| Desktop shell | `desktop/src-tauri` (and opt-in `desktop/src-gpui`) | Spawns `orbynd`, loads stable bundled UI assets, tray, app updates and what only the OS can do |
 
-Dependency direction: `orbynd -> orbyn-core -> orbyn-contracts`. The UI depends
+Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-contracts}`,
+`{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
 ## Hard product rules
 
-1. Engines keep their own login. Orbyn runs the unmodified CLI, shows status and
-   opens the vendor's own sign-in flow. It never reads, stores or forwards tokens, with
-   one owner-approved exception: an API key the person chooses to keep for an engine that
-   takes one (today only Cursor). It lives in the OS keychain alone (`orbyn-core`
-   `credentials`), only while that engine's setting is on, is never shown again, and
-   leaves the keychain only as the engine host's spawn environment, never in a frame, a
-   log or an answer. The person can remove it at any time. The routes are
-   `/api/settings/engine-credentials/{engine}` (status, `Local`, booleans only; opt-in `PUT`) and
-   `.../{engine}/key` (`PUT` save, `DELETE` remove): all writes are `Person` routes and the key travels
-   in the request body only. A second owner-approved keychain use is the **values of personal-library environment
+1. Engines keep their own login by default: Orbyn runs the unmodified CLI, shows status
+   and opens the vendor's own sign-in flow. Under Option B, Orbyn supports two opt-in
+   per-instance auth mechanisms while keeping a strict zero-leak invariant — **zero secrets
+   ever appear in responses, logs, traces, frames, SQLite, or plain `settings.json`**:
+   - **OS-keychain secret storage** (`orbyn-core` `credentials`): API keys and per-instance
+     secret environment variables the person explicitly saves for a provider instance. They
+     live in the OS keychain alone, are write-only (never echoed back by any route), and
+     leave the keychain only as the spawned engine process's environment. The person can
+     remove them at any time. Legacy engine-level routes are
+     `/api/settings/engine-credentials/{engine}` (status, `Local`, booleans only; opt-in
+     `PUT`) and `.../{engine}/key` (`PUT` save, `DELETE` remove): all writes are `Person`
+     routes and secrets travel in the request body only.
+   - **Isolated `0700` per-instance sign-in homes**: for supported providers (`antigravity`,
+     `claude`, `codex`, `cursor`, `acp`, and other multi-instance providers), an instance
+     may keep its own `0700`-permissioned home directory so vendor CLI sign-in state stays
+     isolated per instance without Orbyn reading, copying, or forwarding tokens.
+   A second owner-approved keychain use is the **values of personal-library environment
    sets** (`docs/execution-profiles-and-library.md`, Part 2): `orbyn-core` `credentials::env_sets`, its own service
    name (`app.orbyn.engineering.env-sets`, `.dev` in an unsigned build), one item per key, written through
    `PUT /api/library/env-sets/{id}/keys/{key}` (`Person`) and read back only as the environment of a workflow run the
@@ -44,7 +56,10 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    returned by any route (the GET trackers route reads it only to report whether one is saved): it is fetched for the
    reader that makes that tracker's own requests, leaves the keychain only as that tracker's authorization header to
    the connection's own host, and is in no SQLite row, frame, log, audit row, answer or error.
-2. The Codex driver never calls `account/login/*`. It reads `account/read` only.
+2. The Codex driver reads `account/read` for status and may call `account/login/*` only for
+   an explicit, person-initiated in-app sign-in under Option B. Credentials and session
+   tokens stay in Codex's own store (or the instance's `0700` sign-in home) and are never
+   persisted in SQLite, logs, traces, frames, or plain `settings.json`.
 3. Claude runs through the person's own installed `claude`. The default path is the engine host with the Claude Agent SDK
    (a dependency used as shipped, never copied or modified); the CLI driver stays a path the person can choose. Both
    run the unmodified `claude` binary, never collect, read or store Claude.ai credentials (the engine keeps its own
@@ -66,7 +81,9 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
 7. Anything unknown fails closed: an unreachable approver means deny.
 8. An engine that cannot ask permission is labelled unmanaged in every surface.
 9. Update only through the installer that provably owns the binary; otherwise
-   show manual instructions. Never update during an active run.
+   show manual instructions. Never update during an active run. When no compatible CLI is
+   on `PATH`, an optional SHA-512 verified managed runtime fallback may be used; it is
+   verified by checksum and handshake before use and never replaces a person's own binary.
 10. A read that costs a process, a forge call or an engine answers from its last known
     value once it has one, and refreshes in the background ([Instant reads](#instant-reads)).
     A request never waits on a slow source it has already heard from.
@@ -169,10 +186,31 @@ with a continuation message, unless `continue_threads_after_update` is off. Each
 gets three of those in a row; your own message resets the count. `visited_at` is the last
 time you were reading a thread, and a thread with a watch counts as working.
 
-A side chat is a fork with relation `side`: it may start while its parent runs, stays
-out of the thread list, works in the parent's folder and starts `supervised`. Bring back
-adds its own messages to the parent's handoff and leaves the parent's engine session
-alone, so the next run carries them once. It needs an idle parent.
+The parent thread is the person's conversation with the Chief of Staff. A channel
+post decides between the parent and setup. It never starts a turn. The composer
+submits the original text once through the normal parent run, steer or queue path.
+Mentions (including `@everyone`), legacy bot targets and task reply IDs cannot start,
+resume or steer a specialist. The parent can still delegate a task, including
+through its existing task API. Internal handoffs and verification retries enter
+the worker queue separately from messages sent by the person.
+Workers retain their faces, progress and result events. A worker context link opens
+its read-only record, with a link back to the parent for follow-up.
+
+For new project conversations, an enabled Chief in a Ready profile supplies the
+engine, model and effort in both Solo and Team mode. The service refuses a stale
+provider before creating a worktree. Options belong to the same model only. Chief
+selection grants no permissions. Existing threads retain their selections. Scratch
+and unconfigured threads use the chosen engine as standalone Chief. Team delegation
+still requires a Ready profile. Ordinary standalone conversation works without one.
+
+Issue and pull request conversations use the same Chief selection. Scheduled
+tasks, webhook deliveries and review guide generation keep their own engine and
+model through a service-only job path. Imported transcripts retain their history.
+
+New side chats are closed to creation. Old `side`, `subagent` and `crew` records
+remain readable and refuse direct user messages, steering and queued sends.
+Bring back adds a legacy side chat's own messages to the idle parent's next handoff
+once and leaves its engine session alone. Ordinary independent forks remain available.
 
 Project folders in the thread sidebar use the same local project-scope catalog as
 settings. The client sends its repository, repository-path or separate recipe and
@@ -411,6 +449,14 @@ one Orbyn process, runs resuming the same saved session serialize through
 the previous run's bounded shutdown wait. Different sessions proceed independently.
 Cancelling a waiting run never starts its turn. External clients still own their
 sessions independently, and Orbyn never takes their writer lease.
+
+After a busy resume, only an explicit choice retries the failed run. The
+local recovery route checks the latest failed run, saved session and event
+sequence again at admission. It uses that run's stored prompt, attachments
+and Crew flag, bypassing message routing. Retrying keeps the saved session.
+Continuing fresh uses the same Orbyn thread with a bounded history handoff
+that omits the rejected pending message and any trailing repeated copies of it.
+The original Codex session is left alone. Cancel dismisses the offer without starting a run.
 
 ## Timeline rendering
 
@@ -1067,6 +1113,12 @@ leave an Azure change without patch text. Forgejo uses issue comments and review
 comments and does not expose thread resolution or draft conversion. Neither
 adapter schedules automatic merges. Source branch deletion can be requested as
 part of a manual merge.
+
+Forgejo checks explicit issue dependencies on the PR detail page and again before
+submitting a merge. An open dependency blocks the merge. If any page fails to load,
+including a 404, Orbyn reports unknown readiness and refuses to submit the merge.
+A reported conflict still takes precedence. A reference in a comment such as
+`Refs #1` does not create a dependency.
 
 An Azure policy can link to a pipeline build. Orbyn checks the repository, project,
 PR merge ref and merge commit before linking to the build. Logs and retries stay in
@@ -2376,6 +2428,36 @@ in a `sandbox=""` frame (no scripts, no same origin, no forms or top navigation)
 document starts with a `default-src 'none'` CSP, so it cannot reach the app, its token,
 the API or the network.
 
+### Code checkout
+
+Code resolves a registered project, an optional trusted repository and one worktree.
+It requires no thread and never creates one. The explorer list returns an opaque
+`checkout_revision` derived from the directory identity. Clients key open documents,
+recovery and terminal tabs by project, repository, worktree and revision. They echo
+`checkout_revision` and optional `repo_id` in the query of every Code route below,
+including the socket. A missing revision disables Code for that row. A replacement
+at the same path yields a new revision. Reopen the checkout before applying an old
+draft. File content has its own independent revision for conflict detection.
+
+Core rechecks membership, trust and root identity on each request. A write, index
+change or shell launch checks again after waiting for the explorer writer and runs
+inside the workspace admission fence. Overlapping active runs, engine consoles and
+read-only roots block these operations. Saves use a temporary sibling, reject links
+and binary files, check the base revision and preserve permissions when replacing
+an existing file. A null base requires an absent file. Searches respect ignore rules,
+skip links and stop at 200 hits. Git actions require a whole Git checkout. They
+address one literal path and never commit or push. A plain folder still supports
+editing, search and the terminal.
+
+Code uses a separate in-memory terminal manager. Its owner key includes the checkout
+revision and is opaque to the client, including in the legacy `TerminalInfo.thread_id`
+field. No thread command history is written. Named shells survive disconnects and
+mode changes until closed, project or worktree removal, or service shutdown.
+The socket rechecks write access before forwarding input. Mutations and all Code
+terminal routes require the desktop person key. The socket uses the same subprotocol
+as other terminal sockets. An interactive shell is a real shell with the person's
+OS permissions, starting in the chosen checkout.
+
 ### Explorer
 
 The left explorer reads a project's worktrees and their files without a thread. It is a
@@ -2793,7 +2875,7 @@ and subscribes topics with plain POSTs. The old routes stay.
   subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
-- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
+- Topics: `environment`, `shell`, `shell-auxiliary`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
   `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
   `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `crew-channel:` sends, first and on each
   change, `{kind: "snapshot"|"update", event}` with the same `ThreadChannelEvent` the separate
@@ -2952,15 +3034,16 @@ and its `EngineDriver` impl and keeps the public paths: `claude/` (`args`, `sett
 `tests.rs` beside the module, and the pieces the drivers share (`pipes`, `rpc`,
 `terminal`, `diagnostics`) stay beside them.
 
-`engines/known.rs` lists CLIs that speak ACP from their own binary, with what each needs
-to start: Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, GLM,
-Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Oh My Pi and OpenCode. One is listed only when its program is found, and
+`engines/known.rs` lists known engine CLIs with what each needs to start (ACP CLIs plus host-run Muse and Pi):
+Antigravity, Cline, Command Code, GitHub Copilot, Cursor, DeepSeek, Devin, Factory Droid, fx, Gemini, GLM,
+Grok Build, Hermes, Kilo, Kimi, Kiro, Mistral Vibe, Muse, Oh My Pi, OpenCode and Pi. One is listed only when its program is found, and
 a custom engine of the same id wins. A program that resolves into a package known to put a
 different CLI under the same name is not that engine: `@vibe-kit/grok-cli` installs a `grok`
-with no ACP mode. Grok is started with `--permission-mode default` and
-OpenCode with `{"permission":{"*":"ask"}}`, since either can otherwise act without asking.
-Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. DeepSeek cannot ask before an edit, so it is labelled unmanaged under rule 8, and so is fx
-until a run shows the mode it starts in, since its automatic mode writes without asking. The
+with no ACP mode. Grok is started with `--permission-mode default`,
+OpenCode with `{"permission":{"*":"ask"}}`, DeepSeek (`dsh --profile acp`) with
+`DSH_PERMISSION_MODE=workspace-write` (and per-run `mode_env`), and fx with per-run `mode_args`
+(`--ask` for Supervised), since each can otherwise act without asking.
+Kiro's arguments are T3 Code's. The commands for Droid (`droid exec --output-format acp`), GLM (`glm-acp-agent`), Mistral Vibe (`vibe-acp`) and Oh My Pi (`omp acp`) come from the vendors' and Zed's guides, are unverified, and a program that rejects them is a failed start. Droid, GLM, Kiro (which starts in autopilot), Mistral Vibe and Oh My Pi are unobserved, so they are labelled unmanaged under rule 8 until a run shows they ask. The
 `fx` JSON viewer from npm or Homebrew is not fx. Each keeps its
 own login, and only the launch has been tested, with the fake agent under those names, except
 OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
@@ -3729,7 +3812,10 @@ checks and ordinary local-web Origin checks remain in force.
 
 The window stays on bundled product/startup documents and the running service.
 Other `http`, `https` and `mailto` links go to the system browser. Other schemes are
-refused, so pages cannot start arbitrary registered programs.
+refused, so pages cannot start arbitrary registered programs. When the system opener
+returns an error for a permitted link, the shell shows a fixed native error dialog parented
+to the originating window without depending on the service. It does not expose the URL or
+the OS error. If that window has already closed, no other window receives the error.
 
 `orbyn://` links come from outside the app, so they only move a window, and only to a
 place spelled as a route: `thread/<id>`, `new[/<project>]`, `settings[/<section>]`,
@@ -3754,7 +3840,9 @@ nothing. The service drops anything that isn't a short `http` or `https` URL, an
 at most eight waiting links. It opens a link only when `open_web_links_in_app` is on, which
 is off by default, and only in a preview tab of the live thread in a trusted project that
 changed last. The audit actor for that tab is `desktop_link`. The window is then told to
-show that tab. A refusal, such as no trusted thread or the setting being off, reaches the
+show that tab. A pending preview intent waits for a main window even if an auxiliary
+preview or launcher window subscribes first. A client connected to an older service that has no auxiliary stream falls
+back to the original shell stream, with that service's original first-subscriber delivery. A refusal, such as no trusted thread or the setting being off, reaches the
 window as a toast. A web link is never handed back to the system browser, because when
 this app is the default that would return it here.
 Windows declares no web links: a default browser there needs registered capabilities
@@ -4472,13 +4560,38 @@ tables, migration 29; migration 35 records which account the local record belong
 uploaded, the zone cursor and the conflicts to show. They stay empty while the sign-in gate
 is `Off`. A preference write queues its fields in its own transaction, so a crash loses
 neither; no key, token or password is stored in them ([account design](account.md)).
-The signed-in session, the ten-minute "Confirm it's you" window and the pause stay in
-memory (`account_enabled` remains `Off` in every release build; a restart signs out). Every
-account route is refused to a remote viewer (`local_only`), and each answers
-`account_disabled` under the `Off` gate. In debug builds, `ORBYN_ACCOUNT_DEV=1` selects
-the `LocalOnly` gate with an in-memory stand-in for the Engine and throwaway accounts;
-when built with `--features engine-client`, `ORBYN_ENGINE_URL` (`#3002`, loopback IP literal only) selects `LocalOnly` against a local Engine via `account::engine` and `KeychainKeyStore` (exercised by `web/e2e/real/account-local-engine.spec.ts`).
-No release build enables either local-account switch.
+The release daemon with `engine-client` enables the account gate and connects to
+`ORBYN_ENGINE_URL` (default `https://api.orbyn.dev`). Without that feature the release
+gate stays off. In debug builds, `ORBYN_ACCOUNT_DEV=1` selects a throwaway stand-in,
+or `ORBYN_ENGINE_URL` selects a loopback IP literal with `engine-client`. Both debug
+options use `LocalOnly`. All account routes refuse remote viewers. When the gate is off,
+only the account status read answers.
+
+In **Settings → Account → Compute**, choose **Check status** to request a fresh
+snapshot. The daemon exchanges its session with Engine at
+`POST /v1/oauth/engineering-compute`. Engine requires a trusted device with the
+`engineering` app label signed at enrollment. Older devices missing that label
+must enroll through the current Engineering client and complete device approval.
+Changing the display name cannot establish trust.
+
+Engine must have Compute web registration enabled for the same environment.
+Set `ORBYN_COMPUTE_WEB_REDIRECT_URI` on Engine to the exact value below, including
+the final slash, with the matching Account origin, allowed origins and authenticated
+internal listener. The local pair uses Engine's staging configuration.
+
+| Environment | Engineering's `ORBYN_ENGINE_URL` | Account origin | Compute redirect on Engine |
+| --- | --- | --- | --- |
+| Production | `https://api.orbyn.dev` | `https://account.orbyn.dev` | `https://compute.orbyn.dev/` |
+| Staging | `https://api-staging.orbyn.dev` | `https://account-staging.orbyn.dev` | `https://compute-staging.orbyn.dev/` |
+| Local | `http://127.0.0.1:8080` | `http://127.0.0.1:5174` | `http://127.0.0.1:19090/` |
+
+The daemon accepts only those Engine origins and uses the paired Compute origin.
+Only a `compute:read` grant valid for up to 60 seconds goes to Hub for
+`/v1/queue`, `/v1/nodes` and `/v1/jobs?limit=5`. The daemon discards results on
+account changes. Neither bearer reaches the window. No credentials are copied
+between apps, and this check does not sign a browser into Compute. There is no
+polling, job control or local snapshot cache. If rate limited, wait a minute
+before checking again.
 
 Crew objects (the [Crew Protocol](crew/protocol/SPEC.md), migration 30) are stored as canonical
 JSON keyed by their content address and verified on the way in: valid, hashing to their own
@@ -4863,6 +4976,14 @@ every method, path and which routes need a credential.
 | `POST /api/projects/:id/git/init` | `Project`: start Git in a trusted project folder added without one; `403 folder_untrusted`, `400 invalid_input` when it is already a repository or the folder is gone; only `.git` is written and no commit is made |
 | `POST /api/projects/add` | `AddProject`: register a folder in place; `403 workspace_refused`, `409 project_exists` |
 | `GET /api/projects/:id/worktrees?thread=&refresh=` | `ExplorerWorktrees`: the project's worktrees with branch, read-only state, threads and a dirty summary; `403 folder_untrusted`, `404` |
+| `GET, PUT /api/projects/:id/worktrees/:worktree/files/content` | Code reads `?path=&full=` or saves a `WriteFile` and returns `FileContent`. A stale base yields `409 file_conflict`. The per-file caps are 4 MiB and 32 MiB with full reads. |
+| `GET /api/projects/:id/worktrees/:worktree/files/search` | Code `?q=&content=` returns `CheckoutSearchResults { hits, truncated }` for names or matching lines. Searches stop on disconnect or after 3 seconds, 50,000 entries, 64 MiB of content or 200 hits. Oversized and unreadable files also mark the result incomplete. |
+| `GET /api/projects/:id/worktrees/:worktree/diff` | Code `?scope=worktree` returns unstaged and untracked files. `scope=staged` returns index changes. Both return `FileDiff[]`. |
+| `POST /api/projects/:id/worktrees/:worktree/stage` | Code `SetCheckoutStage` stages or unstages one file and returns 204. |
+| `GET, POST /api/projects/:id/worktrees/:worktree/terminals` | Code lists `TerminalInfo[]` or starts an `OpenTerminal` and returns 201 with `TerminalInfo`. |
+| `PATCH, DELETE /api/projects/:id/worktrees/:worktree/terminals/:terminal` | Code renames a terminal with `RenameTerminal` or closes it with 204. |
+| `GET /api/projects/:id/worktrees/:worktree/terminals/:terminal/scrollback` | Code returns retained `TerminalScrollback`. |
+| `GET /ws/projects/:id/worktrees/:worktree/terminals/:terminal` | Code attaches to a PTY with binary input/output and JSON resize. `observe=true` suppresses input. |
 | `GET /api/projects/:id/worktrees/:worktree/tree?path=&filter=&refresh=` | `ExplorerTree`: one folder level with change letters, cut at 1,000 entries with `truncated`, the `total` the folder holds (a floor, `total_at_least`, past a 20,000-entry scan); `400 invalid_input` for a refused path, `404` |
 | `GET /api/projects/:id/worktrees/:worktree/file?path=` | `ExplorerFile`: text, binary or too large; read-only content |
 | `POST /api/projects/:id/worktrees/:worktree/file-actions` | `ExplorerFileAction`: create, move or nonrecursive delete; `204`, `403` read-only/untrusted, `404` unknown member, `400` invalid path/destination |
@@ -4912,6 +5033,7 @@ every method, path and which routes need a credential.
 | `GET /api/storage/cleanup/preview` | `CleanupPreview`: counts and bytes per kind that a run now would remove, and what it would hold back (uncommitted or shared worktrees). Changes and records nothing |
 | `GET /api/shell` | `ShellStatus` |
 | `GET /api/shell/events` | SSE `ShellEvent`, with events held for the first window |
+| `GET /api/shell/aux-events` | SSE `ShellEvent` for an auxiliary window; held preview intents wait for a main window |
 | `POST /api/shell/actions` | `ShellRequest` (`202`, `422` with no shell) |
 | `GET /api/updates`, `POST /api/updates/check` | `UpdateStatus`; a check only reads |
 | `GET /api/updates/events` | SSE `UpdateStatus` on each change |
@@ -5061,6 +5183,7 @@ every method, path and which routes need a credential.
 | `POST /api/account/sign-in`, `/sign-in/second-factor` | `AccountSignIn` to `AccountSignInResult`; a code (authenticator or recovery) closes the sign-in with `422 sign_in_closed` after five wrong ones |
 | `POST /api/account/confirm` | "Confirm it's you": the password again, checked with the Engine, for one action (`remove_device` with a `device_id`, `sign_out_everywhere`, `approve_device` with the request's id as `device_id`, or `connect_settings` with a `policy` of `use_device` or `use_account`). The confirmation lasts ten minutes, is for that action and device only, is used up by the first use, is kept in memory only and is cleared by sign-out and a restart. Signing in is not a confirmation. It answers `{ nonce }`; the action must send that nonce back in the `x-orbyn-confirm` header (a missing or wrong one is `403 reauth_required` and does not use the confirmation up), so only the window that typed the password can use it. `POST /api/account/confirm/cancel { nonce }` drops it |
 | `DELETE /api/account/devices/:id`, `POST /api/account/sign-out-everywhere`, `POST /api/account/approvals/:id/approve`, `POST /api/account/connect/use-device`, `POST /api/account/connect/use-account` | Need a confirmation for exactly that action, else `403 reauth_required`; a route layer and the core's `Confirmed` token both enforce it, and `routes/account_tests.rs` walks the whole route table (a GET under `/api/account` must be listed in `READS`, a state-changing route in `OPEN` with a reason, anything else must refuse without the confirmation, and no route outside the prefix may name an account, sign-in, sign-out or device). Sign out everywhere answers `409 deletion_scheduled` while deletion is scheduled |
+| `GET /api/account/compute` | Local signed-in read. `AccountCompute` contains node counts, queue counts and pause status, plus up to five recent job states and kinds. Responses are private and uncached. |
 | `GET /api/account/devices`, `POST /api/account/sign-out`, `/sync/{now,pause,resume}` | `AccountDevice[]`; sign out of this computer (keeps unsynced changes unless `discard_unsynced`); wake, pause or resume the settings worker |
 | `POST /api/account/sign-in/approval`, `POST /api/account/sign-in/digits`, `POST /api/account/sign-in/cancel` | This computer's own request to sign in while a trusted device decides. The first asks how it stands: `AccountApprovalView` (`waiting`, `enter_digits`, `approved`, `denied`, `locked`, `timed_out`, `tries_left` after a wrong entry); it never carries the digits. An allowed request does not sign in by itself. `digits` types the six digits shown on the trusted device (`{ digits }`, never logged or returned): right ones sign in, once; wrong ones answer `200` with `enter_digits` and `tries_left`; the third wrong one closes it (`locked`). Malformed digits are `422 invalid_digits` and cost no try; digits before a trusted device allowed it are `409 request_not_allowed`. Ten minutes, counted on this computer's clock, end it and tell the Engine; cancelling gives it up |
 | `GET /api/account/approvals`, `POST /api/account/approvals/:id/deny` | On a trusted device: the new devices waiting (`AccountApprovalRequest[]`, with `allowed` once a device was allowed and no digits). Refusing, or Cancel on the digits dialog after Allow, closes the request and needs no password (no body); letting one in does (`approve`, above, which answers `{ digits }` once, "418 207") |
@@ -5104,10 +5227,26 @@ the schema with no network loader (so nothing is ever fetched) and records one r
 any other and reads back from the thread history. Log lines carry the run id and sizes only. **Planned**: each engine's own structured
 output; today every engine gets the instruction. Not verified on a real engine.
 
-## IDE mode and workspace-context sync
+## Chat and Code workspaces
+
+The desktop shell exposes Chat and Code. Chat owns conversation routes, drafts,
+run activity and the session list. Inbox and Work replace that list while open.
+Preferences returns to the workspace that opened it. Switching into Code removes
+the conversation view and its controls from the document. Switching workspaces
+does not end a run or a terminal.
+
+The built-in Code editor is available independently of the optional IDE bridge.
+Its file, Git and PTY operations use the selected project, repository, worktree
+and checkout revision. An open document also carries its file revision for
+conflict detection. Switching projects cannot retarget a pending write. Code
+does not create or select a thread to provide a shell. Only an explicit handoff
+can put a selection in a Chat draft. The wire values `ade` and `ide` remain for
+compatibility with earlier desktop hosts.
+
+### IDE bridge and workspace-context sync
 
 ADE ↔ IDE mode (`#3335`, `orbyn-core` `host::ide`) coordinates surface switching (`ade` ↔ `ide`), dock visibility, file-open requests and code/diagnostic selection handoffs between the ADE workbench and the desktop IDE shell over `ShellEvent` (`ide_mode_changed`, `ide_open_file`, `ide_selection_handoff`). Availability is opted in at daemon start via `ORBYN_IDE_MODE=1` (with optional `ORBYN_IDE_HOST`, defaulting to `rscode-gpui`); without the desktop IDE shell, `GET /api/ide/status` reports `available: false` and `POST /api/ide/mode` / `POST /api/ide/open` refuse IDE activation while keeping ADE ready. All four `/api/ide/*` routes stay `Local` because they coordinate in-memory UI mode and bounded selection/path handoffs only, with no external side effects or credential writes; the desktop launch `person_key` (`x-orbyn-person`) remains strictly isolated to the trusted Orbyn desktop shell and is never passed to IDE extensions or third-party editor hosts.
 
 ### Opt-in GPUI desktop host (`desktop/src-gpui`)
 
-`desktop/src-gpui` (`orbyn-gpui-host`) sits beside `desktop/src-tauri` as an independent excluded crate so Tauri builds remain unchanged. It owns the zero-reload `OrbynWebview` layout state machine (`HostLayoutState`, docking into RSCode's `Part::AuxiliaryBar` with one persistent `webview_id`), canonical Light/Dark/Dim themes generated from `web/src/styles/tokens.css`, a loopback-only `OrbyndIdeClient` (`Authorization: Bearer <token>`, never `x-orbyn-person`), and a strict WebView bridge: `OrbynOriginGuard` admits only exact loopback `http` origins (`127.0.0.1`, `localhost`, `[::1]`) matching `orbynd`'s port (blocking external and `vscode-webview://` origins), and `BridgeDispatcher` enforces a 2-command allowlist (`person_key` and `crew_presence` only).
+`desktop/src-gpui` (`orbyn-gpui-host`) sits beside `desktop/src-tauri` as an independent excluded crate so Tauri builds remain unchanged. It owns the zero-reload `OrbynWebview` layout state machine (`HostLayoutState`, parking Chat at zero size in Code with one persistent `webview_id`), canonical Light/Dark/Dim themes generated from `web/src/styles/tokens.css`, a loopback-only `OrbyndIdeClient` (`Authorization: Bearer <token>`, never `x-orbyn-person`), and a strict WebView bridge: `OrbynOriginGuard` admits only exact loopback `http` origins (`127.0.0.1`, `localhost`, `[::1]`) matching `orbynd`'s port (blocking external and `vscode-webview://` origins), and `BridgeDispatcher` enforces a 2-command allowlist (`person_key` and `crew_presence` only).

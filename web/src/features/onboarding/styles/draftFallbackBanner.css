@@ -1,0 +1,7 @@
+/* Calm neutral surface for the draft fallback banner (never red danger styling). */
+.draft-fallback-banner {
+  background: var(--color-chip);
+  color: var(--color-text);
+  border-radius: var(--radius-lg);
+  margin-bottom: 6px;
+}

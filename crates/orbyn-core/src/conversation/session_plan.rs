@@ -3,7 +3,17 @@ use crate::Core;
 use crate::error::{CoreError, Result};
 use orbyn_contracts::{ContinueSessionPlan, EngineTier, SessionPlanContinuation};
 
+/// `ShellEvent::DataChanged` topic name for a thread's attached `SessionPlan`.
+pub fn session_plan_topic(thread_id: &str) -> String {
+    format!("session_plan:{thread_id}")
+}
+
 impl Core {
+    /// Broadcast a live `DataChanged` shell event so connected windows refresh the thread's plan.
+    pub fn notify_session_plan_changed(&self, thread_id: &str) {
+        (self.shell.notifier())(&session_plan_topic(thread_id));
+    }
+
     pub fn continue_session_plan(
         &self,
         source: &str,
@@ -26,6 +36,8 @@ impl Core {
                 "Switch to an engine that can receive an attached plan before continuing.".into(),
             ));
         }
-        self.store.continue_session_plan(&thread, request)
+        let link = self.store.continue_session_plan(&thread, request)?;
+        self.notify_session_plan_changed(&link.target_thread_id);
+        Ok(link)
     }
 }

@@ -108,8 +108,13 @@ export function useThreadGate(threadId: string): {
   const trusted = useWorkspace(({ projects }) => !projects.error &&
     projects.data?.some((project) => project.id === thread?.project_id && project.trusted));
   const diff = useThreadLogs((state) => state.diffVersion[threadId] ?? 0);
-  const latest = useThreadLogs((state) => !preview || active ? undefined : state.logs[threadId]?.events.findLast(({ event, thread_id }) =>
-    thread_id === threadId && (event.type === "RUN_STARTED" || event.type === "RUN_FINISHED" || event.type === "RUN_ERROR")));
+  const latest = useThreadLogs((state) => {
+    if (!preview || active) return undefined;
+    const log = state.logs[threadId];
+    // The projection already indexes run boundaries. Avoid scanning every token for each mounted gate.
+    return (log?.skillEvents ?? log?.events)?.findLast(({ event, thread_id }) =>
+      thread_id === threadId && (event.type === "RUN_STARTED" || event.type === "RUN_FINISHED" || event.type === "RUN_ERROR"));
+  });
   const live = gateApi() === liveGateApi;
   const runId = live && preview && !offline && trusted && !thread?.project_removed ? active ?? latest?.run_id ?? undefined : undefined;
   const evidence = useRunEvidence(threadId, runId, thread?.project_id, JSON.stringify([seen, localTick, latest?.seq, diff]));

@@ -128,15 +128,16 @@
   margin: 0;
   color: var(--color-muted);
 }
-/* A grey card of facts, one per line, label left and value right (.card, .kv). */
+/* Hairline-separated list of facts, label left and value right. */
 .set-facts {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin-bottom: 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--color-sunken);
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
 }
 .set-facts > div {
   display: flex;
@@ -198,7 +199,7 @@
 .setting-line-control:has(> .set-model-moves, > * > .set-model-moves) {
   gap: 10px;
 }
-.set-grp .set-pill {
+.set-grp :is(.set-pill, .native-status-pill) {
   margin-left: 8px;
 }
 /* The model id field under a fallback model's Other… (s-x-projects-fallback-other). */
@@ -329,7 +330,7 @@
   color: var(--color-green);
 }
 
-/* Update track: two option cards, the chosen one ringed, the other dimmed (update-tracks). */
+/* Update track: two option rows, the chosen one softly tinted, the other dimmed (update-tracks). */
 .set-tracks {
   display: flex;
   flex-direction: column;
@@ -340,11 +341,12 @@
   align-items: flex-start;
   gap: 12px;
   padding: 12px 14px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
 }
 .set-track.on {
-  box-shadow: inset 0 0 0 1.5px var(--color-text);
+  background: var(--color-selected);
+  border-color: var(--color-borderStrong);
 }
 .set-track.off {
   opacity: 0.55;
@@ -363,6 +365,6 @@
   font-size: 13px;
   line-height: 1.45;
 }
-.set-track .set-pill {
+.set-track :is(.set-pill, .native-status-pill) {
   margin-left: auto;
 }

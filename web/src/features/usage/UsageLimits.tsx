@@ -1,58 +1,29 @@
 import { Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { EngineLimits, EngineStatus, LimitsOverview } from "../../api/types";
-import { LinkButton, Button } from "../../ui/controls";
+type LimitWindow = EngineLimits["windows"][number];
+import { NativeButton, StatusPill } from "../../ui/native";
+import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { routeHref } from "../../product/state/route";
+import { formatBilledCents } from "./usageModel";
+import "./support/usageLimitsHead.css";
+import "./support/usageLimitsPace.css";
+import { ClaudeResetCredits } from "./support/ClaudeResetCredits";
+import { PaceBar } from "./limits/PaceBar";
+import { PooledLimitsSection } from "./limits/PooledLimitsSection";
+import { collectLimitPools, METERED_FAMILIES, resetText, windowName } from "./limits/usageLimitsModel";
+
+export { resetText };
 
 /** How long Limits may load before the page stops waiting for the engine. */
 export const LIMITS_WAIT_MS = 8000;
 
-/** The one engine whose window Orbyn reads. Every other engine reads Not reported (usage-claude-windows). */
 const WINDOW_ENGINE = "codex";
+const ASKING_METERED_FAMILIES = new Set<string>(METERED_FAMILIES.filter((family) => family !== "claude"));
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const two = (n: number) => String(n).padStart(2, "0");
-
-/** The window's name as the design words it: "5-hour window", "Weekly limit". */
-function windowName(label: string, minutes: number | null | undefined): string {
-  const m = minutes === null || minutes === undefined ? null : Number(minutes);
-  if (m === 10080) return "Weekly limit";
-  if (m && m >= 1440 && m % 1440 === 0) return `${m / 1440}-day window`;
-  if (m && m >= 60 && m % 60 === 0) return `${m / 60}-hour window`;
-  return label;
-}
-
-/** "Resets in 38 min", "Resets in 1 h 02 min", and past a day "Resets Mon 9 Nov"; the clock time sits on the right. */
-export function resetText(iso: string | null, now = Date.now()): { sub: string; at: string } | null {
-  if (!iso) return null;
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
-  const date = `${DAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]}`;
-  const minutes = Math.max(0, Math.round((at.getTime() - now) / 60_000));
-  if (minutes >= 24 * 60) return { sub: `Resets ${date}`, at: `Resets ${date}` };
-  const left = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${two(minutes % 60)} min`;
-  return { sub: `Resets in ${left}`, at: `Resets ${two(at.getHours())}:${two(at.getMinutes())}` };
-}
-
-/** The tile letter: the first letter, except where the design disambiguates. */
-const TILE: Record<string, string> = { codex: "X", "cursor-agent": "Cu" };
-
-function Tile({ id, name }: { id: string; name: string }) {
-  return (
-    <span className="limit-tile" aria-hidden>
-      {TILE[id] ?? name.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
-function Status({ children }: { children: string }) {
-  return (
-    <span className="limit-status">
-      <i aria-hidden />
-      {children}
-    </span>
-  );
+/** Whether an installed engine should display an Asking placeholder while Limits overview loads. */
+export function isAskingMeteredEngine(engine: EngineStatus): boolean {
+  return engine.installed && ASKING_METERED_FAMILIES.has(engine.instance_of ?? engine.id);
 }
 
 function NotReportedRow({ label, note }: { label: string; note?: string }) {
@@ -62,14 +33,45 @@ function NotReportedRow({ label, note }: { label: string; note?: string }) {
         <b>{label}</b>
         {note ? <small>{note}</small> : null}
       </div>
-      <Status>Not reported</Status>
+      <StatusPill tone="idle" label="Not reported" />
     </div>
   );
 }
 
-/** A quota window: bar, percentage and reset time. Near the cap and at it stay in neutral ink (usage-claude-windows-near). */
-function WindowRow({ name, used, resets }: { name: string; used: number; resets: string | null }) {
-  const percent = Math.min(100, Math.max(0, Math.round(used)));
+/** A quota window: bar with pace tick, percentage and reset time. Near the cap and at it stay in neutral ink (usage-claude-windows-near). */
+function WindowRow({
+  name,
+  used,
+  windowMinutes,
+  resets,
+  onCheck,
+}: {
+  name: string;
+  used: number;
+  windowMinutes: number | bigint | null;
+  resets: string | null;
+  onCheck?(): void;
+}) {
+  const [, tick] = useState(0);
+  const remaining = resets ? Date.parse(resets) - Date.now() : Number.NaN;
+  useEffect(() => {
+    if (!(remaining > 0)) return;
+    const timer = window.setTimeout(() => tick((n) => n + 1), Math.min(60_000, remaining));
+    return () => window.clearTimeout(timer);
+  }, [remaining]);
+  if (remaining <= 0 || !Number.isFinite(used) || used < 0) {
+    return (
+      <div className="limit-win limit-win-plain" role="group" aria-label={name}>
+        <div>
+          <b>{name}</b>
+          <small>{remaining <= 0 ? "This window ended. Check again for the current limit." : "Usage not reported."}</small>
+        </div>
+        {onCheck ? <NativeButton size="sm" variant="secondary" onClick={onCheck}>Check again</NativeButton> : null}
+      </div>
+    );
+  }
+  const exactUsed = Math.min(100, Math.max(0, used));
+  const percent = Math.round(exactUsed);
   const reset = resetText(resets);
   const state = percent >= 100 ? "Limit reached" : percent >= 90 ? "Near the limit" : null;
   return (
@@ -78,23 +80,10 @@ function WindowRow({ name, used, resets }: { name: string; used: number; resets:
         <b>{name}</b>
         {reset ? <small>{reset.sub}</small> : null}
       </div>
-      <div className="limit-used">
-        <span
-          className="limit-bar"
-          role="meter"
-          aria-label={name}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          aria-valuetext={`${percent}% used`}
-        >
-          <i style={{ width: `${percent}%` }} />
-        </span>
-        <span className="limit-pct">{percent}% used</span>
-      </div>
+      <PaceBar name={name} percent={percent} usedPercent={exactUsed} windowMinutes={windowMinutes} resetsAt={resets} />
       <span className="limit-end">
         {reset ? <span className="limit-at">{reset.at}</span> : null}
-        {state ? <Status>{state}</Status> : null}
+        {state ? <StatusPill tone="idle" label={state} /> : null}
       </span>
     </div>
   );
@@ -103,13 +92,44 @@ function WindowRow({ name, used, resets }: { name: string; used: number; resets:
 function ProviderRow({ id, name, note, tone, children }: { id: string; name: string; note: string; tone?: "failed"; children: ReactNode }) {
   return (
     <div className="limit-prow">
-      <Tile id={id} name={name} />
+      <ProviderLogo engine={{ id, name }} size={16} decorative />
       <span>
         <b>{name}</b>
         <small data-tone={tone}>{note}</small>
       </span>
       <span className="limit-pend">{children}</span>
     </div>
+  );
+}
+
+function SectionHead({
+  heading,
+  entry,
+  sharedWith,
+}: {
+  heading: string;
+  entry?: EngineLimits;
+  sharedWith?: readonly string[];
+}) {
+  const billed = formatBilledCents(entry?.billed_cents);
+  const lastKnown = entry?.retained_last_good === true;
+  return (
+    <>
+      {billed || lastKnown ? (
+        <div className="limit-group-head">
+          <h2>{heading}</h2>
+          <span className="limit-group-pills">
+            {lastKnown ? <StatusPill tone="idle" label="Last known" /> : null}
+            {billed ? <StatusPill tone="idle" label={billed} /> : null}
+          </span>
+        </div>
+      ) : (
+        <h2>{heading}</h2>
+      )}
+      {sharedWith && sharedWith.length > 0 ? (
+        <p className="limit-shared-note">Shares credentials with {sharedWith.join(", ")}</p>
+      ) : null}
+    </>
   );
 }
 
@@ -124,73 +144,276 @@ interface LimitsViewProps {
   onRetry?(engine: string): void;
 }
 
+interface CodexWindowBucket {
+  id: string;
+  title: string;
+  windows: Array<{ window: LimitWindow; rowName: string }>;
+}
+
+/** Splits non-prefixed Codex windows from `{limit_id}:{slot}` bucket windows. */
+function groupCodexWindows(windows: readonly LimitWindow[]): {
+  main: LimitWindow[];
+  buckets: CodexWindowBucket[];
+} {
+  const main: LimitWindow[] = [];
+  const buckets = new Map<string, CodexWindowBucket>();
+  for (const entry of windows) {
+    const colonAt = entry.id.indexOf(":");
+    if (colonAt === -1) {
+      main.push(entry);
+      continue;
+    }
+    const limitId = entry.id.slice(0, colonAt);
+    const sep = " · ";
+    const sepAt = entry.label.indexOf(sep);
+    const parsedPrefix = sepAt === -1 ? "" : entry.label.slice(0, sepAt).trim();
+    const bucketTitle = parsedPrefix || limitId;
+    const suffixLabel = sepAt === -1 ? entry.label : entry.label.slice(sepAt + sep.length);
+    const rowName = windowName(suffixLabel, entry.window_minutes);
+    const existing = buckets.get(limitId);
+    if (existing) {
+      existing.windows.push({ window: entry, rowName });
+    } else {
+      buckets.set(limitId, {
+        id: limitId,
+        title: bucketTitle,
+        windows: [{ window: entry, rowName }],
+      });
+    }
+  }
+  return { main, buckets: [...buckets.values()] };
+}
+
 /** The Limits tab: a group per engine that reports one, and a row for each provider that does not (usage-claude-windows*, usage-providers*). */
 export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsViewProps) {
   const known = new Map((engines ?? []).map((engine) => [engine.id, engine]));
   const reported = new Map<string, EngineLimits>(data.engines.map((entry) => [entry.engine, entry]));
   const failed = new Set(data.unavailable.map((entry) => entry.engine));
-  const present = (id: string) => known.get(id)?.installed === true || reported.has(id) || failed.has(id);
+  const familyOf = (id: string) => known.get(id)?.instance_of ?? id;
+  const isCodexId = (id: string) => familyOf(id) === WINDOW_ENGINE;
+  const isClaudeId = (id: string) => familyOf(id) === "claude";
+  const isCursorId = (id: string) => familyOf(id) === "cursor";
 
-  const claude = present("claude");
-  const codex = present(WINDOW_ENGINE);
-  const codexWindows = reported.get(WINDOW_ENGINE)?.windows ?? [];
-  // A status sign-out can arrive after the last fresh limits response.
-  const signedOut = codex && known.get(WINDOW_ENGINE)?.auth === "logged_out";
-  const codexFailed = codex && !signedOut && failed.has(WINDOW_ENGINE);
-  // The short line only where Codex has no window to show (signed out or unreadable); the full line everywhere else.
-  const claudeNote = signedOut || codexFailed
-    ? `${nameOf("claude")} doesn\u2019t report one.`
-    : `${nameOf("claude")} doesn\u2019t report one. Usage is on the Usage tab.`;
-  const others = [
+  const allIds = [
     ...new Set([
       ...(engines ?? []).filter((engine) => engine.installed).map((engine) => engine.id),
       ...data.engines.map((entry) => entry.engine),
       ...data.unavailable.map((entry) => entry.engine),
     ]),
-  ].filter((id) => id !== "claude" && id !== WINDOW_ENGINE);
-  const listed = others.length > 0 || codexFailed;
-  const empty = !claude && !codex && !listed;
+  ];
+
+  const isSignedOut = (id: string) => known.get(id)?.auth === "logged_out";
+  // A status sign-out can arrive after the last fresh limits response.
+  const isFailed = (id: string) => !isSignedOut(id) && failed.has(id);
+
+  const claudeIds = allIds.filter(isClaudeId);
+  const activeClaudeIds = claudeIds.filter((id) => reported.has(id) || !isFailed(id));
+  const failedClaudeIds = claudeIds.filter((id) => !reported.has(id) && isFailed(id));
+
+  const codexIds = allIds.filter(isCodexId);
+  const activeCodexIds = codexIds.filter((id) => !isFailed(id));
+  const failedCodexIds = codexIds.filter(isFailed);
+  const hasReadableCodex = codexIds.some((id) => !isSignedOut(id) && !isFailed(id));
+
+  const hasCursorReport = (id: string) => {
+    const entry = reported.get(id);
+    return entry !== undefined && (entry.windows.length > 0 || formatBilledCents(entry.billed_cents) !== null);
+  };
+  const cursorIds = allIds.filter(isCursorId);
+  const activeCursorIds = cursorIds.filter(hasCursorReport);
+  const failedCursorIds = cursorIds.filter((id) => !hasCursorReport(id) && isFailed(id));
+  const handledCursorSet = new Set([...activeCursorIds, ...failedCursorIds]);
+
+  const claudeNote = (id: string) =>
+    codexIds.length > 0 && !hasReadableCodex
+      ? `${nameOf(id)} doesn\u2019t report one.`
+      : `${nameOf(id)} doesn\u2019t report one. Usage is on the Usage tab.`;
+
+  const windowEngines = data.engines.filter(
+    (entry) =>
+      !isCodexId(entry.engine) &&
+      !isClaudeId(entry.engine) &&
+      !isCursorId(entry.engine) &&
+      (entry.windows.length > 0 || formatBilledCents(entry.billed_cents) !== null),
+  );
+  const windowEngineIds = new Set(windowEngines.map((entry) => entry.engine));
+  const failedOtherIds = allIds.filter(
+    (id) => !isClaudeId(id) && !isCodexId(id) && !isCursorId(id) && !windowEngineIds.has(id) && isFailed(id),
+  );
+  const failedAllIds = [...failedClaudeIds, ...failedCodexIds, ...failedCursorIds, ...failedOtherIds];
+  const failedAllSet = new Set(failedAllIds);
+
+  const others = allIds.filter(
+    (id) =>
+      !isClaudeId(id) &&
+      !isCodexId(id) &&
+      !handledCursorSet.has(id) &&
+      !windowEngineIds.has(id) &&
+      !failedAllSet.has(id),
+  );
+
+  const listed = others.length > 0 || failedAllIds.length > 0;
+  const empty =
+    activeClaudeIds.length === 0 &&
+    activeCodexIds.length === 0 &&
+    activeCursorIds.length === 0 &&
+    windowEngines.length === 0 &&
+    !listed;
+
   const plan = (id: string) => reported.get(id)?.plan;
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
+
+  const { pools, sharedWithByEngine } = collectLimitPools({
+    engineLimits: data.engines,
+    engines,
+    nameOf,
+  });
+  const poolByFamily = new Map(pools.map((pool) => [pool.family, pool]));
+  const renderedPools = new Set<string>();
+  const renderPoolOnce = (family: string) => {
+    if (renderedPools.has(family)) return null;
+    const pool = poolByFamily.get(family);
+    if (!pool) return null;
+    renderedPools.add(family);
+    return <PooledLimitsSection key={`pool:${family}`} pool={pool} />;
+  };
 
   return (
     <div className="usage-body limits" data-limits>
       {empty ? <p className="usage-note">No engine reports limits.</p> : null}
-      {claude ? (
-        <section className="limit-group" aria-label={title("claude")}>
-          <h2>{title("claude")}</h2>
-          <NotReportedRow label="Subscription window" note={claudeNote} />
-        </section>
-      ) : null}
-      {codex && !codexFailed ? (
-        <section className="limit-group" aria-label={title(WINDOW_ENGINE)}>
-          <h2>{title(WINDOW_ENGINE)}</h2>
-          {signedOut ? (
-            <div className="limit-win limit-win-plain">
-              <div>
-                <b>Weekly limit</b>
-                <small>{nameOf(WINDOW_ENGINE)} is signed out. Sign in with the CLI, then check again.</small>
+      {activeClaudeIds.length > 0 ? renderPoolOnce("claude") : null}
+      {activeClaudeIds.map((id) => {
+        const entry = reported.get(id);
+        const windows = entry?.windows ?? [];
+        return (
+          <section key={id} className="limit-group" aria-label={title(id)}>
+            <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
+            {windows.length > 0 ? (
+              windows.map((win) => (
+                <WindowRow
+                  onCheck={onCheck}
+                  key={win.id}
+                  name={windowName(win.label, win.window_minutes, win.id)}
+                  used={win.used_percent}
+                  windowMinutes={win.window_minutes}
+                  resets={win.resets_at}
+                />
+              ))
+            ) : (
+              <NotReportedRow label="Subscription window" note={claudeNote(id)} />
+            )}
+            <ClaudeResetCredits engineId={id} onRedeemed={onCheck} />
+          </section>
+        );
+      })}
+      {activeCodexIds.length > 0 ? renderPoolOnce(WINDOW_ENGINE) : null}
+      {activeCodexIds.map((id) => {
+        const signedOut = isSignedOut(id);
+        const entry = reported.get(id);
+        const windows = entry?.windows ?? [];
+        const grouped = groupCodexWindows(windows);
+        return (
+          <section className="limit-group" key={id} aria-label={title(id)}>
+            <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
+            {signedOut ? (
+              <div className="limit-win limit-win-plain">
+                <div>
+                  <b>Weekly limit</b>
+                  <small>{nameOf(id)} is signed out. Sign in with the CLI, then check again.</small>
+                </div>
+                <span className="limit-end">
+                  <a className="native-btn native-btn-secondary native-btn-sm usage-link-btn" href={routeHref({ name: "settings", section: "providers" })}>
+                    Open Providers
+                  </a>
+                  {onCheck ? (
+                    <NativeButton size="sm" variant="secondary" onClick={onCheck}>
+                      Check again
+                    </NativeButton>
+                  ) : null}
+                </span>
               </div>
-              <span className="limit-end">
-                <LinkButton small href={routeHref({ name: "settings", section: "providers" })}>
-                  Open Providers
-                </LinkButton>
-                {onCheck ? (
-                  <Button small onClick={onCheck}>
-                    Check again
-                  </Button>
-                ) : null}
-              </span>
-            </div>
-          ) : codexWindows.length > 0 ? (
-            codexWindows.map((entry) => (
-              <WindowRow key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
-            ))
-          ) : (
-            <NotReportedRow label="Subscription window" />
-          )}
-        </section>
-      ) : null}
+            ) : windows.length > 0 ? (
+              <>
+                {grouped.main.map((win) => (
+                  <WindowRow
+                    onCheck={onCheck}
+                    key={win.id}
+                    name={windowName(win.label, win.window_minutes, win.id)}
+                    used={win.used_percent}
+                    windowMinutes={win.window_minutes}
+                    resets={win.resets_at}
+                  />
+                ))}
+                {grouped.buckets.map((bucket) => (
+                  <div className="limit-bucket" key={bucket.id}>
+                    <h3>{bucket.title}</h3>
+                    {bucket.windows.map(({ window: win, rowName }) => (
+                      <WindowRow
+                        onCheck={onCheck}
+                        key={win.id}
+                        name={rowName}
+                        used={win.used_percent}
+                        windowMinutes={win.window_minutes}
+                        resets={win.resets_at}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </>
+            ) : (
+              <NotReportedRow label="Subscription window" />
+            )}
+          </section>
+        );
+      })}
+      {activeCursorIds.length > 0 ? renderPoolOnce("cursor") : null}
+      {activeCursorIds.map((id) => {
+        const entry = reported.get(id)!;
+        return (
+          <section key={id} className="limit-group" aria-label={title(id)}>
+            <SectionHead heading={title(id)} entry={entry} sharedWith={sharedWithByEngine[id]} />
+            {entry.windows.length > 0 ? (
+              entry.windows.map((win) => (
+                <WindowRow
+                  onCheck={onCheck}
+                  key={win.id}
+                  name={windowName(win.label, win.window_minutes, win.id, id, "cursor")}
+                  used={win.used_percent}
+                  windowMinutes={win.window_minutes}
+                  resets={win.resets_at}
+                />
+              ))
+            ) : (
+              <NotReportedRow label="Subscription window" />
+            )}
+          </section>
+        );
+      })}
+      {windowEngines.map((entry) => {
+        const family = familyOf(entry.engine);
+        return (
+          <Fragment key={entry.engine}>
+            {renderPoolOnce(family)}
+            <section className="limit-group" aria-label={title(entry.engine)}>
+              <SectionHead heading={title(entry.engine)} entry={entry} sharedWith={sharedWithByEngine[entry.engine]} />
+              {entry.windows.length > 0 ? (
+                entry.windows.map((win) => (
+                  <WindowRow
+                    onCheck={onCheck}
+                    key={win.id}
+                    name={windowName(win.label, win.window_minutes, win.id, entry.engine, family)}
+                    used={win.used_percent}
+                    windowMinutes={win.window_minutes}
+                    resets={win.resets_at}
+                  />
+                ))
+              ) : (
+                <NotReportedRow label="Subscription window" />
+              )}
+            </section>
+          </Fragment>
+        );
+      })}
       {listed ? (
         <section className="limit-group" aria-label="Reported by each engine">
           <h2>Reported by each engine</h2>
@@ -198,18 +421,18 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
             Orbyn reads a limit through the engine{"’"}s own CLI or a supported session protocol, not from token files or a provider{"’"}s quota
             endpoint, so a provider with no such route says so.
           </p>
-          {codexFailed ? (
-            <ProviderRow id={WINDOW_ENGINE} name={nameOf(WINDOW_ENGINE)} tone="failed" note={"Couldn\u2019t read the limit."}>
+          {failedAllIds.map((id) => (
+            <ProviderRow key={id} id={id} name={nameOf(id)} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
-                <Button small onClick={() => onRetry(WINDOW_ENGINE)}>
+                <NativeButton size="sm" variant="secondary" onClick={() => onRetry(id)}>
                   Try again
-                </Button>
+                </NativeButton>
               ) : null}
             </ProviderRow>
-          ) : null}
+          ))}
           {others.map((id) => (
             <ProviderRow key={id} id={id} name={nameOf(id)} note="No supported route yet">
-              <Status>Not reported</Status>
+              <StatusPill tone="idle" label="Not reported" />
             </ProviderRow>
           ))}
         </section>
@@ -218,36 +441,39 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   );
 }
 
-/** Limits while an engine is asked (usage-claude-windows-loading): the rows that need no answer stay, and Codex shows a quiet placeholder. */
+/** Limits while metered engines are asked (usage-claude-windows-loading): Claude stays, and installed metered engines show quiet placeholders. */
 export function LimitsAsking({ nameOf, engines }: { nameOf(engine: string): string; engines: readonly EngineStatus[] }) {
-  const installed = (id: string) => engines.some((engine) => engine.id === id && engine.installed);
+  const claudeEngines = engines.filter(
+    (engine) => engine.installed && (engine.instance_of ?? engine.id) === "claude",
+  );
+  const meteredEngines = engines.filter(isAskingMeteredEngine);
   return (
     <div className="usage-body limits" data-limits role="status">
-      {installed("claude") ? (
-        <section className="limit-group" aria-label={nameOf("claude")}>
-          <h2>{nameOf("claude")}</h2>
-          <NotReportedRow label="Subscription window" note={`${nameOf("claude")} doesn’t report one. Usage is on the Usage tab.`} />
+      {claudeEngines.map((entry) => (
+        <section className="limit-group" key={entry.id} aria-label={nameOf(entry.id)}>
+          <h2>{nameOf(entry.id)}</h2>
+          <NotReportedRow label="Subscription window" note={`${nameOf(entry.id)} doesn’t report one. Usage is on the Usage tab.`} />
         </section>
-      ) : null}
-      {installed(WINDOW_ENGINE) ? (
-      <section className="limit-group" aria-label={nameOf(WINDOW_ENGINE)}>
-        <h2>{nameOf(WINDOW_ENGINE)}</h2>
-        <p className="limit-intro">Asking {nameOf(WINDOW_ENGINE)}{"…"}</p>
-        <div className="limit-win" aria-hidden>
-          <div>
-            <b>Weekly limit</b>
-          </div>
-          <div className="limit-used">
-            <span className="limit-bar">
-              <i style={{ width: 0 }} />
+      ))}
+      {meteredEngines.map((entry) => (
+        <section className="limit-group" key={entry.id} aria-label={nameOf(entry.id)}>
+          <h2>{nameOf(entry.id)}</h2>
+          <p className="limit-intro">Asking {nameOf(entry.id)}{"…"}</p>
+          <div className="limit-win" aria-hidden>
+            <div>
+              <b>{(entry.instance_of ?? entry.id) === WINDOW_ENGINE ? "Weekly limit" : "Subscription window"}</b>
+            </div>
+            <div className="limit-used">
+              <span className="limit-bar">
+                <i style={{ width: 0 }} />
+              </span>
+            </div>
+            <span className="limit-end">
+              <Loader2 size={11} strokeWidth={1.5} className="spin" aria-label="Loading" />
             </span>
           </div>
-          <span className="limit-end">
-            <Loader2 size={11} className="spin" aria-label="Loading" />
-          </span>
-        </div>
-      </section>
-      ) : null}
+        </section>
+      ))}
     </div>
   );
 }

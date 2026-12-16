@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
@@ -127,13 +127,13 @@ it("x-chat-ratelimit: draws the countdown on the left of line 2 and the actions 
   const actions = row.querySelector<HTMLElement>(".limit-actions");
   if (!wait || !actions) throw new Error("the waiting banner is missing its countdown or actions");
   expect(banner.children).toHaveLength(2);
-  expect(within(head).getByRole("status")).toHaveTextContent("Rate limited");
+  expect(within(head).getByRole("status")).toHaveTextContent("Usage limit reached");
   expect(row.firstElementChild).toBe(wait);
   expect(row.lastElementChild).toBe(actions);
   expect(actionNames(actions)).toEqual(["Resume", "Resume at reset", "Snooze until reset"]);
 });
 
-it("keeps line 2 to the right-aligned Resume action once the wait is over", () => {
+it("keeps just the Resume action beside the reason once the wait is over", () => {
   render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit: { ...thread.lifecycle!.limit!, resets_at: "2020-01-01T00:00:00Z" } } }} />);
   const { head, row } = limitLines();
   const actions = row.querySelector<HTMLElement>(".limit-actions");
@@ -145,7 +145,7 @@ it("keeps line 2 to the right-aligned Resume action once the wait is over", () =
   expect(within(head).getByRole("status")).toHaveTextContent("The wait is over.");
 });
 
-it("keeps line 2 to the right-aligned Resume action without a reset time", () => {
+it("keeps just the Resume action beside the reason without a reset time", () => {
   render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit: { ...thread.lifecycle!.limit!, resets_at: null } } }} />);
   const { head, row } = limitLines();
   const actions = row.querySelector<HTMLElement>(".limit-actions");
@@ -160,6 +160,74 @@ it("keeps line 2 to the right-aligned Resume action without a reset time", () =>
 const failed: Thread = { ...thread, lifecycle: { ...thread.lifecycle!, limit: undefined } };
 
 describe("ThreadErrorBanner", () => {
+  it("never blindly retries a busy session when the failed run ID is missing", () => {
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      ...prompt,
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: null },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    expect(screen.getByText(/failed run could not be identified/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("offers run-scoped recovery for a busy Codex session without replaying a prompt", async () => {
+    let complete: (run: Run) => void = () => undefined;
+    const recover = vi.spyOn(api, "recoverSession").mockImplementation(() => new Promise<Run>((resolve) => { complete = resolve; }));
+    const start = vi.spyOn(api, "startRun");
+    const refresh = vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined as never);
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: "busy-new" },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    const retry = screen.getByRole("button", { name: "Retry connection" });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(recover).toHaveBeenCalledExactlyOnceWith("t", "busy-new", false);
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Continue in new session" })).toBeDisabled();
+    await act(async () => complete({} as Run));
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith("t"));
+    expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
+  });
+
+  it("supports legacy writer errors, reports recovery failure, and allows a fresh session", async () => {
+    const user = userEvent.setup();
+    const recover = vi.spyOn(api, "recoverSession").mockRejectedValueOnce(new ApiFailure("conflict", "Still in use.", 409)).mockResolvedValueOnce({} as Run);
+    vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined as never);
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "thread 12345678-1234-4321-8abc-123456789abc already has an active writer", code: "engine_failed" }), run_id: "busy-legacy" },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    await user.click(screen.getByRole("button", { name: "Retry connection" }));
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't recover. Still in use."));
+    await user.click(screen.getByRole("button", { name: "Continue in new session" }));
+    expect(recover).toHaveBeenLastCalledWith("t", "busy-legacy", true);
+  });
+
+  it("cancels only the shown failed run without sending anything", async () => {
+    const user = userEvent.setup();
+    const recover = vi.spyOn(api, "recoverSession");
+    const start = vi.spyOn(api, "startRun");
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: "busy-cancel" },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(recover).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
+  });
+
+  it("keeps recovery actions off a historical record", () => {
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: "busy-side" },
+    ]) } });
+    render(<ThreadErrorBanner thread={{ ...failed, lifecycle: { ...failed.lifecycle!, relation: "side" } }} />);
+    expect(screen.getByText("Codex session busy: wait")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue in new session" })).toBeNull();
+  });
+
   it("drops Retry from a no-reply failure; Resend on the failed run replaces it", () => {
     failedLog("No reply: the engine finished without answering. Send your message again.");
     render(<ThreadErrorBanner thread={failed} />);
@@ -456,4 +524,12 @@ describe("ContextFullBanner (frame banners)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Context 95% full.");
   });
+});
+
+it("shows one actionable quota reason without raw provider text", () => {
+  const limit = { ...thread.lifecycle!.limit!, resets_at: null, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." };
+  render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit } }} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Free usage limit reached. Switch models or connect a provider.");
+  expect(screen.queryByText(/Internal error|OpenCode Go/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
 });

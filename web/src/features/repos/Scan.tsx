@@ -1,8 +1,9 @@
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toFailure } from "../../lib/useAsync";
-import { Button, Field, Pill } from "../../ui/controls";
+import { Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { reposApi } from "./api";
 import type { RepoRow, RepoScan, ScannedFolder } from "./contract";
 import { TrustDialog } from "./Dialogs";
@@ -52,37 +53,25 @@ function FolderRow({ folder, added, checked, disabled, onToggle, onTrust }: {
       <span className="repos-scan-badges">
         {added ? (
           <>
-            <Pill tone={added.trusted ? "accent" : "warn"}>
-              {added.trusted ? "Added, trusted" : "Added, not trusted"}
-            </Pill>
+            <StatusPill tone={added.trusted ? "done" : "waiting"} label={added.trusted ? "Added, trusted" : "Added, not trusted"} />
             {!added.trusted ? (
-              <Button small disabled={disabled} onClick={() => onTrust(added)}>Trust…</Button>
+              <NativeButton size="sm" disabled={disabled} onClick={() => onTrust(added)}>Trust…</NativeButton>
             ) : null}
           </>
         ) : folder.refused ? (
           <>
-            <Pill tone="warn">
-              <i className="repos-scan-dot" aria-hidden />
-              Refused · {folder.refused}
-            </Pill>
-            <Pill tone={folder.source === "code_workspace" ? "info" : "neutral"}>
-              {folder.source === "code_workspace" ? "Workspace" : "Child"}
-            </Pill>
+            <StatusPill tone="waiting" label={`Refused · ${folder.refused}`} />
+            <StatusPill tone={folder.source === "code_workspace" ? "preview" : "idle"} label={folder.source === "code_workspace" ? "Workspace" : "Child"} />
           </>
         ) : (
           <>
             {folder.is_git ? (
-              <span className="pill repos-pill-ok">
-                <i className="repos-scan-dot" aria-hidden />
-                Git
-              </span>
+              <StatusPill tone="done" label="Git" className="repos-pill-ok" />
             ) : (
-              <Pill>Plain folder</Pill>
+              <StatusPill tone="idle" label="Plain folder" />
             )}
-            <Pill tone={folder.source === "code_workspace" ? "info" : "neutral"}>
-              {folder.source === "code_workspace" ? "Workspace" : "Child"}
-            </Pill>
-            {folder.in_project ? <Pill>In project</Pill> : null}
+            <StatusPill tone={folder.source === "code_workspace" ? "preview" : "idle"} label={folder.source === "code_workspace" ? "Workspace" : "Child"} />
+            {folder.in_project ? <StatusPill tone="idle" label="In project" /> : null}
           </>
         )}
       </span>
@@ -257,16 +246,16 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
                 {selectedCount} selected · asks to trust after adding
               </span>
             ) : null}
-            <Button onClick={onClose} disabled={adding}>Cancel</Button>
-            <Button
-              tone="primary"
+            <NativeButton onClick={onClose} disabled={adding}>Cancel</NativeButton>
+            <NativeButton
+              variant="primary"
               busy={adding}
               disabled={selectedCount === 0 || scanning}
               aria-disabled={selectedCount === 0 || scanning || adding ? true : undefined}
               onClick={() => void addSelected()}
             >
               {addReposLabel(selectedCount)}
-            </Button>
+            </NativeButton>
           </>
         }
       >
@@ -293,13 +282,13 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
                 }}
               />
               {canPickFolder() ? (
-                <Button type="button" busy={picking} disabled={adding} onClick={() => void browse()}>
+                <NativeButton type="button" busy={picking} disabled={adding} onClick={() => void browse()}>
                   Browse…
-                </Button>
+                </NativeButton>
               ) : null}
-              <Button type="button" disabled={typed === "" || picking || adding} onClick={() => void run()}>
+              <NativeButton type="button" disabled={typed === "" || picking || adding} onClick={() => void run()}>
                 Scan
-              </Button>
+              </NativeButton>
             </span>
           )}
         </Field>

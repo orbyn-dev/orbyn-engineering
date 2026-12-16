@@ -26,9 +26,10 @@ describe("the gate off", () => {
 });
 
 describe("the gate on", () => {
-  it("signed out the footer is still the plain Settings row", async () => {
+  it("shows Account and Settings when signed out", async () => {
     mock.reset("account");
     render(<SidebarFoot route={{ name: "home" }} />);
+    expect(await screen.findByRole("link", { name: "Account" })).toHaveAttribute("href", "#/settings/account");
     expect(await screen.findByRole("link", { name: "Settings" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Account and sync/ })).toBeNull();
   });

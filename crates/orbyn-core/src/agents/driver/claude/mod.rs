@@ -3,15 +3,17 @@
 //! ignores OAuth, is never passed. Permissions reach Orbyn through the per-run
 //! MCP `approve` tool, not through this process's stdio.
 
+pub mod account;
 mod approval;
-mod args;
+pub(crate) mod args;
 mod catalog;
 mod events;
 mod mcp;
+pub(crate) mod parity;
 mod plan;
 mod protocol;
 mod sdk;
-mod settings;
+pub(crate) mod settings;
 mod usage;
 mod workflows;
 
@@ -44,10 +46,13 @@ use super::{
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
-use crate::agents::engines::probe::{probe_cli, read_login};
+use crate::agents::engines::probe::probe_cli;
 use crate::error::{CoreError, Result};
 use crate::util::write_private;
-use args::{CAPABILITY_ENV, run_env};
+use account::env::{instance_env_for_spawn, probe_claude_login, resolve_config_dir};
+#[cfg(test)]
+use account::env::{parse_auth_account, parse_auth_status};
+use args::{CAPABILITY_ENV, run_args_with_config, run_env};
 use catalog::{documented_catalog, probe_failed, read_control};
 use mcp::{SERVERS_LEARNED, claude_tools, learn_servers, list_mcp};
 use protocol::{Inputs, run_protocol};
@@ -79,6 +84,10 @@ pub struct ClaudeDriver {
     named: Option<(String, String)>,
     /// Tokens before Claude compacts, from the instance.
     auto_compact_window: Option<u32>,
+    /// Custom `CLAUDE_CONFIG_DIR` for this instance.
+    config_dir: Option<String>,
+    /// Custom `ANTHROPIC_BASE_URL` for this instance.
+    base_url: Option<String>,
     /// A person turned the modern task tools on for the service; see `args::run_env`.
     task_tools: bool,
     /// The service's approval timeout; the run's MCP tool timeout is this plus a margin.
@@ -91,6 +100,8 @@ impl ClaudeDriver {
             program,
             named: None,
             auto_compact_window: None,
+            config_dir: None,
+            base_url: None,
             task_tools: false,
             approval_timeout,
         }
@@ -100,6 +111,20 @@ impl ClaudeDriver {
     pub fn with_task_tools(mut self, enabled: bool) -> Self {
         self.task_tools = enabled;
         self
+    }
+
+    fn instance_id(&self) -> &str {
+        self.named.as_ref().map_or("claude", |(id, _)| id.as_str())
+    }
+
+    fn instance_env(&self, confined: bool) -> Vec<(&'static str, zeroize::Zeroizing<String>)> {
+        instance_env_for_spawn(
+            self.instance_id(),
+            self.config_dir.as_deref(),
+            self.base_url.as_deref(),
+            confined,
+            None,
+        )
     }
 }
 
@@ -171,6 +196,8 @@ impl EngineDriver for ClaudeDriver {
                 .auto_compact_window
                 .as_deref()
                 .and_then(|window| window.parse().ok()),
+            config_dir: instance.config_dir.clone(),
+            base_url: instance.base_url.clone(),
             task_tools: self.task_tools,
             approval_timeout: self.approval_timeout,
         }))
@@ -220,11 +247,11 @@ impl EngineDriver for ClaudeDriver {
     async fn probe(&self) -> EngineProbe {
         let mut probe = probe_cli(&self.program, &["--version"]).await;
         if probe.path.is_some() {
-            let (auth, account) = read_login(
+            let (auth, account) = probe_claude_login(
                 &self.program,
-                &["auth", "status"],
-                parse_auth_status,
-                parse_auth_account,
+                self.instance_id(),
+                self.config_dir.as_deref(),
+                self.base_url.as_deref(),
             )
             .await;
             probe.auth = Some(auth);
@@ -267,7 +294,10 @@ impl EngineDriver for ClaudeDriver {
     /// appear, and an update can change everything.
     async fn catalog_key(&self) -> Option<String> {
         let probe = self.probe().await;
-        Some(format!("{:?}|{:?}", probe.version, probe.auth))
+        Some(format!(
+            "{:?}|{:?}|{:?}|{:?}",
+            probe.version, probe.auth, self.config_dir, self.base_url
+        ))
     }
 
     fn supports_one_shot(&self) -> bool {
@@ -312,7 +342,10 @@ impl EngineDriver for ClaudeDriver {
         if let Some(model) = model {
             args.extend(["--model", model]);
         }
-        one_shot_at(&self.program, &args, prompt, dir.path(), CAPABILITY_ENV).await
+        let extra = self.instance_env(false);
+        let mut env = CAPABILITY_ENV.to_vec();
+        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
+        one_shot_at(&self.program, &args, prompt, dir.path(), &env).await
     }
 
     fn supports_writing(&self) -> bool {
@@ -353,10 +386,12 @@ impl EngineDriver for ClaudeDriver {
         // The run's own folder differs per run; what goes in it is compared instead.
         let mut neutral = spec.clone();
         neutral.run_dir = std::path::PathBuf::from("run");
-        let args: Vec<String> = run_args(&neutral, Path::new("run/mcp.json"))
-            .iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
+        let config_dir = resolve_config_dir(self.config_dir.as_deref());
+        let args: Vec<String> =
+            run_args_with_config(&neutral, Path::new("run/mcp.json"), config_dir.as_deref())
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
         Some(
             json!({
                 "program": command.program,
@@ -367,6 +402,8 @@ impl EngineDriver for ClaudeDriver {
                 "cwd": spec.cwd,
                 "mcp": spec.mcp_url,
                 "settings": launch_settings(spec, self.auto_compact_window),
+                "config_dir": self.config_dir,
+                "base_url": self.base_url,
                 "mode": spec.mode,
                 "saved_login": crate::host::child_env::prefers_saved_login(),
             })
@@ -459,7 +496,8 @@ impl ClaudeDriver {
         if let Some(settings) = launch_settings(spec, self.auto_compact_window) {
             write_private(&run_settings_path(spec), settings.to_string().as_bytes())?;
         }
-        let args = run_args(spec, &mcp_path);
+        let config_dir = resolve_config_dir(self.config_dir.as_deref());
+        let args = run_args_with_config(spec, &mcp_path, config_dir.as_deref());
         let env = run_env(
             self.task_tools,
             spec.confine.is_some(),
@@ -469,12 +507,14 @@ impl ClaudeDriver {
             worker_env(task, "claude", spec.model.as_deref())
         });
         let agent = crate::agents::agent_access::env(spec);
+        let extra = self.instance_env(spec.confine.is_some());
         let mut env = with_identity(&env, &identity);
         env.extend(
             agent
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
+        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
         let process =
             spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
         track_worker_tree(spec, &process);
@@ -501,7 +541,10 @@ impl ClaudeDriver {
             json!({ "disableAllHooks": true }).to_string().as_bytes(),
         )?;
         let args = capability_args(&mcp_config, &settings);
-        let mut process = spawn_engine_with(&command, &args, dir.path(), CAPABILITY_ENV)?;
+        let extra = self.instance_env(false);
+        let mut env = CAPABILITY_ENV.to_vec();
+        env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
+        let mut process = spawn_engine_with(&command, &args, dir.path(), &env)?;
         let mut stream = FramedRead::new(
             process.stdout,
             LinesCodec::new_with_max_length(MAX_INITIALIZE_BYTES),
@@ -551,45 +594,7 @@ impl ClaudeDriver {
     }
 }
 
-fn parse_auth_status(status: i32, stdout: &str) -> orbyn_contracts::AuthState {
-    use orbyn_contracts::AuthState;
-    match serde_json::from_str::<Value>(stdout) {
-        Ok(value) => match value.get("loggedIn").and_then(Value::as_bool) {
-            Some(true) => AuthState::LoggedIn,
-            Some(false) => AuthState::LoggedOut,
-            None => AuthState::Unknown,
-        },
-        Err(_) if status == 0 => AuthState::Unknown,
-        Err(_) => AuthState::LoggedOut,
-    }
-}
-
-/// The account `claude auth status` names, if it names one.
-fn parse_auth_account(stdout: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(stdout).ok()?;
-    let email = value.get("email")?.as_str()?.trim();
-    (!email.is_empty() && email.len() <= 254 && !email.chars().any(char::is_control))
-        .then(|| email.to_owned())
-}
-
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tools_tests;
-
-#[cfg(test)]
-mod capability_tests {
-    use super::*;
-
-    #[test]
-    fn claude_driver_declares_explicit_capabilities() {
-        let caps = ClaudeDriver::new("claude".into(), Duration::from_secs(60))
-            .descriptor()
-            .capabilities;
-        assert!(caps.background_tasks);
-        assert!(caps.stop_task);
-        assert!(caps.steer);
-        assert!(!caps.fork);
-        assert!(!caps.revert);
-    }
-}

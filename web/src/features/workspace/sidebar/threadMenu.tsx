@@ -27,7 +27,8 @@ import type { Thread } from "../../../api/types";
 import type { SnoozePreset } from "../../../generated/SnoozePreset";
 import { navigate } from "../../../product/state/route";
 import { useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
-import { Button, Field } from "../../../ui/controls";
+import { Field } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import type { MenuItem } from "../../../ui/Menu";
 import { copyText } from "../../../product/ui/copyText";
@@ -91,7 +92,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
     ...(branch && !thread.worktree
       ? [
           {
-            label: `New thread on ${branch}`,
+            label: `New chat on ${branch}`,
             icon: icon(SquarePen),
             onSelect: () => navigate({ name: "new", projectId: thread.project_id }),
           },
@@ -100,7 +101,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
     ...(thread.worktree
       ? [
           {
-            label: "New thread in this worktree",
+            label: "New chat in this worktree",
             icon: icon(SquarePen),
             onSelect: () => {
               useDraftStore.getState().setReuseWorktree(worktreePurpose(thread.worktree?.path ?? ""));
@@ -256,10 +257,10 @@ export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClos
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button tone="primary" disabled={!next} onClick={save}>
+          <NativeButton onClick={onClose}>Cancel</NativeButton>
+          <NativeButton variant="primary" disabled={!next} onClick={save}>
             Save
-          </Button>
+          </NativeButton>
         </>
       }
     >
@@ -296,11 +297,11 @@ export function CustomSnoozeDialog({ threads, onClose }: { threads: Thread[]; on
       onClose={onClose}
       footer={
         <>
-          <Button tone="quiet" onClick={onClose}>
+          <NativeButton variant="ghost" onClick={onClose}>
             Cancel
-          </Button>
-          <Button
-            tone="primary"
+          </NativeButton>
+          <NativeButton
+            variant="primary"
             disabled={!valid}
             onClick={() => {
               void snoozeThreads(threads, until);
@@ -308,7 +309,7 @@ export function CustomSnoozeDialog({ threads, onClose }: { threads: Thread[]; on
             }}
           >
             Snooze
-          </Button>
+          </NativeButton>
         </>
       }
     >

@@ -89,6 +89,67 @@ describe("file links", () => {
     expect(useUi.getState().fileReveal).toMatchObject({ path: "/etc/b.ts" });
     expect(useUi.getState().fileReveal).not.toHaveProperty("repoId");
   });
+
+  it("opens in-workspace file:// links and rejects outside file:// and traversal links", () => {
+    const cwd = thread().cwd;
+    render(
+      <Markdown
+        text={[
+          `[in](file://${cwd}/src/in.ts#L7)`,
+          "[outside](file:///etc/passwd)",
+          "[traverse](../etc/passwd)",
+        ].join(" ")}
+      />,
+    );
+    const inBtn = screen.getByRole("button", { name: "in" });
+    expect(inBtn).toHaveAttribute("title", "src/in.ts:7");
+    fireEvent.click(inBtn);
+    expect(useUi.getState().fileReveal).toMatchObject({ path: "src/in.ts", line: 7, threadId: "t-approval", cwd });
+    expect(screen.queryByRole("button", { name: "outside" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "traverse" })).toBeNull();
+  });
+
+  it("renders inline code file mentions as clickable file links with icons without nesting buttons inside links", () => {
+    const { container } = render(
+      <Markdown
+        text={[
+          "Check `lib/markdown.ts`, `crates/orbyn-core/src/agents/usage.rs:42`, and `crew-ui-session-plan-and-docs-plan.md`.",
+          "Keep `cancelled` and `v1.2.3` and `/etc/passwd` plain.",
+          "Inside link: [`lib/markdown.ts`](https://example.com/docs).",
+        ].join(" ")}
+      />,
+    );
+
+    const mdBtn = screen.getByRole("button", { name: "lib/markdown.ts" });
+    expect(mdBtn).toHaveClass("md-file-link", "md-file-link-code");
+    expect(mdBtn.querySelector("svg[data-file-kind='script']")).not.toBeNull();
+    fireEvent.click(mdBtn);
+    expect(useUi.getState().fileReveal).toMatchObject({ path: "lib/markdown.ts", line: null, threadId: "t-approval" });
+
+    const rsBtn = screen.getByRole("button", { name: "crates/orbyn-core/src/agents/usage.rs:42" });
+    expect(rsBtn).toHaveAttribute("title", "crates/orbyn-core/src/agents/usage.rs:42");
+    expect(rsBtn.querySelector("svg[data-file-kind='rust']")).not.toBeNull();
+    fireEvent.click(rsBtn);
+    expect(useUi.getState().fileReveal).toMatchObject({ path: "crates/orbyn-core/src/agents/usage.rs", line: 42 });
+
+    const planBtn = screen.getByRole("button", { name: "crew-ui-session-plan-and-docs-plan.md" });
+    expect(planBtn.querySelector("svg[data-file-kind='markdown']")).not.toBeNull();
+
+    expect(screen.queryByRole("button", { name: "cancelled" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "v1.2.3" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "/etc/passwd" })).toBeNull();
+    expect(container.querySelector("a button")).toBeNull();
+  });
+
+  it("never nests buttons inside <details><summary> for inline code or file links", () => {
+    render(
+      <Markdown text="<details><summary>Inspect `lib/markdown.ts` and [plan](docs/plan.md)</summary>Body</details>" />,
+    );
+    const summaryBtn = screen.getByRole("button", { name: /Inspect lib\/markdown\.ts and plan/ });
+    expect(summaryBtn.querySelector("code")?.textContent).toBe("lib/markdown.ts");
+    expect(summaryBtn).toHaveTextContent("plan");
+    expect(summaryBtn.querySelectorAll("button")).toHaveLength(0);
+  });
 });
 
 describe("commit addresses", () => {

@@ -8,6 +8,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { Button, IconButton } from "../../../ui/controls";
+import { ToggleSwitch } from "../../../ui/native";
 import {
   changeSecretFormat,
   changeSecretProject,
@@ -80,12 +81,11 @@ export function SecretsSection() {
           title="Terminal blocks"
           description="Replaced by a grey mask."
         >
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Terminal blocks"
+          <ToggleSwitch
             checked={settings.terminal}
-            onChange={(event) => void quiet(changeSecretSurfaces({ terminal: event.target.checked }))}
+            onChange={(checked) => void quiet(changeSecretSurfaces({ terminal: checked }))}
+            label="Terminal blocks"
+            className="setting-toggle-bare"
           />
         </SettingRow>
         <SettingRow title="What agents read" description="On by default per project. Masks sent text and text attachments up to 1 MiB; images and direct engine reads stay unmasked." />
@@ -110,12 +110,11 @@ export function SecretsSection() {
       <SettingGroup title="Recognised formats" description="They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here.">
         {settings.formats.map((format) => (
           <SettingRow key={format.id} title={format.label} description={format.example}>
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label={format.label}
+            <ToggleSwitch
               checked={format.enabled}
-              onChange={(event) => (event.target.checked ? void quiet(changeSecretFormat(format.id, true)) : setTurningOff(format))}
+              onChange={(checked) => (checked ? void quiet(changeSecretFormat(format.id, true)) : setTurningOff(format))}
+              label={format.label}
+              className="setting-toggle-bare"
             />
           </SettingRow>
         ))}

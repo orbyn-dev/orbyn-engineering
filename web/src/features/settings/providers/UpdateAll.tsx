@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, Loader2 } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus } from "../../../api/types";
@@ -6,16 +6,23 @@ import type { EngineUpdateOutcome } from "../../../generated/EngineUpdateOutcome
 import { toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { useEngineUpdates } from "./engineUpdates";
 
 /** What an update of every engine with a newer version leaves in each engine's row. */
 type Result = { version: string | null; error: string | null };
 
-/** The engines the confirmation lists as skipped: newer, but no installer Orbyn recognises. */
+/** The engines the confirmation lists as skipped: newer, but manual-only or blocked by compatibility. */
 export const skippedNoInstaller = (engines: EngineStatus[]) =>
-  engines.filter((engine) => !engine.instance_of && !engine.update_command && !engine.compatibility && engine.latest !== null && engine.latest !== engine.version);
+  engines.filter((engine) => !engine.instance_of && (!engine.update_command || Boolean(engine.compatibility)) && engine.latest !== null && engine.latest !== engine.version);
+
+function skippedReason(engine: EngineStatus): string {
+  const range = engine.version && engine.latest ? ` (${engine.version} → ${engine.latest})` : "";
+  if (engine.compatibility) return `${engine.name}${range}: skipped due to a compatibility warning.`;
+  if (engine.manual_hint) return `${engine.name}${range}: ${engine.manual_hint}`;
+  return `${engine.name} has no installer Orbyn recognises.`;
+}
 
 /** The dialog's body: each engine with its versions and the command it runs, then what is skipped. */
 export function UpdateAllFacts({ engines, skipped }: { engines: EngineStatus[]; skipped: EngineStatus[] }) {
@@ -24,12 +31,12 @@ export function UpdateAllFacts({ engines, skipped }: { engines: EngineStatus[]; 
       <div className="set-update-cmds">
         {engines.map((engine) => (
           <div key={engine.id}>
-            <b>{engine.name}</b> {engine.version} → {engine.latest}
+            <b>{engine.name}</b> {engine.version ?? "installed"} → {engine.latest}
             <code>{engine.update_command}</code>
           </div>
         ))}
       </div>
-      {skipped.length > 0 ? <p className="t3">Skipped: {skipped.map((engine) => `${engine.name} has no installer Orbyn recognises.`).join(" ")}</p> : null}
+      {skipped.length > 0 ? <p className="t3">Skipped: {skipped.map(skippedReason).join(" ")}</p> : null}
     </>
   );
 }
@@ -48,9 +55,9 @@ function Row({ engine, result, line, running, final, retry }: { engine: EngineSt
           : <span className="sub">{done ? result.version ?? engine.latest ?? engine.version : engine.version}</span>}
       </span>
       <span className="set-update-end">
-        {failed ? <><span className="set-pill bad">Failed</span>{retry ? <Button small onClick={retry}>Try again</Button> : null}</>
-          : running ? <span className="set-pill"><Loader2 size={13} className="spin" aria-hidden />Updating…</span>
-          : done ? <span className="set-pill good"><Check size={13} aria-hidden />{!final && result.version ? `Updated to ${result.version}` : "Updated"}</span>
+        {failed ? <><StatusPill tone="failed" label="Failed" />{retry ? <NativeButton size="sm" onClick={retry}>Try again</NativeButton> : null}</>
+          : running ? <StatusPill tone="working" label="Updating…" />
+          : done ? <StatusPill tone="done" label={!final && result.version ? `Updated to ${result.version}` : "Updated"} />
           : null}
       </span>
     </div>
@@ -93,11 +100,13 @@ export function UpdateAllView({ engines, onBack }: { engines: EngineStatus[]; on
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>Providers</Button>
+        <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
         <h2 className="set-back-title">Updating engines</h2>
       </div>
       {failure ? <SettingsBanner tone="err">{failure}</SettingsBanner>
-        : finished && failedCount > 0 ? <SettingsBanner tone="err">{failedCount} of {engines.length} engines couldn’t be updated.</SettingsBanner> : null}
+        : finished && failedCount > 0 ? <SettingsBanner tone="err">{failedCount} of {engines.length} engines couldn’t be updated.</SettingsBanner>
+        : finished ? <SettingsBanner tone="info">Updated {engines.length} {engines.length === 1 ? "provider" : "providers"}.</SettingsBanner>
+        : null}
       <div className="set-tbl" role="list" aria-label="Engines">
         {engines.map((engine) => (
           <Row key={engine.id} engine={engine} result={result(engine.id)} line={said[engine.id]}

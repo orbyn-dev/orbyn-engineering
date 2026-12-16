@@ -4,7 +4,7 @@ import type { SessionPlanStepMatch } from "../../../generated/SessionPlanStepMat
 import { AWAKE } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { openPlanStep } from "../../../product/state/planStep";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { searchPlanSteps } from "../api";
 import { usePlanSearch } from "./usePlanSearch";
 
@@ -96,7 +96,7 @@ export function PlanStepSearch({ source, available, onBack, onClose }: Props) {
     : busy ? "Checking this step…" : notice || (matches.length ? "" : "No matching steps");
   return <>
     <div className="palette-search">
-      <Button small tone="quiet" icon={<ArrowLeft size={14} aria-hidden />} onClick={onBack}>Back</Button>
+      <NativeButton size="sm" variant="ghost" icon={<ArrowLeft size={14} aria-hidden />} onClick={onBack}>Back</NativeButton>
       <Search size={16} aria-hidden />
       <input autoFocus role="combobox" aria-expanded aria-controls="step-matches" aria-label="Search plan steps"
         autoComplete="off" spellCheck={false} placeholder="Search plan steps" value={value}
@@ -117,7 +117,7 @@ export function PlanStepSearch({ source, available, onBack, onClose }: Props) {
       <div className="palette-group">Plan steps</div>
       {hint && <p className="sidebar-empty" role="status">{hint}</p>}
       {available && enabled && (stale || plans.failed || read.status === "error") &&
-        <Button small onClick={() => { void plans.retry(); void read.reload(); }}>Search again</Button>}
+        <NativeButton size="sm" onClick={() => { void plans.retry(); void read.reload(); }}>Search again</NativeButton>}
       {result?.partial && !stale && <p className="sidebar-empty" role="status">Showing limited results. Refine your search.</p>}
       {matches.map(({ hit, owner: { project, thread, plan } }, at) => {
         const Icon = hit.completed ? CheckCircle2 : Circle;
@@ -125,7 +125,7 @@ export function PlanStepSearch({ source, available, onBack, onClose }: Props) {
         const count = `${plan.completed_steps}/${plan.total_steps}`;
         return <button key={JSON.stringify([thread.id, hit.step_id])} type="button"
           data-active={at === index || undefined} aria-label={`${hit.title} · ${hit.completed ? "Complete" : "Open"} · ${context} · ${count}`}
-          onMouseMove={() => setActive(at)} onClick={() => void choose(hit)}>
+          onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))} onClick={() => void choose(hit)}>
           <Icon size={16} aria-hidden />
           <span className="palette-context"><span className="palette-title">{hit.title}</span><small>{context}</small></span>
           <span>{count}</span>

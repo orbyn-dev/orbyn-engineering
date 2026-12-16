@@ -25,13 +25,13 @@ export function DraftCheckoutFields({ git, checkoutButton, onChoose, worktree, r
             aria-haspopup="menu"
             onClick={(event) => onChoose(event.currentTarget)}
           >
-            <Folder size={12} aria-hidden />
+            <Folder size={12} strokeWidth={1.5} aria-hidden />
             {worktree === null ? "Current checkout" : worktree === reused ? "This worktree" : "New worktree"}
           </button>
         ) : (
           // Worktrees need Git, so a plain folder offers no choice.
           <span title="Worktrees need a Git repository">
-            <Folder size={12} aria-hidden />
+            <Folder size={12} strokeWidth={1.5} aria-hidden />
             This folder
           </span>
         )}
@@ -41,7 +41,7 @@ export function DraftCheckoutFields({ git, checkoutButton, onChoose, worktree, r
       <div>
         <dt className="sr-only">Branch</dt>
         <dd>
-          <GitBranch size={12} aria-hidden />
+          <GitBranch size={12} strokeWidth={1.5} aria-hidden />
           {branch}
         </dd>
       </div>
@@ -50,7 +50,7 @@ export function DraftCheckoutFields({ git, checkoutButton, onChoose, worktree, r
       <div>
         <dt className="sr-only">Worktree purpose</dt>
         <dd>
-          <GitBranch size={12} aria-hidden />
+          <GitBranch size={12} strokeWidth={1.5} aria-hidden />
           {worktree === reused ? (
             worktree
           ) : (

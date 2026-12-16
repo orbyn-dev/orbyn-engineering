@@ -8,7 +8,7 @@ import {
   type UpdateRun,
   type UpdateRunStep,
 } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { Markdown } from "../../content";
 import { Dialog } from "../../../ui/Dialog";
 import { Logo, LogoTile } from "../../../product/ui/Logo";
@@ -135,20 +135,20 @@ export function UpdateEverythingDialog({ onClose }: { onClose(): void }) {
       className="update-dialog"
       footer={
         <>
-          <Button onClick={onClose}>Not now</Button>
-          <Button
-            tone="primary"
+          <NativeButton onClick={onClose}>Not now</NativeButton>
+          <NativeButton
+            variant="primary"
             busy={applying}
             disabled={locked || (count === 0 && !failed)}
             onClick={() => void runAllUpdates()}
           >
             {failed ? "Retry" : "Update everything"}
-          </Button>
+          </NativeButton>
         </>
       }
     >
       <p className="update-intro">
-        Updates install one at a time; a running agent keeps going and picks up its CLI next turn.
+        {sources.app ? "Save Code files before the app restarts. Unsaved edits pause installation." : "Updates install one at a time. Running agents use the updated CLI on their next turn."}
       </p>
       {blocked ? <p className="update-reason">{blocked}</p> : null}
       {run ? <Steps steps={run.steps} /> : null}
@@ -245,20 +245,20 @@ export function UpdatePill() {
   return (
     <>
       {failed ? (
-        <button type="button" className="update-pill" data-failed title="Update failed" onClick={() => setOpen(true)}>
+        <button type="button" className="nav-row" data-failed aria-label="Update failed" title="Update failed — open Update everything" onClick={() => setOpen(true)}>
           <AlertCircle size={14} aria-hidden />
-          <span>Update failed</span>
+          <span className="nav-row-label">Update failed</span>
         </button>
       ) : run?.running ? (
-        <button type="button" className="update-pill" title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
+        <button type="button" className="nav-row" data-running aria-label={`Updating ${done + 1}/${steps.length}`} title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
           <Loader2 size={14} className="spin" aria-hidden />
-          <span>Updating {done + 1}/{steps.length}</span>
+          <span className="nav-row-label">Updating {done + 1}/{steps.length}</span>
         </button>
       ) : (
-        <button type="button" className="update-pill" aria-label={spoken} title={label} onClick={() => setOpen(true)}>
+        <button type="button" className="nav-row" aria-label={spoken} title={`Update everything — ${label}`} onClick={() => setOpen(true)}>
           <Logo size={16} />
-          <span className={sources.length > 1 ? "update-sources" : undefined}>{label}</span>
-          {sources.length > 1 ? <span className="update-count" aria-hidden>{total} updates</span> : null}
+          <span className="nav-row-label">{total ? "Updates" : label}</span>
+          {total ? <span className="nav-count" aria-hidden>{total}</span> : null}
         </button>
       )}
       {open ? <UpdateEverythingDialog onClose={() => setOpen(false)} /> : null}

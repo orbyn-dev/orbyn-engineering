@@ -1,28 +1,27 @@
-import { ChevronDown, Loader2 } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useRef, useState } from "react";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
 import { type HostRow, engineHostApi, hostWritable, type HostCause, type HostErrorKind, type HostState, type Chip, chipFor, errorKindLine, exitLine, plain } from "../../enginehost";
 import "./engineHost.css";
 
 const LOOP = "[Circular error cause]";
 
-/** A chip drawn from its label and tone, for a state that is not a host state (a gap). */
-export function HostPill({ chip }: { chip: Chip }) {
-  return (
-    <span className={chip.tone === "plain" ? "set-pill dot" : `set-pill ${chip.tone}${chip.spin ? "" : " dot"}`}>
-      {chip.spin ? <Loader2 size={11} className="spin" aria-hidden /> : null}{chip.label}
-    </span>
-  );
+function chipTone(chip: Chip): StatusPillTone {
+  if (chip.tone === "ok") return "done";
+  if (chip.tone === "err") return "failed";
+  if (chip.tone === "info") return chip.spin ? "working" : "waiting";
+  return "idle";
 }
 
-/** The state chip: green only for Running, blue (with a spinner) for a wait, red for what failed, plain for the rest. */
+/** A chip drawn from its label and tone, for a state that is not a host state (a gap). */
+export function HostPill({ chip }: { chip: Chip }) {
+  return <StatusPill tone={chipTone(chip)} label={chip.label} />;
+}
+
+/** The state chip: green only for Running, blue for a wait, red for what failed, plain for the rest. */
 export function HostChip({ state }: { state: HostState }) {
   const chip = chipFor(state);
-  return (
-    <span className={chip.tone === "plain" ? "set-pill dot" : `set-pill ${chip.tone}${chip.spin ? "" : " dot"}`}>
-      {chip.spin ? <Loader2 size={11} className="spin" aria-hidden /> : null}{chip.label}
-    </span>
-  );
+  return <StatusPill tone={chipTone(chip)} label={chip.label} />;
 }
 
 /**
@@ -81,9 +80,9 @@ export function CrashDetails({ crash }: { crash: CrashWords }) {
 /** Show details / Hide details. The label is the button's whole name, so a screen reader hears what it opens. */
 export function DetailsToggle({ open, onToggle }: { open: boolean; onToggle(): void }) {
   return (
-    <Button small aria-expanded={open} icon={<ChevronDown size={13} aria-hidden style={open ? { transform: "rotate(180deg)" } : undefined} />} onClick={onToggle}>
+    <NativeButton size="sm" aria-expanded={open} icon={<ChevronDown size={13} strokeWidth={1.5} aria-hidden style={open ? { transform: "rotate(180deg)" } : undefined} />} onClick={onToggle}>
       {open ? "Hide details" : "Show details"}
-    </Button>
+    </NativeButton>
   );
 }
 
@@ -130,7 +129,7 @@ export function hostActionLabel(row: HostRow): string | null {
 
 /** The ghost Try again / Start / Restart button; while the request is out it shows the spinner. */
 export function TryAgainButton({ busy, onClick, label = "Try again" }: { busy: boolean; onClick(): void; label?: string }) {
-  return <Button small busy={busy} onClick={onClick}>{label}</Button>;
+  return <NativeButton size="sm" busy={busy} onClick={onClick}>{label}</NativeButton>;
 }
 
 /** Action button beside a row, with the failure under it. It stays on the row if the request fails. */

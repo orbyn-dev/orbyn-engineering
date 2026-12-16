@@ -1,5 +1,5 @@
 import { ArrowUp, Folder, FolderOpen, SquareCheck } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api, readPreferences } from "../api";
 import type { Project } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -7,11 +7,12 @@ import { draftProjectSelection } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
 import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { StatusPill } from "../../../ui/native";
 import { FolderBrowser } from "../../../product/ui/FolderBrowser";
 import { dropTrailingSlash, expandHome, homePrefix, pathName, replaceHomePrefix, samePath, shortenHome, shortParentPath, splitPath, withSlash } from "./pathInput";
 import { CurrentFolderStrip, PathBreadcrumbs, SecondaryActionsFooter, SubfolderRow } from "./FolderPickerParts";
+import { AddDialog } from "./parts/AddDialog";
 import { trackClone } from "../app-chrome/CloneJobs";
 import { canPickFolder, pickFolder, PublishDialog, type RepoRow } from "../../repos";
 import { checkCloneSource, cloneAddress } from "../../../product/git/cloneSource";
@@ -225,6 +226,7 @@ function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
       } else addTyped();
     }
   };
+  const hoverAt = (index: number) => setActive((prev) => (prev === index ? prev : index));
   const isMac = /mac/i.test(navigator.platform);
   const currentListing = listing.status !== "error" ? listing.data : null;
   const currentIsGit = currentListing
@@ -290,7 +292,7 @@ function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
                   <SquareCheck size={14} aria-hidden />
                   <span className="palette-title add-project-added-name">{pathName(project.path)}</span>
                   {parentLabel ? <span className="add-project-added-parent">{parentLabel}</span> : null}
-                  <span className="add-project-git-badge">{project.is_git ? "Git repo" : "Folder"}</span>
+                  <StatusPill tone="idle" label={project.is_git ? "Git repo" : "Folder"} />
                 </div>
               );
             })}
@@ -299,7 +301,7 @@ function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
         ) : null}
         {folderRows > 0 ? <div className="palette-group">Folders</div> : null}
         {parent ? (
-          <button type="button" className="add-project-up" data-active={active === 0 || undefined} onMouseMove={() => setActive(0)} onClick={() => enter(parent)}>
+          <button type="button" className="add-project-up" data-active={active === 0 || undefined} onMouseEnter={() => hoverAt(0)} onClick={() => enter(parent)}>
             <ArrowUp size={14} aria-hidden />
             <span className="palette-title">Up to {pathName(parent)}</span>
           </button>
@@ -316,7 +318,7 @@ function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
               alreadyAdded={added.some((project) => samePath(project.path, entry.path))}
               adding={addingPath !== null && samePath(addingPath, entry.path)}
               busy={busy}
-              onHover={() => setActive(row)}
+              onHover={() => hoverAt(row)}
               onOpen={() => enter(entry.path)}
               onAdd={() => void add(entry.path)}
             />
@@ -326,124 +328,11 @@ function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
       <SecondaryActionsFooter
         activeIndex={active}
         baseIndex={folderRows}
-        onHover={setActive}
+        onHover={hoverAt}
         onNew={onNew}
         onClone={onClone}
       />
     </div>
-  );
-}
-
-const FIELD_ID = "add-project-field";
-/** A stable id for the dialog's one error line, so the field can describe itself by it. */
-const ERROR_ID = `${FIELD_ID}-error`;
-
-/** One field, Cancel and the confirm: the design's New project and Clone dialogs. */
-function AddDialog({
-  title,
-  label,
-  confirm,
-  mono,
-  hint,
-  check,
-  submit,
-  onCancel,
-}: {
-  title: string;
-  label: string;
-  confirm: string;
-  mono?: boolean;
-  hint: ReactNode;
-  /** What is wrong with the typed value, or null when it may be sent: an answer keeps the dialog open and sends nothing. */
-  check?(value: string): string | null;
-  submit(value: string): Promise<void>;
-  onCancel(): void;
-}) {
-  const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const live = useRef(true);
-  // Set on every mount: StrictMode runs mount, cleanup, mount, and a guard only cleared on cleanup would stay false.
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-  const send = async () => {
-    const text = value.trim();
-    // The confirm is disabled while the field is empty, so an empty value never reaches this guard.
-    if (!text || busy) return;
-    const problem = check?.(text) ?? null;
-    if (problem !== null) {
-      // The dialog answers with the reason and stays open; nothing is sent and the field takes
-      // the focus back, so the address can be fixed where the message points.
-      setError(problem);
-      field.current?.focus();
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await submit(text);
-    } catch (failure) {
-      if (live.current) setError(toFailure(failure).message);
-    } finally {
-      if (live.current) setBusy(false);
-    }
-  };
-  return (
-    <Dialog
-      title={title}
-      onClose={onCancel}
-      busy={busy}
-      className="add-project-dialog"
-      footer={
-        <>
-          <Button onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <Button tone="primary" busy={busy} disabled={!value.trim()} onClick={() => void send()}>
-            {confirm}
-          </Button>
-        </>
-      }
-    >
-      <form
-        className="add-project-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        <label htmlFor={FIELD_ID}>{label}</label>
-        <input
-          id={FIELD_ID}
-          ref={field}
-          className={mono ? "dialog-field dialog-field-mono" : "dialog-field"}
-          data-dialog-focus
-          value={value}
-          autoComplete="off"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? ERROR_ID : undefined}
-          onChange={(event) => {
-            setValue(event.target.value);
-            if (error !== null) setError(null);
-          }}
-        />
-        {error ? (
-          <p id={ERROR_ID} className="field-error" role="alert">
-            {error}
-          </p>
-        ) : hint ? (
-          <span className="add-project-note">{hint}</span>
-        ) : null}
-      </form>
-    </Dialog>
   );
 }
 

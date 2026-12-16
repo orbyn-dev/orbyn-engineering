@@ -14,7 +14,7 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   const message = page.getByRole("textbox", { name: /^Message/ });
   await message.fill(draft);
   const open = page.getByRole("button", { name: "Session", exact: true });
-  const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+  const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
   await open.click();
   await session.getByRole("button", { name: "Attach plan" }).click();
   const editor = page.getByRole("dialog", { name: "Attach plan", exact: true });
@@ -62,7 +62,7 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   await expect(handoffs).toContainText("New dispatch is blocked");
   await session.getByRole("button", { name: "Compare revisions" }).click();
   const history = page.getByRole("dialog", { name: "Compare revisions" });
-  await expect(history.getByLabel("From revision")).toHaveValue("1");
+  await expect(history.getByLabel("From revision")).toHaveText("Revision 1");
   await expect(history).toContainText("Check the CSV header · Open");
   await expect(history).toContainText("No plan attached");
   await history.getByRole("button", { name: "Back to plan" }).click();
@@ -96,7 +96,7 @@ test("refresh shows a worker’s explicit acceptance without completing or reiss
   });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Session", exact: true }).click();
-  const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+  const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
   const handoffs = session.getByRole("region", { name: "Crew handoffs" });
   const stepDetails = session.getByLabel("Step details for Check the CSV header", { exact: true });
   await stepDetails.press("Space");

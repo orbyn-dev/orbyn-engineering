@@ -153,9 +153,12 @@ test("Welcome history picker lists 4 sessions newest-first, defaults to 3, and i
     else writePiSession(piDir, session);
   }
 
-  // Fresh-run landing opens the Welcome wizard.
+  // Guided setup stays available from Welcome without blocking a fresh launch.
   await page.goto(activeService.page);
-  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Open a project" })).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(() => (location.hash = "#/welcome"));
+  await page.getByRole("button", { name: "Guided setup" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeVisible();
   await page.getByRole("button", { name: "Start" }).click();
 
   // Step 1: Connect an agent -> Continue.

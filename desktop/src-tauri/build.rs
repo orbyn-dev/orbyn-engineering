@@ -13,6 +13,7 @@ fn main() {
         "restart_core",
         "show_core_log",
         "quit_core",
+        "code_quit_guard",
         "crew_presence",
         "person_key",
         "pick_folder",
@@ -32,6 +33,7 @@ fn main() {
         "menubar_action",
         "window_menu_run",
         "window_set_maximize_rect",
+        "window_set_theme",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("run tauri-build");

@@ -123,9 +123,10 @@ async function openRow(page: Page, settle: () => Promise<void>) {
 
 /** Closes and reopens the details card, as a person does; the row remounts and asks the store. */
 async function reopen(page: Page, settle: () => Promise<void>) {
-  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("group", { name: "Thread details" })).toBeHidden();
+  // The thread menu always opens Details. Leaving its Activity section unmounts the row.
+  const sections = page.getByRole("group", { name: "Activity section" });
+  await sections.getByRole("button", { name: "Events", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Thread details" })).toHaveCount(0);
   const row = await openRow(page, settle);
   await settle();
   return row;

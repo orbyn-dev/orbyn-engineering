@@ -263,7 +263,7 @@ it("links Edit to the task", async () => {
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
   await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Edit" }));
-  expect(window.location.hash).toBe("#/settings/tasks?task=task-review&edit=1");
+  expect(window.location.hash).toBe("#/tasks?task=task-review&edit=1");
 });
 
 it("thread-details-automations-error: keeps the section and offers Retry when the list fails", async () => {
@@ -276,13 +276,13 @@ it("thread-details-automations-error: keeps the section and offers Retry when th
   expect(await screen.findByText("2 tasks")).toBeVisible();
 });
 
-it("ends the open list with a link to Scheduled tasks in Settings", async () => {
+it("ends the open list with a link to the Scheduled tasks page", async () => {
   const user = userEvent.setup();
   installMockFetch();
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
   await user.click(screen.getByRole("button", { name: "Manage scheduled tasks" }));
-  expect(window.location.hash).toBe("#/settings/tasks");
+  expect(window.location.hash).toBe("#/tasks");
 });
 
 it("shows Resume with a different mark than Run now", async () => {

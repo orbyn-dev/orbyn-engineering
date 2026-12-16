@@ -39,17 +39,21 @@ it("counts the payload under the editor and disables Send past 4,000", async () 
 
 it("shows only the installed apps and a disabled select when there are none", async () => {
   const { tools, view } = renderPush();
-  const app = await screen.findByRole("combobox", { name: "App" });
-  expect(app).toHaveValue("com.acme.orders");
+  const user = userEvent.setup();
+  const app = await screen.findByRole("button", { name: "App" });
+  expect(app).toHaveTextContent("com.acme.orders");
+  await user.click(app);
   expect(screen.getByRole("option", { name: "com.acme.orders" })).toBeVisible();
   expect(screen.getByRole("option", { name: "com.orbyn.preview" })).toBeVisible();
+  await user.keyboard("{Escape}");
   expect(tools.readState().push.apps).toEqual(["com.acme.orders", "com.orbyn.preview"]);
   view.unmount();
   setDeviceToolsApi(null);
 
   renderPush("ios", { push: { apps: [] } });
-  expect(await screen.findByRole("combobox", { name: "App" })).toBeDisabled();
-  expect(screen.getByRole("option", { name: "No apps installed" })).toBeVisible();
+  const emptyApp = await screen.findByRole("button", { name: "App" });
+  expect(emptyApp).toBeDisabled();
+  expect(emptyApp).toHaveTextContent("No apps installed");
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 });
 
@@ -101,8 +105,9 @@ it("says push is not available on Android and offers nothing to send", async () 
   expect(screen.getByText("Sending a test notification to the app")).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Notification payload" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-  expect(screen.getByRole("combobox", { name: "App" })).toBeDisabled();
-  expect(screen.getByRole("option", { name: "No apps installed" })).toBeVisible();
+  const app = screen.getByRole("button", { name: "App" });
+  expect(app).toBeDisabled();
+  expect(app).toHaveTextContent("No apps installed");
 });
 
 it("hides the push editor where there is no person key", async () => {
@@ -110,6 +115,6 @@ it("hides the push editor where there is no person key", async () => {
   renderPush();
   expect(await screen.findByText("Not seen on a real device yet")).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Notification payload" })).toBeNull();
-  expect(screen.queryByRole("combobox", { name: "App" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "App" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 });

@@ -10,6 +10,7 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
+import { DisclosureRow, StatusPill } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
 import { Markdown } from "../../content";
 import { pullsIn } from "../api";
@@ -127,14 +128,18 @@ function Thread({
   };
   const first = thread.comments[0];
   return (
-    <details className="pull-thread" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
-        <span>
+    <DisclosureRow
+      className="pull-thread"
+      open={open}
+      onOpenChange={setOpen}
+      title={
+        <>
           {thread.path ?? "Conversation"}
           {thread.line ? `:${thread.line}` : ""}
-        </span>
-        {thread.resolved ? <small>Resolved</small> : null}
-      </summary>
+        </>
+      }
+      meta={thread.resolved ? <StatusPill tone="done" label="Resolved" /> : undefined}
+    >
       {thread.comments.map((comment) => (
         <Comment key={comment.id} projectId={projectId} number={number} comment={comment} onChanged={onChanged} />
       ))}
@@ -164,7 +169,7 @@ function Thread({
           {thread.resolved ? "Unresolve" : "Resolve"}
         </Button> : null}
       </div>
-    </details>
+    </DisclosureRow>
   );
 }
 

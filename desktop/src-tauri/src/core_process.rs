@@ -242,9 +242,21 @@ pub(crate) fn service_log(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(folder.join("orbynd.log"))
 }
 
-fn last_line(log: &std::path::Path) -> String {
-    let text = std::fs::read_to_string(log).unwrap_or_default();
-    text.lines()
+fn last_line(log: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    const LIMIT: u64 = 64 * 1024;
+    let Ok(mut file) = std::fs::File::open(log) else {
+        return String::new();
+    };
+    if file.metadata().is_ok_and(|meta| meta.len() > LIMIT) {
+        let _ = file.seek(SeekFrom::End(-(LIMIT as i64)));
+    }
+    let mut bytes = Vec::new();
+    if file.take(LIMIT).read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&bytes)
+        .lines()
         .rev()
         .find(|line| !line.trim().is_empty())
         .unwrap_or_default()
@@ -408,22 +420,32 @@ mod tests {
         std::fs::create_dir_all(folder.join("library")).expect("the library folder");
     }
 
+    fn locate_debug(
+        bundled: Option<&Path>,
+        exe: Option<PathBuf>,
+        built: Option<&Path>,
+    ) -> Result<PathBuf, String> {
+        locate(
+            bundled.map(Path::to_path_buf),
+            exe,
+            built.map(Path::to_path_buf),
+            true,
+            &has_app_files,
+        )
+    }
+
     #[test]
     fn a_bundled_folder_with_both_folders_wins() {
         let bundled = TempDir::new("bundled");
         let beside = TempDir::new("beside");
         stage(bundled.path());
         stage(beside.path());
-
-        let found = locate(
-            Some(bundled.path().to_path_buf()),
+        let found = locate_debug(
+            Some(bundled.path()),
             Some(beside.path().join("orbyn-engineering")),
             None,
-            true,
-            &has_app_files,
         )
         .expect("the bundled folder");
-
         assert_eq!(found.as_path(), bundled.path());
     }
 
@@ -433,16 +455,12 @@ mod tests {
         std::fs::create_dir_all(bundled.path().join("ui")).expect("the ui folder");
         let beside = TempDir::new("beside");
         stage(beside.path());
-
-        let found = locate(
-            Some(bundled.path().to_path_buf()),
+        let found = locate_debug(
+            Some(bundled.path()),
             Some(beside.path().join("orbyn-engineering")),
             None,
-            true,
-            &has_app_files,
         )
         .expect("the folder beside the executable");
-
         assert_eq!(found.as_path(), beside.path());
     }
 
@@ -450,16 +468,8 @@ mod tests {
     fn the_folder_beside_the_executable_is_used() {
         let beside = TempDir::new("beside");
         stage(beside.path());
-
-        let found = locate(
-            None,
-            Some(beside.path().join("orbyn-engineering")),
-            None,
-            true,
-            &has_app_files,
-        )
-        .expect("the folder beside the executable");
-
+        let found = locate_debug(None, Some(beside.path().join("orbyn-engineering")), None)
+            .expect("the folder beside the executable");
         assert_eq!(found.as_path(), beside.path());
     }
 
@@ -468,16 +478,12 @@ mod tests {
         let repo = TempDir::new("walk-up");
         let build = repo.path().join("build");
         stage(&build);
-
-        let found = locate(
+        let found = locate_debug(
             None,
             Some(repo.path().join("target/debug/orbyn-engineering")),
             None,
-            true,
-            &has_app_files,
         )
         .expect("the staged build");
-
         assert_eq!(found.as_path(), build.as_path());
     }
 
@@ -486,27 +492,18 @@ mod tests {
         let repo = TempDir::new("eight-levels");
         let build = repo.path().join("build");
         stage(&build);
-
-        let eight_up = repo.path().join("a/b/c/d/e/f/g/h");
-        let found = locate(
-            None,
-            Some(eight_up.join("orbyn-engineering")),
-            None,
-            true,
-            &has_app_files,
-        )
-        .expect("a build eight folders up");
-        assert_eq!(found.as_path(), build.as_path());
-
-        let nine_up = repo.path().join("a/b/c/d/e/f/g/h/i");
-        let found = locate(
-            None,
-            Some(nine_up.join("orbyn-engineering")),
-            None,
-            true,
-            &has_app_files,
+        let eight_up = repo.path().join("a/b/c/d/e/f/g/h/orbyn-engineering");
+        assert_eq!(
+            locate_debug(None, Some(eight_up), None)
+                .expect("a build eight folders up")
+                .as_path(),
+            build.as_path()
         );
-        assert!(found.is_err(), "a build nine folders up is out of reach");
+        let nine_up = repo.path().join("a/b/c/d/e/f/g/h/i/orbyn-engineering");
+        assert!(
+            locate_debug(None, Some(nine_up), None).is_err(),
+            "a build nine folders up is out of reach"
+        );
     }
 
     #[test]
@@ -515,10 +512,8 @@ mod tests {
         let build = repo.path().join("build");
         stage(&build);
         let exe = repo.path().join("target/debug/orbyn-engineering");
-
         let error = locate(None, Some(exe), Some(build), false, &has_app_files)
             .expect_err("no bundled resources");
-
         assert_eq!(
             error,
             "Orbyn's app files are missing from this copy of the app. Install Orbyn again."
@@ -530,16 +525,12 @@ mod tests {
         let elsewhere = TempDir::new("built-here-exe");
         let built_here = TempDir::new("built-here");
         stage(built_here.path());
-
-        let found = locate(
+        let found = locate_debug(
             None,
             Some(elsewhere.path().join("orbyn-engineering")),
-            Some(built_here.path().to_path_buf()),
-            true,
-            &has_app_files,
+            Some(built_here.path()),
         )
         .expect("the compiled-here build");
-
         assert_eq!(found.as_path(), built_here.path());
     }
 
@@ -618,5 +609,14 @@ mod tests {
             failure_text("exit 1", "2026-10-31T20:06:16Z  INFO orbynd: stopping"),
             "INFO orbynd: stopping (exit 1)"
         );
+    }
+
+    #[test]
+    fn last_line_reads_tail_of_large_logs() {
+        let dir = TempDir::new("log-tail");
+        let log = dir.path().join("orbynd.log");
+        let body = format!("{}\nfinal log line\n\n", "x".repeat(70 * 1024));
+        std::fs::write(&log, body).expect("write log");
+        assert_eq!(last_line(&log), "final log line");
     }
 }

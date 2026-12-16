@@ -1,12 +1,7 @@
-use std::path::Path;
-
-use orbyn_contracts::PermissionMode;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::has_effect;
 use super::tests::forge_support::issue_world;
-use crate::governance::approvals::RunScope;
-use crate::tools::mcp::McpBinding;
 
 struct SemEnvGuard {
     key: &'static str,
@@ -93,6 +88,13 @@ async fn sem_tools_fall_back_when_missing_and_run_in_bound_checkout() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+
+        use orbyn_contracts::PermissionMode;
+        use serde_json::Value;
+
+        use crate::governance::approvals::RunScope;
+        use crate::tools::mcp::McpBinding;
 
         let wt = w._dir.path().join("wt");
         std::fs::create_dir_all(wt.join("src")).unwrap();
