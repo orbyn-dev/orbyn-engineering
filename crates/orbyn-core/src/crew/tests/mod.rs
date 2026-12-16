@@ -23,6 +23,7 @@ mod needs_you;
 mod replay;
 mod review;
 mod routing;
+mod session_view;
 mod support;
 mod worker;
 

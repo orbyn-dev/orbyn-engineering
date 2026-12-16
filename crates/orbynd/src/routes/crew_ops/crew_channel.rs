@@ -7,6 +7,7 @@
 //! - `GET /api/crew/threads/{id}/bots`
 //! - `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
 //! - `GET /api/crew/threads/{id}/channel/stream`
+//! - `GET /api/crew/threads/{id}/session`
 //!
 //! Writes (`PUT`/`POST`, `Person` + `local_only` + `STATE_CHANGING`):
 //! - `PUT /api/crew/settings`
@@ -50,6 +51,7 @@ pub fn reads() -> Router<AppState> {
             "/api/crew/threads/{id}/channel/stream",
             get(stream_thread_channel),
         )
+        .route("/api/crew/threads/{id}/session", get(get_thread_session))
 }
 
 pub fn writes() -> Router<AppState> {
@@ -135,6 +137,13 @@ async fn get_thread_bot_messages(
     Path((id, bot_id)): Path<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_direct_bot_messages(&id, &bot_id)?))
+}
+
+async fn get_thread_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_thread_session(&id)?))
 }
 
 async fn post_thread_bot_message(

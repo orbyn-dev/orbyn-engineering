@@ -3569,6 +3569,20 @@ are declined explicitly until the bot prompt can carry them, and the command acc
 permission, model or lease override. `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
 reads the newest 100 records; viewing history launches nothing.
 
+**Session view.** `GET /api/crew/threads/{id}/session` (`Local`, read only) returns one
+thread-scoped record in the panel's fixed order: Environment, Workers, Shared tasks, Background
+jobs and monitoring notices. Workers come from channel bot summaries and goal attempts with
+group `attention`/`running`/`waiting`/`settled`; shared tasks are the goal's durable steps with
+blocked-by, owner, per-attempt history and a verification reading (`verified`, `pending`,
+`stale`, `failed`, `unknown`, `not_required`); jobs fold `background.task.*` from the selected
+thread and its known worker threads and attach to a worker only by the reporting thread. The
+Chief plan and each worker's local to-dos stay separate. Notices coalesce verification states
+with progress-based quiet/stall and repeated-call detection: the thresholds are configurable
+(`crew_quiet_secs` 5 minutes, `crew_stall_secs` 15 minutes), repeated identical normalized calls
+are activity without progress, declared waits, active checks, approvals and running background
+jobs are excluded, and nothing is cancelled or retried on elapsed time. Reading the view writes
+nothing and starts no run.
+
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
 and `verdict`. A verdict of `request_changes` sends the findings back.

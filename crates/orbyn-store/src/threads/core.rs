@@ -284,6 +284,19 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The newest `limit` events of a thread in `seq` order, oldest first.
+    pub fn thread_event_tail(&self, thread_id: &str, limit: u32) -> Result<Vec<ThreadEvent>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT thread_id, seq, run_id, ts, event FROM (
+                 SELECT thread_id, seq, run_id, ts, event FROM thread_events
+                 WHERE thread_id = ?1 ORDER BY seq DESC LIMIT ?2)
+             ORDER BY seq",
+        )?;
+        let rows = statement.query_map(params![thread_id, limit], event_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The newest custom event called `name`, with its time, for one thread or, with
     /// `thread_id` unset, across the most recently active ones. `engine` narrows it to
     /// events whose value names that engine. Each thread is read from its newest event
