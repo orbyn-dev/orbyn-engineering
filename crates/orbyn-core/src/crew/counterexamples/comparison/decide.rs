@@ -292,7 +292,7 @@ impl Core {
             .as_ref()
             .is_some_and(|existing| existing.choice == body.choice && existing.reason == reason)
         {
-            return self.comparison_view(record).await;
+            return Ok(self.comparison_view(record).await);
         }
         match record.state {
             ComparisonState::Running => {
