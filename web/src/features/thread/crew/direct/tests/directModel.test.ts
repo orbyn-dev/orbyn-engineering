@@ -79,7 +79,7 @@ describe("queued message helpers", () => {
   const message = (over: Partial<DirectBotMessage> = {}): DirectBotMessage => ({
     id: "m-q1", thread_id: "lead", project_id: "p1", bot_id: "U2", client_message_id: "cmsg-q1",
     action: "queue", status: "queued", queued_text: "Original prompt", task_id: "task-q1",
-    worker_thread_id: null, reason: null, created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:00:00Z", ...over,
+    worker_thread_id: null, reason: null, attachments: [], created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:00:00Z", ...over,
   });
 
   it("marks only a queued row with a readable waiting prompt as editable", () => {
