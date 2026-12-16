@@ -21,12 +21,14 @@ impl Core {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(&bot.provider);
-        let holds = self
-            .crew_active_provider_holds(project, None)
-            .map_err(|error| match error {
-                crate::error::CoreError::FolderUntrusted => "project folder is not trusted".into(),
-                other => other.public_message(),
-            })?;
+        let holds =
+            self.crew_active_provider_holds(project, None)
+                .map_err(|error| match error {
+                    crate::error::CoreError::FolderUntrusted => {
+                        "project folder is not trusted".into()
+                    }
+                    other => other.public_message(),
+                })?;
         if !holds.iter().any(|h| h.provider == provider) {
             return Ok(());
         }
