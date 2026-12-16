@@ -289,12 +289,20 @@ impl SkillIndexStore {
 
     /// The current index, rescanning only when file metadata changed or the last scan
     /// was incomplete.
-    pub fn snapshot(&self, library_root: Option<&Path>, local: &LocalSkills) -> Result<Arc<SkillIndex>> {
+    pub fn snapshot(
+        &self,
+        library_root: Option<&Path>,
+        local: &LocalSkills,
+    ) -> Result<Arc<SkillIndex>> {
         self.load(library_root, local, false)
     }
 
     /// Rescan even when metadata looks unchanged, for a recovery or digest mismatch.
-    pub fn refresh(&self, library_root: Option<&Path>, local: &LocalSkills) -> Result<Arc<SkillIndex>> {
+    pub fn refresh(
+        &self,
+        library_root: Option<&Path>,
+        local: &LocalSkills,
+    ) -> Result<Arc<SkillIndex>> {
         self.load(library_root, local, true)
     }
 
@@ -331,9 +339,7 @@ impl SkillIndexStore {
         let previous = self.current();
         let scans = previous.as_ref().map_or(0, |index| index.scans) + 1;
         let body_reads = previous.as_ref().map_or(0, |index| index.body_reads);
-        let referenced_reads = previous
-            .as_ref()
-            .map_or(0, |index| index.referenced_reads);
+        let referenced_reads = previous.as_ref().map_or(0, |index| index.referenced_reads);
         match build(
             library_root,
             local,
@@ -449,8 +455,7 @@ fn scan_skill(
         return Err("too_large");
     }
     let text = String::from_utf8(bytes).map_err(|_| "not_utf8")?;
-    let (parsed_name, description) =
-        parse_frontmatter(&text).ok_or("invalid_frontmatter")?;
+    let (parsed_name, description) = parse_frontmatter(&text).ok_or("invalid_frontmatter")?;
     if parsed_name != name {
         return Err("name_mismatch");
     }
@@ -512,7 +517,14 @@ fn walk_referenced(
         }
         let path = entry.path();
         if kind.is_dir() {
-            walk_referenced(folder, &path, out, omitted, fingerprint_files, referenced_reads);
+            walk_referenced(
+                folder,
+                &path,
+                out,
+                omitted,
+                fingerprint_files,
+                referenced_reads,
+            );
             continue;
         }
         if !kind.is_file() {
@@ -895,7 +907,13 @@ pub fn discovery(
             .iter()
             .map(|(index, cap)| suggestion_value(chosen[*index], *cap))
             .collect();
-        let value = page_value(suggestions, total, offset, next_offset(&kept, total), complete);
+        let value = page_value(
+            suggestions,
+            total,
+            offset,
+            next_offset(&kept, total),
+            complete,
+        );
         let len = rendered_len(&value);
         if len <= max_bytes || kept.is_empty() {
             return value;
@@ -928,7 +946,13 @@ pub fn discovery(
             let mid = (low + high) / 2;
             kept[0].1 = Some(mid.min(char_count));
             let suggestions = vec![suggestion_value(skill, kept[0].1)];
-            let value = page_value(suggestions, total, offset, next_offset(&kept, total), complete);
+            let value = page_value(
+                suggestions,
+                total,
+                offset,
+                next_offset(&kept, total),
+                complete,
+            );
             if rendered_len(&value) <= max_bytes {
                 best = Some(mid.min(char_count));
                 low = mid + 1;

@@ -101,7 +101,11 @@ async fn a_run_records_context_injection_evidence_and_provider_cannot_forge_it()
             _ => None,
         })
         .collect();
-    assert_eq!(injections.len(), 1, "only the service record, never the provider's");
+    assert_eq!(
+        injections.len(),
+        1,
+        "only the service record, never the provider's"
+    );
     let (row_run, value) = &injections[0];
     assert_eq!(row_run.as_deref(), Some(run.id.as_str()));
     assert!(value.get("forged").is_none());

@@ -108,11 +108,7 @@ fn truncate_chars(text: &str, max: usize) -> (String, bool) {
 
 /// Capture the selected finished turns from the parent conversation for one dispatch.
 /// Refuses foreign, missing, unfinished or oversize selections instead of guessing.
-pub fn capture(
-    store: &Store,
-    parent: &Thread,
-    requested: &[String],
-) -> Result<CapturedHistory> {
+pub fn capture(store: &Store, parent: &Thread, requested: &[String]) -> Result<CapturedHistory> {
     if requested.is_empty() {
         return Ok(CapturedHistory::empty());
     }

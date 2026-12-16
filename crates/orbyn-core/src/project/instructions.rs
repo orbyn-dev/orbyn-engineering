@@ -97,7 +97,11 @@ pub fn scope_dir_for(checkout: &Path, raw: &str) -> Option<String> {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." || part.contains(':') || part.len() > 128 || part.chars().any(char::is_control) {
+        if part == ".."
+            || part.contains(':')
+            || part.len() > 128
+            || part.chars().any(char::is_control)
+        {
             return None;
         }
         parts.push(part);
