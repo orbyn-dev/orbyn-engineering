@@ -19,6 +19,7 @@ mod issues;
 mod lessons;
 mod lifecycle;
 mod needs_you;
+mod replay;
 mod review;
 mod routing;
 mod support;
