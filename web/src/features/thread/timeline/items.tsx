@@ -76,7 +76,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <p className="msg-bubble">{item.text}</p>
         <SentFiles attachments={item.attachments} text={item.text} />
         {item.steer ? <SteerMark state={item.steer} /> : null}
-        <MessageActions text={item.text} runId={item.runId} role="user"
+        <MessageActions text={item.text} runId={item.runId} role="user" at={item.ts}
           done={item.done && (!item.steer || item.steer === "delivered")} />
       </div>
     );
@@ -93,7 +93,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <Markdown text={item.text} />
       )}
       {item.done ? (
-        <MessageActions text={item.text} runId={item.runId} role="assistant" done={item.role === "assistant" && item.done} />
+        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} />
       ) : live ? (
         <div className="msg-streaming" aria-hidden><span className="caret" /></div>
       ) : null}

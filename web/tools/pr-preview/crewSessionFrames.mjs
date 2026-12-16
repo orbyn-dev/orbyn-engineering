@@ -4,7 +4,7 @@
 import { allChatsSearchRoute } from "./crewSearchFrames.mjs";
 
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
-const after = (hour, minute, second = 0) => new Date(2026, 11, 16, hour, minute, second).toISOString();
+export const after = (hour, minute, second = 0) => new Date(2026, 11, 16, hour, minute, second).toISOString();
 
 const planSteps = [
   { title: "Read the dialog code and keyboard fixture", status: "completed" },
@@ -66,7 +66,7 @@ const planStepsAfter = planSteps
           : step)
   .concat([{ title: "Document shared controls", status: "pending" }]);
 
-const sessionFixture = {
+export const sessionFixture = {
   thread_id: "t-approval",
   project_id: "p-app",
   generated_at: minutesAgo(0),
@@ -237,7 +237,7 @@ const sessionFixture = {
   ],
 };
 
-const botsFixture = {
+export const botsFixture = {
   thread_id: "t-approval",
   state: "active",
   bots: [
@@ -366,7 +366,7 @@ const workerEvents = [
 
 const sessionRoute = { route: "**/api/crew/threads/t-approval/session", json: sessionFixture };
 const botsRoute = { route: "**/api/crew/threads/t-approval/bots", json: botsFixture };
-const workerThreadRoute = { route: "**/api/threads/w-build", json: workerThreadFixture };
+export const workerThreadRoute = { route: "**/api/threads/w-build", json: workerThreadFixture };
 const workerEventsRoute = { route: "**/api/threads/w-build/events*", events: workerEvents };
 
 // The deliverables frame uses a lighter session view so the Deliverables section sits above the fold.
@@ -429,7 +429,7 @@ const directQueuedMessages = [
     worker_thread_id: null, reason: null, created_at: minutesAgo(6), updated_at: minutesAgo(5),
   },
 ];
-const directMessagesRoute = {
+export const directMessagesRoute = {
   route: "**/api/crew/threads/t-approval/bots/build/messages",
   json: { thread_id: "t-approval", bot_id: "build", messages: directQueuedMessages },
 };
@@ -460,9 +460,10 @@ const stoppedBotsRoute = {
   },
 };
 
-const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
 
-const openBotPane = [
+export const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
+
+export const openBotPane = [
   click("button", "Session panel"),
   click("button", "U2 · Builder", { prefix: true }),
 ];

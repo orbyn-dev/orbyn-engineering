@@ -6,6 +6,9 @@ import type { EngineStatus, Thread } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { clearDirectStoreForTest, getDirectQuote } from "../crew/direct/directStore";
+import { directQuoteKey } from "../crew/direct/directQuote";
+import { CrewQuoteContext, type CrewQuoteContextValue } from "../crew/direct/quoteContext";
 import { MessageActions, ThreadScope } from "./MessageActions";
 const thread: Thread = { id: "t", project_id: "p", title: "Thread", engine: "codex", model: null,
   cwd: "/fixture", worktree: null, skill_profile: null, scratch: false, active_run: null,
@@ -172,4 +175,62 @@ it("announces a truncated citation when activated by keyboard", async () => {
   await userEvent.keyboard("{Enter}");
   expect(useComposerChips.getState().chips.t).toMatchObject([{ kind: "citation", text: prefix }]);
   expect(useUi.getState().toasts.at(-1)?.text).toBe("Cited the first 4,000 characters");
+});
+it("quotes a Chief reply into the chosen bot's direct draft and keeps Cite in your message for the Chief draft", async () => {
+  clearDirectStoreForTest();
+  useComposerChips.setState({ chips: { t: [{ id: "c1", kind: "citation", threadId: "t", text: "Chief citation stays" }] } });
+  useUi.setState({ panelOpen: false, panelTab: null, drafts: { t: "Chief draft stays" } });
+  const quoteContext: CrewQuoteContextValue = {
+    threadId: "t", projectId: "p", bots: [],
+    chosenBot: { botId: "U2", botName: "U2", available: true },
+    openBotTab: vi.fn(),
+  };
+  const user = userEvent.setup();
+  render(
+    <ThreadScope value="t">
+      <CrewQuoteContext.Provider value={quoteContext}>
+        <MessageActions text="The keyboard check now returns Escape to the trigger." runId="r" role="assistant" at="2026-12-16T10:41:00Z" />
+      </CrewQuoteContext.Provider>
+    </ThreadScope>,
+  );
+  expect(screen.getByRole("button", { name: "Cite in your message" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Quote to U2" }));
+  const key = directQuoteKey({ projectId: "p", parentThreadId: "t", recipient: "direct", botId: "U2" });
+  expect(getDirectQuote(key)).toEqual({
+    authorId: "chief_of_staff", authorName: "Chief of Staff", authorRole: null,
+    at: "2026-12-16T10:41:00Z", text: "The keyboard check now returns Escape to the trigger.",
+  });
+  expect(useUi.getState().panelTab).toBe("bot:U2");
+  expect(useUi.getState().panelOpen).toBe(true);
+  expect(useUi.getState().drafts.t).toBe("Chief draft stays");
+  expect(useComposerChips.getState().chips.t).toEqual([
+    { id: "c1", kind: "citation", threadId: "t", text: "Chief citation stays" },
+  ]);
+  clearDirectStoreForTest();
+});
+
+it("shows the honest refusal and changes no draft when the chosen bot is unavailable on a Chief reply", async () => {
+  clearDirectStoreForTest();
+  useUi.setState({ panelOpen: true, panelTab: "bot:U2", drafts: { t: "Chief draft stays" } });
+  const quoteContext: CrewQuoteContextValue = {
+    threadId: "t", projectId: "p", bots: [],
+    chosenBot: { botId: "U4", botName: "U4", available: false },
+    openBotTab: vi.fn(),
+  };
+  const user = userEvent.setup();
+  render(
+    <ThreadScope value="t">
+      <CrewQuoteContext.Provider value={quoteContext}>
+        <MessageActions text="Chief reply text." runId="r" role="assistant" at="2026-12-16T10:41:00Z" />
+      </CrewQuoteContext.Provider>
+    </ThreadScope>,
+  );
+  await user.click(screen.getByRole("button", { name: "Quote to U4" }));
+  expect(getDirectQuote(directQuoteKey({ projectId: "p", parentThreadId: "t", recipient: "direct", botId: "U4" }))).toBeNull();
+  expect(useUi.getState().panelTab).toBe("bot:U2");
+  expect(useUi.getState().drafts.t).toBe("Chief draft stays");
+  expect(useUi.getState().toasts.at(-1)?.text).toBe(
+    "Couldn’t quote to U4: this bot isn’t available in this conversation. Your draft was not changed.",
+  );
+  clearDirectStoreForTest();
 });
