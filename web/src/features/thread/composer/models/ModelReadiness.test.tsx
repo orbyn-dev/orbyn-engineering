@@ -47,6 +47,7 @@ describe("shared provider readiness where bots are set up and models picked", ()
     const user = userEvent.setup();
     render(<ModelReadiness engine="codex" />);
     expect(await screen.findByText("Not ready · signed in")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveClass("model-readiness");
     expect(screen.getByText(/The engine is signed out/)).toBeInTheDocument();
     expect(screen.getByText(/Sign in with the engine's own app/)).toBeInTheDocument();
     expect(calls[0]).toBe("/api/engines/codex/readiness");

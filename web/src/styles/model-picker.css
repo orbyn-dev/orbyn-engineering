@@ -524,3 +524,8 @@ button.composer-control:hover:not(:disabled) {
   height: 100%;
   min-height: 0;
 }
+
+/* Provider readiness row in the picker (shared /api/engines/{id}/readiness record). */
+.model-readiness {
+  margin: 2px 8px 6px;
+}

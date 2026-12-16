@@ -36,6 +36,7 @@ describe("CrewSetupReadiness", () => {
     }));
     render(<CrewSetupReadiness providers={["Claude SDK", "Claude SDK"]} />);
     expect(await screen.findByText("Claude SDK · not ready (models available)")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveClass("crew-setup-readiness");
     expect(screen.getByText(/The engine reported no models/)).toBeInTheDocument();
     expect(screen.getByText(/Recheck asks the engine for its model list again/)).toBeInTheDocument();
     expect(calls).toEqual(["/api/engines/claude/readiness"]);
