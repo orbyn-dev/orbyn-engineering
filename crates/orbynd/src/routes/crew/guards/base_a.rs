@@ -1,5 +1,5 @@
 //! Crew guard rows, first group: approvals, engine and capacity settings, flow, oracle,
-//! autopilot, background, tasks, needs-you, backtests and pinned refs.
+//! autopilot, background, tasks, needs-you and pinned refs.
 
 pub(super) static ROWS: &[(&str, &str, &str)] = &[
     (

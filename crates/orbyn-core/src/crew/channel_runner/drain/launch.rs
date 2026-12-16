@@ -276,7 +276,6 @@ impl Core {
                 effort: Some(wanted.effort.clone().unwrap_or_default()),
                 options: delegate_options,
                 skill_profile: bot_cfg.skill_profile.clone(),
-                ..Default::default()
             };
             let before_start = |child: &Thread| -> CoreResult<()> {
                 let needs_mode = child

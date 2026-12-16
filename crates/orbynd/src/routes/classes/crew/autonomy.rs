@@ -1,5 +1,5 @@
 //! Crew autonomy and safety `Person` rows: capacity and oracle settings, approvals,
-//! autopilot, background crews, backtests, escapes, lessons, skill proposals and the guard targets.
+//! autopilot, background crews, escapes, lessons, skill proposals and the guard targets.
 
 pub(super) const PERSON: &[(&str, &str, &str)] = &[
     (

@@ -197,16 +197,15 @@ impl SkillService {
                 Ok(default_selection(&self.catalog()?).into_iter().collect())
             }
             Some(id) => {
-                let mut profile = self
+                let profile = self
                     .store
                     .profile(id)?
                     .ok_or_else(|| CoreError::NotFound("skill profile".into()))?;
-                // Saved profiles may outlive a library refresh. Preserve the user's
-                // ordering and never resurrect a removed name via a local skill.
-                let catalog = self.catalog()?;
-                profile
-                    .skills
-                    .retain(|name| catalog.iter().any(|entry| entry.name == *name));
+                // Saved profiles may outlive a library refresh. Preserve the user's full
+                // selection in order rather than silently dropping a removed name: a required
+                // pin names it as missing, a plain pin pins what resolved, and a load of the
+                // missing name is refused. A limited route never merges a local skill, so a
+                // removed library name can never be resurrected by one.
                 Ok(profile.skills)
             }
         }
