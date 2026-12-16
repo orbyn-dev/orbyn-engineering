@@ -323,8 +323,29 @@ fn set_supervised(f: &Fixture) {
         .unwrap();
 }
 
+/// The longest a test waits for an event before it calls the test hung. This is a hang guard,
+/// not a latency budget: the scripted driver and the store always reach the state a test waits
+/// for, so a busy machine only makes the wait longer. A fixed budget therefore fails correct
+/// code (a 5 s budget for the auto-approve did, under load), and a wait that expires here names
+/// what never arrived and how long it actually waited. Kept below nextest's 120 s terminate-after
+/// so this message, not the runner's timeout, reports a real hang.
+const HANG_GUARD: Duration = Duration::from_secs(90);
+
+/// Awaits a `Notify` that a script raises once its step has happened.
+async fn await_signal(what: &str, signal: &tokio::sync::Notify) {
+    let waiting_since = std::time::Instant::now();
+    assert!(
+        tokio::time::timeout(HANG_GUARD, signal.notified())
+            .await
+            .is_ok(),
+        "{what} did not arrive within {HANG_GUARD:?} (waited {:?}); this wait has no shorter \
+         budget because it waits on an event, not on a latency limit",
+        waiting_since.elapsed()
+    );
+}
+
 async fn until_state(core: &Core, run: &str, wanted: RunState) {
-    poll_until(Duration::from_secs(5), || {
+    poll_until(HANG_GUARD, || {
         (core.store.run(run).unwrap().state == wanted).then_some(())
     })
     .await
@@ -337,7 +358,7 @@ async fn until_state(core: &Core, run: &str, wanted: RunState) {
 }
 
 async fn until_terminal(core: &Core, run: &str) -> RunState {
-    poll_until(Duration::from_secs(15), || {
+    poll_until(HANG_GUARD, || {
         let state = core.store.run(run).unwrap().state;
         state.is_terminal().then_some(state)
     })
@@ -346,7 +367,7 @@ async fn until_terminal(core: &Core, run: &str) -> RunState {
 }
 
 async fn until_pending(core: &Core, thread: &str) -> orbyn_contracts::Approval {
-    poll_until(Duration::from_secs(5), || {
+    poll_until(HANG_GUARD, || {
         core.store.pending_for_thread(thread).unwrap().pop()
     })
     .await
@@ -354,7 +375,7 @@ async fn until_pending(core: &Core, thread: &str) -> orbyn_contracts::Approval {
 }
 
 async fn until_event(core: &Core, thread: &str, matches_event: impl Fn(&AgUiEvent) -> bool) {
-    poll_until(Duration::from_secs(5), || {
+    poll_until(HANG_GUARD, || {
         core.store
             .events_after(thread, 0, 200)
             .unwrap()
@@ -479,11 +500,9 @@ async fn attach_and_run(
 }
 
 async fn wait_idle(core: &Core) {
-    poll_until(Duration::from_secs(5), || {
-        (core.runs.active_count() == 0).then_some(())
-    })
-    .await
-    .expect("runs never became idle");
+    poll_until(HANG_GUARD, || (core.runs.active_count() == 0).then_some(()))
+        .await
+        .expect("runs never became idle");
 }
 
 mod attachments;

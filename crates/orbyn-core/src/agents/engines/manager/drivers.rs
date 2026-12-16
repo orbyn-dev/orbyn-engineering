@@ -14,14 +14,25 @@ use crate::error::{CoreError, Result};
 impl EngineManager {
     fn custom_driver(&self, engine: CustomEngine) -> Result<Arc<dyn EngineDriver>> {
         let id = engine.id.clone();
-        self.custom_driver_for(engine, &id)
+        self.custom_driver_for_with_env(engine, &id, Vec::new())
     }
 
     /// `engine`, launched the way the known engine `base` has to be, if it is one.
     pub(in crate::agents::engines) fn custom_driver_for(
         &self,
+        engine: CustomEngine,
+        base: &str,
+    ) -> Result<Arc<dyn EngineDriver>> {
+        self.custom_driver_for_with_env(engine, base, Vec::new())
+    }
+
+    /// As [`EngineManager::custom_driver_for`], with a named connection's non-secret environment
+    /// and keychain secrets merged into the launched ACP agent's environment.
+    fn custom_driver_for_with_env(
+        &self,
         mut engine: CustomEngine,
         base: &str,
+        extra_env: Vec<(String, String)>,
     ) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
         if known.is_some_and(|known| known.id == "pi") {
@@ -42,6 +53,9 @@ impl EngineManager {
             Some(launch) => (launch.env, launch.secret_auth_method),
             None => (Vec::new(), None),
         };
+        if !extra_env.is_empty() {
+            crate::agents::agent_access::merge_env(&mut launch_env, extra_env);
+        }
         // DeepSeek runs only from Orbyn's bundled runtime. Any stored program,
         // argument list or path override is ignored, and PATH is never consulted;
         // a missing or altered runtime becomes the repair message the driver reports.
@@ -168,15 +182,6 @@ impl EngineManager {
         hub.wrap_acp(inner, agent)
     }
 
-    fn hosted(
-        &self,
-        inner: Arc<dyn EngineDriver>,
-        engine: &CustomEngine,
-        known: Option<&'static KnownEngine>,
-    ) -> Arc<dyn EngineDriver> {
-        self.hosted_with_env(inner, engine, known, Vec::new())
-    }
-
     /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
     /// exists only while the engine host can wrap its family (on by default; `ORBYN_ENGINE_HOST_PI=0`
     /// or `=false` opts out for Pi).
@@ -275,8 +280,10 @@ impl EngineManager {
                 target,
                 args,
             };
-            let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::new(engine.clone()));
-            return Ok(self.hosted(rust, &engine, None));
+            let launch_env = self.instance_launch_env(instance);
+            let rust: Arc<dyn EngineDriver> =
+                Arc::new(AcpDriver::new(engine.clone()).with_launch_env(launch_env.clone()));
+            return Ok(self.hosted_with_env(rust, &engine, None, launch_env));
         }
         let base =
             base.ok_or_else(|| CoreError::NotFound(format!("engine {}", instance.driver)))?;
@@ -304,7 +311,8 @@ impl EngineManager {
         args.extend(instance.launch_args.iter().cloned());
         let target = instance.program.clone().unwrap_or(custom.target);
         let name = instance.name.clone().unwrap_or(custom.name);
-        self.custom_driver_for(
+        let launch_env = self.instance_launch_env(instance);
+        self.custom_driver_for_with_env(
             CustomEngine {
                 id: instance.id.clone(),
                 name,
@@ -313,7 +321,25 @@ impl EngineManager {
                 args,
             },
             &instance.driver,
+            launch_env,
         )
+    }
+
+    /// The environment for a named connection's ACP engine: its non-secret variables and the
+    /// keychain secrets whose persisted binding still matches the connection's current endpoint.
+    fn instance_launch_env(&self, instance: &ProviderInstance) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = instance
+            .environment
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let endpoint = crate::agents::providers::instance_store::declared_endpoint(instance);
+        let secrets =
+            lock(&self.instance_secrets).take_for_spawn_bound(&instance.id, endpoint.as_deref());
+        for (key, secret) in secrets {
+            env.push((key, secret.expose().to_owned()));
+        }
+        env
     }
 
     pub(in crate::agents::engines) fn instances(&self) -> Result<Vec<ProviderInstance>> {

@@ -3,6 +3,7 @@ use super::*;
 mod checks;
 mod queue;
 mod steer;
+mod writer_recovery;
 
 /// A saved specialist or side transcript can be inspected, but messages
 /// must enter through the coordinator. Internal launches have their own actor.

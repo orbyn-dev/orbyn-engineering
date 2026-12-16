@@ -94,6 +94,21 @@ async fn blocking<T: Send + 'static>(
     }
 }
 
+/// Runs a keychain-touching Core call off the async thread. A binding refusal is a `CoreError`
+/// with its own status and code, so no secret text or internal error leaks.
+async fn blocking_core<T: Send + 'static>(
+    work: impl FnOnce() -> orbyn_core::Result<T> + Send + 'static,
+) -> ApiResult<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Ok(result?),
+        Err(_) => Err(ApiFailure::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_failed",
+            "The keychain could not be used. Try again.",
+        )),
+    }
+}
+
 async fn list_secrets(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -110,7 +125,8 @@ async fn save_secret(
     ApiJson(input): ApiJson<SecretValueInput>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    let status = blocking(move || core.save_instance_secret(&id, &key, &input.value)).await?;
+    let status =
+        blocking_core(move || core.save_connection_secret(&id, &key, &input.value)).await?;
     Ok(Json(status))
 }
 
@@ -119,7 +135,7 @@ async fn remove_secret(
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    let status = blocking(move || core.remove_instance_secret(&id, &key)).await?;
+    let status = blocking_core(move || core.remove_connection_secret(&id, &key)).await?;
     Ok(Json(status))
 }
 

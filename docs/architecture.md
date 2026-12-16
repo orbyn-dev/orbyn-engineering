@@ -506,6 +506,87 @@ value; an unmatched or ambiguous label keeps its original and stores no effort, 
 person replaces it before a run instead of it being silently remapped. Default means no
 explicit effort; Off and Minimal are never invented from a legacy label.
 
+After a busy resume, only an explicit choice retries the failed run. The
+local recovery route checks the latest failed run, saved session and event
+sequence again at admission. It uses that run's stored prompt, attachments
+and Crew flag, bypassing message routing. Retrying keeps the saved session.
+Continuing fresh uses the same Orbyn thread with a bounded history handoff
+that omits the rejected pending message and any trailing repeated copies of it.
+The original Codex session is left alone. Cancel dismisses the offer without starting a run.
+
+### Config ownership
+
+Orbyn edits a supported harness profile's own file only where it can do so safely: Codex's
+`$CODEX_HOME/config.toml` (or `~/.codex/config.toml`, TOML, with comments preserved through
+`toml_edit`) and Claude Code's `$CLAUDE_CONFIG_DIR/settings.json` (or
+`~/.claude/settings.json`, strict JSON). Orbyn manages only `model` and
+`model_reasoning_effort` for Codex and `model` for Claude. Every other key, table and
+comment is preserved and never returned by a read, so a secret in the profile cannot leak
+through a view or a preview. `GET /api/engines/{id}/config` reports each managed value's
+effective source (managed policy, Orbyn-only default, active named profile, base profile or
+provider default), the shadowed layers as overrides, how many other fields are preserved,
+the file's content hash as `generation`, and `applies: restart`. An active Codex
+`profile = "name"` overrides base values from `[profiles.<name>]`: an edit goes to the layer
+that currently takes effect, and removal or reset clears both the base and the active
+profile's value. Claude's managed policy settings file, when present at its documented
+platform path, locks the values it sets; an unreadable policy makes locks unknown and
+edits are refused rather than guessed at.
+
+Preview (`POST /api/engines/{id}/config/preview`, Local) validates and diffs without
+writing. A write (`PUT /api/engines/{id}/config`) must present the `generation` it read.
+Orbyn re-reads the file, refuses a changed one with `409 config_conflict` and writes
+nothing (the error detail carries the current generation), validates the edit, writes a
+private sibling temp file, syncs, renames it over the profile, verifies the written bytes,
+and restores the prior version if verification fails. A symbolic-link profile is refused
+rather than replaced. Reset (`POST /api/engines/{id}/config/reset`) removes the managed
+keys from the profile, returning them to Orbyn-only or provider defaults while keeping
+other fields and comments. Orbyn-only defaults live in Orbyn's own preferences
+(`provider_account_defaults`) and are never written into the deliberately edited profile
+file; the config view shows both layers. Unsupported providers are reported as not
+editable: an external provider with its own native configuration reports `reopen_native`
+with a hint so the UI offers to reopen it, and DeepSeek reports `reopen_native: false`
+because its profile is Orbyn-owned by the bundled runtime. Writes and reset are Person,
+local-only routes; reads and preview are Local.
+
+### Connections and credential binding
+
+A provider's named connections are its `provider_instances` records; the provider's
+built-in account is the engine itself. Multiple accounts per provider, rename, disable and
+remove stay on the existing instance preferences and secret routes. On top of those, three
+routes make the endpoint binding explicit. `GET /api/settings/provider-instances/{id}/binding`
+is a Local read of the saved binding and
+credential aliases (env key names and `ANTHROPIC_AUTH_TOKEN` for a Claude router token;
+never values). `POST /api/settings/provider-instances/{id}/test` is a Local probe: one
+empty GET checks the connection's endpoint with no credential, then the shared readiness
+probe checks the runtime, sign-in and model list; it sends no prompt and no credential, so
+it spends no paid model traffic. `PUT /api/settings/provider-instances/{id}/endpoint`
+(Person, local-only) changes the endpoint
+(`base_url` for Claude, `server_url` otherwise; empty returns to the provider default) and
+`POST /api/settings/provider-instances/{id}/rebind` (Person, local-only) binds the saved
+credentials to the current endpoint. An endpoint change, or another credential save, with
+saved credentials is refused with `409 endpoint_binding_required` unless every saved
+credential alias is named explicitly; an unknown alias is `404 credential_not_found` and
+an invalid endpoint is `422 invalid_endpoint`.
+
+The binding (`endpoint`, `host`, `credential_aliases`, `bound_at`) is persisted in the OS
+keychain under its own service (`app.orbyn.engineering.connection-binding`, `.dev` in an
+unsigned build), beside the credentials. It is enforced where a credential is released to a
+spawn: the Claude router token (`ANTHROPIC_AUTH_TOKEN`) on both the plain and SDK-host paths,
+and per-instance keychain secret environment variables. A credential is released only while
+the stored binding matches the connection's current endpoint and names that credential. A
+credential saved before bindings existed has no binding: it is released at the provider's
+default endpoint only, and withheld at a custom endpoint until the person explicitly rebinds
+it. Moving `base_url` or `server_url` with a direct preferences write therefore cannot move a
+saved key to the new endpoint; the old binding stays and the credential is withheld until a
+rebind. Removing the last saved credential clears the binding; saving a credential binds all
+saved aliases to the current endpoint. A named ACP connection's non-secret `environment`
+and keychain secret variables are passed to its engine process. Native Claude and Codex
+instances keep their own login and instance-secret routes and do not receive instance
+environment variables at spawn yet. `server_url` is stored and bound as the declared endpoint
+of non-Claude connections, but OpenCode runs still start `opencode acp` and do not pass an
+external server URL; an endpoint written only inside environment variables is not detected
+as an endpoint change.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing
@@ -2949,7 +3030,7 @@ and subscribes topics with plain POSTs. The old routes stay.
   subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
-- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
+- Topics: `environment`, `shell`, `shell-auxiliary`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
   `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
   `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `crew-channel:` sends, first and on each
   change, `{kind: "snapshot"|"update", event}` with the same `ThreadChannelEvent` the separate
@@ -3948,7 +4029,10 @@ checks and ordinary local-web Origin checks remain in force.
 
 The window stays on bundled product/startup documents and the running service.
 Other `http`, `https` and `mailto` links go to the system browser. Other schemes are
-refused, so pages cannot start arbitrary registered programs.
+refused, so pages cannot start arbitrary registered programs. When the system opener
+returns an error for a permitted link, the shell shows a fixed native error dialog parented
+to the originating window without depending on the service. It does not expose the URL or
+the OS error. If that window has already closed, no other window receives the error.
 
 `orbyn://` links come from outside the app, so they only move a window, and only to a
 place spelled as a route: `thread/<id>`, `new[/<project>]`, `settings[/<section>]`,
@@ -3973,7 +4057,9 @@ nothing. The service drops anything that isn't a short `http` or `https` URL, an
 at most eight waiting links. It opens a link only when `open_web_links_in_app` is on, which
 is off by default, and only in a preview tab of the live thread in a trusted project that
 changed last. The audit actor for that tab is `desktop_link`. The window is then told to
-show that tab. A refusal, such as no trusted thread or the setting being off, reaches the
+show that tab. A pending preview intent waits for a main window even if an auxiliary
+preview or launcher window subscribes first. A client connected to an older service that has no auxiliary stream falls
+back to the original shell stream, with that service's original first-subscriber delivery. A refusal, such as no trusted thread or the setting being off, reaches the
 window as a toast. A web link is never handed back to the system browser, because when
 this app is the default that would return it here.
 Windows declares no web links: a default browser there needs registered capabilities
@@ -5164,6 +5250,7 @@ every method, path and which routes need a credential.
 | `GET /api/storage/cleanup/preview` | `CleanupPreview`: counts and bytes per kind that a run now would remove, and what it would hold back (uncommitted or shared worktrees). Changes and records nothing |
 | `GET /api/shell` | `ShellStatus` |
 | `GET /api/shell/events` | SSE `ShellEvent`, with events held for the first window |
+| `GET /api/shell/aux-events` | SSE `ShellEvent` for an auxiliary window; held preview intents wait for a main window |
 | `POST /api/shell/actions` | `ShellRequest` (`202`, `422` with no shell) |
 | `GET /api/updates`, `POST /api/updates/check` | `UpdateStatus`; a check only reads |
 | `GET /api/updates/events` | SSE `UpdateStatus` on each change |

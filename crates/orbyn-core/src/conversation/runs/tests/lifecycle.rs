@@ -273,9 +273,7 @@ async fn accepted_cancel_before_driver_start_finishes_wins_over_its_failure() {
         )
         .unwrap();
     let run = f.core.runs.admit(&f.thread, "go", "tester").unwrap();
-    tokio::time::timeout(Duration::from_secs(5), entered.notified())
-        .await
-        .unwrap();
+    await_signal("the driver's start_run to be entered", &entered).await;
     assert_eq!(f.core.store.run(&run.id).unwrap().state, RunState::Starting);
     f.core.runs.cancel(&run.id).unwrap();
     release.notify_one();

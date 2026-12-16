@@ -189,6 +189,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
     ("PUT", "/api/engines/antigravity/config"),
+    ("PUT", "/api/engines/{id}/config"),
+    ("POST", "/api/engines/{id}/config/reset"),
     ("POST", "/api/engines/antigravity/auth/start"),
     ("POST", "/api/engines/antigravity/auth/submit"),
     ("POST", "/api/engines/antigravity/auth/cancel"),
@@ -228,6 +230,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/settings/engine-credentials/{engine}/retry"),
     ("DELETE", "/api/settings/engine-credentials/{engine}/key"),
     ("PUT", "/api/settings/provider-instances/{id}/secrets/{key}"),
+    ("PUT", "/api/settings/provider-instances/{id}/endpoint"),
+    ("POST", "/api/settings/provider-instances/{id}/rebind"),
     (
         "DELETE",
         "/api/settings/provider-instances/{id}/secrets/{key}",

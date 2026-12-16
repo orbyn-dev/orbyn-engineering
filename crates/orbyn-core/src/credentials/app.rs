@@ -40,6 +40,10 @@ impl Core {
     #[cfg(feature = "test-support")]
     pub fn with_credentials(mut self, credentials: Credentials) -> Self {
         self.engines.set_credentials(credentials.clone());
+        self.engines.set_instance_secrets(InstanceSecrets::new(
+            credentials.backend().clone(),
+            super::default_instance_env_service(),
+        ));
         self.antigravity.set_credentials(credentials.clone());
         self.credentials = credentials;
         self
@@ -287,11 +291,14 @@ impl Core {
         self.credentials.claude_router_token_remove(instance_id)
     }
 
-    /// Reads the Claude router auth token for child spawn (`ANTHROPIC_AUTH_TOKEN`).
-    pub fn claude_router_token_for_spawn(
+    /// Reads the Claude router auth token for child spawn (`ANTHROPIC_AUTH_TOKEN`) only when
+    /// its persisted endpoint binding matches `endpoint`.
+    pub fn claude_router_token_for_spawn_bound(
         &self,
         instance_id: &str,
+        endpoint: Option<&str>,
     ) -> Result<Option<SpawnSecret>, CredentialError> {
-        self.credentials.claude_router_token_for_spawn(instance_id)
+        self.credentials
+            .claude_router_token_for_spawn_bound(instance_id, endpoint)
     }
 }

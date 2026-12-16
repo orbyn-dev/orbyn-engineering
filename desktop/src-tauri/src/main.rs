@@ -34,7 +34,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -353,17 +353,11 @@ fn open_preview_window(app: &AppHandle, thread_id: &str, tab_id: &str) -> Result
         window.unminimize().map_err(|error| error.to_string())?;
         return window.set_focus().map_err(|error| error.to_string());
     }
-    let navigating = app.clone();
-    let opening = app.clone();
-    WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(target))
+    let builder = WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(target))
         .title("Preview")
         .inner_size(1000.0, 720.0)
-        .min_inner_size(320.0, 240.0)
-        .on_navigation(move |url| links::on_navigation(&navigating, url))
-        .on_new_window(move |url, _| {
-            links::open_outside(&opening, &url);
-            NewWindowResponse::Deny
-        })
+        .min_inner_size(320.0, 240.0);
+    links::route_links(builder, app, &label)
         .build()
         .map_err(|error| error.to_string())?;
     Ok(())
@@ -424,15 +418,9 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         .ok_or(tauri::Error::WindowNotFound)?
         .clone();
     config.url = tauri::WebviewUrl::External(desktop_origin::startup());
-    let navigating = app.clone();
-    let opening = app.clone();
     let builder = WebviewWindowBuilder::from_config(app, &config)?
-        .on_page_load(window_actions::quit::page_load)
-        .on_navigation(move |url| links::on_navigation(&navigating, url))
-        .on_new_window(move |url, _| {
-            links::open_outside(&opening, &url);
-            NewWindowResponse::Deny
-        });
+        .on_page_load(window_actions::quit::page_load);
+    let builder = links::route_links(builder, app, &config.label);
     // One title bar: the web bar, with the native title bar merged into it and the traffic lights over it.
     #[cfg(target_os = "macos")]
     let builder = match chrome::frame_for(std::env::consts::OS) {

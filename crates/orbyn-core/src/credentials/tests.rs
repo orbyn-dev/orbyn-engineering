@@ -439,7 +439,7 @@ fn claude_router_token_roundtrip_and_validation() {
     assert_eq!(creds.claude_router_token_saved("claude-work"), Ok(false));
     assert!(
         creds
-            .claude_router_token_for_spawn("claude-work")
+            .claude_router_token_for_spawn_bound("claude-work", Some("https://router.example.com"))
             .unwrap()
             .is_none()
     );
@@ -463,8 +463,23 @@ fn claude_router_token_roundtrip_and_validation() {
     assert_eq!(creds.claude_router_token_saved("claude-work"), Ok(true));
     assert_eq!(creds.claude_router_token_saved("claude-other"), Ok(false));
 
+    // A saved token is withheld until its endpoint is bound, and for any other endpoint.
+    assert!(
+        creds
+            .claude_router_token_for_spawn_bound("claude-work", Some("https://router.example.com"))
+            .unwrap()
+            .is_none()
+    );
+    let bindings = creds.connection_bindings();
+    bindings
+        .set(
+            "claude-work",
+            Some("https://router.example.com"),
+            &[crate::credentials::ROUTER_TOKEN_ALIAS.to_owned()],
+        )
+        .unwrap();
     let secret = creds
-        .claude_router_token_for_spawn("claude-work")
+        .claude_router_token_for_spawn_bound("claude-work", Some("https://router.example.com/"))
         .unwrap()
         .expect("saved secret");
     assert_eq!(secret.env, "ANTHROPIC_AUTH_TOKEN");
@@ -473,12 +488,19 @@ fn claude_router_token_roundtrip_and_validation() {
         !format!("{secret:?}").contains("sk-router-secret"),
         "SpawnSecret Debug must never leak the token"
     );
+    assert!(
+        creds
+            .claude_router_token_for_spawn_bound("claude-work", Some("https://other.example.com"))
+            .unwrap()
+            .is_none(),
+        "the token is never released to a changed endpoint"
+    );
 
     creds.claude_router_token_remove("claude-work").unwrap();
     assert_eq!(creds.claude_router_token_saved("claude-work"), Ok(false));
     assert!(
         creds
-            .claude_router_token_for_spawn("claude-work")
+            .claude_router_token_for_spawn_bound("claude-work", Some("https://router.example.com"))
             .unwrap()
             .is_none()
     );

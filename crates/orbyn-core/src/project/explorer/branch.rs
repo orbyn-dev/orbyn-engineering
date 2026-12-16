@@ -161,7 +161,7 @@ impl Core {
         self: &Arc<Self>,
         pairs: &[(String, String)],
     ) -> Result<Follow<T>> {
-        let watch = self.shell.watch();
+        let watch = self.shell.watch_observer();
         let pairs: Vec<(String, String)> = pairs
             .iter()
             .collect::<BTreeSet<_>>()

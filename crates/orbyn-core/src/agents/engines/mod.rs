@@ -100,6 +100,8 @@ impl Default for EngineConfig {
 pub struct EngineManager {
     store: Arc<Store>,
     credentials: Mutex<crate::credentials::Credentials>,
+    /// Per-instance keychain secrets, released to a spawn only while their endpoint binding matches.
+    instance_secrets: Mutex<crate::credentials::InstanceSecrets>,
     terminals: Arc<TerminalManager>,
     http: reqwest::Client,
     config: EngineConfig,
@@ -217,6 +219,9 @@ impl EngineManager {
             credentials: Mutex::new(crate::credentials::Credentials::system(
                 crate::credentials::default_service(),
             )),
+            instance_secrets: Mutex::new(crate::credentials::InstanceSecrets::system(
+                crate::credentials::default_instance_env_service(),
+            )),
             terminals,
             http,
             config,
@@ -256,6 +261,20 @@ impl EngineManager {
     #[cfg(feature = "test-support")]
     pub(crate) fn set_credentials(&self, credentials: crate::credentials::Credentials) {
         *lock(&self.credentials) = credentials;
+    }
+
+    /// Uses the same keychain backend and instance-secret service as the Core's credential store.
+    pub(crate) fn with_instance_secrets(
+        self,
+        secrets: crate::credentials::InstanceSecrets,
+    ) -> Self {
+        *lock(&self.instance_secrets) = secrets;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn set_instance_secrets(&self, secrets: crate::credentials::InstanceSecrets) {
+        *lock(&self.instance_secrets) = secrets;
     }
 
     pub(crate) fn credentials(&self) -> crate::credentials::Credentials {

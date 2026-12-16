@@ -177,6 +177,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "removes a Claude router auth token from the person's keychain",
     ),
     (
+        "PUT",
+        "/api/engines/{id}/config",
+        "edits the person's provider configuration file",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/config/reset",
+        "removes the person's provider profile overrides",
+    ),
+    (
         "POST",
         "/api/engines/{id}/mcp/{server}/auth/start",
         "starts an MCP server OAuth sign-in flow for the person",
@@ -225,5 +235,15 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/engines/{id}/codex-auth/install-managed",
         "downloads and activates the pinned managed Codex runtime",
+    ),
+    (
+        "PUT",
+        "/api/settings/provider-instances/{id}/endpoint",
+        "changes a provider connection's endpoint and binds its saved credentials to it",
+    ),
+    (
+        "POST",
+        "/api/settings/provider-instances/{id}/rebind",
+        "binds a provider connection's saved credentials to its current endpoint",
     ),
 ];

@@ -173,7 +173,11 @@ impl Core {
                 http.clone(),
                 engine_config,
             )
-            .with_credentials(credentials.clone()),
+            .with_credentials(credentials.clone())
+            .with_instance_secrets(crate::credentials::InstanceSecrets::new(
+                credentials.backend().clone(),
+                crate::credentials::default_instance_env_service(),
+            )),
         );
         let workspace = Arc::new(Workspace::new(
             store.clone(),

@@ -6,7 +6,7 @@ use serde_json::json;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::{InvokeBody, Request};
-use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Rect, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -352,11 +352,9 @@ fn build_overlay_window(
     width: f64,
     height: f64,
 ) -> tauri::Result<WebviewWindow> {
-    let navigating = app.clone();
-    let opening = app.clone();
     let theme = crate::main_window(app).and_then(|window| window.theme().ok());
     let bg = overlay_background_color(theme);
-    WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(target))
+    let builder = WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(target))
         .title(title)
         .inner_size(width, height)
         .resizable(false)
@@ -365,13 +363,8 @@ fn build_overlay_window(
         .background_color(bg)
         .always_on_top(true)
         .skip_taskbar(true)
-        .visible(false)
-        .on_navigation(move |url| crate::links::on_navigation(&navigating, url))
-        .on_new_window(move |url, _| {
-            crate::links::open_outside(&opening, &url);
-            NewWindowResponse::Deny
-        })
-        .build()
+        .visible(false);
+    crate::links::route_links(builder, app, label).build()
 }
 
 /// Logical-pixel bounding rectangle used for tray/monitor placement calculations.
