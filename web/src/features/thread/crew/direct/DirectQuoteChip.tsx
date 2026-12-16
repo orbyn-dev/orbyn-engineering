@@ -4,7 +4,7 @@ import type { DirectQuote } from "./directStore";
 
 export function DirectQuoteChip({ quote, onRemove }: { quote: DirectQuote; onRemove: () => void }) {
   return (
-    <div className="quote-chip crew-direct-quote" role="group" aria-label={"Quoted reply from " + quote.authorName}>
+    <div className="quote-chip" role="group" aria-label={"Quoted reply from " + quote.authorName}>
       <div>
         <b>{quoteChipHeader(quote)}</b>
         <small>{quoteChipExcerpt(quote)}</small>
