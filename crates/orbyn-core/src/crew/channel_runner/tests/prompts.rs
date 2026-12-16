@@ -412,3 +412,88 @@ fn bot_effort_wire_maps_all_six_variants() {
     assert_eq!(bot_effort_wire(BotEffort::ExtraHigh), Some("xhigh"));
     assert_eq!(bot_effort_wire(BotEffort::Max), Some("max"));
 }
+
+#[tokio::test]
+async fn chief_of_staff_context_includes_computer_use_ladder_only_when_enabled() {
+    use orbyn_contracts::{ComputerMode, ComputerUseConfig};
+
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let profile = test_profile(&project.id, test_bot(BotEffort::Medium));
+    core.crew_save_project_profile(&project.id, profile)
+        .await
+        .unwrap();
+
+    let off_ctx = core.chief_of_staff_context(&thread).unwrap();
+    assert!(!off_ctx.contains("<computer_use>"), "{off_ctx}");
+
+    core.store
+        .save_computer_use_config(&ComputerUseConfig {
+            enabled: true,
+            mode: ComputerMode::GuideOnly,
+            pointer_pause: true,
+            double_esc_abort: true,
+        })
+        .unwrap();
+    let guide_ctx = core.chief_of_staff_context(&thread).unwrap();
+    assert!(guide_ctx.contains("<computer_use>"), "{guide_ctx}");
+    assert!(guide_ctx.contains("Guide-only"), "{guide_ctx}");
+    assert!(
+        guide_ctx.contains("Priority 1 — Code, files, Git, tests, APIs:"),
+        "{guide_ctx}"
+    );
+    assert!(
+        guide_ctx.contains("Priority 2 — Localhost & web checks:"),
+        "{guide_ctx}"
+    );
+    assert!(
+        guide_ctx.contains("Priority 3 — Native GUI apps & visual guidance:"),
+        "{guide_ctx}"
+    );
+    assert!(guide_ctx.contains("</computer_use>"), "{guide_ctx}");
+
+    core.store
+        .save_computer_use_config(&ComputerUseConfig {
+            enabled: true,
+            mode: ComputerMode::Controlled,
+            pointer_pause: true,
+            double_esc_abort: true,
+        })
+        .unwrap();
+    let controlled_ctx = core.chief_of_staff_context(&thread).unwrap();
+    assert!(
+        controlled_ctx.contains("<computer_use>"),
+        "{controlled_ctx}"
+    );
+    assert!(controlled_ctx.contains("Controlled"), "{controlled_ctx}");
+    assert!(controlled_ctx.contains("Priority 1"), "{controlled_ctx}");
+    assert!(controlled_ctx.contains("Priority 2"), "{controlled_ctx}");
+    assert!(controlled_ctx.contains("Priority 3"), "{controlled_ctx}");
+
+    core.runs.shutdown().await;
+}

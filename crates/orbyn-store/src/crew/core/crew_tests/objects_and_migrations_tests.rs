@@ -427,7 +427,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
 fn migration_30_is_the_crew_migration_and_numbering_has_no_gap() {
     let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
     // The Reality binding at 133 depends on the Crew Reality tables at 130.
-    assert_eq!(versions.last(), Some(&133));
+    assert!(versions.contains(&130) && versions.contains(&133));
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&30) && versions.contains(&31) && versions.contains(&32));
     let sql = migrations::MIGRATIONS

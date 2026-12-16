@@ -1,0 +1,113 @@
+//! Plugin catalog, Computer Use configuration/grants/history, and Streaming Voice endpoints.
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Path, Query, State};
+use axum::response::IntoResponse;
+use axum::routing::{delete, get, put};
+use orbyn_contracts::{
+    ComputerUseConfig, PluginToggleRequest, UpsertAppConsentGrantRequest, VoiceConfig,
+};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::http::{ApiJson, ApiResult, AppState};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/plugins", get(overview))
+        .route("/api/plugins/{id}", put(toggle_plugin))
+        .route(
+            "/api/computer/config",
+            get(computer_config).put(set_computer_config),
+        )
+        .route("/api/computer/permissions", get(computer_permissions))
+        .route(
+            "/api/computer/grants",
+            get(list_computer_grants).put(upsert_computer_grant),
+        )
+        .route(
+            "/api/computer/grants/{app_id}",
+            delete(delete_computer_grant),
+        )
+        .route("/api/computer/history", get(computer_history))
+        .route("/api/voice/config", get(voice_config).put(set_voice_config))
+        .route("/api/voice/status", get(voice_status))
+}
+
+async fn overview(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.plugins_overview()?))
+}
+
+async fn toggle_plugin(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<PluginToggleRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.toggle_plugin(&id, body)?))
+}
+
+async fn computer_config(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.computer_use_config()?))
+}
+
+async fn set_computer_config(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<ComputerUseConfig>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.set_computer_use_config(body)?))
+}
+
+async fn computer_permissions(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.core.computer_permissions())
+}
+
+async fn list_computer_grants(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.list_computer_grants()?))
+}
+
+async fn upsert_computer_grant(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<UpsertAppConsentGrantRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.upsert_computer_grant(body)?))
+}
+
+async fn delete_computer_grant(
+    State(state): State<AppState>,
+    Path(app_id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let deleted = state.core.delete_computer_grant(&app_id)?;
+    Ok(Json(json!({ "deleted": deleted })))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    thread_id: Option<String>,
+    limit: Option<u32>,
+}
+
+async fn computer_history(
+    State(state): State<AppState>,
+    Query(query): Query<HistoryQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.list_computer_history(
+        query.thread_id.as_deref(),
+        query.limit.unwrap_or(100),
+    )?))
+}
+
+async fn voice_config(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.voice_config()?))
+}
+
+async fn set_voice_config(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<VoiceConfig>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.set_voice_config(body)?))
+}
+
+async fn voice_status(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.voice_status()?))
+}

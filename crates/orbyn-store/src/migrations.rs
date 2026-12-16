@@ -141,6 +141,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     // 128–131 are Next-Gen's; 132–133 are Counterexamples' (`db::migrate` repairs a legacy 128 row).
     (132, sql!("crew_planning/crew_counterexamples.sql")),
     (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
+    (134, sql!("core/plugins_and_computer_grants.sql")),
 ];
 
 // Keep the latest twenty redacted install, update and removal results per engine.
@@ -239,9 +240,8 @@ ALTER TABLE runs ADD COLUMN queued_message_id TEXT;
 CREATE INDEX runs_by_queued_message ON runs(queued_message_id);
 "#;
 
-// Removing a project keeps its threads, archived. The project row stays as a hidden
-// tombstone so the restrictive thread FK holds, and each thread keeps the name its
-// project had.
+// Removing a project keeps its threads archived: the project stays as a hidden tombstone
+// so the restrictive thread FK holds, and each thread keeps its project name.
 const PROJECT_REMOVAL_KEEPS_THREADS: &str = r#"
 ALTER TABLE projects ADD COLUMN removed_at TEXT;
 ALTER TABLE threads ADD COLUMN removed_project_name TEXT;
