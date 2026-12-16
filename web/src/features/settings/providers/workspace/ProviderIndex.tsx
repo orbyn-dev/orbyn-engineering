@@ -152,10 +152,13 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
   onOpen(id: string, options?: ProviderOpenOptions): void;
   onRecheckProvider(id: string): Promise<void>;
 }) {
-  const { record, checking } = useReadiness(engine, epoch);
+  const { record, checking, error } = useReadiness(engine, epoch);
   const [seen, setSeen] = useState<ReadinessStep | null>(null);
   const [rechecking, setRechecking] = useState(false);
+  const [recheckFailure, setRecheckFailure] = useState<string | null>(null);
   const setup = setupFailure(record, engine, isCustomAdapter(engine));
+  // A failed Recheck keeps the last record visible but is never silent: the card names the failure and offers Recheck again.
+  const failure = recheckFailure ?? error;
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const synced = useRef<string | null>(null);
   useEffect(() => { if (setup && setup.step !== seen) setSeen(setup.step); }, [setup, seen]);
@@ -169,8 +172,22 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
   }, [setup, seen, record, refreshEngines]);
   const recheck = async () => {
     setRechecking(true);
-    try { await onRecheckProvider(engine.id); } finally { setRechecking(false); }
+    setRecheckFailure(null);
+    try {
+      await onRecheckProvider(engine.id);
+    } catch (cause) {
+      setRecheckFailure(cause instanceof Error && cause.message ? cause.message : "Couldn't recheck this provider.");
+    } finally {
+      setRechecking(false);
+    }
   };
+  // A manual Recheck is never disabled by another probe in flight: clicking it starts a fresh probe that supersedes the old one.
+  const checkingNote = checking && !rechecking ? <span className="pw-muted" role="status">Checking…</span> : null;
+  const failureNote = failure ? (
+    <Callout title={`Couldn’t recheck ${engine.name}`} tone="alert" role="alert">
+      <p>{failure} Showing the last known record; nothing was installed or changed. Try Recheck again.</p>
+    </Callout>
+  ) : null;
   if (setup && record) {
     const stage = stageOf(record, setup.step);
     const detail = (stage?.detail ?? (stage?.status === "unknown" ? "not verified" : "not ready")).replace(/\.+$/, "");
@@ -189,7 +206,9 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
           Another window may finish setting up {engine.name}. {STEP_LABELS[setup.step]} is failing: {detail}. {fix}; your unsent
           draft is kept and no second installation is started.
         </p>
+        {failureNote}
         <div className="pw-controls">
+          {checkingNote}
           {setup.action === "sign_in" ? (
             <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Connections", signIn: true })}>Sign in</NativeButton>
           ) : null}
@@ -199,7 +218,7 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
           {setup.action === "repair" ? (
             <NativeButton size="sm" variant="primary" onClick={() => onOpen(engine.id, { tab: "Runtime", dialog: "repair" })}>Repair Orbyn</NativeButton>
           ) : null}
-          <NativeButton size="sm" busy={rechecking || checking} onClick={() => void recheck()}>Recheck</NativeButton>
+          <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
         </div>
       </section>
     );
@@ -217,8 +236,10 @@ function SetupWatcher({ engine, epoch, onOpen, onRecheckProvider }: {
         existing provider actions are enabled; open or use {engine.name} from the list. Your unsent draft is kept and no second
         installation is started.
       </p>
+      {failureNote}
       <div className="pw-controls">
-        <NativeButton size="sm" busy={rechecking || checking} onClick={() => void recheck()}>Recheck</NativeButton>
+        {checkingNote}
+        <NativeButton size="sm" busy={rechecking} onClick={() => void recheck()}>Recheck</NativeButton>
       </div>
     </section>
   );
@@ -252,6 +273,8 @@ function InstalledNotUsable({ engines, onOpen, onOpenStates, epoch }: {
   const candidate = candidates.find((engine) => priorityFamilyOf(engine) || isCustomAdapter(engine)) ?? null;
   const { record } = useReadiness(candidate, epoch);
   const instances = candidate ? instancesOf(engines, familyOf(candidate)) : [];
+  // The setup card owns recovery while install/executable/sign-in fails; the callout must not offer an enabled Open the rows wait on.
+  const setup = setupFailure(record, candidate, candidate ? isCustomAdapter(candidate) : false);
   if (!candidate || !record) {
     return (
       <Callout
@@ -275,7 +298,7 @@ function InstalledNotUsable({ engines, onOpen, onOpenStates, epoch }: {
       title="Installed is not usable"
       tone="warn"
       actions={<>
-        <NativeButton size="sm" variant="primary" onClick={() => onOpen(candidate.id)}>Open {candidate.name}</NativeButton>
+        <NativeButton size="sm" variant="primary" disabled={setup !== null} onClick={() => onOpen(candidate.id)}>Open {candidate.name}</NativeButton>
         <NativeButton size="sm" onClick={onOpenStates}>Readiness states</NativeButton>
       </>}
     >

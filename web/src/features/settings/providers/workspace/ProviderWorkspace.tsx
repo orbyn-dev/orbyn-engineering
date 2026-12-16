@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus } from "../../../../api/types";
 import type { ProviderList } from "../../../../generated/ProviderList";
+import { refreshEngineReadiness } from "../../../../product/engines/readiness";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { NativeButton } from "../../../../ui/native";
 import { ProviderIndex } from "./ProviderIndex";
@@ -390,10 +391,11 @@ export function ProviderWorkspace({
     await onReloadCatalog();
   };
 
-  // One provider's Recheck: read engines again, then refresh the shared readiness records (no catalog or preference writes).
-  const recheckProvider = async () => {
+  // One provider's Recheck: read engines again, then ask for a fresh readiness probe for that provider only. Every mounted
+  // reader of its shared record updates; other providers are not probed and no catalog or preference is written.
+  const recheckProvider = async (id: string) => {
     await useWorkspace.getState().refreshEngines();
-    setEpoch((value) => value + 1);
+    await refreshEngineReadiness(id);
   };
 
   const currentTab = (next: ProviderTab) => {
