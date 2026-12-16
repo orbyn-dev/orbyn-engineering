@@ -49,7 +49,7 @@ impl Store {
         let conn = self.reader();
         let mut rows = conn.prepare(
             "SELECT record FROM crew_counterexample_comparisons WHERE project_id=?1
-             ORDER BY created_at DESC, id DESC LIMIT ?2",
+             ORDER BY rowid DESC LIMIT ?2",
         )?;
         let mut out = vec![];
         for record in rows.query_map(params![project, MAX_COMPARISONS], |row| {
@@ -85,6 +85,29 @@ impl Store {
             if count >= MAX_COMPARISONS {
                 return Err(CoreError::Invalid(
                     "Delete an older Counterexamples comparison before adding another.".into(),
+                ));
+            }
+            // One experiment per project: no second live comparison and no live run at once.
+            let live: i64 = tx.query_row(
+                "SELECT count(*) FROM crew_counterexample_comparisons
+                 WHERE project_id=?1 AND json_extract(record, '$.state') = 'running'",
+                [project],
+                |row| row.get(0),
+            )?;
+            if live > 0 {
+                return Err(CoreError::Invalid(
+                    "Finish the running comparison before starting another.".into(),
+                ));
+            }
+            let live_runs: i64 = tx.query_row(
+                "SELECT count(*) FROM crew_counterexample_runs
+                 WHERE project_id=?1 AND json_extract(record, '$.status') IN ('proposed', 'running')",
+                [project],
+                |row| row.get(0),
+            )?;
+            if live_runs > 0 {
+                return Err(CoreError::Invalid(
+                    "Finish or cancel the running Counterexample before starting a comparison.".into(),
                 ));
             }
             tx.execute(

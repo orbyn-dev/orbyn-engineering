@@ -22,8 +22,8 @@ in the engineering workspace. This document is the product contract once impleme
 - **Routes repair**: one repair owner and a different independent verifier; repeated failed repair
   attempts stop and escalate to the person.
 - **Presents decisions**: when two valid implementations differ observably, a paired replay and an
-  accessible text explanation let the person choose one, accept both, defer or dismiss. A choice
-  becomes a person-owned decision rule and a reusable scenario; defer or dismiss binds nothing.
+  accessible text explanation let the person choose one, accept both, defer or dismiss. Choosing
+  fix 1 or fix 2 becomes a person-owned decision rule; defer, dismiss and accept both bind nothing.
 
 ## Layers
 
@@ -46,15 +46,17 @@ selector, script, executable skill or model instruction:
   Each fixture has a digest the runner must report.
 - `items`: 2 to 4 synthetic items `{ key, label, title }`; keys are lower-case letters, digits, `-`
   or `_`; labels and titles are short display lines without control characters or secrets.
-- `rule`: `identity` (the selected row must match the visible detail heading, body and enabled
-  action targets on every frame) or `completion` (the requested item becomes visible; a loading
-  frame passes only when it shows no mismatched content).
+- `rule`: `identity` (the visible detail heading, visible body and enabled action targets must
+  agree on every frame, and the selected row must match the shown detail outside a loading
+  transition) or `completion` (the same frame checks, with the requested item visible at
+  completion). A loading frame passes only when it shows no mismatched content: a blank panel, or
+  the previous item clearly labelled with its own heading and no enabled actions.
 - `steps`: 1 to 8 allowlisted steps: open the surface, select an item, wait for an item. The first
   step opens the surface. `identity` needs two different selections; `completion` needs a
   selection and a wait for that item.
 - `cache`: `cold` or `warm`.
-- `source`: where it came from: an explicit correction (thread and optional selected message), an
-  accepted decision, or a manual person write.
+- `source`: where it came from: an explicit correction (a thread and the person's selected
+  message in it), an accepted decision, or a manual person write.
 
 Validation rejects hostile shapes: unknown fixtures, too many items or steps, unknown items,
 control characters, secrets and credentials. A selector-looking title is harmless text; the runner
@@ -63,7 +65,7 @@ never interprets scenario text as an instruction.
 Each scenario version has a canonical digest over format, fixture version and digest, title and
 spec. A revision appends version `n + 1` and marks version `n` superseded in one transaction;
 evidence binds the exact version and digest. A scenario names at most one source; a correction
-must name a thread in the project and a message that belongs to that thread. A manual write is
+must name a thread in the project and a person message that belongs to that thread. A manual write is
 active at once; a correction-derived proposal is created as a draft and stays provisional until a
 person accepts it. Scenarios become binding project policy only through the person-owned decision
 route; a scenario never promotes itself.
@@ -162,8 +164,9 @@ seeded into a user's app.
 - A finding is created only for a failing run. Its identity is the scenario version and digest, not
   a run: rerunning the same scenario version while a finding is open, assigned, verifying or
   escalated updates nothing and preserves its repair attempts; a new failure after the finding was
-  verified or dismissed starts a new finding. The base version's failure is labelled pre-existing
-  when four-version evidence is available, not attributed to a bot.
+  verified or dismissed starts a new finding. On the comparison path a repeatable base failure is
+  classified `preExisting`, not attributed to a bot; a finding from a single run is not re-labelled
+  pre-existing yet.
 
 ## Findings and repair
 
@@ -176,8 +179,9 @@ seeded into a user's app.
 - Not wired yet: an explicit unseen-variation verification run, an acting-verifier identity on the
   verification record, and an assignment digest. The Person routes remain the only writers.
 - Only a person can dismiss a finding or retire a scenario. Dismissal creates no policy.
-- Evidence is redacted by default; raw captures are not retained unless explicitly kept. Deleting
-  a linked source invalidates dependent evidence and yields `needs replay`, never a stale pass.
+- Evidence is redacted by default; raw captures are not retained unless explicitly kept.
+  Invalidating findings when a linked decision or source is deleted (and marking them
+  `needs replay`) is not wired yet; deletion routes for scenarios/runs/findings do not exist.
 - A finding in a Chief thread is delivered as a persisted `crew.counterexample_finding` timeline
   event plus a plain fallback message; reopening or compacting the thread redraws the same card
   from the Local finding and run reads. The card hydrates the scenario version the finding
@@ -220,7 +224,11 @@ pair is relevant, no comparison is created.
   repeatable combined-only failure supports this claim on the compared schedule) or
   `inconclusive`.
 - **When the person is asked.** Only when both candidate fixes pass the rule on the same
-  schedule and their recorded visible states differ observably. One fix failing is resolved by
+  schedule, both fresh-repeat sets agree with that pass, and their recorded visible states differ
+  observably. A fix whose repeats contradict its first pass is not a valid choice: the comparison
+  stays inconclusive with no question and no rule. Question traces are bounded to 128 visible
+  states; a longer trace makes the comparison inconclusive instead of persisting an unbounded
+  question. One fix failing is resolved by
   policy; both failing is `neitherValid`; identical traces are `noObservableDifference`. The
   question carries both recorded traces and the first observable difference; the card renders
   those frames and the description derived from them.
@@ -311,8 +319,8 @@ pair is relevant, no comparison is created.
   and identifies the comparison through `source_ref_id`, its setting key and its rationale;
   dedicated `counterexample_comparison` values need a migration that rebuilds those CHECK
   constraints and are a follow-up.
-- Early fixtures cover Reviews and Issues identity while switching, driven by a real browser
-  against a real local service and a stand-in forge. The calibration fixture
+- The browser runner observes the Reviews identity fixture against a real local service and a
+  stand-in forge; Issues identity is a contract-level fixture only. The calibration fixture
   (`reviews.switch-identity-fixture.v1`) instead serves the hand-authored broken Reviews page
   through the browser runner to demonstrate discovery and presentation end to end; it is
   code-owned test scaffolding, not the production app. No generic screen recording is used.
@@ -333,4 +341,8 @@ pair is relevant, no comparison is created.
   is saved only by choosing a fix in an accepted comparison, and accept-both records no rule.
   Finding creation, run settlement and the four thread-event writes are separate transactions (a
   crash between them can leave a failed run without its card); scenario-run, finding and
-  comparison lists are bounded with no cleanup route yet.
+  comparison lists are bounded with no cleanup route yet. The composer lists scenarios, runs and
+  findings but not comparisons; a comparison without a bound thread is not visible in the UI
+  (the project view returns comparisons). The comparison stale check runs before the answer
+  transaction; a retirement or revision landing between the check and the commit is not
+  re-detected inside that transaction.

@@ -285,7 +285,7 @@ impl Store {
         let conn = self.reader();
         let mut rows = conn.prepare(
             "SELECT record FROM crew_counterexample_runs WHERE project_id=?1
-             ORDER BY created_at DESC, id DESC LIMIT ?2",
+             ORDER BY rowid DESC LIMIT ?2",
         )?;
         let mut out = vec![];
         for record in rows.query_map(params![project, MAX_RUNS], |row| row.get::<_, String>(0))? {
@@ -322,6 +322,18 @@ impl Store {
             if live > 0 {
                 return Err(CoreError::Invalid(
                     "Finish or cancel the running Counterexample before starting another.".into(),
+                ));
+            }
+            // One experiment per project: a live comparison also blocks a new run.
+            let live_comparisons: i64 = tx.query_row(
+                "SELECT count(*) FROM crew_counterexample_comparisons
+                 WHERE project_id=?1 AND json_extract(record, '$.state') = 'running'",
+                [project],
+                |row| row.get(0),
+            )?;
+            if live_comparisons > 0 {
+                return Err(CoreError::Invalid(
+                    "Finish the running Counterexamples comparison before starting a run.".into(),
                 ));
             }
             tx.execute(
@@ -386,7 +398,7 @@ impl Store {
         let conn = self.reader();
         let mut rows = conn.prepare(
             "SELECT record FROM crew_counterexample_findings WHERE project_id=?1
-             ORDER BY created_at DESC, id DESC LIMIT ?2",
+             ORDER BY rowid DESC LIMIT ?2",
         )?;
         let mut out = vec![];
         for record in rows.query_map(params![project, MAX_FINDINGS], |row| {
@@ -411,7 +423,7 @@ impl Store {
         let record: Option<String> = conn
             .query_row(
                 "SELECT record FROM crew_counterexample_findings
-                 WHERE project_id=?1 AND run_id=?2 ORDER BY created_at ASC, id ASC LIMIT 1",
+                 WHERE project_id=?1 AND run_id=?2 ORDER BY rowid ASC LIMIT 1",
                 params![project, run_id],
                 |row| row.get(0),
             )
@@ -436,7 +448,7 @@ impl Store {
             .query_row(
                 "SELECT record FROM crew_counterexample_findings
                  WHERE project_id=?1 AND json_extract(record, '$.digest')=?2
-                 ORDER BY created_at DESC, id DESC LIMIT 1",
+                 ORDER BY rowid DESC LIMIT 1",
                 params![project, digest],
                 |row| row.get(0),
             )

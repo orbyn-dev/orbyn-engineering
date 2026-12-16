@@ -10,9 +10,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::explore::Schedule;
-use super::judge::{Observation, Sample, ScheduleResult, Verdict, judge};
+use super::judge::{Observation, ScheduleResult, Verdict, judge};
 use super::scenario::ScenarioSpec;
 use super::shrink::Confidence;
+use super::trace::{
+    MAX_DECISION_FRAMES, ObservableDifference, Trace, VisibleFrame, first_difference, visible_trace,
+};
 
 /// At most four relevant pairs are ever selected for one comparison run.
 pub const MAX_PAIR_SELECTIONS: usize = 4;
@@ -362,43 +365,6 @@ pub struct FixRun {
     pub observation: Observation,
 }
 
-/// What a user can actually see in one sampled frame. Timing, sample sequence,
-/// phase names and the runner's completion flag are not visible, so two fixes
-/// that differ only in timing are not observably different.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VisibleFrame {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<String>,
-    #[serde(default)]
-    pub actions: Vec<String>,
-    pub loading: bool,
-}
-
-/// A fix label and its visible state sequence, consecutive duplicates folded.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Trace {
-    pub label: String,
-    pub frames: Vec<VisibleFrame>,
-}
-
-/// The first observable state where two valid fixes differ. `None` means one
-/// trace ended before the other.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ObservableDifference {
-    pub index: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first: Option<VisibleFrame>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub second: Option<VisibleFrame>,
-}
-
 /// One neutral paired replay and the difference it shows. No side is marked
 /// preferred; choosing one is the person's decision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -472,6 +438,14 @@ pub fn decision_needed(
         (Verdict::Pass, Verdict::Pass) => {
             let first_frames = visible_trace(&first.observation);
             let second_frames = visible_trace(&second.observation);
+            if first_frames.len() > MAX_DECISION_FRAMES || second_frames.len() > MAX_DECISION_FRAMES
+            {
+                return report(
+                    DecisionOutcome::Inconclusive,
+                    "The recorded traces are too long to present as a bounded choice; replay a shorter sequence or inspect the versions directly.",
+                    None,
+                );
+            }
             match first_difference(&first_frames, &second_frames) {
                 Some(difference) => {
                     let index = difference.index;
@@ -528,57 +502,6 @@ pub fn decision_needed(
             None,
         ),
     }
-}
-
-/// Normalizes an observation into visible states: ordered by sample sequence,
-/// consecutive duplicates folded, timing and runner metadata dropped and enabled
-/// action targets reduced to a sorted set.
-pub fn visible_trace(observation: &Observation) -> Vec<VisibleFrame> {
-    let mut frames: Vec<VisibleFrame> = Vec::new();
-    for sample in observation.ordered() {
-        let frame = visible_frame(sample);
-        if frames.last() != Some(&frame) {
-            frames.push(frame);
-        }
-    }
-    frames
-}
-
-fn visible_frame(sample: &Sample) -> VisibleFrame {
-    let mut actions: Vec<String> = sample
-        .actions
-        .iter()
-        .map(|action| action.trim().to_owned())
-        .filter(|action| !action.is_empty())
-        .collect();
-    actions.sort();
-    actions.dedup();
-    VisibleFrame {
-        selected: sample.selected.clone(),
-        detail: sample.detail.clone(),
-        body: sample.body.clone(),
-        actions,
-        loading: sample.loading,
-    }
-}
-
-fn first_difference(
-    first: &[VisibleFrame],
-    second: &[VisibleFrame],
-) -> Option<ObservableDifference> {
-    let length = first.len().max(second.len());
-    for index in 0..length {
-        let left = first.get(index);
-        let right = second.get(index);
-        if left != right {
-            return Some(ObservableDifference {
-                index,
-                first: left.cloned(),
-                second: right.cloned(),
-            });
-        }
-    }
-    None
 }
 
 fn label_or<'a>(label: &'a str, fallback: &'a str) -> &'a str {

@@ -239,6 +239,17 @@ async fn scenarios_reject_secrets_hostile_shapes_and_cross_project_sources() {
         core.crew_counterexample_create(&project, cross, false),
         Err(CoreError::NotFound(_))
     ));
+    // A correction must name the person's message in the thread, not only the thread.
+    let own = fixtures::thread(
+        &core,
+        fixtures::ThreadSeed::new(&project, "Reviews", "codex", &_dir.path().to_string_lossy()),
+    );
+    let mut thread_only = draft("Thread only");
+    thread_only.thread_id = Some(own.id.clone());
+    assert!(matches!(
+        core.crew_counterexample_create(&project, thread_only, false),
+        Err(CoreError::Invalid(_))
+    ));
     let mut secret = draft("Use sk-abcdefghijklmnopqrstuvwxyz1234567890");
     secret.title = "token sk-abcdefghijklmnopqrstuvwxyz1234567890".into();
     assert!(matches!(

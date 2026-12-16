@@ -245,7 +245,13 @@ impl Core {
             ));
         }
         let note = safe_note(body.note.as_deref(), "the assignment note")?;
-        self.store
+        let waiting_task = self
+            .store
+            .counterexample_finding(project, id)
+            .ok()
+            .and_then(|finding| finding.assignment.and_then(|assignment| assignment.task_id));
+        let assigned = self
+            .store
             .counterexample_transition_finding(project, id, "assign", |finding| {
                 let allowed = matches!(
                     finding.state,
@@ -270,7 +276,9 @@ impl Core {
                 });
                 finding.state = FindingState::Assigned;
                 Ok(())
-            })
+            })?;
+        self.stop_waiting_repair_task(waiting_task.as_deref());
+        Ok(assigned)
     }
 
     /// Records one independent verification. Passing requires a passing run of this scenario;
@@ -411,6 +419,28 @@ impl Core {
         }
     }
 
+    /// Stops a linked repair task that was waiting for the person once the finding is re-assigned
+    /// or dismissed, so the needs-you inbox does not keep a non-dismissible row for a superseded
+    /// repair. Other task states are left alone.
+    fn stop_waiting_repair_task(&self, task_id: Option<&str>) {
+        let Some(task_id) = task_id else {
+            return;
+        };
+        let Ok(Some(task)) = self.store.crew_task(task_id) else {
+            return;
+        };
+        if task.state != "needs_person" {
+            return;
+        }
+        if let Err(error) = self.store.move_crew_task(
+            task_id,
+            "stopped",
+            Some("The person re-assigned or dismissed the Counterexample finding."),
+        ) {
+            tracing::warn!(%error, task = task_id, "could not stop an escalated Counterexample repair task");
+        }
+    }
+
     /// Dismisses a finding without creating any policy. The digest guards a stale action.
     pub fn crew_counterexample_dismiss_finding(
         &self,
@@ -420,28 +450,37 @@ impl Core {
     ) -> Result<CounterexampleFinding> {
         self.counterexample_access(project)?;
         let reason = safe_note(body.reason.as_deref(), "the dismissal reason")?;
-        self.store
-            .counterexample_transition_finding(project, id, "dismiss", |finding| {
-                if finding.digest != body.digest {
-                    return Err(CoreError::Stale(
-                        "The finding changed. Reopen it before dismissing.".into(),
-                    ));
-                }
-                if finding.state == FindingState::Dismissed {
-                    return Ok(());
-                }
-                if finding.state == FindingState::Verified {
-                    return Err(CoreError::Invalid(
-                        "A verified finding stays on record; retire its scenario instead.".into(),
-                    ));
-                }
-                if let Some(assignment) = finding.assignment.as_mut() {
-                    if reason.is_some() {
-                        assignment.note = reason.clone();
+        let waiting_task = self
+            .store
+            .counterexample_finding(project, id)
+            .ok()
+            .and_then(|finding| finding.assignment.and_then(|assignment| assignment.task_id));
+        let dismissed =
+            self.store
+                .counterexample_transition_finding(project, id, "dismiss", |finding| {
+                    if finding.digest != body.digest {
+                        return Err(CoreError::Stale(
+                            "The finding changed. Reopen it before dismissing.".into(),
+                        ));
                     }
-                }
-                finding.state = FindingState::Dismissed;
-                Ok(())
-            })
+                    if finding.state == FindingState::Dismissed {
+                        return Ok(());
+                    }
+                    if finding.state == FindingState::Verified {
+                        return Err(CoreError::Invalid(
+                            "A verified finding stays on record; retire its scenario instead."
+                                .into(),
+                        ));
+                    }
+                    if let Some(assignment) = finding.assignment.as_mut() {
+                        if reason.is_some() {
+                            assignment.note = reason.clone();
+                        }
+                    }
+                    finding.state = FindingState::Dismissed;
+                    Ok(())
+                })?;
+        self.stop_waiting_repair_task(waiting_task.as_deref());
+        Ok(dismissed)
     }
 }

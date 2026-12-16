@@ -12,15 +12,15 @@ mod explore;
 mod judge;
 mod scenario;
 mod shrink;
+mod trace;
 
 #[cfg(test)]
 mod tests;
 
 pub use compare::{
     CandidateChange, Classification, ComparisonReport, DecisionOutcome, DecisionQuestion,
-    DecisionReport, FixRun, FourVersion, MAX_PAIR_SELECTIONS, ObservableDifference, PairSelection,
-    SelectedPair, Trace, Version, VersionResult, VersionStatus, VersionStatuses, VisibleFrame,
-    compare_versions, decision_needed, select_pairs, visible_trace,
+    DecisionReport, FixRun, FourVersion, MAX_PAIR_SELECTIONS, PairSelection, SelectedPair, Version,
+    VersionResult, VersionStatus, VersionStatuses, compare_versions, decision_needed, select_pairs,
 };
 pub use explore::{
     HOLD_QUICK_MS, HOLD_SLOW_MS, ReplyPlan, Schedule, Variation, generate_schedules,
@@ -35,3 +35,4 @@ pub use shrink::{
     Confidence, MAX_SHRINK_ATTEMPTS, Reduction, STABILITY_REPEATS, Stability, reduce,
     reduce_with_limit, reduction_candidates, stability,
 };
+pub use trace::{MAX_DECISION_FRAMES, ObservableDifference, Trace, VisibleFrame, visible_trace};

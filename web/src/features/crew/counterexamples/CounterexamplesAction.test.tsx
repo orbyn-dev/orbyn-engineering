@@ -101,25 +101,31 @@ describe("Counterexamples composer action", () => {
   });
 
   it("starts a bounded run with the scenario digest and shows the live state until cancelled", async () => {
-    api.list.mockResolvedValue(ready);
-    api.startRun.mockResolvedValue({
+    const running = {
       id: "r1",
       projectId: "p1",
       scenarioId: "s1",
       scenarioVersion: 1,
       digest: scenario.digest,
-      fixture: "reviewsSwitchIdentity",
+      fixture: "reviewsSwitchIdentity" as const,
       fixtureDigest: scenario.fixtureDigest,
       revision: "runner",
-      status: "running",
+      status: "running" as const,
       createdAt: "2026-12-16T01:00:00Z",
       updatedAt: "2026-12-16T01:00:00Z",
-    });
-    api.cancelRun.mockResolvedValue({ id: "r1", status: "cancelled" });
+    };
+    api.list.mockResolvedValueOnce(ready).mockResolvedValue({ ...ready, runs: [running] });
+    api.startRun.mockResolvedValue(running);
+    api.cancelRun.mockResolvedValue({ ...running, status: "cancelled" });
     const user = await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
     const run = await within(dialog).findByRole("button", { name: "Run" });
     await user.click(run);
     expect(api.startRun).toHaveBeenCalledWith("s1", { digest: scenario.digest, threadId: "t1" });
+    expect(await within(dialog).findByText(/Running Switching reviews keeps the detail/)).toBeVisible();
+    const stop = within(dialog).getByRole("button", { name: "Stop" });
+    expect(stop).toBeEnabled();
+    await user.click(stop);
+    expect(api.cancelRun).toHaveBeenCalledWith("r1");
   });
 });

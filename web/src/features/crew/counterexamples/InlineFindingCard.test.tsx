@@ -199,9 +199,13 @@ describe("InlineFindingCard", () => {
   it("dismisses a finding with its digest and shows the updated state", async () => {
     const user = userEvent.setup();
     render(<InlineFindingCard item={item} />);
-    await screen.findByRole("article", { name: /Counterexample finding/ });
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    const card = await screen.findByRole("article", { name: /Counterexample finding/ });
+    // The hydrated read after the dismissal returns the dismissed finding.
+    api.finding.mockResolvedValue({ ...finding, state: "dismissed" });
+    await user.click(within(card).getByRole("button", { name: "Dismiss" }));
     expect(api.dismissFinding).toHaveBeenCalledWith("f1", { digest: finding.digest });
+    expect(await within(card).findByText("Dismissed")).toBeVisible();
+    expect(within(card).queryByRole("button", { name: "Dismiss" })).toBeNull();
   });
 
   it("starts Play at 0.0 s and steps the same timeline with arrow keys", async () => {
@@ -225,6 +229,32 @@ describe("InlineFindingCard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t refresh this finding");
     expect(screen.getByText(finding.title)).toBeVisible();
     expect(screen.getByText(finding.summary)).toBeVisible();
+  });
+
+  it("replaces Play with frame steps under reduced motion", async () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }),
+    });
+    try {
+      const user = userEvent.setup();
+      render(<InlineFindingCard item={item} />);
+      await screen.findByRole("article", { name: /Counterexample finding/ });
+      await user.click(screen.getByRole("button", { name: /Play 3 s replay/ }));
+      const card = screen.getByRole("article", { name: /Counterexample finding/ });
+      const controls = within(card).getByRole("group", { name: "Replay controls" });
+      expect(within(controls).queryByRole("button", { name: /^Play$/ })).toBeNull();
+      expect(within(controls).getByRole("button", { name: /Previous frame/ })).toBeVisible();
+      expect(within(controls).getByRole("button", { name: /Next frame/ })).toBeVisible();
+    } finally {
+      Object.defineProperty(window, "matchMedia", { writable: true, value: original });
+    }
   });
 
   it("labels a superseded scenario version as stale evidence", async () => {
