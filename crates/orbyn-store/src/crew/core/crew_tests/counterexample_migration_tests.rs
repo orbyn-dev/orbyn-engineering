@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn versions(store: &Store) -> Vec<i64> {
+fn recorded_versions(store: &Store) -> Vec<i64> {
     store
         .reader()
         .prepare("SELECT version FROM schema_migrations ORDER BY version")
@@ -34,7 +34,7 @@ fn fresh_database_records_counterexamples_at_provisional_132() {
     let dir = TempDir::new();
     let path = dir.path().join("fresh.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
-    let versions = versions(&store);
+    let versions = recorded_versions(&store);
     assert_eq!(versions.last(), Some(&132));
     assert!(versions.contains(&127), "prior migrations apply");
     assert!(!versions.contains(&128), "128 is reserved for Next-Gen");
@@ -63,7 +63,7 @@ fn legacy_128_counterexample_ledger_moves_to_132_and_tables_survive() {
         assert!(!has_table(&conn, "crew_worker_checkpoints"));
     }
     let repaired = Store::open(&path, "epoch-a").unwrap();
-    let versions = versions(&repaired);
+    let versions = recorded_versions(&repaired);
     assert!(versions.contains(&132), "legacy row is renumbered");
     assert!(!versions.contains(&128), "Next-Gen 128 is free to apply");
     for table in COUNTEREXAMPLE_TABLES {
@@ -86,7 +86,7 @@ fn legacy_128_counterexample_ledger_moves_to_132_and_tables_survive() {
         .unwrap();
     }
     let integrated = Store::open(&path, "epoch-a").unwrap();
-    let versions = versions(&integrated);
+    let versions = recorded_versions(&integrated);
     assert!(versions.contains(&128) && versions.contains(&132));
     assert!(has_table(&integrated.reader(), "crew_worker_checkpoints"));
     for table in COUNTEREXAMPLE_TABLES {
@@ -99,7 +99,7 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132() {
     let dir = TempDir::new();
     let path = dir.path().join("nextgen.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
-    let versions = versions(&store);
+    let versions = recorded_versions(&store);
     assert!(versions.contains(&132));
     drop(store);
     // Rewind to a Next-Gen base database: 1..127 + 128 continuity, no Counterexamples tables.
@@ -122,7 +122,7 @@ fn next_gen_128_database_keeps_continuity_and_adds_counterexamples_at_132() {
         .unwrap();
     }
     let integrated = Store::open(&path, "epoch-a").unwrap();
-    let versions = versions(&integrated);
+    let versions = recorded_versions(&integrated);
     assert!(versions.contains(&128), "Next-Gen 128 is untouched");
     assert!(versions.contains(&132), "Counterexamples applies at 132");
     assert!(has_table(&integrated.reader(), "crew_worker_checkpoints"));
