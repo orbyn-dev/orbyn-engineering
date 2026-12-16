@@ -5,17 +5,10 @@
  * no readable log for this job (clear the buffer; honest unavailable state), `ended` means the job
  * finished (stop polling). `job_id` is never echoed.
  *
- * Local wire type until W10 lands the Rust contract and `web/src/generated/CrewJobLog.ts`; once it is
- * merged, replace this interface with `import type { CrewJobLog } from "../../../../generated/CrewJobLog";
- * export type { CrewJobLog };` so there is one source of truth.
+ * Wire type generated from W10's Rust contract (web/src/generated/CrewJobLog.ts); one source of truth.
  */
-export interface CrewJobLog {
-  text: string;
-  next_cursor: number;
-  truncated: boolean;
-  ended: boolean;
-  available: boolean;
-}
+import type { CrewJobLog } from "../../../../generated/CrewJobLog";
+export type { CrewJobLog };
 
 /** How often the tail polls while a job runs and the panel is visible. */
 export const JOB_LOG_POLL_MS = 1000;

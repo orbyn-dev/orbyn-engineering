@@ -101,7 +101,7 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (parsed.pathname.startsWith("/api/crew")) {
         return (
-          ctx.crewChannelMock.handle(method, parsed.pathname, body) ??
+          ctx.crewChannelMock.handle(method, parsed.pathname, body, parsed.searchParams) ??
           ctx.crewBriefMock.handle(method, parsed.pathname, body) ??
           ctx.reviewControlsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           mapMock(ctx.scenario, method, parsed.pathname, parsed.searchParams, body) ??

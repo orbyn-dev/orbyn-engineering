@@ -1,22 +1,13 @@
 /** Shared vocabulary for the session panel model. */
+import type { SessionCheckpoint } from "../../../../generated/SessionCheckpoint";
+
+export type { SessionCheckpoint };
 
 export type SectionKey = "workers" | "tasks" | "jobs";
 export type Tone = "good" | "wait" | "info" | "bad" | "muted";
 export type WorkerGroup = "attention" | "running" | "waiting" | "settled";
 
 export const WORKER_GROUP_ORDER: readonly WorkerGroup[] = ["attention", "running", "waiting", "settled"];
-
-/** Local mirror of W5's SessionCheckpoint until generated TS lands (swap to the generated import then). */
-export type CheckpointEpisode = "stuck_quiet" | "possible_stall";
-
-export interface SessionCheckpoint {
-  state: "requested" | "acknowledged";
-  requested_at: string;
-  episode: CheckpointEpisode;
-  acknowledged_at?: string | null;
-  acknowledged_by?: "report" | "progress" | null;
-  note?: string | null;
-}
 
 /**
  * Reads a checkpoint defensively from a worker, attempt or notice row. A pending request never

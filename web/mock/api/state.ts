@@ -130,7 +130,7 @@ export function createMockContext(options: MockOptions = {}) {
 
     accountMock: createAccountMock(),
     crewMock: createCrewMock(),
-    crewChannelMock: createCrewChannelMock(),
+    crewChannelMock: null as unknown as ReturnType<typeof createCrewChannelMock>,
     codeModeMock: createCodeModeMock(),
     capacityMock: createCapacityMock(),
     oracleMock: createOracleMock(),
@@ -347,6 +347,13 @@ export function createMockContext(options: MockOptions = {}) {
     },
   };
 
+  // Wired after ctx exists so the session-view and job-log mock reads see live threads/projects.
+  ctx.crewChannelMock = createCrewChannelMock({
+    threads: () => ctx.threads,
+    projects: () => ctx.projects,
+    scenario: () => ctx.scenario,
+    now: () => ctx.now(),
+  });
   ctx.explorerRoute = createExplorerMock(() => ctx.projects, () => ctx.threads);
   ctx.crewBriefMock = createCrewBriefMock((request, answer) => sessionPlans.assign(ctx.threads, request, answer));
   ctx.proposalsMock = createSkillProposalsMock({

@@ -1,16 +1,19 @@
 import { createDirectMessages } from "./crew/directMessages.ts";
+import { createCrewSessionMock } from "./crew/sessionView.ts";
 import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
 import type { SelectionRecord } from "../src/generated/SelectionRecord.ts";
 import { mirroredLegacyFields, mockSelectionError, resolveMockSelection } from "./crew/selection.ts";
 import type { CrewGlobalSettings } from "../src/generated/CrewGlobalSettings.ts";
 import type { DelegatedBotSummary } from "../src/generated/DelegatedBotSummary.ts";
+import type { Project } from "../src/generated/Project.ts";
 import type { ProjectCrewProfile } from "../src/generated/ProjectCrewProfile.ts";
 import type { SetupProbeProposal } from "../src/generated/SetupProbeProposal.ts";
 import type { ThreadBotsResponse } from "../src/generated/ThreadBotsResponse.ts";
 import type { ThreadChannelEvent } from "../src/generated/ThreadChannelEvent.ts";
 import type { ThreadChannelState } from "../src/generated/ThreadChannelState.ts";
 import type { ThreadPostDecision } from "../src/generated/ThreadPostDecision.ts";
+import type { Thread } from "../src/generated/Thread.ts";
 import type { ThreadPostRequest } from "../src/generated/ThreadPostRequest.ts";
 import type { ThreadRouteTarget } from "../src/generated/ThreadRouteTarget.ts";
 
@@ -145,8 +148,17 @@ function defaultThreadBots(threadId: string): ThreadBotsResponse {
 
 type ChannelListener = (event: ThreadChannelEvent) => void;
 
-export function createCrewChannelMock() {
+export interface CrewChannelMockOptions {
+  /** Live integration state for the QA session-view and job-log mock reads. */
+  threads?: () => readonly Thread[];
+  projects?: () => readonly Project[];
+  scenario?: () => string;
+  now?: () => string;
+}
+
+export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
   let settings = defaultGlobalSettings();
+  const sessionMock = createCrewSessionMock();
   const profiles = new Map<string, ProjectCrewProfile>();
   /** Saved v2 records by scope: "global|<bot>" or "project|<project_id>|<bot>". */
   const selectionRecords = new Map<string, SelectionRecord>();
@@ -193,6 +205,7 @@ export function createCrewChannelMock() {
 
   return {
     reset(withGoal = false, withNeedsChoice = false) {
+      sessionMock.reset();
       settings = defaultGlobalSettings();
       profiles.clear();
       threads.clear();
@@ -277,7 +290,15 @@ export function createCrewChannelMock() {
       };
     },
 
-    handle(method: string, path: string, body?: unknown): MockResponse | null {
+    handle(method: string, path: string, body?: unknown, searchParams?: URLSearchParams): MockResponse | null {
+      const sessionView = sessionMock.handle(method, path, body, searchParams ?? new URLSearchParams(), {
+        scenario: options.scenario?.() ?? "default",
+        threads: options.threads?.() ?? [],
+        projects: options.projects?.() ?? [],
+        botsFor: (threadId) => getThread(threadId).bots,
+        now: options.now?.() ?? new Date().toISOString(),
+      });
+      if (sessionView) return sessionView;
       const direct = directMessages.handle(method, path, body);
       if (direct) return direct;
       if (path === "/api/crew/settings") {
