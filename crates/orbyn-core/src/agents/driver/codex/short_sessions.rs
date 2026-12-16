@@ -164,6 +164,11 @@ impl CodexDriver {
             args.extend(codex_home_launch_args(sh));
             env_home = Some(sh.to_string_lossy().into_owned());
         }
+        args.extend(
+            super::one_shot::codex_endpoint_args(self.base_url.as_deref())
+                .into_iter()
+                .map(OsString::from),
+        );
         let mut owned: Vec<(String, String)> = Vec::new();
         if let Some(h) = &env_home {
             owned.push(("CODEX_HOME".into(), h.clone()));

@@ -457,7 +457,8 @@ fn a_codex_connections_auxiliary_env_matches_its_run_environment() {
     codex
         .environment
         .insert("PLAIN_SETTING".into(), "plain-value".into());
-    // A legacy environment endpoint is stripped; the declared server URL is the only one.
+    // A legacy environment endpoint is stripped: Codex's declared endpoint is launch config,
+    // never an environment variable.
     codex
         .environment
         .insert("OPENAI_BASE_URL".into(), "https://other.example".into());
@@ -480,9 +481,9 @@ fn a_codex_connections_auxiliary_env_matches_its_run_environment() {
         "auth and login-status spawns use the bound key"
     );
     assert_eq!(
-        env.get("OPENAI_BASE_URL").map(String::as_str),
-        Some("https://codex.example"),
-        "the declared endpoint wins over a legacy environment endpoint"
+        env.get("OPENAI_BASE_URL"),
+        None,
+        "no endpoint environment variable is handed to Codex auxiliaries"
     );
     assert_eq!(
         env.get("PLAIN_SETTING").map(String::as_str),

@@ -651,17 +651,21 @@ The declared endpoint always wins: endpoint-setting variables (`ANTHROPIC_BASE_U
 `ANTHROPIC_API_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENCODE_SERVER_URL`) are refused
 in plain connection `environment` when a connection is saved, and any legacy occurrence is
 stripped before a spawn, so an environment override cannot redirect a bound secret to another
-endpoint. Codex connections that declare `server_url` receive it as `OPENAI_BASE_URL`; Claude
-keeps its `base_url`. Confined runs (Crew workers) keep a connection's plain environment but
+endpoint. Codex connections that declare `server_url` receive it as Codex's own
+`-c openai_base_url=...` launch configuration on app-server runs, short read sessions and
+one-shot title runs; Codex ignores `OPENAI_BASE_URL` in the environment, so that variable is
+never the endpoint override. Claude keeps its `base_url`. Confined runs (Crew workers) keep a connection's plain environment but
 withhold every bound keychain secret, on the native CLI/SDK paths, the Rust ACP driver, custom
 and known ACP connections (`AcpDriver.launch_secrets`) and the host ACP agent (a separate
 `secret_env` omitted from `open` for a confined run), by the same rule that withholds the
 router token; a legacy secret-like plain value (for example `ANTHROPIC_AUTH_TOKEN`) is also
 withheld when confined. Endpoint-named keychain aliases are filtered from every spawn
 environment. One-shot and short-session spawns (titles, commit messages, model and limit
-reads) and Codex account-login/logout, MCP OAuth and `login status` spawns carry the selected
-connection's environment, bound secrets and declared endpoint too, and never log them; Claude
-approval turns still run process-level.
+reads) carry the selected connection's environment, bound secrets and (for Codex model turns)
+the declared endpoint as launch configuration. Codex account-login/logout, MCP OAuth and
+`login status` spawns carry the same environment and bound secrets; the declared endpoint is
+model-launch configuration and is not an auth or environment variable. None of these values
+are ever logged; Claude approval turns still run process-level.
 
 `server_url` is stored and bound as the declared endpoint of non-Claude connections. An
 OpenCode connection whose `server_url` is set runs through the engine host's native OpenCode
@@ -672,9 +676,18 @@ window from the host's `usage` RPC while the session is still open (the host's `
 usage carries none); `session.tool.progress` becomes a `tool.progress` custom event, or
 `tool.output` when a progress chunk carries text. When the engine host is not
 active, a server-url OpenCode connection fails with a plain message instead of silently using
-the local server. That native path exists only for declared server URLs: ACP-routed OpenCode
-(the base engine and unbound connections) still has no native variant execution. For other
-providers `server_url` remains a declared binding endpoint only. An endpoint written only
+the local server. Variant selection reaches both OpenCode paths. The native family resolves
+the chosen `provider/model` and its variant against the server's model list and opens the
+session with that model reference (`{id, providerID, variant}`); a model or variant the
+server does not offer is refused before a session is created, never dropped. The ACP path
+maps OpenCode's session `effort` config option to the canonical Variant control and sends it
+through `session/set_config_option`; because OpenCode advertises one generic effort list for
+every model and rejects the values a model does not have (`effort not found`), the model probe
+tries each advertised value in the throwaway session and offers only the ones the model
+accepted (a model beyond the 24-model probe cap offers no variant rather than the generic
+list). An engine rejection fails the turn with its error; no variant is silently substituted.
+OpenCode and Codex are the providers with a native endpoint override; for every other provider
+`server_url` remains a declared binding endpoint only. An endpoint written only
 inside environment variables is not detected as an endpoint change.
 
 ### Behavior, account defaults and project role defaults

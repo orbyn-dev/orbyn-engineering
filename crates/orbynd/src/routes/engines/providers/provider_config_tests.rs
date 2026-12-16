@@ -87,7 +87,6 @@ model = \"gpt-6-astra\" # base model\n\
 model_reasoning_effort = \"medium\"\n\
 profile = \"work\"\n\
 custom_setting = true\n\n[profiles.work]\nmodel = \"gpt-6-mini\"\n";
-
 #[tokio::test]
 async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
     let s = serve("codex", false).await;
@@ -213,7 +212,6 @@ async fn codex_config_read_preview_write_conflict_and_reset_over_http() {
         "no effective model after reset: {model}"
     );
 }
-
 #[tokio::test]
 async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_value() {
     let s = serve("claude", false).await;
@@ -311,7 +309,6 @@ async fn claude_instance_config_preserves_unknown_fields_and_refuses_a_locked_va
     assert_eq!(written["env"]["ANTHROPIC_API_KEY"], SECRET);
     assert_eq!(written["permissions"]["allow"][0], "Bash(ls)");
 }
-
 #[tokio::test]
 async fn unsupported_providers_report_reopen_native_and_refuse_edits() {
     let s = serve("unsupported", false).await;
@@ -371,7 +368,6 @@ async fn unsupported_providers_report_reopen_native_and_refuse_edits() {
     assert_eq!(code, 404, "{raw}");
     assert_eq!(missing["code"], "not_found");
 }
-
 #[tokio::test]
 async fn remote_writes_are_refused_and_an_unreadable_profile_is_reported() {
     let remote = serve("remote", true).await;
@@ -418,7 +414,6 @@ async fn remote_writes_are_refused_and_an_unreadable_profile_is_reported() {
         "model = [not valid"
     );
 }
-
 #[tokio::test]
 async fn a_previous_version_is_shown_restored_and_refused_when_stale_or_unsupported() {
     let s = serve("restore", false).await;
@@ -548,7 +543,6 @@ async fn a_previous_version_is_shown_restored_and_refused_when_stale_or_unsuppor
         1,
         "comments survive the restore"
     );
-
     // Nothing is left to restore; an unsupported provider names itself instead.
     let (code, body, raw) = s
         .call(
@@ -570,4 +564,36 @@ async fn a_previous_version_is_shown_restored_and_refused_when_stale_or_unsuppor
         .await;
     assert_eq!(code, 422, "{raw}");
     assert_eq!(body["code"], "unsupported");
+}
+#[tokio::test]
+async fn a_codex_connection_endpoint_is_noted_in_config_readback() {
+    let s = serve("codex-endpoint", false).await;
+    std::fs::create_dir_all(s.codex_config().parent().unwrap()).unwrap();
+    std::fs::write(s.codex_config(), CODEX_FILE).unwrap();
+    let (code, _, raw) = s
+        .call(
+            "PUT",
+            "/api/preferences",
+            Some(json!({ "values": { "provider_instances": [{
+                "id": "codex-work",
+                "driver": "codex",
+                "server_url": "https://codex.example",
+            }] } })),
+            true,
+        )
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    let (code, view, raw) = s
+        .call("GET", "/api/engines/codex-work/config", None, false)
+        .await;
+    assert_eq!(code, 200, "{raw}");
+    assert_eq!(view["connection"], "codex-work");
+    assert!(
+        view["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note.as_str().unwrap().contains("openai_base_url")),
+        "the readback explains that the declared endpoint overrides the profile's endpoint: {raw}"
+    );
 }

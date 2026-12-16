@@ -5,6 +5,7 @@
 mod antigravity;
 mod bundled;
 mod compact;
+mod efforts;
 mod events;
 mod handshake;
 mod launch_env;
@@ -46,11 +47,12 @@ use crate::error::{CoreError, Result};
 pub(crate) use antigravity::{
     attach_security_warning, host_wire_mode as antigravity_host_wire_mode,
 };
+use efforts::{delete_probe_session, probe_model_options};
 pub(crate) use events::UpdateMapper;
 use handshake::{StartFailure, StartNotes, note_start_failure, open_raw};
 #[cfg(test)]
 use handshake::{servers_for, servers_for_family};
-use models::{delete_probe_session, parse_models, parse_session_options, probe_model_options};
+use models::{parse_models, parse_session_options};
 use run::{ProtocolRunContext, run_protocol};
 #[cfg(test)]
 use run::{about_session, error_outcome, resolve_denied_outcome};
@@ -63,7 +65,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const AUTH_REQUIRED: i64 = -32000;
 /// How many models one probe tries, and how long it may take over them.
 const MAX_PROBED_MODELS: usize = 24;
-const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -253,14 +255,18 @@ impl AcpDriver {
                 Ordering::Relaxed,
             );
         }
-        let options = parse_session_options(&session);
+        let mut options = parse_session_options(&session, &family);
         let mut models = parse_models(&session);
-        let probing = probe_model_options(&rpc, &id, &session, &options, &mut models);
+        let probing = probe_model_options(&rpc, &id, &session, &options, &mut models, &family);
         if tokio::time::timeout(PROBE_TIMEOUT, probing).await.is_err() {
             tracing::debug!("an agent took too long to list its models' options");
         }
         delete_probe_session(&rpc, &init, &id).await;
-        let mut options = options;
+        if family == "opencode" {
+            // OpenCode's effort option is per-model (the probe keeps only accepted values);
+            // the generic session list would offer values a model refuses.
+            options.retain(|option| option.id != crate::agents::selection::EFFORT);
+        }
         options.extend(self.effort_option());
         Ok(ModelCatalog {
             options,

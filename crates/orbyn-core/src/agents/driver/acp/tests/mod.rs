@@ -6,6 +6,7 @@ use orbyn_contracts::AgUiEvent;
 
 mod kiro_and_compact;
 mod mapper;
+mod opencode_variants;
 mod permissions;
 mod tool_calls;
 
