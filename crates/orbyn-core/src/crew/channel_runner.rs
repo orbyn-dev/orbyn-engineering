@@ -42,7 +42,6 @@ use super::channel_wake::{ChannelWakeCoordinator, load_wake_coordinator};
 use super::profile::ProjectCrewStore;
 use crate::agents::permission_modes::{effective, never_asks};
 use crate::agents::provider_facts::Unavailable;
-use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
 use crate::store::Store;
 
@@ -168,28 +167,6 @@ fn unavailable_reason(reason: &Unavailable) -> String {
         Unavailable::Broken(note) => format!("incompatible version: {note}"),
         Unavailable::StartFailed(note) => format!("launch failed: {note}"),
         Unavailable::Problem(note) => format!("provider problem: {note}"),
-    }
-}
-
-fn resolve_explicit_model(item_model: Option<&str>, bot_model: &str) -> Option<String> {
-    item_model
-        .unwrap_or(bot_model)
-        .trim()
-        .to_owned()
-        .pipe_non_default()
-}
-
-trait PipeNonDefault {
-    fn pipe_non_default(self) -> Option<String>;
-}
-
-impl PipeNonDefault for String {
-    fn pipe_non_default(self) -> Option<String> {
-        if self.is_empty() || is_default_model_sentinel(&self) {
-            None
-        } else {
-            Some(self)
-        }
     }
 }
 

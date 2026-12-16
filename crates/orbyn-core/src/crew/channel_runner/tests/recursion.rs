@@ -182,7 +182,7 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         })
         .unwrap();
 
-    let builder_bot = test_bot(BotEffort::Medium);
+    let builder_bot = test_bot(BotEffort::Default);
     let research_bot = CrewBotConfig {
         id: "research".into(),
         name: "Researcher".into(),
@@ -191,7 +191,7 @@ async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_t
         face_color: "#A855F7".into(),
         provider: "alpha".into(),
         model: "default".into(),
-        effort: BotEffort::Medium,
+        effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
     };

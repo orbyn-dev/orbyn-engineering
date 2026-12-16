@@ -17,7 +17,6 @@ use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::flow::helpers::NativeSubagentTracker;
 use crate::crew::flow::map::reports_subagents;
 use crate::crew::guard::redact;
-use crate::crew::profile::bot_effort_wire;
 use crate::error::Result as CoreResult;
 
 pub(super) struct AcquiredBotLaunch<'a> {
@@ -30,6 +29,8 @@ pub(super) struct AcquiredBotLaunch<'a> {
     pub(super) provider: &'a str,
     pub(super) driver: &'a Arc<dyn EngineDriver>,
     pub(super) resolved_model: Option<String>,
+    /// The saved selection's effort id; `None` is the engine default, not the lead's effort.
+    pub(super) effort: Option<String>,
     pub(super) parent_thread: &'a Thread,
     pub(super) caller_thread_id: Option<String>,
     pub(super) worktree_path: Option<String>,
@@ -50,6 +51,7 @@ impl Core {
             provider,
             driver,
             resolved_model,
+            effort,
             parent_thread,
             caller_thread_id,
             worktree_path,
@@ -93,7 +95,7 @@ impl Core {
 
         let wanted = ModelSelection {
             model: resolved_model.clone(),
-            effort: bot_effort_wire(item.effort.unwrap_or(bot_cfg.effort)).map(str::to_owned),
+            effort: effort.clone(),
             options: Default::default(),
         };
 
