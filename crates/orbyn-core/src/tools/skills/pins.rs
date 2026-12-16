@@ -4,10 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use orbyn_contracts::SkillSelectionBasis;
+
 use crate::error::{CoreError, Result};
+use crate::tools::skills_index::SkillOrigin;
 use crate::tools::skills_pin::{PinnedSkill, RunSkills};
 
-use super::SkillService;
+use super::{DEFAULT_PROFILE, SkillService};
 
 impl SkillService {
     /// Resolve and pin the allowed skills for one attempt before dispatch. A running
@@ -27,6 +30,7 @@ impl SkillService {
     pub fn forget_run(&self, run_id: &str) {
         if let Some(pin) = self.pins.forget(run_id) {
             self.revisions.unpin_generation(pin.library_generation());
+            self.forget_selection(run_id);
         }
     }
 
@@ -52,10 +56,28 @@ impl SkillService {
             }
         };
         let mut skills = BTreeMap::new();
+        let mut bases = BTreeMap::new();
         let mut missing = Vec::new();
+        // A chosen profile is explicit even when the caller did not require all names;
+        // otherwise the index origin decides between default allowance and device.
+        let explicit_profile = self
+            .store
+            .run(run_id)
+            .ok()
+            .and_then(|run| self.store.thread(&run.thread_id).ok())
+            .and_then(|thread| thread.skill_profile)
+            .is_some_and(|profile| profile != DEFAULT_PROFILE);
         for name in allowed {
             match index.find(name) {
                 Some(entry) => {
+                    let basis = if explicit_profile {
+                        SkillSelectionBasis::ExplicitProfile
+                    } else if entry.origin == SkillOrigin::Device {
+                        SkillSelectionBasis::DeviceApproved
+                    } else {
+                        SkillSelectionBasis::DefaultAllowed
+                    };
+                    bases.insert(name.clone(), basis);
                     skills.insert(name.clone(), PinnedSkill::from_indexed(entry));
                 }
                 None => missing.push(name.clone()),
@@ -77,7 +99,8 @@ impl SkillService {
                 index.inventory_digest(),
                 index.complete,
             )
-            .with_library_generation(generation),
+            .with_library_generation(generation)
+            .with_selection_bases(bases),
         );
         self.pins.insert(pin.clone());
         // A closed run's pin is no longer useful; keep active attempts only (and this
@@ -92,6 +115,7 @@ impl SkillService {
             .retain(|pin_run| pin_run == run_id || active.iter().any(|id| id == pin_run));
         for old in removed {
             self.revisions.unpin_generation(old.library_generation());
+            self.forget_selection(old.run_id());
         }
         Ok(pin)
     }

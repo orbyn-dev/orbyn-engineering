@@ -65,6 +65,7 @@ impl SkillService {
         scope: &crate::governance::approvals::RunScope,
         name: &str,
         file: Option<&str>,
+        purpose: Option<&str>,
         allowed: &[String],
     ) -> Result<ServedSkill> {
         if self.store.run(&scope.run_id)?.thread_id != scope.thread_id {
@@ -122,6 +123,25 @@ impl SkillService {
         let original_bytes = read.text.len() as u64;
         let delivered_bytes = capped.len() as u64;
         let delivered = capped.into_owned();
+        let (selection_basis, purpose) =
+            self.resolve_load_selection(&scope.run_id, &pin, name, purpose);
+        let mut receipt = json!({
+            "skill_id": name,
+            "source": read.source,
+            "digest": delivered_digest,
+            "library_revision": revision,
+            "file": read.file,
+            "original_digest": original_digest,
+            "original_bytes": original_bytes,
+            "delivered_bytes": delivered_bytes,
+            "truncated": truncated,
+            "pinned": true,
+            "body_digest": read.digest,
+            "selection_basis": selection_basis.as_str(),
+        });
+        if let Some(purpose) = &purpose {
+            receipt["purpose"] = json!(purpose);
+        }
         self.store.append_run_event(
             &scope.run_id,
             &orbyn_contracts::AgUiEvent::Custom {
@@ -130,19 +150,7 @@ impl SkillService {
                 } else {
                     "skill.partial".into()
                 },
-                value: json!({
-                    "skill_id": name,
-                    "source": read.source,
-                    "digest": delivered_digest,
-                    "library_revision": revision,
-                    "file": read.file,
-                    "original_digest": original_digest,
-                    "original_bytes": original_bytes,
-                    "delivered_bytes": delivered_bytes,
-                    "truncated": truncated,
-                    "pinned": true,
-                    "body_digest": read.digest,
-                }),
+                value: receipt,
             },
         )?;
         Ok(ServedSkill {

@@ -286,6 +286,7 @@ impl McpService {
             }
             "skill_search" => {
                 let query = text_arg("query").unwrap_or_default();
+                let purpose = text_arg("purpose");
                 let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let limit = args
                     .get("limit")
@@ -299,7 +300,13 @@ impl McpService {
                     limit,
                     &binding.skills,
                 ) {
-                    Ok(found) => Ok(text_result(&found.to_string(), false)),
+                    Ok(found) => {
+                        // Remember optional discovery for this attempt; a bounded, redacted
+                        // search purpose is carried to the next load unless it sets its own.
+                        self.skills
+                            .note_skill_search(&binding.scope.run_id, purpose.as_deref());
+                        Ok(text_result(&found.to_string(), false))
+                    }
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }
@@ -308,9 +315,16 @@ impl McpService {
                     return Err((INVALID_PARAMS, "skill_load needs a name.".into()));
                 };
                 let file = text_arg("file");
+                let purpose = text_arg("purpose");
                 match self
                     .skills
-                    .load_for_run(&binding.scope, &skill, file.as_deref(), &binding.skills)
+                    .load_for_run(
+                        &binding.scope,
+                        &skill,
+                        file.as_deref(),
+                        purpose.as_deref(),
+                        &binding.skills,
+                    )
                     .await
                 {
                     Ok(served) => {
@@ -524,6 +538,7 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
                     "query": { "type": "string" },
                     "offset": { "type": "integer", "minimum": 0, "description": "Skip this many ranked matches; use next_offset from the previous page." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Suggestions per page, at most 8; the token budget may return fewer." },
+                    "purpose": { "type": "string", "maxLength": 160, "description": "Optional short reason this search supports the task (bounded to 160 characters and redacted; never paste secrets or user prompt text)." },
                 }),
                 json!(["query"]),
             ),
@@ -532,7 +547,11 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
             "name": "skill_load",
             "description": "Read a skill's SKILL.md, or a file it references, from this attempt's pinned revision. A result over the MCP result limit is shortened and clearly marked partial; never treat a partial response as the full file.",
             "inputSchema": object(
-                json!({ "name": { "type": "string" }, "file": { "type": "string" } }),
+                json!({
+                    "name": { "type": "string" },
+                    "file": { "type": "string" },
+                    "purpose": { "type": "string", "maxLength": 160, "description": "Optional short reason this load supports the task (bounded to 160 characters and redacted; never paste secrets or user prompt text)." },
+                }),
                 json!(["name"]),
             ),
         }),

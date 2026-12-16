@@ -25,6 +25,9 @@ use crate::tools::skills_refresh::{
 mod inventory;
 mod load;
 mod pins;
+mod selection;
+
+use selection::SelectionState;
 
 pub const DEFAULT_PROFILE: &str = "default";
 
@@ -57,6 +60,8 @@ pub struct SkillService {
     pins: SkillPinStore,
     /// The last inventory each thread saw, for one revision-change notice.
     inventory_seen: Mutex<HashMap<String, SeenInventory>>,
+    /// Per-attempt optional-discovery state and search purpose; removed when the pin ends.
+    selection: Mutex<SelectionState>,
     /// Published skill library revisions; when empty the workspace library is used.
     revisions: Arc<SkillLibraryStore>,
 }
@@ -122,6 +127,7 @@ impl SkillService {
             index: SkillIndexStore::new(),
             pins: SkillPinStore::new(),
             inventory_seen: Mutex::new(HashMap::new()),
+            selection: Mutex::new(HashMap::new()),
             revisions,
         }
     }
