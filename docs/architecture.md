@@ -3857,7 +3857,17 @@ carries the event time, schema, attempt id, engine, `context_sent`, `after_compa
 state/complete and omitted paths, restore names, and `SessionContextSource` rows (kind, name,
 origin, evidence level, version digest, bytes, count, included, unchanged, required names, note).
 Rows are metadata only, capped and redacted; a malformed record is ignored rather than partially
-reported, and no file body, prompt text or credential is read.
+reported, and no file body, prompt text or credential is read. Question/answer outline: the view
+reads stored `QuestionRequest` rows (`question_requests`, the same record behind the
+`ActivitySnapshot` `question` event) for the selected thread and its worker threads, oldest first;
+injected context, retried prompts and tool output are never treated as questions. Each
+`SessionQuestion` row carries its id, thread, worker thread and linked Crew attempt task when
+known, state (`pending`/`answered`/`dismissed`/`expired`), asked/decided times, prompts (header,
+question, advertised option labels, multi-select, allow-other, secret) and
+`answer_option_labels` for non-secret prompts. Only an answer that matches an advertised option
+label is surfaced; typed free-text answers and secret answers (masked as `[hidden]` in storage)
+never leave the store through this view. Question text, labels and options are capped and redacted;
+at most 100 rows, 10 prompts and 20 options are returned.
 
 **Team review evidence.** A substantial builder batch has its own review ID.
 The independent reviewer returns one JSON object with `reviewId`, `summary`
