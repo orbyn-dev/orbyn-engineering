@@ -39,7 +39,7 @@ Each keeps its own login and license.
 | `engine-host` npm packages (including `@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`) | Their own licenses; see [engine-host/THIRD_PARTY_NOTICES.md](engine-host/THIRD_PARTY_NOTICES.md) | `engine-host/package.json`, `engine-host/package-lock.json` |
 | [Ataraxy-Labs/sem](https://github.com/Ataraxy-Labs/sem) (`v0.30.1`, commit `036dde8e9cbeb2e9a835a87558f9ec306415a9bf`; bundled local-only semantic VCS helper binary strictly excluding `sem-cloud-client`, invoked 100% offline with `SEM_NO_NETWORK=1`, `SEM_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`) | MIT OR Apache-2.0 | `UPSTREAM.md`, [web/scripts/third-party-notices.mjs](web/scripts/third-party-notices.mjs) |
 | [rokartur/rscode](https://github.com/rokartur/rscode) (pinned reference commit `1a82b327c26ce46cacb1a2ed9abfacde41ff2999`; opt-in GPUI desktop host shell beside `desktop/src-tauri`, derived from VS Code 1.150.0 and `gpui-fast`, zero GPL) | Apache-2.0 (RSCode, `gpui-fast`) and MIT (VS Code 1.150.0); see [desktop/src-gpui/NOTICE.txt](desktop/src-gpui/NOTICE.txt) | `UPSTREAM.md`, [desktop/src-gpui/NOTICE.txt](desktop/src-gpui/NOTICE.txt) |
-| [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (`@deepseek-ai/dsh`, tag `dsh-v0.3.0-rc.2` = commit `3c8592f5417a5cb74e52832ac656260f3a3b58ee`; built from source at that commit with pnpm 11.28.5 and Node 26.13.1, no local patches; the app's `deepseek/` resources carry the built runtime, its required ACP modules, the Node executable, the MIT `LICENSE`, upstream `THIRD_PARTY_NOTICES.md`, Node's `LICENSE` and `NOTICE.md`) | MIT; third-party dependencies per the shipped `THIRD_PARTY_NOTICES.md` | [scripts/deepseek-pin.json](scripts/deepseek-pin.json) |
+| [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (`@deepseek-ai/dsh`, tag `dsh-v0.3.0-rc.3` = commit `181d6850adc0aee018af2e4d66def7f42f23e3be`; built from source at that commit with pnpm 11.28.5 and Node 26.13.1, no local patches; the app's `deepseek/` resources carry the built runtime, its required ACP modules, the Node executable, the MIT `LICENSE`, upstream `THIRD_PARTY_NOTICES.md`, Node's `LICENSE` and `NOTICE.md`) | MIT; third-party dependencies per the shipped `THIRD_PARTY_NOTICES.md` | [scripts/deepseek-pin.json](scripts/deepseek-pin.json) |
 
 ## Keeping up
 
@@ -65,7 +65,7 @@ Each keeps its own login and license.
   for the built-in DeepSeek provider: Orbyn never looks for `dsh` on `PATH`, does not
   inspect another installation and never falls back to a global CLI. The pin, checksums,
   tool versions and patch digests live in [scripts/deepseek-pin.json](scripts/deepseek-pin.json);
-  `dsh-v0.3.0-rc.2` is a qualified candidate and the production pin is recorded separately
+  `dsh-v0.3.0-rc.3` is the shipped candidate and the production pin is recorded separately
   when it is qualified. During release preparation run
   `node scripts/deepseek/check-upstream.mjs`; a version change is a reviewed change to
   the pin, built with `node scripts/deepseek/build-runtime.mjs` on each target platform
@@ -73,12 +73,12 @@ Each keeps its own login and license.
   `node scripts/deepseek/verify-runtime.mjs --dir <stage> --smoke` against the staged folder, and
   shipped in the app package. Last upstream recheck (17 Dec 2026): the latest upstream tag is
   `dsh-v0.3.0-rc.3` (`181d6850adc0aee018af2e4d66def7f42f23e3be`, 16 Dec 2026) and `master` is
-  `d87fa15ef2c744cab21b4684eb7bd3d882c36a39` (both 16 Dec 2026); the shipped candidate pin
-  remains `dsh-v0.3.0-rc.2`, and `scripts/deepseek-pin.json` records those recheck refs and
-  dates in its `upstreamCheck` block. A reviewed upgrade changes the pin and that block
-  together. The rc.3 diff changes only package versions in the adapted ACP, compaction,
-  attachment and workflow areas; the telemetry, image-default, context-progress and
-  profile-launcher changes are master-only and need their own review before moving past rc.3.
+  `d87fa15ef2c744cab21b4684eb7bd3d882c36a39` (both 16 Dec 2026); the shipped candidate pin is
+  `dsh-v0.3.0-rc.3`, and `scripts/deepseek-pin.json` records those recheck refs and dates in
+  its `upstreamCheck` block. The rc.3 diff changes only package versions in the adapted ACP,
+  compaction, attachment and workflow areas; the telemetry, image-default, context-progress
+  and profile-launcher changes are master-only and need their own review before moving past
+  rc.3.
   **Privacy overlay.** Orbyn launches the runtime with `--profile acp --patch <data-dir>/deepseek/privacy.patch.yml`.
   The overlay is Orbyn-owned, written on every resolve/preflight (atomic, read back, and
   rewritten when missing or altered), and Orbyn fails closed rather than launching without it.
