@@ -412,6 +412,10 @@ in process memory; this does not add a hosted manifest or a cache across restart
 
 A selection is a model, an effort and `options` by `ModelOption` id: `service_tier`
 (`default` is Standard), `fast_mode` (`on`, `off`), `mode` and `config:<id>` for ACP.
+An ACP session's effort config option is offered as the canonical `effort` control for
+selection and behavior checks: OpenCode's model variant and DeepSeek's `reasoning_effort` both
+appear as `effort`, while the driver still sends the agent's own config id on the turn, so one
+v2 selection value works without a second option shape.
 It belongs to the thread, is set by `PATCH`, by a turn, or by a queued message when that
 message starts, and an empty string goes back to the engine's default. A steer leaves
 the running turn alone and applies from the next. A fork keeps the selection. An engine
@@ -534,8 +538,9 @@ blob). All of them require Crew Preview and answer `404` for an unknown project 
 
 On load, the Crew web setup and Settings screens persist a safe legacy migration as a version 2
 record: an authoritative live catalog, the exact provider and model (or the default sentinel),
-and a unique offered effort or Default. An ambiguous or unmatched label is never auto-written;
-it stays visible for replacement. Those screens use the live v2 effort ids and `Provider default`
+and a unique offered effort or Default. A fresh proposal's untouched roles, which have no
+selection view before the profile is saved, get the same safe migration when the setup saves.
+An ambiguous or unmatched label is never auto-written; it stays visible for replacement. Those screens use the live v2 effort ids and `Provider default`
 instead of the six legacy labels whenever a selection view or offered v2 effort ids exist; the
 legacy picker remains only as a compatibility fallback where neither does.
 

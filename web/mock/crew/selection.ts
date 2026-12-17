@@ -24,7 +24,7 @@ const MOCK_EFFORTS: Record<string, string[]> = {
 const MOCK_DEFAULT_MODEL: Record<string, string> = {
   claude: "sonnet-4.6",
   codex: "gpt-6-astra",
-  deepseek: "deepseek-chat",
+  deepseek: "deepseek-reasoner",
 };
 
 const KNOWN_PROVIDERS = ["antigravity", "claude", "codex", "cursor", "deepseek", "fx", "gemini", "kiro", "muse", "opencode", "pi"];

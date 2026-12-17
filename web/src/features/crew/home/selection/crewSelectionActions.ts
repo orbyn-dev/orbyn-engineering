@@ -1,5 +1,6 @@
 import type { BotSelectionView } from "../../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../../api/types";
+import { toWireProvider } from "../crewProfileCodec";
 import type { CrewRoleConfig } from "../crewProfileTypes";
 import {
   deleteBotSelection,
@@ -18,6 +19,7 @@ import {
   selectionNeedsChoice,
   selectionPreflightError,
 } from "./crewSelection";
+import { migrateLegacyRoleSelection } from "./crewSelectionMigration";
 
 /** The selection edit state both the setup save and its preflight read. */
 export interface CrewSelectionSaveState {
@@ -144,18 +146,32 @@ export async function rollbackSetupSelections(
 /**
  * Save each touched role's v2 record after its profile save, in roster order, reporting each
  * applied role so a later failure can roll back what already succeeded.
+ *
+ * An untouched role on a fresh proposal has no selection view (the bot did not exist when the
+ * screen loaded). When its legacy fields safely migrate, persist that v2 record now instead of
+ * leaving it legacy-only until the profile is reopened. Existing legacy views are left to the
+ * load migration so this never rewrites a view the person is looking at.
  */
 export async function saveTouchedSelections(
   scope: string,
   roles: readonly CrewRoleConfig[],
   state: CrewSelectionSaveState,
+  byEngine: Record<string, EngineModels>,
   onSaved?: (roleId: string) => void,
 ): Promise<void> {
   for (const role of roles) {
-    if (!state.touched[role.id] && !(role.id in state.efforts)) continue;
     const view = state.views[role.id];
-    const effortId = effectiveEffortId(role, view, state.efforts);
-    await saveBotSelection(scope, role.id, role, view, effortId);
+    if (state.touched[role.id] || role.id in state.efforts) {
+      const effortId = effectiveEffortId(role, view, state.efforts);
+      await saveBotSelection(scope, role.id, role, view, effortId);
+      onSaved?.(role.id);
+      continue;
+    }
+    if (view !== undefined) continue;
+    const record = migrateLegacyRoleSelection(role, byEngine[toWireProvider(role.provider)]);
+    if (!record) continue;
+    if (scope === "global") await putGlobalBotSelection(role.id, record);
+    else await putBotSelection(scope, role.id, record);
     onSaved?.(role.id);
   }
 }
