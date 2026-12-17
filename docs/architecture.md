@@ -4949,7 +4949,11 @@ An explicit download releases admission at ready and never installs or restarts.
 `POST /api/updates/app/apply` installs only that ready generation. It rechecks active runs and holds
 admission until exit or failure. The shell installs the same captured handle and verified bytes on a
 blocking worker; the plugin verifies them again. On Windows the plugin launches the installer and
-exits; neither its pre-exit callback nor a process exit proves the new version installed. On macOS
+exits; neither its pre-exit callback nor a process exit proves the new version installed. The
+installer restarts the app, whose service can write its handle before the old service finishes
+its own shutdown; because a service removes `service.json` only while it names that service's
+process (see [Command line](#command-line)), the old shutdown
+leaves the replacement's handle in place. On macOS
 installation returns before the shell requests restart. There is no completed-install status based on
 those events. An install error retains the verified payload for an explicit retry and releases admission;
 a download/verification error retains no stage and releases admission. Check errors preserve the
@@ -6173,8 +6177,12 @@ For normal workspace use, `orbyn` is a client of a running service: `thread`, `p
 `theme`, `status` and `doctor` go through the API the UI uses, and `serve` runs `orbynd`
 from beside it. It finds the service in `service.json` in the data folder (`--data-dir`,
 `ORBYN_DATA_DIR`), holding the URL, the launch token and the process id. That file is
-private like any secret file and goes when the service stops; one left by a crash reads
-as nothing running. Exit codes are 0, 1 when a request was refused or a waited-on run
+private like any secret file and goes when its service stops, but only while it still names
+that service's own process: an app update starts the replacement app (and its service) before
+the old service finishes stopping, and the old service must not delete the replacement's
+handle. A handle left by a crash, or one that names another process, reads as nothing running
+for the old service and is left to its owner; the replacement service overwrites it with its own
+at startup. Exit codes are 0, 1 when a request was refused or a waited-on run
 did not complete, and 2 when no service is running. `--json` prints the API's answer.
 
 `orbyn`, `orbyn <folder>` and `orbyn start` reuse a service that answers or start one that

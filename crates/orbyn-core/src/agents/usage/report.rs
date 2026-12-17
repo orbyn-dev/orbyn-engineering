@@ -766,7 +766,7 @@ impl UsageCenter {
                 .into_iter()
                 .filter_map(|total| total.reported_cents)
                 .collect();
-            if !billed.is_empty() {
+            if store.account_read(CURSOR)?.is_some() || !billed.is_empty() {
                 cursor_row.billed_cents = Some(billed.into_iter().fold(0i64, i64::saturating_add));
             }
         }
