@@ -322,3 +322,45 @@ describe("Round-21 K9-a restore-context fixtures", () => {
     expect(api.handle("GET", "/api/crew/threads/t-done/session/restore/candidates?worker=w-trace-replay-1").body).toMatchObject({ code: "restore_no_compaction" });
   });
 });
+
+describe("Round-24 G11 delegated-work fixtures", () => {
+  type G11View = { workers: Array<{ group: string }>; shared_tasks: Array<{ state: string; verification: string }>; background_jobs: Array<{ state: string }>; delegated_work?: { state: string; reason?: string; running_workers: number; waiting_workers: number; open_tasks: number; awaiting_verification: number; blocked_tasks: number; ready_tasks: number; running_jobs: number; queued_direct_messages: number; at: string } };
+  const viewOf = (scenario: Parameters<typeof api.reset>[0]) => { api.reset(scenario); return api.handle("GET", "/api/crew/threads/t-done/session").body as unknown as G11View; };
+  it("derives work_remaining, queued/jobs, waiting-only, complete, none and unknown consistently with the view", () => {
+    const open = viewOf("crew-g11");
+    expect(open.delegated_work).toMatchObject({ state: "work_remaining", running_workers: 1, waiting_workers: 1, open_tasks: 1, awaiting_verification: 1, blocked_tasks: 4, ready_tasks: 1, running_jobs: 0, queued_direct_messages: 0 });
+    expect(open.workers.filter((w) => w.group === "running")).toHaveLength(1);
+    expect(open.workers.filter((w) => w.group === "waiting" || w.group === "attention")).toHaveLength(1);
+    expect(open.shared_tasks.filter((t) => t.state === "blocked")).toHaveLength(4);
+    expect(open.shared_tasks.filter((t) => t.state === "pending")).toHaveLength(1);
+    expect(open.background_jobs.filter((j) => j.state === "running")).toHaveLength(0);
+
+    const queued = viewOf("crew-g11-queued-jobs");
+    expect(queued.delegated_work).toMatchObject({ state: "work_remaining", running_jobs: 1, queued_direct_messages: 1 });
+    expect(queued.background_jobs.filter((j) => j.state === "running")).toHaveLength(1);
+
+    const waiting = viewOf("crew-g11-waiting");
+    expect(waiting.delegated_work).toMatchObject({ state: "work_remaining", running_workers: 0, waiting_workers: 1, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0 });
+    expect(waiting.workers.every((w) => w.group === "waiting" || w.group === "attention")).toBe(true);
+    expect(waiting.shared_tasks).toHaveLength(0);
+
+    const complete = viewOf("crew-g11-complete");
+    expect(complete.delegated_work).toMatchObject({ state: "complete", running_workers: 0, waiting_workers: 0, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0 });
+    expect(complete.shared_tasks.every((t) => t.state === "completed" && t.verification === "verified")).toBe(true);
+    expect(complete.workers.every((w) => w.group === "settled")).toBe(true);
+    expect(complete.background_jobs.some((j) => j.state === "running")).toBe(false);
+
+    const none = viewOf("crew-g11-none");
+    expect(none.delegated_work).toMatchObject({ state: "none", running_workers: 0, waiting_workers: 0, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0 });
+    expect(none.workers).toHaveLength(0);
+    expect(none.shared_tasks).toHaveLength(0);
+    expect(none.background_jobs).toHaveLength(0);
+
+    const unknown = viewOf("crew-g11-unknown");
+    expect(unknown.delegated_work).toMatchObject({ state: "unknown", reason: "data_incomplete" });
+
+    // Existing scenarios keep no delegated_work field (older payloads remain valid).
+    const plain = viewOf("crew-plan-e");
+    expect(plain.delegated_work).toBeUndefined();
+  });
+});

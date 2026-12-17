@@ -222,4 +222,60 @@ export const crewRound16Frames = {
     ],
     wait: 1800,
   },
+  // Round 24 / G11: structural delegated-work/completion status (scenario crew-g11*).
+  "crew-g11-reply-open": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11",
+    steps: [{ do: "scroll", selector: ".transcript", top: 9999 }],
+    wait: 1800,
+  },
+  "crew-g11-reply-complete": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11-complete",
+    steps: [{ do: "scroll", selector: ".transcript", top: 9999 }],
+    wait: 1800,
+  },
+  "crew-g11-reply-open-narrow": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11",
+    width: 420,
+    steps: [{ do: "scroll", selector: ".transcript", top: 9999 }],
+    wait: 1800,
+  },
+  "crew-g11-session-open": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11",
+    steps: [click("button", "Session panel")],
+    wait: 1600,
+  },
+  "crew-g11-session-complete": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11-complete",
+    steps: [click("button", "Session panel")],
+    wait: 1600,
+  },
+  "crew-g11-no-delegated": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11-none",
+    steps: [click("button", "Session panel")],
+    wait: 1600,
+  },
+  "crew-g11-unknown": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11-unknown",
+    steps: [click("button", "Session panel")],
+    wait: 1600,
+  },
+  "crew-g11-session-queued-jobs": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11-queued-jobs",
+    steps: [click("button", "Session panel")],
+    wait: 1600,
+  },
+  "crew-g11-waiting": {
+    route: "#/threads/t-done",
+    scenario: "crew-g11-waiting",
+    steps: [{ do: "scroll", selector: ".transcript", top: 9999 }],
+    wait: 1800,
+  },
 };

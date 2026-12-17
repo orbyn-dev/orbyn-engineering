@@ -11,6 +11,7 @@ import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
 import { DeliverablesSection } from "../deliverables/DeliverablesSection";
 import { deliverableCountSummary, deliverableOutlineOf } from "../deliverables/deliverablesModel";
+import { DelegatedWorkSection } from "../completion/delegatedWork";
 import { ContextEvidenceView } from "../explain/ContextEvidenceView";
 import { contextEvidenceFromSession } from "../explain/contextEvidence";
 import { SkillInventoryRow, sessionSkillInventoryOf } from "../explain/planE/skillInventory";
@@ -245,6 +246,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
             <SessionStatsGrid stats={sessionStats} ariaLabel="Session statistics" />
           </div>
         ) : null}
+        {view && contextTrusted ? <DelegatedWorkSection view={view} /> : null}
         {view && env ? (
           <>
             <SpSection label="Environment">

@@ -1,6 +1,7 @@
 // Shared helpers, constants and fixture builders for the QA mock session view (W5/W10 contract).
 import type { WireThreadEvent } from "../../src/api/types.ts";
 import type { SessionContext } from "../../src/generated/SessionContext.ts";
+import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import type { DelegatedBotSummary } from "../../src/generated/DelegatedBotSummary.ts";
 import type { Project } from "../../src/generated/Project.ts";
 import type { SessionEnvironment } from "../../src/generated/SessionEnvironment.ts";
@@ -434,4 +435,57 @@ export function appendRestoreEvents(events: readonly WireThreadEvent[], threadId
     } },
   };
   return [...next, injection];
+}
+
+
+// Round-24 G11: delegated-work/completion fixtures derived from the same session view the UI reads.
+// open = work remaining counts are consistent with the workers/tasks/jobs in this view; complete and
+// none rewrite those rows so S1 and the G11 status cannot contradict each other.
+export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string): ThreadSessionView {
+  if (!scenario.startsWith("crew-g11") || view.thread_id !== "t-done") return view;
+  const kind = scenario.slice("crew-g11".length);
+  const base = structuredClone(view);
+  const countsOf = (v: ThreadSessionView, queued: number, jobsOverride?: number) => ({
+    // W5 buckets are disjoint: open_tasks excludes blocked/ready/awaiting; total incomplete is their sum.
+    running_workers: v.workers.filter((worker) => worker.group === "running").length,
+    waiting_workers: v.workers.filter((worker) => worker.group === "waiting" || worker.group === "attention").length,
+    open_tasks: v.shared_tasks.filter((task) => task.state === "in_progress" || task.state === "needs_person").length,
+    awaiting_verification: v.shared_tasks.filter((task) => task.state === "completed" && task.verification !== "verified" && task.verification !== "not_required").length,
+    blocked_tasks: v.shared_tasks.filter((task) => task.state === "blocked").length,
+    ready_tasks: v.shared_tasks.filter((task) => task.state === "pending").length,
+    running_jobs: jobsOverride ?? v.background_jobs.filter((job) => job.state === "running").length,
+    queued_direct_messages: queued,
+  });
+  if (kind === "-none") {
+    base.workers = [];
+    base.shared_tasks = [];
+    base.background_jobs = [];
+    base.delegated_work = { state: "none", running_workers: 0, waiting_workers: 0, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0, at: now };
+    return base;
+  }
+  if (kind === "-complete") {
+    base.workers = base.workers.filter((worker) => worker.group === "settled").map((worker) => ({ ...worker, group: "settled", status_label: "Done", verified_result: true }));
+    base.shared_tasks = base.shared_tasks.map((task) => ({ ...task, state: "completed", verification: "verified", blocked_by: [] }));
+    base.background_jobs = base.background_jobs.map((job) => ({ ...job, state: "finished", ended_at: job.ended_at ?? now, stoppable: false }));
+    base.delegated_work = { state: "complete", running_workers: 0, waiting_workers: 0, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0, at: now };
+    return base;
+  }
+  if (kind === "-waiting") {
+    base.workers = base.workers.filter((worker) => worker.group === "waiting" || worker.group === "attention");
+    base.shared_tasks = [];
+    base.background_jobs = [];
+    base.delegated_work = { state: "work_remaining", running_workers: 0, waiting_workers: base.workers.length, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0, at: now };
+    return base;
+  }
+  if (kind === "-unknown") {
+    base.delegated_work = { state: "unknown", reason: "data_incomplete", at: now, running_workers: 0, waiting_workers: 0, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0 };
+    return base;
+  }
+  if (kind === "" || kind === "-queued-jobs" || kind === "-work-remaining") {
+    if (kind !== "-queued-jobs") base.background_jobs = base.background_jobs.map((job) => job.state === "running" ? { ...job, state: "finished", ended_at: job.ended_at ?? now, stoppable: false } : job);
+    const counts = countsOf(base, kind === "-queued-jobs" ? 1 : 0);
+    base.delegated_work = { state: "work_remaining", ...counts, at: now };
+    return base;
+  }
+  return view;
 }

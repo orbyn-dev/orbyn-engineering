@@ -1,4 +1,7 @@
 import { useClearSelectionOnLeave } from "../../lib/clearSelection";
+import { useCrewFlag } from "../crew";
+import { G11ReplyFooter, delegatedWorkOf, replyFooterTargetOf } from "./crew/completion/delegatedWork";
+import { useThreadSessionView } from "./crew/session/useThreadSessionView";
 import { ArrowDown } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useThreadLogs, type LocalPrompt } from "../../product/state/threadLogs";
@@ -117,8 +120,11 @@ export function Transcript({
   footer,
   readUpTo,
   quoteToBot,
+  crewRefreshToken,
 }: {
   threadId: string;
+  /** G11: delegated-bot state token from ThreadView; a change refreshes the Chief completion read. */
+  crewRefreshToken?: string;
   active: boolean;
   activeRunId?: string | null;
   /** Rows after this time are new to you, and a line marks where they start. */
@@ -163,6 +169,19 @@ export function Transcript({
     return entries.find((entry) => entryHasTool(entry))?.key ?? null;
   }, [engine, items, entries]);
   const run = thread?.id === threadId ? thread.active_run : null;
+  // G11: one derived delegated-work status feeds the Chief reply footer; reads the same session
+  // record as the Session panel, only on a trusted Chief thread in Crew preview (never a worker/side thread).
+  const crewPreview = useCrewFlag();
+  const relation = thread?.lifecycle?.relation ?? null;
+  const chiefThread = Boolean(crewPreview && thread && thread.imported_at === undefined && !thread.scratch && !thread.project_removed && relation !== "crew" && relation !== "subagent" && relation !== "side");
+  const lastTranscriptMessage = items.length > 0 ? [...items].reverse().find((item) => item.kind === "message") : undefined;
+  const completionToken = [active ? "active" : "idle", activeRunId ?? "", stream?.status ?? "", thread?.active_run?.state ?? "", thread?.lifecycle?.settled_at ?? "", crewRefreshToken ?? "", lastTranscriptMessage?.key ?? "", lastTranscriptMessage?.done === true ? "done" : "pending"].join("|");
+  const completionRead = useThreadSessionView(chiefThread ? threadId : "", completionToken);
+  const delegatedWork = chiefThread && completionRead.view && completionRead.view.environment?.trusted !== false ? delegatedWorkOf(completionRead.view) : null;
+  const chiefRunActive = Boolean(thread?.active_run);
+  const replyTarget = delegatedWork ? replyFooterTargetOf(items, delegatedWork, chiefRunActive) : null;
+  const replyRowIndex = replyTarget ? rowOfItem.get(replyTarget.itemKey) : undefined;
+  const replyEntryKey = replyRowIndex !== undefined ? entries[replyRowIndex]?.key ?? null : null;
   const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
     [active, activeRunId, log, run, threadId]);
   const turnPrompts = cachedTurnPrompts(items, indexByKey);
@@ -439,6 +458,9 @@ export function Transcript({
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
                       {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
                       <Row entry={entry} live={active} tools={tools} quoteToBot={quoteToBot} />
+                      {delegatedWork && replyTarget && entry.key === replyEntryKey ? (
+                        <G11ReplyFooter status={delegatedWork} replyKey={replyTarget.itemKey} replyRunId={replyTarget.runId} />
+                      ) : null}
                       {skills && !skills.before && <TurnSkills threadId={threadId} {...skills} />}
                       {entry.key === firstToolEntryKey && engine ? <UnmanagedFirstAction engine={engine} /> : null}
                     </div>

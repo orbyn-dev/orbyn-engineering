@@ -314,6 +314,7 @@ export function ThreadView({ id }: { id: string }) {
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
               active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}
+              crewRefreshToken={crewChannel.bots.map((bot) => bot.bot_id + ":" + bot.state + ":" + (bot.active_task_id ?? "")).join("|")}
               readUpTo={lastVisit}
               header={
                 <>
