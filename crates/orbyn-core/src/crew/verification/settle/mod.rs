@@ -219,7 +219,9 @@ impl Core {
             WakeEdge::FormalResult {
                 task: run.task_id.clone(),
                 result: result.id.to_string(),
+                state: format!("{:?}", result.state),
                 final_result: result.r#final,
+                held: !held.is_empty(),
             },
         );
         let enqueued = match self.runs.enqueue_crew_note(&run.lead_thread_id, &full, &[]) {

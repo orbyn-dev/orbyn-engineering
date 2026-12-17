@@ -27,6 +27,9 @@ fn sorted_json_markers(mut markers: Vec<String>) -> Vec<String> {
     markers.sort();
     markers
 }
+/// Candidate trigger identity for `delivered_results`: batch outcomes, pending CI, review notice key,
+/// formal result id/state/held-message presence, counterexample, idle and protected identity. Goal
+/// attempt terminal states are compared by `goal_revision`; texts and timestamps never enter.
 pub(super) fn trigger_parts(edge: &WakeEdge, goal: Option<&CrewGoal>) -> Option<Vec<String>> {
     let mut parts = vec![edge.code().to_owned()];
     match edge {
@@ -89,20 +92,26 @@ pub(super) fn trigger_parts(edge: &WakeEdge, goal: Option<&CrewGoal>) -> Option<
         WakeEdge::FormalResult {
             task,
             result,
+            state,
             final_result,
+            held,
         } => {
-            if task.is_empty() || result.is_empty() {
+            if task.is_empty() || result.is_empty() || state.is_empty() {
                 return None;
             }
             parts.push(task.clone());
             parts.push(result.clone());
+            parts.push(state.clone());
             parts.push(final_result.to_string());
+            parts.push(held.to_string());
         }
         WakeEdge::HumanResume { goal } | WakeEdge::PersonRetry { task: goal } => {
             parts.push(goal.clone());
         }
     }
-    if parts.iter().map(String::len).sum::<usize>() > MAX_TRIGGER_BYTES {
+    if parts.len() > MAX_TRIGGER_PARTS
+        || parts.iter().map(String::len).sum::<usize>() > MAX_TRIGGER_BYTES
+    {
         return None;
     }
     Some(parts)
@@ -195,6 +204,7 @@ fn readiness_markers(goal: Option<&CrewGoal>) -> Option<Vec<String>> {
 }
 struct ActiveGather {
     markers: Vec<String>,
+    channel_scope: Vec<String>,
     child_threads: Vec<String>,
     turn_budgets: Vec<u32>,
     pending_batches: bool,
@@ -242,7 +252,7 @@ impl Core {
         let dependency = dependency_markers(goal)?;
         let authority =
             self.gather_authority(thread, target_thread_id, role, &active.child_threads)?;
-        let leases = self.gather_leases(goal, &active.markers)?;
+        let leases = self.gather_leases(goal, &active.channel_scope)?;
         let budget = self.gather_budget(thread.project_id.as_str(), &active.turn_budgets)?;
         let delivered = digest(&[trigger.to_owned()]);
         let mut fingerprint = PlanFingerprint::default();
@@ -284,8 +294,6 @@ impl Core {
             depth: u8,
             origin: String,
             batch_run_id: Option<String>,
-            caller_thread_id: Option<String>,
-            waiting_approval: bool,
             turn_budget: u32,
             owned_paths: Vec<String>,
             worktree_present: bool,
@@ -311,8 +319,6 @@ impl Core {
                     depth: entry.depth,
                     origin: format!("{:?}", entry.origin),
                     batch_run_id: entry.batch_run_id.clone(),
-                    caller_thread_id: entry.caller_thread_id.clone(),
-                    waiting_approval: entry.waiting_approval,
                     turn_budget: entry.turn_budget,
                     owned_paths: entry.owned_paths.clone(),
                     worktree_present: entry.worktree.is_some(),
@@ -325,29 +331,42 @@ impl Core {
             (entries, pending_batches)
         };
         let mut markers = Vec::new();
+        let mut channel_scope = Vec::new();
         let mut child_threads = Vec::new();
         let mut turn_budgets = Vec::new();
         for entry in entries {
             let snapshot = self.crew.bot_drain.snapshot(&entry.parent, &entry.bot_id);
             let mut owned = entry.owned_paths.clone();
+            if let Some(snap) = &snapshot {
+                owned.extend(snap.owned_paths.iter().cloned());
+            }
             owned.sort();
-            let drain_state = snapshot.as_ref().map(|snap| format!("{:?}", snap.state));
-            let marker = serde_json::to_string(&json!({
-                "child": &entry.child_id,
-                "bot": &entry.bot_id,
-                "task": &entry.task_id,
-                "depth": entry.depth,
-                "origin": &entry.origin,
-                "batch": &entry.batch_run_id,
-                "caller": &entry.caller_thread_id,
-                "waiting_approval": entry.waiting_approval,
-                "turn_budget": entry.turn_budget,
-                "owned_paths": &owned,
-                "worktree": entry.worktree_present,
-                "drain_state": &drain_state,
-            }))
-            .ok()?;
-            markers.push(marker);
+            owned.dedup();
+            let worktree = entry.worktree_present
+                || snapshot
+                    .as_ref()
+                    .is_some_and(|snap| snap.worktree_path.is_some());
+            let is_writer = snapshot.as_ref().map(|snap| snap.is_writer);
+            markers.push(
+                serde_json::to_string(&json!({
+                    "task": &entry.task_id,
+                    "bot": &entry.bot_id,
+                    "state": "active",
+                    "origin": &entry.origin,
+                    "batch": &entry.batch_run_id,
+                    "depth": entry.depth,
+                }))
+                .ok()?,
+            );
+            channel_scope.push(
+                serde_json::to_string(&json!({
+                    "task": &entry.task_id,
+                    "owned_paths": &owned,
+                    "worktree": worktree,
+                    "is_writer": is_writer,
+                }))
+                .ok()?,
+            );
             child_threads.push(entry.child_id);
             turn_budgets.push(entry.turn_budget);
         }
@@ -363,6 +382,7 @@ impl Core {
                             "step": &attempt.step_id,
                             "bot": &attempt.bot_id,
                             "state": &attempt.state,
+                            "origin": "goal_attempt",
                         }))
                         .ok()?,
                     );
@@ -377,6 +397,7 @@ impl Core {
         turn_budgets.sort_unstable();
         Some(ActiveGather {
             markers: sorted_json_markers(all),
+            channel_scope: sorted_json_markers(channel_scope),
             child_threads,
             turn_budgets,
             pending_batches,
@@ -420,7 +441,7 @@ impl Core {
             };
             for approval in approvals {
                 approval_markers.push(format!(
-                    "{team_role}|{thread_id}|{}|{}",
+                    "{team_role}|{}|{}",
                     approval.id,
                     approval_state_name(&approval.state)
                 ));

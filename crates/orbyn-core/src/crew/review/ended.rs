@@ -14,7 +14,7 @@ use crate::store::CrewReview;
 
 impl Core {
     /// Queues a short notice for the lead of the crew `task_id` belongs to, as data.
-    pub(super) fn tell_lead_text(&self, task_id: &str, text: &str, notice_key: &str) {
+    pub(in crate::crew) fn tell_lead_text(&self, task_id: &str, text: &str, notice_key: &str) {
         let Ok(Some(run)) = self.store.crew_run(task_id) else {
             return;
         };

@@ -10,6 +10,30 @@
 //! anything; it never starts a model call or an engine; and it reads no timestamps, progress
 //! counters or clock-derived values into equality. Unknown, oversized or unreadable state fails
 //! open: the existing wake path runs unchanged.
+//!
+//! Classification ownership: `active_work` is the sorted `(task, bot, step?, state, origin,
+//! batch?, depth)` tuple for active channel entries (constant state `active`) and live goal
+//! attempts; drain phase, progress counters, waiting-approval flags and per-run budgets are
+//! excluded. `leases` owns channel owned paths/worktree/is-writer and formal recorded lease states;
+//! `approvals` owns approval row identity/state; `budget` owns the effective wake cap and configured
+//! turn budgets; `delivered_results` is the candidate trigger identity (batch outcomes, pending CI,
+//! review notice key, formal result id/state/held-message presence, counterexample, idle/protected)
+//! plus formal goal/lease context, while attempt terminal states are also covered by
+//! `goal_revision`.
+//!
+//! Bounds: 256 baselines, 64 projects, 512 records, 64 active entries, 200 approval rows,
+//! 65 approval threads (active cap + target), 128 lease rows, 24 trigger parts, 4096 trigger bytes,
+//! 1024 guidance targets (bounded guidance map; eviction prefers a target without a baseline and may
+//! conservatively reset an epoch, never causing false redundancy). Eviction is deterministic
+//! oldest-sequence with key tie-break; trigger over-cap fails open as `unavailable`/`trigger_missing`.
+//!
+//! Baseline invalidation: `clear_crew_channel_wakes`, `stop_all_channel_bots`, archive retirement and
+//! `close_lead` invalidate the parent and helper children; a single-bot stop takes effect at
+//! settlement, and a stop-only batch is dropped without a candidate. The channel `on_stop_all`
+//! callback clears/persists wake state without invalidating; its current callers invalidate first, a
+//! latent gap only. The probe runs synchronously before the existing enqueue and never postpones,
+//! retries or makes a wake conditional. A missing target thread returns a disabled pending (no
+//! candidate) intentionally; the test-only global baseline count is documented at its accessor.
 mod commit;
 mod projection;
 
@@ -26,9 +50,10 @@ const MAX_OBSERVATION_RECORDS: usize = 512;
 const MAX_GUIDANCE_TARGETS: usize = 1024;
 const MAX_ACTIVE_ENTRIES: usize = 64;
 const MAX_APPROVAL_ROWS: usize = 200;
-const MAX_APPROVAL_THREADS: usize = 66;
+const MAX_APPROVAL_THREADS: usize = MAX_ACTIVE_ENTRIES + 1;
 const MAX_LEASE_ROWS: usize = 128;
-const MAX_TRIGGER_BYTES: usize = 32_768;
+const MAX_TRIGGER_PARTS: usize = 24;
+const MAX_TRIGGER_BYTES: usize = 4096;
 /// Closed set of automatic and protected wake edges. Protected edges are observed only and can
 /// never be suppression candidates.
 #[derive(Clone, Debug)]
@@ -46,7 +71,9 @@ pub(in crate::crew) enum WakeEdge {
     FormalResult {
         task: String,
         result: String,
+        state: String,
         final_result: bool,
+        held: bool,
     },
     BatchSettlement {
         batch_run_id: String,

@@ -7,6 +7,8 @@ use crate::app::Core;
 impl Core {
     /// Builds the observation for a protected edge and commits it after the enqueue call. The
     /// target thread is read only to attribute the record to its project; no plan reads happen.
+    /// A missing target thread returns a disabled pending (no candidate) intentionally: the existing
+    /// enqueue fails/refuses on its own and the observation does not invent an unavailable candidate.
     pub(in crate::crew) fn observe_wake_before(
         &self,
         target_thread_id: &str,
@@ -255,7 +257,9 @@ impl Core {
         );
     }
     /// Bumps the in-memory human-guidance epoch for a thread. Called only from
-    /// `note_crew_human_message`; never persists and never changes wake state.
+    /// `note_crew_human_message`; never persists and never changes wake state. Eviction at
+    /// MAX_GUIDANCE_TARGETS prefers a target without a baseline and may conservatively reset an
+    /// epoch, which can only cause a later `changed`, never a false redundancy.
     pub(in crate::crew) fn note_wake_guidance(&self, thread_id: &str) {
         let observation = &self.crew.wake_observation;
         let mut state = observation.lock_state();
@@ -312,7 +316,8 @@ impl Core {
                 .count(),
         }
     }
-    /// Test-only total baseline count for cap/eviction assertions.
+    /// Test-only global baseline count across all projects (not project-scoped); the snapshot above is
+    /// project-scoped. Used by cap/eviction assertions.
     #[cfg(any(test, feature = "test-support"))]
     #[allow(dead_code)]
     pub(crate) fn wake_observation_baseline_count(&self) -> usize {
