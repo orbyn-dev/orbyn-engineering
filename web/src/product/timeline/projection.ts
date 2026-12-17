@@ -80,6 +80,13 @@ function lifecycleNote(name: string, value: JsonValue, engineName: string | null
   return typeof note === "string" ? note : note(value, engineName);
 }
 
+/** A visible engine warning (for example a configured fallback model), never a silent swap. */
+function warningText(value: JsonValue): string {
+  const message = record(value)?.message;
+  const text = typeof message === "string" ? message.trim() : "";
+  return text || "The engine reported a warning.";
+}
+
 function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null): void {
   // Terminal runs are immutable: late or duplicate frames for a closed run_id cannot revive or mutate it.
   if (wire.run_id && fold.runs[wire.run_id]?.endedAt != null) return;
@@ -259,8 +266,12 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       break;
     }
     case "CUSTOM": {
+      const warning = event.name === "engine.warning" ? warningText(event.value) : null;
       const note = lifecycleNote(event.name, event.value, engineName);
-      if (note !== null) {
+      if (warning !== null) {
+        put(fold, { ...base, key: `notice:${wire.seq}`, kind: "notice", tone: "neutral", text: warning, code: "engine_warning" });
+        log("Engine warning", warning, "attention");
+      } else if (note !== null) {
         put(fold, { ...base, key: `notice:${wire.seq}`, kind: "notice", tone: "neutral", text: note, code: null });
         log(note, null);
       } else if (event.name === "user.attachments") {

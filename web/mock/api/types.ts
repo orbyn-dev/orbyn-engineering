@@ -10,6 +10,9 @@ export type Scenario =
   | "default"
   /** W3 Round-17 crash-loop held state: t-interrupted is held needs_person after repeated restarts (no automatic resume). */
   | "crew-crash-loop"
+  /** Round-27 G13 fallback warning: valid `engine.warning` notice in the invoice turn, or a malformed one. */
+  | "crew-fallback"
+  | "crew-fallback-malformed"
   /** Round-20 Plan E UI fixtures: K5-a skill inventory, K7-a context attempts, K3-a selection basis, provider compaction rows. */
   | "crew-plan-e"
   /** Round-24 G11 delegated-work completion fixtures: open mix, complete, none, unknown, queued/jobs. */
