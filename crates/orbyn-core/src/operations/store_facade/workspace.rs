@@ -62,10 +62,15 @@ impl Core {
             Err(KernelError::Refused(error)) => Err(error),
             Err(error) => {
                 debug_assert!(error.may_fall_back());
-                tracing::debug!(
-                    plugin = error.plugin(),
-                    "the registered session plan read is unavailable; using the original implementation"
-                );
+                // Warn once per process so a sticky failure is visible without flooding logs; shutdown
+                // cancellations also land here and repeat on every request until the process exits.
+                static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
+                FALLBACK_WARNED.call_once(|| {
+                    tracing::warn!(
+                        plugin = error.plugin(),
+                        "the registered session plan read is unavailable; falling back to the original implementation (later fallbacks are not logged)"
+                    );
+                });
                 self.session_plan_original(thread)
             }
         }

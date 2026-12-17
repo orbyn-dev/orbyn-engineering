@@ -36,7 +36,7 @@ impl ScopeKind {
 /// Describes one compiled plugin: stable identity, contract version, host API, scope and the
 /// capabilities it provides and requires. Every registration provides exactly one capability.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct PluginDescriptor {
+pub(crate) struct KernelPluginDescriptor {
     /// Stable dotted identifier, e.g. `orbyn.crew.return-briefing`.
     pub(crate) id: &'static str,
     /// Contract version of this plugin, `major.minor.patch`.
@@ -121,7 +121,7 @@ impl CancelToken {
 /// Whether a compiled plugin handles read queries or provides a service other plugins require.
 /// The two capability kinds never satisfy each other's dependencies or calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PluginKind {
+pub(crate) enum KernelPluginKind {
     Query,
     Service,
 }
@@ -295,7 +295,7 @@ pub(crate) struct Observation {
 
 /// Inventory row for diagnostics: descriptor and effective availability.
 #[derive(Clone, Debug)]
-pub(crate) struct PluginReport {
-    pub(crate) descriptor: PluginDescriptor,
+pub(crate) struct KernelPluginReport {
+    pub(crate) descriptor: KernelPluginDescriptor,
     pub(crate) availability: Availability,
 }

@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::contract::{
-    BuildResult, HOST_API, PluginDescriptor, PluginKind, QueryHandler, ReadQuery, ServiceKey,
+    BuildResult, HOST_API, KernelPluginDescriptor, KernelPluginKind, QueryHandler, ReadQuery,
+    ServiceKey,
 };
 use super::registry::{Factory, Lifecycle, PluginRecord, Registry};
 
@@ -18,9 +19,9 @@ const MAX_VERSION_CHARS: usize = 32;
 const MAX_REQUIRES: usize = 16;
 
 struct PendingPlugin {
-    descriptor: PluginDescriptor,
+    descriptor: KernelPluginDescriptor,
     build: Factory,
-    kind: PluginKind,
+    kind: KernelPluginKind,
 }
 
 /// Collects compiled plugins. Registration validates shape and identity; [`Self::build`] validates
@@ -28,6 +29,9 @@ struct PendingPlugin {
 #[derive(Default)]
 pub(crate) struct RegistryBuilder {
     plugins: Vec<PendingPlugin>,
+    // Indexes keep registration linear as the capability count grows (the plain scans were O(N^2)).
+    ids: HashMap<&'static str, ()>,
+    providers: HashMap<&'static str, &'static str>,
     disabled: Vec<&'static str>,
 }
 
@@ -40,7 +44,7 @@ impl RegistryBuilder {
     /// query's scope; `client_view` names the static frontend contribution, when there is one.
     pub(crate) fn register_query<Q: ReadQuery>(
         &mut self,
-        descriptor: PluginDescriptor,
+        descriptor: KernelPluginDescriptor,
         factory: impl Fn(&super::access::ServiceAccess<'_>) -> BuildResult<Box<dyn QueryHandler<Q>>>
         + Send
         + Sync
@@ -70,7 +74,7 @@ impl RegistryBuilder {
         self.push(PendingPlugin {
             descriptor,
             build,
-            kind: PluginKind::Query,
+            kind: KernelPluginKind::Query,
         })
     }
 
@@ -78,7 +82,7 @@ impl RegistryBuilder {
     /// descriptor's provided capability.
     pub(crate) fn register_service<S: Send + Sync + 'static>(
         &mut self,
-        descriptor: PluginDescriptor,
+        descriptor: KernelPluginDescriptor,
         key: &ServiceKey<S>,
         factory: impl Fn(&super::access::ServiceAccess<'_>) -> BuildResult<S> + Send + Sync + 'static,
     ) -> BuildResult<()> {
@@ -95,7 +99,7 @@ impl RegistryBuilder {
         self.push(PendingPlugin {
             descriptor,
             build,
-            kind: PluginKind::Service,
+            kind: KernelPluginKind::Service,
         })
     }
 
@@ -107,26 +111,21 @@ impl RegistryBuilder {
 
     fn push(&mut self, pending: PendingPlugin) -> BuildResult<()> {
         validate_descriptor(&pending.descriptor)?;
-        if let Some(existing) = self
-            .plugins
-            .iter()
-            .find(|other| other.descriptor.id == pending.descriptor.id)
-        {
+        if self.ids.contains_key(pending.descriptor.id) {
             return Err(format!(
                 "duplicate plugin id `{}` (also registered by `{}`)",
-                pending.descriptor.id, existing.descriptor.id
+                pending.descriptor.id, pending.descriptor.id
             ));
         }
-        if let Some(existing) = self
-            .plugins
-            .iter()
-            .find(|other| other.descriptor.provides == pending.descriptor.provides)
-        {
+        if let Some(existing) = self.providers.get(pending.descriptor.provides) {
             return Err(format!(
                 "capability `{}` already has a provider: plugin `{}`",
-                pending.descriptor.provides, existing.descriptor.id
+                pending.descriptor.provides, existing
             ));
         }
+        self.ids.insert(pending.descriptor.id, ());
+        self.providers
+            .insert(pending.descriptor.provides, pending.descriptor.id);
         self.plugins.push(pending);
         Ok(())
     }
@@ -155,7 +154,7 @@ impl RegistryBuilder {
                         plugin.descriptor.id
                     ));
                 }
-                if self.plugins[provider].kind != PluginKind::Service {
+                if self.plugins[provider].kind != KernelPluginKind::Service {
                     return Err(format!(
                         "plugin `{}` requires `{required}`, which plugin `{}` provides as a query; only service capabilities can be required",
                         plugin.descriptor.id, self.plugins[provider].descriptor.id
@@ -214,7 +213,7 @@ impl RegistryBuilder {
     }
 }
 
-fn validate_descriptor(descriptor: &PluginDescriptor) -> BuildResult<()> {
+fn validate_descriptor(descriptor: &KernelPluginDescriptor) -> BuildResult<()> {
     validate_identity(descriptor.id, "plugin id")?;
     validate_version(descriptor.version)?;
     if descriptor.host_api != HOST_API {

@@ -15,7 +15,7 @@ use orbyn_contracts::{
 
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::{
-    BuildResult, Call, CancelToken, HOST_API, PluginDescriptor, QueryHandler, ReadQuery,
+    BuildResult, Call, CancelToken, HOST_API, KernelPluginDescriptor, QueryHandler, ReadQuery,
     RegistryBuilder, ScopeKind, ServiceAccess, ServiceKey,
 };
 use crate::store::Store;
@@ -132,7 +132,7 @@ impl BriefingSnapshots {
 pub(crate) const SNAPSHOT_SERVICE: ServiceKey<BriefingSnapshots> =
     ServiceKey::new(SNAPSHOT_CAPABILITY);
 
-pub(crate) const SNAPSHOT_PLUGIN: PluginDescriptor = PluginDescriptor {
+pub(crate) const SNAPSHOT_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
     id: "orbyn.crew.briefing-snapshot",
     version: "1.0.0",
     host_api: HOST_API,
@@ -142,7 +142,7 @@ pub(crate) const SNAPSHOT_PLUGIN: PluginDescriptor = PluginDescriptor {
     client_view: None,
 };
 
-pub(crate) const BRIEFING_PLUGIN: PluginDescriptor = PluginDescriptor {
+pub(crate) const BRIEFING_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
     id: "orbyn.crew.return-briefing",
     version: "1.0.0",
     host_api: HOST_API,

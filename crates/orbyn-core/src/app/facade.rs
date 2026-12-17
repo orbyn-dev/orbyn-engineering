@@ -173,6 +173,9 @@ impl Core {
 
     /// Stops every engine, terminal and browser this process owns.
     pub async fn shutdown(&self) {
+        // Stop new Kernel admissions, cancel in-flight registered reads and dispose ready plugins
+        // before the subsystems they read from are closed. Idempotent with the registry Drop.
+        self.kernel.shutdown();
         self.runs.shutdown().await;
         self.setups.shutdown();
         self.terminals.close_all();

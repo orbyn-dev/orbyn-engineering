@@ -112,8 +112,10 @@ pub(crate) fn crew_merge_config(
 
 /// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
 /// original path; `registered`/`1`/`true`/`on` routes every registered pilot read through the
-/// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Unset (`None`)
-/// keeps the compiled default. This is a trusted local recovery control, not a user setting.
+/// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Keywords are
+/// recognized only as the whole value: a mixed list such as `legacy,crew.briefing.read.v1` is
+/// treated as exact keys, so do not mix keywords and keys. Unset (`None`) keeps the compiled
+/// default. This is a trusted local recovery control, not a user setting.
 pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Option<Vec<String>> {
     let raw = raw?;
     let trimmed = raw.trim();
@@ -164,11 +166,24 @@ mod tests {
                 "thread.plan.read.v1".to_owned()
             ])
         );
+        // A raw `*` selects all registered reads; the full-value keyword path also maps to `*`.
+        assert_eq!(parse_kernel_reads(Some("*")), Some(vec!["*".to_owned()]));
+        assert_eq!(parse_kernel_reads(Some(" * ")), Some(vec!["*".to_owned()]));
         // An unknown key is passed through; no registered read matches it, so the original path
         // serves. A typo in the recovery variable must not fail reads.
         assert_eq!(
             parse_kernel_reads(Some("crew.unknown.v1")),
             Some(vec!["crew.unknown.v1".to_owned()])
+        );
+        // Keywords are recognized only as the whole value. A comma list is always exact keys, so a
+        // mixed value such as `legacy,crew.briefing.read.v1` selects only that exact key; do not mix
+        // keywords with keys (documented in the module comment and docs/architecture.md).
+        assert_eq!(
+            parse_kernel_reads(Some("legacy,crew.briefing.read.v1")),
+            Some(vec![
+                "legacy".to_owned(),
+                "crew.briefing.read.v1".to_owned()
+            ])
         );
     }
 }

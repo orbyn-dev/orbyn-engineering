@@ -4,10 +4,18 @@
 //! cannot be built (a defect in compiled registrations), the failure is logged and the empty
 //! registry is used: every registered read degrades to its original implementation and no user
 //! workflow breaks.
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::app::Core;
 use crate::plugins::kernel::{Registry, RegistryBuilder};
 
-pub(super) fn build() -> Registry {
+pub(super) fn build(kernel_reads: &[String]) -> Registry {
+    if kernel_reads.is_empty() {
+        // Trusted local rollback: no registered read can be selected, so skip registry construction
+        // entirely. The original implementations serve every read and a future registration defect
+        // cannot affect a legacy rollback.
+        return Registry::empty();
+    }
     build_with(|builder| {
         crate::crew::briefing::kernel::register_kernel(builder)?;
         crate::conversation::plan_kernel::register_kernel(builder)
@@ -18,14 +26,32 @@ pub(super) fn build() -> Registry {
 /// compiled registrations is logged and yields an empty registry, never a startup failure.
 fn build_with(register: impl FnOnce(&mut RegistryBuilder) -> Result<(), String>) -> Registry {
     let mut builder = RegistryBuilder::new();
-    if let Err(error) = register(&mut builder) {
+    let registered = match catch_unwind(AssertUnwindSafe(|| register(&mut builder))) {
+        Ok(result) => result,
+        Err(_panic) => {
+            tracing::error!(
+                "Kernel plugin registration panicked; original read paths remain (panic containment is unwind-only)"
+            );
+            return Registry::empty();
+        }
+    };
+    if let Err(error) = registered {
         tracing::error!(
             %error,
             "could not register the Kernel pilot plugins; original read paths remain"
         );
         return Registry::empty();
     }
-    match builder.build() {
+    let built = match catch_unwind(AssertUnwindSafe(|| builder.build())) {
+        Ok(result) => result,
+        Err(_panic) => {
+            tracing::error!(
+                "Kernel registry build panicked; original read paths remain (panic containment is unwind-only)"
+            );
+            return Registry::empty();
+        }
+    };
+    match built {
         Ok(registry) => registry,
         Err(error) => {
             tracing::error!(
@@ -51,13 +77,21 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::CoreConfig;
     use crate::conversation::plan_kernel::PlanQuery;
     use crate::crew::briefing::kernel::BriefingQuery;
     use crate::plugins::kernel::AvailabilityState;
 
+    fn test_selection() -> Vec<String> {
+        vec![
+            "crew.briefing.read.v1".to_owned(),
+            "thread.plan.read.v1".to_owned(),
+        ]
+    }
+
     #[test]
     fn the_shipped_registration_builds_both_pilot_reads_eligible() {
-        let registry = build();
+        let registry = build(&test_selection());
         assert_eq!(registry.plugins().len(), 3);
         assert_eq!(
             registry.read_availability::<BriefingQuery>().state,
@@ -83,242 +117,72 @@ mod tests {
         );
     }
 
-    /// Manual performance comparison: set `ORBYN_KERNEL_PERF=1` and run this test with
-    /// `--nocapture`. Compares the original and registered paths on the same Core, data and fixture
-    /// with selection as the only variable, balanced alternating order (random start) and 30 cold launches + 150 warm
-    /// transitions per candidate. A normal test run returns immediately without measuring.
     #[test]
-    fn performance_comparison_between_original_and_registered_reads() {
-        if !matches!(
-            std::env::var("ORBYN_KERNEL_PERF").as_deref(),
-            Ok("1" | "true" | "yes")
-        ) {
-            return;
-        }
-        use std::hint::black_box;
-        use std::time::{Duration, Instant};
+    fn a_partial_registration_or_build_failure_yields_an_empty_registry() {
+        // First registration succeeds, second fails: the partial builder is dropped and no partial
+        // registry is installed.
+        let partial = build_with(|builder| {
+            crate::crew::briefing::kernel::register_kernel(builder)?;
+            Err("injected second registration failure".into())
+        });
+        assert!(partial.plugins().is_empty());
+        assert_eq!(
+            partial.read_availability::<BriefingQuery>().state,
+            AvailabilityState::Unavailable
+        );
+        // Registration succeeds but the graph has no provider for the disabled/required capability:
+        // the build error also degrades to the empty registry.
+        let unbuildable = build_with(|builder| {
+            crate::crew::briefing::kernel::register_kernel(builder)?;
+            builder.disable("missing.plugin");
+            Ok(())
+        });
+        assert!(unbuildable.plugins().is_empty());
+        // A panicking registration is contained in unwind builds and degrades the same way.
+        let panicked = build_with(|_builder| panic!("injected registration panic"));
+        assert!(panicked.plugins().is_empty());
+    }
 
-        use orbyn_contracts::{
-            AlwaysOnObservationKind, RecordObservationRequest, SessionPlan, SessionPlanStep,
-            UpdateSessionPlan,
-        };
+    #[test]
+    fn legacy_selection_skips_registry_construction() {
+        let registry = build(&[]);
+        assert!(registry.plugins().is_empty());
+        assert_eq!(
+            registry.read_availability::<BriefingQuery>().state,
+            AvailabilityState::Unavailable
+        );
+        assert_eq!(
+            registry.read_availability::<PlanQuery>().state,
+            AvailabilityState::Unavailable
+        );
+    }
 
-        use crate::app::CoreConfig;
-        use crate::crew::fixtures;
-
-        fn next_random(seed: &mut u64) -> u64 {
-            *seed ^= *seed << 13;
-            *seed ^= *seed >> 7;
-            *seed ^= *seed << 17;
-            *seed
-        }
-
-        fn summarize(label: &str, samples: &mut [Duration]) -> (f64, f64) {
-            samples.sort();
-            let count = samples.len();
-            let median = if count.is_multiple_of(2) {
-                (samples[count / 2 - 1] + samples[count / 2]) / 2
-            } else {
-                samples[count / 2]
-            };
-            let p95 = samples[((count * 95).div_ceil(100))
-                .saturating_sub(1)
-                .min(count - 1)];
-            let p50 = median.as_secs_f64() * 1e6;
-            let p95 = p95.as_secs_f64() * 1e6;
-            println!("{label}: n={count} p50={p50:.1}us p95={p95:.1}us");
-            (p50, p95)
-        }
-
-        fn pct_delta(registered: f64, original: f64) -> f64 {
-            if original == 0.0 {
-                0.0
-            } else {
-                (registered - original) / original * 100.0
-            }
-        }
-
-        fn time_briefing(core: &mut Core, project_id: &str, registered: bool) -> Duration {
-            if registered {
-                core.config.kernel_reads = vec!["*".into()];
-            } else {
-                core.config.kernel_reads.clear();
-            }
-            let started = Instant::now();
-            let briefing = core.crew_return_briefing(project_id).unwrap();
-            black_box(briefing);
-            started.elapsed()
-        }
-
-        fn time_plan(core: &mut Core, thread_id: &str, registered: bool) -> Duration {
-            if registered {
-                core.config.kernel_reads = vec!["*".into()];
-            } else {
-                core.config.kernel_reads.clear();
-            }
-            let started = Instant::now();
-            let plan = core.session_plan(thread_id).unwrap();
-            black_box(plan);
-            started.elapsed()
-        }
-
-        // Registry construction cost (first-party compiled plugins only, no factory runs).
-        let mut build_samples = Vec::new();
-        for _ in 0..100 {
-            let started = Instant::now();
-            let registry = super::build();
-            build_samples.push(started.elapsed());
-            black_box(&registry);
-        }
-        let _ = summarize("kernel registry build", &mut build_samples);
-
+    #[tokio::test]
+    async fn core_shutdown_stops_the_kernel_registry() {
         let dir = crate::testing::TempDir::new();
         let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
-        config.crew_preview = true;
         config.crew_confine_workers = false;
-        config.kernel_reads = Vec::new();
-        let project_id;
-        let first_thread;
-        let second_thread;
-        {
-            let core = Core::open(config.clone()).unwrap();
-            let path = dir.path().join("perf-project");
-            let project = fixtures::project(&core, &path.to_string_lossy(), "PerfKernel", false);
-            core.store.trust_project(&project.id, "test").unwrap();
-            core.record_always_on_observation(
-                &project.id,
-                RecordObservationRequest {
-                    kind: AlwaysOnObservationKind::CiFailure,
-                    source_key: "github:ci".into(),
-                    revision: "rev-2".into(),
-                    dedup_key: "ci:main:unit".into(),
-                    summary: "Unit suite failed".into(),
-                    owned_paths: vec![],
-                    evidence_uri: None,
-                    status: None,
-                },
-                None,
-            )
-            .unwrap();
-            let thread = |title: &str| {
-                fixtures::thread(
-                    &core,
-                    fixtures::ThreadSeed::new(&project.id, title, "codex", &path.to_string_lossy()),
-                )
-                .id
-            };
-            first_thread = thread("Chief A");
-            second_thread = thread("Chief B");
-            for (thread_id, title) in [(&first_thread, "Plan A"), (&second_thread, "Plan B")] {
-                core.update_session_plan(
-                    thread_id,
-                    &UpdateSessionPlan {
-                        expected_revision: 0,
-                        plan: Some(SessionPlan {
-                            id: String::new(),
-                            title: title.into(),
-                            markdown: "Local plan body".into(),
-                            constraints: String::new(),
-                            steps: vec![SessionPlanStep {
-                                id: "s1".into(),
-                                title: "Step".into(),
-                                completed: false,
-                                ..Default::default()
-                            }],
-                        }),
-                    },
-                )
-                .unwrap();
-            }
-            project_id = project.id;
-        }
-
-        // 30 cold launches per candidate in balanced alternating order with a random start, same data/dir.
-        let mut cold_original = Vec::new();
-        let mut cold_registered = Vec::new();
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let invert = next_random(&mut seed) & 1 == 1;
-        for index in 0..30 {
-            let original_first = (index % 2 == 0) ^ invert;
-            for registered in [original_first, !original_first] {
-                let mut candidate = config.clone();
-                if registered {
-                    candidate.kernel_reads = vec!["*".into()];
-                }
-                let started = Instant::now();
-                let core = Core::open(candidate).unwrap();
-                let elapsed = started.elapsed();
-                drop(core);
-                if registered {
-                    cold_registered.push(elapsed);
-                } else {
-                    cold_original.push(elapsed);
-                }
-            }
-        }
-        let (cold_original_p50, cold_original_p95) =
-            summarize("cold Core::open original", &mut cold_original);
-        let (cold_registered_p50, cold_registered_p95) =
-            summarize("cold Core::open registered", &mut cold_registered);
-
-        // 150 warm briefing reads and 150 warm plan reads (thread switching) per candidate in balanced
-        // alternating order with a random start, on the same Core and data. The first registered warm
-        // call includes lazy plugin activation; the remaining 149 measure the warm registered path.
-        let mut core = Core::open(config).unwrap();
-        let mut briefing_original = Vec::new();
-        let mut briefing_registered = Vec::new();
-        let mut plan_original = Vec::new();
-        let mut plan_registered = Vec::new();
-        let invert = next_random(&mut seed) & 1 == 1;
-        for index in 0..150 {
-            let original_first = (index % 2 == 0) ^ invert;
-            for registered in [original_first, !original_first] {
-                let sample = time_briefing(&mut core, &project_id, registered);
-                if registered {
-                    briefing_registered.push(sample);
-                } else {
-                    briefing_original.push(sample);
-                }
-            }
-            let thread = if index % 2 == 0 {
-                &first_thread
-            } else {
-                &second_thread
-            };
-            for registered in [original_first, !original_first] {
-                let sample = time_plan(&mut core, thread, registered);
-                if registered {
-                    plan_registered.push(sample);
-                } else {
-                    plan_original.push(sample);
-                }
-            }
-        }
-        let (brief_original_p50, brief_original_p95) =
-            summarize("warm briefing original", &mut briefing_original);
-        let (brief_registered_p50, brief_registered_p95) =
-            summarize("warm briefing registered", &mut briefing_registered);
-        let (plan_original_p50, plan_original_p95) =
-            summarize("warm plan original", &mut plan_original);
-        let (plan_registered_p50, plan_registered_p95) =
-            summarize("warm plan registered", &mut plan_registered);
-        println!(
-            "profile: debug test build on a shared Linux box (`cargo test -p orbyn-core --lib`, no release profile); the first registered warm call includes lazy activation; cold open builds the same registry in both arms (A/A for selection), so its delta measures noise while the standalone registry build above is the startup cost; order is balanced (half each arm first)."
+        // The Promote slice makes both pilot keys the compiled default; before it, select them here.
+        config.kernel_reads = test_selection();
+        let core = Core::open(config).unwrap();
+        assert_eq!(
+            core.kernel.read_availability::<BriefingQuery>().state,
+            AvailabilityState::Eligible
         );
-        println!(
-            "p95 delta (registered vs original): cold open {:+.1}% ; briefing {:+.1}% ; plan {:+.1}% ; p50 delta: cold open {:+.1}% ; briefing {:+.1}% ; plan {:+.1}%",
-            pct_delta(cold_registered_p95, cold_original_p95),
-            pct_delta(brief_registered_p95, brief_original_p95),
-            pct_delta(plan_registered_p95, plan_original_p95),
-            pct_delta(cold_registered_p50, cold_original_p50),
-            pct_delta(brief_registered_p50, brief_original_p50),
-            pct_delta(plan_registered_p50, plan_original_p50),
+        core.shutdown().await;
+        assert_eq!(
+            core.kernel.read_availability::<BriefingQuery>().state,
+            AvailabilityState::Stopped
         );
-
-        // One observation per registered call (ring capped at 64); the legacy calls record none.
-        assert_eq!(core.kernel.observations().len(), 64);
-        assert!(core.crew_return_briefing(&project_id).is_ok());
-        assert!(core.session_plan(&first_thread).is_ok());
-        assert_eq!(core.kernel.observations().len(), 64);
+        assert_eq!(
+            core.kernel.read_availability::<PlanQuery>().state,
+            AvailabilityState::Stopped
+        );
+        // A read after shutdown falls back to the original instead of hanging or touching the closed
+        // registry: the missing thread's original refusal comes back unchanged.
+        assert!(matches!(
+            core.session_plan("missing-thread-after-shutdown"),
+            Err(crate::CoreError::NotFound(_))
+        ));
     }
 }

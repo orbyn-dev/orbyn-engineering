@@ -1,6 +1,10 @@
 //! Activation, cancellation and reverse-dependency disposal. Lazy single-flight activation runs
 //! dependencies and the factory outside the state lock; a panic is caught and mapped to `Failed`
 //! so waiters and later calls never wedge in `Starting`.
+//!
+//! Panic containment is best-effort only where the binary unwinds. The shipped release profile sets
+//! `panic = "abort"` (`Cargo.toml`), so a release plugin panic terminates the process; handlers and
+//! factories must stay panic-free. The `Failed`/`Unavailable` mapping is verified in debug/test builds.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
