@@ -1,7 +1,7 @@
 //! The escaped `<crew_restored_context trust="data">` block renderer shared by select cap
 //! validation and apply injection.
 
-use super::{BLOCK_MAX_BYTES, episode_name, escape_attr, escape_data};
+use super::BLOCK_MAX_BYTES;
 
 pub(super) fn render_selected_block(
     items: &[(String, String, String, String, u64, String)],
