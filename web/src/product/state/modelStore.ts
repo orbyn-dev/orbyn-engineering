@@ -14,6 +14,8 @@ interface ModelState {
   reload(engine: string): Promise<void>;
   /** The service says a list changed: reads the lists on screen again, quietly and without forcing a real read. */
   revalidate(engine?: string): Promise<void>;
+  /** Replaces one account's ordered favourite model IDs; the readback updates the cached list's favourites. */
+  saveFavorites(engine: string, favorites: string[]): Promise<void>;
 }
 
 const started = new Set<string>();
@@ -28,6 +30,19 @@ export const useModelStore = create<ModelState>((set, get) => ({
   errors: {},
   async reload(engine) {
     await get().load(engine, true);
+  },
+  async saveFavorites(engine, favorites) {
+    const result = await api.setModelFavorites(engine, [...favorites]);
+    const read = readFavouritesReadback(result, favorites);
+    set((state) => {
+      const current = state.byEngine[engine];
+      if (!current) return state;
+      const known = favouritesOf(current);
+      const nextFavorites = read.favorites ?? known ?? [...favorites];
+      const nextModels = read.models ?? current.models;
+      // `favorites` is always present on W10's EngineModels; the cast keeps this module compiling before the generated type lands.
+      return { byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } as EngineModels } };
+    });
   },
   async revalidate(engine) {
     const engines = engine === undefined ? Object.keys(get().byEngine) : get().byEngine[engine] ? [engine] : [];
@@ -158,4 +173,71 @@ export function searchRows(rows: readonly PickerRow[], query: string): PickerRow
     const text = `${row.model.label} ${row.model.id} ${row.engine}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
+}
+
+/** Round-23 favourites: max IDs per account and max chars per ID (mirrors W10's clean_favorites). */
+export const MAX_MODEL_FAVORITES = 100;
+export const MAX_MODEL_FAVORITE_CHARS = 200;
+
+/** Reads `EngineModels.favorites`; null means the payload did not report favourites (honest Unknown, never None yet). */
+export function favouritesOf(models: EngineModels | null | undefined): string[] | null {
+  if (!models) return null;
+  const raw = (models as EngineModels & { favorites?: unknown }).favorites;
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((entry): entry is string => typeof entry === "string");
+}
+
+/** Saved IDs that are not in the current model list, in saved order (kept, never dropped). */
+export function staleFavourites(favourites: readonly string[], models: readonly ModelInfo[]): string[] {
+  const listed = new Set(models.map((model) => model.id));
+  const seen = new Set<string>();
+  return favourites.filter((id) => {
+    if (listed.has(id) || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+/** `None yet` / `N — ids`; absent fields read Unknown rather than claiming an empty list. */
+export function favouritesFact(favourites: string[] | null): string {
+  if (favourites === null) return "Not reported by the service";
+  if (favourites.length === 0) return "None yet";
+  return `${favourites.length} — ${favourites.join(", ")}`;
+}
+
+export function staleFavouritesFact(stale: readonly string[]): string | null {
+  if (stale.length === 0) return null;
+  return `${stale.length} saved ID${stale.length === 1 ? "" : "s"} ${stale.length === 1 ? "is" : "are"} not in the current list; kept and labelled Not in the current list`;
+}
+
+/** Toggling adds at the end (saved order) or removes; every other saved ID, including stale ones, keeps its place. */
+export function nextModelFavourites(current: readonly string[], id: string, add: boolean): string[] {
+  if (!add) return current.filter((entry) => entry !== id);
+  return current.includes(id) ? [...current] : [...current, id];
+}
+
+/** Client-side limit guard mirroring W10's clean_favorites; empty/control/too-long IDs still get the service's own error. */
+export function favouritesLimitError(favourites: readonly string[]): string | null {
+  const clean: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of favourites) {
+    const id = raw.trim();
+    if (id === "") return "A favourite model ID cannot be empty.";
+    if (id.length > MAX_MODEL_FAVORITE_CHARS) return `A favourite model ID can be at most ${MAX_MODEL_FAVORITE_CHARS} characters.`;
+    if ([...id].some((char) => { const code = char.codePointAt(0) ?? 0; return code < 32 || (code >= 127 && code <= 159); })) return "A favourite model ID cannot contain control characters.";
+    if (seen.has(id)) continue;
+    seen.add(id);
+    clean.push(id);
+    if (clean.length > MAX_MODEL_FAVORITES) return `Keep at most ${MAX_MODEL_FAVORITES} favourite models for one account.`;
+  }
+  return null;
+}
+
+/** Parses a PUT readback: `{engine, favorites}` (ModelFavorites) or a full EngineModels; unknown shapes stay null. */
+export function readFavouritesReadback(value: unknown, fallback: readonly string[]): { favorites: string[] | null; models: ModelInfo[] | null } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return { favorites: null, models: null };
+  const record = value as { favorites?: unknown; models?: unknown };
+  const favorites = Array.isArray(record.favorites) ? record.favorites.filter((entry): entry is string => typeof entry === "string") : null;
+  const models = Array.isArray(record.models) ? (record.models as ModelInfo[]) : null;
+  return { favorites: favorites ?? (models ? [...fallback] : null), models };
 }

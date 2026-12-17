@@ -1,8 +1,9 @@
 /** Settings → Providers → Models: live lists per account, advertised reasoning values, custom IDs and preserved stale choices (frame provider-codex). */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { EngineStatus, ModelInfo } from "../../../../../api/types";
 import type { ProviderInstanceRecord } from "../../providerInstanceData";
-import { effortOption, useEngineModels, useModelStore } from "../../../../../product/state/modelStore";
+import { toFailure } from "../../../../../lib/useAsync";
+import { effortOption, favouritesFact, favouritesLimitError, favouritesOf, nextModelFavourites, staleFavourites, staleFavouritesFact, useEngineModels, useModelStore } from "../../../../../product/state/modelStore";
 import { useUi } from "../../../../../product/state/ui";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../../../ui/native";
 import { Callout, Facts, SummaryStrip } from "../providerReadinessUi";
@@ -49,12 +50,23 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   const setPrefs = useUi((state) => state.setPrefs);
   const [modelId, setModelId] = useState("");
   const [adding, setAdding] = useState(false);
+  const saveFavorites = useModelStore((state) => state.saveFavorites);
+  const [favouriteError, setFavouriteError] = useState<string | null>(null);
+  const [savingFavourite, setSavingFavourite] = useState<string | null>(null);
 
   const list = models?.models ?? [];
   const remembered = models?.remembered ?? null;
   const staleModel = remembered?.model && !list.some((model) => model.id === remembered.model) ? remembered.model : null;
   const rememberedModel = remembered?.model ? list.find((model) => model.id === remembered.model) ?? null : null;
   const defaultModel = list.find((model) => model.is_default) ?? list[0] ?? null;
+  const favourites = favouritesOf(models);
+  const favouritesKnown = favourites !== null;
+  const favouriteIds = favourites ?? [];
+  const staleFavouriteIds = models ? staleFavourites(favouriteIds, list) : [];
+  const staleFavouriteRows = staleFavouriteIds.filter((id) => id !== staleModel);
+  const staleModelFavourite = staleModel !== null && favouriteIds.includes(staleModel);
+  const staleFavouriteFact = staleFavouritesFact(staleFavouriteIds);
+  useEffect(() => { setFavouriteError(null); setSavingFavourite(null); }, [account.id]);
   const savedEffort = remembered?.effort ?? remembered?.options?.effort ?? null;
   const effortSource = rememberedModel ?? defaultModel;
   const offeredEffortIds = effortSource ? (effortOption(effortSource)?.values ?? []).map((value) => value.id) : [];
@@ -71,6 +83,36 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   const toggle = (model: ModelInfo) => {
     const key = modelKeyOf(model);
     setPrefs({ modelHidden: isShown(model) ? [...hidden, key] : hidden.filter((entry) => entry !== key) });
+  };
+  const favouriteButton = (id: string, label: string, favorited: boolean) => (
+    <button
+      type="button"
+      className="pw-link-button pw-favourite-toggle"
+      data-favourite-toggle={id}
+      data-favourite-state={favorited ? "favourited" : "not-favourited"}
+      aria-pressed={favorited}
+      disabled={!favouritesKnown || savingFavourite !== null}
+      onClick={() => void toggleFavourite(id)}
+    >
+      {favorited ? "Remove favourite" : `Favourite ${label}`}
+    </button>
+  );
+  // Favourites are per account/connection: read from this account's EngineModels, write a full ordered replace.
+  const toggleFavourite = async (id: string) => {
+    if (!models || !favouritesKnown || savingFavourite !== null) return;
+    const add = !favouriteIds.includes(id);
+    const next = nextModelFavourites(favouriteIds, id, add);
+    const limit = favouritesLimitError(next);
+    if (limit) { setFavouriteError(limit); return; }
+    setSavingFavourite(id);
+    setFavouriteError(null);
+    try {
+      await saveFavorites(account.id, next);
+    } catch (failure) {
+      setFavouriteError(toFailure(failure).message);
+    } finally {
+      setSavingFavourite(null);
+    }
   };
   const addCustom = async () => {
     const id = modelId.trim();
@@ -103,6 +145,15 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
         <span>Last refresh <b>{models ? `${formatProbeTime(models.checked_at)}${relativeFrom(models.checked_at) ? ` · ${relativeFrom(models.checked_at)}` : ""} (${sourceText})` : "Not read yet"}</b></span>
         <span>Default effort <b>{note.advertised ?? "Not advertised"}</b></span>
       </SummaryStrip>
+      {favouriteError ? <p className="pw-error" role="alert" data-favourites-error>{favouriteError}</p> : null}
+      <div className="pw-favourites-per-account">
+        <Callout title="Favourites are per account">
+          <p>
+            Favourites are saved per account or connection and read back from this provider as <code>favorites</code>. They do not change the
+            composer picker, Crew setup, Config ownership or Behavior; another account never borrows them. Browser-local show/hide remains separate.
+          </p>
+        </Callout>
+      </div>
       {storeError ? <p className="pw-error" role="alert">Couldn’t refresh models. {storeError} {list.length > 0 ? "Showing the last available list." : "Try refreshing again."}</p> : null}
       {models && models.error && !storeError ? <p className="pw-error" role="alert">Model discovery said: {models.error}</p> : null}
       {models === null ? <p className="pw-muted" role="status">Reading models…</p> : null}
@@ -124,6 +175,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
             <thead>
               <tr>
                 <th scope="col">Model</th>
+                <th scope="col">Favourite</th>
                 <th scope="col">Source</th>
                 <th scope="col">Input</th>
                 <th scope="col">Context</th>
@@ -137,13 +189,16 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                 const values = effortText(model);
                 const isCustom = model.custom;
                 const isDefault = defaultModel !== null && model.id === defaultModel.id;
+                const isFavourite = favouriteIds.includes(model.id);
                 return (
-                  <tr key={model.id}>
+                  <tr key={model.id} data-model-id={model.id} data-favourite-state={isFavourite ? "favourited" : "not-favourited"}>
                     <th scope="row">
                       <b>{model.label}</b>
                       {isCustom ? <StatusPill tone="idle" label="Custom" className="pw-inline-pill" /> : null}
+                      {isFavourite ? <StatusPill tone="done" label="Favourited" className="pw-inline-pill" /> : null}
                       {model.id !== model.label ? <small>{model.id}</small> : null}
                     </th>
+                    <td>{favouriteButton(model.id, model.label, isFavourite)}</td>
                     <td>
                       <b>{isCustom ? "Custom ID" : sourceText}</b>
                       <small>
@@ -185,11 +240,14 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                 );
               })}
               {staleModel ? (
-                <tr className="pw-row-stale">
+                <tr className="pw-row-stale" data-model-id={staleModel} data-favourite-state={staleModelFavourite ? "favourited" : "not-favourited"}>
                   <th scope="row">
                     <b>{staleModel}</b>
                     <StatusPill tone="waiting" label="Unavailable" className="pw-inline-pill" />
+                    {staleModelFavourite ? <StatusPill tone="done" label="Favourited" className="pw-inline-pill" /> : null}
+                    <small>Not in the current list</small>
                   </th>
+                  <td>{favouriteButton(staleModel, staleModel, staleModelFavourite)}</td>
                   <td><b>Stale</b><small>Not in the last refresh</small></td>
                   <td><b>—</b></td>
                   <td><b>—</b></td>
@@ -201,8 +259,41 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                   <td><b>—</b></td>
                 </tr>
               ) : null}
+              {staleFavouriteRows.map((id) => (
+                <tr key={`saved-favourite-${id}`} className="pw-row-stale" data-model-id={id} data-favourite-state="favourited" data-stale-favourite="true">
+                  <th scope="row">
+                    <b>{id}</b>
+                    <StatusPill tone="done" label="Favourited" className="pw-inline-pill" />
+                    <small>Not in the current list</small>
+                  </th>
+                  <td>{favouriteButton(id, id, true)}</td>
+                  <td><b>Saved favourite kept</b><small>Not in the last refresh</small></td>
+                  <td><b>—</b></td>
+                  <td><b>—</b></td>
+                  <td><b>—</b></td>
+                  <td><b>—</b></td>
+                  <td><b>—</b></td>
+                </tr>
+              ))}
             </tbody>
           </table>
+        </div>
+      ) : null}
+      {favouritesKnown && staleFavouriteIds.length > 0 ? (
+        <div className="pw-favourites-stale" data-favourites-stale>
+          <Callout title="Saved favourites not in the current list are kept">
+            <p>
+              A saved model ID that is no longer listed stays saved and labelled Not in the current list — it is not silently removed or
+              remapped. Custom models are included; a favourite never changes the effective model or the composer selection.
+            </p>
+          </Callout>
+        </div>
+      ) : null}
+      {favouritesKnown && favouriteIds.length === 0 ? (
+        <div className="pw-favourites-empty" data-favourites-empty>
+          <Callout title="Empty state">
+            <p>Favourites: None yet. Toggling a star is the only write; removing the last favourite leaves None yet and never invents a default.</p>
+          </Callout>
         </div>
       ) : null}
       {savedEffortMissing ? (
@@ -261,7 +352,8 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
         ["Default model", defaultModel ? `${defaultModel.label}${note.advertised ? ` · ${note.advertised}` : ""}` : "—"],
         ["Models", `${list.length} listed${list.filter((model) => model.custom).length > 0 ? ` · ${list.filter((model) => model.custom).length} custom` : ""}`],
         ["Saved choice", staleModel ? `${staleModel} · preserved, replacement requested` : rememberedModel ? `${rememberedModel.label}${savedEffort ? ` · ${savedEffort}` : ""}` : "None"],
-        ["Favorites", "Not stored separately yet; picker visibility is saved in this browser"],
+        ["Favourites", favouritesFact(favourites)],
+        ...(staleFavouriteFact ? [["Stale favourite", staleFavouriteFact] as [string, string]] : []),
         ["Last refresh", models ? `${formatProbeTime(models.checked_at)} · ${sourceText}${models.fallback ? " · unverified" : ""}` : "Not read yet"],
       ]} />
       <Callout
@@ -273,8 +365,8 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       >
         <p>
           Refresh models asks the provider for its model list and sends no paid model traffic. A failed refresh keeps the last known
-          list and its timestamp. Per-account favorites are not exposed by the service yet; the picker’s show/hide choice is kept in
-          this browser, not as an account favorite.
+          list and its timestamp. Favourites are saved per account or connection by the service; the picker’s show/hide choice is kept in
+          this browser and stays separate.
         </p>
       </Callout>
     </div>

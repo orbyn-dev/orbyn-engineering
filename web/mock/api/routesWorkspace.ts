@@ -11,6 +11,43 @@ import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
 
+
+// Round-23 model favourites: service-owned preference keyed by connection id (base engine or account instance).
+const FAVORITES_KEY = "provider_model_favorites";
+const MAX_FAVORITES = 100;
+const MAX_INPUT_FAVORITES = 1000;
+const MAX_FAVORITE_CHARS = 200;
+
+function favoritesMap(ctx: MockContext): Record<string, string[]> {
+  const raw = ctx.preferenceValues[FAVORITES_KEY];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [connection, ids] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(ids)) out[connection] = ids.filter((id): id is string => typeof id === "string");
+  }
+  return out;
+}
+const favoritesFor = (ctx: MockContext, connection: string): string[] => favoritesMap(ctx)[connection] ?? [];
+
+/** Mirrors W10's clean_favorites: trim, reject empty/over-long/control IDs, dedupe in order, cap 100. */
+function cleanFavorites(input: unknown): { favorites: string[] } | { error: string } {
+  if (!Array.isArray(input)) return { error: "favorites must be an array of model IDs." };
+  if (input.length > MAX_INPUT_FAVORITES) return { error: "Too many favourite model IDs were sent." };
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== "string") return { error: "A favourite model ID must be a string." };
+    const id = raw.trim();
+    if (!id) return { error: "A favourite model ID cannot be empty." };
+    if ([...id].length > MAX_FAVORITE_CHARS) return { error: `A favourite model ID can be at most ${MAX_FAVORITE_CHARS} characters.` };
+    if ([...id].some((char) => { const code = char.codePointAt(0) ?? 0; return code < 32 || (code >= 127 && code <= 159); })) return { error: "A favourite model ID cannot contain control characters." };
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length > MAX_FAVORITES) return { error: `Keep at most ${MAX_FAVORITES} favourite models for one account.` };
+  }
+  return { favorites: out };
+}
 /** providers-usage-reported: Codex reports a provider charge beside its rate-card estimate, as the usage API can. */
 function withReportedUsage(ctx: MockContext, report: UsageReport): UsageReport {
   if (ctx.scenario !== "providers-usage-reported") return report;
@@ -413,6 +450,9 @@ export function handleWorkspaceRoutes(
         }
         if (seg[3] === "limits") return err(502, "engine_unreachable", "The engine did not answer.");
         if (seg[3] === "tools") return { status: 200, body: fixtures.engineTools(seg[2] ?? "claude") };
+        if (seg[3] === "models" && seg[4] === "favorites") {
+          return { status: 200, body: { engine: seg[2] ?? "", favorites: favoritesFor(ctx, seg[2] ?? "") } };
+        }
         if (seg[3] === "models") {
           // The service merges the person's custom models into the list it returns.
           const listing = ctx.modelLists[seg[2] ?? ""] ?? fixtures.engineModels(seg[2] ?? "");
@@ -420,7 +460,7 @@ export function handleWorkspaceRoutes(
           const custom = (Array.isArray(ctx.preferenceValues.custom_models) ? ctx.preferenceValues.custom_models : [])
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
-          return { status: 200, body: { ...listing, models: [...listed, ...custom] } };
+          return { status: 200, body: { ...listing, models: [...listed, ...custom], favorites: favoritesFor(ctx, seg[2] ?? "") } };
         }
         if (seg[2] === "capabilities" && seg.length === 3) return { status: 200, body: capabilityMatrix(ctx.engines) };
         if (seg[3] === "readiness") {
@@ -429,6 +469,17 @@ export function handleWorkspaceRoutes(
         }
         return { status: 200, body: ctx.engines };
       case "PUT /api/engines":
+        if (seg[3] === "models" && seg[4] === "favorites") {
+          const id = seg[2] ?? "";
+          // providers-models-favourites-error: the service refuses the save; the UI must show the reason and change nothing.
+          if (ctx.scenario === "providers-models-favourites-error") return err(400, "invalid_input", "Keep at most 100 favourite models for one account.");
+          const cleaned = cleanFavorites(data.favorites);
+          if ("error" in cleaned) return err(400, "invalid_input", cleaned.error);
+          const map = favoritesMap(ctx);
+          if (cleaned.favorites.length === 0) delete map[id]; else map[id] = cleaned.favorites;
+          ctx.preferenceValues = { ...ctx.preferenceValues, [FAVORITES_KEY]: map };
+          return { status: 200, body: { engine: id, favorites: cleaned.favorites } };
+        }
         if (seg[2] === "antigravity" && seg[3] === "config") {
           const authMethod = typeof data.auth_method === "string" ? (data.auth_method as AntigravityAuthMethod) : ctx.antigravity.auth_method;
           ctx.antigravity = {
