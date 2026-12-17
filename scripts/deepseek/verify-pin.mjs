@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPin, satisfiesRange, sha256Bytes, sha256File } from "./lib.mjs";
+import { verifyConsumerLocks } from "./consumer/lock.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const DEFAULT_PIN = join(root, "scripts", "deepseek-pin.json");
@@ -92,12 +93,18 @@ function parseArgs(argv) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const { pin, active, name } = readPin(options.pin);
+  const consumerLocks = verifyConsumerLocks(active, { root });
   if (!options.source) {
     console.log(`Pin is well-formed: active ${name} = ${active.tag} (${active.commit}) from ${pin.repository}.`);
+    for (const [target, info] of Object.entries(consumerLocks.targets)) {
+      console.log(`Consumer lock ${target}: ${info.file} ${info.sha256} (${info.bytes} bytes).`);
+    }
     console.log("Pass --source <clone> to verify the commit, lockfile, notices and source archive checksums.");
+    if (options.json) console.log(JSON.stringify({ active: name, consumerLocks: consumerLocks.targets }, null, 2));
     return;
   }
   const report = verifySource(resolve(options.source), active, { checkArchive: options.checkArchive !== false });
+  report.consumerLocks = consumerLocks.targets;
   if (options.json) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(`Pin verified against the clone: ${report.tag} = ${report.commit}.`);

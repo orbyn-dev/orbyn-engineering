@@ -156,9 +156,11 @@ test("stripPnpmMetadata removes only pnpm install bookkeeping", (t) => {
   writeFileSync(join(modules, ".pnpm-workspace-state-v1.json"), "{}\n");
   writeFileSync(join(modules, ".pnpm", "lock.yaml"), "lockfileVersion: '9.0'\n");
   writeFileSync(join(app, "package.json"), "{}\n");
+  writeFileSync(join(app, "pnpm-workspace.yaml"), "minimumReleaseAgeExclude: []\n");
   stripPnpmMetadata(app);
   assert.equal(statSync(join(modules, ".modules.yaml"), { throwIfNoEntry: false }), undefined);
   assert.equal(statSync(join(modules, ".pnpm-workspace-state-v1.json"), { throwIfNoEntry: false }), undefined);
+  assert.equal(statSync(join(app, "pnpm-workspace.yaml"), { throwIfNoEntry: false }), undefined);
   assert.equal(readFileSync(join(modules, ".pnpm", "lock.yaml"), "utf8"), "lockfileVersion: '9.0'\n");
   assert.equal(readFileSync(join(app, "package.json"), "utf8"), "{}\n");
 });
@@ -180,6 +182,9 @@ test("the build script wires the deterministic writer and pnpm cleanup", () => {
   assert.ok(build.includes("stripPnpmMetadata"));
   assert.ok(build.includes("relative(consumer, entry.path)"), "consumer dependencies are relative to the work dir");
   assert.ok(!build.includes('"file:" + entry.path'), "absolute file: specifiers never enter package.json or the lockfile");
+  assert.ok(build.includes("--frozen-lockfile"), "the consumer install is frozen to the committed lock");
+  assert.ok(build.includes("readConsumerLock"), "the build fails fast when the committed lock differs from the pin");
+  assert.ok(build.includes("--config.minimum-release-age=0"), "the pinned lock is not rejected by the pnpm release-age policy");
   assert.ok(!build.includes('"-czf"'));
 });
 
