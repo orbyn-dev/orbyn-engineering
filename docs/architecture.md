@@ -3059,6 +3059,21 @@ from the clock, not a manual or webhook one, wait for the next time when the tas
 engine reports a limit window at 90% or more; an engine that reports nothing never
 holds a task back.
 
+**Schedule anchors and the duplicate guard.** An interval task keeps the grid its first
+`next_run_at` set: when a tick arrives late or several slots were missed, it catches up
+once and moves to the next aligned slot on that grid, rather than scheduling from the
+late firing time. A fixed-time task moves to the next future HH:MM in its fixed offset;
+missed days are skipped, and a DST change is the person's offset edit (the schedule
+stores a fixed offset and does not auto-observe DST). Before a clock firing enqueues, the
+due slot is claimed in the database (`claim_task_slot`: compare-and-set on `next_run_at`,
+updating both the index and the stored task); a second tick, replay or restart after an
+enqueue sees the moved slot and cannot fire it again, so one due slot queues at most once.
+A crash after the claim but before the enqueue skips that slot; the next aligned slot
+still fires. Editing a task without changing its schedule keeps its next slot; changing
+the schedule, re-enabling, or creating re-anchors from now; a manual run before the next
+slot leaves it in place. Background schedule/watch crews already fire once per epoch
+window with a durable claim (`crew/background`), unchanged.
+
 `POST /hooks/:id/:token` is public, because a sender cannot hold a session, though the
 `Host` and `Origin` checks still apply. The token is shown once and kept as a digest,
 and a wrong token is the same `404` as an unknown task and is not logged. Past the
@@ -5641,7 +5656,9 @@ proxy and its unchanged HTTPS, public-destination, credential, redirect, format,
 size and cache limits. Unsupported icons keep a neutral globe. The viewer remembers
 at most 50 validated page/icon address pairs after successful loading, separate
 from the launch token. Private tabs neither restore nor save remembered icons.
-Navigation clears the preceding page's icon until discovery catches up.
+Navigation clears the preceding page's icon until discovery catches up. A delayed icon
+load from a page the tab has left, from a superseded icon for the same page, or after
+the tab unmounts is ignored; only the current page and icon may write a remembered pair.
 
 A preview tab is a headless Chrome with its own profile, apart from the governed
 browser agents use, and needs a trusted folder and an `http` or `https` URL. Up to
