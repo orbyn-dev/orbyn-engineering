@@ -29,6 +29,20 @@ export const editsFor = (view: ProviderConfigView, drafts: Record<string, string
   return edits;
 };
 
+/** Round-27: closed managed keys (`allowed` non-empty) must hold one of their allowed values; a non-empty unknown value blocks preview. */
+export function closedKeyErrors(view: ProviderConfigView, drafts: Record<string, string>, isCodex: boolean): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const entry of view.managed_keys) {
+    if (!entry.allowed || entry.allowed.length === 0 || entry.editable === false) continue;
+    const value = view.values.find((candidate) => candidate.key === entry.key);
+    const raw = drafts[entry.key] ?? (value ? initialFor(value) : "");
+    if (raw.trim() !== "" && !entry.allowed.includes(raw.trim())) {
+      errors[entry.key] = `${isCodex ? "Codex " : ""}${entry.key} must be one of: ${entry.allowed.join(", ")}.`;
+    }
+  }
+  return errors;
+}
+
 export const sourceSummary = (view: ProviderConfigView): string => {
   if (!view.supported) return "Native configuration (not edited by Orbyn)";
   const hasProfile = view.values.some((value) => value.profile !== undefined || value.profile_base !== undefined);

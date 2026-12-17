@@ -77,7 +77,7 @@ describe("Permissions & MCP (Round-25)", () => {
     const text = region.textContent ?? "";
     expect(text).not.toMatch(/\/Users|\/home|Bearer\s|sk-|password|secret|https?:\/\/|token/i);
     onlyControlIsOpenConfig(region);
-    expect(within(region).getByText("Config edits model and effort only; MCP and permission settings are preserved there, not edited.")).toBeVisible();
+    expect(within(region).getByText("Config edits model, effort and Codex approval and sandbox permissions; MCP settings are preserved there, not edited.")).toBeVisible();
     expect(writes()).toHaveLength(0);
     await user.click(within(region).getByRole("button", { name: "Open Config" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Config" })).toHaveAttribute("aria-selected", "true"));

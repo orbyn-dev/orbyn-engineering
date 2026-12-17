@@ -14,7 +14,7 @@ import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { familyOf, shortenHome } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import type { MatrixEntry } from "../providerWorkspaceData";
-import { ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice, type ConfigOwnershipView } from "./providerConfigParts";
+import { ComparePanels, ConfigRulesCallouts, SOURCE_LABEL, changeText, closedKeyErrors, configOwnershipOf, editsFor, sourceSummary, type ConfigConflict, type ConfigNotice, type ConfigOwnershipView } from "./providerConfigParts";
 import { ConfigOwnershipCallouts, ConfigOwnershipEditBox, ConfigOwnershipNotes, ownershipFacts } from "./providerConfigOwnershipUi";
 import {
   PreviousVersionBox, RestoreConfirmDialog, priorVersionFact, restoreFact, useConfigRestore,
@@ -83,6 +83,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   const editing = supported && ownership === "edit" && !readOnlyConfig;
   const pendingEdits = view ? editsFor(view, drafts) : [];
   const pendingCount = pendingEdits.length;
+  const validation = view ? closedKeyErrors(view, drafts, isCodex) : {};
+  const invalid = Object.keys(validation).length > 0;
   const fileLabel = view?.path ? shortenHome(view.path) : view?.format ?? "profile";
 
   const clearPreview = () => { setPreview(null); setEdits(null); setConflict(null); };
@@ -125,6 +127,11 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       void config.reload();
       return apiFailure;
     }
+    if (apiFailure.code === "config_structured_value") {
+      setConfigNotice({ tone: "alert", title: "Structured value · nothing was written", text: apiFailure.message });
+      void config.reload();
+      return apiFailure;
+    }
     setConfigNotice({ tone: "alert", title: fallbackTitle, text: apiFailure.message });
     return apiFailure;
   };
@@ -161,8 +168,8 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
   };
 
   const runPreview = async () => {
-    if (!view || pendingCount === 0) {
-      setConfigNotice({ tone: "warn", title: "Nothing to preview", text: "Change at least one managed value (or clear one to remove it from the profile)." });
+    if (!view || pendingCount === 0 || invalid) {
+      setConfigNotice({ tone: "warn", title: invalid ? "Fix the highlighted value" : "Nothing to preview", text: invalid ? "A closed permission key must hold one of its allowed values before previewing. Nothing is written." : "Change at least one managed value (or clear one to remove it from the profile)." });
       return;
     }
     setBusy("preview");
@@ -332,7 +339,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
       </SummaryStrip>
       {config.error ? <p className="pw-error" role="alert" data-config-error="load">{config.error.message}</p> : null}
       {notice ? (
-        <div data-config-error={notice.tone}>
+        <div data-config-error={notice.tone} role={notice.tone === "ok" ? "status" : "alert"}>
           <Callout title={notice.title} tone={notice.tone}>
             <p>{notice.text}</p>
           </Callout>
@@ -431,6 +438,7 @@ export function ConfigArea({ engine, engines, onOpenStates, onOpenShared }: Conf
           busy={busy}
           pendingCount={pendingCount}
           openNote={openNote}
+          errors={validation}
           onDraft={(key, value) => { setDrafts({ ...drafts, [key]: value }); if (preview) clearPreview(); }}
           onPreview={() => void runPreview()}
           onReset={() => setConfirmReset(true)}

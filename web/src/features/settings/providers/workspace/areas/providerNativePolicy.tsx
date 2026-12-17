@@ -16,9 +16,10 @@ const countText = (count: number | null | undefined, configured: boolean, singul
 };
 const sourceLabel = (label: string, accountName?: string) => (accountName && label.startsWith("Codex config.toml") ? `${label} (${accountName} account)` : label);
 
-export function NativePolicySection({ policy, accountName, onOpenConfig }: {
+export function NativePolicySection({ policy, accountName, provider, onOpenConfig }: {
   policy: ProviderNativePolicy | null | undefined;
   accountName?: string;
+  provider?: string;
   onOpenConfig(): void;
 }) {
   const headingId = useId();
@@ -54,6 +55,9 @@ export function NativePolicySection({ policy, accountName, onOpenConfig }: {
   const notes = policy.notes ?? [];
   const omitted = mcp?.servers_omitted ?? 0;
   const mcpCountText = mcp ? `${mcp.server_count} server${mcp.server_count === 1 ? "" : "s"}` : "Not reported";
+  const pointerNote = provider === "codex"
+    ? "Config edits model, effort and Codex approval and sandbox permissions; MCP settings are preserved there, not edited."
+    : "Config edits model and effort only; MCP and permission settings are preserved there, not edited.";
   return (
     <section className="pw-native-policy" aria-labelledby={headingId} data-policy-section="mcp-permissions" data-owner={policy.owner} data-read-only="true" data-locks-unknown={policy.locks_unknown ? "true" : "false"} data-config-pointer={policy.config_pointer ? "true" : "false"} data-admin-managed={policy.admin_managed ? "true" : "false"}>
       <div className="pw-native-policy-head">{heading}<TonePill tone="muted" label="Read-only" /><small className="pw-muted">Not editable here</small></div>
@@ -124,7 +128,7 @@ export function NativePolicySection({ policy, accountName, onOpenConfig }: {
       {policy.config_pointer ? (
         <div className="pw-native-policy-pointer">
           <button type="button" className="pw-link-button" data-open-config="true" onClick={onOpenConfig}>Open Config</button>
-          <p className="pw-muted">Config edits model and effort only; MCP and permission settings are preserved there, not edited.</p>
+          <p className="pw-muted">{pointerNote}</p>
         </div>
       ) : null}
     </section>

@@ -18,7 +18,8 @@ import type { MockContext } from "../api/state.ts";
 import { err, type MockResponse, type Scenario } from "../api/types.ts";
 import { scopedPreferences, writePreferences } from "../api/workspaceHelpers.ts";
 import { WORKSPACE_BINDING_SECRETS } from "./providerWorkspace.ts";
-import { OWNERSHIP_FALLBACK, OWNERSHIP_NO_LOCAL, OWNERSHIP_SHARED, lockedCodexConfig, lockedEdit, ownershipFallbackConfig, ownershipIsolatedConfig, ownershipReadonlyConfig, type OwnershipConfigView, type Wanted } from "./workspaceConfigOwnership.ts";
+import { OWNERSHIP_FALLBACK, OWNERSHIP_NO_LOCAL, OWNERSHIP_SHARED, lockedCodexConfig, lockedEdit, ownershipFallbackConfig, ownershipIsolatedConfig, ownershipReadonlyConfig, policyEmptyCodexConfig, policyInvalidCodexConfig, policyLockedCodexConfig, policyMissingCodexConfig, policyStructuredCodexConfig, type OwnershipConfigView, type Wanted } from "./workspaceConfigOwnership.ts";
+import { CODEX_MANAGED_KEYS, policyValidationRefusal, wantedFor } from "./workspaceConfigPolicy.ts";
 import {
   restoreResult, seedSnapshot, SNAPSHOT_SHA, snapshotAfterWrite, withPrevious,
   type RestoreMode, type StoredSnapshot,
@@ -94,10 +95,6 @@ const unsupported = (id: string, reason: string, reopen: boolean, hint?: string)
   applies: "restart",
 });
 
-const codexKeys: ConfigManagedKey[] = [
-  { key: "model", label: "Model", allowed: [], editable: true },
-  { key: "model_reasoning_effort", label: "Reasoning effort", allowed: [], editable: true },
-];
 const claudeKeys: ConfigManagedKey[] = [{ key: "model", label: "Model", allowed: [], editable: true }];
 
 function codexConfig(id: string): OwnershipConfigView {
@@ -113,7 +110,7 @@ function codexConfig(id: string): OwnershipConfigView {
     exists: true,
     generation: "sha256:codex-7f3a",
     active_profile: "work",
-    managed_keys: codexKeys,
+    managed_keys: CODEX_MANAGED_KEYS,
     values: [
       {
         key: "model",
@@ -132,6 +129,8 @@ function codexConfig(id: string): OwnershipConfigView {
         profile: "medium",
         profile_base: "medium",
       },
+      { key: "approval_policy", effective: "on-request", effective_source: "harness_profile_named", profile: "on-request", profile_base: "untrusted", overridden: [{ value: "untrusted", source: "harness_profile" }] },
+      { key: "sandbox_mode", effective: "workspace-write", effective_source: "harness_profile_named", profile: "workspace-write", profile_base: "read-only", overridden: [{ value: "read-only", source: "harness_profile" }] },
     ],
     preserved_fields: 2,
     applies: "restart",
@@ -142,7 +141,6 @@ function codexConfig(id: string): OwnershipConfigView {
     ],
   };
 }
-
 /** The profile bytes the seeded snapshot holds: model gpt-6-astra and effort high, restored over generation sha256:codex-9e4b. */
 function priorCodexConfig(id: string): OwnershipConfigView {
   const view = codexConfig(id);
@@ -152,6 +150,8 @@ function priorCodexConfig(id: string): OwnershipConfigView {
     values: [
       { key: "model", effective: "gpt-6-astra", effective_source: "harness_profile_named", orbyn_default: "gpt-6-astra", profile: "gpt-6-astra", profile_base: "gpt-6-astra" },
       { key: "model_reasoning_effort", effective: "high", effective_source: "harness_profile", orbyn_default: "medium", profile: "high", profile_base: "high" },
+      { key: "approval_policy", effective: "untrusted", effective_source: "harness_profile_named", profile: "untrusted", profile_base: "untrusted" },
+      { key: "sandbox_mode", effective: "read-only", effective_source: "harness_profile_named", profile: "read-only", profile_base: "read-only" },
     ],
   };
 }
@@ -159,6 +159,15 @@ function priorCodexConfig(id: string): OwnershipConfigView {
 /** Round-22 B2 Codex config-ownership fixtures (copy mirrors W10 codex_admin.rs; UI renders W10 fields verbatim). */
 /** Scenarios that start with a restorable previous version (or an expired/absent one). */
 function seedConfigScenario(state: ProviderStateMock, scenario: Scenario): void {
+  if (scenario === "providers-codex-policy-locked") { state.configs.set("codex", policyLockedCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-unknown") { state.configs.set("codex", ownershipReadonlyConfig()); return; }
+  if (scenario === "providers-codex-policy-fallback") { state.configs.set("codex", ownershipFallbackConfig()); return; }
+  if (scenario === "providers-codex-policy-isolated") { state.configs.set("codex", ownershipIsolatedConfig()); return; }
+  if (scenario === "providers-codex-policy-structured") { state.configs.set("codex", policyStructuredCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-empty") { state.configs.set("codex", policyEmptyCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-missing") { state.configs.set("codex", policyMissingCodexConfig()); return; }
+  if (scenario === "providers-codex-policy-invalid") { state.configs.set("codex", policyInvalidCodexConfig()); return; }
+  if (scenario === "providers-codex-policy" || scenario === "providers-codex-policy-validation" || scenario === "providers-codex-policy-previous") { state.configs.set("codex", codexConfig("codex")); if (scenario === "providers-codex-policy-previous") { const seeded = seedSnapshot(codexConfig("codex"), priorCodexConfig("codex"), "sha256:codex-9e4b", SEEDED_SNAPSHOT_TIME, SNAPSHOT_SHA); state.snapshots.set("codex", seeded.snapshot); state.configs.set("codex", seeded.view); } return; }
   if (scenario === "providers-codex-ownership" || scenario === "providers-codex-ownership-stale") { state.configs.set("codex", lockedCodexConfig()); return; }
   if (scenario === "providers-codex-ownership-readonly") { state.configs.set("codex", ownershipReadonlyConfig()); return; }
   if (scenario === "providers-codex-ownership-fallback") { state.configs.set("codex", ownershipFallbackConfig()); return; }
@@ -240,20 +249,6 @@ function nextGeneration(state: ProviderStateMock, id: string): string {
   return `sha256:${id.replace(/[^a-z0-9]/gi, "")}-${state.serial + 1}b`;
 }
 
-function wantedFor(view: ProviderConfigView, edits: ConfigEdit[], reset: boolean): Wanted | string {
-  const wanted: Wanted = reset
-    ? view.managed_keys.map((entry) => ({ key: entry.key, value: null }))
-    : edits.map((edit) => ({ key: edit.key, value: edit.value === null ? null : edit.value.trim() }));
-  const keys = new Set(view.managed_keys.map((entry) => entry.key));
-  const seen = new Set<string>();
-  for (const edit of wanted) {
-    if (!keys.has(edit.key)) return `${edit.key} is not a managed key for this profile.`;
-    if (seen.has(edit.key)) return `${edit.key} is listed twice.`;
-    seen.add(edit.key);
-    if (edit.value === "") return `The value for ${edit.key} is empty. Clear the key instead.`;
-  }
-  return wanted;
-}
 
 /** The changes and next effective values an edit would make; pure, so a preview never writes. */
 function computeChanges(view: ProviderConfigView, wanted: Wanted): { changes: ConfigChange[]; nextValues: ConfigValue[] } {
@@ -295,6 +290,7 @@ function conflictError(current: string | undefined, expected: string): MockRespo
   });
 }
 
+
 function handleConfig(ctx: MockContext, method: string, seg: string[], data: Record<string, unknown>): MockResponse | null {
   const id = seg[2];
   if (!id || seg[1] !== "engines") return null;
@@ -309,6 +305,8 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     const edits = Array.isArray(data.edits) ? (data.edits as ConfigEdit[]) : [];
     const reset = data.reset === true;
     if (reset && edits.length > 0) return err(400, "invalid_input", "Send either edits or reset, not both.");
+    const validationRefusal = policyValidationRefusal(ctx.scenario, edits);
+    if (validationRefusal) return validationRefusal;
     const wanted = wantedFor(view, edits, reset);
     if (typeof wanted === "string") return err(400, "invalid_input", wanted);
     const locked = lockedEdit(view, wanted);
@@ -348,13 +346,16 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     const edits = Array.isArray(data.edits) ? (data.edits as ConfigEdit[]) : [];
     const expected = typeof data.expected_generation === "string" ? data.expected_generation : "";
     if (expected !== view.generation) return conflictError(view.generation, expected);
+    const validationRefusal = policyValidationRefusal(ctx.scenario, edits);
+    if (validationRefusal) return validationRefusal;
     const wanted = wantedFor(view, edits, false);
     if (typeof wanted === "string") return err(400, "invalid_input", wanted);
     const locked = lockedEdit(view, wanted);
     if (locked) return locked;
     const { changes, nextValues } = computeChanges(view, wanted);
     if (changes.length === 0) return { status: 200, body: { config: view, changes: [], unchanged: true } };
-    const baseNext: ProviderConfigView = { ...view, generation: nextGeneration(state, id), values: nextValues };
+    const createdNote = view.exists === false;
+    const baseNext: ProviderConfigView = { ...view, exists: true, generation: nextGeneration(state, id), values: nextValues, ...(createdNote ? { notes: (view.notes ?? []).filter((note) => !/does not exist yet/.test(note)) } : {}) };
     const { snapshot, next } = snapshotAfterWrite(view, baseNext, ctx.now());
     state.snapshots.set(id, snapshot);
     state.configs.set(id, next);
