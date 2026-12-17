@@ -52,6 +52,8 @@ fn model(id: &str, default: bool, efforts: &[(&str, bool)], tiers: &[(&str, bool
         custom: false,
         options,
         input_modalities: vec!["text".into()],
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     }
 }

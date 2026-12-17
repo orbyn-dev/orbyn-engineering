@@ -78,6 +78,8 @@ pub(super) fn fake_model(id: &str, label: &str, is_default: bool) -> ModelInfo {
         custom: false,
         options: Vec::new(),
         input_modalities: Vec::new(),
+        context_window: None,
+        supports_tools: None,
         upgrade: None,
     }
 }
