@@ -112,6 +112,10 @@ export type Scenario =
   | "crew-direct-failed-start"
   /** Round-25: GET /api/plugins fails with a service error so the hub/detail error states reproduce. */
   | "plugins-overview-error"
+  /** Round-26 G11 dedicated Explain row: Builder w-build context.injection with a delegated_work source. */
+  | "crew-explain-delegated-work"
+  /** Round-26 R16 code adoption: real W10 reason_code rows plus a legacy prefix row and free-form/removed rows. */
+  | "crew-direct-failed-start-code"
   | "limits-providers"
   | "limits-antigravity"
   /** Settings › Browser: named profiles (one in use, one with a very long name); "browser-profiles-empty" has none. */

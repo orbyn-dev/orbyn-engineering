@@ -17,11 +17,10 @@ import {
   type EvidenceTone,
 } from "./evidenceFormat";
 import { selectedSkillsOf, type SelectedSkillRow } from "./planE/contextSelection";
+import { delegatedWorkRow } from "./delegatedWorkEvidence";
 export type { SelectedSkillRow };
 
 // ---------------------------------------------------------------- context inclusion
-
-
 
 export interface ContextSourceRow {
   key: string;
@@ -42,6 +41,10 @@ export interface ContextSourceRow {
   /** True when this instruction appears in the record's omitted list. */
   omitted: boolean;
   note: string | null;
+  /** G11 Phase 2: recorded delegated-work state, reason and counts for the dedicated row. */
+  delegatedState?: string;
+  delegatedReason?: string | null;
+  delegatedCounts?: string;
   /** K3-a: per-choice selection basis for a skills source (metadata only; no purpose here). */
   selected?: SelectedSkillRow[];
   selectedOmitted?: number;
@@ -245,6 +248,7 @@ function rawSourceRow(source: JsonValue, index: number): ContextSourceRow | null
       detail: note ?? "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
     };
   }
+  if (kind === "delegated_work") return delegatedWorkRow(base, declared, origin, body, index);
   if (kind === "provider") {
     return {
       ...base,
@@ -437,6 +441,7 @@ function sessionSourceRow(
       detail: note ?? "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
     };
   }
+  if (kind === "delegated_work") return delegatedWorkRow(base, declared, origin, source as unknown as Record<string, unknown>, index);
   if (kind === "provider") {
     const baseDetail = "The provider owns its prompt and reports no delivery receipt; Orbyn makes no claim about what it included or whether the model used it. Originals are not retained.";
     return {

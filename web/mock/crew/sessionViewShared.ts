@@ -489,3 +489,31 @@ export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string
   }
   return view;
 }
+
+/** Round-26 G11 dedicated Explain row: the Worker's recorded context source (W5 shape). */
+export const DELEGATED_WORK_EXPLAIN_AT = "2026-12-17T10:53:00+11:00";
+export const DELEGATED_WORK_EXPLAIN_NOTE = "Recorded " + DELEGATED_WORK_EXPLAIN_AT + ": state work_remaining; running workers 1, waiting workers 1, open tasks 1, awaiting verification 1, blocked tasks 4, ready tasks 1, running jobs 0, queued messages 0. Counts may change while work runs; does not prove the model used it. Data only; starts no work.";
+
+export function delegatedWorkExplainLog(threadId: string): WireThreadEvent[] {
+  return [
+    { seq: 1, thread_id: threadId, run_id: "run-delegated-work", ts: DELEGATED_WORK_EXPLAIN_AT, event: { type: "RUN_STARTED", threadId, runId: "run-delegated-work" } },
+    { seq: 2, thread_id: threadId, run_id: "run-delegated-work", ts: DELEGATED_WORK_EXPLAIN_AT, event: { type: "CUSTOM", name: "context.injection", value: {
+      schema: 1, at: DELEGATED_WORK_EXPLAIN_AT, worker: threadId, attempt: "run-delegated-work", task: "task-delegated-work", engine: "claude", context_sent: true, after_compaction: false,
+      instructions: { complete: true, added: [], changed: [], removed: [], omitted: [] },
+      sources: [
+        { kind: "delegated_work", name: "Delegated work status", origin: "Crew board", version: "7c4e000000000000a91b", bytes: 192, evidence: "included_by_orbyn", included: true, at: DELEGATED_WORK_EXPLAIN_AT, state: "work_remaining", running_workers: 1, waiting_workers: 1, open_tasks: 1, awaiting_verification: 1, blocked_tasks: 4, ready_tasks: 1, running_jobs: 0, queued_direct_messages: 0, note: DELEGATED_WORK_EXPLAIN_NOTE },
+        { kind: "context", name: "orbyn_context", origin: "orbyn", version: "c14d0000000000005a78", bytes: 1600, evidence: "included_by_orbyn", included: true },
+        { kind: "provider", origin: "claude", evidence: "unknown" },
+      ],
+    } } },
+  ] as WireThreadEvent[];
+}
+
+/** Gives the t-approval Builder a recorded worker thread for the dedicated Explain fixture. */
+export function delegatedWorkExplainView(view: ThreadSessionView): ThreadSessionView {
+  if (view.workers.some((worker) => worker.worker_thread_id === "w-build")) return view;
+  const base = view.workers.find((worker) => worker.bot_id === "build");
+  if (!base) return view;
+  // One Builder row only, so the Builder click always reaches the worker with the recorded source.
+  return { ...view, workers: [{ ...base, worker_thread_id: "w-build", task_id: "task-delegated-work", attempt_id: "run-delegated-work", bot_id: "build", bot_name: "Builder", role: "builder", group: "running", status_label: "Working", last_activity_at: DELEGATED_WORK_EXPLAIN_AT }, ...view.workers.filter((worker) => worker.bot_id !== "build")] };
+}

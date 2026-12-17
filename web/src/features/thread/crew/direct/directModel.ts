@@ -150,8 +150,17 @@ export const REMOVED_BEFORE_START_REASON = "Removed before it started.";
  */
 export const DISPATCH_FAILED_REASON_PREFIX = "The message was not dispatched: ";
 
-/** The honest UI failure kind for a durable direct row, derived only from recorded wire fields. */
-export function directFailureKind(status: DirectStatus, reason?: string | null): "not-started" | null {
+/** W10's record-derived failure code; old rows without one fall back to the dispatch reason prefix. */
+export function directReasonCodeOf(message: unknown): string | null {
+  if (!message || typeof message !== "object") return null;
+  const raw = (message as { reason_code?: unknown }).reason_code;
+  const code = typeof raw === "string" ? raw.trim() : "";
+  return code.length > 0 ? code : null;
+}
+
+/** The honest UI failure kind, preferring W10's reason_code and falling back to the dispatch reason prefix. */
+export function directFailureKind(status: DirectStatus, reason?: string | null, reasonCode?: string | null): "not-started" | null {
+  if (reasonCode) return reasonCode === "not_dispatched" ? "not-started" : null;
   if (status !== "declined") return null;
   const note = reason?.trim() ?? "";
   return note.startsWith(DISPATCH_FAILED_REASON_PREFIX) ? "not-started" : null;
@@ -200,7 +209,7 @@ export interface StatusCopy {
 }
 
 /** What a real acknowledgment means for one direct message. */
-export function directStatusCopy(status: DirectStatus, action: DirectBotAction, name: string, reason?: string | null): StatusCopy {
+export function directStatusCopy(status: DirectStatus, action: DirectBotAction, name: string, reason?: string | null, reasonCode?: string | null): StatusCopy {
   const note = reason?.trim() || null;
   switch (status) {
     case "queued":
@@ -210,8 +219,8 @@ export function directStatusCopy(status: DirectStatus, action: DirectBotAction, 
     case "delivered":
       return { label: "Delivered", tone: "good", detail: action === "steer" ? "Delivered to " + name + "'s running turn." : "Delivered to " + name + "." };
     case "declined":
-      if (note?.startsWith(DISPATCH_FAILED_REASON_PREFIX)) {
-        return { label: "Not started", tone: "bad", detail: "Not started · " + note };
+      if (directFailureKind(status, note, reasonCode) === "not-started") {
+        return { label: "Not started", tone: "bad", detail: "Not started · " + (note ?? "The message was not dispatched.") };
       }
       return { label: "Declined", tone: "bad", detail: note ? "Declined · " + note : "Declined by " + name + " before dispatch." };
     case "uncertain":
