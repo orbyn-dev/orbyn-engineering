@@ -404,3 +404,5 @@ pub(in crate::crew) fn edge_for_ready_wake(ready: &ReadyWake) -> WakeEdge {
         }
     }
 }
+#[cfg(test)]
+mod tests;
