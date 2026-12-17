@@ -344,8 +344,10 @@ pub(super) fn collect(
                 snapshot.item_count
             )),
             block,
-            Some(row.ts.clone()),
-            None,
+            Origin {
+                at: Some(row.ts.clone()),
+                role: None,
+            },
             already.then_some("already_restored"),
         );
         push(item, &mut records);
