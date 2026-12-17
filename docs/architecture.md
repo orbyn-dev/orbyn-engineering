@@ -1517,7 +1517,9 @@ Attaching a plan never starts a run, grants permissions or writes a project file
 
 The latest-revision read (`Core::session_plan`) keeps the original store read as its fallback
 and can run through the compiled Kernel query `thread.plan.read.v1` (`orbyn.thread.session-plan`)
-when the trusted local selector (`CoreConfig::kernel_reads` or `ORBYN_KERNEL_READS`) names it.
+when the trusted local selector selects it (the compiled default set by the stacked Promote slice
+selects both pilot reads; `ORBYN_KERNEL_READS=legacy` clears the selection and skips registry
+construction).
 The host issues a thread scope from the route's thread id (shape-validated only; malformed ids
 keep the original path) and hands the plugin a narrow `PlanReader`; the store resolves the thread
 and this read has no project-trust gate, matching the original. Internal, unavailable
@@ -2374,6 +2376,17 @@ reads and the original working. The Activity card resolves the stable view id
 `crew.return-briefing.v1` through a static compiled contribution map, with the existing
 legacy import as fallback; no route, schema, write, model call or visual change is
 introduced.
+
+The Kernel is compiled first-party code inside the daemon: there is no dynamic loading, second
+process or third-party plugin runtime, and trusted compiled plugins share the process privileges
+rather than running in a sandbox. `Cargo.toml` builds the release profile with `panic = "abort"`,
+so panic containment (`Failed`/`Unavailable`) is verified in dev/test builds only; a release plugin
+panic terminates the process and handlers must stay panic-free. A `legacy` selection clears the
+selector and skips Kernel registry construction entirely. A registered-path fallback logs a warning
+and re-checks the original gates. The pilot implements no per-call deadline and no `draining`
+state: reads are bounded SQLite calls, shutdown cancels in-flight calls and disposes ready plugins,
+and both are required before a capability with writes or external effects. Adding a first-party
+capability is documented in [kernel-plugins.md](kernel-plugins.md).
 
 ## Settings and maintenance
 
@@ -6297,7 +6310,7 @@ for older shells. Environment (local startup config in `crates/orbynd/src/main.r
 `workspace-write`), `ORBYN_APPROVAL_TIMEOUT_SECS` (default 1800),
 `ORBYN_AGENT_DESKTOP`, `ORBYN_BROWSER`, `ORBYN_BROWSER_HEADLESS`,
 `ORBYN_BROWSER_IN_PROCESS_GPU`, `ORBYN_OFFLINE`
-(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_CLAUDE` (`0` opts out; default on), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on` routes every registered pilot read through the Kernel; a comma list selects exact query keys; case-insensitive keywords; unset keeps the compiled default), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
+(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_CLAUDE` (`0` opts out; default on), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_KERNEL_READS` (`legacy`/`0`/`false`/`off` or blank keeps every original read; `registered`/`1`/`true`/`on` routes every registered pilot read through the Kernel; a comma list selects exact query keys (keywords are recognized only as the whole value; do not mix); case-insensitive keywords; unset keeps the compiled default), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`. `orbynd` reads these local startup variables in `crates/orbynd/src/main.rs` and `crates/orbynd/src/config_env.rs`; none is a user setting or reachable from HTTP or a tool.
 
 ## HTTP API
 
