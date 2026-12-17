@@ -566,3 +566,5 @@ async fn active_pin_revisions_survive_pruning_until_the_pin_ends() {
     expected.sort();
     assert_eq!(dirs, expected);
 }
+
+mod archive;

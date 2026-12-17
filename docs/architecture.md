@@ -1169,7 +1169,10 @@ rewind was native.
 library and device skills, built outside the chat render path and published
 as an immutable snapshot: origin, stable identity (origin:name), relative path,
 category, description digest, body digest and the digests of files beside each
-SKILL.md. File metadata is checked before a lookup; an unchanged lookup rescans
+SKILL.md. Supporting files share a budget per origin (20,000 files and 128 MiB
+each for the library and the device, 4 MiB per file). A single skill may use
+the remaining budget. A partial scan marks inventory incomplete. File metadata
+is checked before a lookup; an unchanged lookup rescans
 nothing and rereads no body. A failed catalog scan keeps the previous good
 snapshot; a partial scan carries a previously known entry and marks the
 inventory incomplete rather than treating a read failure as a confirmed
@@ -1212,10 +1215,11 @@ then validated before anything is published: `skills/catalog.json` and
 frontmatter names it, every reference file must stay inside its skill folder,
 and the tree must contain no traversal, no symlink under `skills/` and no link
 outside the library except the library's own host skill links into
-`skills/<name>`. Kept files are bounded (128 reference files per skill, 4 MiB
+`skills/<name>`. Kept files are bounded across the whole revision (4 MiB
 per file, 20,000 tracked files and 128 MiB per library) and covered by per-file
-SHA-256 digests and a tree digest; a caller-pinned digest that differs refuses
-the refresh. Concurrent refreshes of the same source, revision and pinned digest
+SHA-256 digests and a tree digest. A mismatched caller-pinned digest or a
+serialized manifest larger than the 8 MiB reopen limit refuses the refresh
+before publication. Concurrent refreshes of the same source, revision and pinned digest
 share one download and one publication. The validated tree is published by one
 atomic rename under `<data>/skill-library/revisions/<revision>` with a manifest
 beside it; the current pointer is written atomically only after publication.

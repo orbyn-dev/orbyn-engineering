@@ -11,9 +11,8 @@ use crate::tools::skills::parse_frontmatter;
 use crate::util::sha256_hex;
 
 use super::validate::{
-    KeptFile, MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES, MAX_REFERENCED_FILES,
-    MAX_SKILL_BYTES, MAX_SKILLS, MAX_TREE_ENTRIES, ValidatedLibrary, read_bounded_regular, refused,
-    tree_digest,
+    KeptFile, MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES, MAX_SKILL_BYTES,
+    MAX_SKILLS, MAX_TREE_ENTRIES, ValidatedLibrary, read_bounded_regular, refused, tree_digest,
 };
 
 const MAX_NAME_BYTES: usize = 255;
@@ -190,9 +189,13 @@ impl TreeWalk<'_> {
 
     fn add_file(&mut self, path: &Path, relative: &str, limit: u64, label: &str) -> Result<()> {
         let bytes = read_bounded_regular(path, limit, label)?;
+        self.record(relative.to_owned(), &bytes)
+    }
+
+    fn record(&mut self, path: String, bytes: &[u8]) -> Result<()> {
         self.files.push(KeptFile {
-            path: relative.to_owned(),
-            sha256: sha256_hex(&bytes),
+            path,
+            sha256: sha256_hex(bytes),
             bytes: bytes.len() as u64,
         });
         self.bytes = self.bytes.saturating_add(bytes.len() as u64);
@@ -304,35 +307,11 @@ impl TreeWalk<'_> {
                 "skills/{name}/SKILL.md names the skill {parsed:?}, not {name:?}"
             )));
         }
-        self.files.push(KeptFile {
-            path: skill_path,
-            sha256: sha256_hex(&bytes),
-            bytes: bytes.len() as u64,
-        });
-        self.bytes = self.bytes.saturating_add(bytes.len() as u64);
-        if self.bytes > MAX_LIBRARY_BYTES {
-            return Err(refused(format!(
-                "the tracked library files exceed the {MAX_LIBRARY_BYTES}-byte cap"
-            )));
-        }
-
-        let mut referenced = 0usize;
-        self.walk_references(folder, folder, name, &mut referenced)?;
-        if referenced > MAX_REFERENCED_FILES {
-            return Err(refused(format!(
-                "skills/{name} has more than {MAX_REFERENCED_FILES} reference files"
-            )));
-        }
-        Ok(())
+        self.record(skill_path, &bytes)?;
+        self.walk_references(folder, folder, name)
     }
 
-    fn walk_references(
-        &mut self,
-        folder: &Path,
-        at: &Path,
-        skill_name: &str,
-        referenced: &mut usize,
-    ) -> Result<()> {
+    fn walk_references(&mut self, folder: &Path, at: &Path, skill_name: &str) -> Result<()> {
         let entries = std::fs::read_dir(at)
             .map_err(|_| refused(format!("skills/{skill_name} is unreadable")))?;
         let mut entries: Vec<_> = entries
@@ -359,7 +338,7 @@ impl TreeWalk<'_> {
                 )));
             }
             if kind.is_dir() {
-                self.walk_references(folder, &path, skill_name, referenced)?;
+                self.walk_references(folder, &path, skill_name)?;
                 continue;
             }
             if !kind.is_file() {
@@ -374,14 +353,8 @@ impl TreeWalk<'_> {
                 .and_then(|path| path.to_str())
                 .map(|path| path.replace('\\', "/"))
                 .ok_or_else(|| refused("a skill reference has an unsafe path"))?;
-            if relative_path == "SKILL.md" || relative_path == ".orbyn-skill-library.json" {
+            if relative_path == "SKILL.md" {
                 continue;
-            }
-            *referenced += 1;
-            if *referenced > MAX_REFERENCED_FILES {
-                return Err(refused(format!(
-                    "a skill has more than {MAX_REFERENCED_FILES} reference files"
-                )));
             }
             let label = child.display().to_string();
             self.add_file(
@@ -482,4 +455,23 @@ pub(super) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
         skills,
         bytes: walk.bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_file_cannot_exceed_the_remaining_library_budget() {
+        let mut walk = TreeWalk {
+            root: Path::new(""),
+            listed: &BTreeSet::new(),
+            entries: 0,
+            files: Vec::new(),
+            bytes: MAX_LIBRARY_BYTES - 1,
+        };
+        walk.record("first".into(), b"x").unwrap();
+        let error = walk.record("second".into(), b"y").unwrap_err();
+        assert!(error.to_string().contains("byte cap"));
+    }
 }

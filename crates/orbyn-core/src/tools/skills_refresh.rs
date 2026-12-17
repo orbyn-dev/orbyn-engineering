@@ -29,6 +29,7 @@ pub use types::{
     SkillLibrarySource,
 };
 use validate::validate_library_tree;
+pub(crate) use validate::{MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, MAX_REFERENCED_BYTES};
 
 /// Validate a local directory as a skill library and return its content tree digest, for
 /// callers that pin a digest before refreshing. Reads no network and publishes nothing.

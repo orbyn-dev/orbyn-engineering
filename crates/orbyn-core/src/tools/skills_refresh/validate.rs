@@ -18,13 +18,13 @@ use crate::util::sha256_hex;
 /// The manifest file written beside a published revision; never part of the tree digest.
 pub(crate) const MANIFEST_NAME: &str = ".orbyn-skill-library.json";
 pub(super) const MANIFEST_SCHEMA: u32 = 1;
+pub(super) const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(super) const MAX_SKILLS: usize = 10_000;
-pub(super) const MAX_REFERENCED_FILES: usize = 128;
-pub(super) const MAX_REFERENCED_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_REFERENCED_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) const MAX_SKILL_BYTES: u64 = 4 * 1024 * 1024;
-pub(super) const MAX_LIBRARY_FILES: usize = 20_000;
-pub(super) const MAX_LIBRARY_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_LIBRARY_FILES: usize = 20_000;
+pub(crate) const MAX_LIBRARY_BYTES: u64 = 128 * 1024 * 1024;
 pub(super) const MAX_TREE_ENTRIES: usize = 20_000;
 const MAX_REVISION_BYTES: usize = 128;
 
@@ -50,6 +50,18 @@ pub(super) struct Manifest {
     pub(super) tree_digest: String,
     pub(super) skills: Vec<String>,
     pub(super) files: Vec<KeptFile>,
+}
+
+impl Manifest {
+    /// A published revision must fit the same limit when reopened after restart.
+    pub(super) fn encode(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec_pretty(self)
+            .map_err(|_| refused("the skill library manifest could not be written"))?;
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(refused("the skill library manifest exceeds its size limit"));
+        }
+        Ok(bytes)
+    }
 }
 
 pub(super) fn refused(detail: impl AsRef<str>) -> CoreError {
@@ -118,7 +130,7 @@ pub(super) fn validate_published(
     expected_digest: Option<&str>,
 ) -> Result<(ValidatedLibrary, Manifest)> {
     let manifest_path = root.join(MANIFEST_NAME);
-    let bytes = read_bounded_regular(&manifest_path, 8 * 1024 * 1024, MANIFEST_NAME)?;
+    let bytes = read_bounded_regular(&manifest_path, MAX_MANIFEST_BYTES, MANIFEST_NAME)?;
     let manifest: Manifest = serde_json::from_slice(&bytes)
         .map_err(|error| refused(format!("the published manifest is not valid: {error}")))?;
     if manifest.schema_version != MANIFEST_SCHEMA {

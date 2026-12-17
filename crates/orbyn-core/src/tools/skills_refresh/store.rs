@@ -403,9 +403,7 @@ impl SkillLibraryStore {
             skills: validated.skills.clone(),
             files: validated.files.clone(),
         };
-        let manifest = serde_json::to_vec_pretty(&manifest).map_err(|_| {
-            CoreError::Invalid("The skill library manifest could not be written.".into())
-        })?;
+        let manifest = manifest.encode()?;
         std::fs::write(staging.path.join(MANIFEST_NAME), manifest).map_err(|_| {
             CoreError::Invalid("The skill library manifest could not be written.".into())
         })?;
