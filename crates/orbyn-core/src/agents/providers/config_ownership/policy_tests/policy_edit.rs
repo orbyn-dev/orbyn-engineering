@@ -44,6 +44,7 @@ fn view(plan: &ProfilePlan) -> ProviderConfigView {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: Vec::new(),
         reset: false,
+        mcp_edits: Vec::new(),
     })
     .unwrap()
     .config
@@ -67,6 +68,7 @@ fn preview(plan: &ProfilePlan, edits: Vec<ConfigEdit>) -> Result<ProviderConfigP
     plan.preview(&ProviderConfigPreviewRequest {
         edits,
         reset: false,
+        mcp_edits: Vec::new(),
     })
 }
 

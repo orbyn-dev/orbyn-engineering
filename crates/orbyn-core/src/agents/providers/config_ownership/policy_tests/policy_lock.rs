@@ -41,6 +41,7 @@ fn view(plan: &ProfilePlan) -> ProviderConfigView {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: Vec::new(),
         reset: false,
+        mcp_edits: Vec::new(),
     })
     .unwrap()
     .config
@@ -64,6 +65,7 @@ fn preview(plan: &ProfilePlan, edits: Vec<ConfigEdit>) -> Result<ProviderConfigP
     plan.preview(&ProviderConfigPreviewRequest {
         edits,
         reset: false,
+        mcp_edits: Vec::new(),
     })
 }
 
@@ -138,6 +140,7 @@ fn codex_admin_policy_locks_permissions_and_unreadable_admin_refuses_edits() {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: vec![edit("model", Some("gpt-6-max"))],
         reset: false,
+        mcp_edits: Vec::new(),
     })
     .expect("model stays editable when admin sets no direct model lock");
 

@@ -65,9 +65,10 @@ pub struct ProviderNativePolicy {
     pub admin_source: Option<String>,
     /// Navigation pointer only: true when Config ownership tracks this user-owned profile
     /// file (Codex `config.toml` / Claude `settings.json`). Config edits model and effort
-    /// there, plus (Codex only) `approval_policy` and `sandbox_mode`; MCP keys are preserved,
-    /// not edited, and Claude permissions stay read-only. False for admin/unknown/unreadable
-    /// profiles and project `.mcp.json`.
+    /// there, plus (Codex only) `approval_policy`, `sandbox_mode` and MCP servers; saved
+    /// commands, arguments, URLs and MCP env/headers are write-only and never shown. Claude
+    /// permissions stay read-only. False for admin/unknown/unreadable profiles and project
+    /// `.mcp.json`.
     pub config_pointer: bool,
     /// Native permission settings found; absent when admin-owned or not reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
