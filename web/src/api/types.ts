@@ -38,6 +38,8 @@ import type { ScheduledTask as ScheduledTaskWire } from "../generated/ScheduledT
 import type { NativeSessionCount as NativeSessionCountWire } from "../generated/NativeSessionCount";
 import type { CleanupPreview as CleanupPreviewWire } from "../generated/CleanupPreview";
 import type { ThreadEvent } from "../generated/ThreadEvent";
+import type { AgentUsage as AgentUsageWire } from "../generated/AgentUsage";
+import type { AgentUsagePage as AgentUsagePageWire } from "../generated/AgentUsagePage";
 import type { UsageReport as UsageReportWire } from "../generated/UsageReport";
 import type { UsageRequestPage as UsageRequestPageWire } from "../generated/UsageRequestPage";
 import type { UsageRequestRow as UsageRequestRowWire } from "../generated/UsageRequestRow";
@@ -155,6 +157,8 @@ export type UsageRequestRow = Wired<UsageRequestRowWire>;
 export type UsageRequestPage = Wired<UsageRequestPageWire>;
 export type UsageSessionRow = Wired<UsageSessionRowWire>;
 export type UsageSessionPage = Wired<UsageSessionPageWire>;
+export type AgentUsage = Wired<AgentUsageWire>;
+export type AgentUsagePage = Wired<AgentUsagePageWire>;
 export type EngineUsage = Wired<EngineUsageWire> & { billed_cents?: number };
 export type ModelUsage = Wired<ModelUsageWire>;
 export type LimitsOverview = Omit<Wired<LimitsOverviewWire>, "engines"> & {

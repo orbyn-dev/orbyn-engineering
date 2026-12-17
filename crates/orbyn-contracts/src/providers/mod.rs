@@ -15,6 +15,7 @@ mod repos;
 mod sem;
 mod text_generators;
 mod usage;
+mod usage_agents;
 
 pub use acp::*;
 pub use antigravity::*;
@@ -31,3 +32,4 @@ pub use repos::*;
 pub use sem::*;
 pub use text_generators::*;
 pub use usage::*;
+pub use usage_agents::*;

@@ -6,8 +6,8 @@ mod threads;
 mod workspace;
 
 use orbyn_contracts::{
-    CustomEngine, DatabaseUpgrade, ServerSettings, SkillProfile, UsageReport, UsageRequestPage,
-    UsageSessionPage,
+    AgentUsagePage, CustomEngine, DatabaseUpgrade, ServerSettings, SkillProfile, UsageReport,
+    UsageRequestPage, UsageSessionPage,
 };
 
 use crate::Core;
@@ -80,5 +80,17 @@ impl Core {
         thread: Option<&str>,
     ) -> Result<UsageSessionPage> {
         self.usage.session_page(&self.store, days, thread)
+    }
+
+    /// Per-agent totals over effective local request rows, local only.
+    pub async fn usage_agent_page(
+        &self,
+        settings: &ServerSettings,
+        days: Option<u32>,
+        engine: Option<&str>,
+    ) -> Result<AgentUsagePage> {
+        self.usage
+            .agent_page(&self.store, settings, days, engine)
+            .await
     }
 }

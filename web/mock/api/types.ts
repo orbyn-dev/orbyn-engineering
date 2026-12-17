@@ -92,6 +92,8 @@ export type Scenario =
   | "usage-u4"
   | "usage-u5"
   | "usage-u6"
+  /** The Usage overview By agent section in its rich state: five named agents + Unattributed, EUR/USD, $0.00 measured zero, Unavailable, unknown/unpriced tokens and coverage notes. */
+  | "usage-agents"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
   | "limits-claude"

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import type { UsageReport, UsageRequestPage, UsageSessionPage } from "../../src/api/types.ts";
+import type { AgentUsagePage, UsageReport, UsageRequestPage, UsageSessionPage } from "../../src/api/types.ts";
 import { createMockApi } from "../api";
 
 const requestPage = (api: ReturnType<typeof createMockApi>, query: string) => {
@@ -176,4 +176,54 @@ it("serves usage-u4, usage-u5 and usage-u6 scenarios with the acceptance numbers
     ["parent-u6", true, "includes_children", 1000],
   ]);
   expect(u6Page.coverage.join(" ")).toContain("unreconciled");
+});
+
+const agentPage = (api: ReturnType<typeof createMockApi>, query = ""): AgentUsagePage => {
+  const reply = api.handle("GET", `/api/usage/agents${query}`);
+  expect(reply.status).toBe(200);
+  return reply.body as AgentUsagePage;
+};
+
+it("serves /api/usage/agents: default rows reconcile to the report total, rich scenario and filters are explicit", () => {
+  const api = createMockApi();
+  const page = agentPage(api);
+  expect(page.agents.map((row) => [row.agent, row.tokens, row.steps, row.turns, row.threads])).toEqual([
+    ["Chief of Staff", 5_750_000, 2, 2, 1],
+    ["U2 · Builder", 4_200_000, 2, 2, 1],
+    ["U4 · Researcher", 1_550_000, 2, 2, 1],
+    [null, 1_550_000, 2, null, null],
+  ]);
+  expect(page.agents.reduce((sum, row) => sum + row.tokens, 0)).toBe(13_050_000);
+  const report = api.handle("GET", "/api/usage").body as UsageReport;
+  expect(report.engines.reduce((sum, engine) => sum + engine.days.reduce((total, entry) => total + Number(entry.tokens), 0), 0)).toBe(13_050_000);
+  expect(page.agents[0]?.costs_by_currency).toEqual([{ currency: "USD", tokens: 5_750_000, estimated_cost: 9.5, reported_cost: null }]);
+  expect(page.agents[2]?.unpriced_tokens).toBe(450_000);
+  expect(page.agents[3]?.coverage[0]).toContain("no run or thread attribution");
+  expect(page.coverage.join(" ")).toContain("never folded into a bot");
+
+  // Engine filter narrows rows and drops the unattributed note when no unattributed row remains.
+  expect(agentPage(api, "?engine=claude").agents.map((row) => row.agent)).toEqual(["Chief of Staff"]);
+  expect(agentPage(api, "?engine=codex").agents.map((row) => row.agent)).toEqual(["U2 · Builder"]);
+  expect(agentPage(api, "?engine=codex").coverage.join(" ")).not.toContain("no bot identity");
+
+  // The rich scenario carries EUR, $0.00, Unavailable, unknown tokens, no models and six coverage notes.
+  api.reset("usage-agents");
+  const rich = agentPage(api);
+  expect(rich.agents.map((row) => row.agent)).toEqual(["Chief of Staff", "U2 · Builder", "U4 · Researcher", "U1 · Triage", "U5 · Reviewer", null]);
+  const notes = new Set([...rich.coverage, ...rich.agents.flatMap((row) => row.coverage)]);
+  expect(notes.size).toBe(6);
+  expect(rich.agents[1]?.costs_by_currency).toEqual([{ currency: "EUR", tokens: 500_000, estimated_cost: 0.42, reported_cost: null }]);
+  expect(rich.agents[3]).toMatchObject({ reported_cost: 0, estimated_cost: 0, unpriced_tokens: 0 });
+  expect(rich.agents[4]).toMatchObject({ estimated_cost: null, reported_cost: null, unpriced_tokens: 0, models: ["gpt-5.2-codex"] });
+  expect(rich.agents[2]).toMatchObject({ unknown_tokens: 50_000, unpriced_tokens: 50_000, models: [] });
+
+  // Scenarios without agent fixtures answer empty with a coverage note instead of default rows.
+  for (const scenario of ["usage-u4", "usage-u5", "usage-u6", "providers-usage-reported"] as const) {
+    api.reset(scenario);
+    const empty = agentPage(api);
+    expect(empty.agents).toEqual([]);
+    expect(empty.coverage.join(" ")).toContain("No agent rows are mocked for this scenario");
+  }
+
+  expect(api.handle("GET", "/api/usage/agents?days=0").status).toBe(400);
 });

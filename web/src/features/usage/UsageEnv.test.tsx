@@ -63,6 +63,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   vi.spyOn(api, "usage").mockResolvedValue(report());
+  vi.spyOn(api, "usageAgents").mockResolvedValue({ agents: [], coverage: [] });
 });
 
 it("usage-env-filter: the environment filter comes first, offers This computer and names No other computers synced with Relay ready when alone", async () => {

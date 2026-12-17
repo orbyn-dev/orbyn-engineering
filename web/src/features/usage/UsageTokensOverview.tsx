@@ -208,6 +208,7 @@ export function UsageTokensOverview({
           <button type="button" className="usage-tab-link" onClick={() => onTab("billing")}>Account billing</button>
           <button type="button" className="usage-tab-link" onClick={() => onTab("session")}>Session breakdown</button>
           <button type="button" className="usage-tab-link" onClick={() => document.getElementById("usage-accounts")?.scrollIntoView?.({ behavior: "smooth", block: "start" })}>Accounts</button>
+          <button type="button" className="usage-tab-link" onClick={() => document.getElementById("usage-agents")?.scrollIntoView?.({ behavior: "smooth", block: "start" })}>By agent</button>
         </div>
       </div>
       {notes.length > 0 ? (

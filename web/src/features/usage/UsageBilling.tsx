@@ -97,7 +97,7 @@ export function UsageBilling({
       </div>
       <div className="usage-callout">
         <b>What is authorized</b>
-        <p>Reporting is optional and read-only and can be revoked without affecting chat. Orbyn never stores admin credentials for ordinary use and never allocates team-wide spend to a single bot. Unmatched external use and delayed data stay in their own rows.</p>
+        <p>Reporting is optional and read-only and can be revoked without affecting chat. Orbyn never stores admin credentials for ordinary use and never allocates team-wide spend to a single bot. When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here.</p>
       </div>
       <div className="usage-reading-controls">
         <button type="button" className="usage-tab-link" onClick={() => onTab("cost")}>Cost</button>

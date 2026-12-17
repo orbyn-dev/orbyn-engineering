@@ -31,6 +31,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/usage/scan", get(scan_progress))
         .route("/api/usage/requests", get(usage_requests))
         .route("/api/usage/sessions", get(usage_sessions))
+        .route("/api/usage/agents", get(usage_agents))
         .route("/api/limits", get(limits_overview))
         .route("/api/threads/{id}/limits", get(thread_limits))
         .route("/api/engines/{id}/limits", get(engine_limits))
@@ -174,6 +175,22 @@ async fn usage_sessions(
         .map(str::trim)
         .filter(|id| !id.is_empty());
     Ok(Json(state.core.usage_session_page(days, thread)?))
+}
+
+/// Per-agent totals over effective local request rows. Local only: a peer snapshot carries no
+/// bot attribution. Optional `days` and `engine` narrow the window and one engine family.
+async fn usage_agents(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let settings = state.core.settings()?;
+    let days = period(&query)?;
+    let engine = query
+        .get("engine")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    Ok(Json(state.core.usage_agent_page(&settings, days, engine).await?))
 }
 
 async fn limits_overview(

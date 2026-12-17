@@ -18,6 +18,7 @@ import { useUsageReport } from "./useUsageReport";
 import { useUsageScan } from "./useUsageScan";
 import { USAGE_PERIODS, USAGE_PREFS_KEY, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
 import { UsageAccounts, UsageView } from "./UsageView";
+import { UsageAgents } from "./UsageAgents";
 import { UsageBilling } from "./UsageBilling";
 import { UsageCostDetails } from "./UsageCostDetails";
 import { UsageSessions } from "./UsageSessions";
@@ -25,6 +26,7 @@ import { UsageTokensOverview } from "./UsageTokensOverview";
 import { Segment } from "./UsageParts";
 import { useUsageRequests } from "./useUsageRequests";
 import { useUsageSessions } from "./useUsageSessions";
+import { useUsageAgents } from "./useUsageAgents";
 import { formatClock } from "./usageReadings";
 import { ScanLine, foundEngines, isStale } from "./UsageEnv";
 import { LIMITS_WAIT_MS, LimitsAsking, LimitsView, isAskingMeteredEngine } from "./UsageLimits";
@@ -161,6 +163,7 @@ export function UsagePage() {
   const localScope = device === "all" || device === "local" || (selfDevice !== undefined && device === selfDevice.device_id);
   const requests = useUsageRequests(localScope, days, usage.pending);
   const sessions = useUsageSessions(localScope && metric === "session", days, usage.pending);
+  const agents = useUsageAgents(localScope && metric === "tokens", days, only, usage.pending);
 
   return (
     <section className="usage-page" aria-label="Usage">
@@ -372,7 +375,18 @@ export function UsagePage() {
                         onSelectProvider={setOnly}
                       />
                       {metric === "tokens" ? (
-                        <UsageAccounts report={usage.data} only={only} nameOf={nameOf} />
+                        <>
+                          <UsageAccounts report={usage.data} only={only} nameOf={nameOf} />
+                          <UsageAgents
+                            page={agents.data}
+                            pending={agents.pending}
+                            error={agents.error}
+                            local={localScope}
+                            only={only}
+                            nameOf={nameOf}
+                            onRetry={agents.reload}
+                          />
+                        </>
                       ) : null}
                     </>
                   )}
