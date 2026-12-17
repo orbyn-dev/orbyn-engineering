@@ -894,7 +894,7 @@ handoff, so a new generation starts). The pump captures the observed episode's g
 `PumpState` at run start; a fresh run (`fresh:<engine>:<run>`) adopts its first session, and each
 `context.compacting` refreshes the captured generation. A run that starts with a saved session
 keeps its key until a `context.compacting` event, so a different first session is conservatively
-recorded as stale until a later slice reassigns ownership. OpenCode route observation runs at run
+recorded as stale; the next run's `owner_selected` for the new generation carries the new owner. OpenCode route observation runs at run
 start (before the run's own open), so a same-session route change is reflected at the next
 `owner_selected`/run. A terminal whose captured generation no longer matches the thread's current
 generation is recorded as
@@ -903,6 +903,53 @@ for one episode collapse to one observation; only an equal provider compaction i
 payload with no id counts as a duplicate. Slice 1 is event-only: `SessionContext` gains no
 read-model summary. The pump drops provider copies of `context.recovery`, like
 `context.injection`.
+
+**Generation ownership, replacement checkpoints and reconciliation (Order 3 Slice 2).**
+`owner_selected` is written per generation; a route owner/version change on the same generation
+writes a new `owner_selected` so the latest record is the one owner. Owner selection is decided by
+route identity (`routeOwner`/`routeVersion`), not by the latest record’s `owner` label: manual
+compaction records (`manual_compaction_recorded`, `manual_compaction_failed`) never cause a second
+`owner_selected` for the same generation and route. Slice 2 adds no host
+trigger: under `native_auto` the pump records native observations only and admits no automatic
+compaction run. A completed native compaction is reconciled on the next run: the run carries
+`afterCompaction` and the existing `context.injection.restore.required_restored` names, and Core
+adds one `native_reconciled` record for the episode with those names; when a required source
+cannot be re-resolved (an instruction that was available before and is not now, a required brief,
+context or selected recorded context that was not sent), `required_source_unavailable` names it.
+No source is fabricated. A completed `/compact` whose duplicate provider rows collapse to one
+`native_compacted` still reconciles once on the next run.
+
+Startup reconciliation runs before generic continuation. A persisted channel-bot child thread
+(`Crew @<bot>` subagent) interrupted by a restart is never auto-continued: Core saves an existing
+`crew_worker_checkpoints` row as `PausedForOwner` with `replaySafety: Unknown`,
+`interruptionReason: restart_interrupted` and the durable task/run/bot facts, records
+`restart_interrupted` and `checkpoint_saved` (or `checkpoint_unavailable`) on the child thread, and
+leaves queued items and the interrupted run for explicit Continue. A solo/lead thread keeps the
+existing three-try `continue_interrupted` budget, records `restart_interrupted` then
+`restart_reconciled`, and records `write_outcome_unknown` for uncertain tool effects or `stopped`
+when it does not continue. Recovery never resumes under closed authority: an untrusted project
+writes no checkpoint, records `restart_interrupted`, `checkpoint_unavailable` and `grant_revoked`,
+and nothing resumes (the interrupted child and its queued items stay for a later trusted restart);
+a pending recorded-context selection records `private_history_not_restored` and is never applied
+automatically.
+
+Before replacing a session, Core records the existing handoff as `checkpoint_saved` with a
+`handoffDigest`, the episode and, for an engine switch, the `routeChange` from the old route to
+the new one. This covers session loss/model rotation, `restart_session`, `switch_engine`, handoff
+rewinds and handoff forks; the runtime state stays in the existing runs/threads/handoff tables, so
+no table or migration is added. An authorized fallback target that drops native/host compaction
+capability to `unsupported` is refused with an `unsupported_route` record on the parent thread;
+an accepted fallback writes its effective `recoveryRoute` (owner, version, manual, auto) and any
+preserved paused `checkpointId` into the existing `fallback_authorized` audit row. The session
+view reads closed `context.recovery` notices for workers from existing events only
+(`worker_restart_paused`, `worker_restart_no_checkpoint`, `worker_restart_stopped`,
+`worker_private_history_not_restored`, `worker_recovery_grant_revoked`, `worker_restore_unavailable`,
+`worker_compaction_reconciled`, `worker_compaction_stale`); it is a read model and never resumes or
+applies anything. Slice 2 adds the closed codes `native_reconciled`, `checkpoint_saved`,
+`checkpoint_unavailable`, `restart_interrupted`, `restart_reconciled`, `replay_unsafe`,
+`write_outcome_unknown`, `grant_revoked`, `private_history_not_restored`,
+`required_source_unavailable` and `stopped`; `checkpointId` and `requiredRestored` are optional
+bounded fields on a record. Human stop still wins, and no private history is auto-restored.
 
 ### Behavior, account defaults and project role defaults
 

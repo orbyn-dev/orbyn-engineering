@@ -311,6 +311,7 @@ impl Core {
 
         let notices = collect_notices(NoticeInputs {
             core: self,
+            thread_id,
             goal: goal.as_ref(),
             profile: profile.as_ref(),
             bots: &channel.bots,

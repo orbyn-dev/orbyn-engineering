@@ -29,6 +29,17 @@ pub enum RecoveryCode {
     ManualCompactionFailed,
     UnsupportedRoute,
     StaleGeneration,
+    NativeReconciled,
+    CheckpointSaved,
+    CheckpointUnavailable,
+    RestartInterrupted,
+    RestartReconciled,
+    ReplayUnsafe,
+    WriteOutcomeUnknown,
+    GrantRevoked,
+    PrivateHistoryNotRestored,
+    RequiredSourceUnavailable,
+    Stopped,
 }
 
 impl RecoveryCode {
@@ -42,6 +53,17 @@ impl RecoveryCode {
             Self::ManualCompactionFailed => "manual_compaction_failed",
             Self::UnsupportedRoute => "unsupported_route",
             Self::StaleGeneration => "stale_generation",
+            Self::NativeReconciled => "native_reconciled",
+            Self::CheckpointSaved => "checkpoint_saved",
+            Self::CheckpointUnavailable => "checkpoint_unavailable",
+            Self::RestartInterrupted => "restart_interrupted",
+            Self::RestartReconciled => "restart_reconciled",
+            Self::ReplayUnsafe => "replay_unsafe",
+            Self::WriteOutcomeUnknown => "write_outcome_unknown",
+            Self::GrantRevoked => "grant_revoked",
+            Self::PrivateHistoryNotRestored => "private_history_not_restored",
+            Self::RequiredSourceUnavailable => "required_source_unavailable",
+            Self::Stopped => "stopped",
         }
     }
 
@@ -55,6 +77,17 @@ impl RecoveryCode {
             "manual_compaction_failed" => Some(Self::ManualCompactionFailed),
             "unsupported_route" => Some(Self::UnsupportedRoute),
             "stale_generation" => Some(Self::StaleGeneration),
+            "native_reconciled" => Some(Self::NativeReconciled),
+            "checkpoint_saved" => Some(Self::CheckpointSaved),
+            "checkpoint_unavailable" => Some(Self::CheckpointUnavailable),
+            "restart_interrupted" => Some(Self::RestartInterrupted),
+            "restart_reconciled" => Some(Self::RestartReconciled),
+            "replay_unsafe" => Some(Self::ReplayUnsafe),
+            "write_outcome_unknown" => Some(Self::WriteOutcomeUnknown),
+            "grant_revoked" => Some(Self::GrantRevoked),
+            "private_history_not_restored" => Some(Self::PrivateHistoryNotRestored),
+            "required_source_unavailable" => Some(Self::RequiredSourceUnavailable),
+            "stopped" => Some(Self::Stopped),
             _ => None,
         }
     }
@@ -90,7 +123,7 @@ impl OwnerLabel {
     }
 }
 
-fn owner_label_for(code: RecoveryCode, route: &CompactionRoute) -> OwnerLabel {
+pub(crate) fn owner_label_for(code: RecoveryCode, route: &CompactionRoute) -> OwnerLabel {
     match code {
         RecoveryCode::ManualCompactionRecorded | RecoveryCode::ManualCompactionFailed => {
             OwnerLabel::Manual
@@ -131,6 +164,8 @@ pub struct RecoveryRecord {
     pub compaction: u8,
     pub retry: u8,
     pub at: String,
+    pub checkpoint_id: Option<String>,
+    pub required_restored: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,7 +190,12 @@ pub fn payload(observation: &Observation<'_>) -> Value {
         "routeVersion": version_field(observation.route),
         "owner": observation.owner.as_str(),
         "code": observation.code.as_str(),
-        "afterCompaction": observation.code == RecoveryCode::NativeCompacted,
+        "afterCompaction": matches!(
+            observation.code,
+            RecoveryCode::NativeCompacted
+                | RecoveryCode::NativeReconciled
+                | RecoveryCode::RequiredSourceUnavailable
+        ),
         "attempt": {"compaction": observation.compaction, "retry": 0},
         "at": now(),
     })
@@ -205,6 +245,23 @@ pub fn parse_record(value: &Value) -> Option<RecoveryRecord> {
     if at.is_empty() {
         return None;
     }
+    let checkpoint_id = match object.get("checkpointId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) if valid_checkpoint_id(id) => Some(id.clone()),
+        Some(_) => return None,
+    };
+    let required_restored = match object.get("requiredRestored") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) if items.len() <= 12 => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .filter(|name| required_name(name))
+                    .map(str::to_owned)
+            })
+            .collect::<Option<Vec<_>>>()?,
+        Some(_) => return None,
+    };
     Some(RecoveryRecord {
         thread,
         run,
@@ -218,7 +275,24 @@ pub fn parse_record(value: &Value) -> Option<RecoveryRecord> {
         compaction: compaction as u8,
         retry: retry as u8,
         at,
+        checkpoint_id,
+        required_restored,
     })
+}
+
+fn valid_checkpoint_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
+}
+
+fn required_name(name: &str) -> bool {
+    matches!(
+        name,
+        "instructions" | "brief" | "orbyn_context" | "worker_plan" | "recorded_context"
+    )
 }
 
 /// Remembers the previous terminal observation to collapse duplicate native events for one
@@ -327,7 +401,7 @@ pub fn current_generation(store: &Store, thread_id: &str, run_id: Option<&str>) 
     generation_for(&engine, thread_id, session.as_deref(), run_id)
 }
 
-fn latest_record(store: &Store, thread_id: &str) -> Option<RecoveryRecord> {
+pub(crate) fn latest_record(store: &Store, thread_id: &str) -> Option<RecoveryRecord> {
     store
         .latest_custom_event(Some(thread_id), EVENT, None)
         .ok()
@@ -335,7 +409,12 @@ fn latest_record(store: &Store, thread_id: &str) -> Option<RecoveryRecord> {
         .and_then(|(_, value)| parse_record(&value))
 }
 
-fn append(store: &Store, thread_id: &str, run_id: Option<&str>, value: Value) -> Result<()> {
+pub(crate) fn append(
+    store: &Store,
+    thread_id: &str,
+    run_id: Option<&str>,
+    value: Value,
+) -> Result<()> {
     match run_id {
         Some(run_id) => store
             .append_run_event(
@@ -358,7 +437,15 @@ pub fn ensure_owner_selected(
     generation: &str,
     route: &CompactionRoute,
 ) -> Result<bool> {
-    if latest_record(store, &thread.id).is_some_and(|record| record.generation == generation) {
+    // Route identity decides whether this generation already has its owner record. Do not compare
+    // the latest record's `owner` label: manual_compaction_recorded / manual_compaction_failed
+    // carry `Manual`, and comparing that with the route's owner label would write a second
+    // owner_selected after every manual record for the same generation and route.
+    if latest_record(store, &thread.id).is_some_and(|record| {
+        record.generation == generation
+            && record.route_owner == route.owner
+            && record.route_version == version_field(route)
+    }) {
         return Ok(false);
     }
     let value = payload(&Observation {
