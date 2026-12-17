@@ -7,6 +7,7 @@
 
 mod models;
 mod prober;
+pub(crate) mod protocol_selection;
 mod readiness;
 mod reviewer;
 pub mod selection;

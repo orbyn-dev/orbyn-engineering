@@ -34,7 +34,6 @@ use crate::crew::guard::{key_labeled, redact, refuse_leak_in, refuse_secret};
 use crate::crew::start::{Launch, Links};
 use crate::error::{CoreError, Result};
 use crate::host::blocks::{MAX_OUTPUT_BYTES, TerminalBlocks};
-use crate::store::NewThread;
 
 /// The most characters a goal may hold: one line.
 pub(in crate::crew) const GOAL_MAX: usize = 200;
@@ -216,20 +215,17 @@ impl Core {
         let brief = cut_chars(&redact(&brief), BRIEF_MAX);
         let evidence = evidence.map(|text| cut_bytes(&redact(&text), EVIDENCE_MAX_BYTES));
 
-        let engine = self.background_lead_engine(&project.id).await?;
+        // Version 2 selection for the person-started protocol task, else the router and
+        // new-thread defaults.
+        let start = self.prepare_protocol_start(&project.id).await?;
+        let engine = start.engine.clone();
         let files = write_entries(Path::new(&project.path)).await?;
-        let thread = self.store.create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: cut_chars(&goal, LEAD_TITLE_MAX),
-            engine: engine.clone(),
-            model: None,
-            cwd: project.path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })?;
+        let thread = self.create_protocol_lead_thread(
+            &start,
+            &project.id,
+            cut_chars(&goal, LEAD_TITLE_MAX),
+            project.path.clone(),
+        )?;
         // The profile is copied onto the new crew before the worker exists. A stale `seen_revision`, unacknowledged grants, or an
         // engine unavailable for this project refuses the start and takes the lead thread back. Empty or whitespace-only values
         // are treated as no profile.
@@ -258,7 +254,7 @@ impl Core {
             Ok(stamper) => stamper,
             Err(error) => return self.discard_lead(&thread.id, refusal(error)),
         };
-        let draft = json!({
+        let mut draft = json!({
             "kind": "implement",
             "outcome": goal,
             "inputs": text_inputs(&brief, evidence.as_deref()),
@@ -267,6 +263,7 @@ impl Core {
             "stop_when": ["The change is made and the checks pass."],
             "budget": { "turns": BUDGET_TURNS, "minutes": BUDGET_MINUTES },
         });
+        start.pin_brief(&mut draft);
         // Exactly background start's key: the project's writable entries and a size cap. Nothing the person wrote is read here, so no
         // path in the goal or the evidence can widen the scope.
         let key_draft = answer_key_draft(&files);
@@ -310,6 +307,7 @@ impl Core {
                         review: None,
                         fix: None,
                         correction_subject: None,
+                        protocol: start.protocol,
                     },
                 },
                 body.plan_step.as_ref(),
