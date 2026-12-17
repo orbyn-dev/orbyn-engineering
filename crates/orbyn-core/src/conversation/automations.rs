@@ -109,19 +109,52 @@ pub fn verify_signature(
     }
 }
 
+fn interval_seconds(schedule: &TaskSchedule) -> Result<i64> {
+    let minutes = schedule
+        .every_minutes
+        .filter(|minutes| *minutes >= MIN_INTERVAL_MINUTES)
+        .ok_or_else(|| CoreError::Invalid("Choose how many minutes apart.".into()))?;
+    Ok(i64::from(minutes) * 60)
+}
+
 /// When a schedule next fires after `from`. A webhook has no clock.
 pub fn next_run(schedule: &TaskSchedule, from: i64) -> Result<Option<i64>> {
     match schedule.kind.as_str() {
         "webhook" | "after_thread" => Ok(None),
-        "interval" => {
-            let minutes = schedule
-                .every_minutes
-                .filter(|minutes| *minutes >= MIN_INTERVAL_MINUTES)
-                .ok_or_else(|| CoreError::Invalid("Choose how many minutes apart.".into()))?;
-            Ok(Some(from + i64::from(minutes) * 60))
-        }
+        "interval" => Ok(Some(from + interval_seconds(schedule)?)),
         "fixed_time" => next_fixed(schedule, from).map(Some),
         _ => Err(CoreError::Invalid("Unknown schedule.".into())),
+    }
+}
+
+/// When a clock-fired task next runs after the slot that was due at `previous_due`.
+/// An interval keeps the grid its first `next_run_at` started, so missed ticks land on the
+/// next aligned slot instead of walking the schedule later; a manual run before the upcoming
+/// slot leaves that slot alone. `now` is passed explicitly so tests can use a fake clock and a
+/// clock that moves back or forward is handled by the same arithmetic.
+pub fn next_after_fire(
+    schedule: &TaskSchedule,
+    previous_due: i64,
+    now: i64,
+) -> Result<Option<i64>> {
+    match schedule.kind.as_str() {
+        "interval" => {
+            let step = interval_seconds(schedule)?;
+            let next = if previous_due > now {
+                previous_due
+            } else {
+                previous_due + ((now - previous_due) / step + 1) * step
+            };
+            Ok(Some(next))
+        }
+        "fixed_time" => {
+            if previous_due > now {
+                Ok(Some(previous_due))
+            } else {
+                next_fixed(schedule, now).map(Some)
+            }
+        }
+        _ => next_run(schedule, now),
     }
 }
 
@@ -319,9 +352,26 @@ impl Core {
             .map(|id| self.store.task(id))
             .transpose()?;
         let after_run = self.after_run_for(&request, existing.as_ref())?;
-        // A paused task stays paused however it is edited, with nothing due.
+        // A paused task stays paused however it is edited, with nothing due. Editing a task without
+        // changing its schedule keeps the intended anchor (its next slot), so a prompt or name edit
+        // does not walk an interval later.
         let enabled = existing.as_ref().is_none_or(|task| task.enabled);
-        let due = next_run(&request.schedule, unix_now())?;
+        let unchanged = existing
+            .as_ref()
+            .is_some_and(|task| task.schedule == request.schedule);
+        let kept_next = unchanged
+            .then(|| {
+                existing
+                    .as_ref()
+                    .and_then(|task| task.next_run_at.as_deref())
+            })
+            .flatten()
+            .and_then(parse_time);
+        let due = if kept_next.is_some() {
+            kept_next
+        } else {
+            next_run(&request.schedule, unix_now())?
+        };
         let next = due.filter(|_| enabled);
         let keeps_secret = existing.as_ref().is_some_and(|task| task.has_secret);
         let task = ScheduledTask {
@@ -503,11 +553,13 @@ impl Core {
         Ok((thread, queued.id))
     }
 
-    /// Fires now and records how that went.
+    /// Fires now and records how that went. A manual run keeps the next scheduled slot if it is
+    /// still ahead; at or after a due slot it moves to the next aligned slot.
     pub async fn run_task(&self, id: &str) -> Result<String> {
         let task = self.store.task(id)?;
         let prompt = task.prompt.clone();
-        self.fire_recorded(task, &prompt, "manual").await
+        self.fire_recorded(task, &prompt, "manual", None, unix_now())
+            .await
     }
 
     /// Whether a clock-fired task should wait: the preference is on and the task's
@@ -527,15 +579,19 @@ impl Core {
             })
     }
 
-    /// A firing from the clock, which `task_skip_near_limit` may put off to the next one.
-    async fn fire_scheduled(&self, mut task: ScheduledTask, source: &str) -> Result<()> {
+    /// A firing from the clock, which `task_skip_near_limit` may put off to the next one. The
+    /// clock path already claimed this slot (`next_run_at` was moved to `claimed_next`), so both
+    /// the skip and the firing keep that next slot instead of rescheduling from now.
+    async fn fire_scheduled(
+        &self,
+        mut task: ScheduledTask,
+        source: &str,
+        claimed_next: Option<i64>,
+        now: i64,
+    ) -> Result<()> {
         if self.near_limit(&task).await {
             "skipped: near the usage limit".clone_into(&mut task.last_status);
-            let next = if task.enabled {
-                next_run(&task.schedule, unix_now())?
-            } else {
-                None
-            };
+            let next = if task.enabled { claimed_next } else { None };
             task.next_run_at = next.and_then(rfc3339);
             self.store.save_task(&task, next, None)?;
             return self
@@ -543,7 +599,9 @@ impl Core {
                 .record_task_run(&task.id, source, None, "skipped", None);
         }
         let prompt = task.prompt.clone();
-        self.fire_recorded(task, &prompt, source).await.map(|_| ())
+        self.fire_recorded(task, &prompt, source, claimed_next, now)
+            .await
+            .map(|_| ())
     }
 
     async fn fire_recorded(
@@ -551,7 +609,20 @@ impl Core {
         mut task: ScheduledTask,
         prompt: &str,
         source: &str,
+        claimed_next: Option<i64>,
+        now: i64,
     ) -> Result<String> {
+        // Compute the next slot before firing: a claimed clock slot already moved `next_run_at`
+        // in the database; a manual/webhook firing keeps the anchor of the slot still ahead.
+        let next = if !task.enabled {
+            None
+        } else if claimed_next.is_some() {
+            claimed_next
+        } else if let Some(previous) = task.next_run_at.as_deref().and_then(parse_time) {
+            next_after_fire(&task.schedule, previous, now)?
+        } else {
+            next_run(&task.schedule, now)?
+        };
         // Noted first: the run `fire` queues must not be older than its history row.
         let began = self.store.begin_task_run(&task.id, source);
         let fired = self.fire(&task, prompt).await;
@@ -571,25 +642,41 @@ impl Core {
         if let Err(error) = settled {
             tracing::warn!(%error, "could not record a task run");
         }
-        task.last_run_at = Some(now());
+        task.last_run_at = Some(crate::util::now());
         task.last_status = match &fired {
             Ok(_) => "started".to_owned(),
             Err(error) => error.public_message(),
-        };
-        let next = if task.enabled {
-            next_run(&task.schedule, unix_now())?
-        } else {
-            None
         };
         task.next_run_at = next.and_then(rfc3339);
         self.store.save_task(&task, next, None)?;
         fired.map(|(thread, _)| thread)
     }
 
-    /// One pass of the clock. A failed task keeps its reason and tries next time.
+    /// One pass of the clock. A due slot is claimed in the database before anything is enqueued,
+    /// so a second pass (or a restart after an enqueue) cannot fire the same slot twice; a missed
+    /// slot is caught up once and the next one keeps the schedule's anchor.
     pub async fn run_due_tasks(&self) {
-        for task in self.store.due_tasks(unix_now()).unwrap_or_default() {
-            if let Err(error) = self.fire_scheduled(task, "schedule").await {
+        let now = unix_now();
+        for task in self.store.due_tasks(now).unwrap_or_default() {
+            let Some(previous_due) = task.next_run_at.as_deref().and_then(parse_time) else {
+                continue;
+            };
+            let next = match next_after_fire(&task.schedule, previous_due, now) {
+                Ok(next) => next,
+                Err(error) => {
+                    tracing::debug!(%error, task = %task.id, "a scheduled task could not compute its next slot");
+                    continue;
+                }
+            };
+            match self.store.claim_task_slot(&task.id, previous_due, next) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    tracing::debug!(%error, task = %task.id, "a scheduled slot could not be claimed");
+                    continue;
+                }
+            }
+            if let Err(error) = self.fire_scheduled(task, "schedule", next, now).await {
                 tracing::debug!(%error, "a scheduled task did not start");
             }
         }
@@ -619,7 +706,8 @@ impl Core {
         if task.schedule.only_on_success && run.state != orbyn_contracts::RunState::Completed {
             return self.store.save_task(&task, None, None);
         }
-        self.fire_scheduled(task, "after_thread").await
+        self.fire_scheduled(task, "after_thread", None, unix_now())
+            .await
     }
 
     /// Handles a webhook request. A wrong token looks exactly like an unknown task;
@@ -669,7 +757,10 @@ impl Core {
         if status == "accepted" {
             let tag = random_bytes::<8>().map_or_else(|_| new_id(), |bytes| hex(&bytes));
             let prompt = render(&task.prompt, headers, &body, &format!("webhook-data-{tag}"));
-            match self.fire_recorded(task, &prompt, "webhook").await {
+            match self
+                .fire_recorded(task, &prompt, "webhook", None, received)
+                .await
+            {
                 Ok(thread) => delivery.thread_id = Some(thread),
                 Err(error) => {
                     tracing::debug!(%error, "a webhook did not start its task");
@@ -908,6 +999,86 @@ mod tests {
             only_on_success: false,
         };
         assert!(next_run(&interval, monday).is_err());
+    }
+
+    #[test]
+    fn interval_anchor_survives_missed_ticks_manual_runs_and_clock_moves() {
+        let schedule = TaskSchedule {
+            kind: "interval".into(),
+            every_minutes: Some(15),
+            time: None,
+            weekdays: vec![],
+            utc_offset_minutes: 0,
+            after_thread: None,
+            only_on_success: false,
+        };
+        let anchor = 1_800_000_000i64;
+        let step = 15 * 60;
+        // On time: the next slot is one interval after the anchor.
+        assert_eq!(
+            next_after_fire(&schedule, anchor, anchor).unwrap(),
+            Some(anchor + step)
+        );
+        // Fired a little late: still the same aligned slot, not late + interval.
+        assert_eq!(
+            next_after_fire(&schedule, anchor, anchor + 20).unwrap(),
+            Some(anchor + step)
+        );
+        // Three missed ticks: catch up once and land on the next grid slot, not now + interval.
+        assert_eq!(
+            next_after_fire(&schedule, anchor, anchor + 3 * step + 30).unwrap(),
+            Some(anchor + 4 * step)
+        );
+        // A long forward jump stays on the anchor's grid (no catch-up storm).
+        assert_eq!(
+            next_after_fire(&schedule, anchor, anchor + 7 * step + 5).unwrap(),
+            Some(anchor + 8 * step)
+        );
+        // A manual run before the upcoming slot leaves that slot alone.
+        assert_eq!(
+            next_after_fire(&schedule, anchor + 4 * step, anchor + 4 * step - 300).unwrap(),
+            Some(anchor + 4 * step)
+        );
+        // A clock that moved back before the upcoming slot still keeps that slot (no earlier refire).
+        assert_eq!(
+            next_after_fire(&schedule, anchor + step, anchor + 30).unwrap(),
+            Some(anchor + step)
+        );
+        // The original creation rule is unchanged: first run after one interval.
+        assert_eq!(next_run(&schedule, anchor).unwrap(), Some(anchor + step));
+        let bad = TaskSchedule {
+            every_minutes: Some(0),
+            ..schedule
+        };
+        assert!(next_after_fire(&bad, anchor, anchor).is_err());
+    }
+
+    #[test]
+    fn fixed_time_skips_missed_days_and_keeps_its_wall_clock_across_an_offset_change() {
+        let fixed = |offset: i32| TaskSchedule {
+            kind: "fixed_time".into(),
+            every_minutes: None,
+            time: Some("09:00".into()),
+            weekdays: vec![],
+            utc_offset_minutes: offset,
+            after_thread: None,
+            only_on_success: false,
+        };
+        // Monday 09:00 +11:00 = 2026-12-13T22:00:00Z; Tuesday 10:00 +11:00 = 2026-12-14T23:00:00Z.
+        let monday = parse_time("2026-12-14T09:00:00+11:00").unwrap();
+        let tuesday = parse_time("2026-12-15T10:00:00+11:00").unwrap();
+        let next = next_after_fire(&fixed(660), monday, tuesday)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rfc3339(next).unwrap(), "2026-12-15T22:00:00Z"); // Wednesday 09:00 +11:00
+
+        // DST-style offset edit: the clock now reads 08:00 +10:00 (Tuesday local); 09:00 local is
+        // still ahead, so the wall-clock anchor lands at 09:00 +10:00 = 2026-12-14T23:00:00Z rather
+        // than Wednesday 09:00 +11:00 (2026-12-15T22:00:00Z).
+        assert_eq!(
+            rfc3339(next_run(&fixed(600), tuesday - 3600).unwrap().unwrap()).unwrap(),
+            "2026-12-14T23:00:00Z"
+        );
     }
 
     #[test]

@@ -1,4 +1,6 @@
 use super::*;
+use crate::app::CoreConfig;
+use crate::conversation::automations::next_after_fire;
 
 #[tokio::test]
 async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
@@ -35,13 +37,27 @@ async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
         .unwrap();
     let start = crate::util::unix_now();
     assert!(core.store.due_tasks(start).unwrap().is_empty());
-    // An hour asleep misses twelve intervals. Catch up once, then schedule from now.
-    core.store
-        .save_task(&task, Some(start - 3600), None)
-        .unwrap();
+    // An hour asleep misses twelve five-minute intervals. Catch up once, then land on the next
+    // slot of the original grid (not now + five minutes, which would walk the schedule later).
+    let anchor = start - 3600;
+    core.store.save_task(&task, Some(anchor), None).unwrap();
     core.run_due_tasks().await;
     let after = core.store.task(&task.id).unwrap();
     assert!(after.last_status.contains("rust"), "{}", after.last_status);
+    let next = after
+        .next_run_at
+        .as_deref()
+        .and_then(crate::util::parse_time)
+        .expect("a next slot");
+    assert_eq!(
+        (next - anchor) % 300,
+        0,
+        "next keeps the original 5-minute anchor"
+    );
+    assert!(
+        next > crate::util::unix_now(),
+        "the next slot is still ahead"
+    );
     assert!(
         core.store.due_tasks(start).unwrap().is_empty(),
         "it moved on"
@@ -180,6 +196,117 @@ async fn a_firing_taken_out_of_the_queue_by_hand_is_cancelled() {
     let message = fire_into(&core, &task.id, &thread.id);
     core.store.remove_queued(&message).unwrap();
     assert_eq!(core.task_runs(&task.id).unwrap()[0].outcome, "cancelled");
+}
+
+#[tokio::test]
+async fn an_interval_keeps_its_anchor_across_missed_ticks_and_a_restart_does_not_refire_a_claimed_slot()
+ {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    let task = core.save_task(interval_task(&project.id), "user").unwrap();
+    let anchor = crate::util::unix_now() - 3600;
+    core.store.save_task(&task, Some(anchor), None).unwrap();
+
+    // The tick claims the due slot in the database, then its process stops before it can enqueue
+    // or save the task. The claim must already be durable in both the column and the task copy.
+    let now = crate::util::unix_now();
+    let next = next_after_fire(&task.schedule, anchor, now)
+        .unwrap()
+        .unwrap();
+    assert!(
+        core.store
+            .claim_task_slot(&task.id, anchor, Some(next))
+            .unwrap()
+    );
+    assert!(
+        !core
+            .store
+            .claim_task_slot(&task.id, anchor, Some(next))
+            .unwrap(),
+        "a replayed claim of the same slot is refused"
+    );
+    assert!(core.store.due_tasks(now).unwrap().is_empty());
+    drop(core);
+
+    // A restarted service reads the same next slot and fires nothing for the claimed one.
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let reopened = Core::open(config).unwrap();
+    let stored = reopened.store.task(&task.id).unwrap();
+    assert_eq!(
+        stored
+            .next_run_at
+            .as_deref()
+            .and_then(crate::util::parse_time),
+        Some(next)
+    );
+    assert!(
+        reopened
+            .store
+            .due_tasks(crate::util::unix_now())
+            .unwrap()
+            .is_empty()
+    );
+    reopened.run_due_tasks().await;
+    assert!(
+        reopened.task_runs(&task.id).unwrap().is_empty(),
+        "the claimed slot is never fired again"
+    );
+}
+
+#[tokio::test]
+async fn editing_a_task_with_the_same_schedule_keeps_its_anchor_but_a_new_schedule_reanchors() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    let task = core.save_task(interval_task(&project.id), "user").unwrap();
+    let anchor = crate::util::unix_now() + 300;
+    core.store.save_task(&task, Some(anchor), None).unwrap();
+
+    let mut renamed = interval_task(&project.id);
+    renamed.id = Some(task.id.clone());
+    renamed.name = "Renamed".into();
+    let kept = core.save_task(renamed, "user").unwrap();
+    assert_eq!(
+        kept.next_run_at
+            .as_deref()
+            .and_then(crate::util::parse_time),
+        Some(anchor),
+        "a name/prompt edit does not walk the interval later"
+    );
+
+    let mut changed = interval_task(&project.id);
+    changed.id = Some(task.id.clone());
+    changed.schedule.every_minutes = Some(10);
+    let reanchored = core.save_task(changed, "user").unwrap();
+    assert_ne!(
+        reanchored
+            .next_run_at
+            .as_deref()
+            .and_then(crate::util::parse_time),
+        Some(anchor),
+        "a changed schedule gets a fresh anchor from now"
+    );
+}
+
+#[tokio::test]
+async fn a_manual_run_before_the_next_slot_keeps_that_slot() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    let task = core.save_task(interval_task(&project.id), "user").unwrap();
+    let original = task.next_run_at.clone();
+    assert!(
+        core.run_task(&task.id).await.is_err(),
+        "untrusted project refuses the firing"
+    );
+    let after = core.store.task(&task.id).unwrap();
+    assert_eq!(
+        after.next_run_at, original,
+        "manual run keeps the upcoming slot"
+    );
+    assert_eq!(core.task_runs(&task.id).unwrap().len(), 1);
 }
 
 #[tokio::test]
