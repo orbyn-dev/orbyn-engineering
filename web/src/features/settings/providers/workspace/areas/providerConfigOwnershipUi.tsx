@@ -82,7 +82,7 @@ export function ConfigOwnershipCallouts({ own }: { own: ConfigOwnershipCopy }) {
         </>
       )}
       {own.isolatedNote !== null ? (
-        <div className="pw-ownership-isolated" data-ownership-isolated>
+        <div className="pw-ownership-isolated" data-ownership-isolated data-config-note="isolated">
           <Callout title="Isolated Codex home" tone="ok" role="note">
             <p>{own.isolatedNote}</p>
           </Callout>
