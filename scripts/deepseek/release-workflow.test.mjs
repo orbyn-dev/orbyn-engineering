@@ -40,7 +40,7 @@ test("release evidence carries the runtime SBOM and its provenance", () => {
 });
 
 test("routine pull request CI checks the DeepSeek scripts without building the runtime", () => {
-  assert.ok(ci.includes("scripts/deepseek/pin.test.mjs scripts/deepseek/smoke.test.mjs scripts/deepseek/sbom.test.mjs scripts/deepseek/release-workflow.test.mjs scripts/deepseek/archive.test.mjs"));
+  assert.ok(ci.includes("scripts/deepseek/pin.test.mjs scripts/deepseek/smoke.test.mjs scripts/deepseek/sbom.test.mjs scripts/deepseek/release-workflow.test.mjs scripts/deepseek/archive.test.mjs scripts/deepseek/consumer/lock.test.mjs"));
   assert.ok(!ci.includes("build-runtime.mjs"), "pull request CI must not build the DeepSeek runtime");
   assert.ok(!ci.includes("release-checks.mjs"), "pull request CI must not run the real-runtime release checks");
 });
@@ -49,6 +49,7 @@ test("the runtime build writes a deterministic archive instead of tar -czf", () 
   const build = readFileSync(join(root, "scripts", "deepseek", "build-runtime.mjs"), "utf8");
   assert.ok(build.includes('from "./archive.mjs"'), "build-runtime uses the deterministic archive writer");
   assert.ok(build.includes("stripPnpmMetadata"), "build-runtime drops pnpm bookkeeping before staging");
+  assert.ok(build.includes("--frozen-lockfile") && build.includes("readConsumerLock"), "build-runtime installs from the committed consumer lock and fails fast on a pin mismatch");
   assert.ok(!build.includes('"-czf"'), "the release archive no longer uses tar -czf");
 });
 

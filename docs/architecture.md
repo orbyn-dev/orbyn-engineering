@@ -3860,7 +3860,11 @@ remove it; the next resolve writes it back.
 The pin, build and verification scripts, notices and source manifest live in
 `scripts/deepseek-pin.json`, `scripts/deepseek/`, `UPSTREAM.md` and the stage's
 `LICENSE`, `THIRD_PARTY_NOTICES.md`, `node/LICENSE`, `NOTICE.md` and
-`SOURCE_MANIFEST.json`.
+`SOURCE_MANIFEST.json`. The external dependency graph of the packed runtime is pinned by
+committed per-OS consumer lockfiles under `scripts/deepseek/locks/`; the build installs them
+with `pnpm --frozen-lockfile` and refuses a lock whose decompressed hash differs from
+`scripts/deepseek-pin.json`. The staged `SOURCE_MANIFEST.json` and `runtime-packages.json`
+record that consumer lock hash.
 
 `GET /api/providers` is the Providers list: every registered engine (a missing program stays listed, so an
 instance can still be edited or removed), an installed app such as Antigravity that holds no ACP server, a
