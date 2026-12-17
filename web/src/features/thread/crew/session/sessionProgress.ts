@@ -1,12 +1,12 @@
 /** Round-21 S10/S4: defensive readers and honest display copy for durable progress and session stats. */
 import { shortClock } from "./sessionFormat";
-import type { SessionDurableProgress, SessionDurableProgressCheckpoint, SessionStats } from "./sessionProgressTypes";
+import type { SessionDurableProgress, SessionProgressCheckpoint, SessionStatsView } from "./sessionProgressTypes";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const textOf = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
 const countOf = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
 
-function checkpointOf(value: unknown): SessionDurableProgressCheckpoint | null {
+function checkpointOf(value: unknown): SessionProgressCheckpoint | null {
   if (!isRecord(value)) return null;
   const state = value.state === "requested" || value.state === "acknowledged" ? value.state : null;
   const requestedAt = textOf(value.requested_at);
@@ -43,7 +43,7 @@ export function sessionDurableProgressOf(value: unknown): SessionDurableProgress
 }
 
 /** Reads W10's SessionStats; absent/malformed values stay null (Unknown), never 0. */
-export function sessionStatsOf(value: unknown): SessionStats | null {
+export function sessionStatsOf(value: unknown): SessionStatsView | null {
   if (!isRecord(value)) return null;
   const percent = value.cache_hit_percent;
   const cachePercent = typeof percent === "number" && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null;
@@ -53,8 +53,6 @@ export function sessionStatsOf(value: unknown): SessionStats | null {
     turns: countOf(value.turns),
     steps_completed: countOf(value.steps_completed),
     cache_hit_percent: cachePercent,
-    cache_read_tokens: countOf(value.cache_read_tokens),
-    cache_write_tokens: countOf(value.cache_write_tokens),
     tokens_per_second: tokensPerSecond,
     effective_model: textOf(value.effective_model),
     effective_effort: textOf(value.effective_effort),
@@ -153,7 +151,7 @@ export function sessionSpeedLabel(value: number | null): string {
  * W10 exposes `turns` too, but the S10/S4 layout (W6/W9/QA) keeps these five bars; no step total exists
  * in the read model, so `Completed steps` shows the completed count only (never "N of M").
  */
-export function sessionStatsRows(stats: SessionStats | null): SessionStatRow[] {
+export function sessionStatsRows(stats: SessionStatsView | null): SessionStatRow[] {
   const unknownAll = !stats || stats.unknown;
   const zero = stats?.measured_zero === true && !stats.unknown;
   const count = (value: number | null): string => {

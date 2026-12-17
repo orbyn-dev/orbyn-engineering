@@ -19,7 +19,7 @@ export const crewSessionProgressFrames = {
   "crew-session-progress-absent": {
     route: "#/threads/t-approval",
     scenario: "crew",
-    steps: openWorkers(420),
+    steps: openWorkers(500),
     wait: 1600,
   },
   // crew-session-progress-held: crew-crash-loop t-interrupted held Builder carries the persisted hold progress.
@@ -34,7 +34,7 @@ export const crewSessionProgressFrames = {
     route: "#/threads/t-done",
     scenario: "crew-goals",
     width: 420,
-    steps: openWorkers(560),
+    steps: openWorkers(850),
     wait: 1600,
   },
 };

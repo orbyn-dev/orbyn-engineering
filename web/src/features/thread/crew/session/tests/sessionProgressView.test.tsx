@@ -23,7 +23,7 @@ const progress = (over: Record<string, unknown> = {}) => ({
   summary: "Event-log replay fixtures pass; the resume boundary is recorded", checkpoint: null, reason: null, unknown_writes: null, ...over,
 });
 const stats = (over: Record<string, unknown> = {}) => ({
-  turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: 1000, cache_write_tokens: 100,
+  turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: big(1000), cache_write_tokens: big(100),
   tokens_per_second: 65, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: false, ...over,
 });
 

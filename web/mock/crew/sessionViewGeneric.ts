@@ -6,6 +6,7 @@ import type { SessionJob } from "../../src/generated/SessionJob.ts";
 import type { SessionDeliverable } from "../../src/generated/SessionDeliverable.ts";
 import type { SessionNotice } from "../../src/generated/SessionNotice.ts";
 import type { SessionPlanItem } from "../../src/generated/SessionPlanItem.ts";
+import type { SessionStats } from "../../src/generated/SessionStats.ts";
 import type { SessionTask } from "../../src/generated/SessionTask.ts";
 import type { SessionWorker } from "../../src/generated/SessionWorker.ts";
 import type { Thread } from "../../src/generated/Thread.ts";
@@ -22,20 +23,6 @@ import {
 } from "./sessionViewShared.ts";
 export { PLAN_RESTORE_DIGEST, PLAN_RESTORE_NOTE, planRestoreWorkerLog } from "./sessionViewShared.ts";
 
-// Round-21 S10/S4 wire mirrors until W10's generated SessionDurableProgress/SessionStats land on
-// the stacked branch (W10 owns the generated types; these mock fixtures mirror the final fields).
-type MockProgress = {
-  at: string; source: string; state: string | null; attempts: number | null; last_event_at: string | null;
-  summary: string | null; checkpoint: { state: string; requested_at: string; acknowledged_at?: string | null; acknowledged_by?: string | null } | null;
-  reason: string | null; unknown_writes: boolean | null;
-};
-type MockStats = {
-  turns: number | null; steps_completed: number | null; cache_hit_percent: number | null; cache_read_tokens: number | null;
-  cache_write_tokens: number | null; tokens_per_second: number | null; effective_model: string | null; effective_effort: string | null;
-  measured_zero: boolean; unknown: boolean;
-};
-type MockWorker = SessionWorker & { progress?: MockProgress; stats?: MockStats };
-type MockTask = SessionTask & { progress?: MockProgress };
 
 // ---------------------------------------------------------------------------------------------
 // Generic threads (crew, crew-goals, default): curated tasks for the QA threads, a small generic
@@ -181,7 +168,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
   const taskIdOfAttempt = (taskId: string) => taskId + "-1";
   const workerThreadOf = (taskId: string) => "w-" + taskIdOfAttempt(taskId);
 
-  const sharedTasks: MockTask[] = seeds.map((seed, index) => {
+  const sharedTasks: SessionTask[] = seeds.map((seed, index) => {
     const blocked = blockedByOf(seed);
     const state = blocked.length > 0 ? "blocked" : seed.state;
     const hasAttempt = seed.attempts ? seed.attempts.length > 0 : seed.state === "in_progress" || seed.state === "completed";
@@ -279,7 +266,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     { text: "Run the project check", status: "pending" },
   ];
   const runningPlan: SessionPlanItem[] = thread.id === "t-done" && runningTask?.id === "trace-replay" ? eventLogPlan(2) : workerPlan;
-  const rawWorkers: MockWorker[] = [];
+  const rawWorkers: SessionWorker[] = [];
   if (runningAttempt && runningTask) {
     const checkpoint = thread.id === "t-approval" ? checkpointAcknowledged : thread.id === "t-tools-live" ? checkpointRequested : undefined;
     const planEContext = ctx.scenario === "crew-plan-e" ? (thread.id === "t-done" ? PLAN_E_CONTEXT : thread.id === "t-approval" ? PLAN_E_EMPTY_CONTEXT : null) : null;
@@ -315,7 +302,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
           summary: "Event-log replay fixtures pass; the resume boundary is recorded", checkpoint: null, reason: null, unknown_writes: null,
         },
         stats: {
-          turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: 1000, cache_write_tokens: 100,
+          turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: big(1000), cache_write_tokens: big(100),
           tokens_per_second: 65, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: false,
         },
       } : {}),
@@ -582,12 +569,12 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
   }
   const skillInventoryOn = thread.id === "t-done" && ctx.scenario === "crew-plan-e";
   // Round-21 S4: selected-thread stats on t-done (present) and t-interrupted (unknown usage, recorded selection).
-  const threadStats: MockStats | undefined = thread.id === "t-done"
-    ? { turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: 1000, cache_write_tokens: 100, tokens_per_second: 65, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: false }
+  const threadStats: SessionStats | undefined = thread.id === "t-done"
+    ? { turns: 6, steps_completed: 4, cache_hit_percent: 85.87, cache_read_tokens: big(1000), cache_write_tokens: big(100), tokens_per_second: 65, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: false }
     : thread.id === "t-interrupted"
       ? { turns: null, steps_completed: null, cache_hit_percent: null, cache_read_tokens: null, cache_write_tokens: null, tokens_per_second: null, effective_model: "claude-sonnet-4.5", effective_effort: "medium", measured_zero: false, unknown: true }
       : undefined;
-  const view: ThreadSessionView & { stats?: MockStats } = {
+  const view: ThreadSessionView = {
     thread_id: thread.id,
     project_id: thread.project_id,
     generated_at: now,

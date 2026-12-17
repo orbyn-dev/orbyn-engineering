@@ -1,9 +1,9 @@
 /** Shared S4 stats grid (worker detail + selected-thread Session stats): recorded values, else Unknown. */
 import { sessionStatsRows } from "./sessionProgress";
-import type { SessionStats } from "./sessionProgressTypes";
+import type { SessionStatsView } from "./sessionProgressTypes";
 
 export function SessionStatsGrid({ stats, ariaLabel, progressState }: {
-  stats: SessionStats | null;
+  stats: SessionStatsView | null;
   ariaLabel: string;
   /** S10 hook on the worker detail: present when a persisted record exists, absent otherwise. */
   progressState?: "present" | "absent";

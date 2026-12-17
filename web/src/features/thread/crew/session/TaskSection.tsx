@@ -100,7 +100,7 @@ function TaskDetail({
 }) {
   const detail = taskDetailModel(task, tasks, goal, goalAcceptance);
   const reading = detail.verification;
-  const progress = sessionDurableProgressOf((task as SessionTask & { progress?: unknown }).progress);
+  const progress = sessionDurableProgressOf(task.progress);
   const progressCopy = progress ? durableProgressCopy(progress) : null;
   return (
     <div className="crew-sp-task-detail" aria-label={"Shared task " + detail.title}>

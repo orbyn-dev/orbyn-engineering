@@ -164,7 +164,7 @@ export function SessionPanel({ thread, goal, refreshToken }: { thread: Thread; g
     });
   }, []);
   const contextRecord = view?.context ?? null;
-  const sessionStats = sessionStatsOf((view as ({ stats?: unknown } & Record<string, unknown>) | null)?.stats);
+  const sessionStats = sessionStatsOf(view?.stats);
   const sessionStatsState = sessionStats === null ? "absent" : sessionStats.unknown ? "unknown" : sessionStats.measured_zero ? "measured_zero" : "recorded";
   const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
   // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
