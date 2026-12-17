@@ -340,6 +340,40 @@ impl Core {
     }
 }
 
+pub(super) fn layer_of(
+    snapshot: &Snapshot,
+    key: &str,
+    orbyn_default: Option<&String>,
+) -> Vec<(ConfigValueSource, Option<String>, String)> {
+    let mut layers = Vec::new();
+    if let Some(locked) = snapshot.locks.get(key) {
+        layers.push((
+            ConfigValueSource::ManagedPolicy,
+            snapshot.lock_source.clone(),
+            locked.clone(),
+        ));
+    }
+    if let Some(value) = orbyn_default {
+        layers.push((ConfigValueSource::OrbynDefault, None, value.clone()));
+    }
+    let base = snapshot.base.get(key);
+    if snapshot.profile_overrides.contains(key) {
+        if let Some(value) = snapshot.profile.get(key) {
+            layers.push((
+                ConfigValueSource::HarnessProfileNamed,
+                snapshot.active_profile.clone(),
+                value.clone(),
+            ));
+        }
+        if let Some(value) = base {
+            layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
+        }
+    } else if let Some(value) = snapshot.profile.get(key) {
+        layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
+    }
+    layers
+}
+
 fn read_failure_view(plan: &ProfilePlan, reason: &str, exists: bool) -> ProviderConfigView {
     unsupported_view(
         &plan.engine,

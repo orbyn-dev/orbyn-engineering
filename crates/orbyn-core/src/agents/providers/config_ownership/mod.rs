@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::error::{CoreError, Result};
 
 use atomic::RawProfile;
+use service::layer_of;
 
 /// The profile format Orbyn can safely read and edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +108,8 @@ struct Snapshot {
     lock_source: Option<String>,
     read_only_reason: Option<String>,
     notes: Vec<String>,
+    /// Managed keys carrying a structured Codex value Orbyn preserves but never edits.
+    structured: BTreeMap<String, String>,
 }
 
 enum Resolution {
@@ -193,6 +196,7 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
                 lock_source: Some(codex_admin::LOCK_SOURCE.to_owned()),
                 read_only_reason,
                 notes,
+                structured: codex.structured,
             })
         }
         AdapterKind::ClaudeJson => {
@@ -232,43 +236,10 @@ fn read_snapshot(plan: &ProfilePlan, raw: &RawProfile) -> std::result::Result<Sn
                         .to_owned()
                 }),
                 notes,
+                structured: BTreeMap::new(),
             })
         }
     }
-}
-
-fn layer_of(
-    snapshot: &Snapshot,
-    key: &str,
-    orbyn_default: Option<&String>,
-) -> Vec<(ConfigValueSource, Option<String>, String)> {
-    let mut layers = Vec::new();
-    if let Some(locked) = snapshot.locks.get(key) {
-        layers.push((
-            ConfigValueSource::ManagedPolicy,
-            snapshot.lock_source.clone(),
-            locked.clone(),
-        ));
-    }
-    if let Some(value) = orbyn_default {
-        layers.push((ConfigValueSource::OrbynDefault, None, value.clone()));
-    }
-    let base = snapshot.base.get(key);
-    if snapshot.profile_overrides.contains(key) {
-        if let Some(value) = snapshot.profile.get(key) {
-            layers.push((
-                ConfigValueSource::HarnessProfileNamed,
-                snapshot.active_profile.clone(),
-                value.clone(),
-            ));
-        }
-        if let Some(value) = base {
-            layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
-        }
-    } else if let Some(value) = snapshot.profile.get(key) {
-        layers.push((ConfigValueSource::HarnessProfile, None, value.clone()));
-    }
-    layers
 }
 
 fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> ProviderConfigView {
@@ -279,7 +250,10 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
         .iter()
         .cloned()
         .map(|mut key| {
-            if read_only || snapshot.locks.contains_key(&key.key) {
+            if read_only
+                || snapshot.locks.contains_key(&key.key)
+                || snapshot.structured.contains_key(&key.key)
+            {
                 key.editable = false;
             }
             key
@@ -305,6 +279,7 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
                 })
                 .collect();
             let lock = snapshot.locks.get(&managed.key);
+            let structured = snapshot.structured.get(&managed.key);
             ConfigValue {
                 key: managed.key.clone(),
                 effective,
@@ -312,13 +287,17 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
                 orbyn_default: orbyn_default.cloned(),
                 profile: snapshot.profile.get(&managed.key).cloned(),
                 profile_base: snapshot.base.get(&managed.key).cloned(),
-                locked_value: lock.cloned(),
-                locked_by: lock.map(|_| {
-                    snapshot
-                        .lock_source
-                        .clone()
-                        .unwrap_or_else(|| "Managed policy".to_owned())
-                }),
+                locked_value: lock
+                    .cloned()
+                    .or_else(|| structured.map(|value| value.clone())),
+                locked_by: lock
+                    .map(|_| {
+                        snapshot
+                            .lock_source
+                            .clone()
+                            .unwrap_or_else(|| "Managed policy".to_owned())
+                    })
+                    .or_else(|| structured.map(|_| "Codex config.toml".to_owned())),
                 overridden,
             }
         })
@@ -490,6 +469,17 @@ impl ProfilePlan {
         let _guard = atomic::lock_writes();
         let (raw, snapshot) = self.state()?;
         let edits = normalize_edits(self.kind, &request.edits, request.reset)?;
+        let edits = if request.reset {
+            // Reset clears only editable managed keys; a structured permission value is
+            // preserved untouched because Orbyn cannot represent or rewrite it safely.
+            edits
+                .into_iter()
+                .filter(|(key, _)| !snapshot.structured.contains_key(key))
+                .collect()
+        } else {
+            locks::check_structured(&snapshot, &edits)?;
+            edits
+        };
         locks::check_locks(&snapshot, &edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         Ok(ProviderConfigPreview {
@@ -514,6 +504,15 @@ impl ProfilePlan {
             return Err(conflict(&raw.generation, expected_generation));
         }
         let edits = normalize_edits(self.kind, edits, reset)?;
+        let edits = if reset {
+            edits
+                .into_iter()
+                .filter(|(key, _)| !snapshot.structured.contains_key(key))
+                .collect()
+        } else {
+            locks::check_structured(&snapshot, &edits)?;
+            edits
+        };
         locks::check_locks(&snapshot, &edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         if changes.is_empty() {
@@ -573,6 +572,9 @@ mod admin_tests;
 #[cfg(test)]
 #[path = "native_policy_tests.rs"]
 mod native_policy_tests;
+
+#[cfg(test)]
+mod policy_tests;
 
 #[cfg(test)]
 #[path = "restore_tests.rs"]

@@ -100,6 +100,35 @@ fn direct_locks(root: &Table, read: &mut AdminRead) {
     }
 }
 
+/// Local admin requirements/managed config own Codex MCP and permission policy: any direct
+/// `approval_policy`/`sandbox_mode` value is recorded, and the caller locks both permission keys
+/// whenever a readable local admin layer is present. A structured admin value cannot be
+/// evaluated, so locks become unknown rather than guessed.
+fn policy_locks(root: &Table, read: &mut AdminRead) {
+    for key in ["approval_policy", "sandbox_mode"] {
+        match root.get(key) {
+            None => {}
+            Some(Item::Value(value)) => match value.as_str().map(str::trim) {
+                Some(value) if !value.is_empty() => {
+                    read.locks.insert(key.to_owned(), value.to_owned());
+                }
+                _ => {
+                    read.unknown = true;
+                    read.notes.push(format!(
+                        "Codex admin policy sets `{key}` to a structured value Orbyn cannot evaluate; edits are refused."
+                    ));
+                }
+            },
+            Some(_) => {
+                read.unknown = true;
+                read.notes.push(format!(
+                    "Codex admin policy sets `{key}` to a structured value Orbyn cannot evaluate; edits are refused."
+                ));
+            }
+        }
+    }
+}
+
 fn new_thread_defaults(root: &Table, read: &mut AdminRead, origin: &str) -> bool {
     let Some(models) = root.get("models") else {
         return false;
@@ -168,6 +197,7 @@ pub(crate) fn read_admin(paths: &CodexAdminPaths) -> AdminRead {
             present = true;
             let root = doc.as_table();
             direct_locks(root, &mut read);
+            policy_locks(root, &mut read);
             let _ = new_thread_defaults(root, &mut read, "Codex admin requirements");
             let constrained = [
                 "model_provider",
@@ -195,6 +225,7 @@ pub(crate) fn read_admin(paths: &CodexAdminPaths) -> AdminRead {
         Ok(Some(doc)) => {
             present = true;
             let root = doc.as_table();
+            policy_locks(root, &mut read);
             let _ = new_thread_defaults(root, &mut read, "Legacy Codex managed_config.toml");
             // Legacy managed_config fields are managed defaults (overridable), not locks;
             // direct top-level model/effort values are defaults for the same reason.
@@ -225,6 +256,19 @@ pub(crate) fn read_admin(paths: &CodexAdminPaths) -> AdminRead {
     }
     if read.unknown {
         read.locks.clear();
+    }
+    if present && !read.unknown {
+        // Admins own MCP/permission policy once a local admin layer exists: both permission
+        // keys stay read-only here even when the file sets no explicit value for them.
+        for key in ["approval_policy", "sandbox_mode"] {
+            read.locks
+                .entry(key.to_owned())
+                .or_insert_with(|| "Managed by admin policy".to_owned());
+        }
+        read.notes.push(
+            "Codex admin policy owns MCP and permission policy; approval_policy and sandbox_mode stay read-only here."
+                .to_owned(),
+        );
     }
     read.present = present;
     if present {
@@ -263,7 +307,18 @@ mod tests {
         .unwrap();
         let read = read_admin(&paths(&dir));
         assert!(!read.unknown);
-        assert!(read.locks.is_empty(), "new-thread defaults are not locks");
+        // New-thread defaults do not lock model/effort, but a local admin file still owns MCP
+        // and permission policy, so the two permission keys stay locked.
+        assert!(read.locks.get("model").is_none());
+        assert!(read.locks.get("model_reasoning_effort").is_none());
+        assert_eq!(
+            read.locks.get("approval_policy").map(String::as_str),
+            Some("Managed by admin policy")
+        );
+        assert_eq!(
+            read.locks.get("sandbox_mode").map(String::as_str),
+            Some("Managed by admin policy")
+        );
         assert!(read.notes.iter().any(|note| note.contains("gpt-6.2-sol")
             && note.contains("high")
             && note.contains("stay editable")));
@@ -325,9 +380,17 @@ mod tests {
         .unwrap();
         let read = read_admin(&paths(&dir));
         assert!(!read.unknown);
-        assert!(
-            read.locks.is_empty(),
-            "legacy managed_config values are defaults, not locks"
+        // Legacy model/effort values are managed defaults, not locks; the legacy admin layer
+        // still owns MCP and permission policy, so the two permission keys are locked.
+        assert!(read.locks.get("model").is_none());
+        assert!(read.locks.get("model_reasoning_effort").is_none());
+        assert_eq!(
+            read.locks.get("approval_policy").map(String::as_str),
+            Some("Managed by admin policy")
+        );
+        assert_eq!(
+            read.locks.get("sandbox_mode").map(String::as_str),
+            Some("Managed by admin policy")
         );
         assert!(
             read.notes

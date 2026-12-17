@@ -7,6 +7,28 @@ use serde_json::{Value, json};
 use super::{Snapshot, refused};
 use crate::error::Result;
 
+/// Refuses an edit to a managed Codex permission key whose existing value is structured (for
+/// example a granular approval policy): Orbyn preserves that value but cannot rewrite it safely.
+pub(super) fn check_structured(
+    snapshot: &Snapshot,
+    edits: &BTreeMap<String, Option<String>>,
+) -> Result<()> {
+    if let Some(key) = edits
+        .keys()
+        .find(|key| snapshot.structured.contains_key(*key))
+    {
+        return Err(refused(
+            409,
+            "config_structured_value",
+            format!(
+                "The Codex profile sets `{key}` to a structured value Orbyn cannot edit. Edit it in the provider's own configuration."
+            ),
+            json!({ "key": key }),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn check_locks(
     snapshot: &Snapshot,
     edits: &BTreeMap<String, Option<String>>,
