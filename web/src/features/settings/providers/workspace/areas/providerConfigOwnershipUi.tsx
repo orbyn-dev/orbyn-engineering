@@ -34,7 +34,8 @@ export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCop
     if (own.sharedFallback) {
       facts.push(["Refusal", "409 config_read_only — nothing is written"]);
     } else if (own.readOnly) {
-      facts.push(["Refusal", "409 config_read_only — nothing is written"]);
+      // W10: unreadable admin writes return config_locks_unknown; shared fallback writes return config_read_only.
+      facts.push(["Refusal", own.locksUnknown ? "409 config_read_only / config_locks_unknown — nothing is written" : "409 config_read_only — nothing is written"]);
       if (own.locksUnknown) facts.push(["Admin defaults", "Not applied while admin requirements are unreadable"]);
     } else if (own.managedDefaultsNotes.length > 0) {
       facts.push(["Admin defaults", managedDefaultsFact(own.managedDefaultsNotes[0]!)]);
@@ -147,7 +148,7 @@ export function ConfigOwnershipEditBox({
         <b>{fileLabel}</b>
         <p>
           {readOnly
-            ? "Read-only here: every managed key is non-editable. There is no ownership choice, Edit, Apply, Preview or Reset in this view; a direct write is refused with 409 config_read_only and nothing is written."
+            ? `Read-only here: every managed key is non-editable. There is no ownership choice, Edit, Apply, Preview or Reset in this view; a direct write is refused with 409 ${own.locksUnknown ? "config_read_only / config_locks_unknown" : "config_read_only"} and nothing is written.`
             : "Only Orbyn-managed keys are shown; every other key, table and comment stays untouched and is never echoed here. Clear a value to remove that key from the profile."}
         </p>
         <div className="pw-config-fields">
@@ -195,7 +196,7 @@ export function ConfigOwnershipEditBox({
       ) : null}
       {readOnly ? (
         <p className="pw-muted" role="status" data-ownership-readonly-note>
-          Every managed key is non-editable. Preview and Reset are unavailable; nothing is written in this view. A direct write is refused with 409 config_read_only.
+          Every managed key is non-editable. Preview and Reset are unavailable; nothing is written in this view. A direct write is refused with 409 {own.locksUnknown ? "config_read_only / config_locks_unknown" : "config_read_only"}.
         </p>
       ) : pendingCount > 0 ? (
         <p className="pw-muted" role="status">{pendingCount} managed key{pendingCount === 1 ? "" : "s"} changed in the draft; nothing is written until the preview is applied.</p>

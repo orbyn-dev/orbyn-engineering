@@ -325,7 +325,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
     expect(screen.getByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
     expect(screen.getByText("Unknown — admin requirements exist but could not be read")).toBeVisible();
-    expect(screen.getByText("409 config_read_only — nothing is written")).toBeVisible();
+    expect(screen.getByText("409 config_read_only / config_locks_unknown — nothing is written")).toBeVisible();
     expect(screen.getByText("Not applied while admin requirements are unreadable")).toBeVisible();
     expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
     expect(screen.queryByText("No local admin file")).toBeNull();
