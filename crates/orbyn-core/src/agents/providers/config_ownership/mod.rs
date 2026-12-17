@@ -287,9 +287,7 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
                 orbyn_default: orbyn_default.cloned(),
                 profile: snapshot.profile.get(&managed.key).cloned(),
                 profile_base: snapshot.base.get(&managed.key).cloned(),
-                locked_value: lock
-                    .cloned()
-                    .or_else(|| structured.map(|value| value.clone())),
+                locked_value: lock.cloned().or_else(|| structured.cloned()),
                 locked_by: lock
                     .map(|_| {
                         snapshot
