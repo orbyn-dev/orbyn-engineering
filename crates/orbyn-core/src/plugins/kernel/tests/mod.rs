@@ -7,6 +7,8 @@ mod build;
 mod lifecycle;
 mod regressions;
 mod runtime;
+mod scale;
+mod scale_support;
 
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
