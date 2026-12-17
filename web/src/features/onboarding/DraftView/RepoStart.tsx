@@ -7,7 +7,7 @@ import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { NativeButton } from "../../../ui/native";
 import { NewThreadDialog, useRepos } from "../../repos";
 import { ModelPickerTrigger, useTraitsMenu } from "../../thread";
-import { chiefSelectionLabel, useDraftCrewControls, type DraftCrewControls } from "./DraftCrewControls";
+import { useDraftCrewControls, type DraftCrewControls } from "./DraftCrewControls";
 import type { ModelChoice } from "./draftHelpers";
 
 /** The new-thread dialog's Permission control: the composer's own permission menu, with the modes the engine refuses dimmed. */
@@ -65,7 +65,7 @@ export function RepoStart({ project, engines, engine, model, access, crew: provi
         </button>
         {open ? (
           <NewThreadDialog projectId={project.id} projectName={project.name} start={{ engine: engine.id, model, permission_mode: access }}
-            engineControl={crew.chief ? chiefSelectionLabel(engine.name, model, crew.chief.effort) : <ModelPickerTrigger engines={engines} selected={{ engine: engine.id, model }} onPick={onModel} />}
+            engineControl={<ModelPickerTrigger engines={engines} selected={{ engine: engine.id, model }} onPick={onModel} />}
             permissionControl={unmanaged ? <UnmanagedLabel engine={engine} variant="text" icon={<ShieldOff size={12} strokeWidth={1.5} aria-hidden />} /> : <PermissionControl engine={engine} access={access} onAccess={onAccess} />}
             crew={crew}
             note={refused.length > 0 ? refusalSentence(engine.id, engine.name, refused) : null}

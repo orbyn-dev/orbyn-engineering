@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
@@ -11,6 +11,7 @@ import {
   type CrewThreadMode,
 } from "../../crew";
 import { isHistoricalRecord } from "./AskChief";
+import { ThreadModeToggle } from "./mode/ThreadModeToggle";
 import { SetupTeamBanner } from "./SetupTeamBanner";
 
 export interface CrewMentionBot {
@@ -27,6 +28,11 @@ const MAX_PERSISTED_THREAD_MODES = 200;
 
 /** In-memory fallback used only when `window.localStorage` is unavailable. */
 const memoryThreadModes = new Map<string, CrewThreadMode>();
+const modeListeners = new Set<() => void>();
+
+function notifyModeListeners(): void {
+  for (const listener of modeListeners) listener();
+}
 
 function readPersistedThreadModes(): Map<string, CrewThreadMode> {
   try {
@@ -107,11 +113,15 @@ export function rememberInitialThreadMode(
   map.delete(threadId);
   map.set(threadId, mode);
   writePersistedThreadModes(map);
+  notifyModeListeners();
 }
 
 export function forgetInitialThreadMode(threadId: string): void {
   const map = readPersistedThreadModes();
-  if (map.delete(threadId)) writePersistedThreadModes(map);
+  if (map.delete(threadId)) {
+    writePersistedThreadModes(map);
+    notifyModeListeners();
+  }
 }
 
 export function clearInitialThreadModes(): void {
@@ -121,12 +131,13 @@ export function clearInitialThreadModes(): void {
   } catch {
     // Storage disabled.
   }
+  notifyModeListeners();
 }
 
 export function useComposerCrew(
   thread: Thread,
   side: boolean,
-  _busy: boolean,
+  busy: boolean,
   setError: (message: string | null) => void,
 ) {
   const crewEnabled = useCrewFlag() && !side;
@@ -134,6 +145,14 @@ export function useComposerCrew(
   const storedProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const applySetupGate = useCrewProfiles((state) => state.applySetupGate);
+  const [, setModeVersion] = useState(0);
+  useEffect(() => {
+    const listener = () => setModeVersion((value) => value + 1);
+    modeListeners.add(listener);
+    return () => {
+      modeListeners.delete(listener);
+    };
+  }, []);
   useEffect(() => {
     if (!crewEnabled || !thread.project_id) return;
     const abort = new AbortController();
@@ -143,7 +162,18 @@ export function useComposerCrew(
 
   const profileStatus = storedProfile?.status ?? "unconfigured";
   const defaultMode = useCrewProfiles((state) => state.global.defaultThreadMode);
-  const mode: CrewThreadMode = profileStatus === "unconfigured" ? "solo" : storedProfile?.defaultThreadMode ?? defaultMode;
+  const teamReady = crewEnabled && profileStatus === "ready";
+  const gated = profileStatus === "stale" || profileStatus === "proposed" || profileStatus === "probing";
+  const rememberedMode = getRememberedThreadMode(thread.id);
+  const defaultForProject: CrewThreadMode = profileStatus === "unconfigured"
+    ? "solo"
+    : (storedProfile?.defaultThreadMode ?? defaultMode);
+  const rawMode = rememberedMode ?? defaultForProject;
+  const mode: CrewThreadMode = teamReady ? rawMode : (rawMode === "solo" ? "solo" : (gated ? "team" : "solo"));
+  const setMode = (next: CrewThreadMode) => {
+    if (next === "team" && !teamReady) return;
+    rememberInitialThreadMode(thread.id, next);
+  };
   const roles = storedProfile?.roles ?? globalRoles;
 
   const mentionBots = useMemo<CrewMentionBot[]>(() => {
@@ -173,13 +203,19 @@ export function useComposerCrew(
       }));
   }, [crewEnabled, mode, roles]);
 
-  const gated = profileStatus === "stale" || profileStatus === "proposed" || profileStatus === "probing";
-  const setupBanner = crewEnabled && gated ? (
+  const setupBanner = crewEnabled && gated && mode === "team" ? (
     <SetupTeamBanner projectId={thread.project_id} status={profileStatus} staleReasons={storedProfile?.staleReasons} />
   ) : null;
   const modeToggle = crewEnabled && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at
     ? (
       <>
+        <ThreadModeToggle
+          mode={mode}
+          disabled={busy}
+          teamDisabled={!teamReady}
+          teamTitle={gated ? "Finish Crew setup for this project to use Team mode" : "Set up Crew for this project to use Team mode"}
+          onChange={setMode}
+        />
         <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} />
         <CounterexamplesAction key={`counterexamples-${thread.id}`} projectId={thread.project_id} threadId={thread.id} />
       </>
@@ -206,6 +242,6 @@ export function useComposerCrew(
     return "blocked";
   };
 
-  return { crewEnabled, mode, mentionBots, modeToggle, teamReady: crewEnabled && profileStatus === "ready",
+  return { crewEnabled, mode, mentionBots, modeToggle, teamReady,
     setupBanner, replyBanner: null, routeChannelPost };
 }

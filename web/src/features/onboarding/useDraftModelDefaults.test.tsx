@@ -114,17 +114,38 @@ it("takes the project's default effort with its default model over the remembere
   expect(second.result.current.effort).toBe("high");
 });
 
-it("uses the configured Chief instead of a manual or remembered selection and blocks signed-out providers", async () => {
+it("pre-selects the configured Chief, lets user picks override it, blocks signed-out providers, and resets override when Chief changes", async () => {
   save("p-app", "codex", "general");
-  const chief = { engine: "other", model: "chief-model", effort: "high" };
-  const { result, rerender } = renderHook((available: EngineStatus[]) =>
-    useDraftModelDefaults("p-app", available, remembered, chief), { initialProps: engines });
+  const initialChief = { engine: "other", model: "chief-model", effort: "high" };
+  const { result, rerender } = renderHook(
+    ({ available, chief }: { available: EngineStatus[]; chief: typeof initialChief }) =>
+      useDraftModelDefaults("p-app", available, remembered, chief),
+    { initialProps: { available: engines, chief: initialChief } },
+  );
   await waitFor(() => expect(result.current.loading).toBe(false));
-  act(() => result.current.choose(remembered));
   expect(result.current.engine?.id).toBe("other");
   expect(result.current.model).toBe("chief-model");
   expect(result.current.effort).toBe("high");
-  rerender(engines.map((entry) => entry.id === "other" ? { ...entry, auth: "logged_out" } : entry));
+  expect(result.current.overridden).toBe(false);
+
+  rerender({
+    available: engines.map((entry) => entry.id === "other" ? { ...entry, auth: "logged_out" } : entry),
+    chief: initialChief,
+  });
   expect(result.current.engine).toBeNull();
   expect(result.current.error).toMatch(/Chief of Staff/);
+
+  rerender({ available: engines, chief: initialChief });
+  act(() => result.current.choose(remembered));
+  expect(result.current.engine?.id).toBe("codex");
+  expect(result.current.model).toBe("remembered");
+  expect(result.current.effort).toBe("high");
+  expect(result.current.overridden).toBe(true);
+  expect(result.current.error).toBeNull();
+
+  rerender({ available: engines, chief: { engine: "other", model: "chief-v2", effort: "medium" } });
+  expect(result.current.overridden).toBe(false);
+  expect(result.current.engine?.id).toBe("other");
+  expect(result.current.model).toBe("chief-v2");
+  expect(result.current.effort).toBe("medium");
 });

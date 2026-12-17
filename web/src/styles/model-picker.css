@@ -19,11 +19,6 @@
 button.composer-control {
   cursor: pointer;
 }
-.composer-control.composer-chief-selection {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: min(52%, 27rem);
-}
 .composer-control > .provider-logo {
   flex: none;
 }

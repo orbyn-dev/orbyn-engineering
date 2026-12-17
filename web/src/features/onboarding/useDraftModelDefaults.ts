@@ -31,6 +31,7 @@ export interface DraftModelDefaultsResult {
   model: string | null;
   effort: string | null;
   explicit: boolean;
+  overridden: boolean;
   loading: boolean;
   error: string | null;
   fallback?: DraftModelFallback | null;
@@ -74,8 +75,9 @@ export function useDraftModelDefaults(
   remembered: Choice | null,
   chief?: Choice | null,
 ): DraftModelDefaultsResult {
+  const chiefKey = chief ? `${chief.engine}\0${chief.model ?? ""}\0${chief.effort ?? ""}` : null;
   const [loaded, setLoaded] = useState<{ revision: number; scope: string | null; defaults: Defaults | null; error: string | null } | null>(null);
-  const [picked, setPicked] = useState<{ scope: string | null; choice: Choice } | null>(null);
+  const [picked, setPicked] = useState<{ scope: string | null; chiefKey: string | null; choice: Choice } | null>(null);
   const [attempt, setAttempt] = useState(0);
   // Settings stays open over a mounted draft, so a saved default must be read again.
   const revision = useUi((state) => state.preferencesRevision);
@@ -96,7 +98,9 @@ export function useDraftModelDefaults(
   }, [projectId, attempt, revision]);
   const current = loaded?.scope === projectId && loaded.revision === revision ? loaded : null;
   const defaults = current?.defaults;
-  const explicit = chief ?? (picked?.scope === projectId ? picked.choice : null);
+  const userPicked = picked?.scope === projectId && picked.chiefKey === chiefKey ? picked.choice : null;
+  const explicit = userPicked ?? chief ?? null;
+  const overridden = userPicked !== null;
   const installed = (engines ?? []).filter(
     (engine) => engine.installed && (!chief || engine.auth !== "logged_out") && !defaults?.disabled.includes(engine.id),
   );
@@ -182,16 +186,17 @@ export function useDraftModelDefaults(
     model,
     effort,
     explicit: explicit !== null,
+    overridden,
     loading: current === null,
     error:
       current?.error ??
       (current && deliberate && !baseEngine
-        ? chief
+        ? chief && !overridden
           ? "Chief of Staff is unavailable. Check the provider in Crew settings."
           : "The selected default provider is unavailable for this project. Choose another model."
         : null),
     fallback: resolved.fallback,
-    choose: (choice: Choice) => setPicked({ scope: projectId, choice }),
+    choose: (choice: Choice) => setPicked({ scope: projectId, chiefKey, choice }),
     reload: () => setAttempt((value) => value + 1),
   };
 }

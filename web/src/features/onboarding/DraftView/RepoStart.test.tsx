@@ -166,7 +166,10 @@ it("uses Chief as the only multi-repository contact and keeps mentions literal",
   await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText("Chief of Staff")).toBeVisible();
-  expect(within(dialog).queryByRole("tab", { name: "Team" })).toBeNull();
+  expect(await within(dialog).findByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "false");
+  expect(dialog.querySelector("[data-model-trigger]")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Opus 5.5" })).toBeVisible();
   await user.type(within(dialog).getByRole("textbox", { name: "First message" }), "@Builder fix login");
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
 

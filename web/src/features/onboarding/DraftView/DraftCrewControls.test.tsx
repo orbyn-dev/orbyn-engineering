@@ -1,14 +1,16 @@
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineStatus, Project, Thread } from "../../../api/types";
+import type { EngineModels, EngineStatus, Project, Thread } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { DRAFT_KEY, useDraftStore } from "../../../product/state/draftStore";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../../crew/home/crewProfileStore";
 import { toWireProjectProfile } from "../../crew/home/crewProfileCodec";
+import { clearInitialThreadModes, getRememberedThreadMode } from "../../thread";
 import { api } from "../api";
 import { useDraftCrewControls } from "./DraftCrewControls";
 import { DraftView } from "./index";
@@ -192,5 +194,140 @@ describe("DraftCrewControls", () => {
       expect.objectContaining({ effort: "medium", options: { speed: "auto" } }));
     expect(uploadSpy).toHaveBeenCalledTimes(1);
     expect(deleteSpy).not.toHaveBeenCalled();
+  });
+
+  it("renders interactive model/effort pickers and Team/Solo toggle when Chief is ready, submits overrides, and persists toggled mode", async () => {
+    vi.restoreAllMocks();
+    clearInitialThreadModes();
+    const mock = installMockFetch();
+    const project: Project = {
+      id: "p-app", name: "orbyn-app", path: "/repo", trusted: true,
+      is_git: false, created_at: "2026-12-08T00:00:00Z", managed: false, scratch: false,
+    };
+    const claude = {
+      id: "claude", name: "Claude Code", installed: true, auth: "logged_in",
+      capabilities: { managed: true, permission_modes: ["supervised", "full_access"] },
+    } as unknown as EngineStatus;
+    const codex = {
+      id: "codex", name: "Codex", installed: true, auth: "logged_in",
+      capabilities: { managed: true, permission_modes: ["supervised", "full_access"] },
+    } as unknown as EngineStatus;
+    const effortOption = {
+      id: "effort", label: "Effort",
+      values: [
+        { id: "medium", label: "Medium", default: true },
+        { id: "high", label: "High", default: false },
+      ],
+    };
+    const claudeModels: EngineModels = {
+      engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false,
+      models: [{ id: "sonnet-4-6", label: "Sonnet 4.6", description: null, is_default: true, custom: false, options: [effortOption] }],
+    };
+    const codexModels: EngineModels = {
+      engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false,
+      models: [{ id: "gpt-5", label: "GPT-5", description: null, is_default: true, custom: false, options: [effortOption] }],
+    };
+    mock.setEngineModels("claude", claudeModels);
+    mock.setEngineModels("codex", codexModels);
+    useModelStore.setState({ byEngine: { claude: claudeModels, codex: codexModels }, loading: {}, errors: {} });
+
+    const readyProfile = {
+      ...useCrewProfiles.getState().getProjectProfile(project.id),
+      status: "ready" as const,
+      defaultThreadMode: "team" as const,
+    };
+    mock.crewChannel.handle("PUT", `/api/crew/projects/${project.id}/profile`, {
+      ...toWireProjectProfile(readyProfile, DEFAULT_CREW_GLOBAL),
+      default_thread_mode: "team",
+      roster: [{ id: "chief", enabled: true, provider: "claude", model: "sonnet-4-6", effort: "high" }],
+    });
+    useConnection.setState({ crewPreview: true });
+    useWorkspace.setState({
+      projects: { data: [project], error: null, loading: false },
+      engines: { data: [claude, codex], error: null, loading: false },
+      threads: {},
+    });
+    useCrewProfiles.setState({
+      global: structuredClone(DEFAULT_CREW_GLOBAL),
+      projects: { [project.id]: readyProfile },
+    });
+    useDraftStore.setState({ files: [], snapShots: [] });
+    useUi.getState().setDraft(DRAFT_KEY, "Override test");
+
+    const madeThread: Thread = {
+      id: "th-ovr-1", project_id: project.id, title: "New thread", engine: "codex",
+      model: "gpt-5", effort: "high", options: {}, cwd: "/repo", worktree: null,
+      skill_profile: null, active_run: null, last_run_state: null,
+      created_at: "2026-12-08T00:00:00Z", updated_at: "2026-12-08T00:00:00Z", scratch: false,
+    };
+    const createSpy = vi.spyOn(api, "createThread").mockResolvedValue(madeThread);
+    const startRunSpy = vi.spyOn(api, "startRun").mockResolvedValue({ id: "run-1" } as Awaited<ReturnType<typeof api.startRun>>);
+    const channelBodies: unknown[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/channel/post")) {
+        channelBodies.push(init?.body ? JSON.parse(String(init.body)) : null);
+        return Response.json({ target: { kind: "cos_direct" }, stale_reasons: [] });
+      }
+      return baseFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    render(<DraftView projectId={project.id} />);
+    const teamTab = await screen.findByRole("tab", { name: "Team" });
+    const soloTab = screen.getByRole("tab", { name: "Solo" });
+    expect(teamTab).toHaveAttribute("aria-selected", "true");
+    expect(soloTab).toHaveAttribute("aria-selected", "false");
+
+    const modelBtn = document.querySelector("[data-model-trigger]") as HTMLElement;
+    expect(modelBtn).toBeVisible();
+    expect(document.querySelector("[data-effort-trigger]")).toBeVisible();
+
+    await user.click(soloTab);
+    expect(soloTab).toHaveAttribute("aria-selected", "true");
+
+    await user.click(modelBtn);
+    const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+    await user.click(within(picker).getByRole("button", { name: "Codex" }));
+    await user.click(within(picker).getByRole("option", { name: /GPT-5/ }));
+
+    const effortBtn = document.querySelector("[data-effort-trigger]") as HTMLElement;
+    await user.click(effortBtn);
+    await user.click(await screen.findByRole("menuitemradio", { name: /Medium/ }));
+
+    const sendBtn = screen.getByRole("button", { name: "Send" });
+    await waitFor(() => expect(sendBtn).toBeEnabled());
+    await user.click(sendBtn);
+
+    await waitFor(() => expect(startRunSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+      engine: "codex", model: "gpt-5", effort: "medium",
+    }));
+    expect(startRunSpy).toHaveBeenCalledWith(madeThread.id, "Override test", [], expect.objectContaining({
+      effort: "medium",
+    }));
+    expect(channelBodies[0]).toMatchObject({ mode: "solo" });
+    expect(getRememberedThreadMode(madeThread.id)).toBe("solo");
+  });
+
+  it("disables Team and allows Solo when project is unconfigured or stale", async () => {
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ project_id: "p-stale", state: "stale" }));
+    function DraftToggle() { return useDraftCrewControls("p-stale", false).modeToggle; }
+    const { unmount } = render(<DraftToggle />);
+    const solo = await screen.findByRole("tab", { name: "Solo" });
+    const team = screen.getByRole("tab", { name: "Team" });
+    expect(solo).toBeEnabled();
+    expect(solo).toHaveAttribute("aria-selected", "true");
+    expect(team).toBeDisabled();
+    expect(team).toHaveAttribute("title", "Finish Crew setup for this project to use Team mode");
+    unmount();
+
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ project_id: "p-unconf", state: "unconfigured" }));
+    function UnconfToggle() { return useDraftCrewControls("p-unconf", false).modeToggle; }
+    render(<UnconfToggle />);
+    const unconfTeam = await screen.findByRole("tab", { name: "Team" });
+    expect(unconfTeam).toBeDisabled();
+    expect(unconfTeam).toHaveAttribute("title", "Set up Crew for this project to use Team mode");
   });
 });
