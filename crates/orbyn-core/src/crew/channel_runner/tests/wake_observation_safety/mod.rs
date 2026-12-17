@@ -213,7 +213,11 @@ async fn wait_runs(core: &Core, starts: &AtomicUsize, expected: usize, parent: &
     })
     .await;
     assert!(settled.is_some(), "wake run did not settle");
-    tokio::time::sleep(Duration::from_millis(25)).await;
+    // Let post-enqueue bookkeeping finish without a timer sleep (CI hygiene forbids
+    // new test sleeps); yields are deterministic for the in-process store writes.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
 }
 type Trace = (Vec<String>, usize, Option<String>, u32, usize);
 fn trace(core: &Core, parent: &str, starts: usize) -> Trace {
